@@ -74,7 +74,9 @@
   }
   function seedPrompts() {
     const at = min => new Date(Date.now() - min * 60000).toISOString();
-    const rid = () => `Prompt_${uid().slice(0, 8)}-${uid().slice(0, 4)}-${uid().slice(0, 4)}-${uid().slice(0, 4)}-${uid().slice(0, 8)}`.replace(/[0-9a-f]/g, c => Math.random() < .5 ? c.toUpperCase() : c);
+    // real auto names look like Prompt_7kaPlUiH-Q7lg-DnWx-cANB-0pbbzZMDRp6Q (8-4-4-4-12 letters and digits)
+    const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; const rs = n => Array.from({ length: n }, () => A[Math.floor(Math.random() * A.length)]).join('');
+    const rid = () => `Prompt_${[8, 4, 4, 4, 12].map(rs).join('-')}`;
     const V = (created, modified, model, messages, response, params) => ({ id: guid(), created, modified, model, params: params || {}, messages, response });
     const P = (name, o, versions) => Object.assign({ pid: uid('p'), name, rg: 'grounding', fav: false, collection: '', tags: [], notes: '', versions, created: versions[0].created, modified: versions[versions.length - 1].modified }, o);
     return [
@@ -184,8 +186,8 @@
       ${m.stream ? `<div class="cs-p"><ui5-label show-colon>Streaming Response</ui5-label><ui5-switch class="pe-sw" ${e.stream ? 'checked' : ''} accessible-name="Streaming Response"></ui5-switch></div>` : ''}</div>`;
     return `<div class="pe-sh">Model Configuration</div><div class="pe-ind">
         <div class="pe-lbl">Selected Model</div>
-        <ui5-input class="pe-model" value="${m ? esc(mLabel(m)) : ''}" title="${m ? esc(m.id) : ''}" ${e.missing ? 'value-state="Critical"' : ''} accessible-name="Selected Model"><ui5-icon slot="icon" name="value-help" interactive class="vh" title="Select Model"></ui5-icon>${e.missing ? '<div slot="valueStateMessage">Model previously selected has been deleted. Select a new model.</div>' : ''}</ui5-input>
-        ${e.missing ? '<div class="pe-miss"><ui5-icon name="alert"></ui5-icon>Model previously selected has been deleted. Select a new model.</div>' : ''}
+        <ui5-input class="pe-model" value="${m ? esc(mLabel(m)) : ''}" title="${m ? esc(m.id) : ''}" ${e.missing ? 'value-state="Critical"' : ''} accessible-name="Selected Model"><ui5-icon slot="icon" name="value-help" interactive class="vh" title="Select Model"></ui5-icon></ui5-input>
+        ${e.missing ? '<div class="pe-vsm" role="alert"><ui5-icon name="alert"></ui5-icon>Model previously selected has been deleted. Select a new model.</div>' : ''}
         <ui5-message-strip design="Information" hide-close-button class="pe-filt">Selected model may contain content filters that apply in addition to user settings.</ui5-message-strip>
         <div class="pe-ph"><ui5-button design="Transparent" icon="${e.popen ? 'slim-arrow-down' : 'slim-arrow-right'}" tooltip="${e.popen ? 'Collapse' : 'Expand'}" class="pe-ptog" ${m ? '' : 'disabled'} data-cb="${cb(() => { e.popen = !e.popen; redraw(); })}"></ui5-button>
           <b class="pe-pt" data-cb="${cb(() => { if (m) { e.popen = !e.popen; redraw(); } })}">Parameters (${n})</b><span class="grow"></span>
@@ -259,7 +261,17 @@
   function copyResp() { const r = ed().resp; if (r) copy(r.toolCalls ? J(r.toolCalls) : r.text); }
 
   /* ---------- events ---------- */
+  // Like the real dynamic page title: when Version / Scenario / Created On no longer fit,
+  // "Select template" moves into the overflow menu.
+  function fitHead() {
+    const head = $('.pe-head'); if (!head) return;
+    const fit = () => { if (!head.isConnected) return ro.disconnect(); const a = $('.pe-attrs', head); head.classList.remove('fold'); if (a && a.scrollWidth > a.clientWidth + 1) head.classList.add('fold'); };
+    const ro = new ResizeObserver(() => requestAnimationFrame(fit));
+    ro.observe(head); const acts = $('.acts', head); if (acts) ro.observe(acts); fit();
+  }
+  LP.fitHead = fitHead;
   function wire(e) {
+    fitHead();
     const body = $('#peBody'); if (body && U.peKeep != null) body.scrollTop = U.peKeep; U.peKeep = null;
     $$('ui5-message-strip.lp-disc').forEach(ms => ms.addEventListener('close', () => { U.discClosed = true; ms.remove(); }));
     const mi = $('.pe-model');
@@ -406,8 +418,8 @@
   // the launchpad's error dialog for failed AI API calls (class screenshot launchpad-save-error)
   LP.apiError = function (det) {
     const txt = J(det);
-    const { d, close } = dialogShell('Error', 'sm'); d.classList.add('lp-err'); d.setAttribute('state', 'Negative');
-    d.innerHTML = `<div class="dlg-content"><p class="lp-errp">An error occurred while calling the AI API.</p><p class="lp-errp">Try again. If the issue persists, please raise a ticket on component CA-ML-AIC</p>
+    const { d, close } = dialogShell('Error', 'sm'); d.classList.add('lp-err'); d.setAttribute('state', 'Negative'); d.setAttribute('initial-focus', 'lpErrTxt');
+    d.innerHTML = `<div class="dlg-content" id="lpErrTxt" tabindex="-1"><p class="lp-errp">An error occurred while calling the AI API.</p><p class="lp-errp">Try again. If the issue persists, please raise a ticket on component CA-ML-AIC</p>
         <ui5-panel class="lp-errdet" header-text="Error Details" collapsed><pre>${esc(txt)}</pre></ui5-panel></div>
       <div slot="footer" class="dlg-foot"><ui5-button class="cp">Copy Details</ui5-button><ui5-button design="Transparent" class="no">Close</ui5-button></div>`;
     $('.cp', d).addEventListener('click', () => copy(txt)); $('.no', d).addEventListener('click', close);
@@ -422,7 +434,7 @@
     if (!e.model) { toast('Select a model before you save the template.'); return; }
     const v = { access: e.access || 'Resource Group', scenario: e.scenario || 'foundation-models', name: e.name || 'Untitled_Prompt', version: e.version || '1.0.0' };
     let errs = {};
-    const { d, close } = dialogShell('Save Template', 'sm'); d.classList.add('lp-dlg', 'pe-savedlg');
+    const { d, close } = dialogShell('Save Template', 'sm'); d.classList.add('lp-dlg', 'pe-savedlg', 'lp-cozy'); d.setAttribute('initial-focus', 'peSaveTop');
     const sameAcc = t => t.access === v.access && (v.access === 'Tenant' || t.rg === a.rg);
     const opts = list => [...new Set(list)].sort().map(x => `<ui5-cb-item text="${esc(x)}"></ui5-cb-item>`).join('');
     const combo = (n, label, list) => `<div class="lpf"><ui5-label show-colon required>${label}</ui5-label><ui5-combobox name="${n}" value="${esc(v[n])}" accessible-name="${label}" ${errs[n] ? 'value-state="Negative"' : ''}>${opts(list)}${errs[n] ? `<div slot="valueStateMessage">${esc(errs[n])}</div>` : ''}</ui5-combobox></div>`;
@@ -431,12 +443,12 @@
       const scen = all.map(t => t.scenario).concat(['foundation-models', 'orchestration']);
       const nm = all.filter(t => t.scenario === v.scenario).map(t => t.name);
       const ver = all.filter(t => t.scenario === v.scenario && t.name === v.name).map(t => t.version);
-      d.innerHTML = `<div class="dlg-content lp-form"><p class="pe-snote">Responses are not saved in templates.</p>
+      d.innerHTML = `<div class="dlg-content lp-form" id="peSaveTop" tabindex="-1"><p class="pe-snote">Responses are not saved in templates.</p>
           <div class="lpf"><div class="lp-lrow"><ui5-label show-colon>Access Level</ui5-label><ui5-icon name="message-information" title="Resource Group: only this resource group can use the template. Tenant: every resource group of this SAP AI Core instance can use it. A template with another access level is a separate template."></ui5-icon></div>
             <div class="pe-acc">${['Resource Group', 'Tenant'].map(x => `<ui5-radio-button name="pe-acc" text="${x}" value="${x}" ${v.access === x ? 'checked' : ''}></ui5-radio-button>`).join('')}</div></div>
           ${combo('scenario', 'Scenario Name', scen)}${combo('name', 'Template Name', nm)}${combo('version', 'Version', ver)}
           ${ver.includes(v.version) ? `<div class="pe-revnote"><ui5-icon name="information"></ui5-icon><span>${esc(v.name)} ${esc(v.version)} exists. Saving adds a new revision to it; apps that use this version get the new revision.</span></div>` : ''}</div>
-        <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" class="ok">Save</ui5-button><ui5-button design="Transparent" class="no">Cancel</ui5-button></div>`;
+        <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" class="ok">Save</ui5-button><ui5-button class="no">Cancel</ui5-button></div>`;
       $$('ui5-radio-button', d).forEach(rb => rb.addEventListener('change', () => { if (rb.checked) { read(); v.access = rb.value; draw(); } }));
       $$('ui5-combobox', d).forEach(c => c.addEventListener('change', () => { read(); errs = {}; draw(); }));
       $('.ok', d).addEventListener('click', submit); $('.no', d).addEventListener('click', close);
@@ -500,7 +512,7 @@
       if (!U.pmNoticeSeen && !ai().pmNoticeOff) notice();
     } };
   }
-  const rst = (k, tip) => `<ui5-button design="Transparent" icon="reset" class="pm-rst" data-k="${k}" tooltip="${esc(tip || 'Reset')}"></ui5-button>`;
+  const rst = (k, tip, off) => `<ui5-button design="Transparent" icon="reset" class="pm-rst" data-k="${k}" tooltip="${esc(tip || 'Reset')}" ${off ? 'disabled' : ''}></ui5-button>`;
   const ftog = hidden => `<span class="pe-vsep"></span><ui5-toggle-button icon="screen-split-one" class="pm-ftog" tooltip="${hidden ? 'Show Filters' : 'Hide Filters'}" ${hidden ? '' : 'pressed'}></ui5-toggle-button>`;
 
   // Templates tab (SAP Help "View a Saved Template" screenshot)
@@ -566,9 +578,9 @@
       <div class="pm-wrap ${f.hideF ? 'nof' : ''}">
       <div class="lp-card pm-filters"><div class="pm-fh">Filters</div>
         <div class="pm-fg"><ui5-segmented-button class="pm-fav" accessible-name="Show"><ui5-segmented-button-item data-v="all" ${f.fav ? '' : 'selected'}>All</ui5-segmented-button-item><ui5-segmented-button-item data-v="fav" ${f.fav ? 'selected' : ''}>Favorites</ui5-segmented-button-item></ui5-segmented-button></div>
-        <div class="pm-fg"><div class="pm-fl">Created On:${rst('when')}</div>${[['today', 'Today'], ['7d', 'Last 7 Days']].map(([v, l]) => `<ui5-radio-button name="pm-when" text="${l}" value="${v}" ${f.when === v ? 'checked' : ''}></ui5-radio-button>`).join('')}</div>
-        <div class="pm-fg"><div class="pm-fl">Model:${rst('models')}</div>${mods.map(m => `<ui5-checkbox class="pm-mod" data-v="${esc(m)}" text="${esc(m)}" ${f.models.includes(m) ? 'checked' : ''}></ui5-checkbox>`).join('')}</div>
-        <div class="pm-fg"><div class="pm-fl">Collection:${rst('colls')}</div>${colls.map(c => `<ui5-checkbox class="pm-col" data-v="${esc(c)}" text="${esc(c)}" ${f.colls.includes(c) ? 'checked' : ''}></ui5-checkbox>`).join('')}</div></div>
+        <div class="pm-fg"><div class="pm-fl">Created On:${rst('when', '', !f.when)}</div>${[['today', 'Today'], ['7d', 'Last 7 Days']].map(([v, l]) => `<ui5-radio-button name="pm-when" text="${l}" value="${v}" ${f.when === v ? 'checked' : ''}></ui5-radio-button>`).join('')}</div>
+        <div class="pm-fg"><div class="pm-fl">Model:${rst('models', '', !f.models.length)}</div>${mods.map(m => `<ui5-checkbox class="pm-mod" data-v="${esc(m)}" text="${esc(m)}" ${f.models.includes(m) ? 'checked' : ''}></ui5-checkbox>`).join('')}</div>
+        <div class="pm-fg"><div class="pm-fl">Collection:${rst('colls', '', !f.colls.length)}</div>${colls.map(c => `<ui5-checkbox class="pm-col" data-v="${esc(c)}" text="${esc(c)}" ${f.colls.includes(c) ? 'checked' : ''}></ui5-checkbox>`).join('')}</div></div>
       <div class="lp-card pm-tcard"><div class="pm-tbar"><h2 id="pmCount">Prompts (${rows.length})</h2><span class="grow"></span>
           <ui5-input class="pm-q" placeholder="Search" value="${esc(f.q)}" accessible-name="Search"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input>
           <ui5-button design="Emphasized" class="pm-create" data-cb="${cb(() => { U.peNew = true; go(L('prompt-editor')); })}">Create</ui5-button>
@@ -577,16 +589,18 @@
           <ui5-button design="Transparent" icon="action-settings" tooltip="Settings" class="pm-set"></ui5-button></div>
         <div id="pmRows">${pRows(rows)}</div></div></div>`;
   }
+  // model ids break only after the "--" (anthropic--|claude-4.5-haiku), never at every hyphen
+  const nwModel = id => String(id).split(/(?<=--)/).map(x => `<span class="nw">${esc(x)}</span>`).join('');
   function pRows(rows) {
     const f = PF(); const c = f.cols; const all = rows.length && rows.every(p => f.sel.includes(p.pid));
     const sortIc = k => f.sortBy === k ? `<ui5-icon name="${f.desc ? 'sort-descending' : 'sort-ascending'}" class="pm-sortic"></ui5-icon>` : '';
     return `<table class="pm-tab pm-ptab"><thead><tr><th class="ck"><ui5-checkbox class="pm-all" ${all ? 'checked' : ''} accessible-name="Select all"></ui5-checkbox></th><th class="srt" data-s="name">Name${sortIc('name')}</th><th class="st"></th>
-        ${c.model ? '<th>Model</th>' : ''}${c.collection ? '<th>Collection</th>' : ''}${c.tags ? '<th>Tags</th>' : ''}${c.created ? `<th class="srt" data-s="created">Created On${sortIc('created')}</th>` : ''}${c.modified ? `<th class="srt" data-s="modified">Modified On${sortIc('modified')}</th>` : ''}<th class="nav"></th></tr></thead>
+        ${c.model ? '<th class="c">Model</th>' : ''}${c.collection ? '<th class="c">Collection</th>' : ''}${c.tags ? '<th class="c">Tags</th>' : ''}${c.created ? `<th class="srt c" data-s="created">Created On${sortIc('created')}</th>` : ''}${c.modified ? `<th class="srt c" data-s="modified">Modified On${sortIc('modified')}</th>` : ''}<th class="nav"></th></tr></thead>
       <tbody>${rows.map(p => `<tr data-pid="${esc(p.pid)}" tabindex="0" class="${f.sel.includes(p.pid) ? 'sel' : ''}"><td class="ck"><ui5-checkbox class="pm-ck" ${f.sel.includes(p.pid) ? 'checked' : ''} accessible-name="Select ${esc(p.name)}"></ui5-checkbox></td>
         <td><div class="pm-nm wrap">${esc(p.name)}</div><div class="pm-vers">Versions:&nbsp; ${p.versions.length}</div></td>
         <td class="st"><ui5-icon name="${p.fav ? 'favorite' : 'unfavorite'}" interactive class="pm-star" title="${p.fav ? 'Remove from Favorites' : 'Add to Favorites'}"></ui5-icon></td>
-        ${c.model ? `<td>${esc(pModel(p))}</td>` : ''}${c.collection ? `<td>${esc(p.collection)}</td>` : ''}${c.tags ? `<td><a class="pm-tags" tabindex="0" title="Tags">${p.tags.length}<ui5-icon name="tag"></ui5-icon></a></td>` : ''}
-        ${c.created ? `<td>${esc(LP.ts(p.created))}</td>` : ''}${c.modified ? `<td>${esc(LP.ts(p.modified))}</td>` : ''}<td class="nav"><ui5-icon name="slim-arrow-right"></ui5-icon></td></tr>`).join('')
+        ${c.model ? `<td class="c">${nwModel(pModel(p))}</td>` : ''}${c.collection ? `<td class="c">${esc(p.collection)}</td>` : ''}${c.tags ? `<td class="c"><a class="pm-tags" tabindex="0" title="Tags">${p.tags.length}<ui5-icon name="tag"></ui5-icon></a></td>` : ''}
+        ${c.created ? `<td class="c">${esc(LP.ts(p.created))}</td>` : ''}${c.modified ? `<td class="c">${esc(LP.ts(p.modified))}</td>` : ''}<td class="nav"><ui5-icon name="slim-arrow-right"></ui5-icon></td></tr>`).join('')
         || `<tr class="none"><td colspan="9">${prompts().length ? 'No prompts match the filters.' : 'No prompts in this resource group.'}</td></tr>`}</tbody></table>`;
   }
   function wirePrompts() {
@@ -661,8 +675,9 @@
   // Information notice (SAP Help "View a Saved Prompt"): shown when Prompt Management opens, until "Don't show this again"
   function notice() {
     U.pmNoticeSeen = true; const a = ai();
-    const { d, close } = dialogShell('Information notice', 'xl'); d.classList.add('pm-notice'); d.setAttribute('state', 'Information');
-    d.innerHTML = `<div class="dlg-content"><p>For an improved and uninterrupted user experience, migrating your data from prompts to templates is strongly recommended. Templates can be leveraged further through tools such as prompt editor and orchestration.</p>
+    const { d, close } = dialogShell('Information notice', 'xl'); d.classList.add('pm-notice', 'lp-cozy'); d.setAttribute('state', 'Information');
+    d.setAttribute('initial-focus', 'pmNoticeTxt');
+    d.innerHTML = `<div class="dlg-content" id="pmNoticeTxt" tabindex="-1"><p>For an improved and uninterrupted user experience, migrating your data from prompts to templates is strongly recommended. Templates can be leveraged further through tools such as prompt editor and orchestration.</p>
         <p>To migrate, use the <b>Download All</b> button to download your prompts locally by <b>29th November, 2026</b>. You can then use your prompt data to create templates in the prompt editor.</p></div>
       <div slot="footer" class="dlg-foot pm-nfoot"><ui5-checkbox class="nomore" text="Don't show this again" ${a.pmNoticeOff ? 'checked' : ''}></ui5-checkbox><span class="grow"></span><ui5-button icon="download" class="dla">Download All</ui5-button><ui5-button class="dis">Dismiss</ui5-button></div>`;
     $('.nomore', d).addEventListener('change', ev => { a.pmNoticeOff = ev.target.checked; save(); });

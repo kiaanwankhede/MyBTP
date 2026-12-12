@@ -371,10 +371,10 @@ test('launchpad chat: send, context history, model switch, settings, template, a
   await h.icon('Configure'); await p.locator('ui5-dialog[open] ui5-icon.vh').click(); await h.wait(500);
   await h.has('Model Selection', 'dlg'); await h.has('Orchestration Deployment ID', 'dlg');
   await p.locator('ui5-dialog[open] .mb-card', { hasText: 'Claude 4.5 Haiku' }).click(); await h.wait(400);
-  await h.has('Claude 4.5 Haiku · Version 1 · Anthropic', 'dlg'); await h.has('Parameters (4)', 'dlg');
+  await h.has('Claude 4.5 Haiku · Version 1 · Anthropic', 'dlg'); await h.has('Parameters (3)', 'dlg');
   await h.expect(await p.locator('ui5-dialog[open] .cs-model').evaluate(e => e.value) === 'anthropic--claude-4.5-haiku', 'the model field shows the model ID');
   await h.tab('Chat Context'); await h.btn('Select Template', h.dlg()); await h.wait(300);
-  await p.locator('ui5-dialog[open] .lp-tpltab tr', { hasText: 'tour' }).click(); await h.wait(400);
+  await p.locator('ui5-dialog[open] .lp-tpltab tr[data-tid]', { hasText: 'tour' }).filter({ hasText: '2.0.0' }).click(); await h.wait(400);
   await h.has('Variable Definitions (2)', 'dlg');
   await p.locator('ui5-dialog[open] ui5-input[data-v="dest"][data-f="cur"] input').fill('Kyoto');
   await h.ok('Save');
@@ -398,6 +398,102 @@ test('launchpad chat: send, context history, model switch, settings, template, a
   await p.evaluate(() => { S.ai.deployments.filter(d => d.rg === 'grounding').forEach(d => { d.status = 'STOPPED'; }); save(); render(); }); await h.wait(300);
   await h.has('No Running Orchestration Deployment'); await h.btn('Create Deployment'); await h.wait(5200);
   await h.has('Start a chat with a model');
+});
+
+test('launchpad prompt editor: model, blocks, run, variables, errors, save, revision, select template, deleted model', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/prompt-editor');
+  await h.has('Untitled_Prompt'); await h.has('Run a query to display result'); await h.has('Parameters (5)'); await h.has('Message Blocks (1)');
+  await h.expect(await p.locator('.pe-run').evaluate(b => b.disabled), 'Run waits for a message');
+  // model value help: the orchestration deployment and the model cards
+  await p.locator('.pe-model ui5-icon.vh').click(); await h.wait(600);
+  await h.has('Model Selection', 'dlg'); await h.has('Orchestration Deployment ID', 'dlg');
+  await p.locator('ui5-dialog[open] .mb-card', { hasText: 'Claude 4.5 Haiku' }).click(); await h.wait(500);
+  await h.expect(await p.locator('.pe-model').evaluate(e => e.value) === 'Claude 4.5 Haiku (1)', 'the selected model shows as label (version)');
+  await h.has('Parameters (3)');
+  // system block plus a user block, then run: the tour guide refuses an off-topic question
+  await p.locator('.pe-blk[data-i="0"] ui5-segmented-button-item[data-r="system"]').click(); await h.wait(300);
+  await p.locator('.pe-blk[data-i="0"] ui5-textarea textarea').fill('You are a tour guide and you answer questions about tourism and travel. For any other topic say it is outside your scope.');
+  await p.locator('.pe-addb').click(); await h.wait(300); await h.has('Message Blocks (2)');
+  await p.locator('.pe-blk[data-i="1"] ui5-textarea textarea').fill('tell me about indian taxation');
+  await p.locator('.pe-run').click(); await h.wait(3500);
+  await h.has('outside my scope'); await h.has('India');
+  // a variable without a value stops the run with the AI API error dialog
+  await p.locator('.pe-blk[data-i="1"] ui5-textarea textarea').fill('tell me about ');
+  await p.locator('.pe-blk[data-i="1"] .pe-addv').click(); await h.wait(400);
+  await h.has('Variable Definitions (1)'); await h.has('input_variable_1');
+  await p.locator('.pe-run').click(); await h.wait(500);
+  await h.has('An error occurred while calling the AI API.', 'dlg'); await h.has('CA-ML-AIC', 'dlg'); await h.ok('Close');
+  await p.locator('#peVars ui5-input[data-f="cur"] input').fill('Kerala'); await h.wait(200);
+  await p.locator('.pe-run').click(); await h.wait(3500); await h.has('Kerala');
+  // save as a new template, then save again: the same version gets a second revision
+  await p.locator('.pe-save').click(); await h.wait(500); await h.has('Save Template', 'dlg'); await h.has('Responses are not saved in templates.', 'dlg');
+  const combo = async (n, v) => { const i = h.dlg().locator(`ui5-combobox[name="${n}"] input`); await i.fill(v); await i.press('Enter'); await h.wait(350); };
+  await combo('version', '1.0'); await h.ok('Save');
+  await h.expect(await p.locator('ui5-dialog[open] ui5-combobox[name="version"]').evaluate(c => c.valueState) === 'Negative', 'a version needs major.minor.patch');
+  await combo('name', 'kerala-guide'); await combo('version', '1.0.0'); await h.ok('Save'); await h.wait(300);
+  let s = await h.state(); let t = s.ai.templates.find(x => x.name === 'kerala-guide');
+  await h.expect(t && t.revs.length === 1 && t.messages.length === 2 && t.model === 'anthropic--claude-4.5-haiku@1', 'template saved with messages and model');
+  await h.has('kerala-guide'); await h.has('1.0.0');
+  await p.locator('.pe-blk[data-i="0"] ui5-textarea textarea').fill('You are a tour guide for Kerala only.');
+  await p.locator('.pe-save').click(); await h.wait(500); await h.has('exists. Saving adds a new revision', 'dlg'); await h.ok('Save'); await h.wait(300);
+  s = await h.state(); t = s.ai.templates.find(x => x.name === 'kerala-guide');
+  await h.expect(t.revs.length === 2 && t.messages[0].content.includes('Kerala only'), 'second save adds a revision');
+  // a declarative template can't be overwritten
+  await p.locator('.pe-save').click(); await h.wait(500);
+  await combo('scenario', 'multi-task-processing'); await p.locator('ui5-dialog[open] ui5-radio-button[value="Tenant"]').click(); await h.wait(300);
+  await combo('name', 'multi_task'); await combo('version', '1.1.1'); await h.ok('Save'); await h.wait(400);
+  await h.has('Error Details', 'dlg'); await p.locator('ui5-dialog[open] ui5-panel').evaluate(x => { x.collapsed = false; }); await h.wait(300);
+  await h.has('managed declaratively', 'dlg'); await h.ok('Close');
+  // Select template: legacy_summary uses a model that no longer exists
+  await p.locator('.pe-sel').click(); await h.wait(500); await h.has('Select Template', 'dlg');
+  await p.locator('ui5-dialog[open] .lp-tpltab tr[data-tid]', { hasText: 'legacy_summary' }).click(); await h.wait(500);
+  await h.has('legacy_summary'); await h.has('Model previously selected has been deleted. Select a new model.');
+  await h.expect(await p.locator('.pe-run').evaluate(b => b.disabled), 'Run needs a model');
+  // Create New starts again from an empty template
+  await p.locator('.pe-new').click(); await h.wait(400);
+  if (await p.locator('ui5-dialog[open]').count()) await h.ok('Create New');
+  await h.has('Untitled_Prompt'); await h.has('Message Blocks (1)');
+});
+
+test('launchpad prompt management: notice, filters, template details, revisions, prompts tab, download, favorites, delete', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/prompts');
+  await h.has('Information notice', 'dlg'); await h.has('29th November, 2026', 'dlg');
+  await p.locator('ui5-dialog[open] ui5-checkbox.nomore').click(); await h.wait(200); await h.ok('Dismiss');
+  let s = await h.state(); await h.expect(s.ai.pmNoticeOff === true, "Don't show this again is saved");
+  await h.has('Templates (12)'); await h.has('[ 10 / 12 ]');
+  await p.locator('.pm-grow').click(); await h.wait(300); await h.hasNot('[ 10 / 12 ]');
+  // filters: managed by, access level, search
+  await p.locator('ui5-checkbox.pm-dec').click(); await h.wait(400); await h.has('Templates (1)'); await h.has('multi_task');
+  await p.locator('.pm-rst[data-k="mb"]').click(); await h.wait(400); await h.has('Templates (12)');
+  await p.locator('ui5-radio-button[value="Tenant"]').click(); await h.wait(400); await h.has('Templates (2)');
+  await p.locator('ui5-radio-button[value="All"]').click(); await h.wait(400);
+  await p.locator('.pm-q input').fill('tour'); await h.wait(400); await h.has('Templates (3)');
+  // template details: two revisions; delete the older one
+  await p.locator('.pm-tab tr[data-tid]', { hasText: 'tour' }).filter({ hasText: '1.0.0' }).click(); await h.wait(600);
+  await h.has('Template Details'); await h.has('Revisions (2)'); await h.has('Managed By'); await h.has('Open In Prompt Editor');
+  await p.locator('.pm-rev').nth(1).click(); await h.wait(500);
+  await p.locator('.pm-delrev').click(); await h.wait(400); await h.has('Delete Revision', 'dlg'); await h.ok('Delete'); await h.wait(400);
+  await h.has('Revisions (1)');
+  await h.btn('Open In Prompt Editor'); await h.wait(600); await h.has('tour'); await h.has('Created On');
+  // prompts tab: select, download, favorite, delete
+  await h.go('#/launchpad/prompts?tab=prompts'); await h.wait(300);
+  await h.has('Prompts (4)'); await h.has('The way that you leverage prompt data is changing');
+  await h.expect(await p.locator('.pm-dl').evaluate(b => b.disabled), 'Download waits for a selection');
+  await p.locator('.pm-ptab tr[data-pid]', { hasText: 'leave-summary' }).locator('ui5-checkbox').click(); await h.wait(300);
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('.pm-dl').click()]);
+  const json = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+  await h.expect(json.length === 1 && json[0].name === 'leave-summary' && json[0].versions[0].model.name === 'gemini-2.5-flash', 'selected prompt downloads as JSON');
+  await p.locator('.pm-ptab tr[data-pid]', { hasText: 'leave-summary' }).locator('.pm-star').click(); await h.wait(300);
+  await p.locator('.pm-fav ui5-segmented-button-item', { hasText: 'Favorites' }).click(); await h.wait(400); await h.has('Prompts (2)');
+  await p.locator('.pm-fav ui5-segmented-button-item', { hasText: 'All' }).click(); await h.wait(400);
+  await p.locator('.pm-del').click(); await h.wait(300); await h.has('Delete Prompt', 'dlg'); await h.ok('Delete'); await h.wait(500);
+  await h.has('Prompts (3)'); await h.hasNot('leave-summary');
+  // prompt details: versions, open in the prompt editor
+  await p.locator('.pm-ptab tr[data-pid]', { hasText: 'paris-one-shot' }).locator('td').nth(1).click(); await h.wait(600);
+  await h.has('Prompt Details'); await h.has('Versions (2)');
+  await h.btn('Open In Prompt Editor'); await h.wait(600); await h.has('paris-one-shot');
 });
 
 /* ---------- runner ---------- */

@@ -7,14 +7,15 @@ const FakeLLM = {
     const m = opt.model ? model(opt.model) : null; const mName = m ? m.label : 'the model'; const prov = m ? m.provider : '';
     let out;
     const scoped = /outside (your|its|my) scope|only (answer|respond)|tour guid/i.test(sys);
-    const travel = /(travel|touris|tour\b|trip|visit|days in|itinerary|kyoto|paris|goa|delhi|india|city|beach|hotel|flight)/.test(p) && !/(tax|stock|share price|salary|loan|crypto|politic|election|python|code|sql|invoice|accounting)/.test(p);
+    const about = ((raw.match(/(?:tell me about|what about|describe|information on)\s+(.{2,60}?)\s*[?.!]*\s*$/i) || [])[1] || '').trim();
+    const aboutPlace = !!about && FakeLLM.PLACES.test(about.replace(/^the\s+/i, ''));
+    const travel = (/(travel|touris|tour\b|trip|visit|days in|itinerary|kyoto|paris|goa|delhi|india|city|beach|hotel|flight)/.test(p) || aboutPlace) && !/(tax|stock|share price|salary|loan|crypto|politic|election|python|code|sql|invoice|accounting)/.test(p);
     const hist = opt.history || []; const files = opt.files || [];
     const prevUser = hist.filter(x => x.role === 'user' && x.content);
     const myName = (raw.match(/\bmy name is ([A-Z][\w-]*)/i) || [])[1];
     const knownName = hist.map(x => x.role === 'user' && (String(x.content).match(/\bmy name is ([A-Z][\w-]*)/i) || [])[1]).filter(Boolean).pop();
     // few-shot: an assistant message in the history is an example answer; "tell me about X" then copies its shape
     const example = [...hist].reverse().find(x => x.role === 'assistant' && String(x.content || '').trim());
-    const about = ((raw.match(/(?:tell me about|what about|describe|information on)\s+(.{2,60}?)\s*[?.!]*\s*$/i) || [])[1] || '').trim();
     if (files.length && !(scoped && !travel)) {
       const imgs = files.filter(f => /^image\//.test(f.type)), pdfs = files.filter(f => /pdf/.test(f.type));
       out = `I received ${[imgs.length ? `${imgs.length === 1 ? 'one image' : imgs.length + ' images'} (${imgs.map(f => `**${f.name}**`).join(', ')})` : '', pdfs.length ? `${pdfs.length === 1 ? 'one PDF' : pdfs.length + ' PDFs'} (${pdfs.map(f => `**${f.name}**`).join(', ')})` : ''].filter(Boolean).join(' and ')}.\n\n`
@@ -29,6 +30,7 @@ const FakeLLM = {
         + (place ? `However, if you're interested in visiting ${place}, I'd be happy to help you with:\n- Popular tourist destinations\n- Best times to visit different regions\n- Visa information for travelers\n- Cultural sites and heritage tours\n- Local transportation options\n- Travel tips and recommendations\n\nIs there anything about traveling to ${place} or other destinations I can help you with?`
           : `I can help you with:\n- **Destinations** and what to see\n- **Itineraries** for a few days\n- **Local food**, transport and the best time to travel\n\nWhere would you like to go?`); }
     else if (example && about) out = FakeLLM.likeExample(example.content, about);
+    else if (aboutPlace) out = FakeLLM.placeGuide(about);
     else if (/^(hi|hello|hey)\b/.test(p)) out = 'Hello! How can I help you today?';
     else if (/(identify yourself|who are you|what model|which model|your capabilities)/.test(p)) out = prov === 'Google' ? 'I am a large language model, trained by Google.' : prov === 'Anthropic' ? `I'm Claude, an AI assistant made by Anthropic (${mName}). I can help with writing, analysis, coding and answering questions.` : prov === 'OpenAI' ? `I'm a model from OpenAI (${mName}). I can answer questions, write and summarise text, and help with code.` : `I am ${mName}${prov ? ` from ${prov}` : ''}, served through the generative AI hub in SAP AI Core.`;
     else if (/translate/.test(p)) out = 'Hier ist die Übersetzung:\n\n> ' + raw.replace(/.*translate[^:]*:?\s*/i, '').slice(0, 160) + '\n\n*(Dummy German translation.)*';
@@ -46,6 +48,13 @@ const FakeLLM = {
     else out = `This is a dummy answer from **${mName}**.\n\nIn the real tool, your prompt "${raw.slice(0, 90)}${raw.length > 90 ? '…' : ''}" would be sent to the model through the orchestration service, and its answer would appear here.`;
     const pt = Math.max(8, Math.round((raw.length + sys.length) / 4)); const rt = Math.max(5, Math.round(out.length / 4));
     return { text: out, promptTokens: pt, responseTokens: rt };
+  },
+  // places a tour guide talks about when asked "tell me about X"
+  PLACES: /^(kerala|goa|rajasthan|jaipur|agra|delhi|new delhi|mumbai|bangalore|bengaluru|chennai|kolkata|hyderabad|pune|kashmir|ladakh|himachal( pradesh)?|manali|shimla|darjeeling|sikkim|varanasi|rishikesh|udaipur|jaisalmer|pondicherry|puducherry|munnar|ooty|hampi|mysore|mysuru|andaman( islands)?|india|paris|london|rome|venice|florence|tokyo|kyoto|osaka|dubai|abu dhabi|bali|singapore|thailand|bangkok|phuket|japan|france|italy|spain|germany|switzerland|europe|new york|san francisco|sydney|melbourne|maldives|sri lanka|nepal|kathmandu|bhutan|vietnam|egypt|cairo|turkey|istanbul|greece|athens|santorini|amsterdam|berlin|munich|barcelona|madrid|prague|vienna|lisbon|iceland|norway|scotland|ireland|canada|australia|new zealand|mexico|peru|brazil|kenya|south africa)$/i,
+  // a short, generic destination guide (no invented facts about the place)
+  placeGuide(about) {
+    const X = about.replace(/^the\s+/i, '').replace(/\b[a-z]/g, c => c.toUpperCase());
+    return `Here is a quick guide to **${X}** for travelers:\n\n- **Known for:** its landscapes, culture and local food\n- **Must-see:** the old quarters, markets and the best-known viewpoints\n- **Getting around:** trains, buses and taxis link the main towns\n- **Best time to visit:** the cooler and drier months\n- **Where to stay:** from homestays and guesthouses to resorts\n\nWould you like a day-by-day itinerary for ${X}?`;
   },
   // answer "tell me about X" in the same shape as an example answer (bullet count and marker)
   likeExample(example, about) {
