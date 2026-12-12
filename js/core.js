@@ -291,10 +291,10 @@ function toast(msg) {
   t.addEventListener('close', () => t.remove());
   document.body.appendChild(t); requestAnimationFrame(() => { if (t.isConnected) t.open = true; });
 }
-function closeMenu() { $$('ui5-menu.menu').forEach(m => { m.open = false; }); }
+function closeMenu() { $$('ui5-menu.menu').forEach(m => { if (Date.now() - (m._at || 0) > 150) m.open = false; }); }
 function showMenu(anchor, items) {
   $$('ui5-menu.menu').forEach(m => m.remove());
-  const m = document.createElement('ui5-menu'); m.className = 'menu';
+  const m = document.createElement('ui5-menu'); m.className = 'menu'; m._at = Date.now();
   const fns = [];
   m.innerHTML = items.map(i => { if (!i) return '<ui5-menu-separator></ui5-menu-separator>'; fns.push(i.fn); return `<ui5-menu-item text="${esc(i.label)}" ${i.icon ? `icon="${i.icon}"` : ''} ${i.disabled ? 'disabled' : ''} data-i="${fns.length - 1}"></ui5-menu-item>`; }).join('');
   m.addEventListener('item-click', e => { const n = +e.detail.item.dataset.i; m.open = false; setTimeout(() => fns[n] && fns[n](), 0); });

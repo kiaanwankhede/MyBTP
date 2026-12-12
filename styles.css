@@ -958,7 +958,7 @@ ui5-dialog.pe-savedlg .lpf{margin-bottom:1.25rem}
 .oe-ftab td.b{font-family:var(--sapFontBoldFamily,"72-Bold","72",Arial,sans-serif);font-weight:700}
 .oe-ftab .ck{width:2rem;padding-left:0}
 .oe-ftab ui5-slider{width:8rem}
-.oe-flbl{color:var(--muted)}
+.oe-flbl{color:var(--sapContent_LabelColor,#556b82);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:45%}
 .oe-lgl{display:flex;flex-direction:column;align-items:flex-start}
 .oe-code{position:relative;border:1px solid #d9d9d9;border-radius:.25rem;margin-top:.75rem;font-family:"72Mono",Consolas,"Courier New",monospace;font-size:.8125rem;line-height:1.25rem;background:linear-gradient(to right,#f5f6f7 3.25rem,#d9d9d9 3.25rem,#d9d9d9 calc(3.25rem + 1px),#fff calc(3.25rem + 1px))}
 .oe-code pre,.oe-code textarea{margin:0;padding:.375rem .75rem .375rem 4rem;font:inherit;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;tab-size:2}
@@ -1026,3 +1026,5 @@ ui5-dialog.oe-savedlg ui5-input,ui5-dialog.oe-savedlg ui5-combobox{width:100%}
 @media (max-width:1100px){.oe-body{grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(28rem,auto);overflow:auto;gap:1rem}.oe-split{display:none}.oe-left{grid-template-columns:minmax(0,1fr)}.oe-mods{border-right:0;border-bottom:1px solid #e5e5e5;max-height:14rem}}
 .oe-code pre{background:transparent;border:0;border-radius:0;overflow:visible}
 .oe-rbox pre{background:none;border:0;padding:0;border-radius:0}
+.oe-rtab td:first-child { white-space: nowrap; }
+.oe-rtab td.mono-ish { word-break: break-all; }

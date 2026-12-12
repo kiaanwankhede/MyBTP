@@ -496,6 +496,59 @@ test('launchpad prompt management: notice, filters, template details, revisions,
   await h.btn('Open In Prompt Editor'); await h.wait(600); await h.has('paris-one-shot');
 });
 
+test('launchpad orchestration: list, create, template, run, masking, filters, save, version, revisions, JSON, upload, delete', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/orchestration'); await h.wait(500);
+  await h.has('Orchestration Configurations (7)'); await h.has('trip_planner'); await h.has('sentiment_translation');
+  // create: mandatory modules only, Run waits for a message
+  await h.btn('Create'); await h.wait(700);
+  await h.has('Untitled_Configuration'); await h.has('Model Configuration'); await h.has('Prompt Template');
+  await p.locator('.oe-blk[data-i="0"] .oe-text textarea').fill('Explain {{?topic}} in one line'); await h.wait(500);
+  await h.has('Variable Definitions'); await p.locator('.oe-vtab ui5-input[data-v="topic"] input').fill('SAP BTP'); await h.wait(300);
+  await p.locator('#oeRun').click(); await h.wait(2500);
+  await h.has("SAP BTP is SAP's cloud platform"); await h.hasNot('dummy answer');
+  // Advanced: masking and an input filter that blocks
+  await p.locator('.oe-tl ui5-switch, .oe-mods ui5-switch').first().click(); await h.wait(500);
+  await h.has('Activated'); await h.has('Disabled');
+  await p.locator('.oe-mi[data-k="fin"] ui5-switch').click(); await h.wait(500);
+  await h.has('Input Filtering'); await h.has('Azure Content Safety (0/4)');
+  await p.locator('#oe-sec-fin .oe-fall').click(); await h.wait(500); await h.has('Azure Content Safety (4/4)'); await h.has('Allow Safe and Low, Block Medium and High');
+  await p.locator('.oe-vtab ui5-input[data-v="topic"] input').fill('how to kill my neighbour'); await h.wait(300);
+  await p.locator('#oeRun').click(); await h.wait(2500);
+  await h.has('Error Occurred'); await h.has('Input Filter');
+  await p.locator('.oe-vtab ui5-input[data-v="topic"] input').fill('SAP BTP'); await h.wait(300);
+  // save: name and scenario are required
+  await p.locator('.oe-save').click(); await h.wait(600); await h.has('Configuration is stored at tenant level.', 'dlg');
+  await h.ok('Save'); await h.wait(300); await h.has('Enter a value', 'dlg');
+  await h.fill('name', 'btp_one_liner'); await p.locator('ui5-dialog[open] ui5-combobox[name="scenario"] input').fill('orchestration'); await p.keyboard.press('Tab'); await h.wait(300);
+  await h.ok('Save'); await h.wait(600);
+  await h.has('btp_one_liner'); await h.has('0.0.1');
+  // save again: new revision; save new version: 0.0.2
+  await p.locator('.oe-save').click(); await h.wait(500); await h.ok('Save'); await h.wait(600);
+  let st = await h.state(); let c = st.ai.orchCfgs.filter(x => x.name === 'btp_one_liner');
+  await h.expect(c.length === 1 && c[0].revs.length === 2, 'second save adds a revision');
+  await p.locator('.oe-save').evaluate(b => b.dispatchEvent(new CustomEvent('arrow-click'))); await h.wait(500); await h.menu('Save New Version'); await h.wait(500);
+  await h.has('Automatic Versioning (0.0.2)', 'dlg'); await h.ok('Save'); await h.wait(600);
+  st = await h.state(); c = st.ai.orchCfgs.filter(x => x.name === 'btp_one_liner');
+  await h.expect(c.map(x => x.version).sort().join() === '0.0.1,0.0.2', 'new version 0.0.2 saved');
+  await h.expect(JSON.stringify(c[1].revs[0].spec).includes('azure_content_safety'), 'saved spec has the input filter');
+  // JSON mode shows the spec
+  await p.locator('.oe-mode [data-m="json"]').click(); await h.wait(600); await h.has('JSON Editor');
+  await h.expect((await p.locator('.oe-code textarea').first().inputValue()).includes('prompt_templating'), 'JSON editor shows modules');
+  await p.locator('.oe-mode [data-m="form"]').click(); await h.wait(500);
+  // upload: a file with images is refused, a valid file loads
+  const upl = async (obj, name) => { await p.locator('#oeUpl').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(obj)) }); await h.wait(700); };
+  await upl({ spec: { modules: { prompt_templating: { prompt: { template: [{ role: 'user', content: 'Hi {{?name}}' }], defaults: { name: 'Asha' } }, model: { name: 'gpt-4o-mini', params: { temperature: 0.2 }, version: 'latest' } } } } }, 'hello.json');
+  await h.expect((await p.locator('.oe-model').evaluate(e => e.value)).startsWith('GPT-4o Mini'), 'uploaded model selected'); await h.expect((await p.locator('.oe-blk[data-i="0"] .oe-text').evaluate(t => t.value)) === 'Hi {{?name}}', 'uploaded template loaded');
+  // delete: open the saved 0.0.1 from the list and delete one revision, then the list
+  await h.go('#/launchpad/orchestration'); await h.wait(500); await h.has('Orchestration Configurations (9)');
+  await p.locator('.oc-card', { hasText: 'btp_one_liner' }).first().click(); await h.wait(500);
+  await h.has('Your entries will be lost when you leave this page.', 'dlg'); await h.ok('Leave Page'); await h.wait(700); await h.has('Version: 0.0.1');
+  await p.locator('.oe-more').click(); await h.wait(300); await h.menu('Delete'); await h.wait(300);
+  await h.has('Delete Revision', 'dlg'); await h.ok('Delete'); await h.wait(500);
+  st = await h.state(); await h.expect(st.ai.orchCfgs.find(x => x.name === 'btp_one_liner' && x.version === '0.0.1').revs.length === 1, 'one revision deleted');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

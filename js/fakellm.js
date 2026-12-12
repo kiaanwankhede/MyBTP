@@ -37,20 +37,24 @@ const FakeLLM = {
     else if (/\bsentiment\b/.test(p) || (/\bsentiment\b/i.test(sys) && !/json/i.test(sys))) out = FakeLLM.sentiment(raw);
     else if (FakeLLM.wordQuestion(raw)) out = FakeLLM.wordQuestion(raw);
     else if (/(financ\w* clos|period[- ]end clos|month[- ]end clos|special period)/.test(p)) out = FakeLLM.FIN_CLOSE;
-    else if (/translate/.test(p)) out = 'Hier ist die Übersetzung:\n\n> ' + raw.replace(/.*translate[^:]*:?\s*/i, '').slice(0, 160) + '\n\n*(Dummy German translation.)*';
+    else if (/translate/.test(p)) out = FakeLLM.translateAsk(raw) || FakeLLM.wordByWord(raw);
     else if (/(leave request|summary of the leave|employee:)/.test(p)) out = FakeLLM.leaveSummary(raw);
     else if (/(summari[sz]e (the|this|following|it|my|these)|^\s*(please\s+)?summar|tl;dr)/.test(p) && raw.length > 160) out = FakeLLM.summarize(raw);
     else if (/(sick leave|sick days|leave (balance|days|policy)|vacation days|how many leaves)/.test(p) && !opt.grounded) out = "I don't have access to any information about your organization, employment contract, or company policies.\n\nTo find out how many sick days you get, check:\n- Your **employment contract**\n- The **HR portal** or employee handbook\n- Your **HR department** or manager\n\nIs there something general about sick leave policies I can help explain instead?";
     else if (/(sick leave|leave (balance|days|policy)|vacation)/.test(p)) out = 'According to the **leave policy** (leave-policy.pdf, section 3):\n- Full-time employees get **12 days** of sick leave per calendar year.\n- A medical certificate is needed after **2 consecutive days**.\n- Unused sick leave does not carry over.\n\n*Source: retrieved grounding chunks.*';
     else if (/(days in|itinerary|plan .*(trip|days)|visit)/.test(p)) { const d = (raw.match(/(\d+)\s*-?\s*days?/i) || [])[1] || 3; const dest = ((raw.match(/(?:in|to|for)\s+([A-Z][a-zA-Z]+)/) || raw.match(/(?:days?|itinerary|trip)\s+(?:in|at|to|for)\s+([a-z][a-zA-Z]+)/) || [])[1] || 'your destination').replace(/^[a-z]/, c => c.toUpperCase());
       out = /morning/.test(p) && /(budget|food|transport)/.test(p) ? FakeLLM.itinerary(+d, dest) : `## ${d}-day itinerary for ${dest}\n\n` + Array.from({ length: Math.min(+d, 5) }, (_, i) => `**Day ${i + 1}:** ${['Old town walk, local market and a sunset viewpoint', 'Museums in the morning, river or beach in the afternoon', 'Day trip to the hills or a nearby village', 'Food tour and shopping street', 'Slow morning, last souvenirs, departure'][i]}`).join('\n\n') + '\n\n*Tip: book popular sights a day ahead.*'; }
+    else if (FakeLLM.compare(raw)) out = FakeLLM.compare(raw);
+    else if (/(write|draft|compose|prepare).{0,40}\b(e-?mail|mail|letter)\b/.test(p)) out = FakeLLM.email(raw);
+    else if (/(explain|describe|define|what (is|are)|what's|tell me about|overview of|introduction to|meaning of)/.test(p) && FakeLLM.explain(raw)) out = FakeLLM.explain(raw);
     else if (/(summar|tl;dr)/.test(p)) out = '**Summary**\n- The text describes a process with three steps.\n- It names one owner for each step.\n- It asks for a decision by Friday.';
     else if (/(taxation|tax)/.test(p)) out = '## Indian Taxation Overview\n\n### Income Tax\n- Individuals pay on earnings above ₹2.5-5 lakhs annually (depending on age)\n- Corporations pay 25-30% on profits\n- Tax brackets range from 5% to 30%\n\n### GST (Goods & Services Tax)\n- Unified tax of 5%, 12%, 18%, or 28% on most goods and services\n- This is what you\'ll notice when shopping or dining';
     else if (/(company|our (sales|revenue|customers)|my orders)/.test(p) && !opt.grounded) out = "I don't have access to your company's data. Connect a data source through **grounding**, or ask a Joule agent that has the right tools.";
-    else if (/(code|python|function|sql)/.test(p)) out = 'Here is a sketch:\n\n```python\ndef main():\n    print("hello from a dummy model")\n```';
+    else if (/(code|python|function|sql|script|javascript|\bjava\b|abap|\bcds\b|query)/.test(p) && /(write|create|give|generate|show|code|script|function|query|example)/.test(p)) out = FakeLLM.code(raw);
     else if (/json/.test(p) || /json/i.test(sys)) { const ex = FakeLLM.jsonExample(sys) || FakeLLM.jsonExample(raw); out = ex ? JSON.stringify(FakeLLM.fromSchema(ex, raw), null, 2) : '```json\n{\n  "status": "ok",\n  "items": [1, 2, 3]\n}\n```'; }
     else if (/(image of|draw|generate an image|picture of)/.test(p)) out = (m && m.caps.includes('Image Generation')) ? '*(An image would be generated here. MyBTP does not create images.)*' : 'This model generates text only. Pick a model with the **Image Generation** capability in the model library.';
-    else out = `This is a dummy answer from **${mName}**.\n\nIn the real tool, your prompt "${raw.slice(0, 90)}${raw.length > 90 ? '…' : ''}" would be sent to the model through the orchestration service, and its answer would appear here.`;
+    else if (/^\s*how (do|can|should|to)\b/.test(p) && FakeLLM.howTo(raw)) out = FakeLLM.howTo(raw);
+    else out = FakeLLM.general(raw, mName);
     const pt = Math.max(8, Math.round((raw.length + sys.length) / 4)); const rt = Math.max(5, Math.round(out.length / 4));
     return { text: out, promptTokens: pt, responseTokens: rt };
   },
@@ -114,7 +118,7 @@ const FakeLLM = {
     const i = ['German', 'French', 'Spanish', 'Hindi', 'Italian', 'Japanese'].indexOf(lang); const w = FakeLLM.WORDS[String(word).toLowerCase().replace(/[.!?]+$/, '')];
     return w && i >= 0 ? w[i] : `${word} (${lang})`;
   },
-  wordQuestion(raw) { const q = FakeLLM.wordAsk(raw); return q ? `In ${q.lang}, "${q.word}" is **"${FakeLLM.wordIn(q.word, q.lang)}"**.` : ''; },
+  wordQuestion(raw) { const q = FakeLLM.wordAsk(raw); if (q && !FakeLLM.WORDS[q.word.toLowerCase()] && q.word.split(/\s+/).length > 1) return ''; return q ? `In ${q.lang}, "${q.word}" is **"${FakeLLM.wordIn(q.word, q.lang)}"**.` : ''; },
   // sentiment of a message: negative and positive cue words, else neutral (English and German cues)
   sentiment(raw) {
     const t = String(raw || '').toLowerCase();

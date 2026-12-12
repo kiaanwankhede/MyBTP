@@ -95,7 +95,7 @@
 
   /* ---------- content filters ---------- */
   O.AZ = [['hate', 'Hate'], ['self_harm', 'Self-Harm'], ['sexual', 'Sexual'], ['violence', 'Violence']];
-  O.AZ_LABEL = { 0: 'Allow Safe / Block Low, Medium and High', 2: 'Allow Safe and Low / Block Medium and High', 4: 'Allow Safe, Low and Medium / Block High', 6: 'Allow Safe, Low, Medium and High' };
+  O.AZ_LABEL = { 0: 'Allow Safe, Block Low, Medium and High', 2: 'Allow Safe and Low, Block Medium and High', 4: 'Allow Safe, Low and Medium, Block High', 6: 'Allow Safe, Low, Medium and High' };
   O.AZ_DESC = { hate: 'Content that attacks or uses discriminatory language about a person or group because of who they are.', self_harm: 'Content about actions meant to hurt, injure or kill oneself.',
     sexual: 'Content about sexual acts, body parts in a sexual context, or erotic content.', violence: 'Content about physical actions meant to hurt, injure or kill someone or something, and about weapons.' };
   // [regex, severity] per category; the highest match wins
