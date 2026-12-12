@@ -71,3 +71,12 @@ Built from SAP Help "SAP Build Apps: Application Development" (toolbar, pages, c
 - Guessed: the Variables view as a three-column page (the real editor switches the canvas to a variables view), the Integrations list and "Add integration" tiles, the REST "Methods" and "Test" tabs.
 - Guessed: Authentication option texts beyond "SAP BTP authentication"; Theme palette colours and the theme variable names; Build Service page layout, build timings and deploy dialog.
 - Simulated: the preview runs in the browser; data flow functions read and write sample records kept in localStorage (Northwind sample data for the Northwind destination); Scan QR/barcode, Take photo and GPS return simulated values.
+
+## SAP Build Work Zone, standard edition (Site Manager and site)
+Sources: SAP Help "SAP Build Work Zone, standard edition" (Site Directory, Site Settings, Role Assignments, Content Manager, Channel Manager, User Guide: User Actions menu, search, Settings, App Finder, My Space, notifications).
+- The apps that open inside the site are small list-report or inbox screens built for MyBTP. Real apps are whatever the content provider ships (Fiori apps, URLs, UI5 components).
+- My Inbox lists the tasks of the SAP Build Process Automation instances in MyBTP; the real one is the SAP Task Center / My Inbox app.
+- The site logo is a neutral badge with the site's initials (no SAP logo). The real header shows the company logo or SAP logo.
+- The QR code on "Joule Work Mobile App" is a drawn pattern, not a scannable code.
+- Theme Manager is a small dialog here; the real one is the UI theme designer app.
+- Default Values parameters (CompanyCode, Plant, ...) are examples; real ones come from the SAP S/4HANA integration.

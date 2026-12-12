@@ -1265,6 +1265,49 @@ test('build joule: skill editor, inputs, confirmation message, test with timelin
   await h.has('37.5'); await h.has('Agent planning');
 });
 
+test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
+  await h.fresh('#/workzone/sites'); await h.wait(800);
+  await h.has('Site Directory'); await h.has('Employee Hub');
+  // create a site: it opens in Site Settings in edit mode
+  await p.locator('#wzCreateSite').click(); await h.wait(500); await h.fill('name', 'Sales Site'); await h.ok('Create'); await h.wait(600);
+  await h.expect((await p.evaluate(() => location.hash)).startsWith('#/workzone/site-settings/'), 'site settings open');
+  await p.locator('#wzSave').click(); await h.wait(500);
+  let s = await h.state(); await h.expect(s.wz.sites.some(x => x.name === 'Sales Site' && x.settings && x.settings.viewMode), 'site saved with settings');
+  // Content Manager: create a group with one app
+  await h.go('#/workzone/content'); await h.wait(500); await p.locator('#wzCreate').click(); await h.wait(300); await h.menu('Group'); await h.wait(500);
+  await p.locator('#wzF-title input').fill('Sales'); await h.wait(100);
+  await p.locator('ui5-switch[data-assign="Manage Badges"]').click(); await h.wait(150); await p.locator('#wzISave').click(); await h.wait(500);
+  s = await h.state(); await h.expect(s.wz.content.some(c => c.type === 'Group' && c.title === 'Sales' && c.apps.includes('c2')), 'group with app saved');
+  // runtime: space tab, page sections, tiles and cards
+  await h.go('#/workzone/site/site1'); await h.wait(800);
+  await h.has('Internal Sales'); await h.has('Quick Access'); await h.has('Insights'); await h.has('Leave Overview');
+  // search suggestions open the app in place, and Create submits a leave request
+  await p.locator('#wzsQ').fill('lea'); await h.wait(300);
+  await p.locator('#wzsSug [data-app="c1"]').dispatchEvent('mousedown'); await h.wait(700);
+  await h.expect((await p.evaluate(() => location.hash)).endsWith('/app/c1'), 'app opened from search'); await h.has('My Leave Requests (3)');
+  await p.locator('#wzsCreate').click(); await h.wait(400); await h.select('Type', 'Special Leave'); await h.ok('Create'); await h.wait(500);
+  await h.has('My Leave Requests (4)'); s = await h.state(); await h.expect(s.wz.me.recent[0].id === 'c1', 'recent activity tracked');
+  // My Inbox shows process tasks, Approve completes the task
+  await h.go('#/workzone/site/site1/app/c3'); await h.wait(800); await h.has('My Inbox');
+  const before = (await h.state()).build.instances.filter(i => (i.tasks || []).some(t => t.status === 'READY')).length;
+  await p.locator('#wzsApprove').click(); await h.wait(500);
+  s = await h.state(); await h.expect(s.build.instances.filter(i => (i.tasks || []).some(t => t.status === 'READY')).length === before - 1, 'task approved');
+  // App Finder with catalogs
+  await h.go('#/workzone/site/site1/finder'); await h.wait(700); await h.has('All Tiles (3)'); await h.has('HR Apps'); await h.has('SAP Fiori ID:');
+  // Settings: theme
+  await h.go('#/workzone/site/site1'); await h.wait(700); await p.locator('#wzsAvatar').click(); await h.wait(300); await h.menu('Settings'); await h.wait(500);
+  await p.locator('[data-sec="Appearance"]').click(); await h.wait(200); await p.locator('input[value="SAP Evening Horizon"]').evaluate(e => e.click()); await h.wait(200);
+  await p.locator('#wzsSetSave').click(); await h.wait(600);
+  await h.expect(await p.locator('.wzs.t-eh').count() === 1, 'dark theme applied');
+  // Edit Current Page: remove a tile, save personalization
+  await p.locator('#wzsAvatar').click(); await h.wait(300); await h.menu('Edit Current Page'); await h.wait(500);
+  await p.locator('[data-rm="0.0.0"]').click(); await h.wait(300); await p.locator('#wzsSaveEdit').click(); await h.wait(500);
+  s = await h.state(); await h.expect(s.wz.me.pers.pg1 && s.wz.me.pers.pg1[0].cols[0].items.length === 2, 'page personalized');
+  // groups view mode
+  await p.evaluate(() => { S.wz.sites[0].settings.viewMode = 'Groups'; save(); render(); }); await h.wait(500);
+  await h.has('My Work'); await h.has('Sales');
+});
+
 test('build apps: app editor canvas, component library, binding and formula editor, logic canvas, preview runtime, integrations with Northwind, generate pages, navigation, variables, theme, release and build', async (h, p) => {
   await h.fresh('#/build/project/p-app'); await h.wait(1200);
   await h.expect((await p.evaluate(() => location.hash)) === '#/build-apps/p-app', 'lobby project opens the App Editor');
