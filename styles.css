@@ -3148,3 +3148,4 @@ body[data-shell=wzs] #shell{display:none}body[data-shell=wzs] .main{padding:0;ba
 .cf-card .cf-qgrid{border-top:0;padding-top:0}
 .cf-msh{display:flex;align-items:center;gap:.5rem;margin-bottom:.5rem}.cf-msh b{white-space:nowrap;font-size:1rem}.cf-msh ui5-input{width:14rem}
 .is-sh>b{white-space:nowrap;font-size:1rem}.is-sh>ui5-input{width:16rem}
+.cf-ov{display:grid;grid-template-columns:2fr 1fr;gap:1rem}.cf-sec{margin-bottom:1rem}.cf-sec .is-sh h4{margin:0}.cf-sec .is-sh a{margin-left:.75rem}

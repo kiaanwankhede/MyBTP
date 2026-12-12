@@ -101,3 +101,4 @@ Sources: SAP Help (Managing Spaces, Create Spaces, Managing Space Quota Plans, A
 - Log lines and audit event names follow the Cloud Foundry formats (APP/PROC/WEB, audit.app.start), but the dummy writes only a few of them.
 - The layout of the application Overview (Application Information plus Instances table) follows the cockpit's application page; exact field order is partly guessed.
 - The example space quota "small-dev" is seed data for learning.
+- The application Overview follows SAP's December 2025 redesign (Application Details, Memory, Mapped Routes, Instances Configuration, App Instances, Recent Application Logs and Events; Start/Stop/Restart at the top right, Delete only on the Applications page). The autoscaler "dashboard" is a policy dialog in MyBTP.

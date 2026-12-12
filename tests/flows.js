@@ -1290,7 +1290,7 @@ test('cockpit marketplace: entitled tiles by solution, filters, service column w
 
 test('cockpit instances and subscriptions: sections, filters, details column, service key, update, labels, delete, subscription details', async (h, p) => {
   await h.fresh('#/cockpit/sa/sa-ai/instances'); await h.wait(900);
-  await h.has('Subscriptions (2)'); await h.has('Instances (2)'); await h.has('Environments (1)'); await h.has('Creation Succeeded');
+  await h.has('Subscriptions (2)'); await h.has('App Instances (2)'); await h.has('Environments (1)'); await h.has('Creation Succeeded');
   // Service filter
   await p.locator('ui5-select[data-is="svc"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'SAP AI Core' }).filter({ visible: true }).first().click(); await h.wait(400);
   await h.expect(await p.locator('.is-tbl tr[data-row]').count() === 2, 'only the AI Core instance and the environment remain');
@@ -1339,8 +1339,8 @@ test('cockpit cloud foundry: spaces, space quota, deploy, app overview, env, rou
   await h.fill('mem', '256'); await h.ok('Deploy'); await h.wait(400); await h.has('hello');
   s = await h.state(); let app = s.subaccounts.find(x => x.id === 'sa-ai').cf.spaces.find(x => x.name === 'qa').apps.find(a => a.name === 'hello');
   await h.expect(app && app.state === 'Started' && app.mem === 256, 'app should be deployed and started with 256 MB');
-  await h.go('#/cockpit/sa/sa-ai/space/qa/app/hello/overview'); await h.has('Instances (1)');
-  await p.locator('#cfAddInst').click(); await h.wait(400); await h.has('Instances (2)');
+  await h.go('#/cockpit/sa/sa-ai/space/qa/app/hello/overview'); await h.has('App Instances (1)'); await h.has('Mapped Routes'); await h.has('Recent Application Logs and Events');
+  await p.locator('#cfAddInst').click(); await h.wait(400); await h.has('App Instances (2)');
   await p.locator('#cfAddInst').click(); await h.wait(400); await h.has('Not Enough Memory', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
   await h.go('#/cockpit/sa/sa-ai/space/qa/app/hello/env'); await h.has('VCAP_APPLICATION');
   await p.locator('#cfAddEnv').click(); await h.wait(300); await h.fill('k', 'GREETING'); await h.fill('v', 'hi'); await h.ok('Save'); await h.has('GREETING');
