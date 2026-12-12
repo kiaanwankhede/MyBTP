@@ -121,3 +121,9 @@ Sources: SAP Help, Destination Service (Manage Destination Certificates, Certifi
 - Automatic renewal runs when the page opens instead of on SAP's periodic job; thresholds follow the SAP Help table.
 - The "Used By" card in the certificate details is MyBTP's own learning aid.
 - Edge Integration Cell context levels are listed but always 0.
+
+## Cockpit: Cloud Connectors (js/cockpit-cc.js)
+Source: SAP Help, Connectivity > Cloud Connector > Monitoring (cockpit screenshot), Disconnect the Cloud Connector, Renew the Certificate for a Subaccount (Auto Renewal screenshot), Adding and Managing Subaccounts.
+- Matches the screenshots: title, Active connections, Download Authentication Data, Auto Renewal (tooltip text), Auto Refresh, Connected status, Master Instance fields with Force Disconnect, Exposed Back-End Systems columns and empty text.
+- Guessed: one panel per Location ID with the heading "Location ID: …" or "Default Location"; the Shadow Instance card (same fields as master) when high availability is active; the Resources column showing the paths ("/*" or "*" for sub-paths or prefixes); the resources dialog when a row is clicked; the empty state when nothing is connected; the authentication data file name and content (real file content is not documented; it is valid for a few minutes).
+- Seeded connectors: Build-Dev (default location with 3 back ends, PLANT_EU with master and shadow), LeaveApp-Dev (HR_ONPREM). Connecting a new one needs the on-premise Cloud Connector administration UI, which is a separate product and not part of the cockpit.

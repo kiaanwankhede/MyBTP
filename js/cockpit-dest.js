@@ -90,7 +90,7 @@
     if (d.type !== 'HTTP') { ok = false; msg = 'The connection check is available for HTTP destinations only.'; }
     else if (d.proxy === 'PrivateLink') { ok = false; msg = 'The connection check is supported for destinations with proxy type Internet and OnPremise only.'; }
     else if (d.proxy === 'Internet') { if (!host) { ok = false; msg = 'The URL of the destination is not valid.'; } else if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) { ok = false; msg = 'The targeted URL cannot be a private endpoint (for example, localhost).'; } else if (/\.invalid$|^down\./.test(host)) { ok = false; msg = 'Failed to reach the target: the system returned "503: Service Unavailable".'; } else { ok = true; msg = `Connection to "${d.name}" established. Response returned: "200: OK"`; } }
-    else { const cc = (sa.connectors || []).filter(c => (c.loc || '') === (d.loc || '') && c.status !== 'Disconnected');
+    else { const cc = (C.ccList ? C.ccList(sa) : sa.connectors || []).filter(c => (c.loc || '') === (d.loc || '') && c.status !== 'Disconnected');
       if (!cc.length) { ok = false; msg = 'Backend status could not be determined.'; }
       else { const mp = cc.flatMap(c => c.maps || []).find(m => (m.vhost || '').toLowerCase() === host.toLowerCase());
         if (!mp) { ok = false; msg = 'Backend is not available in the list of defined system mappings in Cloud connector'; }

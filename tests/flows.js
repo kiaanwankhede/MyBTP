@@ -1433,6 +1433,23 @@ test('cockpit destination certificates and trust: generate, import, details, use
   await h.go('#/cockpit/sa/sa-build/desttrust'); await h.expect(await p.locator('#dtWarn').count() === 1, 'expiring certificate warning expected');
 });
 
+test('cockpit cloud connectors: connected connectors by location, master and shadow, back-end systems, resources, auto renewal, download, check connection, force disconnect', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-build/connectors'); await h.wait(500);
+  await h.has('Subaccount: Build-Dev - Cloud Connectors'); await h.expect((await p.locator('#ccActive').innerText()).trim() === '2', 'two active connections expected');
+  await h.has('Location ID: PLANT_EU'); await h.has('Shadow Instance'); await h.has('Exposed Back-End Systems'); await h.has('s4h-virtual:44300');
+  await p.locator('.cc-row', { hasText: 's4h-virtual' }).click(); await h.wait(400); await h.has('Path and All Sub-Paths', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  await p.locator('#ccAutoRenew').click(); await h.wait(400); let s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-build').ccAutoRenew === true, 'auto renewal should be on');
+  const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 4000 }), p.locator('#ccDownload').click()]); await h.expect(/authentication_data\.json$/.test(dl.suggestedFilename()), 'authentication data file expected');
+  // an OnPremise destination to the exposed virtual host passes the check
+  await p.evaluate(() => { const sa = S.subaccounts.find(x => x.id === 'sa-build'); sa.dests.push({ name: 'S4H_OP', type: 'HTTP', url: 'http://s4h-virtual:44300/sap/opu/odata/sap/API_BUSINESS_PARTNER', proxy: 'OnPremise', auth: 'NoAuthentication', desc: '', f: {}, props: [] }); save(); });
+  await h.go('#/cockpit/sa/sa-build/destinations/S4H_OP'); await p.locator('#dsCheck').click(); await h.wait(500); await h.has('200: OK', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  // force disconnect the default-location connector: the check now fails
+  await h.go('#/cockpit/sa/sa-build/connectors'); await p.locator('.cc-pnl[data-loc=""] .cc-fd').first().click(); await h.wait(300); await h.ok('Disconnect'); await h.wait(500);
+  await h.expect((await p.locator('#ccActive').innerText()).trim() === '1', 'one active connection expected');
+  await h.go('#/cockpit/sa/sa-build/destinations/S4H_OP'); await p.locator('#dsCheck').click(); await h.wait(500); await h.has('Backend status could not be determined', 'dlg');
+  await h.go('#/cockpit/sa/sa-ai/connectors'); await h.has('No Cloud Connectors connected');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');
