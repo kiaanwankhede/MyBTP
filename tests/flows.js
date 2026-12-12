@@ -658,6 +658,96 @@ test('launchpad administration: quota requests, view settings, scope, create and
   await h.go('#/launchpad/chat'); await h.wait(500); await h.has('Data rules for the AI workshop');
 });
 
+test('launchpad AI Core administration: git repositories, applications and sync, docker secrets, resource groups, object store and generic secrets', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); });
+  const D = () => h.dlg(); const fillIn = async (sel, val) => { await D().locator(sel).locator('input').first().fill(val); await h.wait(120); };
+  const okDis = () => D().locator('ui5-button.ok').evaluate(b => b.disabled);
+  // Git repositories: add (validation, token rule), onboarding, edit, remove
+  await h.go('#/launchpad/git'); await h.wait(400); await h.has('Git Repositories (1)'); await h.has('aicore-pipelines'); await h.has('Completed');
+  await h.btn('Add'); await h.wait(300); await h.expect(await okDis(), 'Add waits for all fields');
+  await fillIn('[data-f="url"]', 'github.com/me/repo'); await fillIn('[data-f="name"]', 'My_Repo'); await fillIn('[data-f="user"]', 'me'); await fillIn('[data-f="tok"]', 'short');
+  await D().locator('ui5-button.ok').click(); await h.wait(300);
+  await h.expect(await D().locator('[data-f="url"]').evaluate(i => i.valueState === 'Negative'), 'bad URL flagged'); await h.expect(await D().locator('[data-f="name"]').evaluate(i => i.valueState === 'Negative'), 'bad name flagged');
+  await fillIn('[data-f="url"]', 'https://github.com/learner-org/aicore-pipelines/'); await fillIn('[data-f="name"]', 'dup'); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  await h.expect(await D().locator('[data-f="url"]').evaluate(i => i.textContent.includes('already been added')), 'same repository detected');
+  await fillIn('[data-f="url"]', 'https://github.com/learner-org/hello-aicore'); await fillIn('[data-f="name"]', 'hello-repo'); await D().locator('ui5-button.ok').click(); await h.wait(400);
+  await h.has('In Progress'); await p.evaluate(() => { const r = S.ai.gitRepos.find(x => x.name === 'hello-repo'); r.created = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500);
+  await h.has('Authentication failed'); let s = await h.state(); await h.expect(s.ai.gitRepos.find(x => x.name === 'hello-repo').status === 'ERROR', 'short token fails');
+  await p.locator('.aa-tile', { hasText: 'hello-repo' }).locator('.aa-edit').click(); await h.wait(300);
+  await h.expect(await D().locator('[data-f="url"]').evaluate(i => i.readonly), 'URL read-only in edit'); await fillIn('[data-f="tok"]', 'ghp_longtoken123'); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  await p.evaluate(() => { const r = S.ai.gitRepos.find(x => x.name === 'hello-repo'); r.created = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500);
+  s = await h.state(); await h.expect(s.ai.gitRepos.find(x => x.name === 'hello-repo').status === 'COMPLETED', 'onboarding completes');
+  await p.locator('.aa-q input').fill('hello'); await h.wait(400); await h.has('Git Repositories (1)'); await p.locator('.aa-q input').fill(''); await h.wait(300);
+  // Applications: create with a bad path, sync error, edit path, manual sync, details, delete
+  await h.go('#/launchpad/apps'); await h.wait(400); await h.has('learning-scenarios-app'); await h.has('Select an Application to view its details');
+  await h.btn('Create'); await h.wait(300); await h.has('Create a new Application', 'dlg');
+  await fillIn('[data-f="name"]', 'hello-app'); await D().locator('ui5-select[data-f="repo"]').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'hello-aicore' }).filter({ visible: true }).click(); await h.wait(300);
+  await fillIn('[data-f="path"]', 'wrong-folder'); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  await p.evaluate(() => { const ap = S.ai.apps.find(x => x.name === 'hello-app'); ap.syncing = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500);
+  await p.locator('.aa-tile', { hasText: 'hello-app' }).click(); await h.wait(500); await h.has('Sync Details'); await h.has('app path does not exist'); await h.has('Missing');
+  await h.btn('Edit'); await h.wait(300); await h.expect(await D().locator('[data-f="name"]').evaluate(i => i.readonly), 'name read-only'); await fillIn('[data-f="path"]', 'hello-pipelines'); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  await p.evaluate(() => { const ap = S.ai.apps.find(x => x.name === 'hello-app'); ap.syncing = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500);
+  await h.has('Synced'); await h.has('Healthy'); await h.has('Sync Details (1)'); await h.has('workflowtemplate.argoproj.io/first-pipeline');
+  await h.btn('Sync'); await h.wait(300); await h.has('is being synced', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  await p.locator('.aa-info').first().click(); await h.wait(300); await p.keyboard.press('Escape');
+  await p.locator('.aa-hc').click(); await h.wait(300); await h.hasNot('Path in Repository:'); await p.locator('.aa-hc').click(); await h.wait(300);
+  await p.locator('.aa-adel').click(); await h.wait(300); await h.ok('Delete'); await h.wait(400); await h.hasNot('hello-app');
+  // Docker registry secrets
+  await h.go('#/launchpad/docker'); await h.wait(400); await h.has('docker-registry-secret');
+  await h.btn('Add'); await h.wait(300); await fillIn('[data-f="name"]', 'my-docker'); await D().locator('ui5-textarea[data-f="sec"] textarea').fill('{"auths": {}}'); await h.wait(150);
+  await D().locator('ui5-button.ok').click(); await h.wait(300); await h.expect(await D().locator('ui5-textarea[data-f="sec"]').evaluate(t => t.textContent.includes('.dockerconfigjson')), 'needs .dockerconfigjson');
+  await D().locator('ui5-textarea[data-f="sec"] textarea').fill('{".dockerconfigjson": "{\\"auths\\":{\\"docker.io\\":{\\"username\\":\\"me\\",\\"password\\":\\"tok\\"}}}"}'); await h.wait(150);
+  await D().locator('ui5-button.ok').click(); await h.wait(400); await h.has('my-docker');
+  await p.locator('.aa-tile', { hasText: 'my-docker' }).locator('.aa-del').click(); await h.wait(300); await h.ok('Remove'); await h.wait(300); await h.hasNot('my-docker');
+  // Resource groups: create with labels and document grounding, provisioning, details, edit, delete; default can't be deleted
+  await h.go('#/launchpad/rgs'); await h.wait(400); await h.has('Resource Groups (2)');
+  await h.expect(await p.locator('.aa-tile', { hasText: 'default' }).first().locator('.aa-del').evaluate(b => b.disabled), 'default cannot be deleted');
+  await h.btn('Create'); await h.wait(300); await fillIn('[data-f="id"]', 'x'); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  await h.expect(await D().locator('[data-f="id"]').evaluate(i => i.valueState === 'Negative'), 'short ID rejected');
+  await fillIn('[data-f="id"]', 'staging'); await D().locator('.aa-ladd').click(); await h.wait(300);
+  await D().locator('.aa-lk input').first().fill('subaccount_id'); await D().locator('.aa-lk input').first().press('Tab'); await h.wait(300); await D().locator('.aa-lv input').first().fill('sa-123'); await h.wait(100);
+  await D().locator('.aa-ladd').click(); await h.wait(300); await D().locator('.aa-lk input').nth(1).fill('document-grounding'); await D().locator('.aa-lk input').nth(1).press('Tab'); await h.wait(400);
+  await D().locator('.aa-lsw').click(); await h.wait(200); await D().locator('ui5-button.ok').click(); await h.wait(400);
+  await h.has('staging'); await h.has('Provisioning');
+  s = await h.state(); let rg = s.ai.rgs.find(r => r.id === 'staging'); await h.expect(rg && rg.grounding && rg.subaccountId === 'sa-123', 'resource group saved with labels');
+  await p.evaluate(() => { const r = S.ai.rgs.find(x => x.id === 'staging'); r.created = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500); await h.hasNot('Provisioning');
+  await p.locator('.aa-tile', { hasText: 'staging' }).click(); await h.wait(500); await h.has('Labels (2)'); await h.has('PROVISIONED'); await h.has('Object Store Secrets (0)');
+  await p.locator('.aa-osadd').click(); await h.wait(400); await h.has('Add Object Store Secret', 'dlg');
+  await fillIn('[data-f="name"]', 'default'); for (const [k, v] of [['bucket', 'my-bucket'], ['endpoint', 's3.eu-central-1.amazonaws.com'], ['region', 'eu-central-1'], ['AWS_ACCESS_KEY_ID', 'AKIA1'], ['AWS_SECRET_ACCESS_KEY', 'secret1']]) await fillIn(`.aa-kvi[data-k="${k}"]`, v);
+  await D().locator('ui5-button.ok').click(); await h.wait(400); await h.has('Object Store Secrets (1)');
+  await p.locator('.aa-redit').click(); await h.wait(300); await h.has('Edit Resource Group', 'dlg'); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  await p.locator('.aa-rdel').click(); await h.wait(300); await h.ok('Delete'); await h.wait(500);
+  s = await h.state(); await h.expect(!s.ai.rgs.some(r => r.id === 'staging') && !s.ai.osSecrets.some(x => x.rg === 'staging'), 'resource group and its secrets deleted');
+  // Object store secrets page: JSON mode, Azure type, edit, remove
+  await h.go('#/launchpad/os'); await h.wait(400); await h.has('Object Store Secrets (1)');
+  await h.btn('Add'); await h.wait(300); await fillIn('[data-f="name"]', 'azure-data');
+  await D().locator('ui5-select[data-f="type"]').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'Azure' }).filter({ visible: true }).click(); await h.wait(400);
+  await h.has('Container URI', 'dlg'); await D().locator('.aa-mode ui5-segmented-button-item[data-m="code"]').click(); await h.wait(300);
+  await D().locator('.aa-code textarea').fill('{"CONTAINER_URI": "https://acc.blob.core.windows.net/c"}'); await h.wait(150); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  await h.expect(await D().locator('.aa-code').evaluate(t => t.textContent.includes('Missing keys')), 'missing keys reported');
+  await D().locator('.aa-code textarea').fill(JSON.stringify({ CONTAINER_URI: 'https://acc.blob.core.windows.net/c', REGION: 'westeurope', CLIENT_ID: 'c', CLIENT_SECRET: 's', STORAGE_ACCESS_KEY: 'k', TENANT_ID: 't', SUBSCRIPTION_ID: 'u' })); await h.wait(150);
+  await D().locator('ui5-button.ok').click(); await h.wait(400); await h.has('azure-data'); await h.has('Object Store Secrets (2)');
+  await p.locator('.aa-tile', { hasText: 'azure-data' }).locator('.aa-del').click(); await h.wait(300); await h.ok('Remove'); await h.wait(300); await h.has('Object Store Secrets (1)');
+  // Generic secrets: grounding secret for SFTP with form fields, JSON secret at tenant scope, edit, remove
+  await h.go('#/launchpad/generic'); await h.wait(400); await h.has('hr-policies-s3');
+  await h.btn('Add'); await h.wait(300); await fillIn('[data-f="name"]', 'files-sftp');
+  await D().locator('ui5-switch[data-f="grounding"]').click(); await h.wait(400); await h.has('Document Repository Type', 'dlg');
+  await D().locator('ui5-select[data-f="type"]').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'SFTP' }).filter({ visible: true }).click(); await h.wait(400);
+  await h.has('Public Key Type', 'dlg'); await h.expect(await okDis(), 'Add waits for the SFTP fields');
+  for (const [k, v] of [['url', 'https://sftp.example.com:22'], ['description', 'Supplier files'], ['user', 'sftpuser'], ['password', 'pw'], ['public_key', 'AAAAC3NzaC1lZDI1NTE5']]) await fillIn(`.aa-kvi[data-k="${k}"]`, v);
+  await D().locator('ui5-button.ok').click(); await h.wait(400); await h.has('files-sftp');
+  s = await h.state(); let gs = s.ai.genericSecrets.find(x => x.name === 'files-sftp'); await h.expect(gs && gs.grounding && gs.repoType === 'SFTP' && /documentRepositoryType: SFTP/.test(gs.labels) && gs.keys.includes('public_key_type'), 'grounding secret saved');
+  await p.locator('.aa-gscope ui5-segmented-button-item[data-v="tenant"]').click(); await h.wait(400); await h.has('Generic Secrets (0)');
+  await h.btn('Add'); await h.wait(300); await fillIn('[data-f="name"]', 'llm-api-key');
+  await h.expect(await D().locator('ui5-switch[data-f="grounding"]').evaluate(x => x.disabled), 'grounding needs a grounding resource group');
+  await D().locator('.aa-code textarea').fill('{"apiKey": "abc"}'); await h.wait(150); await D().locator('ui5-button.ok').click(); await h.wait(400);
+  await h.has('Generic Secrets (1)'); await h.has('llm-api-key');
+  await p.locator('.aa-tile', { hasText: 'llm-api-key' }).locator('.aa-edit').click(); await h.wait(300); await h.has('Edit Generic Secret', 'dlg');
+  await D().locator('.aa-code textarea').fill('{"apiKey": "new"}'); await h.wait(150); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  await p.locator('.aa-tile', { hasText: 'llm-api-key' }).locator('.aa-del').click(); await h.wait(300); await h.ok('Remove'); await h.wait(300); await h.has('Generic Secrets (0)');
+});
+
 test('launchpad optimizations: runs, artifacts, metrics, jobs, evaluation and optimization wizards, comparison, job details, custom metric', async (h, p) => {
   await h.fresh('#/launchpad');
   await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/optimizations'); await h.wait(600);
