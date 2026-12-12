@@ -50,3 +50,15 @@ reconstructed from public SAP tutorials or general knowledge and may differ from
 - Message types follow SAP Help (Text, Illustrated Message, List, Card, plus Status Update and Confirmation). Image choices and the list of illustrations are guessed.
 - Model names per provider are taken from screenshots and help (postfixes Minimal, Low, Auto); the exact list in a real tenant differs by region.
 - The Joule (vibe coding) dialog builds an agent proposal from the project's skills; the real one uses generative AI.
+
+## New Joule Studio and Joule Work (js/jw-*.js)
+Built from SAP's Joule Studio tutorials (HR assistant, AP Invoice Agent extension, collections workbench, n8n incident triage; May–Aug 2026, pre-release screens) and SAP's design-system pages for Joule Work Conversations and Spaces.
+- **Generated content is canned.** The real tool writes new text and code on every run. MyBTP picks one of five example profiles (HR, AP invoice, collections, IT incidents, generic) by keywords in the intent and fills the documents from it.
+- **Timings** in the chat steps are random numbers in the range seen on SAP's screenshots.
+- **Design tab of a plain agent** (no screenshot found): shows the agent, Instructions and Context, Tools, MCP Servers and Hooks, like the extension's Design tab.
+- **Application (CAP) preview** follows the collections workbench screenshot (Aging Dashboard, Reminder Activity); other applications show the same layout.
+- **n8n canvas** is a simplified picture of the workflow; nodes cannot be edited here.
+- **Deploy** offers only the Development environment, as in the tutorials.
+- **Conversations**: Joule's answers come from MyBTP's simple Joule rules plus the agents deployed from the new Joule Studio. Response actions (copy, rate, retry, save to memory, Sources) follow SAP's design-system page; their exact icons are guessed.
+- **Spaces**: no screenshot found. Layout from SAP's design-system description (space list, header with anchor menu and overflow, sections of cards: summary, KPI, table, insight, alert, actions; conversation pane). Cards use this browser's dummy data.
+- **Agent Catalog** dialog is from an earlier Joule Studio screenshot (Sapphire preview); the later tutorials find the agent from the intent instead. Both exist here.

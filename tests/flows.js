@@ -1265,6 +1265,43 @@ test('build joule: skill editor, inputs, confirmation message, test with timelin
   await h.has('37.5'); await h.has('Agent planning');
 });
 
+test('joule studio new: create agent, clarifying questions, intent, requirement, specification, build, try, code, testing, deploy, try now, extension design, conversations, spaces', async (h, p) => {
+  await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
+  await h.has('Ap notification'); await h.has('Create a new solution'); await h.has('n8n Workflow');
+  await p.locator('ui5-button.jw-tcreate', { hasText: 'Create' }).first().click(); await h.wait(500); await h.has('Quick Create');
+  await p.locator('#jwName input').fill('HR Virtual Assistant');
+  await p.locator('#jwIntent textarea').fill('Create an AI agent that acts as an HR virtual assistant, answers employee HR questions, predicts attrition risks using simulated HCM data.');
+  await p.locator('#jwOk').click(); await h.wait(1500);
+  await h.has('Clarifying Questions'); await h.has('Who are the primary users');
+  await p.locator('.jw-qo').first().click(); await p.locator('.jw-submit').last().click(); await h.wait(800);
+  await p.locator('.jw-qo').last().click(); await p.locator('.jw-submit').last().click(); await h.wait(1500);
+  await h.has('Idea Board'); await h.has('Recommended Solution'); await h.has('Intent fit');
+  await p.locator('.jw-lnk', { hasText: 'View details' }).last().click(); await h.wait(300); await h.has('Fit-Gap Analysis');
+  await p.locator('#jwCreateReq').click(); await h.wait(1500); await h.has('Product Requirements Document (PRD)');
+  await p.locator('#jwBuild').click(); await h.menu('Create Specification'); await h.wait(1500); await h.has('Basic Setup'); await h.has('hr-virtual-assistant-agent');
+  await p.locator('#jwBuild').click(); await h.wait(2500); await h.has('Try Your Agent'); await h.has('Complete');
+  await p.locator('#jwTryIn').fill('What is the attrition risk for employee E004?'); await p.locator('#jwTryIn').press('Enter'); await h.wait(500);
+  await h.has('Attrition risk for David Kim'); await h.has('Agent Run');
+  await p.locator('.jw-seg a', { hasText: 'Code' }).click(); await h.wait(400); await h.has('agent.py'); await h.expect((await p.locator('#jwTa').inputValue()).includes('sap/anthropic--claude-4.5-sonnet'), 'agent.py open in the editor');
+  await p.locator('.jw-st', { hasText: 'Testing' }).click(); await h.wait(400); await h.has('Testing Overview'); await h.has('Validation by Artifact');
+  await p.locator('#jwDeploy').click(); await h.wait(400); await p.locator('#jwDepGo').click(); await h.wait(4500);
+  await h.has('Current Deployment'); await h.has('Deploy No. 1'); await h.has('Running');
+  await p.locator('.jw-tbtn', { hasText: 'Try now' }).click(); await h.wait(600); await h.has('v1.0.0');
+  await p.locator('.jw-pchip', { hasText: 'leave' }).click(); await h.wait(500); await h.has('25 days of annual leave');
+  let s = await h.state(); await h.expect(s.js.solutions.some(x => x.name === 'HR Virtual Assistant' && x.status === 'Deployed'), 'agent deployed');
+  // the seeded extension: design tab, MCP server catalog, instructions
+  const ap = s.js.solutions.find(x => x.name === 'Ap notification');
+  await h.go('#/joule-studio/develop/' + ap.id + '/solution'); await h.wait(600); await h.has('Instructions and Context'); await h.has('Post-hooks Catalog');
+  await p.locator('#jwAddSrv').click(); await h.wait(500); await p.locator('.jwDet').last().click(); await h.wait(300); await h.has('validate-tax', 'dlg'); await p.locator('#jwAddM').click(); await h.wait(500);
+  s = await h.state(); await h.expect(s.js.solutions.find(x => x.id === ap.id).ext.mcp.includes('Tax Validator MCP Server'), 'mcp server added');
+  // Conversations: the deployed agent answers; a space is created from a prompt
+  await h.go('#/joule-studio/conversations'); await h.wait(600); await h.has('how can I help');
+  await p.locator('#jwCIn').fill('Show me workforce analytics for the Engineering department'); await p.locator('#jwCIn').press('Enter'); await h.wait(600); await h.has('Workforce analytics');
+  await p.locator('#jwCIn').fill('Create a space for my BTP landscape'); await p.locator('#jwCIn').press('Enter'); await h.wait(600); await h.has('I created the space');
+  await p.locator('ui5-button', { hasText: 'Open space' }).click(); await h.wait(600); await h.has('Overview'); await h.has('Subaccounts');
+  await p.locator('#jwSpIn').fill('add a card for SAP Build projects'); await p.locator('#jwSpIn').press('Enter'); await h.wait(500); await h.has('Added by Joule');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
