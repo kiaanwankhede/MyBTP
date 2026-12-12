@@ -327,13 +327,14 @@ function form(cfg) {
       case 'checks': input = `<div class="checks">${optList(f).map(o => `<div><ui5-checkbox name="${f.name}" data-multi="1" value="${esc(o.v)}" text="${esc(o.l)}" ${(val || []).includes(o.v) ? 'checked' : ''} wrapping-type="Normal"></ui5-checkbox>${o.d ? `<div class="hint" style="margin:-.5rem 0 .25rem 2.25rem">${esc(o.d)}</div>` : ''}</div>`).join('') || '<div class="muted small">Nothing to choose</div>'}</div>`; break;
       case 'file': input = `<ui5-file-uploader id="${id}" name="${f.name}" accept="${esc(f.accept || '')}" placeholder="${esc(val ? (f.fileLabel ? f.fileLabel(v) : v[f.name + '__name'] || 'file loaded') : 'No file chosen')}" data-file="1"><ui5-button icon="upload">Browse…</ui5-button></ui5-file-uploader>${val ? `<div class="hint">Loaded: ${esc(f.fileLabel ? f.fileLabel(v) : v[f.name + '__name'] || 'file')}</div>` : ''}`; break;
       case 'readonly': input = `<div class="ro">${esc(typeof f.value === 'function' ? f.value(v) : val)}</div>`; break;
+      case 'date': input = `<ui5-date-picker id="${id}" name="${f.name}" value-format="yyyy-MM-dd" display-format="medium" value="${esc(val)}" style="width:100%"${vs(f)}>${vsMsg(f)}</ui5-date-picker>`; break;
       case 'month': input = `<input class="native" id="${id}" name="${f.name}" type="month" value="${esc(val)}">`; break;
       default: {
         const T = { number: 'Number', password: 'Password', email: 'Email', url: 'URL', tel: 'Tel' }[f.type] || 'Text';
         input = `<ui5-input id="${id}" name="${f.name}" type="${T}" value="${esc(val)}" placeholder="${esc(f.placeholder || '')}" ${f.readonlyIf && f.readonlyIf(v) ? 'readonly' : ''} ${f.type === 'password' ? '' : 'show-clear-icon'}${vs(f)}>${vsMsg(f)}</ui5-input>`;
       }
     }
-    return `<div class="field ${errs[f.name] ? 'err' : ''}">${lab}${input}${f.hint ? `<div class="hint">${f.hint}</div>` : ''}${errs[f.name] && !/^(text|textarea|select|number|password|email|url|tel|undefined)$/.test(String(f.type)) ? `<div class="errmsg">${esc(errs[f.name])}</div>` : ''}</div>`;
+    return `<div class="field ${errs[f.name] ? 'err' : ''}">${lab}${input}${f.hint ? `<div class="hint">${f.hint}</div>` : ''}${errs[f.name] && !/^(text|textarea|select|number|password|email|url|tel|date|undefined)$/.test(String(f.type)) ? `<div class="errmsg">${esc(errs[f.name])}</div>` : ''}</div>`;
   };
   const allFields = () => steps.flatMap(s => s.fields || []);
   const reviewHtml = () => `<div class="review">${steps.filter((s, i) => !s.review && !(s.skip && s.skip(v)) && (s.fields || []).some(f => f.type !== 'html' && f.label)).map(s => `<h4>${esc(s.title || '')}</h4><div class="kvgrid" style="grid-template-columns:1fr">${(s.fields || []).filter(f => f.type !== 'html' && f.label && (!f.show || f.show(v)) && !f.noReview).map(f => {

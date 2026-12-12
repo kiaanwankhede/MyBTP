@@ -241,6 +241,42 @@ test('cockpit entitlements: directory management and subaccount limits', async (
   await h.btn('Enable Entitlement Management'); await h.ok('Enable'); await h.has('Directory Quota');
 });
 
+
+/* ---------- cockpit: costs and usage ---------- */
+test('cockpit costs: overview, forecast, billing views, details', async (h, p) => {
+  await h.fresh('#/cockpit/ga/usage');
+  await h.has('Monthly Cost Summary'); await h.has('Cost Breakdown');
+  await p.locator('ui5-card', { hasText: '' }).locator('ui5-switch').first().click(); await h.wait(300); await h.has('Total credits');
+  await h.go('#/cockpit/ga/usage?tab=billing'); await h.has('Charged Usage');
+  await p.locator('#main ui5-table-row').first().click(); await h.wait(300); await h.expect(/sel=/.test(p.url()), 'row selection goes into the URL');
+  await p.locator('ui5-select', { hasText: 'List Price' }).click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'Cost Breakdown by Subaccounts' }).filter({ visible: true }).click(); await h.wait(300);
+  await p.locator('ui5-segmented-button-item[tooltip="Table"]').first().click(); await h.wait(300); await h.has('Total');
+  await p.locator('ui5-segmented-button-item', { hasText: 'View by Account' }).click(); await h.wait(300); await h.has('REPORTED-AT-GLOBAL-ACCOUNT-LEVEL');
+  await p.locator('ui5-table-row', { hasText: 'AI-Dev' }).locator('ui5-button[tooltip="Actions"]').click(); await h.wait(200); await h.menu('View Details'); await h.has('Charged Usage', 'dlg'); await h.ok('Close');
+  await h.go('#/cockpit/ga/usage?tab=usage'); await h.has('Free');
+});
+test('cockpit costs: budget create, validate, edit, delete', async (h, p) => {
+  await h.fresh('#/cockpit/ga/usage?tab=budgets');
+  await h.btn('Create'); await h.fill('name', 'AI sandbox budget'); await h.fill('amount', '0'); await h.ok('Create');
+  await h.expect(await h.dlg().locator('[value-state="Negative"]').count() >= 2, 'duplicate name and zero amount rejected');
+  await h.fill('name', 'Small budget'); await h.fill('amount', '50'); await h.ok('Create'); await h.has('Small budget');
+  let s = await h.state(); await h.expect(s.ga.budgets.some(b => b.name === 'Small budget' && b.thresholds.join() === '80,100'), 'budget saved with thresholds');
+  await h.go('#/cockpit/ga/usage'); s = await h.state(); await h.expect(s.ga.notif.items.some(n => /Small budget/.test(n.t)), 'threshold alert notification');
+  await h.go('#/cockpit/ga/usage?tab=budgets'); await p.locator('ui5-table-row', { hasText: 'Small budget' }).locator('ui5-button[tooltip="Actions"]').click(); await h.wait(200); await h.menu('Delete'); await h.ok('Delete'); await h.hasNot('Small budget');
+});
+test('cockpit costs: custom export', async (h, p) => {
+  await h.fresh('#/cockpit/ga/usage');
+  await h.btn('Export'); await h.menu('Custom');
+  const [dl] = await Promise.all([p.waitForEvent('download'), h.ok('Export')]); await h.expect(/costs-and-usage/.test(dl.suggestedFilename()), 'export file');
+});
+test('cockpit usage analytics: subaccount views, directory needs user management', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-ai/usage'); await h.has('Business Application Subscriptions');
+  await h.go('#/cockpit/sa/sa-ai/usage?view=services'); await h.has('Usage (last 12 months)');
+  await h.go('#/cockpit/sa/sa-ai/usage?view=spaces'); await h.has('Space');
+  await h.go('#/cockpit/dir/dir-app/usage'); const s = await h.state(); const d = s.directories.find(x => x.id === 'dir-app');
+  if (!d.manageUsers) await h.has('only for directories that have user management');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

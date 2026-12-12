@@ -260,3 +260,35 @@ h2.sect{font-size:1rem;font-weight:700;margin:1.5rem 0 .75rem;color:var(--sapGro
 .planrow .hint{margin-left:2.25rem}
 .cellc{display:block;min-width:0;max-width:100%}
 .cellc > .row{display:flex;align-items:center}
+/* ---- charts and cost cards ---- */
+.chart{position:relative}
+.chart-svg{width:100%;height:auto;display:block;font-family:var(--sapFontFamily,"72",Arial,sans-serif)}
+.chart-svg .grid{stroke:var(--sapList_BorderColor,#e5e5e5);stroke-width:1}
+.chart-svg .axis{stroke:var(--sapContent_ForegroundBorderColor,#758ca4);stroke-width:1}
+.chart-svg .tick{fill:var(--sapContent_LabelColor,#556b82);font-size:11px}
+.chart-svg .ref{stroke:var(--sapContent_LabelColor,#556b82);stroke-width:1.5;stroke-dasharray:6 4}
+.chart-svg .reflab,.chart-svg .endlab{fill:var(--sapTextColor,#1d2d3e);font-size:11px}
+.chart-tools{display:flex;justify-content:flex-end;margin-bottom:.25rem}
+.chart-foot{display:flex;gap:1.25rem;flex-wrap:wrap;font-size:.75rem;color:var(--sapContent_LabelColor,#556b82);margin-top:.25rem}
+.chart-legend{display:flex;gap:1rem;flex-wrap:wrap}
+.chart-legend i,.chart-est i{display:inline-block;width:.75rem;height:.75rem;border-radius:.125rem;margin-right:.375rem;vertical-align:-1px}
+.chart-est i{background:repeating-linear-gradient(45deg,#168eff 0 3px,#b9dcff 3px 6px)}
+.chart-tip{position:fixed;z-index:1000;background:var(--sapGroup_ContentBackground,#fff);color:var(--sapTextColor,#1d2d3e);border-radius:.5rem;box-shadow:var(--sapContent_Shadow2,0 .5rem 1rem rgba(0,0,0,.2));padding:.5rem .75rem;font-size:.8125rem;line-height:1.4;pointer-events:none;display:none;max-width:22rem}
+table.plain{width:100%;border-collapse:collapse;font-size:.8125rem}
+table.plain th,table.plain td{text-align:left;padding:.375rem .75rem;border-bottom:1px solid var(--line)}
+table.plain th{color:var(--muted);font-weight:400}
+.barlist{display:flex;flex-direction:column;gap:.5rem;margin-top:.75rem}
+.bl-row{display:grid;grid-template-columns:minmax(8rem,14rem) 1fr 6.5rem;gap:.5rem;align-items:center;font-size:.8125rem}
+.bl-lab{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bl-track{height:.75rem}
+.bl-bar{height:100%;background:#168eff;border-radius:0 .25rem .25rem 0}
+.bl-val{text-align:right;white-space:nowrap}
+.ovgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start}
+.ovcard{width:100%}
+.ovcard.wide{grid-column:1 / -1}
+.ovbody{padding:0 1rem 1rem}
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:.75rem 1.5rem;margin:.25rem 0 1rem}
+.kpi-l{font-size:.75rem;color:var(--muted)}
+.kpi-v{font-size:1.375rem;font-weight:600;color:var(--sapTile_TextColor,#1d2d3e)}
+.kpi-s{font-size:.75rem;color:var(--muted)}
+ui5-table-cell ui5-progress-indicator{width:100%}
