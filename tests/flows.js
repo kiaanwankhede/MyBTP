@@ -183,6 +183,64 @@ test('cockpit consent: request, approve incoming', async (h, p) => {
   await h.tab('Incoming'); await h.btn('Approve'); const s = await h.state(); await h.expect(s.ga.consent.some(c => c.dir === 'in' && c.status === 'Approved'), 'approved');
 });
 
+
+/* ---------- cockpit: security and entitlements ---------- */
+test('cockpit security: create user, assign and unassign role collection', async (h, p) => {
+  await h.fresh('#/cockpit/ga/users');
+  await h.btn('Create'); await h.fill('email', 'not-an-email'); await h.ok('Create');
+  await h.expect(await h.dlg().locator('[name="email"][value-state="Negative"]').count() === 1, 'email validated');
+  await h.fill('email', 'new.admin@example.com'); await h.ok('Create'); await h.has('new.admin@example.com');
+  await h.btn('Assign Role Collection'); await h.dlg().locator('ui5-table-row', { hasText: 'System Landscape Administrator' }).locator('ui5-table-cell').first().click(); await h.wait(200);
+  await h.dlg().locator('ui5-table-row', { hasText: 'System Landscape Administrator' }).evaluate(r => { const sel = r.closest('ui5-table').querySelector('ui5-table-selection-multi'); sel.selected = r.getAttribute('row-key'); sel.dispatchEvent(new Event('change', { bubbles: true })); });
+  await h.wait(200); await p.locator('#arok').click(); await h.wait(400);
+  let s = await h.state(); let u = s.ga.users.find(x => x.email === 'new.admin@example.com');
+  await h.expect(u.rcs.includes('System Landscape Administrator'), 'role collection assigned');
+  await p.locator('ui5-table-row', { hasText: 'System Landscape Administrator' }).locator('ui5-button[tooltip="Unassign Role Collection"]').click(); await h.wait(300); s = await h.state(); u = s.ga.users.find(x => x.email === 'new.admin@example.com'); await h.expect(!u.rcs.includes('System Landscape Administrator'), 'unassigned');
+  await h.icon('Delete User'); await h.ok('Delete'); await h.hasNot('new.admin@example.com');
+});
+test('cockpit security: role collection create, edit roles, users, groups', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-ai/rcs');
+  await h.btn('Create'); await h.fill('name', 'AI Team'); await h.fill('desc', 'Team role'); await h.ok('Create');
+  await h.has('AI Team'); await h.btn('Add Role'); await h.dlg().locator('ui5-checkbox[text="Destination Viewer"]').click({ position: { x: 10, y: 10 } }); await h.ok('Add');
+  await p.locator('#nuId input').fill('pat@example.com'); await h.btn('Add', p.locator('.card', { hasText: 'Users (' }));
+  await p.locator('#ngId input').fill('ai-team'); await h.btn('Add', p.locator('.card', { hasText: 'User Groups (' }));
+  await h.btn('Save');
+  const s = await h.state(); const sa = s.subaccounts.find(x => x.id === 'sa-ai'); const rc = sa.rcs.find(r => r.name === 'AI Team');
+  await h.expect(rc.roles.includes('Destination Viewer') && rc.groups[0].group === 'ai-team', 'roles and group saved');
+  await h.expect(sa.users.some(u => u.email === 'pat@example.com' && u.rcs.includes('AI Team')), 'user mapped');
+  await h.btn('Delete'); await h.ok('Delete'); await h.hasNot('AI Team');
+});
+test('cockpit security: global account trust', async (h, p) => {
+  await h.fresh('#/cockpit/ga/trust');
+  await h.btn('Establish Trust'); await p.locator('ui5-dialog[open] ui5-radio-button').first().click(); await h.wait(200); await h.ok('Next Step'); await h.ok('Next Step'); await h.ok('Finish');
+  await h.has('acme-learning-ga-platform');
+  await h.icon('Edit'); await h.check('active', false); await h.ok('Save');
+  const s = await h.state(); await h.expect(s.ga.trust[0].status === 'Inactive', 'default deactivated once another is active');
+});
+test('cockpit entitlements: add plan, quota, save, quota check', async (h, p) => {
+  await h.fresh('#/cockpit/ga/entity-assignments');
+  await h.btn('Edit'); await h.btn('Add Service Plans');
+  await p.locator('#aspq input').fill('translation'); await h.wait(300);
+  await h.dlg().locator('ui5-checkbox[text="default"]').click({ position: { x: 10, y: 10 } }); await h.wait(200); await p.locator('#aspok').click(); await h.wait(300);
+  await h.has('SAP Translation Hub');
+  const row = p.locator('ui5-table-row', { hasText: 'SAP Translation Hub' });
+  for (let i = 0; i < 6; i++) { const b = row.locator('ui5-button[tooltip="Increase"]'); if (await b.evaluate(x => x.disabled)) break; await b.click(); await h.wait(150); }
+  const v = await row.locator('ui5-step-input').evaluate(x => x.value); await h.expect(v === 5, 'quota capped at the global 5, got ' + v);
+  await h.btn('Save'); const s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-ai').ents.some(e => e.svc === 'document-translation' && e.qty === 5), 'saved');
+});
+test('cockpit entitlements: removing a used plan warns, service assignments view', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-ai/entitlements');
+  await h.btn('Edit'); await p.locator('ui5-table-row', { hasText: 'extended' }).locator('ui5-button[tooltip="Remove Service Plan"]').click(); await h.wait(200);
+  await h.btn('Save'); await h.has('still used', 'dlg'); await h.ok('Cancel'); await h.btn('Cancel');
+  await h.go('#/cockpit/ga/service-assignments'); await h.has('SAP AI Core'); await p.locator('ui5-link', { hasText: '1 account' }).first().click(); await h.wait(300); await h.has('AI-Dev', 'dlg'); await h.ok('Close');
+  await p.locator('ui5-segmented-button-item', { hasText: 'Assignments by Service' }).click(); await h.wait(300); await h.has('Global quota');
+});
+test('cockpit entitlements: directory management and subaccount limits', async (h, p) => {
+  await h.fresh('#/cockpit/dir/dir-app/entitlements');
+  await h.has('manages entitlements'); await h.btn('Disable Entitlement Management'); await h.ok('Disable'); await h.has('does not manage entitlements');
+  await h.btn('Enable Entitlement Management'); await h.ok('Enable'); await h.has('Directory Quota');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

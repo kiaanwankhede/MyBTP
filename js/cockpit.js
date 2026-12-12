@@ -63,7 +63,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   function page(ctx) {
     const [lvl = 'ga', id, sub, extra] = ctx.parts;
     if (lvl === 'ga' || !lvl) return gaPage(id || 'home', ctx);
-    if (lvl === 'dir') { const d = DIR(id); if (!d) return missing(); return dirPage(d, sub || 'overview'); }
+    if (lvl === 'dir') { const d = DIR(id); if (!d) return missing(); return dirPage(d, sub || 'overview', extra, ctx); }
     if (lvl === 'sa') { const sa = SA(id); if (!sa) return missing(); return saPage(sa, sub || 'overview', extra, ctx); }
     return missing();
   }
@@ -349,9 +349,11 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   }
 
   /* ================= DIRECTORY ================= */
-  function dirPage(d, p) {
+  const withC = (c, r) => r && typeof r === 'object' ? Object.assign({}, r, { html: c + r.html }) : c + r;
+  function dirPage(d, p, extra, ctx) {
     const subs = S.subaccounts.filter(s => s.dir === d.id);
     const c = crumb(null, d);
+    if (window.Cockpit.DIRP[p]) return withC(c, window.Cockpit.DIRP[p](d, extra, ctx));
     if (p === 'entitlements') return c + (d.manageEnt ? entEditor(d, 'dir-' + d.id) : `<div class="banner info">This directory does not manage entitlements. Subaccounts in it get quota straight from the global account.</div>${btn('Enable Entitlement Management', () => confirmDlg('Entitlements Enablement', 'Quota is allocated to the directory from the global account quota and is then available to its subaccounts. Only one directory in a path can be set to manage entitlements.', () => { d.manageEnt = true; commit('Enabled'); }, 'Enable'), 'primary')}`);
     if (p === 'users') return c + usersPage(d, 'Directory', d.name, [{ name: 'Default identity provider' }]);
     if (p === 'usage') return c + head(`Directory: ${esc(d.name)} - Usage`) + '<div class="empty card">No usage in the selected period.</div>';
@@ -364,6 +366,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   /* ================= SUBACCOUNT ================= */
   function saPage(sa, p, extra, ctx) {
     const c = crumb(sa);
+    if (window.Cockpit.SAP[p]) return withC(c, window.Cockpit.SAP[p](sa, extra, ctx));
     const map = { overview: saOverview, marketplace: extra ? svcDetail : marketplace, instances: extra ? instDetail : instances, spaces: spaces, space: spaceDetail, spacequotas: spaceQuotas, orgmembers: orgMembers, html5, destinations, connectors,
       users: s => usersPage(s, 'Subaccount', s.name), rcs: s => rcsPage(s, 'Subaccount', s.name, 'sa'), rc: (s, e) => rcDetail(s, e, 'sa'), roles: saRoles, trust: saTrust, settings: saSettings, entitlements: s => learn('Assign quota from the global account to this subaccount. Then the service shows up as creatable in the Service Marketplace.') + head(`Subaccount: ${esc(s.name)} - Entitlements`) + entEditor(s, 'sa-' + s.id), usage: saUsage, noaccess };
     const fn = map[p]; return c + (fn ? fn(sa, extra, ctx) : missing());

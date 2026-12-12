@@ -249,3 +249,14 @@ h2.sect{font-size:1rem;font-weight:700;margin:1.5rem 0 .75rem;color:var(--sapGro
 .btile{display:flex;flex-direction:column}
 .btile .meta{flex:1}
 .icon-box ui5-icon{width:1.25rem;height:1.25rem;color:var(--sapAccentColor6,#0057d2)}
+.split.split-wide{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
+.entcard{padding:.75rem 1rem}
+.entcard + .entcard{margin-top:1rem}
+.asp{display:grid;grid-template-columns:20rem 1fr;gap:1.5rem;min-height:26rem}
+.asp-left{border-right:1px solid var(--line);padding-right:1rem;max-height:34rem;overflow:auto}
+.asp-right{max-height:34rem;overflow:auto}
+.planrow{padding:.5rem 0;border-bottom:1px solid var(--line)}
+.planrow.dim{opacity:.6}
+.planrow .hint{margin-left:2.25rem}
+.cellc{display:block;min-width:0;max-width:100%}
+.cellc > .row{display:flex;align-items:center}

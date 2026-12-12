@@ -89,6 +89,10 @@ function render() {
   if (P.notifications) { const n = P.notifications().filter(x => !x.read).length; const sb = $('#shell'); if (sb) sb.notificationsCount = n ? String(n) : ''; }
   const main = $('#main');
   main.innerHTML = `<div class="page ${page.full ? 'full' : ''}">${page.html}</div>`;
+  // a product adds its level breadcrumbs and a page may add its own: join them into one trail
+  const trails = $$('.page > ui5-breadcrumbs.crumbs', main);
+  if (trails.length > 1) { trails.slice(1).forEach(t => { [...t.children].forEach(it => trails[0].appendChild(it)); t.remove(); });
+    const items = [...trails[0].children]; items.forEach((it, i) => { if (i < items.length - 1 && !it.getAttribute('href') && it.dataset.href) it.setAttribute('href', it.dataset.href); }); }
   // learning notes that sit above the page title move just below the title band, so the band stays one piece
   const ph = $('.page > .pagehead', main);
   if (ph) { let anchor = ph; while (anchor.nextElementSibling && (anchor.nextElementSibling.matches('.subline,ui5-tabcontainer.tabs'))) anchor = anchor.nextElementSibling;
@@ -218,7 +222,7 @@ function learn(text, src = 'notes') {
   return `<div class="learn"><ui5-icon name="hint"></ui5-icon><div style="flex:1">${text}</div>${tag}</div>`;
 }
 function crumbs(list) {
-  return `<ui5-breadcrumbs class="crumbs">${list.map((c, i) => `<ui5-breadcrumbs-item ${c.href && i < list.length - 1 ? `href="${c.href}"` : ''}>${esc(c.label)}</ui5-breadcrumbs-item>`).join('')}</ui5-breadcrumbs>`;
+  return `<ui5-breadcrumbs class="crumbs">${list.map((c, i) => `<ui5-breadcrumbs-item data-href="${esc(c.href || '')}" ${c.href && i < list.length - 1 ? `href="${c.href}"` : ''}>${esc(c.label)}</ui5-breadcrumbs-item>`).join('')}</ui5-breadcrumbs>`;
 }
 function head(title, actions = '', sub = '') { return `<div class="pagehead"><h1>${title}</h1><div class="acts">${actions}</div></div>${sub ? `<div class="subline">${sub}</div>` : ''}`; }
 const BTN_DESIGN = { primary: 'Emphasized', ghost: 'Transparent', danger: 'Negative', ok: 'Positive', link: 'Transparent' };
@@ -242,7 +246,7 @@ function badge(text, kind) {
 }
 function table(cols, rows, opt = {}) {
   const headRow = `<ui5-table-header-row slot="headerRow">${cols.map(c => `<ui5-table-header-cell ${c.w ? `width="${esc(c.w)}"` : ''}>${esc(c.h)}</ui5-table-header-cell>`).join('')}</ui5-table-header-row>`;
-  const body = rows.map((r, i) => `<ui5-table-row ${opt.onRow ? `interactive data-cb="${cb(() => opt.onRow(r, i))}"` : ''} ${opt.sel && opt.sel(r) ? 'navigated class="sel"' : ''}>${cols.map(c => `<ui5-table-cell>${c.f(r, i)}</ui5-table-cell>`).join('')}</ui5-table-row>`).join('');
+  const body = rows.map((r, i) => `<ui5-table-row ${opt.onRow ? `interactive data-cb="${cb(() => opt.onRow(r, i))}"` : ''} ${opt.sel && opt.sel(r) ? 'navigated class="sel"' : ''}>${cols.map(c => `<ui5-table-cell><div class="cellc">${c.f(r, i)}</div></ui5-table-cell>`).join('')}</ui5-table-row>`).join('');
   return `<div class="tablewrap"><ui5-table class="t" overflow-mode="Scroll">${headRow}${body}<div slot="noData" class="nodata">${opt.empty || 'No data'}</div></ui5-table></div>`;
 }
 function tabs(list, current, hrefFn) {
