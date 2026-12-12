@@ -332,6 +332,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   }
   function rolesFor(owner, scope) {
     if (scope === 'ga') return [{ name: 'Global Account Admin', app: 'cis-central!b14', tmpl: 'Global_Account_Admin' }, { name: 'Global Account Viewer', app: 'cis-central!b14', tmpl: 'Global_Account_Viewer' }, { name: 'System Landscape Administrator', app: 'cmp!b17875', tmpl: 'GlobalAccount_System_Landscape_Administrator' }, { name: 'System Landscape Viewer', app: 'cmp!b17875', tmpl: 'GlobalAccount_System_Landscape_Viewer' }, { name: 'User and Role Administrator', app: 'xsuaa!t1', tmpl: 'xsuaa_admin' }, { name: 'User and Role Auditor', app: 'xsuaa!t1', tmpl: 'xsuaa_auditor' }, { name: 'Auditlog_Auditor', app: 'auditlog-management!b1', tmpl: 'Auditlog_Auditor' }, { name: 'Usage Data Viewer', app: 'uas!b1', tmpl: 'UsageDataViewer' }, { name: 'Cost Viewer', app: 'uas!b1', tmpl: 'CostViewer' }];
+    if (scope === 'sa' && window.Cockpit.saRoleList) return window.Cockpit.saRoleList(owner);
     const app = []; owner.subs.filter(s => s.status === 'Subscribed').forEach(s => (svc(s.svc).roleCollections || []).forEach(r => app.push({ name: r.name.replace(/_RC$/, ''), app: `${s.svc}!t${(s.svc.length * 37) % 900 + 100}`, tmpl: r.name.replace(/_RC$/, ''), desc: r.desc })));
     return PLATFORM_ROLES.concat(app);
   }
@@ -388,7 +389,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
     const c = crumb(sa);
     if (window.Cockpit.SAP[p]) return withC(c, window.Cockpit.SAP[p](sa, extra, ctx));
     const map = { overview: saOverview, marketplace: extra ? svcDetail : marketplace, instances: extra ? instDetail : instances, spaces: spaces, space: spaceDetail,
-      users: s => usersPage(s, 'Subaccount', s.name), rcs: s => rcsPage(s, 'Subaccount', s.name, 'sa'), rc: (s, e) => rcDetail(s, e, 'sa'), roles: saRoles, trust: saTrust, settings: saSettings, entitlements: s => learn('Assign quota from the global account to this subaccount. Then the service shows up as creatable in the Service Marketplace.') + head(`Subaccount: ${esc(s.name)} - Entitlements`) + entEditor(s, 'sa-' + s.id), usage: saUsage, noaccess };
+      users: s => usersPage(s, 'Subaccount', s.name), rcs: s => rcsPage(s, 'Subaccount', s.name, 'sa'), rc: (s, e) => rcDetail(s, e, 'sa'),  trust: saTrust, settings: saSettings, entitlements: s => learn('Assign quota from the global account to this subaccount. Then the service shows up as creatable in the Service Marketplace.') + head(`Subaccount: ${esc(s.name)} - Entitlements`) + entEditor(s, 'sa-' + s.id), usage: saUsage, noaccess };
     const fn = map[p]; return c + (fn ? fn(sa, extra, ctx) : missing());
   }
   function saOverview(sa, x, ctx) {
@@ -535,10 +536,6 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   }
 
 
-  function saRoles(sa) {
-    return learn('Roles come from <b>role templates</b> that each application defines. Platform roles (cis-local, xsuaa…) are always there; subscribing to an app adds its roles.') +
-      head(`Subaccount: ${esc(sa.name)} - Roles`) + table([{ h: 'Role Name', f: r => `<b>${esc(r.name)}</b>` }, { h: 'Application Identifier', f: r => `<span class="mono">${esc(r.app)}</span>` }, { h: 'Role Template', f: r => esc(r.tmpl) }, { h: 'Description', f: r => esc(r.desc || '') }], rolesFor(sa, 'sa'));
-  }
   function saTrust(sa) {
     return learn('<b>Application users</b> of this subaccount log in through these identity providers. The SAP default IdP is always there. Connect your own <b>SAP Cloud Identity Services (IAS)</b> tenant with Establish Trust, then map IAS groups to role collections.') +
       head(`Subaccount: ${esc(sa.name)} - Trust Configuration`, btn('Establish Trust', () => form({ title: 'Configure Tenant', steps: [

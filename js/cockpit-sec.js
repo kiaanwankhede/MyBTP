@@ -31,6 +31,7 @@
   function rolesOf(owner, lvl) {
     if (lvl === 'ga') return GA_ROLES;
     if (lvl === 'dir') return DIR_ROLES;
+    if (C.saRoleList) return C.saRoleList(owner);
     const app = [];
     owner.subs.filter(s => s.status === 'Subscribed').forEach(s => (svc(s.svc).roleCollections || []).forEach(r => app.push({ name: r.name.replace(/_RC$/, ''), app: `${s.svc}!t${(s.svc.length * 37) % 900 + 100}`, tmpl: r.name.replace(/_RC$/, ''), desc: r.desc })));
     owner.insts.forEach(i => { if (i.svc === 'xsuaa') app.push({ name: `${i.name}_Viewer`, app: `${i.name}!t${(i.name.length * 31) % 900 + 100}`, tmpl: 'Viewer', desc: `Role template of your app ${i.name}` }); });

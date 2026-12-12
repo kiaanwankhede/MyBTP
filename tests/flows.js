@@ -1450,6 +1450,35 @@ test('cockpit cloud connectors: connected connectors by location, master and sha
   await h.go('#/cockpit/sa/sa-ai/connectors'); await h.has('No Cloud Connectors connected');
 });
 
+test('cockpit roles: roles by application, default roles, create role with attributes, add to role collection, detail, edit, delete', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-leave-dev/roles'); await h.wait(500);
+  await h.has('Subaccount: LeaveApp-Dev - Roles'); await h.has('Application Subscriptions Viewer'); await h.has('leave-request'); await h.has('Manager_DE_1000');
+  await h.expect(await p.locator('tr', { hasText: 'Subaccount Admin' }).locator('ui5-button.ro-del[disabled]').count() === 1, 'default role delete should be disabled');
+  // create a role from the Manager template (it has attributes)
+  await p.locator('ui5-button.ro-create').first().click(); await h.wait(500); await h.has('Configure Role Name', 'dlg');
+  await h.fill('name', 'Manager_DE_1000'); await h.btn('Next Step', h.dlg()); await h.wait(300); await h.has('already exists', 'dlg');
+  await h.fill('name', 'Manager_US'); await h.fill('desc', 'US managers'); await h.btn('Next Step', h.dlg()); await h.wait(300);
+  await h.btn('Next Step', h.dlg()); await h.wait(300); await h.has('Enter a value for CostCenter', 'dlg');
+  await h.fill('val_CostCenter', '2000, 2100'); await h.select('src_Country', 'Identity Provider'); await h.fill('val_Country', 'country'); await h.btn('Next Step', h.dlg()); await h.wait(300);
+  await h.dlg().locator('ui5-checkbox', { hasText: 'Subaccount Viewer' }).first().click(); await h.wait(150); await h.btn('Next Step', h.dlg()); await h.wait(300); await h.ok('Finish'); await h.wait(500);
+  let s = await h.state(); let sa = s.subaccounts.find(x => x.id === 'sa-leave-dev'); const r = sa.customRoles.find(x => x.name === 'Manager_US');
+  await h.expect(r && r.attrs.CostCenter.vals.join() === '2000,2100' && r.attrs.Country.src === 'Identity Provider', 'role with attributes expected');
+  await h.expect(sa.rcs.find(x => x.name === 'Subaccount Viewer').roles.includes('Manager_US'), 'role should be in the role collection');
+  // detail
+  await p.locator('a.ro-link', { hasText: 'Manager_US' }).click(); await h.wait(700); await h.has('Role: Manager_US'); await h.has('Identity Provider'); await h.has('leave-request!t4711.Approve');
+  await p.locator('#roEdit').click(); await h.wait(400); await h.select('src_CostCenter', 'Unrestricted'); await h.fill('val_CostCenter', ''); await h.ok('Save'); await h.wait(400);
+  s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-leave-dev').customRoles.find(x => x.name === 'Manager_US').attrs.CostCenter.src === 'Unrestricted', 'attribute should be unrestricted');
+  // a default role can be added to a role collection
+  await h.go('#/cockpit/sa/sa-leave-dev/roles'); await p.locator('#roSearch input').fill('Destination Viewer'); await p.keyboard.press('Enter'); await h.wait(500);
+  await p.locator('tr', { hasText: 'Destination Viewer' }).locator('ui5-button.ro-add').first().click(); await h.wait(400);
+  await h.dlg().locator('ui5-checkbox', { hasText: 'Destination Administrator' }).first().click(); await h.wait(150); await h.ok('Add'); await h.wait(400);
+  s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-leave-dev').rcs.find(x => x.name === 'Destination Administrator').roles.includes('Destination Viewer'), 'default role should be added');
+  // delete the created role: it leaves its role collections too
+  await h.go('#/cockpit/sa/sa-leave-dev/roles/' + encodeURIComponent('leave-request!t4711|Manager_US')); await h.wait(500); await p.locator('#roDelete').click(); await h.wait(300); await h.ok('Delete'); await h.wait(500);
+  s = await h.state(); sa = s.subaccounts.find(x => x.id === 'sa-leave-dev');
+  await h.expect(!sa.customRoles.some(x => x.name === 'Manager_US') && !sa.rcs.some(x => x.roles.includes('Manager_US')), 'role should be gone everywhere');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');

@@ -3192,3 +3192,11 @@ body[data-shell=wzs] #shell{display:none}body[data-shell=wzs] .main{padding:0;ba
 .cc-card h3{font-size:1.125rem;font-weight:400;margin:0 0 .75rem}.cc-fd{display:block;font-size:.875rem;margin-bottom:.25rem;cursor:pointer;color:#0064d9}
 .cc-kvs{display:flex;flex-direction:column;gap:.5rem;font-size:.875rem}.cc-kv{display:grid;grid-template-columns:16.5rem 1fr;gap:1rem}.cc-kv>span:first-child{text-align:right;color:#556b82}
 .cc-tbl th{font-weight:700}.cc-row{cursor:pointer}.cc-row:hover td{background:#f5f6f7}.cc-none{text-align:center;color:#556b82;padding:1rem}.cc-empty{background:#fff;border-radius:.75rem;padding:2rem}
+/* Cockpit: Roles */
+.ro-card .is-sh ui5-input{width:16rem}.ro-tbl td{vertical-align:top}.ro-tbl tr.ro-app td{border-top:1px solid #d9d9d9}.ro-tbl tr:not(.ro-app) td{border-top:1px solid #eef0f2}
+.ro-tbl td:first-child,.ro-tbl td:nth-child(2){border-top-color:transparent}.ro-tbl tr.ro-app td:first-child,.ro-tbl tr.ro-app td:nth-child(2){border-top-color:#d9d9d9}
+.ro-acts{white-space:nowrap}.ro-begin{width:46%}.ro-tbl tr.on td{background:#ebf8ff}
+.ro-tbl{table-layout:fixed;width:100%}.ro-tbl td,.ro-tbl th{font-size:.8125rem;overflow-wrap:anywhere}.ro-tbl th{white-space:normal}
+.ro-tbl th:nth-child(1){width:13%}.ro-tbl th:nth-child(2){width:15%}.ro-tbl th:nth-child(3){width:15%}.ro-tbl th:nth-child(4){width:14%}.ro-tbl th:nth-child(6){width:9%}.ro-tbl th:nth-child(7){width:6.5rem}
+.ro-begin .ro-tbl th{width:auto!important}.ro-tbl .ro-create{font-size:.8125rem}
+.ro-tb{display:flex;gap:.5rem;flex-wrap:wrap;padding:.5rem 0 .25rem}.ro-det .ds-kv>div{word-break:normal;overflow-wrap:anywhere}
