@@ -1069,6 +1069,66 @@ test('build control tower: tiles, environments, env tabs, destinations wizard, s
   await h.go('#/build/control/agents/ag1'); await h.wait(500); await h.has('Jobs Executed');
 });
 
+test('build store: filters, search, sort, package page, add, create from template, update, not entitled', async (h, p) => {
+  await h.fresh('#/build/store'); await h.wait(600); await h.has('Items (14)');
+  await p.locator('.st-facet ui5-checkbox', { hasText: 'Learning Content' }).click(); await h.wait(400); await h.has('Items (2)');
+  await p.locator('.st-facet ui5-checkbox', { hasText: 'Template' }).click(); await h.wait(400); await h.has('Items (1)'); await h.has('MI: Build Your First Automation');
+  await h.go('#/build/store'); await p.locator('ui5-link', { hasText: 'Clear All' }).click(); await h.wait(300);
+  await p.locator('#stQ input').fill('outlook'); await p.locator('#stQ input').press('Enter'); await h.wait(400); await h.has('Items (1)'); await h.has('Outlook SDK');
+  await p.locator('#stQ input').fill(''); await p.locator('#stQ input').press('Enter'); await h.wait(300);
+  // update the store project already in the lobby
+  await h.go('#/build/store/sales-order-approval'); await h.wait(500); await h.has('In Lobby');
+  await h.btn('Update'); await h.ok('Update'); let s = await h.state(); await h.expect(s.build.projects.find(x => x.name === 'SalesOrderApproval').storeVersion === '1.1.0', 'updated to 1.1.0');
+  // ready to use: Add puts it in the lobby
+  await h.go('#/build/store/invoice-extraction'); await h.wait(500); await h.tab('Artifacts'); await h.has('Post Invoice'); await h.tab('Overview');
+  await p.locator('#stAdd').click(); await h.wait(500); s = await h.state(); await h.expect(s.build.projects.some(x => x.storeId === 'invoice-extraction' && x.type === 'Automation'), 'store automation added');
+  await h.go('#/build/store/invoice-extraction'); await h.wait(500); await h.has('In Lobby'); await h.btn('Create from Template'); await h.fill('name', 'SalesOrderApproval'); await h.ok('Create'); await h.has('already exists', 'dlg'); await h.ok('Cancel');
+  // template only: Create from Template
+  await h.go('#/build/store/employee-onboarding'); await h.wait(500); await h.btn('Create from Template'); await h.has('Create Business Process', 'dlg');
+  await h.fill('name', 'OnboardNewHire'); await h.ok('Create'); await h.wait(400); s = await h.state(); const np = s.build.projects.find(x => x.name === 'OnboardNewHire');
+  await h.expect(np && np.source === 'Template' && np.artifacts.some(a => a.kind === 'Process'), 'project from template with a process');
+  // not entitled: Add disabled
+  await h.go('#/build/store/freight-tracking'); await h.wait(500); await h.has('You are not entitled');
+  // SDK goes to the automation SDK list
+  await h.go('#/build/store/sdk-pdf'); await h.wait(500); await p.locator('#stAdd').click(); await h.wait(500); s = await h.state(); await h.expect((s.build.sdks || []).some(x => x.name === 'PDF SDK'), 'sdk added');
+});
+
+test('build monitoring: tiles, instances with filters and actions, logs and context, tasks, jobs, overview, events import, quota, rules', async (h, p) => {
+  await h.fresh('#/build/monitoring'); await h.wait(600); for (const t of ['Process and Workflow Instances', 'Automation Jobs', 'Acquired Events', 'Automation Overview', 'Business Rules', 'Triggers']) await h.has(t);
+  await h.go('#/build/monitoring/instances'); await h.wait(600); await h.has('Items (4)');
+  let s = await h.state(); const procs = s.build.instances.filter(i => i.kind === 'Process');
+  await h.go('#/build/monitoring/instances?status=Completed'); await h.wait(600); await h.has(`Items (${procs.filter(i => i.status === 'Completed').length})`);
+  await h.go('#/build/monitoring/instances?status='); await h.wait(600); await h.has(`Items (${procs.length})`);
+  await p.locator('#monQ input').fill('SO-3f1c'); await p.locator('#monQ input').press('Enter'); await h.wait(400); await h.has('Items (6)');
+  // erroneous instance: retry from Actions
+  await h.go('#/build/monitoring/instances/3f1c2a8e-5b77-11ef-9c1e-eeee0a5d1c02'); await h.wait(600); await h.has('Remaining Retries');
+  await p.locator('#monActs').click(); await h.wait(300); await h.menu('Retry'); await h.wait(300);
+  s = await h.state(); await h.expect(s.build.instances.find(i => i.id.endsWith('c02')).status === 'Running', 'retried instance runs');
+  await p.locator('#monActs').click(); await h.wait(300); await h.menu('Put on Hold'); s = await h.state(); await h.expect(s.build.instances.find(i => i.id.endsWith('c02')).status === 'Suspended', 'on hold');
+  await h.tab('Context'); await h.has('orderId');
+  await h.btn('View Instances'); await h.menu('Task instances'); await h.has('sales.manager@example.com', 'dlg');
+  await h.icon('Edit', h.dlg()); await h.fill('p', 'pat.processor@example.com'); await h.ok('Save'); s = await h.state(); await h.expect(s.build.instances.find(i => i.id.endsWith('c02')).tasks[0].processor === 'pat.processor@example.com', 'task processor set');
+  // jobs: cancel a ready job, retry a failed one, test jobs
+  await h.go('#/build/monitoring/jobs'); await h.wait(600); await h.has('Automation Jobs (12)');
+  await p.locator('#jbTest').click(); await h.wait(400); await h.has('Automation Jobs (13)');
+  await p.locator('ui5-checkbox.jbSel').first().click(); await h.wait(400); await p.locator('#jbCancel').click(); await h.wait(400); await h.ok('Cancel Jobs');
+  s = await h.state(); await h.expect(!s.build.mon.jobs.some(j => j.status === 'Ready'), 'ready job canceled');
+  await h.btn('Retry'); s = await h.state(); await h.expect(s.build.mon.jobs.filter(j => j.status === 'Ready').length === 1, 'retry makes a ready job');
+  // overview with history and dialogs
+  await h.go('#/build/monitoring/overview'); await h.wait(600); await h.has('Ongoing Jobs'); await h.tab('History'); await h.has('Executed Jobs');
+  await h.btn('Logs'); await h.has('Deletion of the job schedule', 'dlg'); await h.ok('Close');
+  await h.btn('Data Export'); await h.has('records will be exported', 'dlg'); await h.ok('Cancel');
+  // acquired events: notifications validation
+  await h.go('#/build/monitoring/events'); await h.wait(600); await h.has('Events (5)');
+  await h.btn('Manage Notifications'); await h.check('on', true); await h.fill('to', 'not-an-email'); await h.ok('Save'); await h.has('Enter valid e-mail addresses', 'dlg');
+  await h.fill('to', 'ops@example.com'); await h.ok('Save'); s = await h.state(); await h.expect(s.build.mon.notif.on && s.build.mon.notif.to === 'ops@example.com', 'notifications saved');
+  // business rules: activate
+  await h.go('#/build/monitoring/rules'); await h.wait(500); await h.has('SupplierRiskRules');
+  await p.locator('ui5-table-row', { hasText: 'SupplierRiskRules' }).locator('ui5-button[tooltip="Actions"]').click(); await h.wait(300); await h.menu('Activate');
+  s = await h.state(); await h.expect(s.build.mon.rules.find(r => r.name === 'SupplierRiskRules').status === 'Active', 'rules activated');
+  await h.go('#/build/monitoring/quota'); await h.wait(500); await h.has('Quota Management');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

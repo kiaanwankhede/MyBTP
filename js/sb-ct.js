@@ -492,5 +492,5 @@
     destinations: dests, 'mail-server': mailServer, 'sap-cloud-alm': cloudAlm, 'external-authentication': extAuth, agents, 'agent-groups': agentGroups, 'agent-attributes': agentAttrs, 'mass-registrations': massRegs, 'agent-update': agentUpdate, 'external-ip-safelist': ipSafelist,
     'document-grounding': docGrounding, orchestration, 'joule-assistants': jouleAssistants };
   SB.pages.control = ctx => { SB.ensure(); ensure(); const [, id, a, b] = ctx.parts; if (!id) return home(); const f = PAGES[id]; return f ? f(a, b) : wrap(illus('NoData', 'Page not found', '', `<ui5-button data-cb="${cb(() => go(H()))}">Control Tower</ui5-button>`)); };
-  SB.ctEnsure = ensure; SB.TITLE = TITLE;
+  SB.ctEnsure = ensure; SB.TITLE = TITLE; SB.ctStart = startDlg;
 })();
