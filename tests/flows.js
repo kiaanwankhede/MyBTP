@@ -1265,6 +1265,60 @@ test('build joule: skill editor, inputs, confirmation message, test with timelin
   await h.has('37.5'); await h.has('Agent planning');
 });
 
+test('build apps: app editor canvas, component library, binding and formula editor, logic canvas, preview runtime, integrations with Northwind, generate pages, navigation, variables, theme, release and build', async (h, p) => {
+  await h.fresh('#/build/project/p-app'); await h.wait(1200);
+  await h.expect((await p.evaluate(() => location.hash)) === '#/build-apps/p-app', 'lobby project opens the App Editor');
+  await h.has('Request leave'); await h.has('Add logic to'); await h.has('ESSENTIALS'); await h.has('PAGE LAYOUT');
+  // add a component from the library, then edit its content with a formula
+  await p.locator('.ba-tile[data-add="Text"]').click(); await h.wait(400);
+  let s = await h.state(); let app = s.build.projects.find(x => x.id === 'p-app').app;
+  await h.expect(app.pages[0].comps.some(c => c.type === 'Text'), 'text component added to the page layout');
+  await p.locator('#baBind-content').click(); await h.wait(300); await p.locator('.ba-btype[data-bt="formula"]').click(); await h.wait(200);
+  await p.locator('#baFormulaBox').click(); await h.wait(300); await p.locator('#baFTa').fill('UPPERCASE("leave balance: ") + 25'); await h.wait(200);
+  await h.expect((await p.locator('#baFRes').innerText()).includes('Expression result type: text'), 'formula validation');
+  await p.locator('#baFSave').click(); await h.wait(200); await p.locator('#baBSave').click(); await h.wait(500);
+  await h.has('LEAVE BALANCE: 25');
+  // logic of the Submit button: the migrated chain plus a new Alert
+  await p.locator('#baTree .ba-tr', { hasText: 'Button 1' }).click(); await h.wait(300);
+  await p.locator('#baAddLogic').click(); await h.wait(500); await h.has('Create record'); await h.has('Component tap');
+  await p.locator('.ba-fitem[data-ff="Alert"]').click(); await h.wait(400);
+  s = await h.state(); app = s.build.projects.find(x => x.id === 'p-app').app;
+  const btn = app.pages[0].comps[0].kids.find(c => c.type === 'Button'); await h.expect(app.pages[0].logic[btn.id].nodes.some(n => n.fn === 'Alert'), 'alert node added');
+  await h.expect(app.pages[0].logic[btn.id].links.length === 3, 'alert connected after the selected node');
+  await p.locator('#baDelNode').click(); await h.wait(300);
+  // preview: two-way bound inputs, tap logic, create record, toast
+  await h.go('#/build-apps/p-app/preview'); await h.wait(800);
+  await p.locator('#baRun input').nth(0).fill('2026-12-20'); await p.locator('#baRun input').nth(1).fill('2026-12-24');
+  await p.locator('#baRun .ba-btn', { hasText: 'Submit' }).click(); await h.wait(700);
+  await h.has('Leave requested from 2026-12-20 to 2026-12-24');
+  s = await h.state(); await h.expect(s.build.projects.find(x => x.id === 'p-app').app.store.LeaveRequest.some(r => r.toDate === '2026-12-24'), 'record created');
+  // integrations: Northwind through a BTP destination, enable Products, generate pages
+  await h.go('#/build-apps/p-app/data/add'); await h.wait(500); await h.has('BTP destinations');
+  await p.locator('[data-dest="northwind"]').click(); await h.wait(600); await h.has('Data entities'); await h.has('CustomerDemographics');
+  await p.locator('.ba-elist [data-ent="Products"]').click(); await h.wait(300); await p.locator('#baEnableEnt').click(); await h.wait(400);
+  await h.has('SHOW 7 MORE FIELDS'); await h.has('Capabilities');
+  await p.locator('#baRT-config').click(); await h.wait(400); await p.locator('#baNewHeader').click(); await h.wait(300); await p.locator('#baHKey').fill('x-api-key'); await p.locator('#baHSave').click(); await h.wait(300); await h.has('x-api-key');
+  await p.locator('#baRT-entities').click(); await h.wait(400); await p.locator('#baGenPages').click(); await h.wait(500); await h.ok('Generate'); await h.wait(800);
+  await h.has('Products'); await h.has('Chai');
+  s = await h.state(); app = s.build.projects.find(x => x.id === 'p-app').app;
+  await h.expect(['Products list', 'Product details', 'New Product'].every(n => app.pages.some(x => x.name === n)), 'list, details and create pages generated');
+  // navigation: two tabs; preview the list and open a details page
+  await h.go('#/build-apps/p-app/nav'); await h.wait(400); await p.locator('#baNavAdd').click(); await h.wait(300); await p.locator('#baNavAdd').click(); await h.wait(300);
+  s = await h.state(); app = s.build.projects.find(x => x.id === 'p-app').app; await h.expect(app.nav.items.length === 2, 'two navigation items');
+  await h.go('#/build-apps/p-app/preview?restart=1'); await h.wait(800);
+  await p.locator('.ba-rttabs a').nth(1).click(); await h.wait(1200); await h.has('Chang');
+  await p.locator('#baRun .ba-li', { hasText: 'Aniseed Syrup' }).click(); await h.wait(1200); await h.has('ProductName: Aniseed Syrup'); await h.has('UnitPrice: 10');
+  // variables and theme
+  await h.go('#/build-apps/p-app/vars'); await h.wait(400); await p.locator('#baAddVar').click(); await h.wait(300); await h.has('appVariable'); await h.has('Variable value type');
+  await p.locator('#baVK-data').click(); await h.wait(300); await h.has('Data variables');
+  await h.go('#/build-apps/p-app/theme'); await h.wait(400); await h.has('SAP Morning Horizon palettes'); await p.locator('#baTh-theme-variables').click(); await h.wait(300); await h.has('$primaryColor');
+  await h.go('#/build-apps/p-app/auth'); await h.wait(300); await h.has('SAP BTP authentication is enabled');
+  // publish: release version, web build
+  await h.go('#/build-apps/p-app/build'); await h.wait(400); await p.locator('#baNewRel').click(); await h.wait(400); await h.ok('Create'); await h.wait(500);
+  await p.locator('#baBuild-web').click(); await h.wait(400); await h.ok('Build'); await h.wait(5200); await h.has('Successful');
+  await p.locator('.baDeploy').first().click(); await h.wait(400); await h.ok('Deploy'); await h.wait(3000); await h.has('cfapps.eu10.hana.ondemand.com');
+});
+
 test('joule studio new: create agent, clarifying questions, intent, requirement, specification, build, try, code, testing, deploy, try now, extension design, conversations, spaces', async (h, p) => {
   await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
   await h.has('Ap notification'); await h.has('Create a new solution'); await h.has('n8n Workflow');

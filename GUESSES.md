@@ -62,3 +62,12 @@ Built from SAP's Joule Studio tutorials (HR assistant, AP Invoice Agent extensio
 - **Conversations**: Joule's answers come from MyBTP's simple Joule rules plus the agents deployed from the new Joule Studio. Response actions (copy, rate, retry, save to memory, Sources) follow SAP's design-system page; their exact icons are guessed.
 - **Spaces**: no screenshot found. Layout from SAP's design-system description (space list, header with anchor menu and overflow, sections of cards: summary, KPI, table, insight, alert, actions; conversation pane). Cards use this browser's dummy data.
 - **Agent Catalog** dialog is from an earlier Joule Studio screenshot (Sapphire preview); the later tutorials find the agent from the intent instead. Both exist here.
+
+## SAP Build Apps App Editor (js/ba-core.js, ba-logic.js, ba-data.js)
+Built from SAP Help "SAP Build Apps: Application Development" (toolbar, pages, components, logic, events, flow functions, formulas, binding, data variables, integrations, navigation, theme) and its screenshots.
+- Guessed: component library groups after ESSENTIALS and the first INPUTS row (Multi-line text field, Toggle, LISTS, MEDIA, LAYOUT, OTHER), most component property names, the STYLE classes and LAYOUT options.
+- Guessed: marketplace items (components and flow functions) are a small sample.
+- Guessed: the binding type list wording, the formula function set (a subset of the real ~400 functions), and the formula editor layout beyond what the screenshots show.
+- Guessed: the Variables view as a three-column page (the real editor switches the canvas to a variables view), the Integrations list and "Add integration" tiles, the REST "Methods" and "Test" tabs.
+- Guessed: Authentication option texts beyond "SAP BTP authentication"; Theme palette colours and the theme variable names; Build Service page layout, build timings and deploy dialog.
+- Simulated: the preview runs in the browser; data flow functions read and write sample records kept in localStorage (Northwind sample data for the Northwind destination); Scan QR/barcode, Take photo and GPS return simulated values.
