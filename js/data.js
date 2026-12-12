@@ -32,8 +32,14 @@ const CATALOG = [
       { name: 'ailaunchpad_aicore_admin_editor', desc: 'SAP AI Core administration apps' },
       { name: 'ailaunchpad_connections_editor', desc: 'Create and edit AI API connections' },
       { name: 'ailaunchpad_mloperations_editor', desc: 'ML Operations apps' }] },
-  { tech: 'document-information-extraction', name: 'SAP Document AI', cat: 'AI', icon: 'DA', desc: 'Extract fields from business documents such as invoices.', plans: [
-    { name: 'default', kind: 'subscription', desc: 'UI application.' }, { name: 'blocks_of_100', kind: 'instance', desc: 'API access, billed per 100 pages.' }] },
+  { tech: 'document-information-extraction', name: 'SAP Document AI', cat: 'AI', icon: 'DA', app: '#/document-ai', roleNeeded: ['Document_Information_Extraction_UI_Document_Viewer', 'Document_Information_Extraction_UI_End_User', 'Document_Information_Extraction_UI_Templates_Admin'],
+    desc: 'Extract header fields and line items from business documents such as invoices, payment advices and purchase orders, with machine learning, templates or generative AI.', plans: [
+    { name: 'default', kind: 'subscription', desc: 'The SAP Document AI basic UI and, with the embedded or premium edition, the workspace. Needs a service instance first.' },
+    { name: 'blocks_of_100', kind: 'instance', desc: 'Base Edition: basic UI and REST APIs, metered in blocks of 100 documents and compute hours. No generative AI or instant learning.' },
+    { name: 'premium_edition', kind: 'instance', desc: 'Premium Edition: basic UI and REST APIs plus the workspace and ODATA V4 APIs, generative AI extraction, instant learning, channels, workflows and transports.' },
+    { name: 'embedded_edition', kind: 'instance', desc: 'Embedded Edition: like premium, metered in requests and users and charged in AI units; needed for the Joule Work integration.' },
+    { name: 'free', kind: 'instance', desc: 'Free: full basic UI and REST API scope for try-outs, 50 document pages per tenant in a rolling 30 days.', free: true }],
+    roleCollections: [{ name: 'Document_Information_Extraction_UI_Document_Viewer', desc: 'View documents in the UI application.' }, { name: 'Document_Information_Extraction_UI_End_User', desc: 'Upload and view documents, and edit extraction results.' }, { name: 'Document_Information_Extraction_UI_Templates_Admin', desc: 'Manage the template and schema lifecycle. Upload and view documents, and edit extraction results.' }] },
   { tech: 'document-translation', name: 'SAP Translation Hub', cat: 'AI', icon: 'TH', desc: 'Machine translation of documents and UI texts.', plans: [
     { name: 'free', kind: 'instance', desc: 'Free tier, community support.', free: true }, { name: 'default', kind: 'instance', desc: 'Paid plan.' }] },
   { tech: 'process-automation', name: 'SAP Build Process Automation', cat: 'SAP Build', icon: 'PA', app: '#/build', roleNeeded: ['ProcessAutomationAdmin', 'ProcessAutomationDeveloper'], desc: 'Workflows, forms, decisions, automations and Joule Studio (classic).', plans: [

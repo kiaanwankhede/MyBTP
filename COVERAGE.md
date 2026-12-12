@@ -9,7 +9,7 @@ Every screen of MyBTP, how closely it follows the real SAP screen, where its det
 
 **Sources used throughout:** SAP Help Portal deliverables (read through help.sap.com/http.svc), SAP tutorials (developers.sap.com), SAP Learning, and the real screenshots in the MyNotes books `sap-btp`, `sap-ai` and `sap-joule`.
 
-Tests: `node tests/flows.js [filter]` (62 tests). The filter is any part of a test name below.
+Tests: `node tests/flows.js [filter]` (65 tests). The filter is any part of a test name below.
 
 ## BTP Cockpit: global account and directories
 
@@ -94,8 +94,20 @@ Tests: `node tests/flows.js [filter]` (62 tests). The filter is any part of a te
 | Site Manager, Content Manager, channels, settings | #/workzone/sites, #/workzone/content | wz-core.js | Matched | Work Zone help (23087135) | 104 | workzone |
 | Site runtime (spaces/pages, App Finder, settings, My Inbox) | #/workzone/site/<id>/… | wz-site.js | Matched | Work Zone help | 101–103 | workzone |
 
+## SAP Document AI (basic UI)
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| App frame (client, Change Client, user menu, languages, help, Built-In Support, settings: Change Instance, UI Settings) | #/document-ai/… | dai-core.js | Matched | SAP Document AI help (22004631); tutorial cp-aibus-dox-ui | 129 | document ai: client… |
+| Documents list (search, sort, filter, delete, download results, import) | #/document-ai/documents | dai-docs.js | Matched | Upload Documents, Display Extraction Results; tutorial cp-aibus-dox-ui | 129 | document ai: upload… |
+| Select Document (document type, schema, version, template, files/folder, fields) | #/document-ai/documents/upload | dai-docs.js | Matched | Upload Documents; tutorial cp-aibus-dox-ui | 130 | document ai: upload… |
+| Extraction results (preview, boxes, confidence ranges, edit, assign field, line items, confirm, troubleshooting) | #/document-ai/documents/<id> | dai-docs.js | Matched | Edit Extraction Results, Confirm; Extracted Header Fields / Line Items | 131–133 | document ai: upload… |
+| Schema Configuration (SAP schemas, create, copy, versions, fields, categories, activate, export/import) | #/document-ai/schemas/… | dai-schema.js | Matched | Schema Configuration pages; tutorial cp-aibus-dox-ui-schema | 134–137 | document ai: schema… |
+| Templates (create, from a document, associated documents, extraction methods, fixed values, detection, export/import) | #/document-ai/templates/… | dai-schema.js | Matched | Template pages; tutorial cp-aibus-dox-ui-template | 138–140 | document ai: schema… |
+| Service in the cockpit (plans, role collections, subscription, instance) | cockpit marketplace | data.js, dai-core.js | From SAP Help | Service Plans; Initial Setup | – | document ai: client… |
+
 ## Not built yet
 
-- SAP Document AI, SAP Integration Suite, SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
+- SAP Document AI workspace mode (next), SAP Integration Suite, SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
 - The on-premise Cloud Connector administration UI (to connect a new Cloud Connector yourself).
 - Practice exercises: to be discussed with Hitesh first.

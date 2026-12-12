@@ -1527,6 +1527,93 @@ test('cockpit settings and encryption: trusted domains, token validity, signing 
   await h.go('#/cockpit/sa/sa-build/encryption'); await h.wait(400); await p.locator('#encDelete').click(); await h.wait(300); await h.has("can't unlink", 'dlg');
 });
 
+/* ---------- SAP Document AI basic UI ---------- */
+async function daiUpload(h, p, files) {
+  const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator('#daiUpAdd').click()]);
+  await fc.setFiles(files.map(n => ({ name: n, mimeType: 'application/octet-stream', buffer: Buffer.from(n.endsWith('.exe') ? 'MZ' : '%PDF-1.4 test') }))); await h.wait(400);
+}
+async function daiSelect(p, id, text) { await p.locator('#' + id).click(); await p.waitForTimeout(300); await p.locator('ui5-option', { hasText: text }).filter({ visible: true }).first().click(); await p.waitForTimeout(400); }
+test('document ai: upload, extraction results, edit with a drawn box, confirm, downloads, delete', async (h, p) => {
+  await h.fresh('#/document-ai'); await h.wait(800); await h.has('Documents ( 3 )'); await h.has('sample-invoice-1.pdf');
+  await p.locator('#daiAdd').click(); await h.wait(500); await h.has('Select Document'); await h.expect(await p.locator('#daiUpSchema').evaluate(e => e.selectedOption.textContent.trim()) === 'SAP_invoice_schema', 'SAP schema proposed'); await h.has('Extraction Fields (46)');
+  await daiUpload(h, p, ['acme-invoice.pdf', 'virus.exe']); await h.has('acme-invoice.pdf'); await h.has('is not supported');
+  await p.locator('#daiUpConfirm').click(); await h.wait(600); await h.has('Documents ( 4 )'); await h.has('PENDING');
+  await h.wait(5500); await h.go('#/document-ai'); await h.wait(500); await h.hasNot('PENDING');
+  let s = await h.state(); let k = Object.keys(s.dai.data)[0]; let d = s.dai.data[k].docs.find(x => x.name === 'acme-invoice.pdf');
+  await h.expect(d.status === 'DONE' && d.res.header.length === 40 && d.res.header.some(x => x.name === 'documentNumber' && /^INV-/.test(x.value)), 'invoice extracted with 40 header fields');
+  await p.locator('.dai-row', { hasText: 'acme-invoice.pdf' }).click(); await h.wait(1200); await h.has('Header Fields (40)'); await h.has('Line Items');
+  await h.expect(await p.locator('.dai-bb').count() > 10, 'bounding boxes drawn on the page preview');
+  // confidence filter
+  await p.locator('.dai-cr', { hasText: '80% - 100%' }).click(); await h.wait(300); const n1 = await p.locator('.dai-rr').count(); await p.locator('.dai-cr.all').click(); await h.wait(300); await h.expect(n1 < await p.locator('.dai-rr').count(), 'filter by confidence range');
+  await p.locator('#daiEdit').click(); await h.wait(600);
+  // draw a box around the payment terms text and assign it to Discount
+  await p.locator('.dai-w', { hasText: 'within' }).first().scrollIntoViewIfNeeded(); await h.wait(300); const tb = await p.locator('.dai-w', { hasText: 'within' }).first().boundingBox();
+  await p.mouse.move(tb.x - 2, tb.y - 2); await p.mouse.down(); await p.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 4 }); await p.mouse.move(tb.x + tb.width + 2, tb.y + tb.height + 2, { steps: 4 }); await p.mouse.up(); await h.wait(500);
+  await h.expect(await p.locator('ui5-popover.dai-af[open]').count() === 1, 'Assign Field popover'); await daiSelect(p, 'daiAfField', 'Discount'); await p.locator('#daiAfApply').click(); await h.wait(500);
+  await p.locator('#daiSave').click(); await h.wait(500);
+  s = await h.state(); d = s.dai.data[k].docs.find(x => x.name === 'acme-invoice.pdf'); const disc = d.res.header.find(x => x.name === 'discount');
+  await h.expect(/within/.test(disc.value) && disc.box && disc.conf === 1, 'drawn value assigned to discount: ' + disc.value);
+  const [dl] = await Promise.all([p.waitForEvent('download'), (async () => { await p.locator('#daiDlRes').click(); await h.wait(300); await h.menu('json'); })()]);
+  await h.expect(/acme-invoice\.json$/.test(dl.suggestedFilename()), 'json download');
+  await p.locator('#daiEdit').click(); await h.wait(400); await p.locator('#daiConfirm').click(); await h.wait(400); await h.has("You can't change the values after confirming them", 'dlg'); await h.ok('Confirm'); await h.wait(500);
+  s = await h.state(); d = s.dai.data[k].docs.find(x => x.name === 'acme-invoice.pdf'); await h.expect(d.status === 'CONFIRMED' && d.res.header.filter(x => x.value).every(x => x.conf === 1), 'confirmed with confidence 1');
+  await h.expect(s.dai.data[k].learn && Object.keys(s.dai.data[k].learn['sap-inv'] || {}).includes('discount'), 'instant learning remembered the corrected field');
+  const [tz] = await Promise.all([p.waitForEvent('download'), p.locator('#daiTrouble').click()]); await h.expect(/troubleshooting\.zip$/.test(tz.suggestedFilename()), 'troubleshooting zip');
+  // delete from the list
+  await h.go('#/document-ai/documents'); await h.wait(500); await p.locator('.dai-row', { hasText: 'acme-invoice.pdf' }).locator('ui5-checkbox').click(); await h.wait(300);
+  await p.locator('#daiDel').click(); await h.wait(300); await h.ok('OK'); await h.wait(400); await h.has('Documents ( 3 )');
+});
+test('document ai: schema with fields and versions, template from a document, template detection', async (h, p) => {
+  await h.fresh('#/document-ai/schemas'); await h.wait(800); await h.has('SAP_invoice_schema'); await h.has('You cannot delete SAP schemas');
+  await p.locator('#daiSchCreate').click(); await h.wait(400); await h.fill('name', 'po_schema'); await h.select('doc', 'Purchase Order'); await h.ok('Create'); await h.wait(600);
+  await h.has('po_schema'); await h.expect(await p.locator('#daiSchAct[disabled]').count() === 1, 'Activate disabled without fields');
+  await p.locator('#daiAdd-h').click(); await h.wait(500); await daiSelect(p, 'daiF-ext', 'documentNumber'); await p.locator('#daiFSave').click(); await h.wait(500);
+  await p.locator('#daiAdd-h').click(); await h.wait(500); await p.locator('#daiF-name input').fill('vendorName'); await p.locator('#daiF-label input').fill('Vendor'); await daiSelect(p, 'daiF-setup', 'manual'); await p.locator('#daiFSave').click(); await h.wait(500);
+  await p.locator('#daiAdd-l').click(); await h.wait(500); await daiSelect(p, 'daiF-ext', 'description'); await p.locator('#daiFSave').click(); await h.wait(500);
+  let s = await h.state(); let k = Object.keys(s.dai.data)[0]; let sch = s.dai.data[k].schemas.find(x => x.name === 'po_schema');
+  await h.expect(sch.versions[0].header.length === 2 && sch.versions[0].line.length === 1 && sch.versions[0].status === 'DRAFT', 'fields added, status DRAFT');
+  await p.locator('#daiSchAct').click(); await h.wait(500); await h.has('ACTIVE');
+  await p.locator('#daiSchMore').click(); await h.wait(300); await h.menu('Create Version'); await h.wait(500); await h.has('2 of 2');
+  s = await h.state(); sch = s.dai.data[k].schemas.find(x => x.name === 'po_schema'); await h.expect(sch.versions[1].status === 'DRAFT', 'version 2 draft');
+  // template
+  await h.go('#/document-ai/templates'); await h.wait(500); await h.has('Templates ( 0 )'); await p.locator('#daiTplAdd').click(); await h.wait(500);
+  await h.fill('name', 'po_template'); await h.select('schema', 'po_schema'); await h.ok('Create'); await h.wait(700); await p.locator('#daiTplOk').click(); await h.wait(600);
+  await h.has('po_template'); await h.has('DRAFT'); await h.expect(await p.locator('#daiTplAct[disabled]').count() === 1, 'Activate disabled without documents');
+  // upload a purchase order with the new schema and associate it with the template
+  await h.go('#/document-ai/documents/upload'); await h.wait(600); await daiSelect(p, 'daiUpType', 'Purchase Order'); await daiSelect(p, 'daiUpSchema', 'po_schema');
+  await daiUpload(h, p, ['po-77.pdf']); await p.locator('#daiUpConfirm').click(); await h.wait(6000);
+  await h.go('#/document-ai'); await h.wait(400); await p.locator('.dai-row', { hasText: 'po-77.pdf' }).click(); await h.wait(1200);
+  await p.locator('#daiEdit').click(); await h.wait(500);
+  const vi = await p.evaluate(() => { const d = DAI.store().docs.find(x => x.name === 'po-77.pdf'); return d.blocks.findIndex(b => b.k === 'vendor.name'); }); await p.locator('.dai-w').nth(vi).scrollIntoViewIfNeeded(); await h.wait(300); const nb = await p.locator('.dai-w').nth(vi).boundingBox();
+  await p.mouse.move(nb.x - 2, nb.y - 2); await p.mouse.down(); await p.mouse.move(nb.x + nb.width + 2, nb.y + nb.height + 2, { steps: 5 }); await p.mouse.up(); await h.wait(500);
+  await daiSelect(p, 'daiAfField', 'Vendor'); await p.locator('#daiAfApply').click(); await h.wait(400); await p.locator('#daiSave').click(); await h.wait(500);
+  await p.locator('#daiAddTpl').click(); await h.wait(400); await h.ok('Add'); await h.wait(500);
+  await h.go('#/document-ai/templates'); await h.wait(400); await p.locator('.dai-row', { hasText: 'po_template' }).click(); await h.wait(500); await h.has('Associated Documents (1)');
+  await h.wait(3200); await h.go((await p.evaluate(() => location.hash))); await h.wait(500); await p.locator('#daiTplAct').click(); await h.wait(400); await h.has('ACTIVE');
+  s = await h.state(); const tp = s.dai.data[k].templates[0]; await h.expect(tp.anchors.vendorName === 'vendor.name', 'template knows where vendorName is');
+  // a second upload of the same layout: Detect automatically finds the template and the manual field is filled from it
+  await h.go('#/document-ai/documents/upload'); await h.wait(600); await daiSelect(p, 'daiUpType', 'Purchase Order'); await daiSelect(p, 'daiUpSchema', 'po_schema'); await daiSelect(p, 'daiUpTpl', 'Detect automatically');
+  await daiUpload(h, p, ['po-77.pdf']); await p.locator('#daiUpConfirm').click(); await h.wait(6000);
+  s = await h.state(); const d2 = s.dai.data[k].docs[0]; await h.expect(d2.tpl === tp.id && d2.res.header.find(x => x.name === 'vendorName').value, 'template detected and manual field extracted');
+  // a schema with a template cannot be deactivated
+  await h.go('#/document-ai/schemas/' + sch.id + '?v=1'); await h.wait(500); await p.locator('#daiSchDeact').click(); await h.wait(300); await h.has("You can't deactivate", 'dlg');
+});
+test('document ai: client, instance, UI settings, categories, language, built-in support, access', async (h, p) => {
+  await h.fresh('#/document-ai'); await h.wait(800);
+  await p.locator('#daiChangeClient').click(); await h.wait(400); await p.locator('ui5-dialog[open] ui5-li', { hasText: 'test' }).click(); await h.wait(600); await h.has('Documents ( 0 )'); await h.has('test (c_00)');
+  await p.locator('#daiSettings').click(); await h.wait(300); await h.menu('UI Settings'); await h.wait(400);
+  await p.locator('ui5-dialog[open] ui5-li', { hasText: 'Feature Activation' }).click(); await h.wait(300); await p.locator('#daiCats').click(); await h.wait(200); await h.ok('Apply'); await h.wait(400);
+  let s = await h.state(); await h.expect(s.dai.ui.cats === true, 'schema field categories on');
+  await h.go('#/document-ai/schemas/sap-inv'); await h.wait(500); await h.has('Categories');
+  await p.locator('#daiUser').click(); await h.wait(300); await h.menu('Languages'); await h.wait(400); await p.locator('ui5-dialog[open] ui5-li', { hasText: 'German' }).click(); await h.wait(200); await h.ok('Apply'); await h.wait(500);
+  await h.go('#/document-ai/documents'); await h.wait(400); await h.has('Dokumente');
+  await p.locator('#daiSupport').click(); await h.wait(300); await p.locator('#daiBisQ input').fill('template'); await p.locator('#daiBisQ input').press('Enter'); await h.wait(300);
+  await h.expect(await p.locator('.dai-bis .dai-bisl', { hasText: 'Add Template' }).count() >= 1, 'support search finds Add Template');
+  // without a role collection the app shows Permission Denied
+  await p.evaluate(() => { const sa = S.subaccounts.find(x => x.id === 'sa-ai'); sa.users.find(u => u.email === S.me.email).rcs = sa.users.find(u => u.email === S.me.email).rcs.filter(r => !/Document_Information/.test(r)); save(); });
+  await h.go('#/document-ai'); await h.wait(500); await h.has('Permission Denied');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');

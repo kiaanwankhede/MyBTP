@@ -37,6 +37,6 @@ Products.home = {
         <span class="small muted">See <a href="GUESSES.md">GUESSES.md</a> for what is guessed.</span></div>`;
   },
 };
-loadState(); save();
+loadState(); (window.AFTER_LOAD || []).forEach(f => { try { f(); } catch (e) { console.error(e); } }); save();
 if (localStorage.getItem('btp-dummy-nolearn')) document.body.classList.add('nolearn');
 render();

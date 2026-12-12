@@ -45,7 +45,7 @@ function loadState() {
   S = seedState();
 }
 function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* private mode */ } }
-function resetState() { localStorage.removeItem(STORE_KEY); S = seedState(); save(); }
+function resetState() { localStorage.removeItem(STORE_KEY); S = seedState(); (window.AFTER_LOAD || []).forEach(f => { try { f(); } catch (e) { console.error(e); } }); save(); }
 function commit(msg) { save(); render(); if (msg) toast(msg); }
 
 /* ---------------- router ---------------- */
@@ -326,7 +326,7 @@ function form(cfg) {
   const v = Object.assign({}, cfg.values || {});
   steps.forEach(s => (s.fields || []).forEach(f => { if (v[f.name] === undefined) v[f.name] = f.value !== undefined ? (typeof f.value === 'function' ? f.value(v) : f.value) : (f.type === 'checks' ? [] : f.type === 'checkbox' || f.type === 'switch' ? false : ''); }));
   let idx = 0; let errs = {};
-  const { ov, d, close } = dialogShell(cfg.title, cfg.size);
+  const { ov, d, close } = dialogShell(cfg.title, cfg.size); if (cfg.cls) d.classList.add(...cfg.cls.split(" "));
   const optList = f => (typeof f.options === 'function' ? f.options(v) : f.options || []).map(o => typeof o === 'object' ? o : { v: o, l: o });
   const vs = f => errs[f.name] ? ` value-state="Negative"` : '';
   const vsMsg = f => errs[f.name] ? `<div slot="valueStateMessage">${esc(errs[f.name])}</div>` : '';
