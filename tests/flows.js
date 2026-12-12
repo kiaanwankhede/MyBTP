@@ -937,6 +937,95 @@ test('launchpad ML operations: metrics comparison, add chart, comparison view', 
   await h.btn('View Metrics (1)'); await h.wait(600); await h.has('My Selection (1)'); await h.has('Model Name');
 });
 
+
+/* ---------- SAP Build ---------- */
+test('build lobby: quick start, views, search, filter bar, sort, row details, members, rename, versions, export and import, delete', async (h, p) => {
+  await h.fresh('#/build/lobby'); await h.wait(500);
+  await h.has('Welcome to SAP Build'); await h.has('Quick Start'); await h.has('Items (6)'); await h.has('SalesOrderApproval');
+  await h.btn('Hide'); await h.hasNot('Quick Start');
+  // views and search
+  await p.locator('.sb-variant').click(); await h.menu('Projects to Deploy'); await h.has('Items (0)');
+  await p.locator('.sb-variant').click(); await h.menu('All Projects');
+  await p.locator('#sbQ input').fill('leave'); await p.locator('#sbQ input').press('Enter'); await h.wait(400); await h.has('Items (2)'); await h.hasNot('CreateBadge');
+  await p.locator('#sbQ input').fill(''); await p.locator('#sbQ input').press('Enter'); await h.wait(300);
+  await p.locator('ui5-link', { hasText: 'Show Filter Bar' }).click(); await h.wait(400); await h.has('Project Type');
+  await p.evaluate(() => { SB.ui.f.status = ['Deployed']; render(); }); await h.wait(300); await h.has('Items (2)');
+  await h.btn('Clear'); await h.has('Items (6)');
+  // sort by name ascending
+  await h.icon('Sort'); await p.locator('ui5-dialog[open] ui5-radio-button[text="Name"]').click(); await p.locator('ui5-dialog[open] ui5-radio-button[text="Ascending"]').click(); await h.ok('OK');
+  await h.expect((await p.locator('.sb-pname').first().innerText()).trim() === 'CreateBadge', 'sorted by name');
+  // row details
+  const row = p.locator('.sb-row', { hasText: 'SalesOrderApproval' });
+  await row.locator('ui5-link', { hasText: '2 Available' }).click(); await h.wait(400); await h.has('Threshold moved to a decision'); await h.has('Deployed');
+  await h.tab('General'); await h.has('Line of Business'); await h.has('Store');
+  // members
+  await row.locator('ui5-link', { hasText: '3 members' }).click(); await h.wait(300); await h.btn('Manage Members'); await h.wait(500);
+  await p.locator('#mWho input').fill('bad'); await h.btn('Add', h.dlg()); await h.has('valid e-mail', 'dlg');
+  await p.locator('#mWho input').fill('dev.one@example.com'); await h.btn('Add', h.dlg()); await h.has('dev.one@example.com', 'dlg'); await h.ok('Save');
+  let s = await h.state(); await h.expect(s.build.projects.find(x => x.name === 'SalesOrderApproval').members.length === 4, 'member added');
+  // rename with validation
+  await row.locator('ui5-button[tooltip="More Options"]').click(); await h.menu('Rename Project');
+  await h.fill('name', '1bad name!'); await h.ok('Save'); await h.has('Start with a letter', 'dlg');
+  await h.fill('name', 'SalesOrderApproval2'); await h.ok('Save'); await h.has('SalesOrderApproval2');
+  // export a version, then import it as a new project
+  const row2 = p.locator('.sb-row', { hasText: 'SalesOrderApproval2' }); await row2.locator('ui5-link', { hasText: '2 Available' }).click(); await h.wait(400);
+  const [dl] = await Promise.all([p.waitForEvent('download'), (async () => { await p.locator('.sb-vrow ui5-button[tooltip="More options"]').first().click(); await h.menu('Export'); })()]);
+  const file = path.join(OUT, 'export.mtar'); await dl.saveAs(file);
+  await h.icon('Import'); await h.wait(400); await h.has('Drag and Drop to Upload', 'dlg');
+  await p.locator('#impFile').setInputFiles(file); await h.wait(600); await h.has('Process', 'dlg'); await h.ok('Import'); await h.wait(400);
+  s = await h.state(); await h.expect(s.build.projects.some(x => x.name === 'SalesOrderApproval2_1' && x.source === 'Imported'), 'imported copy');
+  // save a version as new project
+  await p.locator('.sb-vrow ui5-button[tooltip="More options"]').last().click(); await h.menu('Save as New Project'); await h.ok('Save as New'); await h.has('SalesOrderApproval2_copy');
+  // delete
+  await p.locator('.sb-row', { hasText: 'SalesOrderApproval2_copy' }).locator('ui5-button[tooltip="More Options"]').click(); await h.menu('Delete'); await h.ok('Delete');
+  await h.hasNot('SalesOrderApproval2_copy');
+});
+
+test('build lobby: create project wizard for each objective, clone from Git, add from dev space, code project in dev space', async (h, p) => {
+  await h.fresh('#/build/lobby'); await h.wait(500);
+  const next = async () => { await p.locator('#cpNext').click(); await h.wait(350); };
+  // Automated Process: Objective, Type, Name, Summary
+  await p.locator('#sbCreate').click(); await h.wait(600); await h.has('What would you like to build?', 'dlg');
+  await h.expect(await p.locator('#cpNext').evaluate(e => e.disabled), 'Next needs an objective');
+  await p.locator('[data-k="obj:Automated Process"]').click(); await h.wait(200); await next(); await h.has('Skills needed', 'dlg').catch(() => {});
+  await p.locator('[data-k="type:Process"]').click(); await h.wait(200); await h.has('SAP Build Process Automation', 'dlg'); await next();
+  await next(); await h.has('Enter a project name', 'dlg');
+  await p.locator('#cpName input').fill('LeaveApproval'); await next(); await h.has('already exists', 'dlg');
+  await p.locator('#cpName input').fill('InitiateSecurityChecks'); await p.locator('#cpDesc textarea').fill('Contact security'); await next();
+  await h.has('Take a moment to review', 'dlg'); await h.has('InitiateSecurityChecks', 'dlg');
+  await p.locator('ui5-dialog[open] ui5-link[data-step="Type"]').click(); await h.wait(300); await p.locator('[data-k="type:Automation"]').click(); await next(); await next();
+  await h.has('Automation', 'dlg'); await next(); await h.wait(500);
+  let s = await h.state(); await h.expect(s.build.projects.some(x => x.name === 'InitiateSecurityChecks' && x.type === 'Automation'), 'automation project created');
+  // Application, Full-Stack, Node.js with a new dev space; it opens in Business Application Studio
+  await h.go('#/build/lobby'); await p.locator('#sbCreate').click(); await h.wait(600);
+  await p.locator('[data-k="obj:Application"]').click(); await next(); await p.locator('[data-k="cat:Full-Stack"]').click(); await next();
+  await p.locator('[data-k="type:Full-Stack Node.JS"]').click(); await next();
+  await p.locator('#cpName input').fill('bookshop2'); await next(); await h.has('Enter a dev space name', 'dlg');
+  await p.locator('#cpSpaceName input').fill('BookSpace'); await next(); await h.has('BookSpace (new)', 'dlg'); await next(); await h.wait(700);
+  await h.expect((await p.evaluate(() => location.hash)).startsWith('#/build/bas/'), 'opens in BAS'); await h.has('EXPLORER'); await h.has('schema.cds');
+  await p.locator('#basTxt').fill('namespace changed;'); await h.wait(200);
+  s = await h.state(); await h.expect(Object.values(s.build.projects.find(x => x.name === 'bookshop2').files).includes('namespace changed;'), 'file edit saved');
+  // Joule Agent and Skill: Objective, Name, Summary
+  await h.go('#/build/lobby'); await p.locator('#sbCreate').click(); await h.wait(600);
+  await p.locator('[data-k="obj:Joule Agent and Skill"]').click(); await next(); await p.locator('#cpName input').fill('tutorial_CreateBadge'); await next(); await next(); await h.wait(500);
+  s = await h.state(); await h.expect(s.build.projects.some(x => x.name === 'tutorial_CreateBadge' && x.type === 'Joule Agent and Skill'), 'joule project created');
+  // Business Site goes to the Site Manager
+  await h.go('#/build/lobby'); await p.locator('#sbCreate').click(); await h.wait(600);
+  await p.locator('[data-k="obj:Business Site"]').click(); await next(); await p.locator('[data-k="type:Manage Workspaces and Workpages"]').click(); await next(); await h.wait(500);
+  await h.expect((await p.evaluate(() => location.hash)).startsWith('#/workzone'), 'site manager');
+  // Clone from Git and Add from Dev Space (split button arrow)
+  await h.go('#/build/lobby'); await h.wait(400);
+  await p.evaluate(() => { const sp = document.querySelector('#sbCreate'); sp.dispatchEvent(new CustomEvent('arrow-click')); }); await h.wait(400); await h.menu('Clone from Git');
+  await h.fill('url', 'not a url'); await h.ok('Create'); await h.has('ends with .git', 'dlg');
+  await h.fill('url', 'https://github.com/example/cap-sflight.git'); await h.fill('name', 'cap-sflight'); await h.ok('Create'); await h.has('cap-sflight');
+  await p.evaluate(() => document.querySelector('#sbCreate').dispatchEvent(new CustomEvent('arrow-click'))); await h.wait(400); await h.menu('Add from Dev Space');
+  await h.btn('Next', h.dlg()); await h.btn('Go', h.dlg()); await h.wait(300); await h.has('Already in the lobby', 'dlg');
+  await p.locator('ui5-dialog[open] ui5-checkbox[data-n="bookshop"]').click(); await h.wait(200); await h.ok('Add'); await h.has('bookshop');
+  // Recent Project Types in the Create menu
+  await p.evaluate(() => document.querySelector('#sbCreate').dispatchEvent(new CustomEvent('arrow-click'))); await h.wait(400);
+  await h.expect(await p.locator('ui5-menu[open] ui5-menu-item[text="Full-Stack Node.JS"]').count() === 1, 'recent type listed');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

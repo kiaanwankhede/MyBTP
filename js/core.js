@@ -147,7 +147,7 @@ function snPatch() {
     if (!SN_CSS) { SN_CSS = new CSSStyleSheet(); SN_CSS.replaceSync('.ui5-sn-item-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'); }
     if (!SN_DOT) { SN_DOT = new CSSStyleSheet(); SN_DOT.replaceSync('.ui5-sn-item.ui5-sn-item-selected,.ui5-sn-item.ui5-sn-item-selected:hover{background:var(--sapList_SelectionBackgroundColor)!important;position:relative}.ui5-sn-item.ui5-sn-item-selected:after{content:"";position:absolute;right:.75rem;top:50%;width:.375rem;height:.375rem;margin-top:-.1875rem;border-radius:50%;background:var(--sapSelectedColor,#0064d9)}'); }
   } catch (e) { return; }
-  const dot = document.body.dataset.shell === 'floating';
+  const dot = ['floating', 'build'].includes(document.body.dataset.shell);
   $$('#sidenav ui5-side-navigation-item, #sidenav ui5-side-navigation-sub-item').forEach(el => {
     const r = el.shadowRoot; if (!r) return;
     const want = dot ? (navCollapsed ? [SN_CSS, SN_DOT, SN_COL] : [SN_CSS, SN_DOT]) : [SN_CSS];
