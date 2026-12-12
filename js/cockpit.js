@@ -439,6 +439,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
       `<div class="card"><h3 style="margin-top:0">Documentation</h3><p class="small muted">In the real cockpit this tab links to SAP Help, the Discovery Center and API references.</p></div>`;
   }
   function createInstance(sa, tech) {
+    if (window.Cockpit.newInstance) return window.Cockpit.newInstance(sa, tech);
     const plansFor = v => svc(v.svc).plans.map(p => ({ v: p.name + '|' + p.kind, l: planLabel(p) + (isEntitled(sa, v.svc, p.name, p.kind) ? '' : ' — not entitled'), disabled: !isEntitled(sa, v.svc, p.name, p.kind) }));
     const kindOf = v => (v.plan || '').split('|')[1];
     form({ title: 'New Instance or Subscription', size: 'wide', values: { svc: tech || '' }, steps: [

@@ -80,3 +80,10 @@ Sources: SAP Help "SAP Build Work Zone, standard edition" (Site Directory, Site 
 - The QR code on "Joule Work Mobile App" is a drawn pattern, not a scannable code.
 - Theme Manager is a small dialog here; the real one is the UI theme designer app.
 - Default Values parameters (CompanyCode, Plant, ...) are examples; real ones come from the SAP S/4HANA integration.
+
+## Cockpit: Service Marketplace and New Instance or Subscription
+Sources: SAP Help (Subscribe to Multitenant Applications Using the Cockpit, Creating Service Instances), SAP tutorial btp-cockpit-instances, screenshots in MyNotes (sa-service-marketplace-filters, sa-instance-other-environment, cf-xsuaa-instance-in-space, cis-subscribe-type).
+- Service icons are SAP UI5 icons picked per service; the real cockpit uses each service's own icon.
+- The Overview column lists type, technical name, solution and links to SAP Help, Discovery Center and Business Accelerator Hub (search links). The real overview text comes from each service's catalog entry.
+- Example JSON parameters (xsuaa, destination, HANA Cloud) are typical values, not a full schema.
+- Enabling Cloud Foundry or Kyma from the wizard opens the same dialogs as the Overview page buttons.

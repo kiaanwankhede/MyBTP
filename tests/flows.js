@@ -1265,6 +1265,29 @@ test('build joule: skill editor, inputs, confirmation message, test with timelin
   await h.has('37.5'); await h.has('Agent planning');
 });
 
+test('cockpit marketplace: entitled tiles by solution, filters, service column with plans, new instance wizard, subscription', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-build/marketplace'); await h.wait(900);
+  await h.has('Service Marketplace'); await h.has('SAP Build'); await h.has('Destination Service'); await h.hasNot('SAP AI Core');
+  const n = await p.locator('.mk-tile').count();
+  // Type filter: applications only
+  await p.locator('ui5-select[data-mk="mkType"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'Application' }).filter({ visible: true }).first().click(); await h.wait(400);
+  const apps = await p.locator('.mk-tile').count(); await h.expect(apps > 0 && apps < n, 'type filter narrows the tiles'); await h.has(`Filtered: ${apps} of ${n}`);
+  await p.evaluate(() => { Cockpit.CK.mkType = 'All'; render(); }); await h.wait(300);
+  // tile opens the service column with Overview and Service Plans
+  await p.locator('.mk-tile[data-tech="destination"]').click(); await h.wait(600);
+  await h.expect((await p.evaluate(() => location.hash)).endsWith('/marketplace/destination'), 'detail route'); await h.has('Additional Resources'); await h.has('Service Plans'); await h.has('Entitled');
+  // Create: three-step wizard, the only entitled plan is preselected
+  await p.locator('#mkCreate').click(); await h.wait(600); await h.has('Basic Info', 'dlg'); await h.has('Parameters', 'dlg');
+  await h.fill('name', 'bad name'); await h.ok('Next Step'); await h.has('Use only letters', 'dlg');
+  await h.fill('name', 'my-dest'); await h.ok('Next Step'); await h.has('Configure instance parameters', 'dlg'); await h.ok('Next Step'); await h.has('my-dest', 'dlg'); await h.ok('Create'); await h.wait(500);
+  await h.has('Creation in Progress', 'dlg'); await p.locator('#mkGoInst').click(); await h.wait(2500);
+  let s = await h.state(); const sa = s.subaccounts.find(x => x.id === 'sa-build'); await h.expect(sa.insts.some(i => i.name === 'my-dest' && i.svc === 'destination' && String(i.params).includes('HTML5Runtime_enabled')), 'instance created with parameters');
+  // subscription from the tile menu: already subscribed apps are refused
+  await h.go('#/cockpit/sa/sa-build/marketplace'); await h.wait(600);
+  await p.locator('.mk-tile[data-tech="sap-build-apps"] .mk-more').click(); await h.wait(300); await h.menu('Create'); await h.wait(600);
+  await h.has('already subscribed', 'dlg');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');
