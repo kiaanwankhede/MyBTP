@@ -345,9 +345,9 @@ test('launchpad model library: filters, leaderboard, chart, model card, deploy, 
   await h.btn('Deploy'); await h.ok('Deploy'); await h.wait(300);
   let s = await h.state(); await h.expect(s.ai.configs.some(c => c.params && c.params.modelName === 'gpt-4o' && c.rg === 'grounding'), 'deploy creates a configuration');
   await p.locator('a', { hasText: 'Request Quota' }).click(); await h.wait(300);
-  await h.has('Create Rate Limit Request', 'dlg'); await h.ok('Submit'); await h.has('Enter a rate limit', 'dlg');
+  await h.has('Create Rate Limit Request', 'dlg'); await h.expect(await h.dlg().locator('ui5-button', { hasText: 'Submit' }).evaluate(b => b.disabled), 'Submit waits for limit and reason');
   await h.fill('limit', '50'); await h.fill('reason', 'Load test for the leave chatbot'); await h.ok('Submit');
-  s = await h.state(); await h.expect(s.ai.rateLimits.some(r => r.model === 'gpt-4o' && r.requested === 50 && r.status === 'PENDING_APPROVAL'), 'rate limit request saved');
+  s = await h.state(); await h.expect(s.ai.rateLimits.some(r => r.model === 'gpt-4o' && r.requested === 50 && r.status === 'PENDING_APPROVAL' && r.scope === 'rg' && r.rg === 'grounding'), 'rate limit request saved');
 });
 
 test('launchpad chat: send, context history, model switch, settings, template, attachments, download, clear', async (h, p) => {
@@ -598,6 +598,64 @@ test('launchpad grounding: cards, create per store type, pipeline, details, chun
   await h.go('#/launchpad/grounding/' + r.id); await h.wait(600);
   await p.locator('.gr-dhead ui5-button[tooltip="Delete"]').click(); await h.wait(300); await h.has('Delete Data Repository', 'dlg'); await h.ok('Delete'); await h.wait(1500);
   await h.has('Data Repositories (2)');
+});
+
+test('launchpad administration: quota requests, view settings, scope, create and review, user data delete, disclaimer save and activate', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/admin'); await h.wait(500);
+  await h.has('Rate Limit Request (4)'); await h.has('Approved via AI CORE Ops'); await h.has('nvidia--llama-3.2-nv-embedqa'); await h.has('View Settings');
+  const cnt = async () => +(await p.locator('#adCnt').innerText()).match(/\d+/)[0];
+  // view settings: status, provider, clear, sort
+  await p.locator('.ad-stc[data-v="REJECTED"]').click(); await h.wait(300); await h.expect(await cnt() === 0, 'no rejected tenant requests'); await h.has('No rate limit requests match the view settings.');
+  await p.locator('.ad-clr').click(); await h.wait(300); await h.expect(await cnt() === 4, 'cleared');
+  await p.locator('.ad-pvc[data-v="OpenAI"]').click(); await h.wait(300); await h.expect(await cnt() === 2, 'two OpenAI requests');
+  await p.locator('.ad-rst[data-k="pv"]').click(); await h.wait(300); await h.expect(await cnt() === 4, 'provider reset');
+  const first = () => p.locator('.ad-tab tbody tr').first().innerText();
+  const f1 = await first(); await p.locator('.ad-modh').click(); await h.wait(300); await h.expect((await first()) !== f1, 'Modified On header flips the order');
+  await p.locator('.ad-vgt[data-k="st"]').click(); await h.wait(300); await h.expect(await p.locator('.ad-stc').count() === 0, 'Status group collapses');
+  await p.locator('.ad-rall').click(); await h.wait(300); await h.expect(await p.locator('.ad-stc').count() === 4, 'reset to default');
+  await p.locator('.ad-ftog').click(); await h.wait(300); await h.expect(!(await p.locator('.ad-vs').isVisible()), 'View Settings hidden'); await p.locator('.ad-ftog').click(); await h.wait(300);
+  // resource group scope
+  await p.locator('.ad-scope ui5-segmented-button-item[data-v="rg"]').click(); await h.wait(400);
+  await h.expect(await cnt() === 2, 'two requests in resource group grounding'); await h.has('REJECTED'); await h.has('Class of 40 learners');
+  // create: tenant scope, model value help, validation, simulated review
+  await h.btn('Create'); await h.wait(400); await h.has('Create requests to update model rate limits at the Tenant or Resource Group level.', 'dlg');
+  await h.dlg().locator('.rl-scope ui5-segmented-button-item[data-v="tenant"]').click(); await h.wait(300);
+  await h.expect(await h.dlg().locator('ui5-button', { hasText: 'Submit' }).evaluate(b => b.disabled), 'Submit disabled while empty');
+  await h.dlg().locator('.vh').click(); await h.wait(500); 
+  await p.locator('ui5-dialog[open] .mb-card', { hasText: 'GPT-4o Mini' }).filter({ visible: true }).first().click(); await h.wait(400);
+  await h.expect((await h.dlg().locator('.rl-cur').innerText()).trim() !== '-', 'current tenant limit shows');
+  await h.fill('limit', '0'); await h.fill('reason', 'Workshop with 60 learners'); await h.ok('Submit'); await h.has('Enter a whole number greater than 0', 'dlg');
+  await h.fill('limit', '5000'); await h.ok('Submit'); await h.wait(300);
+  await h.has('PENDING_APPROVAL'); await h.has('Workshop with 60 learners');
+  let s = await h.state(); const req = s.ai.rateLimits.find(r => r.reason === 'Workshop with 60 learners'); await h.expect(req && req.scope === 'tenant' && req.requested === 5000, 'tenant request saved');
+  await p.evaluate(id => { const r = S.ai.rateLimits.find(x => x.id === id); r.created = new Date(Date.now() - 60000).toISOString(); save(); }, req.id); await h.wait(1500);
+  await h.has('Partially approved via AI CORE Ops'); await h.has('APPROVED');
+  await p.evaluate(id => { const r = S.ai.rateLimits.find(x => x.id === id); r.modified = new Date(Date.now() - 60000).toISOString(); save(); }, req.id); await h.wait(1500);
+  s = await h.state(); await h.expect(s.ai.rateLimits.find(r => r.id === req.id).status === 'COMPLETED', 'request completed');
+  await p.evaluate(() => LP.rlEff('gpt-4o-mini', 'tenant')).then(v => h.expect(v === 3000, 'tenant limit is now 3000, got ' + v));
+  // user data
+  await h.tab('User Data'); await h.wait(400); await h.has('Delete User Data'); await h.has('Storage used:');
+  const uid = p.locator('.ad-uid input');
+  await uid.fill('nobody'); await uid.press('Enter'); await h.wait(300); await h.expect(await p.locator('.ad-uid').evaluate(i => i.valueState === 'Negative' && i.textContent.includes('Enter a valid email address')), 'invalid email flagged');
+  await p.locator('.ad-uid input').fill('nobody@example.com'); await p.locator('.ad-uid input').press('Enter'); await h.wait(300); await h.has('No user data was found for this User ID.');
+  await h.expect(await p.locator('.ad-udel').evaluate(b => b.disabled), 'Delete disabled without data');
+  await p.locator('.ad-uid input').fill('anna.schmidt@example.com'); await p.locator('.ad-usrch').click(); await h.wait(300); await h.has('User data was found.');
+  await p.locator('.ad-udel').click(); await h.wait(300); await h.has('Delete User Data', 'dlg'); await h.ok('Delete'); await h.wait(300);
+  await h.has('The prompt data of anna.schmidt@example.com was deleted.');
+  s = await h.state(); await h.expect(!s.ai.userData.some(u => u.email === 'anna.schmidt@example.com'), 'user data deleted');
+  // disclaimer: active by default, locked; switch off, edit, save, activate, shows in chat
+  await h.tab('Disclaimer Message'); await h.wait(400); await h.has('Define a disclaimer message to be shown to all users of this tenant.');
+  await h.expect(await p.locator('.ad-dt').evaluate(t => t.readonly), 'locked while active'); await h.expect(await p.locator('.ad-dsave').evaluate(b => b.disabled), 'Save disabled while active');
+  await p.locator('.ad-dact').click(); await h.wait(400); s = await h.state(); await h.expect(!s.ai.disclaimer.active, 'deactivated');
+  await p.locator('.ad-dt textarea').fill(''); await h.wait(200); await h.has('Enter a title to see the preview.');
+  await h.expect(await p.locator('.ad-dact').evaluate(b => b.disabled), 'cannot activate without a title');
+  await p.locator('.ad-dt textarea').fill('Data rules for the AI workshop'); await p.locator('.ad-dd textarea').fill('Use only the sample data from the course.'); await h.wait(200);
+  await h.expect((await p.locator('#adDtc').innerText()).includes(`${256 - 30} characters remaining`), 'title counter');
+  await h.has('Use only the sample data from the course.'); await p.locator('.ad-ptg').click(); await h.wait(200); await h.has('Show details');
+  await p.locator('.ad-dsave').click(); await h.wait(300); s = await h.state(); await h.expect(s.ai.disclaimer.title === 'Data rules for the AI workshop' && !s.ai.disclaimer.active, 'saved, not active');
+  await p.locator('.ad-dact').click(); await h.wait(400); s = await h.state(); await h.expect(s.ai.disclaimer.active, 'activated');
+  await h.go('#/launchpad/chat'); await h.wait(500); await h.has('Data rules for the AI workshop');
 });
 
 test('launchpad optimizations: runs, artifacts, metrics, jobs, evaluation and optimization wizards, comparison, job details, custom metric', async (h, p) => {

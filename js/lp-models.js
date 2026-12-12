@@ -169,7 +169,8 @@
     const yes = v => v ? '<span class="mc-yes"><ui5-icon name="sys-enter-2"></ui5-icon>Yes</span>' : '<span class="mc-no"><ui5-icon name="error"></ui5-icon>No</span>';
     const lab = (l, tip) => `<div class="mc-l">${esc(l)}${tip ? `<ui5-icon name="message-information" title="${esc(tip)}"></ui5-icon>` : ''}:</div>`;
     const fld = (l, v, tip) => `<div class="mc-f">${lab(l, tip)}<div class="mc-v">${v}</div></div>`;
-    const limits = (ai().rateLimits || []).filter(r => r.model === m.id && r.status === 'APPROVED');
+    const rgLim = [...new Set((ai().rateLimits || []).filter(r => r.model === m.id && r.scope === 'rg' && r.status === 'COMPLETED').map(r => r.rg))].map(g => ({ rg: g, n: LP.rlEff(m.id, 'rg', g) }));
+    const tenLim = LP.rlEff ? LP.rlEff(m.id, 'tenant') : null;
     const qual = METRICS.filter(x => x.g !== 'Cost' && m[x.k] != null);
     const sections = [
       LP.sec('metrics', 'Metrics', qual.length ? ['Quality', 'Safety'].filter(g => qual.some(x => x.g === g)).map(g => `<div class="mc-grp"><div class="mc-gt">${g}</div><div class="mc-grid">${qual.filter(x => x.g === g).map(x => fld(x.l, esc(x.f(m[x.k])), x.d)).join('')}</div></div>`).join('') : '<div class="mc-grid">' + fld('Benchmarks', 'No benchmark results are published for this model version yet.') + '</div>'),
@@ -177,8 +178,8 @@
       LP.sec('properties', 'Properties', `<div class="mc-grid">
           <div class="mc-f">${lab('Capabilities')}<div class="mc-v">${m.caps.map(c => `<span class="mc-tok">${esc(c)}</span>`).join('') || '-'}</div>${lab('Streaming Support')}<div class="mc-v">${yes(m.stream)}</div></div>
           ${fld('Supported Modalities', m.inputs.map(c => `<span class="mc-tok">${esc(c)}</span>`).join(''))}
-          <div class="mc-f"><div class="mc-l">Rate Limit (req/min): ${rg ? `<a data-cb="${cb(() => LP.rateLimitDialog(m))}">Request Quota</a>` : '<span class="muted" title="Select a resource group in Workspaces first">Request Quota</span>'}</div>
-            <div class="mc-v"><table class="mc-rl"><tr><td>${m.rpm}</td><td>Tenant Rate limit</td></tr>${limits.map(r => `<tr><td>${r.requested}</td><td>Resource Group Rate limit (${esc(r.rg)})</td></tr>`).join('')}</table></div></div>
+          <div class="mc-f"><div class="mc-l">Rate Limit (req/min): ${rg ? `<a data-cb="${cb(() => LP.rateLimitDialog(m, { scope: 'rg' }))}">Request Quota</a>` : '<span class="muted" title="Select a resource group in Workspaces first">Request Quota</span>'}</div>
+            <div class="mc-v"><table class="mc-rl"><tr><td>${tenLim != null ? tenLim : m.rpm}</td><td>Tenant Rate limit</td></tr>${rgLim.map(r => `<tr><td>${r.n}</td><td>Resource Group Rate limit (${esc(r.rg)})</td></tr>`).join('')}</table></div></div>
           ${fld('Context Window', m.ctx ? (m.ctx >= 1000000 ? `${m.ctx / 1000000}M` : `${Math.round(m.ctx / 1000)}k`) : '-', 'Maximum number of tokens (input and output together) in one request.')}
           ${fld('Orchestration Enabled', yes(m.orch), 'The model can be used through the orchestration service (Chat, Prompt Editor, Orchestration).')}
           ${fld('LLM Access Enabled', yes(m.llm), 'The model can be deployed and called directly with its own deployment URL.')}
@@ -211,38 +212,7 @@
     } });
   }
 
-  /* ---------- Create Rate Limit Request (launchpad-rate-limit-request) ---------- */
-  LP.rateLimitDialog = function (pre) {
-    const a = ai(); let mdl = pre ? pre.id : ''; let errs = {};
-    const { d, close } = dialogShell('Create Rate Limit Request', 'sm'); d.classList.add('lp-dlg');
-    const cur = () => { const r = (a.rateLimits || []).find(x => x.model === mdl && x.rg === a.rg && x.status === 'APPROVED'); return r ? String(r.requested) : '-'; };
-    let v = { limit: '', reason: '' };
-    const draw = () => {
-      d.innerHTML = `<div class="dlg-content lp-form">
-        ${LP.field('Resource Group', `<ui5-input readonly value="${esc(a.rg || '')}"><ui5-icon slot="icon" name="value-help"></ui5-icon></ui5-input>`, true)}
-        <div class="lp-sep"></div>
-        ${LP.field('Select Model', `<ui5-input class="selm" readonly value="${esc(mdl ? model(mdl).label : '')}" placeholder="Select a model" ${errs.model ? 'value-state="Negative"' : ''}>${errs.model ? `<div slot="valueStateMessage">${esc(errs.model)}</div>` : ''}<ui5-icon slot="icon" name="value-help" interactive class="vh"></ui5-icon></ui5-input>`, true)}
-        <div class="lpf"><ui5-label show-colon>Current Rate Limit</ui5-label> <span>${esc(cur())}</span></div>
-        <div class="lpf"><div class="lp-lrow"><ui5-label show-colon required>Set Rate Limit</ui5-label><ui5-icon name="information" title="Requests per minute for this model in this resource group. An administrator approves or rejects the request."></ui5-icon></div><ui5-input name="limit" type="Number" value="${esc(v.limit)}" ${errs.limit ? 'value-state="Negative"' : ''}>${errs.limit ? `<div slot="valueStateMessage">${esc(errs.limit)}</div>` : ''}</ui5-input></div>
-        ${LP.field('Request Reason', `<ui5-textarea name="reason" rows="4" maxlength="1000" show-exceeded-text placeholder="Provide a reason for the request" value="${esc(v.reason)}" ${errs.reason ? 'value-state="Negative"' : ''}></ui5-textarea><div class="lp-count">${1000 - v.reason.length} characters remaining</div>`, true)}
-      </div><div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" class="ok">Submit</ui5-button><ui5-button design="Transparent" class="no">Cancel</ui5-button></div>`;
-      const ta = $('ui5-textarea', d); ta.addEventListener('input', () => { v.reason = ta.value; $('.lp-count', d).textContent = `${1000 - ta.value.length} characters remaining`; });
-      $('ui5-input[name=limit]', d).addEventListener('input', e => { v.limit = e.target.value; });
-      const pick = () => LP.pickModel({ title: 'Select Model', selected: mdl, onPick: m => { mdl = m.id; errs.model = ''; draw(); } });
-      $('.vh', d).addEventListener('click', pick); $('.selm', d).addEventListener('click', pick);
-      $('.ok', d).addEventListener('click', () => {
-        errs = {}; if (!mdl) errs.model = 'Select a model'; const n = +v.limit;
-        if (!v.limit) errs.limit = 'Enter a rate limit'; else if (!Number.isInteger(n) || n < 1) errs.limit = 'Enter a whole number greater than 0';
-        if (!v.reason.trim()) errs.reason = 'Enter a reason';
-        if (Object.keys(errs).length) { draw(); return; }
-        a.rateLimits = a.rateLimits || [];
-        a.rateLimits.push({ id: guid(), rg: a.rg, model: mdl, current: cur(), requested: n, reason: v.reason.trim(), status: 'PENDING_APPROVAL', created: now(), modified: now(), by: S.me.email, approved: '', reviewer: '' });
-        close(); commit('Rate limit request submitted. It waits for approval in Administration > Quota Management.');
-      });
-      $('.no', d).addEventListener('click', close);
-    };
-    draw();
-  };
+  // Create Rate Limit Request: LP.rateLimitDialog in lp-admin.js
 
   /* ---------- model picker dialog (value help), used by rate limits, chat settings and the prompt editor ---------- */
   LP.pickModel = function (o) {
