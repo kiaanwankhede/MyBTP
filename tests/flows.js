@@ -1353,6 +1353,17 @@ test('cockpit cloud foundry: spaces, space quota, deploy, app overview, env, rou
   await h.hasNot('not simulated');
 });
 
+test('cockpit html5 applications: latest versions, all versions, business solution filter, details, open, delete', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-build/html5'); await h.has('HTML5 Applications (3)'); await h.has('2 versions'); await h.hasNot('No HTML5');
+  await p.locator('#h5All').click(); await h.wait(400); await h.has('HTML5 Applications (4)');
+  await p.locator('tr[data-ver="1.0.1"] ui5-button[tooltip="Show Details"]').click(); await h.wait(400); await h.has('acme.products', 'dlg'); await h.has('launchpad.cfapps.eu10', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  await p.locator('#h5Bs').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'bookshop' }).filter({ visible: true }).first().click(); await h.wait(400); await h.has('HTML5 Applications (2)'); await h.hasNot('Manage Products');
+  await p.locator('tr[data-h5="sap.capire.bookshop.admin"] a').first().click(); await h.wait(600); await h.has('Books (5)'); await h.has('Wuthering Heights');
+  await h.go('#/cockpit/sa/sa-build/html5'); await p.locator('tr[data-h5="sap.capire.bookshop.browse"] ui5-button[tooltip="Delete"]').click(); await h.wait(300); await h.ok('Delete');
+  const s = await h.state(); await h.expect(!s.subaccounts.find(x => x.id === 'sa-build').h5.some(a => a.appId === 'sap.capire.bookshop.browse'), 'app version should be deleted');
+  await h.go('#/cockpit/sa/sa-ai/html5'); await h.has('No HTML5 applications are deployed');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');

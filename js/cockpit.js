@@ -387,7 +387,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   function saPage(sa, p, extra, ctx) {
     const c = crumb(sa);
     if (window.Cockpit.SAP[p]) return withC(c, window.Cockpit.SAP[p](sa, extra, ctx));
-    const map = { overview: saOverview, marketplace: extra ? svcDetail : marketplace, instances: extra ? instDetail : instances, spaces: spaces, space: spaceDetail, html5, destinations, connectors,
+    const map = { overview: saOverview, marketplace: extra ? svcDetail : marketplace, instances: extra ? instDetail : instances, spaces: spaces, space: spaceDetail, destinations, connectors,
       users: s => usersPage(s, 'Subaccount', s.name), rcs: s => rcsPage(s, 'Subaccount', s.name, 'sa'), rc: (s, e) => rcDetail(s, e, 'sa'), roles: saRoles, trust: saTrust, settings: saSettings, entitlements: s => learn('Assign quota from the global account to this subaccount. Then the service shows up as creatable in the Service Marketplace.') + head(`Subaccount: ${esc(s.name)} - Entitlements`) + entEditor(s, 'sa-' + s.id), usage: saUsage, noaccess };
     const fn = map[p]; return c + (fn ? fn(sa, extra, ctx) : missing());
   }
@@ -533,7 +533,6 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
       tabs([{ id: 'apps', label: 'Applications' }, { id: 'svcs', label: 'Service Instances' }, { id: 'members', label: 'Space Members' }], t, id => `${saH(sa, 'space/' + encodeURIComponent(sp.name))}?tab=${id}`) + body +
       learn('Pick any small .zip from your computer: the dummy only reads its name. In real life you would push with <span class="mono">cf push</span> or deploy an MTA archive (.mtar).', 'guess');
   }
-  function html5() { return learn('Lists UI5/Fiori apps deployed to the HTML5 Application Repository of this subaccount. You open them from here or add them to a Work Zone site.') + head('HTML5 Applications') + table([{ h: 'Application', f: a => a }, { h: 'Version', f: () => '1.0.0' }], [], { empty: 'No HTML5 applications deployed' }); }
   function connectors() { return learn('Cloud Connectors are installed on-premise and connect <b>to</b> the subaccount; they are not created here. Once connected, they show here with their Location ID.') + head('Cloud Connectors') + '<div class="empty card">No Cloud Connectors are connected to this subaccount.</div>'; }
 
   function destinations(sa) {

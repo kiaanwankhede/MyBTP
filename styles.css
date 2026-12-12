@@ -3149,3 +3149,10 @@ body[data-shell=wzs] #shell{display:none}body[data-shell=wzs] .main{padding:0;ba
 .cf-msh{display:flex;align-items:center;gap:.5rem;margin-bottom:.5rem}.cf-msh b{white-space:nowrap;font-size:1rem}.cf-msh ui5-input{width:14rem}
 .is-sh>b{white-space:nowrap;font-size:1rem}.is-sh>ui5-input{width:16rem}
 .cf-ov{display:grid;grid-template-columns:2fr 1fr;gap:1rem}.cf-sec{margin-bottom:1rem}.cf-sec .is-sh h4{margin:0}.cf-sec .is-sh a{margin-left:.75rem}
+/* HTML5 Applications (cockpit-h5.js) */
+.h5-win{border:1px solid #d9d9d9;border-radius:.75rem;overflow:hidden;background:#f5f6f7;box-shadow:0 .125rem .5rem rgba(34,53,72,.15);margin-bottom:1rem}
+.h5-url{display:flex;align-items:center;gap:.5rem;padding:.4rem .75rem;background:#e8ebef;font-size:.8125rem;color:#32363a}.h5-url ui5-icon{width:.8rem;height:.8rem;color:#256f3a}
+.h5-shell{display:flex;align-items:center;gap:.5rem;padding:.6rem 1rem;background:#fff;border-bottom:1px solid #e5e5e5;font-size:.875rem}
+.h5-body{padding:1rem}.h5-fbar{display:flex;gap:.5rem;margin-bottom:1rem}.h5-fbar ui5-input{width:18rem}
+.h5-tabs{min-height:22rem}
+#h5Bs{width:14rem}.is-sh>.small{white-space:nowrap}

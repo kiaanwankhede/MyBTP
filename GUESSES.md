@@ -102,3 +102,8 @@ Sources: SAP Help (Managing Spaces, Create Spaces, Managing Space Quota Plans, A
 - The layout of the application Overview (Application Information plus Instances table) follows the cockpit's application page; exact field order is partly guessed.
 - The example space quota "small-dev" is seed data for learning.
 - The application Overview follows SAP's December 2025 redesign (Application Details, Memory, Mapped Routes, Instances Configuration, App Instances, Recent Application Logs and Events; Start/Stop/Restart at the top right, Delete only on the Applications page). The autoscaler "dashboard" is a policy dialog in MyBTP.
+
+## Cockpit: HTML5 Applications
+Sources: SAP Help (HTML5 Application Repository: Deploying, Consuming, Redeploying and Undeploying Content; Managed Application Router), SAP Community answer that the page shows the subaccount's HTML5 Application Repository content. No public screenshot of the page was found.
+- The table columns (Application Name, Version, Business Solution, Visibility, Last Changed), the business solution filter, the "Show All Versions" switch and the details dialog are MyBTP's design from the documented app metadata; the real page may differ.
+- The seeded apps (Manage Products, Bookshop, Leave Requests) and their data are examples; opening an app shows a small list report in a browser-like frame.
