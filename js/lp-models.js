@@ -185,7 +185,7 @@
         </div>`),
       LP.sec('deprecation', 'Deprecation', `<div class="mc-grid">${fld('Deprecation Status', m.deprecated ? '<span class="mc-dep"><ui5-icon name="alert"></ui5-icon>Deprecated</span>' : 'Supported')}${fld('Retirement Date', m.deprecated ? esc(LP.day(m.retire)) : '-', 'After this date, deployments that name this model version stop working.')}${fld('Suggested Replacement', m.replacement ? `<a href="${L('models/' + encodeURIComponent(model(m.replacement).key))}">${esc(model(m.replacement).label)}</a>` : '-')}</div>`),
     ];
-    const useItems = [{ label: 'Use in Chat', dis: chatDis, fn: () => { U.chatModel = m.key; go(L('chat')); } }, { label: 'Use in Prompt Editor', dis: peDis, fn: () => { U.peModel = m.id; go(L('prompt-editor')); } }];
+    const useItems = [{ label: 'Use in Chat', dis: chatDis, fn: () => { U.chatModel = m.key; go(L('chat')); } }, { label: 'Use in Prompt Editor', dis: peDis, fn: () => { U.peModel = m.key; go(L('prompt-editor')); } }];
     const useBtn = `<ui5-split-button design="Emphasized" class="mc-use" ${chatDis && peDis ? 'disabled' : ''} title="${esc(chatDis || '')}" data-cb="${cb(() => { const it = useItems.find(i => !i.dis); if (it) it.fn(); })}">${esc((useItems.find(i => !i.dis) || useItems[0]).label)}</ui5-split-button>`;
     return { html: crumbs([{ label: 'Generative AI', href: L('models') }, { label: 'Model Library', href: L('models') }, { label: m.label }])
       + head(`<span class="mc-title">${LP.plogo(m.provider, 'lg')}<span>${esc(m.label)}${m.deprecated ? depIcon(m) : ''}<span class="mc-id">(${esc(m.id)})</span></span></span>`, useBtn + `<ui5-button ${rg ? '' : 'disabled tooltip="Select a resource group in Workspaces first"'} data-cb="${cb(() => deployDialog(m))}">Deploy</ui5-button>`)

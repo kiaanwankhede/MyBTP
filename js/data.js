@@ -302,8 +302,7 @@ function seedState() {
   });
   const mc = { id: guid(), name: 'gpt-4o-mini-config', rg: 'default', scenario: 'foundation-models', executable: 'azure-openai', version: '0.0.1', params: { modelName: 'gpt-4o-mini', modelVersion: 'latest' }, created: t0 };
   ai.configs.push(mc); ai.deployments.push({ id: hexId('d'), config: mc.id, rg: 'default', status: 'RUNNING', target: 'RUNNING', created: t0, duration: 'Standard' });
-  ai.templates.push({ id: guid(), name: 'tour', version: '1.0.0', scenario: 'foundation-models', access: 'Resource Group', rg: 'grounding', managedBy: 'imperative', created: t0,
-    messages: [{ role: 'system', content: 'You are a tour guide. Answer questions about tourism and travel. For any other topic, say it is outside your scope.' }, { role: 'user', content: 'Plan {{?days}} days in {{?dest}}.' }] });
+  // prompt templates and saved prompts are seeded by lp-prompts.js (they need the revision history)
   ai.repos.push({ id: guid(), name: 'hr-policies', store: 'S3', embed: 'text-embedding-3-large', status: 'Completed', docs: ['leave-policy.pdf', 'travel-policy.pdf', 'code-of-conduct.pdf'], rg: 'grounding', created: t0 });
   ai.osSecrets.push({ name: 'default', type: 'S3', bucket: 'hcp-1a2b3c', region: 'eu-central-1', path: 'ai-data', rg: 'default', created: t0 });
   ai.genericSecrets.push({ name: 'hr-policies-s3', rg: 'grounding', labels: 'ext.ai.sap.com/document-grounding: true', created: t0 });

@@ -6,7 +6,7 @@
 (function () {
   const OLD = Products.launchpad;
   const base = '#/launchpad';
-  const LP = window.LP = { pages: {}, ui: { connQ: '', rgQ: '', hdrCollapsed: false } };
+  const LP = window.LP = { pages: {}, ui: { connQ: '', rgQ: '', hdrCollapsed: false }, hooks: [] };
   const L = LP.L = p => `${base}/${p}`;
   const ai = LP.ai = () => S.ai;
   const conn = LP.conn = () => ai().connections.find(c => c.id === ai().conn);
@@ -15,7 +15,7 @@
 
   /* ---------- state upgrades (old browsers keep their data) ---------- */
   function ensure() {
-    const a = S.ai; if ((a._lpv || 0) >= 4) return;
+    const a = S.ai; LP.hooks.forEach(f => f(a)); if ((a._lpv || 0) >= 4) return;
     const sa = Cockpit.SA && Cockpit.SA('sa-ai');
     a.connections.forEach(c => { c.created = c.created || '2026-04-17T08:12:00.000Z'; c.tenantId = c.tenantId || guid(); c.type = c.type || 'Secret'; c.instanceId = c.instanceId || guid(); });
     a.rgs.forEach(r => {

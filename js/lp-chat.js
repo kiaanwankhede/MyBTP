@@ -30,14 +30,16 @@
     const maxT = (k = 'max_tokens', l = 'Max Tokens') => P(k, l, 0, mt, 1, Math.min(1000, mt), 0);
     if (/^(o1|o3|o4|gpt-5)/.test(m.id)) return [P('max_completion_tokens', 'Max Completion Tokens', 0, mt, 1, Math.min(4000, mt), 0),
       { k: 'reasoning_effort', l: 'Reasoning Effort', options: /^gpt-5/.test(m.id) ? ['minimal', 'low', 'medium', 'high'] : ['low', 'medium', 'high'], def: 'medium' }];
+    // as in SAP Help (Chat and Prompt Experimentation screenshots): OpenAI models show four sliders, Claude shows Max Tokens 1..64000 and
+    // Temperature 0..1 (class screenshot orch-model-parameters). The sets for the other providers are guessed the same way.
     switch (m.provider) {
-      case 'OpenAI': return [P('frequency_penalty', 'Frequency Penalty', -2, 2, .01, 0), P('presence_penalty', 'Presence Penalty', -2, 2, .01, 0), maxT(), P('temperature', 'Temperature', 0, 2, .01, 1), P('top_p', 'Top P', 0, 1, .01, 1)];
-      case 'Anthropic': return [maxT(), P('temperature', 'Temperature', 0, 1, .01, 1), P('top_p', 'Top P', 0, 1, .01, 1), P('top_k', 'Top K', 0, 500, 1, 250, 0)];
-      case 'Google': return [maxT('max_output_tokens', 'Max Output Tokens'), P('temperature', 'Temperature', 0, 2, .01, 1), P('top_p', 'Top P', 0, 1, .01, .95), P('top_k', 'Top K', 1, 64, 1, 64, 0)];
-      case 'Amazon': return [maxT(), P('temperature', 'Temperature', 0, 1, .01, .7), P('top_p', 'Top P', 0, 1, .01, .9), P('top_k', 'Top K', 0, 128, 1, 50, 0)];
-      case 'Cohere': return [maxT(), P('temperature', 'Temperature', 0, 1, .01, .3), P('p', 'P', 0, .99, .01, .75), P('k', 'K', 0, 500, 1, 0, 0), P('frequency_penalty', 'Frequency Penalty', 0, 1, .01, 0), P('presence_penalty', 'Presence Penalty', 0, 1, .01, 0)];
-      case 'Perplexity': return [maxT(), P('temperature', 'Temperature', 0, 2, .01, .2), P('top_p', 'Top P', 0, 1, .01, .9), P('presence_penalty', 'Presence Penalty', -2, 2, .01, 0)];
-      default: return [P('frequency_penalty', 'Frequency Penalty', -2, 2, .01, 0), P('presence_penalty', 'Presence Penalty', -2, 2, .01, 0), maxT(), P('temperature', 'Temperature', 0, 2, .01, .7), P('top_p', 'Top P', 0, 1, .01, 1)];
+      case 'OpenAI': return [P('frequency_penalty', 'Frequency Penalty', -2, 2, .01, 0), P('presence_penalty', 'Presence Penalty', -2, 2, .01, 0), maxT(), P('temperature', 'Temperature', 0, 2, .01, 1)];
+      case 'Anthropic': return [P('max_tokens', 'Max Tokens', 1, mt, 1, mt, 0), P('temperature', 'Temperature', 0, 1, .01, 1)];
+      case 'Google': return [maxT('max_output_tokens', 'Max Output Tokens'), P('temperature', 'Temperature', 0, 2, .01, 1), P('top_p', 'Top P', 0, 1, .01, .95)];
+      case 'Amazon': return [maxT(), P('temperature', 'Temperature', 0, 1, .01, .7), P('top_p', 'Top P', 0, 1, .01, .9)];
+      case 'Cohere': return [maxT(), P('temperature', 'Temperature', 0, 1, .01, .3)];
+      case 'Perplexity': return [maxT(), P('temperature', 'Temperature', 0, 2, .01, .2)];
+      default: return [maxT(), P('temperature', 'Temperature', 0, 2, .01, .7)];
     }
   }
   LP.paramsFor = paramsFor;
@@ -222,7 +224,7 @@
           <ui5-input class="cs-model" value="${esc(m.id)}" title="${esc(mLabel(m))}" accessible-name="Selected Model"><ui5-icon slot="icon" name="value-help" interactive class="vh" title="Select Model"></ui5-icon></ui5-input>
           <div class="cs-mver">${esc(m.label)} · Version ${esc(m.version)} · ${esc(m.provider)}</div></div>
         <div class="cs-sep"></div>
-        <div class="cs-pad"><div class="cs-ph"><b>Parameters (${ps.length})</b><span class="grow"></span><ui5-button design="Transparent" icon="reset" tooltip="Reset to Default Values" class="preset"></ui5-button></div>
+        <div class="cs-pad"><div class="cs-ph"><b>Parameters (${ps.length + (m.stream ? 1 : 0)})</b><span class="grow"></span><ui5-button design="Transparent" icon="reset" tooltip="Reset to Default Values" class="preset"></ui5-button></div>
           <div class="cs-grid">${ps.map(p => p.options
             ? `<div class="cs-p"><ui5-label show-colon>${esc(p.l)}</ui5-label><ui5-select data-k="${p.k}" accessible-name="${esc(p.l)}">${p.options.map(o => `<ui5-option value="${o}" ${vals[p.k] === o ? 'selected' : ''}>${o}</ui5-option>`).join('')}</ui5-select></div>`
             : `<div class="cs-p"><ui5-label show-colon title="${esc(p.k)}">${esc(p.l)}</ui5-label><ui5-slider data-k="${p.k}" min="${p.min}" max="${p.max}" step="${p.step}" value="${vals[p.k]}" show-tooltip editable-tooltip accessible-name="${esc(p.l)}"></ui5-slider><div class="cs-mm"><span>${fmtP(p, p.min)}</span><span class="cs-cur" data-k="${p.k}">${fmtP(p, vals[p.k])}</span><span>${fmtP(p, p.max)}</span></div></div>`).join('')}</div>
@@ -241,7 +243,7 @@
         <div class="cs-mh"><b>Messages (${v.ctx.length})</b><span class="cs-size"><span class="dot" title="Size of the chat context. It is sent to the model with every chat message. The limit is 2.50 MB.">Message Size:</span> <span class="csz">${LP.bytes(sizeCtx())}/2.50 MB</span></span><span class="grow"></span>
           <ui5-button design="Emphasized" class="tpl">Select Template</ui5-button><ui5-button design="Transparent" icon="add" tooltip="Add Message" class="addm"></ui5-button></div>
         <div class="cs-hint">Create placeholders in your prompt by surrounding them with two curly brackets and preceding the variable name with a question mark. For example, {{?template-variable_name1}}. Real values can be defined during inference, otherwise the default value will be used.</div>
-        ${v.ctx.map((x, i) => `<div class="cs-msg" data-i="${i}"><div class="cs-mbar"><ui5-segmented-button class="role" accessible-name="Role">${['user', 'assistant', 'system'].map(r => `<ui5-segmented-button-item data-r="${r}" ${x.role === r ? 'selected' : ''}>${r[0].toUpperCase() + r.slice(1)}</ui5-segmented-button-item>`).join('')}</ui5-segmented-button><span class="grow"></span>
+        ${v.ctx.map((x, i) => `<div class="cs-msg" data-i="${i}"><div class="cs-mbar"><ui5-segmented-button class="role" items-fit-content accessible-name="Role">${['user', 'assistant', 'system'].map(r => `<ui5-segmented-button-item data-r="${r}" ${x.role === r ? 'selected' : ''}>${r[0].toUpperCase() + r.slice(1)}</ui5-segmented-button-item>`).join('')}</ui5-segmented-button><span class="grow"></span>
             <ui5-button design="Transparent" icon="syntax" tooltip="Add Variable" class="addv"></ui5-button><ui5-button design="Transparent" icon="delete" tooltip="Delete Message" class="delm" ${v.ctx.length < 2 ? 'disabled' : ''}></ui5-button></div>
           <ui5-textarea class="mtext" placeholder="Enter your prompt message here ..." rows="3" growing growing-max-lines="10" value="${esc(x.content)}" accessible-name="Message ${i + 1}"></ui5-textarea></div>`).join('')}
         <div id="csVars">${varsHtml()}</div></div>`;
@@ -283,11 +285,11 @@
         $('ui5-segmented-button', row).addEventListener('selection-change', e => { x.role = e.detail.selectedItems[0].dataset.r; });
         const tx = $('ui5-textarea', row);
         tx.addEventListener('input', () => { x.content = tx.value; redrawVars(); });
-        $('.addv', row).addEventListener('click', () => { read(); const used = names(); let k = 1; while (used.includes(`variable_name${k}`)) k++; x.content = (x.content ? x.content + (/\s$/.test(x.content) ? '' : ' ') : '') + `{{?variable_name${k}}}`; draw(); });
+        $('.addv', row).addEventListener('click', () => { read(); const used = names(); let k = 1; while (used.includes(`input_variable_${k}`)) k++; x.content = (x.content ? x.content + (/\s$/.test(x.content) ? '' : ' ') : '') + `{{?input_variable_${k}}}`; draw(); });
         $('.delm', row).addEventListener('click', () => { read(); v.ctx.splice(i, 1); draw(); });
       });
       const am = $('.addm', d); if (am) am.addEventListener('click', () => { read(); const last = v.ctx[v.ctx.length - 1]; v.ctx.push({ role: last && last.role === 'user' ? 'assistant' : 'user', content: '' }); draw(); });
-      const tp = $('.tpl', d); if (tp) tp.addEventListener('click', () => { read(); pickTemplate(t => { v.ctx = t.messages.map(x => ({ role: x.role, content: x.content })); (t.defaults ? Object.entries(t.defaults) : []).forEach(([n, val]) => { v.vars[n] = Object.assign(v.vars[n] || {}, { def: val }); }); draw(); }); });
+      const tp = $('.tpl', d); if (tp) tp.addEventListener('click', () => { read(); LP.pickTemplate(t => { v.ctx = t.messages.map(x => ({ role: x.role, content: x.content })); (t.defaults ? Object.entries(t.defaults) : []).forEach(([n, val]) => { v.vars[n] = Object.assign(v.vars[n] || {}, { def: val }); }); draw(); }); });
       $('.rs', d).addEventListener('click', () => { Object.assign(v, { params: {}, stream: !!model(v.model).stream, history: 5, ctx: [{ role: 'user', content: '' }], vars: {} }); draw(); });
       $('.no', d).addEventListener('click', close);
       $('.ok', d).addEventListener('click', () => {
@@ -309,22 +311,5 @@
     };
     draw();
   }
-  // templates saved in Prompt Management for this resource group
-  function pickTemplate(onPick) {
-    const a = ai(); const list = a.templates.filter(t => t.rg === a.rg || t.access === 'Tenant');
-    let q = '';
-    const { d, close } = dialogShell('Select Template', 'wide'); d.classList.add('lp-tpl');
-    const draw = () => {
-      const rows = list.filter(t => !q || t.name.toLowerCase().includes(q));
-      $('.tb', d).innerHTML = rows.map((t, i) => `<tr data-i="${list.indexOf(t)}" tabindex="0"><td><b>${esc(t.name)}</b></td><td>${esc(t.version)}</td><td>${esc(t.scenario)}</td><td>${(t.messages || []).length}</td><td>${LP.day(t.modified || t.created)}</td></tr>`).join('')
-        || `<tr><td colspan="5" class="cs-novars">${list.length ? 'No templates match your search.' : 'No templates in this resource group yet. Save one in Prompt Editor or Prompt Management.'}</td></tr>`;
-      $$('.tb tr[data-i]', d).forEach(tr => tr.addEventListener('click', () => { close(); onPick(list[+tr.dataset.i]); }));
-    };
-    d.innerHTML = `<div class="dlg-content"><div class="lp-tplbar"><b>Templates (${list.length})</b><span class="grow"></span><ui5-input class="lp-search" placeholder="Search" show-clear-icon><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>
-        <table class="cs-vars lp-tpltab"><thead><tr><th>Name</th><th>Version</th><th>Scenario</th><th>Messages</th><th>Modified On</th></tr></thead><tbody class="tb"></tbody></table></div>
-      <div slot="footer" class="dlg-foot"><ui5-button design="Transparent" class="no">Cancel</ui5-button></div>`;
-    $('.no', d).addEventListener('click', close);
-    const s = $('ui5-input', d); s.addEventListener('input', () => { q = s.value.toLowerCase(); draw(); });
-    draw();
-  }
+  LP.discStrip = disclaimer; LP.createOrch = createOrch; LP.paramVals = paramVals; LP.fmtP = fmtP;
 })();
