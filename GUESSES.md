@@ -114,3 +114,10 @@ Sources: SAP Help, Connectivity / Destination Service (Replacement of the Old De
 - Check Connection is simulated: Internet URLs answer "200: OK" unless they are private hosts; on-premise checks look at the Cloud Connectors page (Location ID, system mappings).
 - The "Consumed By" card is MyBTP's own help for learners; the real detail view does not have it.
 - Bulk export downloads a .zip archive, as in SAP Help; the import accepts JSON, simple YAML and .properties files.
+
+## Cockpit: Destination Certificates and Destination Trust
+Sources: SAP Help, Destination Service (Manage Destination Certificates, Certificate Types, Automatic Renewal of Generated Certificates, Manage Trust) and their screenshots.
+- Certificate contents (subject, issuer, validity of uploaded files) are invented; MyBTP does not parse real certificates.
+- Automatic renewal runs when the page opens instead of on SAP's periodic job; thresholds follow the SAP Help table.
+- The "Used By" card in the certificate details is MyBTP's own learning aid.
+- Edge Integration Cell context levels are listed but always 0.

@@ -3180,3 +3180,7 @@ body[data-shell=wzs] #shell{display:none}body[data-shell=wzs] .main{padding:0;ba
 .ds-steps b{width:2rem;height:2rem;border-radius:50%;border:1px solid #8396a8;display:flex;align-items:center;justify-content:center;font-weight:400}.ds-steps .on b{background:#0064d9;color:#fff;border-color:#0064d9}.ds-steps .on span{color:#0064d9;font-weight:700}.ds-steps .done b{border-color:#0064d9;color:#0064d9}
 .ds-card tr.muted td{color:#8396a8}
 .ds-begin .ds-tb ui5-input{width:7rem;min-width:5rem}.ds-tb ui5-button{flex:none}
+/* Destination Certificates and Trust (cockpit-dcert.js) */
+.dc-begin{width:26rem}.dt-begin{width:24rem}.dc-ent{cursor:pointer}.dc-ent:hover td{background:#f5f6f7}
+.dt-pair{display:grid;grid-template-columns:1fr 1fr;gap:1rem}.dt-card{position:relative;display:flex;flex-direction:column}.dt-badge{position:absolute;top:-.6rem;right:1rem}
+.dt-acts{display:flex;justify-content:flex-end;gap:.25rem;margin-top:auto;padding-top:.5rem}#dtWarn{margin-bottom:1rem}

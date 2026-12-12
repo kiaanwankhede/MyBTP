@@ -1406,6 +1406,33 @@ test('cockpit destinations: create from scratch (validation, auth fields, proper
   await h.hasNot('Mail_Out');
 });
 
+test('cockpit destination certificates and trust: generate, import, details, use in destination, delete; generate trust, passive, rotate', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-ai/destcerts'); await h.has('No certificates');
+  await p.locator('#dcCreate').click(); await h.wait(600); await h.has('Create Certificate');
+  await p.locator('ui5-input[data-k="name"] input').fill('ai-client'); await p.locator('ui5-select[data-k="ext"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'P12' }).filter({ visible: true }).first().click(); await h.wait(400);
+  await p.locator('#dcSave').click(); await h.wait(400); await h.expect(await p.locator('ui5-input[data-k="pw"][value-state="Negative"]').count() === 1, 'password should be required for P12');
+  await p.locator('ui5-input[data-k="pw"] input').fill('secret'); await p.locator('#dcSave').click(); await h.wait(700);
+  await h.has('ai-client.p12'); await h.has('SAP Cloud Root CA'); await h.has('Private Key');
+  await p.locator('.dc-ent[data-ent="1"]').click(); await h.wait(300); await h.has('Issued By', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  // import a PEM file
+  await h.go('#/cockpit/sa/sa-ai/destcerts'); await p.locator('#dcCreate').click(); await h.wait(500);
+  await p.locator('ui5-radio-button[text="Import"]').click(); await h.wait(400);
+  await p.locator('#dcFile input[type="file"]').setInputFiles({ name: 'partner.crt', mimeType: 'text/plain', buffer: Buffer.from('-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n') }); await h.wait(500);
+  await p.locator('#dcSave').click(); await h.wait(700); await h.has('Certificate Details'); await h.has('partner.crt');
+  let s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-ai').destCerts.length === 2, 'two certificates expected');
+  // the generated key store shows up as Key Store Location in a destination
+  await h.go('#/cockpit/sa/sa-ai/destinations'); await p.locator('#dsCreate').click(); await h.wait(400); await h.ok('Create'); await h.wait(700);
+  await p.locator('ui5-select[data-k="auth"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'ClientCertificateAuthentication' }).filter({ visible: true }).first().click(); await h.wait(500);
+  await p.locator('ui5-select[data-k="f.KeyStoreLocation"]').click(); await h.wait(250); await h.expect(await p.locator('ui5-option', { hasText: 'ai-client.p12' }).filter({ visible: true }).count() === 1, 'key store should be offered'); await p.keyboard.press('Escape');
+  // trust
+  await h.go('#/cockpit/sa/sa-ai/desttrust'); await h.has('No SAML IDP trust configuration'); await p.locator('#dtGenerate').click(); await h.wait(500);
+  await h.has('Active Trust Certificate'); await h.has('No passive certificate'); await h.has('Assertion Entity ID');
+  await p.locator('#dtGenPassive').click(); await h.wait(500); await h.has('Passive Trust Certificate'); s = await h.state(); const before = s.subaccounts.find(x => x.id === 'sa-ai').destTrust;
+  await p.locator('#dtMakeActive').click(); await h.wait(300); await h.ok('Make Active'); await h.wait(400);
+  s = await h.state(); const after = s.subaccounts.find(x => x.id === 'sa-ai').destTrust; await h.expect(after.active.gen === before.passive.gen, 'certificates should rotate');
+  await h.go('#/cockpit/sa/sa-build/desttrust'); await h.expect(await p.locator('#dtWarn').count() === 1, 'expiring certificate warning expected');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');
