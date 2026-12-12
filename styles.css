@@ -3207,3 +3207,7 @@ body[data-shell=wzs] #shell{display:none}body[data-shell=wzs] .main{padding:0;ba
 .tr-st.off{--sapNeutralBackground:#5b738b}.tr-foot{text-align:center;font-size:.875rem;padding:1rem}.tr-foot a{cursor:pointer}
 .tr-parse{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;margin:-.25rem 0 .75rem}.tr-parse a{cursor:pointer;font-size:.875rem}.tr-err{color:#aa0808}
 .tr-det{padding:.5rem 0 2rem}.tr-kv{display:grid;grid-template-columns:14rem 1fr;gap:1rem;font-size:.875rem;margin:.5rem 0;align-items:center}.tr-kv>span{color:#556b82;text-align:right}.tr-kv ui5-input,.tr-kv ui5-select{width:20rem}.tr-hsub{font-size:.875rem;color:#556b82}
+/* Cockpit: subaccount Settings and Encryption */
+.st-sec{margin-bottom:1.5rem;scroll-margin-top:1rem}.st-h{font-size:1.25rem;margin:1.5rem 0 .75rem}.st-act{width:6rem;text-align:right}.st-dom{width:100%}.st-err{margin:.5rem 0}.st-len{margin-top:.5rem}
+.st-more{text-align:center;font-size:.875rem;padding:1rem;margin-top:1rem}.st-more a{cursor:pointer}.st-tok{padding:1.5rem 2.5rem}.st-sl{margin-bottom:2rem;font-size:.875rem;color:#556b82}.st-cur{margin-bottom:.15rem}
+.st-row{display:flex;align-items:center;gap:.5rem}.st-row ui5-slider{flex:1}.st-ticks{display:flex;justify-content:space-between;margin-right:2.75rem;font-size:.75rem;color:#1d2d3e;padding:0 .25rem}

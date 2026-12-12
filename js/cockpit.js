@@ -389,7 +389,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
     const c = crumb(sa);
     if (window.Cockpit.SAP[p]) return withC(c, window.Cockpit.SAP[p](sa, extra, ctx));
     const map = { overview: saOverview, marketplace: extra ? svcDetail : marketplace, instances: extra ? instDetail : instances, spaces: spaces, space: spaceDetail,
-      users: s => usersPage(s, 'Subaccount', s.name), rcs: s => rcsPage(s, 'Subaccount', s.name, 'sa'), rc: (s, e) => rcDetail(s, e, 'sa'),  settings: saSettings, entitlements: s => learn('Assign quota from the global account to this subaccount. Then the service shows up as creatable in the Service Marketplace.') + head(`Subaccount: ${esc(s.name)} - Entitlements`) + entEditor(s, 'sa-' + s.id), usage: saUsage, noaccess };
+      users: s => usersPage(s, 'Subaccount', s.name), rcs: s => rcsPage(s, 'Subaccount', s.name, 'sa'), rc: (s, e) => rcDetail(s, e, 'sa'),   entitlements: s => learn('Assign quota from the global account to this subaccount. Then the service shows up as creatable in the Service Marketplace.') + head(`Subaccount: ${esc(s.name)} - Entitlements`) + entEditor(s, 'sa-' + s.id), usage: saUsage, noaccess };
     const fn = map[p]; return c + (fn ? fn(sa, extra, ctx) : missing());
   }
   function saOverview(sa, x, ctx) {
@@ -536,13 +536,6 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   }
 
 
-  function saSettings(sa, x, ctx) {
-    const t = ctx.q.tab || 'token';
-    return head(`Subaccount: ${esc(sa.name)} - Settings`) + tabs([{ id: 'domains', label: 'Trusted Domains' }, { id: 'token', label: 'Token Validity' }, { id: 'keys', label: 'Signing Keys' }], t, id => `${saH(sa, 'settings')}?tab=${id}`) +
-      (t === 'token' ? `<div class="card" style="max-width:560px">${kv([['Current Access Token Validity', sa.tokenValidity.access + ' seconds'], ['Current Refresh Token Validity', sa.tokenValidity.refresh + ' seconds']])}<p>${btn('Set Token Validity', () => form({ title: 'Set Token Validity', fields: [{ name: 'a', label: 'Access Token Validity (seconds)', type: 'number', value: sa.tokenValidity.access }, { name: 'r', label: 'Refresh Token Validity (seconds)', type: 'number', value: sa.tokenValidity.refresh }], submit: 'Save', onSubmit: v => { sa.tokenValidity = { access: +v.a, refresh: +v.r }; commit('Saved'); } }), 'primary')}</p></div>`
-        : t === 'domains' ? `${btn('Add', () => form({ title: 'Add Trusted Domain', fields: [{ name: 'd', label: 'Domain', req: true, placeholder: 'myapp.example.com' }], onSubmit: v => { sa.trustedDomains.push(v.d); commit('Added'); } }))}` + table([{ h: 'Domain', f: d => esc(d) }], sa.trustedDomains, { empty: 'No custom trusted domains' })
-          : table([{ h: 'Key ID', f: () => 'default-jwt-key-' + sa.tenantId.slice(0, 8) }, { h: 'Active', f: () => '✓' }, { h: 'Created On', f: () => fmtDate(sa.created) }], [1]));
-  }
   function saUsage(sa) {
     const rows = sa.ents.map(e => ({ s: svc(e.svc).name, p: e.plan, u: Math.round(Math.random() * 100) }));
     return head(`Subaccount: ${esc(sa.name)} - Usage Analytics`) + '<div class="subline">Made-up numbers, redrawn each visit.</div>' + table([{ h: 'Service', f: r => esc(r.s) }, { h: 'Plan', f: r => esc(r.p) }, { h: 'Usage (current month)', f: r => r.u + ' units' }], rows);

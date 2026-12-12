@@ -1507,6 +1507,26 @@ test('cockpit trust configuration: establish OIDC trust, SAML rules, metadata do
   await h.go('#/cockpit/sa/sa-build/trust/sap.custom'); await p.locator('#trSwitch').click(); await h.wait(400); await h.has("don't support a tenant switch", 'dlg');
 });
 
+test('cockpit settings and encryption: trusted domains, token validity, signing key rotation, configure and unlink encryption', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-ai/settings'); await h.wait(500); await h.has('No domains found');
+  await p.locator('#stDomEdit').click(); await h.wait(300); await p.locator('.st-dom input').first().fill('store.example.com'); await p.locator('#stDomSave').click(); await h.wait(400); await h.has('is not a valid host name');
+  await p.locator('.st-dom input').first().fill('https://*.example.com'); await p.locator('#stDomSave').click(); await h.wait(400);
+  let s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-ai').trustedDomains.join() === 'https://*.example.com', 'trusted domain saved');
+  await h.expect(await p.locator('#stSetTok[disabled]').count() === 1, 'Set Token Validity disabled without changes');
+  await p.evaluate(() => { const el = document.getElementById('stAcc'); el.value = 3600; el.dispatchEvent(new Event('change', { bubbles: true })); }); await h.wait(400);
+  await p.locator('#stSetTok').click(); await h.wait(400); s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-ai').tokenValidity.access === 3600, 'access token validity 3600');
+  // signing keys: enabled by default for new subaccounts; disable, then enable again (a pending key appears)
+  await h.go('#/cockpit/sa/sa-ai/settings?tab=keys'); await h.wait(400);
+  if (await p.locator('#skDisable').count()) { await p.locator('#skDisable').click(); await h.wait(300); await h.ok('Disable'); await h.wait(400); }
+  await p.locator('#skEnable').click(); await h.wait(400); await h.ok('Enable'); await h.wait(400);
+  s = await h.state(); const K = s.subaccounts.find(x => x.id === 'sa-ai').signKeys; await h.expect(K.auto && K.keys.some(k => k.status === 'Pending'), 'pending key expected');
+  // encryption: configure, then unlink; Build-Dev is encrypted with a CMK and cannot be unlinked
+  await h.go('#/cockpit/sa/sa-ai/encryption'); await h.wait(400); await p.locator('#encConfigure').click(); await h.wait(400);
+  await p.locator('ui5-dialog[open] ui5-radio-button').first().click(); await h.wait(200); await h.ok('Next Step'); await h.ok('Finish'); await h.wait(400); await h.has('KMS-EU'); await h.has('SAP-Managed Keys');
+  await p.locator('#encDelete').click(); await h.wait(300); await h.ok('Delete'); await h.wait(400); await h.has("isn't configured");
+  await h.go('#/cockpit/sa/sa-build/encryption'); await h.wait(400); await p.locator('#encDelete').click(); await h.wait(300); await h.has("can't unlink", 'dlg');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');
