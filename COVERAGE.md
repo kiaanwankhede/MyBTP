@@ -1,0 +1,101 @@
+# MyBTP coverage list
+
+Every screen of MyBTP, how closely it follows the real SAP screen, where its details come from, and which click-through test checks it. Details that had to be guessed are listed in [GUESSES.md](GUESSES.md).
+
+**Status**
+- **Matched**: rebuilt and compared side by side with real SAP screenshots (images in the project files, folder `sap-btp-dummy/compare/`, numbered as below).
+- **From SAP Help**: rebuilt from SAP Help text only, because no public screenshot was found; the layout is partly guessed.
+- **First cut**: an early, simpler version that has not been rebuilt yet.
+
+**Sources used throughout:** SAP Help Portal deliverables (read through help.sap.com/http.svc), SAP tutorials (developers.sap.com), SAP Learning, and the real screenshots in the MyNotes books `sap-btp`, `sap-ai` and `sap-joule`.
+
+Tests: `node tests/flows.js [filter]` (62 tests). The filter is any part of a test name below.
+
+## BTP Cockpit: global account and directories
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Shell, side navigation, Favorites & Recent, context switcher, header collapse | all cockpit pages | cockpit-shell.js, fiori.js | Matched | Navigate in the Cockpit; MyNotes sa-overview-general | 01 | cockpit frame |
+| Global account home (edit home, cards) | #/cockpit/ga/home | cockpit-ga.js | Matched | MyNotes cockpit chapter | – | cockpit home |
+| Account Explorer (tree, tiles, filters, export, create subaccount/directory, move, delete with force rule) | #/cockpit/ga/explorer | cockpit-ga.js | Matched | Account Explorer, Create a Subaccount, Delete a Subaccount; MyNotes acct-account-explorer | 02 | cockpit explorer |
+| Directory overview and directory features | #/cockpit/dir/… | cockpit-ga.js, cockpit-shell.js | Matched | Managing Directories; MyNotes dir-managed-overview | 03 | cockpit explorer |
+| Notifications, Settings, Switch Global Account, Legal Information | shell bar | cockpit-ga.js | From SAP Help | Navigate in the Cockpit | – | cockpit: notifications…, cockpit: switch global account… |
+| Resource Providers | #/cockpit/ga/providers | cockpit-ga2.js | From SAP Help | Managing Resource Providers | – | cockpit resource providers |
+| Boosters | #/cockpit/ga/boosters | cockpit-ga2.js | From SAP Help | Boosters | – | cockpit boosters (3 tests) |
+| System Landscape: Systems, Formations, Consent Requests | #/cockpit/ga/systems … | cockpit-ga2.js | From SAP Help | Adding, Registering and Deregistering Systems | – | cockpit systems, cockpit consent |
+| Entitlements (entity and service assignments, directory limits) | #/cockpit/ga/entity-assignments | cockpit-ent.js | Matched | Managing Entitlements and Quotas | – | cockpit entitlements (3 tests) |
+| Costs and Usage, Budgets, Usage Analytics | #/cockpit/ga/costs, usage | cockpit-costs.js | Matched | Monitoring Usage and Consumption Costs | – | cockpit costs, cockpit usage analytics |
+| Users, Role Collections (global account and directory) | #/cockpit/ga/users, rcs | cockpit-sec.js | Matched | Working with Role Collections; Add Members | – | cockpit security |
+| Global account Trust Configuration (platform users) | #/cockpit/ga/trust | cockpit-sec.js | From SAP Help | Establish Trust … for Platform Users | – | cockpit security: global account trust |
+
+## BTP Cockpit: subaccount
+
+| Screen | Route (`#/cockpit/sa/<id>/…`) | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Overview (general, environments, Cloud Foundry, Kyma) | overview | cockpit-shell.js | Matched | MyNotes sa-overview-general, sa-cloud-foundry-enabled | 01 | cockpit frame |
+| Service Marketplace and New Instance or Subscription wizard | marketplace | cockpit-mkt.js | Matched | SAP Service Manager help | 105–107 | cockpit marketplace |
+| Instances and Subscriptions (details column, service keys, bindings) | instances | cockpit-inst.js | Matched | SAP Service Manager help | 108–109 | cockpit instances and subscriptions |
+| Cloud Foundry: Spaces, space pages, application pages (Dec 2025 redesign) | spaces, space/<name>/… | cockpit-cf.js | Matched | Cloud Foundry environment help | 110, 114 | cockpit cloud foundry |
+| Cloud Foundry: Space Quotas and Quota Assignments | spacequotas | cockpit-cf.js | Matched | Managing Space Quota Plans | 111–113 | cockpit cloud foundry |
+| Cloud Foundry: Org Members | orgmembers | cockpit-cf.js | From SAP Help | Add Org Members | – | cockpit cloud foundry |
+| HTML5 Applications | html5 | cockpit-h5.js | From SAP Help | HTML5 Application Repository help | 115 | cockpit html5 applications |
+| Destinations (new UI: create, import, service instance, check connection) | destinations | cockpit-dest.js | Matched | Connectivity: Managing Destinations | 116–119 | cockpit destinations |
+| Destination Certificates and Destination Trust | destcerts, desttrust | cockpit-dcert.js | Matched | Connectivity: Manage Destination Certificates, Manage Trust | 120–122 | cockpit destination certificates and trust |
+| Cloud Connectors | connectors | cockpit-cc.js | Matched | Connectivity: Cloud Connector Monitoring, Disconnect, Renew the Certificate | 123 | cockpit cloud connectors |
+| Users, Role Collections | users, rcs, rc/<name> | cockpit-sec.js | Matched | Working with Role Collections | – | cockpit security |
+| Roles (Create Role wizard, attributes, role detail) | roles, roles/<app>\|<role> | cockpit-roles.js | Matched | Building Roles and Role Collections for Applications; MyNotes sa-security-roles | 124–125 | cockpit roles |
+| Trust Configuration (Establish Trust, SAML, metadata, detail) | trust, trust/<origin> | cockpit-trust.js | Matched | Trust and Federation with Identity Providers; MyNotes sa-trust-configuration, t29-01 | 126–127 | cockpit trust configuration |
+| Encryption (SAP Key Management Service) | encryption | cockpit-settings.js | From SAP Help | SAP Key Management Service: Integration | – | cockpit settings and encryption |
+| Settings (Trusted Domains, Token Validity, Signing Keys) | settings | cockpit-settings.js | Matched | Configure Trusted Domains, Configure Token Policy, Rotate Signing Keys; MyNotes sa-settings-token-validity | 128 | cockpit settings and encryption |
+| Entitlements, Usage Analytics | entitlements, usage | cockpit-ent.js, cockpit-costs.js | Matched | Managing Entitlements; Usage Analytics | – | cockpit entitlements, cockpit usage analytics |
+
+## SAP AI Launchpad and SAP AI Core
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Workspaces | #/launchpad/workspaces | lp-core.js | Matched | AI Launchpad help (deliverable 24857230) | 04 | launchpad workspaces |
+| Generative AI hub: Model Library, model cards, leaderboard, chart | #/launchpad/models | lp-models.js | Matched | AI Launchpad help; MyNotes sap-ai | 05–07 | launchpad model library |
+| Chat | #/launchpad/chat | lp-chat.js, fakellm.js | Matched | AI Launchpad help | 08–10 | launchpad chat |
+| Prompt Editor | #/launchpad/prompt-editor | lp-prompts.js | Matched | AI Launchpad help | 11–14 | launchpad prompt editor |
+| Prompt Management | #/launchpad/prompts | lp-prompts.js | Matched | AI Launchpad help | 15–18 | launchpad prompt management |
+| Orchestration | #/launchpad/orchestration | lp-orch.js, lp-orch-run.js | Matched | AI Launchpad help | 19–24 | launchpad orchestration |
+| Grounding Management | #/launchpad/grounding | lp-grounding.js | Matched | AI Launchpad help; Grounding API spec (SAP ai-sdk-js) | 25–29 | launchpad grounding |
+| Optimizations (evaluation and prompt optimization) | #/launchpad/optimizations | lp-optim.js, lp-optim-wiz.js | Matched | AI Launchpad help; tutorial ai-core-genaihub-evaluation-comprehensive | 30–45 | launchpad optimizations |
+| Administration | #/launchpad/admin | lp-admin.js | Matched | AI Launchpad help | 46–49 | launchpad administration |
+| SAP AI Core Administration (Git repositories, applications, resource groups, secrets) | #/launchpad/git, apps, rgs, generic, os, docker | lp-aiadmin.js | Matched | AI Launchpad help | 50–55 | launchpad AI Core administration |
+| ML Operations (scenarios, configurations, executions, deployments, schedules, metrics) | #/launchpad/ml, scenarios, executions, deployments, schedules, datasets, aimodels | lp-ml.js, lp-ml-wiz.js | Matched | AI Launchpad help | 56–62 | launchpad ML operations (2 tests) |
+| SAP AI Core API console | #/aicore | aicore.js | First cut | SAP AI Core API reference | – | – |
+
+## SAP Build
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Lobby and Create Project wizard | #/build/lobby | sb-core.js | Matched | SAP Build help (build-service-guide) | 63–65 | build lobby (2 tests) |
+| Control Tower | #/build/control/… | sb-ct.js | Matched | SAP Build help | 66–69 | build control tower |
+| Store | #/build/store | sb-store.js | Matched | Process Automation help | 72 | build store |
+| Monitoring | #/build/monitoring | sb-mon.js | Matched | Process Automation help | 70–71 | build monitoring |
+| Connectors: Actions, Events, Automation SDK | #/build/actions, events, sdk | sb-act.js | Matched | Process Automation help | 73–74 | build actions, build events and automation sdk |
+| Process Automation project, process editor, forms, decisions, automations | #/build/project/<id>/… | sb-proc.js, sb-pe.js, sb-art.js | Matched | Process Automation help (deliverable 26314921) | 75–79 | build process |
+| Joule Studio, classic edition (skills, agents, test) | #/build/project/<id>/… | sb-joule.js | Matched | Joule Studio classic help (38814696) | 80–84 | build joule |
+| Business Application Studio dev space (small) | #/build/bas/<id> | sb-bas.js | First cut | SAP Business Application Studio help | – | – |
+| SAP Build Apps App Editor | #/build-apps/<id>/… | ba-core.js, ba-logic.js, ba-data.js | Matched | SAP Build Apps help (28107361) | 93–100 | build apps |
+
+## Joule
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| New Joule Studio (develop phases, catalogs) and Joule Work (conversations, spaces, try now) | #/joule-studio/develop/…, #/joule-studio/conversations … | jw-data.js, jw-dev.js, jw-work.js | Matched | MyNotes sap-joule images (t27, t28, joule-studio) | 85–92 | joule studio new |
+| Joule chat panel (all products) | shell bar Joule button | joule.js | First cut | SAP Joule help | – | build joule |
+
+## SAP Build Work Zone, standard edition
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Site Manager, Content Manager, channels, settings | #/workzone/sites, #/workzone/content | wz-core.js | Matched | Work Zone help (23087135) | 104 | workzone |
+| Site runtime (spaces/pages, App Finder, settings, My Inbox) | #/workzone/site/<id>/… | wz-site.js | Matched | Work Zone help | 101–103 | workzone |
+
+## Not built yet
+
+- SAP Document AI, SAP Integration Suite, SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
+- The on-premise Cloud Connector administration UI (to connect a new Cloud Connector yourself).
+- Practice exercises: to be discussed with Hitesh first.

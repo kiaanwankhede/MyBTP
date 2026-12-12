@@ -28,7 +28,7 @@ The start page lists four learning paths that walk through these screens in a se
 Mostly from the SAP chapters in [MyNotes](https://github.com/kiaanwankhede/MyNotes) (`books/sap-btp`, `books/sap-ai`, `books/sap-joule`), whose screenshots
 and image descriptions record real menu names, dialog fields and dropdown values from class and SAP tutorials.
 Gaps were filled from public SAP tutorials (developers.sap.com, learning.sap.com) and general knowledge.
-Every blue learning note says whether it comes from your notes or is **partly guessed**; see [GUESSES.md](GUESSES.md) for the full list.
+Every blue learning note says whether it comes from your notes or is **partly guessed**; see [GUESSES.md](GUESSES.md) for the full list. Every screen, its SAP sources and its test are listed in [COVERAGE.md](COVERAGE.md).
 
 ## Files
 
