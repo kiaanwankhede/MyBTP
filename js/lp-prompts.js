@@ -37,7 +37,7 @@
   // the item keeps a copy of its newest revision, so other screens (Chat, Orchestration, the AI API console) can read t.messages
   function mirror(t) { const h = headRev(t); t.id = h.id; t.created = h.created; t.modified = h.created; REV.forEach(k => { t[k] = h[k]; }); return t; }
   const visible = () => { const a = ai(); return (a.templates || []).filter(t => t.revs && (t.rg === a.rg || t.access === 'Tenant')); };
-  LP.templates = visible;
+  LP.templates = visible; LP.mirrorTemplate = mirror;
   const prompts = () => (ai().prompts || []).filter(p => p.rg === ai().rg);
 
   /* ---------- seed data: the class template "tour" in three versions, and templates that show variables, tools, response formats,

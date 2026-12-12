@@ -462,11 +462,11 @@ test('launchpad prompt management: notice, filters, template details, revisions,
   await h.has('Information notice', 'dlg'); await h.has('29th November, 2026', 'dlg');
   await p.locator('ui5-dialog[open] ui5-checkbox.nomore').click(); await h.wait(200); await h.ok('Dismiss');
   let s = await h.state(); await h.expect(s.ai.pmNoticeOff === true, "Don't show this again is saved");
-  await h.has('Templates (12)'); await h.has('[ 10 / 12 ]');
-  await p.locator('.pm-grow').click(); await h.wait(300); await h.hasNot('[ 10 / 12 ]');
+  await h.has('Templates (13)'); await h.has('[ 10 / 13 ]');
+  await p.locator('.pm-grow').click(); await h.wait(300); await h.hasNot('[ 10 / 13 ]');
   // filters: managed by, access level, search
   await p.locator('ui5-checkbox.pm-dec').click(); await h.wait(400); await h.has('Templates (1)'); await h.has('multi_task');
-  await p.locator('.pm-rst[data-k="mb"]').click(); await h.wait(400); await h.has('Templates (12)');
+  await p.locator('.pm-rst[data-k="mb"]').click(); await h.wait(400); await h.has('Templates (13)');
   await p.locator('ui5-radio-button[value="Tenant"]').click(); await h.wait(400); await h.has('Templates (2)');
   await p.locator('ui5-radio-button[value="All"]').click(); await h.wait(400);
   await p.locator('.pm-q input').fill('tour'); await h.wait(400); await h.has('Templates (3)');
@@ -598,6 +598,100 @@ test('launchpad grounding: cards, create per store type, pipeline, details, chun
   await h.go('#/launchpad/grounding/' + r.id); await h.wait(600);
   await p.locator('.gr-dhead ui5-button[tooltip="Delete"]').click(); await h.wait(300); await h.has('Delete Data Repository', 'dlg'); await h.ok('Delete'); await h.wait(1500);
   await h.has('Data Repositories (2)');
+});
+
+test('launchpad optimizations: runs, artifacts, metrics, jobs, evaluation and optimization wizards, comparison, job details, custom metric', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/optimizations'); await h.wait(600);
+  await h.has('Evaluate foundation models and work flows for your use case.'); await h.has('Runs (5)'); await h.has('Run-ticket-triage-gpt-5-2025-08-07'); await h.has('4 Items');
+  // optimization parent expands to its child run
+  await h.hasNot('gemini-2.5-pro:001'); await p.locator('.op-exp').first().click(); await h.wait(300); await h.has('gemini-2.5-pro:001');
+  // run filter (exact match)
+  await p.locator('.op-rfilter').click(); await h.wait(300); await p.locator('ui5-dialog[open] .f-n input').fill('rag-run'); await h.ok('Apply'); await h.wait(300);
+  await h.has('Runs (1)'); await h.has('Run Name: rag-run'); await h.btn('Clear All Filters'); await h.wait(300); await h.has('Runs (5)');
+  // compare needs runs of one type
+  await h.expect(await p.locator('.op-compare').evaluate(b => b.disabled), 'Compare waits for two runs');
+  await p.locator('.op-rtab tbody tr', { hasText: 'facility-triage' }).first().locator('.op-ck').click(); await h.wait(200);
+  await p.locator('.op-rtab tbody tr', { hasText: 'rag-run' }).locator('.op-ck').click(); await h.wait(200);
+  await h.btn('Compare'); await h.wait(300); await h.has('Only runs of the same type can be compared', 'dlg'); await h.ok('OK').catch(() => {}); await p.keyboard.press('Escape'); await h.wait(300);
+  await p.evaluate(() => { LP.ui.op.sel = LP.op.runs().filter(r => /ticket-triage/.test(r.name)).map(r => r.id); render(); }); await h.wait(300);
+  await h.btn('Compare'); await h.wait(800); await h.has('Runs Comparison'); await h.has('Numeric Metrics'); await h.has('Categorical Metrics'); await h.has('Total Entropy');
+  await h.expect(await p.locator('.op-ccard.num').count() === 2, 'two numeric cards'); await p.locator('.op-nadd').click(); await h.wait(300); await h.expect(await p.locator('.op-ccard.num').count() === 3, 'card added');
+  await p.locator('.op-ccard.num .op-cdel').first().click(); await h.wait(300); await h.expect(await p.locator('.op-ccard.num').count() === 2, 'card removed');
+  await p.locator('.op-ccard:not(.num) ui5-segmented-button-item', { hasText: 'Relative Frequency' }).first().click(); await h.wait(300); await h.has('Frequency');
+  // artifacts: default filter Type: Dataset; add one by existing URL
+  await h.go('#/launchpad/optimizations?tab=artifacts'); await h.wait(500); await h.has('Type: Dataset'); await h.has('genai-eval-test-data'); await h.hasNot('evaluation_result');
+  await h.btn('Clear All Filters'); await h.wait(300); await h.has('evaluation_result');
+  await h.btn('Add'); await h.wait(500); await h.has('Add a new Artifact', 'dlg'); await h.has('Constructed artifact URL', 'dlg');
+  await p.locator('ui5-dialog[open] ui5-segmented-button-item', { hasText: 'Existing URL' }).click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .a-scen').click(); await h.wait(300); await p.locator('ui5-menu-item[text="genai-optimizations"]').click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .a-name input').fill('small-set'); await p.locator('ui5-dialog[open] .a-url input').fill('ai://default/datasets'); await p.locator('ui5-dialog[open] .a-subp input').fill('facility-small.json'); await h.wait(200);
+  await h.has('ai://default/datasets/facility-small.json', 'dlg'); await h.ok('Add'); await h.wait(500); await h.has('small-set');
+  // metric evaluators: filters and search
+  await h.go('#/launchpad/optimizations?tab=metrics'); await h.wait(500); await h.has('Metric Evaluators (19)'); await h.has('Pointwise Conciseness');
+  await p.locator('.mf-comp').click(); await h.wait(400); await h.has('Metric Evaluators (9)'); await h.hasNot('Pointwise Conciseness');
+  await p.locator('.mf-rst').click(); await h.wait(300); await p.locator('.op-mq input').fill('rouge'); await h.wait(300); await h.has('Metric Evaluators (1)');
+  await p.locator('.op-mcard', { hasText: 'ROUGE' }).click(); await h.wait(500); await h.has('System Predefined'); await h.has('Recall-Oriented'); await h.hasNot('Model Configuration');
+  // custom metric wizard
+  await h.go('#/launchpad/optimizations?tab=metrics'); await h.wait(400); await p.locator('.op-mcreate').click(); await h.wait(600); await h.has('General Information');
+  await h.btn('Next'); await h.wait(300); await h.expect(await p.locator('.mt-name').getAttribute('value-state') === 'Negative', 'name required');
+  await p.locator('.mt-name input').fill('tone_check'); await h.btn('Next'); await h.wait(400); await h.has('Metric Configuration'); await h.expect((await p.locator('.mt-model').getAttribute('value')).includes('GPT-4.1'), 'judge model gpt-4.1');
+  await h.btn('Review'); await h.wait(300); await h.expect(await p.locator('.mt-task').getAttribute('value-state') === 'Negative', 'task required');
+  await p.locator('.mt-task textarea').fill('Rate the tone of the reply.'); await p.locator('.mt-def textarea').fill('A friendly reply is warm and professional.');
+  await p.locator('.mt-rule input').first().fill('Very friendly'); await h.btn('Review'); await h.wait(400); await h.has('metricName'); await h.has('tone_check');
+  await h.btn('Create'); await h.wait(700); await h.has('Custom'); await h.has('tone_check'); await h.tab('Model Configuration'); await h.has('2025-04-14');
+  // evaluation wizard through the value helps
+  await h.go('#/launchpad/optimizations'); await h.wait(400); await h.btn('Create'); await h.wait(500); await h.has('Select a task type', 'dlg');
+  await p.locator('ui5-dialog[open] .op-tcard[data-k="evaluation"]').click(); await h.wait(700); await h.has('1. Select Test Input');
+  await h.btn('Next'); await h.wait(300); await h.expect(await p.locator('.ev-tpl').getAttribute('value-state') === 'Negative', 'template required');
+  await p.locator('.ev-tpl').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-tid]', { hasText: 'ticket-triage' }).first().click(); await h.wait(400);
+  await p.locator('.ev-models').click(); await h.wait(500); await p.locator('ui5-dialog[open] .op-ptab input').count().catch(() => 0);
+  await p.locator('ui5-dialog[open] .lp-search input').fill('gpt-4o-mini'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click();
+  await p.locator('ui5-dialog[open] .lp-search input').fill('Gemini 2.5 Flash'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); await h.wait(200);
+  await p.locator('ui5-dialog[open] .ok').click(); await h.wait(400); await h.expect((await p.locator('.ev-models').getAttribute('value')).split(',').length === 2, 'two models selected');
+  await p.locator('.ev-ds').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'genai-eval-test-data' }).click(); await h.wait(400);
+  await p.locator('.ev-file input').fill('testdata/ticket_dataset.csv'); await p.locator('.ev-n input').fill('10'); await h.wait(200);
+  await h.btn('Next'); await h.wait(500); await h.has('2. Select Metrics'); await h.btn('Next'); await h.wait(300); await h.has('Select at least one metric');
+  for (const n of ['Exact Match', 'Pointwise Correctness']) { await p.locator('.op-mcards.pick .op-mcard', { hasText: n }).first().click(); await h.wait(300); }
+  await h.has('2 selected'); await h.btn('Next'); await h.wait(500); await h.has('Orchestration Inference Endpoint'); await h.has('Tags will apply to all runs in the job.');
+  await p.locator('.ev-tk input').fill('team'); await p.locator('.ev-tval input').fill('qa'); await h.btn('Review'); await h.wait(500); await h.has('4. Review'); await h.has('Metrics (2)'); await h.has('team: qa');
+  await h.btn('Create'); await h.wait(800); await h.has('Jobs (5)'); await h.has('PENDING');
+  await h.wait(13500); let st = await h.state(); let j = st.ai.op.jobs.find(x => x.cfg.tags && x.cfg.tags.some(t => t.v === 'qa'));
+  await h.expect(j.status === 'COMPLETED' && j.runIds.length === 2, 'evaluation job completed with two runs');
+  // job details tabs, stop/delete rules
+  await p.locator('.op-jtab tbody tr', { hasText: j.id }).click(); await h.wait(600); await h.has('Process Overview'); await h.has('evaluation_result'); await h.has('debug_files');
+  await h.expect(await p.locator('.op-jstop1').evaluate(b => b.disabled), 'completed job cannot stop');
+  await h.tab('Status'); await h.has('Execution completed successfully.'); await h.tab('Logs'); await h.has('completions evaluated'); await h.tab('Metric Resource'); await h.has('Exact Match/true_count');
+  await h.tab('Associated Runs'); await h.has('Run-ticket-triage-gpt-4o-mini');
+  await p.locator('.op-dcard tbody tr', { hasText: 'gpt-4o-mini' }).click(); await h.wait(600); await h.has('Aggregates'); await h.has('average_latency'); await h.has('Categorical Metrics');
+  // tag edit on the run
+  await p.locator('.op-tv input').last().fill('qa-2'); await h.wait(200); await p.locator('.op-tsave').last().click(); await h.wait(400); st = await h.state();
+  await h.expect(st.ai.op.runs.some(r => r.tags.some(t => t.k === 'team' && t.v === 'qa-2')), 'tag saved');
+  // optimization: Mistral is not offered, a dataset under 25 examples makes the job DEAD
+  await h.go('#/launchpad/optimizations/new/optimization'); await h.wait(600); await h.has('Baseline Run'); await h.has('A maximum of 4 target models can be selected.');
+  await p.locator('.op-tpl').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-tid]', { has: p.locator('.pm-nm', { hasText: /^facility-triage$/ }) }).first().click(); await h.wait(400);
+  await p.locator('.op-targets').evaluate(el => el.dispatchEvent(new CustomEvent('value-help-trigger'))); await h.wait(500);
+  await p.locator('ui5-dialog[open] .lp-search input').fill('mistral'); await h.wait(300); await h.expect(await p.locator('ui5-dialog[open] tr.off').count() > 0, 'mistral rows disabled');
+  await p.locator('ui5-dialog[open] .lp-search input').fill('Claude 4.5 Haiku'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); await p.locator('ui5-dialog[open] .ok').click(); await h.wait(400);
+  await p.locator('.op-ds').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'small-set' }).click(); await h.wait(400);
+  await h.btn('Next'); await h.wait(500); await h.has('Metric Evaluators (2)'); await p.locator('.op-mcards.pick .op-mcard', { hasText: 'JSON_Match' }).click(); await h.wait(300);
+  await h.btn('Next'); await h.wait(500); await h.has('Target Output Mapping'); await h.expect((await p.locator('.op-mn').getAttribute('value')) === 'facility-triage-anthropic--claude-4_5-haiku', 'auto generated name');
+  await h.btn('Review'); await h.wait(400); await h.has('Starting this optimization initiates large language model requests'); await h.has('JSON_Match:1.0.0');
+  await h.btn('Create'); await h.wait(800); await h.wait(16500); st = await h.state(); j = st.ai.op.jobs.find(x => x.kind === 'optimization' && x.cfg.targets.some(k => /haiku/.test(k)));
+  await h.expect(j.status === 'DEAD' && /between 25 and 200/.test(j.msgs[j.msgs.length - 1].msg), 'small dataset fails the job');
+  await h.go('#/launchpad/optimizations/job/' + j.id); await h.wait(500); await h.tab('Status'); await h.has('between 25 and 200 examples');
+  // duplicate opens the wizard with the values; switch to the full dataset and run again
+  await h.btn('Duplicate'); await h.wait(600); await h.has('Baseline Run'); await h.expect((await p.locator('.op-tpl').getAttribute('value')) === 'facility-triage', 'duplicate keeps the template');
+  await p.locator('.op-ds').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'facility-train' }).click(); await h.wait(400);
+  await p.locator('.op-file input').fill('facility-train.json'); await h.wait(200);
+  await h.btn('Next'); await h.wait(400); await h.btn('Next'); await h.wait(400); await h.btn('Review'); await h.wait(400); await h.btn('Create'); await h.wait(17500);
+  st = await h.state(); j = st.ai.op.jobs.filter(x => x.kind === 'optimization' && x.cfg.targets.some(k => /haiku/.test(k))).find(x => x.status === 'COMPLETED');
+  await h.expect(!!j, 'optimization completed'); await h.expect(st.ai.templates.some(t => t.name === 'facility-triage-anthropic--claude-4_5-haiku'), 'adapted template written to Prompt Management');
+  const parent = st.ai.op.runs.find(r => r.jobId === j.id && !r.parent); await h.go('#/launchpad/optimizations/run/' + parent.id); await h.wait(600);
+  await h.has('Baseline Scores'); await h.has('Optimization Scores (1)'); await h.has('result-data'); await p.locator('.op-ostab .ex ui5-icon').click(); await h.wait(300); await h.has('Consumption');
+  // delete a completed job
+  await h.go('#/launchpad/optimizations?tab=jobs'); await h.wait(500); await p.locator('.op-jtab tbody tr', { hasText: j.id }).locator('ui5-checkbox').click(); await h.wait(300);
+  await h.btn('Delete'); await h.wait(300); await h.ok('Delete'); await h.wait(500); st = await h.state(); await h.expect(!st.ai.op.jobs.some(x => x.id === j.id), 'job deleted');
 });
 
 /* ---------- runner ---------- */
