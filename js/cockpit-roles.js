@@ -79,7 +79,7 @@
     }, 'Delete', true);
   }
   const attrFields = (t, cur = {}) => t.attrs.flatMap(a => [
-    { name: `src_${a.name}`, label: `${a.name}: Source`, type: 'select', options: ['Static', 'Identity Provider', 'Unrestricted'], value: (cur[a.name] || {}).src || 'Static' },
+    { name: `src_${a.name}`, label: `${a.name}: Source`, type: 'select', placeholder: false, options: ['Static', 'Identity Provider', 'Unrestricted'], value: (cur[a.name] || {}).src || 'Static' },
     { name: `val_${a.name}`, label: `${a.name}: Value(s)`, value: ((cur[a.name] || {}).vals || []).join(', '), validate: (x, v) => v[`src_${a.name}`] !== 'Unrestricted' && !String(x || '').trim() ? `Enter a value for ${a.name} or choose Unrestricted` : '', hint: 'Static: one or more values, separated by commas (for example 1000, 2000). Identity Provider: the attribute name as your identity provider sends it (for example cost_center). Unrestricted: leave empty.' }]);
   const readAttrs = (t, v) => { const o = {}; t.attrs.forEach(a => { const src = v[`src_${a.name}`]; o[a.name] = { src, vals: src === 'Unrestricted' ? [] : String(v[`val_${a.name}`] || '').split(',').map(s => s.trim()).filter(Boolean) }; }); return o; };
   const attrErr = (t, v) => { for (const a of t.attrs) { const x = readAttrs(t, v)[a.name]; if (x.src !== 'Unrestricted' && !x.vals.length) return `Enter a value for ${a.name} or choose Unrestricted`; } return ''; };

@@ -3200,3 +3200,10 @@ body[data-shell=wzs] #shell{display:none}body[data-shell=wzs] .main{padding:0;ba
 .ro-tbl th:nth-child(1){width:13%}.ro-tbl th:nth-child(2){width:15%}.ro-tbl th:nth-child(3){width:15%}.ro-tbl th:nth-child(4){width:14%}.ro-tbl th:nth-child(6){width:9%}.ro-tbl th:nth-child(7){width:6.5rem}
 .ro-begin .ro-tbl th{width:auto!important}.ro-tbl .ro-create{font-size:.8125rem}
 .ro-tb{display:flex;gap:.5rem;flex-wrap:wrap;padding:.5rem 0 .25rem}.ro-det .ds-kv>div{word-break:normal;overflow-wrap:anywhere}
+/* Cockpit: subaccount Trust Configuration */
+.tr-info{margin:.25rem 0 .75rem}#trSearch{width:18.75rem}.tr-card{padding-top:.5rem}.tr-links{display:flex;gap:1.5rem;padding:.5rem .5rem .75rem;font-size:.875rem;border-bottom:1px solid #e5e5e5}.tr-links a{cursor:pointer}
+.tr-tbl td,.tr-tbl th{font-size:.8125rem;vertical-align:middle}.tr-tbl th{white-space:normal}.tr-tbl .c{text-align:center}.tr-grp td{background:#f5f6f7;font-weight:700;font-size:.8125rem}
+.tr-row[data-href]{cursor:pointer}.tr-row[data-href]:hover td{background:#f5f6f7}.tr-yes{width:1rem;height:1rem;color:#1d2d3e}.tr-acts{white-space:nowrap}.tr-chev{width:.75rem;height:.75rem;color:#556b82;margin-left:.25rem}
+.tr-st.off{--sapNeutralBackground:#5b738b}.tr-foot{text-align:center;font-size:.875rem;padding:1rem}.tr-foot a{cursor:pointer}
+.tr-parse{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;margin:-.25rem 0 .75rem}.tr-parse a{cursor:pointer;font-size:.875rem}.tr-err{color:#aa0808}
+.tr-det{padding:.5rem 0 2rem}.tr-kv{display:grid;grid-template-columns:14rem 1fr;gap:1rem;font-size:.875rem;margin:.5rem 0;align-items:center}.tr-kv>span{color:#556b82;text-align:right}.tr-kv ui5-input,.tr-kv ui5-select{width:20rem}.tr-hsub{font-size:.875rem;color:#556b82}

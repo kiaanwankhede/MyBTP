@@ -389,7 +389,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
     const c = crumb(sa);
     if (window.Cockpit.SAP[p]) return withC(c, window.Cockpit.SAP[p](sa, extra, ctx));
     const map = { overview: saOverview, marketplace: extra ? svcDetail : marketplace, instances: extra ? instDetail : instances, spaces: spaces, space: spaceDetail,
-      users: s => usersPage(s, 'Subaccount', s.name), rcs: s => rcsPage(s, 'Subaccount', s.name, 'sa'), rc: (s, e) => rcDetail(s, e, 'sa'),  trust: saTrust, settings: saSettings, entitlements: s => learn('Assign quota from the global account to this subaccount. Then the service shows up as creatable in the Service Marketplace.') + head(`Subaccount: ${esc(s.name)} - Entitlements`) + entEditor(s, 'sa-' + s.id), usage: saUsage, noaccess };
+      users: s => usersPage(s, 'Subaccount', s.name), rcs: s => rcsPage(s, 'Subaccount', s.name, 'sa'), rc: (s, e) => rcDetail(s, e, 'sa'),  settings: saSettings, entitlements: s => learn('Assign quota from the global account to this subaccount. Then the service shows up as creatable in the Service Marketplace.') + head(`Subaccount: ${esc(s.name)} - Entitlements`) + entEditor(s, 'sa-' + s.id), usage: saUsage, noaccess };
     const fn = map[p]; return c + (fn ? fn(sa, extra, ctx) : missing());
   }
   function saOverview(sa, x, ctx) {
@@ -536,23 +536,6 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   }
 
 
-  function saTrust(sa) {
-    return learn('<b>Application users</b> of this subaccount log in through these identity providers. The SAP default IdP is always there. Connect your own <b>SAP Cloud Identity Services (IAS)</b> tenant with Establish Trust, then map IAS groups to role collections.') +
-      head(`Subaccount: ${esc(sa.name)} - Trust Configuration`, btn('Establish Trust', () => form({ title: 'Configure Tenant', steps: [
-        { title: 'Choose Tenant', fields: [{ name: 't', label: 'Tenant', type: 'radio', req: true, options: [{ v: 'acme.accounts.example.com', l: 'acme.accounts.example.com', d: 'Type: Productive · Data center: Europe (Frankfurt)' }] }] },
-        { title: 'Configure Main Information', fields: [{ name: 'name', label: 'Name', req: true, value: 'CIS_Trust' }, { name: 'desc', label: 'Description' }, { name: 'origin', label: 'Origin Key', type: 'readonly', value: 'acme-ias' }] },
-        { title: 'Configure Identity Provider and Parameters', fields: [{ name: 'logon', label: 'Available for User Logon', type: 'checkbox', value: true }, { name: 'shadow', label: 'Create Shadow Users on User Logon', type: 'checkbox', value: true }, { name: 'link', label: 'Link Text for User Logon', value: 'Company login' }] },
-        { title: 'Review', review: true }], submit: 'Finish',
-      onSubmit: v => { sa.trust.push({ name: v.name, origin: 'acme-ias', protocol: 'OpenID Connect', status: 'Active', logon: v.logon, shadow: v.shadow, link: v.link, maps: [] }); commit('Trust established. A logon page will now offer both identity providers.'); } }), 'primary') + btn('Add SAML Trust', () => form({ title: 'New SAML Trust Configuration', fields: [{ name: 'meta', label: 'Metadata File', type: 'file', accept: '.xml' }, { name: 'name', label: 'Name', req: true }, { name: 'desc', label: 'Description' }], onSubmit: v => { sa.trust.push({ name: v.name, origin: slug(v.name), protocol: 'SAML 2.0', status: 'Active', logon: true, shadow: true, maps: [] }); commit('SAML trust added'); } })) + btn('Download SAML Metadata', () => toast('Downloaded dummy saml-metadata.xml'))) +
-      table([{ h: 'Name', f: r => `<b>${esc(r.name)}</b>` }, { h: 'Status', f: r => badge(r.status, 'ok') }, { h: 'Origin Key', f: r => `<span class="mono">${esc(r.origin)}</span>` }, { h: 'Protocol', f: r => esc(r.protocol) }, { h: 'Available for User Logon', f: r => r.logon ? '✓' : '' }, { h: 'Create Shadow Users', f: r => r.shadow ? '✓' : '' }], sa.trust, { onRow: r => trustDetail(sa, r) });
-  }
-  function trustDetail(sa, r) {
-    r.maps = r.maps || [];
-    form({ title: `Trust: ${r.name}`, size: 'wide', html: `<h3>Role Collection Mappings</h3><p class="small muted">Everyone whose token carries the attribute value gets the role collection.</p>` + (r.maps.length ? table([{ h: 'Role Collection', f: m => esc(m.rc) }, { h: 'Attribute', f: m => esc(m.attr) }, { h: 'Value', f: m => esc(m.val) }], r.maps) : '<p class="muted small">No mappings yet.</p>'),
-      fields: [{ name: 'logon', label: 'Available for User Logon', type: 'checkbox', value: r.logon }, { name: 'shadow', label: 'Create Shadow Users on User Logon', type: 'checkbox', value: r.shadow }, { name: 'link', label: 'Link Text for User Logon', value: r.link || '' },
-        { name: 'rc', label: 'Add mapping: Role Collection', type: 'select', options: sa.rcs.map(x => x.name) }, { name: 'attr', label: 'Attribute', type: 'select', placeholder: false, options: ['Groups', 'email', 'user_uuid'] }, { name: 'val', label: 'Value', placeholder: 'e.g. cTMS_Operator' }],
-      submit: 'Save', onSubmit: v => { Object.assign(r, { logon: v.logon, shadow: v.shadow, link: v.link }); if (v.rc && v.val) r.maps.push({ rc: v.rc, attr: v.attr, val: v.val }); commit('Saved'); } });
-  }
   function saSettings(sa, x, ctx) {
     const t = ctx.q.tab || 'token';
     return head(`Subaccount: ${esc(sa.name)} - Settings`) + tabs([{ id: 'domains', label: 'Trusted Domains' }, { id: 'token', label: 'Token Validity' }, { id: 'keys', label: 'Signing Keys' }], t, id => `${saH(sa, 'settings')}?tab=${id}`) +

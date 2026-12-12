@@ -1479,6 +1479,34 @@ test('cockpit roles: roles by application, default roles, create role with attri
   await h.expect(!sa.customRoles.some(x => x.name === 'Manager_US') && !sa.rcs.some(x => x.roles.includes('Manager_US')), 'role should be gone everywhere');
 });
 
+test('cockpit trust configuration: establish OIDC trust, SAML rules, metadata download, detail edit, default identity provider, delete', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-ai/trust'); await h.wait(500);
+  await h.has('Subaccount: AI-Dev - Trust Configuration'); await h.has('sap.default');
+  await p.locator('#trEstablish').click(); await h.wait(500); await p.locator('ui5-dialog[open] ui5-radio-button').first().click(); await h.wait(200);
+  await h.ok('Next Step'); await h.fill('origin', 'bad origin!'); await h.ok('Next Step'); await h.has('at most 36 characters', 'dlg');
+  await h.fill('origin', 'acme-ias'); await h.ok('Next Step'); await h.ok('Next Step'); await h.ok('Next Step'); await h.ok('Finish'); await h.wait(500);
+  let s = await h.state(); let t = s.subaccounts.find(x => x.id === 'sa-ai').trust.find(x => x.origin === 'acme-ias');
+  await h.expect(t && t.protocol === 'OpenID Connect' && t.tenant === 'acme.accounts.example.com', 'OIDC trust expected');
+  await h.expect(await p.locator('#trEstablish[disabled]').count() === 1, 'Establish Trust should be disabled with one tenant');
+  // SAML for the same tenant is refused
+  await p.locator('#trNewSaml').click(); await h.wait(500); await p.locator('#trSample').click(); await h.wait(300); await h.fill('name', 'Acme SAML');
+  await h.ok('Add SAML Trust'); await h.wait(300); await h.has('already an OpenID Connect trust', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 4000 }), p.locator('#trMeta').click()]); await h.expect(dl.suggestedFilename() === 'saml-acme-ai-dev-x1y2-sp.xml', 'SP metadata file expected');
+  // default identity provider: hide the logon link and deactivate it (allowed now that a custom one is active)
+  await h.go('#/cockpit/sa/sa-ai/trust/sap.default'); await h.wait(400); await h.expect(await p.locator('#trDelete[disabled]').count() === 1, 'default cannot be deleted');
+  await p.locator('#trEdit').click(); await h.wait(500); await p.locator('ui5-switch[data-k="logon"]').click(); await h.wait(150);
+  await p.locator('ui5-select[data-k="status"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'Inactive' }).filter({ visible: true }).first().click(); await h.wait(250);
+  await p.locator('#trSave').click(); await h.wait(500);
+  s = await h.state(); t = s.subaccounts.find(x => x.id === 'sa-ai').trust.find(x => x.origin === 'sap.default'); await h.expect(t.status === 'Inactive' && t.logon === false, 'default should be inactive and hidden');
+  // open the custom one from the list, refresh, then delete it: the default becomes active again
+  await h.go('#/cockpit/sa/sa-ai/trust'); await p.locator('tr.tr-row[data-origin="acme-ias"] a').click(); await h.wait(600); await h.has('acme.accounts.example.com');
+  await p.locator('#trRefresh').click(); await h.wait(300); await h.ok('Refresh'); await h.wait(300);
+  await p.locator('#trDelete').click(); await h.wait(300); await h.ok('Delete'); await h.wait(500);
+  s = await h.state(); const tr = s.subaccounts.find(x => x.id === 'sa-ai').trust; await h.expect(!tr.some(x => x.origin === 'acme-ias') && tr.find(x => x.origin === 'sap.default').status === 'Active', 'custom deleted, default active again');
+  // Build-Dev has subscriptions that use SAP Cloud Identity Services directly: no tenant switch
+  await h.go('#/cockpit/sa/sa-build/trust/sap.custom'); await p.locator('#trSwitch').click(); await h.wait(400); await h.has("don't support a tenant switch", 'dlg');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');
