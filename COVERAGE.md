@@ -9,7 +9,7 @@ Every screen of MyBTP, how closely it follows the real SAP screen, where its det
 
 **Sources used throughout:** SAP Help Portal deliverables (read through help.sap.com/http.svc), SAP tutorials (developers.sap.com), SAP Learning, and the real screenshots in the MyNotes books `sap-btp`, `sap-ai` and `sap-joule`.
 
-Tests: `node tests/flows.js [filter]` (65 tests). The filter is any part of a test name below.
+Tests: `node tests/flows.js [filter]` (68 tests). The filter is any part of a test name below.
 
 ## BTP Cockpit: global account and directories
 
@@ -106,8 +106,20 @@ Tests: `node tests/flows.js [filter]` (65 tests). The filter is any part of a te
 | Templates (create, from a document, associated documents, extraction methods, fixed values, detection, export/import) | #/document-ai/templates/… | dai-schema.js | Matched | Template pages; tutorial cp-aibus-dox-ui-template | 138–140 | document ai: schema… |
 | Service in the cockpit (plans, role collections, subscription, instance) | cockpit marketplace | data.js, dai-core.js | From SAP Help | Service Plans; Initial Setup | – | document ai: client… |
 
+## SAP Document AI workspace (part 1)
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Workspace switch, Permission Denied box with the workspace link, authorization policies | #/document-ai/workspace/… | dai-core.js, daw-core.js | Matched | Authorization Policies; tutorial cp-aibus-doc-ai-workspace | 141–142 | document ai workspace: authorization… |
+| Shell (side navigation, schema shortcuts, Settings: Manage Configuration, Change Instance, Change Client; user menu: Theme, Language) and Overview tiles | #/document-ai/workspace/home | daw-core.js | Matched (Overview tiles partly guessed) | Overview, Manage Configuration | – | document ai workspace: authorization… |
+| All Documents (variants, filter bar, quick filter, upload, retry, delete, copy, columns, export to spreadsheet) | #/document-ai/workspace/documents | daw-docs.js | Matched | All Documents; tutorial app.png | 143 | document ai workspace: overview… |
+| Upload Documents (manual, Input fields, AI-determined type and generated schemas) | dialog | daw-docs.js | From SAP Help | Upload Documents Manually | – | document ai workspace: overview… / schemas… |
+| Document details (preview, boxes, Annotation Panel, results groups and tables with table tools, aggregation, draft and saved version, confirm, reject, reopen, retry, download, export, change log, message logs) | #/document-ai/workspace/documents/<id> | daw-docs.js | From SAP Help | Document Details pages | – | document ai workspace: overview… |
+| Schema Studio (current, user and generated schemas, edit entity tree, Extract, Save As, Compare, change document type) | details page side panel | daw-schema.js | From SAP Help | Schema Studio | – | document ai workspace: schemas… |
+| Schemas (content and user schemas, enable, create, import, versions, entities with details panel, display entities, processing settings, configuration, automation, outbound channels, protection, limits) | #/document-ai/workspace/schemas/… | daw-schema.js, daw-content.js | From SAP Help | Schemas pages, Content Schemas, Technical Limits | – | document ai workspace: schemas… |
+
 ## Not built yet
 
-- SAP Document AI workspace mode (next), SAP Integration Suite, SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
+- SAP Document AI workspace part 2 (Channels, Workflows, Transports, Reference Data: next), SAP Integration Suite, SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
 - The on-premise Cloud Connector administration UI (to connect a new Cloud Connector yourself).
 - Practice exercises: to be discussed with Hitesh first.

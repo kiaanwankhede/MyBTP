@@ -1614,6 +1614,100 @@ test('document ai: client, instance, UI settings, categories, language, built-in
   await h.go('#/document-ai'); await h.wait(500); await h.has('Permission Denied');
 });
 
+/* ---------- SAP Document AI workspace ---------- */
+async function dawFiles(h, p, btn, files) {
+  const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator(btn).click()]);
+  await fc.setFiles(files.map(n => ({ name: n, mimeType: 'application/octet-stream', buffer: Buffer.from('%PDF-1.4 test') }))); await h.wait(500);
+}
+const dawRush = p => p.evaluate(() => { DAW.ws().docs.forEach(d => { if (['open', 'inProgress'].includes(d.status)) { d.t0 = Date.now() - 20000; d.slow = false; } }); DAW.tick(); DAW.tick(); save(); });
+test('document ai workspace: overview, all documents filters, upload, edit, confirm, reject', async (h, p) => {
+  await h.fresh('#/document-ai'); await h.wait(800); await p.locator('#daiWsSwitch').click(); await h.wait(800);
+  await h.expect((await p.evaluate(() => location.hash)).includes('/workspace/home'), 'switch opens the workspace'); await h.has('My Document Extractions');
+  await p.locator('#dawNav-documents').click(); await h.wait(600); await h.has('Standard'); await h.has('scan-0042.pdf');
+  await p.locator('#dawQuick [data-v="failed"], #dawQuick ui5-segmented-button-item:has-text("Failed")').first().click(); await h.wait(500);
+  await h.expect(await p.locator('.daw-row').count() === 1, 'quick filter Failed shows one document');
+  await p.locator('#dawQuick ui5-segmented-button-item:has-text("All")').first().click(); await h.wait(400);
+  await p.locator('#dawFName input').fill('invoice'); await p.locator('#dawGo').click(); await h.wait(500);
+  await h.expect(await p.locator('.daw-row').count() === 3, 'name filter keeps the 3 invoices, got ' + await p.locator('.daw-row').count());
+  await p.locator('#dawClear').click(); await h.wait(500);
+  // manual upload
+  await dawFiles(h, p, '#dawUpload', ['acme-77.pdf', 'notes.exe']); await h.has('Upload Documents', 'dlg'); await h.has('File type not supported', 'dlg');
+  await h.expect(await p.locator('#dawUpGo[disabled]').count() === 1, 'Upload disabled with a wrong file');
+  await p.locator('#dawUpDlg tr', { hasText: 'notes.exe' }).locator('ui5-button').click(); await h.wait(300);
+  await daiSelect(p, 'dawUpType', 'Invoice'); await h.wait(300);
+  await h.expect(await p.locator('#dawUpGo[disabled]').count() === 0, 'Upload enabled once type, schema and version are set');
+  await p.locator('#dawUpGo').click(); await h.wait(600); await h.has('acme-77.pdf');
+  await dawRush(p); await h.go('#/document-ai/workspace/documents'); await h.wait(500);
+  let d = await p.evaluate(() => DAW.ws().docs.find(x => x.name === 'acme-77.pdf'));
+  await h.expect(['reviewNeeded', 'confirmed'].includes(d.status) && Object.keys(d.res.vals).length > 5, 'extracted: ' + d.status);
+  // details: edit a value, save, confirm
+  await p.evaluate(id => { const x = DAW.ws().docs.find(y => y.id === id); x.status = 'reviewNeeded'; save(); }, d.id);
+  await h.go('#/document-ai/workspace/documents/' + d.id); await h.wait(1200); await h.has('Document Confidence');
+  await h.expect(await p.locator('.dai-bb').count() > 5, 'boxes on the preview');
+  await p.locator('#dawEdit').click(); await h.wait(700);
+  const vin = p.locator('.daw-vin').filter({ visible: true }).first(); const fid = await vin.getAttribute('data-f');
+  await vin.locator('input').fill('EDITED-1'); await h.wait(200); await p.locator('#dawSave').click(); await h.wait(500);
+  d = await p.evaluate(id => DAW.ws().docs.find(y => y.id === id), d.id);
+  await h.expect(d.res.vals[fid].v === 'EDITED-1' && d.log.some(l => l.newV === 'EDITED-1' || l.nv === 'EDITED-1' || JSON.stringify(l).includes('EDITED-1')), 'edit saved and logged');
+  await p.locator('#dawConfirm').click(); await h.wait(400); await h.has('Always review the results', 'dlg'); await h.ok('Confirm'); await h.wait(600);
+  d = await p.evaluate(id => DAW.ws().docs.find(y => y.id === id), d.id); await h.expect(d.status === 'confirmed' && !d.draft, 'confirmed');
+  await h.tab('Change Log'); await h.has('EDITED-1');
+  // reject another document
+  const inv = await p.evaluate(() => DAW.ws().docs.find(x => x.name === 'invoice-1.pdf').id);
+  await h.go('#/document-ai/workspace/documents/' + inv); await h.wait(800); await p.locator('#dawReject').click(); await h.wait(400);
+  await h.select('r', 'Duplicate Document'); await h.ok('Reject'); await h.wait(500);
+  await h.expect(await p.evaluate(id => DAW.ws().docs.find(y => y.id === id).status, inv) === 'rejected', 'rejected');
+  // rejected documents are excluded by the default status filter
+  await h.go('#/document-ai/workspace/documents'); await h.wait(500); await h.hasNot('invoice-1.pdf');
+});
+test('document ai workspace: schemas, enable a content schema, entities, version tabs, AI upload and Schema Studio', async (h, p) => {
+  await h.fresh('#/document-ai/workspace/schemas'); await h.wait(900); await h.has('invoice_schema'); await h.has('BANK_STATEMENT_STANDARD');
+  await h.go('#/document-ai/workspace/schemas/cs-BANK_STATEMENT_STANDARD'); await h.wait(600); await p.locator('#dawEnable').click(); await h.wait(400);
+  await h.check('act', true); await h.ok('Create'); await h.wait(700);
+  let s = await p.evaluate(() => DAW.ws().schemas.find(x => x.name === 'bank_statement_schema'));
+  await h.expect(s && s.versions[0].status === 'ACTIVE' && s.versions[0].protected !== undefined, 'content schema enabled as a user schema');
+  await h.go(`#/document-ai/workspace/schemas/${s.id}/v/1/entities`); await h.wait(700);
+  await h.expect(await p.locator('#dawVLock').count() + await p.locator('#dawEntAdd[disabled]').count() >= 1, 'active version: entity editing locked or lock shown');
+  await h.go(`#/document-ai/workspace/schemas/${s.id}`); await h.wait(500); await p.locator('#dawNewVer').click(); await h.wait(700);
+  await h.expect((await p.evaluate(() => location.hash)).endsWith('/v/2'), 'version 2 opened');
+  await p.locator('#dawEntAdd').click(); await h.wait(300); await h.menu('Add Field'); await h.wait(400);
+  await h.fill('name', '1bad'); await h.ok('Add'); await h.wait(300); await h.has('Start with a letter', 'dlg');
+  await h.fill('name', 'ibanCheck'); await h.fill('label', 'IBAN Check'); await h.select('pid', '(basicData)');
+  await h.ok('Add'); await h.wait(600);
+  s = await p.evaluate(id => DAW.schema(id), s.id); await h.expect(JSON.stringify(s.versions[1].entities).includes('ibanCheck'), 'field added to version 2');
+  // processing settings tab edit
+  await h.go(`#/document-ai/workspace/schemas/${s.id}/v/2/processing`); await h.wait(600); await p.locator('#dawVEdit').click(); await h.wait(400);
+  await p.locator('#dawInstr textarea').fill('Dates are in DD.MM.YYYY.'); await h.wait(200); await p.locator('#dawVSave').click(); await h.wait(500);
+  s = await p.evaluate(id => DAW.schema(id), s.id); await h.expect(s.versions[1].proc.instr === 'Dates are in DD.MM.YYYY.', 'instructions saved');
+  await p.locator('#dawVAct').click(); await h.wait(500); s = await p.evaluate(id => DAW.schema(id), s.id); await h.expect(s.versions[1].status === 'ACTIVE', 'version 2 active');
+  // AI upload: generated schemas and Schema Studio
+  await h.go('#/document-ai/workspace/documents'); await h.wait(500);
+  await dawFiles(h, p, '#dawUpload', ['payment-advice-9.pdf']); await p.locator('#dawUpAi').click(); await h.wait(400); await h.has('generates a schema', 'dlg');
+  await p.locator('#dawUpGo').click(); await h.wait(500); await dawRush(p);
+  const d = await p.evaluate(() => DAW.ws().docs.find(x => x.name === 'payment-advice-9.pdf'));
+  await h.expect(d.gen && d.gen.length === 2 && d.res, 'two generated schemas and results');
+  await h.go('#/document-ai/workspace/documents/' + d.id); await h.wait(1000); await p.locator('#dawStudioBtn').click(); await h.wait(700);
+  await h.has(d.gen[0].name); await h.has(d.gen[1].name);
+  await p.locator('#dawExtract').click(); await h.wait(700);
+  const n = await p.evaluate(() => DAW.ws().docs.filter(x => x.name === 'payment-advice-9.pdf').length); await h.expect(n === 2, 'Extract adds a second entry for the same file');
+  await p.locator('#dawSaveAs').click(); await h.wait(400); await h.ok('Save'); await h.wait(600);
+  await h.expect(await p.evaluate(() => DAW.ws().schemas.some(x => /payment_advice_schema/.test(x.name))), 'Save As creates a user schema');
+});
+test('document ai workspace: authorization policies, settings, user menu', async (h, p) => {
+  await h.fresh('#/document-ai/workspace/home'); await h.wait(900);
+  await p.locator('#dawPolLink').click(); await h.wait(400); await h.has('DocumentViewer', 'dlg'); await h.ok('Cancel');
+  await p.evaluate(() => { S.dai.wsPol = ['DocumentViewer']; save(); }); await h.go('#/document-ai/workspace/documents'); await h.wait(600);
+  await h.expect(await p.locator('#dawUpload').count() === 0, 'viewer cannot upload');
+  await h.go('#/document-ai/workspace/schemas'); await h.wait(500); await h.has('Not authorized');
+  await p.evaluate(() => { S.dai.wsPol = []; save(); }); await h.go('#/document-ai/workspace/home'); await h.wait(500); await h.has('Permission Denied');
+  await p.evaluate(() => { S.dai.wsPol = ['Admin']; save(); }); await h.go('#/document-ai/workspace/documents'); await h.go('#/document-ai/workspace/home'); await h.wait(500);
+  await p.locator('#dawSettings').click(); await h.wait(300); await h.menu('Manage Configuration'); await h.wait(500); await h.has('Retention', 'dlg');
+  await p.locator('ui5-dialog[open] ui5-button', { hasText: /Cancel|Close/ }).first().click(); await h.wait(300);
+  await p.locator('#dawUser').click(); await h.wait(300); await p.locator('ui5-popover[open] ui5-li', { hasText: 'Theme' }).click(); await h.wait(400);
+  await p.locator('ui5-dialog[open] ui5-radio-button', { hasText: 'Evening' }).click(); await h.wait(200); await h.ok('Save'); await h.wait(400);
+  await h.expect(await p.evaluate(() => S.dai.wsTheme) === 'sap_horizon_dark', 'dark theme saved');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');

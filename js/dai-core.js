@@ -420,6 +420,7 @@
     return `<header class="dai-top"><ui5-button design="Transparent" icon="menu2" tooltip="${DAI.ui.railOpen ? 'Collapse' : 'Expand'} navigation" id="daiMenu" data-cb="${cb(() => { DAI.ui.railOpen = !DAI.ui.railOpen; render(); })}"></ui5-button>
       <img src="img/logo.svg" alt="" class="dai-logo"><span class="dai-title">SAP Document AI</span>
       <ui5-tag design="Critical" hide-state-icon class="dai-dummy" title="Nothing here is real. Data lives only in this browser.">DUMMY · for learning</ui5-tag><span class="grow"></span>
+      ${['premium_edition', 'embedded_edition'].includes(DAI.plan()) ? `<span class="dai-ws"><ui5-label>Workspace</ui5-label><ui5-switch id="daiWsSwitch" text-on="ON" text-off="OFF" data-cb="${cb(() => go(H('workspace', 'home')))}"></ui5-switch></span>` : ''}
       <span class="dai-client" id="daiClientLbl" title="clientId of the documents, schemas and templates you see">${esc(cl.name)} (${esc(cl.id)})</span>
       <a class="dai-chcl" id="daiChangeClient" data-cb="${cb(changeClient)}">${DAI.t('Change Client')}</a>
       <a class="dai-user" id="daiUser" data-cb="${cb(el => userMenu(el))}"><span>${esc(S.me.email)}</span>${I('slim-arrow-down')}</a>
@@ -477,6 +478,7 @@
     draw();
   }
   DAI.uiSettings = uiSettings;
+  DAI.languages = () => languages();
   function languages() {
     let cur = S.dai.ui.lang;
     const { d, close } = dialogShell('Languages', 'sm');
@@ -524,12 +526,17 @@
     const msg = c.err === 'nosub' ? ['No subscription', 'Subscribe to SAP Document AI first: in the cockpit open a subaccount, Service Marketplace › SAP Document AI › Create, plan default (Subscriptions). You need a service instance (for example premium_edition) in the same subaccount.', '#/cockpit']
       : c.err === 'noinst' ? ['No service instance', `The subscription in ${c.sa.name} needs a service instance of SAP Document AI. Create one with plan blocks_of_100, premium_edition, embedded_edition or free.`, '#/cockpit/sa/' + c.sa.id + '/marketplace']
       : ['Permission Denied', `You don't have the authorization to access SAP Document AI. Ask your administrator to assign you one of the role collections ${RCS.join(', ')} in ${c.sa.name} › Security › Users.`, '#/cockpit/sa/' + c.sa.id + '/users'];
-    return { html: `<div class="dai-deny">${illus('UnableToLoad', msg[0], msg[1], `<ui5-button design="Emphasized" data-cb="${cb(() => go(msg[2]))}">Open the cockpit</ui5-button>`)}</div>` };
+    const ws = c.err === 'norole' && ['premium_edition', 'embedded_edition'].includes(c.inst.plan) ? `<p>Or click <a id="daiWsHere" href="${H('workspace', 'home')}">here</a> if you already have access to the SAP Document AI workspace.</p>` : '';
+    // the real app shows a message box (tutorial cp-aibus-doc-ai-workspace, denied.png)
+    if (c.err === 'norole') return { html: `<div class="dai-deny col"><div class="dai-mbox" id="daiDenied"><div class="dai-mbh"><ui5-icon name="locked"></ui5-icon>Permission Denied</div><div class="dai-mbb"><p>Ask your administrator to provide access to the application by assigning relevant roles.</p><p><b>Note:</b> If you already have access, sign out and log on again.</p>${ws}</div><div class="dai-mbf"><ui5-button design="Transparent" data-cb="${cb(() => go('#/cockpit'))}">Logout</ui5-button></div></div>
+      <div class="dai-mbl">${learn(`The basic UI needs one of the role collections ${RCS.join(', ')}. Assign it in <a href="#/cockpit/sa/${c.sa.id}/users">${esc(c.sa.name)} › Security › Users</a>. The workspace uses authorization policies from SAP Cloud Identity Services instead.`, 'docs')}</div></div>` };
+    return { html: `<div class="dai-deny">${illus('UnableToLoad', msg[0], msg[1], `<ui5-button design="Emphasized" data-cb="${cb(() => go(msg[2]))}">Open the cockpit</ui5-button>`)}${ws}</div>` };
   }
   function page(ctx) {
     const c = DAI.access();
     const D = S.dai;
-    if (c.err) return { full: true, cls: 'dai-pg', html: `<div class="dai-app">${c.sa && c.err === 'norole' ? '' : ''}<header class="dai-top"><img src="img/logo.svg" alt="" class="dai-logo"><span class="dai-title">SAP Document AI</span><span class="grow"></span></header>${noAccess(c).html}</div>` };
+    if (c.err && !(c.err === 'norole' && ctx.parts[0] === 'workspace')) return { full: true, cls: 'dai-pg', html: `<div class="dai-app">${c.sa && c.err === 'norole' ? '' : ''}<header class="dai-top"><img src="img/logo.svg" alt="" class="dai-logo"><span class="dai-title">SAP Document AI</span><span class="grow"></span></header>${noAccess(c).html}</div>` };
+    if (ctx.parts[0] === 'workspace' && window.DAW && (!c.err || c.err === 'norole')) return DAW.page(ctx, c);
     DAI.tick();
     const view = ctx.parts[0] || 'documents';
     const fn = DAI.pages[view] || DAI.pages.documents;
