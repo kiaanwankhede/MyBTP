@@ -2,6 +2,8 @@
 // that give the dummy the real Fiori "Horizon" controls. Built with `npm run build` into vendor/ui5.js.
 import { setTheme } from "@ui5/webcomponents-base/dist/config/Theme.js";
 import "./icons-v5.js";
+import "./icons-tnt.js";
+import "./illustrations.js";
 
 
 // main
@@ -76,23 +78,24 @@ import "@ui5/webcomponents/dist/ToolbarButton.js";
 import "@ui5/webcomponents/dist/ToolbarSeparator.js";
 import "@ui5/webcomponents/dist/ToolbarSpacer.js";
 import "@ui5/webcomponents/dist/Tree.js";
+import "@ui5/webcomponents/dist/TableRowActionNavigation.js";
+import "@ui5/webcomponents/dist/TableRowAction.js";
+import "@ui5/webcomponents/dist/ExpandableText.js";
+import "@ui5/webcomponents/dist/DateRangePicker.js";
+import "@ui5/webcomponents/dist/TimePicker.js";
+import "@ui5/webcomponents/dist/ResponsivePopover.js";
 import "@ui5/webcomponents/dist/TreeItem.js";
 // fiori
 import "@ui5/webcomponents-fiori/dist/DynamicPage.js";
 import "@ui5/webcomponents-fiori/dist/DynamicPageTitle.js";
 import "@ui5/webcomponents-fiori/dist/DynamicPageHeader.js";
 import "@ui5/webcomponents-fiori/dist/IllustratedMessage.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/NoData.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/NoEntries.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/NoSearchResults.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/EmptyList.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/UnableToLoad.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/NoFilterResults.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/SimpleEmptyList.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/BeforeSearch.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/SuccessScreen.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/PageNotFound.js";
-import "@ui5/webcomponents-fiori/dist/illustrations/UploadToCloud.js";
+import "@ui5/webcomponents-fiori/dist/HeroBanner.js";
+import "@ui5/webcomponents-fiori/dist/DynamicSideContent.js";
+import "@ui5/webcomponents-fiori/dist/TimelineGroupItem.js";
+import "@ui5/webcomponents-fiori/dist/TimelineItem.js";
+import "@ui5/webcomponents-fiori/dist/Timeline.js";
+import "@ui5/webcomponents-fiori/dist/FlexibleColumnLayout.js";
 import "@ui5/webcomponents-fiori/dist/NotificationList.js";
 import "@ui5/webcomponents-fiori/dist/NotificationListItem.js";
 import "@ui5/webcomponents-fiori/dist/ProductSwitch.js";

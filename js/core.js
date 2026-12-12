@@ -82,7 +82,8 @@ function render() {
   const titleBits = typeof P.title === 'function' ? P.title(ctx) : P.title;
   const sub = P.sub ? (typeof P.sub === 'function' ? P.sub(ctx) : P.sub) : '';
   const jctx = typeof P.joule === 'function' ? P.joule(ctx) : P.joule;
-  document.title = (page.title || titleBits) + ' · MyBTP';
+  document.title = (page.title || titleBits) === 'MyBTP' ? 'MyBTP' : (page.title || titleBits) + ' · MyBTP';
+  document.body.dataset.shell = P.shell || 'classic';
   const key = JSON.stringify([ctx.product, titleBits, sub, !!jctx, nav && navSig(nav)]);
   if (key !== shellKey || !$('#shell')) { shellKey = key; buildShell(P, ctx, nav, titleBits, sub, jctx); }
   else if (nav) selectNav(nav, ctx);
@@ -93,12 +94,9 @@ function render() {
   const trails = $$('.page > ui5-breadcrumbs.crumbs', main);
   if (trails.length > 1) { trails.slice(1).forEach(t => { [...t.children].forEach(it => trails[0].appendChild(it)); t.remove(); });
     const items = [...trails[0].children]; items.forEach((it, i) => { if (i < items.length - 1 && !it.getAttribute('href') && it.dataset.href) it.setAttribute('href', it.dataset.href); }); }
-  // learning notes that sit above the page title move just below the title band, so the band stays one piece
-  const ph = $('.page > .pagehead', main);
-  if (ph) { let anchor = ph; while (anchor.nextElementSibling && (anchor.nextElementSibling.matches('.subline,ui5-tabcontainer.tabs'))) anchor = anchor.nextElementSibling;
-    $$('.page > .learn', main).filter(l => l.compareDocumentPosition(ph) & Node.DOCUMENT_POSITION_FOLLOWING).reverse().forEach(l => anchor.after(l)); }
   // ui5-card-header stops clicks on its action buttons from bubbling, so those get a direct listener
   $$('ui5-card-header [data-cb]', main).forEach(el => el.addEventListener('click', e => { const fn = CB.get(el.dataset.cb); if (fn) { e.stopPropagation(); fn(el, e); } }));
+  fioriAfterRender(main, P, ctx);
   if (page.after) page.after();
   if (jctx) Joule.fab(jctx); else Joule.hide();
 }
@@ -115,8 +113,9 @@ function buildShell(P, ctx, nav, title, sub, jctx) {
       ${nav ? '<ui5-button id="navToggle" slot="startButton" icon="menu2" design="Transparent" tooltip="Collapse or expand the navigation"></ui5-button>' : ''}
       <ui5-tag slot="content" design="Critical" hide-state-icon title="Nothing here is real. Data lives only in this browser.">DUMMY · for learning</ui5-tag>
       ${jctx ? '<ui5-button id="jouleBtn" slot="assistant" icon="ai" tooltip="Joule"></ui5-button>' : ''}
+      <img slot="logo" src="img/logo.svg" alt="MyBTP">
+      ${(P.shellItems ? P.shellItems(ctx) : []).map((it, i) => `<ui5-shellbar-item class="sbi" data-i="${i}" icon="${it.icon}" text="${esc(it.text)}" tooltip="${esc(it.text)}" ${it.count ? `count="${esc(it.count)}"` : ''}></ui5-shellbar-item>`).join('')}
       <ui5-shellbar-item id="learnBtn" icon="lightbulb" text="Learning notes" tooltip="Show or hide the blue learning notes"></ui5-shellbar-item>
-      <ui5-shellbar-item id="homeBtn" icon="home" text="Start page" tooltip="MyBTP start page"></ui5-shellbar-item>
       <ui5-avatar slot="profile" id="meAvatar" initials="${esc(S.me.initials)}" color-scheme="Accent6" tooltip="${esc(S.me.email)}"></ui5-avatar>
     </ui5-shellbar>
     <div class="body">
@@ -128,7 +127,8 @@ function buildShell(P, ctx, nav, title, sub, jctx) {
   sb.addEventListener('profile-click', e => openProfile(e.detail.targetRef));
   sb.addEventListener('notifications-click', e => { e.preventDefault(); openNotifications(e.detail.targetRef); });
   $('#learnBtn').addEventListener('click', () => { document.body.classList.toggle('nolearn'); localStorage.setItem('btp-dummy-nolearn', document.body.classList.contains('nolearn') ? '1' : ''); toast(document.body.classList.contains('nolearn') ? 'Learning notes hidden' : 'Learning notes shown'); });
-  $('#homeBtn').addEventListener('click', () => go('#/'));
+  const sbItems = P.shellItems ? P.shellItems(ctx) : [];
+  $$('ui5-shellbar-item.sbi', sb).forEach(el => el.addEventListener('click', e => { e.preventDefault(); const it = sbItems[+el.dataset.i]; if (it && it.fn) it.fn(e.detail && e.detail.targetRef || el); }));
   $('#navToggle')?.addEventListener('click', () => { navCollapsed = !navCollapsed; $('#sidenav').collapsed = navCollapsed; });
   $('#jouleBtn')?.addEventListener('click', () => { Joule.open = !Joule.open; Joule.draw(); });
   // clicking the product title goes to the product's home

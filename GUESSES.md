@@ -11,6 +11,7 @@ reconstructed from public SAP tutorials or general knowledge and may differ from
 - **AI Core API console**: this is not an SAP screen at all. AI Core has no UI; the console imitates the REST API. Paths follow the public AI API, but responses are simplified.
 
 ## Details
+- **Cockpit frame (Dec 2026 rebuild)**: the context bar, page header, anchor bar, pictograms and overview facts follow real cockpit screenshots in your notes. Guessed: the layout of **Favorites & Recent** (no screenshot), the entries under **What's New** (they describe real cockpit features, but the dates are made up), the **Give Feedback** dialog (the real one is a survey), the entries of the **Help** menu, the **Kyma Environment** facts on the subaccount overview, and the extra facts (Description, Labels, Parent, Directory Features) added to the overview pages.
 - **Cockpit**: Kyma enable dialog, Space Quotas, Org Members, HTML5 Applications, Cloud Connectors, Usage Analytics, Budgets list columns, Consent Requests list, Resource Providers fields for AWS and GCP, booster wizard steps.
 - **Role collection names** for AI Launchpad (`ailaunchpad_*`), SAP Build Apps (`BuildAppsAdmin`, `BuildAppsDeveloper`) and Joule (`Joule Administrator`, `Joule User`) are from memory of SAP docs and may be out of date.
 - **Service catalogue**: plan names are real where your notes list them; some plans (for example SAP Document AI `blocks_of_100`) and all quotas are illustrative.

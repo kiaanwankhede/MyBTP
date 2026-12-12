@@ -23,7 +23,7 @@
     if (!g.notif) g.notif = { prefs: {}, items: [{ id: uid('n'), t: 'Welcome to MyBTP', d: 'This dummy global account is ready. Nothing here is real.', at: now(), read: false, prio: 'None' }] };
     if (!S.directories.every(d => 'manageUsers' in d)) S.directories.forEach(d => { if (!('manageUsers' in d)) d.manageUsers = !!d.manageAuth; });
     S.subaccounts.forEach(s => { if (!s.state) s.state = 'OK'; if (!s.createdBy) s.createdBy = S.me.email; });
-    S.directories.forEach(d => { if (!d.createdBy) d.createdBy = S.me.email; });
+    S.directories.forEach(d => { if (!d.createdBy) d.createdBy = S.me.email; if (!d.guid) d.guid = guid(); });
   }
   C.ensure = ensure;
   C.notify = (t, d, prio = 'None') => { ensure(); S.ga.notif.items.unshift({ id: uid('n'), t, d, at: now(), read: false, prio }); };
@@ -64,7 +64,7 @@
       return listItems(all.map(r => `<ui5-li icon="${r.kind === 'Subscription' ? 'action' : 'it-instance'}" description="${esc(r.kind)} · ${esc(r.s.name)}" additional-text="${esc(r.st)}" additional-text-state="${r.st === 'Subscribed' || r.st === 'Created' ? 'Positive' : 'Critical'}" data-cb="${cb(() => go(C.saH(r.s, 'instances')))}" type="Active">${esc(r.name)}</ui5-li>`), 'You have not used any instances or subscriptions yet.');
     },
     quick: () => `<ui5-input class="search" style="width:100%" placeholder="Search subaccounts" value="${esc(UI.quick)}" data-inp="${cb(el => { UI.quick = el.value; const pos = el.value; render(); const n = $('.hcard ui5-input'); if (n) { n.focus(); } })}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input>` +
-      listItems(S.subaccounts.filter(s => !UI.quick || s.name.toLowerCase().includes(UI.quick.toLowerCase())).map(s => `<ui5-li icon="it-host" description="${esc(region(s.region).label)}" additional-text="${s.usedForProd ? 'Production' : ''}" type="Active" data-cb="${cb(() => go(C.saH(s)))}">${esc(s.name)}</ui5-li>`), 'No subaccount matches.'),
+      listItems(S.subaccounts.filter(s => !UI.quick || s.name.toLowerCase().includes(UI.quick.toLowerCase())).map(s => `<ui5-li icon="it-host" description="${(flag(s.region) + esc(region(s.region).label))}" additional-text="${s.usedForProd ? 'Production' : ''}" type="Active" data-cb="${cb(() => go(C.saH(s)))}">${esc(s.name)}</ui5-li>`), 'No subaccount matches.'),
     fav: () => listItems(S.ga.home.favs.map(f => { const o = f.kind === 'sa' ? SA(f.id) : DIR(f.id); if (!o) return ''; return `<ui5-li icon="${f.kind === 'sa' ? 'it-host' : 'folder-blank'}" description="${f.kind === 'sa' ? 'Subaccount' : 'Directory'}" type="Active" data-cb="${cb(() => go(f.kind === 'sa' ? C.saH(o) : `${base}/dir/${o.id}/overview`))}">${esc(o.name)}</ui5-li>`; }).filter(Boolean), 'No favorites yet. In the Account Explorer, choose Actions → Add to Favorites.'),
     info: () => listItems([
       ['SAP BTP documentation', 'https://help.sap.com/docs/btp'], ['SAP Discovery Center (missions and services)', 'https://discovery-center.cloud.sap/'],
@@ -97,7 +97,7 @@
     { label: 'Move', icon: 'move', fn: () => moveEntity('dir', d) }, { label: isFav('dir', d.id) ? 'Remove from Favorites' : 'Add to Favorites', icon: 'favorite', fn: () => toggleFav('dir', d.id) }, null, { label: 'Delete', icon: 'delete', fn: () => deleteDirectory(d) }];
   const saMenu = s => [{ label: 'Edit', icon: 'edit', fn: () => editSubaccount(s) }, { label: 'Create as New Subaccount', icon: 'copy', fn: () => createFromExisting(s) }, { label: 'Move', icon: 'move', fn: () => moveEntity('sa', s) },
     { label: isFav('sa', s.id) ? 'Remove from Favorites' : 'Add to Favorites', icon: 'favorite', fn: () => toggleFav('sa', s.id) }, null, { label: 'Delete', icon: 'delete', fn: () => deleteSubaccount(s) }];
-  C.saMenu = saMenu;
+  C.saMenu = saMenu; C.dirMenu = dirMenu;
   const actBtn = items => `<ui5-button icon="overflow" design="Transparent" tooltip="Actions" data-menu="1" data-cb="${cb(el => showMenu(el, items))}"></ui5-button>`;
   const stateOf = s => s.state && s.state !== 'OK' ? ` ${badge(s.state)}` : '';
 
@@ -126,7 +126,7 @@
       <ui5-table-header-row slot="headerRow"><ui5-table-header-cell min-width="18rem">Name</ui5-table-header-cell><ui5-table-header-cell>Type</ui5-table-header-cell><ui5-table-header-cell>Region</ui5-table-header-cell><ui5-table-header-cell>Subdomain</ui5-table-header-cell><ui5-table-header-cell>Environment</ui5-table-header-cell><ui5-table-header-cell>Labels</ui5-table-header-cell><ui5-table-header-cell width="4rem" horizontal-align="End">Actions</ui5-table-header-cell></ui5-table-header-row>
       ${rows.map(r => `<ui5-table-row row-key="${r.kind}:${r.o ? r.o.id : 'ga'}" ${UI.moveMode && r.kind !== 'ga' ? 'movable' : ''}>
         <ui5-table-cell>${nameCell(r)}</ui5-table-cell><ui5-table-cell>${typeOf(r)}</ui5-table-cell>
-        <ui5-table-cell>${r.kind === 'sa' ? esc(region(r.o.region).label) : r.kind === 'ga' ? '' : ''}</ui5-table-cell>
+        <ui5-table-cell>${r.kind === 'sa' ? (flag(r.o.region) + esc(region(r.o.region).label)) : r.kind === 'ga' ? '' : ''}</ui5-table-cell>
         <ui5-table-cell><span class="mono small">${esc(r.kind === 'sa' ? r.o.subdomain : r.kind === 'ga' ? S.ga.subdomain : '')}</span></ui5-table-cell>
         <ui5-table-cell>${r.kind === 'sa' ? 'Multi-Environment' : ''}</ui5-table-cell>
         <ui5-table-cell>${r.kind === 'ga' ? '' : labelList(r.o.labels)}</ui5-table-cell>
@@ -134,22 +134,23 @@
       </ui5-table></div>`;
     const saTile = s => `<div class="tile" data-cb="${cb(() => go(C.saH(s)))}">
         <div class="row"><ui5-icon name="it-host" class="tile-ic"></ui5-icon><h3 style="margin:0">${esc(s.name)}</h3><span class="right">${isFav('sa', s.id) ? '<ui5-icon class="fav" name="favorite"></ui5-icon>' : ''}${actBtn(saMenu(s))}</span></div>
-        <div class="kv" style="margin-top:.5rem"><span>Provider:</span><span>${esc(region(s.region).provider)}</span><span>Region:</span><span>${esc(region(s.region).label)}</span><span>Environment:</span><span>Multi-Environment</span>${s.dir ? `<span>Directory:</span><span>${esc(DIR(s.dir).name)}</span>` : ''}${s.labels.length ? `<span>Labels:</span><span>${labelList(s.labels)}</span>` : ''}</div>${stateOf(s)}</div>`;
-    const saTable = table([{ h: 'Name', f: s => `<a href="${C.saH(s)}">${esc(s.name)}</a>${stateOf(s)}` }, { h: 'Region', f: s => esc(region(s.region).label) }, { h: 'Subdomain', f: s => `<span class="mono small">${esc(s.subdomain)}</span>` },
+        <div class="kv" style="margin-top:.5rem"><span>Provider:</span><span>${esc(region(s.region).provider)}</span><span>Region:</span><span>${(flag(s.region) + esc(region(s.region).label))}</span><span>Environment:</span><span>Multi-Environment</span>${s.dir ? `<span>Directory:</span><span>${esc(DIR(s.dir).name)}</span>` : ''}${s.labels.length ? `<span>Labels:</span><span>${labelList(s.labels)}</span>` : ''}</div>${stateOf(s)}</div>`;
+    const saTable = table([{ h: 'Name', f: s => `<a href="${C.saH(s)}">${esc(s.name)}</a>${stateOf(s)}` }, { h: 'Region', f: s => (flag(s.region) + esc(region(s.region).label)) }, { h: 'Subdomain', f: s => `<span class="mono small">${esc(s.subdomain)}</span>` },
       { h: 'Parent', f: s => esc(s.dir ? DIR(s.dir).name : S.ga.name) }, { h: 'Used for Production', f: s => s.usedForProd ? 'Yes' : 'No' }, { h: 'Labels', f: s => labelList(s.labels) }, { h: 'Actions', w: '5rem', f: s => actBtn(saMenu(s)) }], subs.filter(matchSa), { empty: 'No subaccounts match your filters.' });
-    const filters = `<div class="toolbar">${searchBox(UI.search, v => { UI.search = v; render(); }, 'Search by name, subdomain or label')}
+    const filters = `<div class="hdr toolbar">${searchBox(UI.search, v => { UI.search = v; render(); }, 'Search by name, subdomain or label')}
         <ui5-select style="width:14rem" data-chg="${cb(el => { UI.fRegion = el.value; render(); })}"><ui5-option value="" ${!UI.fRegion ? 'selected' : ''}>All Regions</ui5-option>${REGIONS.map(r => `<ui5-option value="${r.code}" ${UI.fRegion === r.code ? 'selected' : ''}>${esc(r.label)}</ui5-option>`).join('')}</ui5-select>
         <ui5-select style="width:13rem" data-chg="${cb(el => { UI.fProd = el.value; render(); })}"><ui5-option value="" ${!UI.fProd ? 'selected' : ''}>Used for Production: All</ui5-option><ui5-option value="yes" ${UI.fProd === 'yes' ? 'selected' : ''}>Used for Production: Yes</ui5-option><ui5-option value="no" ${UI.fProd === 'no' ? 'selected' : ''}>Used for Production: No</ui5-option></ui5-select>
-        <ui5-select style="width:12rem" data-chg="${cb(el => { UI.fLabel = el.value; render(); })}"><ui5-option value="" ${!UI.fLabel ? 'selected' : ''}>All Labels</ui5-option>${labels.map(l => `<ui5-option value="${esc(l)}" ${UI.fLabel === l ? 'selected' : ''}>${esc(l)}</ui5-option>`).join('')}</ui5-select>
-        <span class="grow"></span>
-        ${UI.aeTab === 'ds' ? btn(UI.moveMode ? 'Done' : 'Move', () => { UI.moveMode = !UI.moveMode; render(); }, UI.moveMode ? 'primary' : '', 'icon="move"') + btn('Export', exportStructure, '', 'icon="excel-attachment"') : seg(['Tiles', 'Table'], UI.saView === 'tiles' ? 'Tiles' : 'Table', t => { UI.saView = t.toLowerCase(); render(); })}</div>`;
-    const html = learn('<b class="k">Account model:</b> a <b>global account</b> holds <b>directories</b> (optional folders) and <b>subaccounts</b>. The structure can be up to 7 levels deep: the global account at the top, a subaccount at the bottom, so up to 5 levels of directories in between. A subaccount sits in one <b>region</b>.', 'docs') +
-      head(`Global Account: ${esc(S.ga.name)} - Account Explorer`,
+        <ui5-select style="width:12rem" data-chg="${cb(el => { UI.fLabel = el.value; render(); })}"><ui5-option value="" ${!UI.fLabel ? 'selected' : ''}>All Labels</ui5-option>${labels.map(l => `<ui5-option value="${esc(l)}" ${UI.fLabel === l ? 'selected' : ''}>${esc(l)}</ui5-option>`).join('')}</ui5-select></div>`;
+    const viewBar = `<div class="toolbar"><span class="grow"></span>${UI.aeTab === 'ds' ? btn(UI.moveMode ? 'Done' : 'Move', () => { UI.moveMode = !UI.moveMode; render(); }, UI.moveMode ? 'primary' : '', 'icon="move"') + btn('Export', exportStructure, '', 'icon="excel-attachment"') : seg(['Tiles', 'Table'], UI.saView === 'tiles' ? 'Tiles' : 'Table', t => { UI.saView = t.toLowerCase(); render(); })}</div>`;
+    const html = head(`Global Account: ${esc(S.ga.name)} - Account Explorer`,
         menuBtn('Create', [{ label: 'Subaccount', icon: 'it-host', fn: () => createSubaccount() }, { label: 'Directory', icon: 'folder-blank', fn: () => createDirectory() }, null, { label: 'Create from Existing Subaccount', icon: 'copy', fn: () => createFromExisting() }], 'primary') +
         btn('Switch Global Account', switchGa, 'ghost') + `<ui5-button icon="action-settings" design="Transparent" tooltip="Global Account Settings" data-cb="${cb(gaSettings)}"></ui5-button>`,
-        `All: ${plural(dirs.length, 'directory').replace('directorys', 'directories')}, ${plural(subs.length, 'subaccount')} | Subdomain: <span class="mono">${esc(S.ga.subdomain)}</span> | Commercial model: ${esc(S.ga.commercial)}`) +
+        `All: ${plural(dirs.length, 'directory').replace('directorys', 'directories')}, ${plural(subs.length, 'subaccount')} | Subdomain: <span class="mono">${esc(S.ga.subdomain)}</span> <ui5-button class="inl" design="Transparent" icon="copy" tooltip="Copy" data-cb="${cb(() => copy(S.ga.subdomain))}"></ui5-button> | Commercial model: ${esc(S.ga.commercial)} | <ui5-link data-cb="${cb(() => C.auditLog())}" end-icon="inspect">Open in Audit Log Viewer</ui5-link>`) +
+      filters +
       tabsCb([{ id: 'ds', label: `Directories & Subaccounts (${dirs.length + subs.length})` }, { id: 'sa', label: `Subaccounts (${subs.length})` }], UI.aeTab, id => { UI.aeTab = id; UI.moveMode = false; render(); }) +
-      filters + (UI.aeTab === 'ds' ? tree : UI.saView === 'tiles' ? `<div class="cards">${subs.filter(matchSa).map(saTile).join('') || '<div class="muted">No subaccounts match your filters.</div>'}</div>` : saTable);
+      learn('<b class="k">Account model:</b> a <b>global account</b> holds <b>directories</b> (optional folders) and <b>subaccounts</b>. The structure can be up to 7 levels deep: the global account at the top, a subaccount at the bottom, so up to 5 levels of directories in between. A subaccount sits in one <b>region</b>.', 'docs') +
+      viewBar + (UI.aeTab === 'ds' ? tree : UI.saView === 'tiles' ? `<div class="cards">${subs.filter(matchSa).map(saTile).join('') || '<div class="muted">No subaccounts match your filters.</div>'}</div>` : saTable) +
+      `<p class="small" style="text-align:center;margin-top:1.5rem">Learn how <ui5-link href="https://help.sap.com/docs/btp/sap-business-technology-platform/account-model" target="_blank">global accounts and subaccounts relate to each other</ui5-link> and find <ui5-link href="https://help.sap.com/docs/btp/btp-admin-guide/setting-up-your-account-model" target="_blank">recommendations for setting up your account model</ui5-link>.</p>`;
     return { html, after: () => wireMove() };
   };
   function wireMove() {
@@ -294,7 +295,7 @@
         { name: 'prod', label: 'Used for production', type: 'checkbox', value: !!s.usedForProd, hint: 'Subaccounts marked as used for production cannot be force-deleted.' },
         { name: 'advh', type: 'html', html: `<h4>Advanced</h4>` },
         { name: 'beta', label: 'Enable beta features', type: 'checkbox', value: !!s.beta, hint: s.beta ? 'Already enabled. It cannot be disabled.' : 'Once enabled, it cannot be disabled.' }, labelsField('labels', s.labels),
-        { name: 'info', type: 'html', html: `<h4>Details</h4>${kv([['Subaccount ID', `<span class="mono">${esc(s.saId)}</span>`], ['Tenant ID', `<span class="mono">${esc(s.tenantId)}</span>`], ['Region', esc(region(s.region).label)], ['Subdomain', `<span class="mono">${esc(s.subdomain)}</span>`], ['Created On', fmtDate(s.created)], ['Created By', esc(s.createdBy || '')]])}` }],
+        { name: 'info', type: 'html', html: `<h4>Details</h4>${kv([['Subaccount ID', `<span class="mono">${esc(s.saId)}</span>`], ['Tenant ID', `<span class="mono">${esc(s.tenantId)}</span>`], ['Region', (flag(s.region) + esc(region(s.region).label))], ['Subdomain', `<span class="mono">${esc(s.subdomain)}</span>`], ['Created On', fmtDate(s.created)], ['Created By', esc(s.createdBy || '')]])}` }],
         after: d => wireLabels(d), read: (d, v) => readLabels(d, v) }],
       onSubmit: v => { if (s.beta && !v.beta) return 'Beta features cannot be disabled once enabled.'; Object.assign(s, { name: v.name, desc: v.desc, dir: v.parent || null, usedForProd: !!v.prod, beta: !!v.beta, labels: v.labels }); commit('Subaccount saved'); } });
   }

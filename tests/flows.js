@@ -43,6 +43,21 @@ function H(p) {
 }
 
 /* ---------- cockpit: global account ---------- */
+test('cockpit frame: favorites star, context switcher, anchor bar, header collapse', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-build/overview');
+  await h.icon('Add to Favorites'); let s = await h.state(); await h.expect(s.ga.home.favs.some(f => f.id === 'sa-build'), 'subaccount should be a favorite');
+  await h.go('#/cockpit/ga/favorites'); await h.has('Build-Dev'); await h.has('Recently Visited');
+  await h.go('#/cockpit/sa/sa-build/instances');
+  await p.locator('.ctxbar ui5-button[tooltip="Switch Subaccount"]').click(); await h.wait(300);
+  await p.locator('ui5-popover.pickpop ui5-li', { hasText: 'AI-Dev' }).first().click(); await h.wait(500);
+  await h.expect(/sa-ai\/instances/.test(await p.evaluate(() => location.hash)), 'switcher should keep the page type');
+  await h.go('#/cockpit/sa/sa-ai/overview'); await h.tab('Entitlements'); await h.wait(700);
+  const top = await p.locator('#main').evaluate(m => m.scrollTop); await h.expect(top > 100, 'anchor bar should scroll to the section, got ' + top);
+  await h.go('#/cockpit/ga/explorer'); await p.locator('.dh-col').click(); await h.wait(200);
+  await h.expect(await p.locator('.dh-content.collapsed').count() === 1, 'header should collapse');
+  await p.locator('.dh-col').click();
+  await h.icon("What's New"); await h.wait(300); await h.expect(await p.locator('ui5-popover.newspop[open]').count() === 1, "What's New should open");
+});
 test('cockpit home: edit home and cards', async (h, p) => {
   await h.fresh('#/cockpit/ga/home');
   await h.has('Frequently Used Instances and Subscriptions'); await h.has('Subaccount Quick Access');
