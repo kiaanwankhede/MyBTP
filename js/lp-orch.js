@@ -151,17 +151,25 @@
         defaults: { customer_message: 'Hi, my name is John Smith. My order 4711 arrived broken and I want a refund. Call me at +1 555 123 4567 or write to john.smith@example.com. I paid with card 4111 1111 1111 1111.' },
         on: on('mask', 'fin', 'fout'), mask: { method: 'pseudonymization', types: ['profile-credit-card-number', 'profile-email', 'profile-person', 'profile-phone'], grounding: false, allow: [] }, fin: az(0, true), fout: az(0) })]]),
       C('hr_policy_assistant', 'orchestration', '0.0.1', [[at(3, 16, 48), mk({ blocks: [sys('Always answer the question based on the retrieved content from the grounding source and if you are not sure based on grounded facts then tell the user you cannot answer it with certainty'), user('user query: {{?grounding_input_variable_1}}\nretrieved context: {{?grounding_output_variable}}')],
-        defaults: { grounding_input_variable_1: 'How many sick days do I get?' }, on: on('grounding'), g: { inputs: ['grounding_input_variable_1'], output: 'grounding_output_variable', repos: (a.repos.find(r => r.name === 'hr-policies') || {}).id ? [a.repos.find(r => r.name === 'hr-policies').id] : [], help: false } })]]),
+        defaults: { grounding_input_variable_1: 'How many sick days do I get?' }, on: on('grounding'), g: { inputs: ['grounding_input_variable_1'], output: 'grounding_output_variable', repos: (a.repos.find(r => (r.tag || r.name) === 'hr-policies') || {}).id ? [a.repos.find(r => (r.tag || r.name) === 'hr-policies').id] : [], help: false } })]]),
       C('sentiment_translation', 'Tutorial', '0.0.1', [[at(1, 17, 30), mk({ model: 'mistralai--mistral-medium-instruct@2505', blocks: [sys('You are a customer support assistant. Analyze the sentiment of the support request and justify it in one sentence.'), user('Support request: {{?support_text}}')],
         defaults: { support_text: SUPPORT }, on: on('tin', 'mask', 'fin', 'tout'), tin: { src: '', tgt: 'en-US' }, tout: { src: 'en-US', tgt: 'de-DE' }, mask: { method: 'anonymization', types: ['profile-email', 'profile-person', 'profile-phone'], grounding: false, allow: [] },
         fin: Object.assign(filt(), { tab: 'lg', lg: ['hate', 'privacy', 'self_harm', 'sexual_content', 'violent_crimes'] }) })]]),
       C('leave_request_masking', 'foundation-models', '0.0.1', [[at(0, 8, 12), mk({ blocks: [user('Summarize the following leave request:\n\n{{?leave_request}}')], defaults: { leave_request: LEAVE }, on: on('mask'),
         mask: { method: 'anonymization', types: O.MASK.map(x => x.k).filter(k => k !== 'profile-email'), grounding: false, allow: [] } })]]));
     // a second repository in the grounding resource group, so the repository selection has a choice
-    if (!a.repos.some(r => r.name === 'it-helpdesk')) a.repos.push({ id: guid(), name: 'it-helpdesk', store: 'Microsoft SharePoint', embed: 'text-embedding-3-large', status: 'Completed', docs: ['vpn-setup.docx', 'password-reset.pdf', 'printer-faq.pdf'], rg: 'grounding', created: at(20, 9, 0) });
+    if (!a.repos.some(r => (r.tag || r.name) === 'it-helpdesk')) a.repos.push({ id: guid(), name: 'it-helpdesk', store: 'Microsoft SharePoint', embed: 'text-embedding-3-large', status: 'Completed', docs: ['vpn-setup.docx', 'password-reset.pdf', 'printer-faq.pdf'], rg: 'grounding', created: at(20, 9, 0) });
     a._ocv = 1; save();
   }
   LP.hooks.push(seed);
+  // Grounding Management, Run Search: Use In Orchestration opens a new workflow with grounding on and the searched repositories
+  LP.orchFromGrounding = (query, repoIds) => {
+    const goNew = () => { const d = blank(); d.adv = true; d.on.grounding = true; d.g.repos = repoIds.slice();
+      d.blocks = [{ role: 'system', content: 'Always answer the question based on the retrieved content from the grounding source. If you are not sure based on the grounded facts, tell the user that you cannot answer it with certainty.', files: [] },
+        { role: 'user', content: 'user query: {{?grounding_input_variable_1}}\nretrieved context: {{?grounding_output_variable}}', files: [] }];
+      d.t.vals = { grounding_input_variable_1: query || '' }; d.dirty = true; setEd(d); save(); go(L('orchestration/details')); toast('Grounding module set to the searched data repositories'); };
+    if (ed().dirty) confirmDlg('Leave Page', 'Your entries will be lost when you leave this page.', goNew, 'Leave Page'); else goNew();
+  };
 
   /* ---------- pages ---------- */
   LP.pages.orchestration = ctx => LP.needRg(() => ctx.parts[1] === 'details' ? details() : listPage());
@@ -595,7 +603,7 @@
     const { d, close } = dialogShell('Data Repository Selection', 'md'); d.classList.add('lp-dlg', 'oe-rdlg');
     const draw = () => { const rows = all.filter(r => !q || r.name.toLowerCase().includes(q));
       $('.cnt', d).textContent = `Data Repositories (${sel.size}/${all.length})`;
-      $('.rl', d).innerHTML = rows.map(r => `<div class="oe-rcard ${sel.has(r.id) ? 'sel' : ''}" data-id="${esc(r.id)}"><ui5-checkbox ${sel.has(r.id) ? 'checked' : ''} accessible-name="${esc(r.name)}"></ui5-checkbox><div><div class="n">${esc(r.name)}</div><div class="i">${esc(r.id)}</div><div class="i">${esc(r.store)} · ${r.docs.length} documents · ${esc(r.status)}</div></div></div>`).join('') || `<div class="oe-none">${all.length ? 'No repositories match your search.' : 'No data repositories in this resource group. Create a pipeline in Grounding Management first.'}</div>`;
+      $('.rl', d).innerHTML = rows.map(r => `<div class="oe-rcard ${sel.has(r.id) ? 'sel' : ''}" data-id="${esc(r.id)}"><ui5-checkbox ${sel.has(r.id) ? 'checked' : ''} accessible-name="${esc(r.name)}"></ui5-checkbox><div><div class="n">${esc(r.name)}</div><div class="i">${esc(r.id)}</div><div class="i">${esc(r.store)} · ${r.docs.length} documents · ${esc(({ FINISHED: 'Completed', FINISHEDWITHERRORS: 'Completed with errors', INPROGRESS: 'In Progress', NEW: 'New' })[r.status] || r.status)}</div></div></div>`).join('') || `<div class="oe-none">${all.length ? 'No repositories match your search.' : 'No data repositories in this resource group. Create a pipeline in Grounding Management first.'}</div>`;
       $$('.oe-rcard', d).forEach(c => c.addEventListener('click', () => { const id = c.dataset.id; if (sel.has(id)) sel.delete(id); else sel.add(id); draw(); })); };
     d.innerHTML = `<div class="dlg-content"><div class="lp-tplbar"><b class="cnt"></b><span class="grow"></span><ui5-input class="lp-search rq" placeholder="Search" show-clear-icon accessible-name="Search"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div><div class="rl"></div></div>
       <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" class="ok">Select</ui5-button><ui5-button design="Transparent" class="no">Cancel</ui5-button></div>`;

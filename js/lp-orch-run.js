@@ -164,7 +164,7 @@
   O.retrieve = function (query, repos, help, max) {
     const q = words(query); const stem = w => w.replace(/(ies|es|s)$/, '');
     const all = [];
-    repos.forEach(r => (r.docs || []).forEach(doc => (O.DOCS[doc] || [`${doc}: this document has no text in the practice data.`]).forEach((text, i) => all.push({ id: `${r.id}-${doc}-${i}`, repo: r, doc, text }))));
+    repos.forEach(r => (r.docs || []).filter(doc => !['FAILED', 'TO_BE_PROCESSED'].includes((r.dst || {})[doc])).forEach(doc => (O.DOCS[doc] || [`${doc}: this document has no text in the practice data.`]).forEach((text, i) => all.push({ id: `${r.id}-${doc}-${i}`, repo: r, doc, text }))));
     if (help) O.HELP.forEach((text, i) => all.push({ id: `help-${i}`, repo: { id: 'help.sap.com', name: 'SAP Help Portal' }, doc: 'help.sap.com', text }));
     all.forEach(c => { const tw = words(c.text).map(stem); c.score = q.reduce((s, w) => s + (tw.includes(stem(w)) ? 1 : 0), 0); });
     return all.filter(c => c.score > 0).sort((a, b) => b.score - a.score).slice(0, max || 5);

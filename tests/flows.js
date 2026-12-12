@@ -549,6 +549,57 @@ test('launchpad orchestration: list, create, template, run, masking, filters, sa
   st = await h.state(); await h.expect(st.ai.orchCfgs.find(x => x.name === 'btp_one_liner' && x.version === '0.0.1').revs.length === 1, 'one revision deleted');
 });
 
+test('launchpad grounding: cards, create per store type, pipeline, details, chunks, metadata, sync, history, search, use in orchestration, delete', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); await h.go('#/launchpad/grounding'); await h.wait(400);
+  await h.has('Document Grounding is not enabled for this Resource Group');
+  await p.evaluate(() => { S.ai.rg = 'grounding'; save(); render(); }); await h.wait(500);
+  await h.has('Data Repositories (2)'); await h.has('MSSharePoint'); await h.has('-collection');
+  // create: SharePoint needs secret and Document Store Name; the secret list follows the store type
+  await p.locator('.gr-create').click(); await h.wait(500); await h.has('Create Data Repository', 'dlg'); await h.expect((await p.locator('ui5-dialog[open] ui5-select[disabled]').first().textContent()).includes('Text Embedding 3 Large'), 'embedding model fixed');
+  await h.expect(await p.locator('ui5-dialog[open] .ok').evaluate(b => b.disabled), 'Create waits for the required fields');
+  const pick = async (cls, val) => { await p.locator(`ui5-dialog[open] ${cls}`).click(); await h.wait(300); await p.locator('ui5-option', { hasText: val }).filter({ visible: true }).first().click(); await h.wait(400); };
+  await pick('.g-type', 'MSSharePoint'); await h.has('Document Store Name', 'dlg'); await h.has('Include Paths (0)', 'dlg');
+  await pick('.g-sec', 'it-helpdesk-sharepoint');
+  await h.expect(await p.locator('ui5-dialog[open] .ok').evaluate(b => b.disabled), 'SharePoint needs a Document Store Name');
+  await p.locator('ui5-dialog[open] .g-site input').fill('hr-portal'); await p.locator('ui5-dialog[open] .g-path input').first().fill('Shared Documents/HR'); await h.wait(200);
+  // WorkZone always has metadata
+  await pick('.g-type', 'WorkZone'); await h.has('always include metadata', 'dlg'); await h.has('Data Repository Metadata (0)', 'dlg');
+  await pick('.g-type', 'MSSharePoint'); await pick('.g-sec', 'it-helpdesk-sharepoint'); await p.locator('ui5-dialog[open] .g-site input').fill('hr-portal'); await h.wait(200);
+  await h.ok('Create'); await h.wait(600); await h.has('Data Repositories (3)');
+  await h.wait(4500); let st = await h.state(); let r = st.ai.repos.find(x => x.site === 'hr-portal');
+  await h.expect(r && r.status === 'FINISHED' && r.docs.length === 4, 'pipeline finished with 4 documents');
+  // details: documents, chunks, metadata, chunk search and expand
+  await p.locator('.gr-card', { hasText: r.id.slice(0, 12) }).click(); await h.wait(600);
+  await h.has('Data Repository Content'); await h.has('Documents (4/4)'); await h.has('employee-handbook.pdf'); await h.has('Completed');
+  await p.locator('.gr-doc', { hasText: 'benefits-2026.pdf' }).click(); await h.wait(400); await h.has('Wellness budget');
+  await h.tab('Metadata'); await h.has('mimeType'); await h.has('application/pdf');
+  await h.tab('Chunks'); await p.locator('.gr-cq input').fill('pension'); await h.wait(700); await h.has('Pension plan'); await h.hasNot('Wellness budget');
+  await p.locator('.gr-exp').click(); await h.wait(300); await h.expect(await p.locator('.gr-chunks.exp').count() === 1, 'chunks expand');
+  // manual sync and history
+  await p.locator('.gr-sync').click(); await h.wait(500); await h.has('In Progress'); await h.wait(2800); st = await h.state(); await h.expect(st.ai.repos.find(x => x.id === r.id).syncs.length === 2, 'manual sync recorded'); await h.has('Completed');
+  await p.locator('.gr-histb').click(); await h.wait(400); await h.has('Synchronizations (2)');
+  await p.locator('.gr-syncrow').first().click(); await h.wait(300); await h.has('Synchronization Details'); await h.has('Updated');
+  // run search from the details: the repository is preselected
+  await h.btn('Run Search'); await h.wait(600); await h.has('Search Configuration'); await h.has('Filter Configurations (1)');
+  await h.btn('Run'); await h.wait(300); await h.expect(await p.locator('.gs-q').getAttribute('value-state') === 'Negative', 'query is required');
+  await p.locator('.gs-q input').fill('remote work days per week'); await h.btn('Run'); await h.wait(700);
+  await h.has('Search Result'); await h.has('employee-handbook.pdf'); await h.has('Remote work');
+  // a metadata filter that matches nothing
+  await p.locator('.gs-madd').click(); await h.wait(300); await p.locator('.gs-mk input').fill('mimeType'); await p.locator('.gs-mv input').fill('text/plain'); await h.btn('Run'); await h.wait(600);
+  await h.has('No matching chunks');
+  await p.locator('.gs-mdel').click(); await h.wait(300);
+  // use in orchestration: grounding on with this repository and the query
+  await h.btn('Use In Orchestration'); await h.wait(900);
+  await h.has('Grounding Management'); st = await h.state(); const e = st.ai.oe['aicore-conn/grounding'];
+  await h.expect(e.on.grounding && e.g.repos[0] === r.id && e.t.vals.grounding_input_variable_1 === 'remote work days per week', 'orchestration draft uses the repository and query');
+  await p.locator('#oeRun').click(); await h.wait(2500); await h.has('remote');
+  // delete the new repository
+  await h.go('#/launchpad/grounding/' + r.id); await h.wait(600);
+  await p.locator('.gr-dhead ui5-button[tooltip="Delete"]').click(); await h.wait(300); await h.has('Delete Data Repository', 'dlg'); await h.ok('Delete'); await h.wait(1500);
+  await h.has('Data Repositories (2)');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
