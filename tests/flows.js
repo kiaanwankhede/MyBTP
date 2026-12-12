@@ -842,6 +842,101 @@ test('launchpad optimizations: runs, artifacts, metrics, jobs, evaluation and op
   await h.btn('Delete'); await h.wait(300); await h.ok('Delete'); await h.wait(500); st = await h.state(); await h.expect(!st.ai.op.jobs.some(x => x.id === j.id), 'job deleted');
 });
 
+/* ---------- launchpad: ML Operations ---------- */
+const mlSetup = async (h, p) => { await h.fresh('#/launchpad'); await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); };
+const mlPick = async (h, p, sel, text) => { await p.locator(sel).filter({ visible: true }).first().click(); await h.wait(300); await p.locator('ui5-option', { hasText: text }).filter({ visible: true }).first().click(); await h.wait(400); };
+const mlFill = async (h, p, sel, v) => { await p.locator(sel).filter({ visible: true }).first().locator('input, textarea').first().fill(v); await h.wait(150); };
+const mlBad = (p, sel) => p.locator(sel).first().evaluate(e => e.getAttribute('value-state') === 'Negative');
+// executions and deployments advance on a timer; these move the timer to now so tests don't wait
+const mlRush = (p) => p.evaluate(() => { S.ai.executions.forEach(e => { if (['UNKNOWN', 'PENDING', 'RUNNING'].includes(e.status)) { e._p = 1; e._r = 2; e._d = 3; } if (e.status === 'STOPPING') e._s = 1; });
+  S.ai.deployments.forEach(d => { if (d.status === 'UNKNOWN' && d._p) { d._p = 1; d._r = 2; } else if (d.status === 'PENDING' && d._r) d._r = 2; if (d.status === 'STOPPING') d._s = 1; }); save(); });
+
+test('launchpad ML operations: overview, scenarios, configuration wizard, executions, deployments, schedules, artifacts', async (h, p) => {
+  await mlSetup(h, p);
+  // overview and scenarios (synced from the practice repository and the global ones)
+  await h.go('#/launchpad/ml'); await h.wait(500); await h.has('Main Tenant Charts'); await h.has('Resource Group Charts'); await h.has('By Number of Executables');
+  await h.go('#/launchpad/scenarios'); await h.wait(400); await h.has('House Price (Tutorial)'); await h.has('foundation-models'); await h.has('orchestration');
+  await p.locator('tr', { hasText: 'House Price (Tutorial)' }).first().click(); await h.wait(500); await h.has('Workflow Executables'); await h.has('Serving Executables');
+  await h.tab('Executables'); await h.wait(400); await p.keyboard.press('Enter'); await h.wait(600); await h.has('Scenario Version'); await p.locator('tr', { hasText: 'Train with live data' }).first().click(); await h.wait(500);
+  await h.has('DT_MAX_DEPTH'); await h.has('housedataset'); await h.has('housepricemodel');
+  // Create Configuration from the executable: the wizard starts with its scenario and checks every step
+  await h.btn('Create Configuration'); await h.wait(500); await h.has('Enter Name and Executable');
+  await h.btn('Next'); await h.wait(300); await h.expect(await mlBad(p, '.ml-cname'), 'name is required');
+  await mlFill(h, p, '.ml-cname', 'House Price March 1'); await h.btn('Next'); await h.wait(400); await h.has('Configuration Parameters (1)');
+  await h.btn('Next'); await h.wait(300); await h.expect(await mlBad(p, '[data-p="DT_MAX_DEPTH"]'), 'mandatory parameter flagged');
+  await mlFill(h, p, '[data-p="DT_MAX_DEPTH"]', '5'); await h.btn('Next'); await h.wait(400); await h.has('Selected Artifacts (0/1)');
+  await h.btn('Review'); await h.wait(300); await h.has('Assign a dataset to this input artifact');
+  await mlPick(h, p, 'tr:has-text("House Price Dataset 101") ui5-select.ml-asg', 'housedataset');
+  await h.has('Selected Artifacts (1/1)'); await h.btn('Review'); await h.wait(400); await h.has('Name and Executable'); await h.has('House Price March 1');
+  await h.btn('Create'); await h.wait(800); await h.expect(/configs\/[0-9a-f-]{36}$/.test(p.url()), 'configuration details open'); await h.has('House Price Dataset 101');
+  // Create Execution: Unknown, Pending, Running, Completed; the model is registered with metrics
+  await h.btn('Create Execution'); await h.wait(600); await h.expect(/executions\/e[0-9a-f]+$/.test(p.url()), 'execution details open'); await mlRush(p); await h.wait(2500); await mlRush(p); await h.wait(1500);
+  let st = await h.state(); let cfg = st.ai.configs.find(c => c.name === 'House Price March 1'); let ex = st.ai.executions.find(e => e.config === cfg.id);
+  await h.expect(ex.status === 'COMPLETED', 'execution completes, is ' + ex.status); await h.expect(st.ai.artifacts.some(a => a.exec === ex.id && a.kind === 'model'), 'model registered');
+  await h.has('COMPLETED'); await h.tab('Logs'); await h.wait(300); await h.has('Execution Logs');
+  // a wrong parameter makes the execution dead with the Python error
+  const dead = st.ai.executions.find(e => e.status === 'DEAD'); await h.go('#/launchpad/executions/' + dead.id); await h.wait(500); await h.has('ValueError');
+  // Create Execution dialog of the list
+  await h.go('#/launchpad/executions'); await h.wait(400); const n0 = st.ai.executions.length;
+  await p.locator('ui5-button.ml-create').click(); await h.wait(500); await h.has('Select a configuration', 'dlg');
+  await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'hello-config' }).click(); await h.wait(300); await h.ok('Create'); await h.wait(600);
+  st = await h.state(); await h.expect(st.ai.executions.length === n0 + 1, 'execution created from the dialog');
+  // Create Deployment wizard with a custom duration, then update and stop
+  await h.go('#/launchpad/deployments'); await h.wait(400); await p.locator('ui5-button.ml-create').click(); await h.wait(500);
+  await h.btn('Next'); await h.wait(300); await h.has('Select a scenario.');
+  await p.locator('tr', { hasText: 'House Price (Tutorial)' }).first().click(); await h.wait(300); await h.btn('Next'); await h.wait(300); await h.has('Serving Executables (1)');
+  await p.locator('tr', { hasText: 'server-pipeline' }).first().click(); await h.wait(300); await h.btn('Next'); await h.wait(400);
+  await p.locator('tr', { hasText: 'house-price-server' }).first().click(); await h.wait(300); await h.has('greetmessage'); await h.btn('Next'); await h.wait(400);
+  await p.locator('ui5-radio-button.ml-dcus').click(); await h.wait(300); await mlPick(h, p, 'ui5-select.ml-dunit', 'Hours');
+  await h.btn('Review'); await h.wait(400); await h.has('1 Hours'); await h.btn('Create'); await h.wait(800); await h.expect(/deployments\/d[0-9a-f]+$/.test(p.url()), 'deployment details open');
+  await mlRush(p); await h.wait(1500); await mlRush(p); await h.wait(1500); st = await h.state(); let dep = st.ai.deployments[st.ai.deployments.length - 1];
+  await h.expect(dep.status === 'RUNNING' && dep.until, 'deployment running with an end time, is ' + dep.status);
+  await h.btn('Update'); await h.wait(500); await h.has('Update Deployment', 'dlg'); await h.expect(await p.locator('ui5-dialog[open] tr.off').count() === 1, 'current configuration not selectable'); await h.ok('Cancel');
+  await h.btn('Stop'); await h.wait(300); await h.ok('Stop'); await h.wait(300); await mlRush(p); await h.wait(1500); st = await h.state();
+  await h.expect(st.ai.deployments.find(d => d.id === dep.id).status === 'STOPPED', 'deployment stopped');
+  // Create Schedule: a wrong cron is flagged; edit opens on Review
+  await h.go('#/launchpad/schedules'); await h.wait(400); await h.has('nightly-retrain'); await p.locator('ui5-button.ml-create').click(); await h.wait(500);
+  await p.locator('tr', { hasText: 'House Price (Tutorial)' }).first().click(); await h.wait(300); await h.btn('Next'); await h.wait(300);
+  await p.locator('tr', { hasText: 'data-pipeline' }).first().click(); await h.wait(300); await h.btn('Next'); await h.wait(400);
+  await p.locator('tr', { hasText: 'House Price February 1' }).first().click(); await h.wait(300); await h.btn('Next'); await h.wait(400);
+  await mlFill(h, p, '.ml-sname', 'weekly-retrain'); await p.locator('ui5-radio-button.ml-rec').click(); await h.wait(300);
+  await mlFill(h, p, '.ml-cron', '0 6 * *'); await h.btn('Review'); await h.wait(300); await h.expect(await mlBad(p, '.ml-cron'), 'bad cron flagged');
+  await mlFill(h, p, '.ml-cron', '0 6 * * 1'); await h.btn('Review'); await h.wait(400); await h.has('0 6 * * 1'); await h.btn('Create'); await h.wait(700);
+  await h.has('weekly-retrain'); await h.has('Next Run'); await p.locator('ui5-button.ml-sedit').click(); await h.wait(500); await h.has('5. Review'); await h.expect(await p.locator('ui5-button.op-wnext').textContent() === 'Edit', 'Edit button in edit mode');
+  await p.locator('.ml-rve').nth(3).click(); await h.wait(400); await mlFill(h, p, '.ml-sname', 'monday-retrain'); await h.btn('Review'); await h.wait(300); await h.btn('Edit'); await h.wait(700);
+  st = await h.state(); await h.expect(st.ai.schedules.some(s => s.name === 'monday-retrain' && s.cron === '0 6 * * 1'), 'schedule edited');
+  await p.locator('ui5-button.ml-sstop').click(); await h.wait(500); st = await h.state(); await h.expect(st.ai.schedules.find(s => s.name === 'monday-retrain').status === 'INACTIVE', 'schedule stopped');
+  // Register a dataset: URL format, labels, then filter by label
+  await h.go('#/launchpad/datasets'); await h.wait(400); await p.locator('ui5-button.ml-add').click(); await h.wait(500); await h.has('1. Select Scenario');
+  await p.locator('tr', { hasText: 'House Price (Tutorial)' }).first().click(); await h.wait(300); await h.btn('Next'); await h.wait(300);
+  await mlFill(h, p, '.ml-aname', 'House Price Dataset 301'); await h.btn('Next'); await h.wait(300);
+  await mlFill(h, p, '.ml-aurl', 'mys3/data/mar'); await h.btn('Next'); await h.wait(300); await h.expect(await mlBad(p, '.ml-aurl'), 'URL format checked');
+  await mlFill(h, p, '.ml-aurl', 'ai://default/data/mar'); await h.btn('Next'); await h.wait(300);
+  await mlFill(h, p, '[data-lk="0"]', 'month'); await mlFill(h, p, '[data-lv="0"]', 'Mar'); await h.btn('Review'); await h.wait(300); await h.has('ext.ai.sap.com/month');
+  await h.btn('Add'); await h.wait(700); await h.has('Datasets (3)'); await h.has('House Price Dataset 301');
+  await p.locator('ui5-button[tooltip="Filter"]').click(); await h.wait(400); await mlFill(h, p, 'ui5-dialog[open] .ml-cl .ck', 'month');
+  await p.locator('ui5-dialog[open] .ml-cl .cv input').fill('Mar'); await h.ok('Apply'); await h.wait(500); await h.has('Datasets (1)');
+});
+
+test('launchpad ML operations: metrics comparison, add chart, comparison view', async (h, p) => {
+  await mlSetup(h, p); await h.go('#/launchpad/executions'); await h.wait(500);
+  const rows = p.locator('tr', { hasText: 'House Price' }).filter({ has: p.locator('.op-st.ok') });
+  await rows.nth(0).locator('ui5-checkbox').click(); await h.wait(300); await rows.nth(1).locator('ui5-checkbox').click(); await h.wait(300);
+  await h.btn('View Metrics (2)'); await h.wait(600); await h.has('My Selection (2)'); await h.has("You've no charts on your board");
+  await h.btn('Add Chart'); await h.wait(500); await h.expect(await p.locator('ui5-dialog[open] ui5-button.prev').evaluate(b => b.disabled), 'Preview waits for the settings');
+  await p.locator('ui5-dialog[open] .chn input').fill('R2 per execution'); await h.wait(200);
+  await mlPick(h, p, 'ui5-dialog[open] ui5-select.cht', 'Metrics vs Source'); await mlPick(h, p, 'ui5-dialog[open] ui5-select.chm', 'Test data R2');
+  await p.locator('ui5-dialog[open] ui5-button.prev').click(); await h.wait(500); await h.has('Preview', 'dlg'); await h.has('Column Chart', 'dlg');
+  await p.locator('ui5-dialog[open] .ml-chtype', { hasText: 'Bar Chart' }).click(); await h.wait(300); await h.ok('OK'); await h.wait(600);
+  await h.has('R2 per execution'); await h.expect(await p.locator('.ml-chcard svg path[data-tip]').count() === 2, 'two bars');
+  await p.locator('ui5-segmented-button-item', { hasText: 'Comparison View' }).click(); await h.wait(600);
+  await h.has('Configuration Parameters'); await h.has('DT_MAX_DEPTH'); await h.has('Execution Metrics'); await h.has('Model Metrics'); await h.has('N_observations');
+  await p.locator('.ml-eye').first().click(); await h.wait(400); await h.expect(await p.locator('.ml-ctab tr.grp').first().locator('td').count() === 2, 'hidden entry leaves the comparison');
+  // models compare from the Models list
+  await h.go('#/launchpad/aimodels'); await h.wait(500); await p.locator('tbody .ml-ck').first().click(); await h.wait(300);
+  await h.btn('View Metrics (1)'); await h.wait(600); await h.has('My Selection (1)'); await h.has('Model Name');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

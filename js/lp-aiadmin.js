@@ -19,7 +19,7 @@
 
   /* ---------- what the practice repositories contain (folder -> synced templates) ---------- */
   const FOLDERS = {
-    learningscenarios: [['first-pipeline', 'WorkflowTemplate'], ['code-pipeline', 'WorkflowTemplate']],
+    learningscenarios: [['first-pipeline', 'WorkflowTemplate'], ['code-pipeline', 'WorkflowTemplate'], ['data-pipeline', 'WorkflowTemplate'], ['server-pipeline', 'ServingTemplate']],
     'hello-pipelines': [['first-pipeline', 'WorkflowTemplate']],
     workflows: [['text-clf-train', 'WorkflowTemplate'], ['text-clf-infer', 'ServingTemplate']],
   };
@@ -58,6 +58,7 @@
     if (!res) { Object.assign(s, { status: 'Unknown', health: 'Missing', msg: `rpc error: code = Unknown desc = ${ap.path}: app path does not exist` }); return; }
     s.resources = res.map(([id, kind]) => ({ id, kind, status: 'Synced', message: resMsg(id, kind, first && !quiet) }));
   }
+  LP.aaSync = syncNow;
   function tick() {
     const a = typeof S !== 'undefined' && S && S.ai; if (!a || !a.gitRepos) return; const t = Date.now(); let ch = false;
     a.gitRepos.forEach(r => { if (r.status === 'IN-PROGRESS' && t - Date.parse(r.created) > 5000) { r.status = r.bad ? 'ERROR' : 'COMPLETED'; ch = true; } });

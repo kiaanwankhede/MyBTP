@@ -178,7 +178,7 @@ const MODELS = [
   MX('perplexity--sonar', 'Sonar', 'Perplexity', 'perplexity-ai', [TG], ['Text'], 128000, { c: 2, d: 'Answers with live web search and citations.' }),
   MX('perplexity--sonar-pro', 'Sonar Pro', 'Perplexity', 'perplexity-ai', [TG], ['Text'], 200000, { c: 3, d: 'Answers with live web search and citations.' }),
   // Prior Labs and SAP: tabular foundation models (no chat)
-  MX('prior-labs--tabpfn-2.5', 'TabPFN-2.5', 'Prior Labs', 'aicore-priorlabs', [], ['Text'], 0, { c: 2, orch: false, d: 'Tabular foundation model for classification and regression.' }),
+  MX('prior-labs--tabpfn-2.5', 'TabPFN-2.5', 'Prior Labs', 'prior-labs', [], ['Text'], 0, { c: 2, orch: false, d: 'Tabular foundation model for classification and regression.' }),
   MX('sap-rpt-1-small', 'SAP-RPT-1 Small', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 1, orch: false, d: 'Relational pretrained transformer: predicts missing values in tables without training.' }),
   MX('sap-rpt-1-large', 'SAP-RPT-1 Large', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 2, orch: false, d: 'Larger SAP-RPT-1 model for tabular prediction.' }),
   MX('sap-abap-1', 'SAP-ABAP-1', 'SAP', 'aicore-sap', [TG], ['Text'], 128000, { c: 2, d: 'Generates and explains ABAP code.' }),
@@ -189,12 +189,16 @@ const chatModels = () => MODELS.filter(m => m.caps.includes('Text Generation') &
 
 /* AI Core scenarios that exist in every tenant with the extended plan */
 const AI_SCENARIOS = [
-  { id: 'foundation-models', name: 'foundation-models', desc: 'Deploy a partner or SAP LLM (generative AI hub).', executables: [
-    { id: 'azure-openai', name: 'azure-openai', params: ['modelName', 'modelVersion'] }, { id: 'aws-bedrock', name: 'aws-bedrock', params: ['modelName', 'modelVersion'] },
-    { id: 'gcp-vertexai', name: 'gcp-vertexai', params: ['modelName', 'modelVersion'] }, { id: 'aicore-mistralai', name: 'aicore-mistralai', params: ['modelName', 'modelVersion'] },
-    { id: 'aicore-sap', name: 'aicore-sap', params: ['modelName', 'modelVersion'] }, { id: 'aicore-nvidia', name: 'aicore-nvidia', params: ['modelName', 'modelVersion'] },
-    { id: 'perplexity-ai', name: 'perplexity-ai', params: ['modelName', 'modelVersion'] }, { id: 'aicore-priorlabs', name: 'aicore-priorlabs', params: ['modelName', 'modelVersion'] },
-    { id: 'aicore-opensource', name: 'aicore-opensource', params: ['modelName', 'modelVersion'] }] },
+  { id: 'foundation-models', name: 'foundation-models', desc: 'AI Core Global Scenario for LLM Access', executables: [
+    { id: 'aicore-cohere', name: 'aicore-cohere', params: ['modelName', 'modelVersion'] },
+    { id: 'aicore-mistralai', name: 'aicore-mistralai', params: ['modelName', 'modelVersion'] },
+    { id: 'aicore-nvidia', name: 'aicore-nvidia', params: ['modelName', 'modelVersion'] },
+    { id: 'aicore-sap', name: 'aicore-sap', params: ['modelName', 'modelVersion'] },
+    { id: 'aws-bedrock', name: 'aws-bedrock', params: ['modelName', 'modelVersion'] },
+    { id: 'azure-openai', name: 'azure-openai', params: ['modelName', 'modelVersion'] },
+    { id: 'gcp-vertexai', name: 'gcp-vertexai', params: ['modelName', 'modelVersion'] },
+    { id: 'perplexity-ai', name: 'perplexity-ai', params: ['modelName', 'modelVersion'] },
+    { id: 'prior-labs', name: 'prior-labs', params: ['modelName', 'modelVersion'] }] },
   { id: 'orchestration', name: 'orchestration', desc: 'One endpoint for templating, filtering, masking, grounding and the model call.', executables: [{ id: 'orchestration', name: 'orchestration', params: [] }] },
 ];
 

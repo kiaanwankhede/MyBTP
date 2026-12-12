@@ -66,7 +66,7 @@
       it('Chat', 'chat', !r && noRg), it('Prompt Editor', 'prompt-editor', !r && noRg), it('Orchestration', 'orchestration', !r && noRg),
       it('Prompt Management', 'prompts', !r && noRg), it('Optimizations', 'optimizations', !r && noRg), it('Administration', 'admin')] });
     items.push({ label: 'SAP AI Core Administration', icon: 'user-settings', children: [it('Git Repositories', 'git'), it('Applications', 'apps'), it('Docker Registry Secrets', 'docker'), it('Resource Groups', 'rgs'), it('Object Store Secrets', 'os', !r && noRg), it('Generic Secrets', 'generic', !r && noRg)] });
-    items.push({ label: 'ML Operations', icon: 'performance', children: [['Overview', 'ml'], ['Scenarios', 'scenarios'], ['Configurations', 'configs'], ['Executions', 'executions'], ['Deployments', 'deployments'], ['Schedules', 'schedules'], ['Datasets', 'datasets'], ['Models', 'aimodels'], ['Result Sets', 'results'], ['Other Artifacts', 'artifacts']].map(([l, p]) => it(l, p, !r && noRg)) });
+    items.push({ label: 'ML Operations', icon: 'performance', children: [['Overview', 'ml'], ['Scenarios', 'scenarios'], ['Configurations', 'configs'], ['Executions', 'executions'], ['Deployments', 'deployments'], ['Schedules', 'schedules'], ['Datasets', 'datasets'], ['Models', 'aimodels'], ['Result Sets', 'results'], ['Other Artifacts', 'artifacts']].map(([l, p]) => it(l, p, !r && !['ml', 'scenarios'].includes(p) && noRg)) });
     return items;
   }
 
