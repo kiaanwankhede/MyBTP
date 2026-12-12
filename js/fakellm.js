@@ -33,21 +33,39 @@ const FakeLLM = {
     else if (aboutPlace) out = FakeLLM.placeGuide(about);
     else if (/^(hi|hello|hey)\b/.test(p)) out = 'Hello! How can I help you today?';
     else if (/(identify yourself|who are you|what model|which model|your capabilities)/.test(p)) out = prov === 'Google' ? 'I am a large language model, trained by Google.' : prov === 'Anthropic' ? `I'm Claude, an AI assistant made by Anthropic (${mName}). I can help with writing, analysis, coding and answering questions.` : prov === 'OpenAI' ? `I'm a model from OpenAI (${mName}). I can answer questions, write and summarise text, and help with code.` : `I am ${mName}${prov ? ` from ${prov}` : ''}, served through the generative AI hub in SAP AI Core.`;
+    else if (/json/i.test(sys) && (FakeLLM.jsonExample(sys) || FakeLLM.jsonWords(sys))) out = JSON.stringify(FakeLLM.fromSchema(FakeLLM.jsonExample(sys) || FakeLLM.jsonWords(sys), raw), null, 2);
+    else if (/\bsentiment\b/.test(p) || (/\bsentiment\b/i.test(sys) && !/json/i.test(sys))) out = FakeLLM.sentiment(raw);
+    else if (FakeLLM.wordQuestion(raw)) out = FakeLLM.wordQuestion(raw);
+    else if (/(financ\w* clos|period[- ]end clos|month[- ]end clos|special period)/.test(p)) out = FakeLLM.FIN_CLOSE;
     else if (/translate/.test(p)) out = 'Hier ist die Übersetzung:\n\n> ' + raw.replace(/.*translate[^:]*:?\s*/i, '').slice(0, 160) + '\n\n*(Dummy German translation.)*';
+    else if (/(leave request|summary of the leave|employee:)/.test(p)) out = FakeLLM.leaveSummary(raw);
+    else if (/(summari[sz]e (the|this|following|it|my|these)|^\s*(please\s+)?summar|tl;dr)/.test(p) && raw.length > 160) out = FakeLLM.summarize(raw);
     else if (/(sick leave|sick days|leave (balance|days|policy)|vacation days|how many leaves)/.test(p) && !opt.grounded) out = "I don't have access to any information about your organization, employment contract, or company policies.\n\nTo find out how many sick days you get, check:\n- Your **employment contract**\n- The **HR portal** or employee handbook\n- Your **HR department** or manager\n\nIs there something general about sick leave policies I can help explain instead?";
     else if (/(sick leave|leave (balance|days|policy)|vacation)/.test(p)) out = 'According to the **leave policy** (leave-policy.pdf, section 3):\n- Full-time employees get **12 days** of sick leave per calendar year.\n- A medical certificate is needed after **2 consecutive days**.\n- Unused sick leave does not carry over.\n\n*Source: retrieved grounding chunks.*';
-    else if (/(days in|itinerary|plan .*(trip|days)|visit)/.test(p)) { const d = (raw.match(/(\d+)\s*-?\s*days?/i) || [])[1] || 3; const dest = ((raw.match(/(?:in|to|for)\s+([A-Z][a-zA-Z]+)/) || raw.match(/days?\s+(?:in|at|to)\s+([a-z][a-zA-Z]+)/) || [])[1] || 'your destination').replace(/^[a-z]/, c => c.toUpperCase());
-      out = `## ${d}-day itinerary for ${dest}\n\n` + Array.from({ length: Math.min(+d, 5) }, (_, i) => `**Day ${i + 1}:** ${['Old town walk, local market and a sunset viewpoint', 'Museums in the morning, river or beach in the afternoon', 'Day trip to the hills or a nearby village', 'Food tour and shopping street', 'Slow morning, last souvenirs, departure'][i]}`).join('\n\n') + '\n\n*Tip: book popular sights a day ahead.*'; }
+    else if (/(days in|itinerary|plan .*(trip|days)|visit)/.test(p)) { const d = (raw.match(/(\d+)\s*-?\s*days?/i) || [])[1] || 3; const dest = ((raw.match(/(?:in|to|for)\s+([A-Z][a-zA-Z]+)/) || raw.match(/(?:days?|itinerary|trip)\s+(?:in|at|to|for)\s+([a-z][a-zA-Z]+)/) || [])[1] || 'your destination').replace(/^[a-z]/, c => c.toUpperCase());
+      out = /morning/.test(p) && /(budget|food|transport)/.test(p) ? FakeLLM.itinerary(+d, dest) : `## ${d}-day itinerary for ${dest}\n\n` + Array.from({ length: Math.min(+d, 5) }, (_, i) => `**Day ${i + 1}:** ${['Old town walk, local market and a sunset viewpoint', 'Museums in the morning, river or beach in the afternoon', 'Day trip to the hills or a nearby village', 'Food tour and shopping street', 'Slow morning, last souvenirs, departure'][i]}`).join('\n\n') + '\n\n*Tip: book popular sights a day ahead.*'; }
     else if (/(summar|tl;dr)/.test(p)) out = '**Summary**\n- The text describes a process with three steps.\n- It names one owner for each step.\n- It asks for a decision by Friday.';
-    else if (/(leave request|summary of the leave|employee:)/.test(p)) out = '# Leave Request Summary\n\n**Employee:** MASKED_PERSON (ID: EMP-10245)\n\n**Leave Type:** Sick Leave\n\n**Duration:** 10 December 2026 – 12 December 2026 (3 days)\n\n**Reason:** Viral infection diagnosed on 08 December 2026';
     else if (/(taxation|tax)/.test(p)) out = '## Indian Taxation Overview\n\n### Income Tax\n- Individuals pay on earnings above ₹2.5-5 lakhs annually (depending on age)\n- Corporations pay 25-30% on profits\n- Tax brackets range from 5% to 30%\n\n### GST (Goods & Services Tax)\n- Unified tax of 5%, 12%, 18%, or 28% on most goods and services\n- This is what you\'ll notice when shopping or dining';
     else if (/(company|our (sales|revenue|customers)|my orders)/.test(p) && !opt.grounded) out = "I don't have access to your company's data. Connect a data source through **grounding**, or ask a Joule agent that has the right tools.";
     else if (/(code|python|function|sql)/.test(p)) out = 'Here is a sketch:\n\n```python\ndef main():\n    print("hello from a dummy model")\n```';
-    else if (/json/.test(p) || /json/i.test(sys)) out = '```json\n{\n  "status": "ok",\n  "items": [1, 2, 3]\n}\n```';
+    else if (/json/.test(p) || /json/i.test(sys)) { const ex = FakeLLM.jsonExample(sys) || FakeLLM.jsonExample(raw); out = ex ? JSON.stringify(FakeLLM.fromSchema(ex, raw), null, 2) : '```json\n{\n  "status": "ok",\n  "items": [1, 2, 3]\n}\n```'; }
     else if (/(image of|draw|generate an image|picture of)/.test(p)) out = (m && m.caps.includes('Image Generation')) ? '*(An image would be generated here. MyBTP does not create images.)*' : 'This model generates text only. Pick a model with the **Image Generation** capability in the model library.';
     else out = `This is a dummy answer from **${mName}**.\n\nIn the real tool, your prompt "${raw.slice(0, 90)}${raw.length > 90 ? '…' : ''}" would be sent to the model through the orchestration service, and its answer would appear here.`;
     const pt = Math.max(8, Math.round((raw.length + sys.length) / 4)); const rt = Math.max(5, Math.round(out.length / 4));
     return { text: out, promptTokens: pt, responseTokens: rt };
+  },
+  // a detailed day plan when the prompt asks for morning, afternoon, evening, food, transport and budget (generic, no invented facts)
+  itinerary(d, dest) {
+    const inr = /^(goa|kerala|delhi|mumbai|jaipur|agra|india|rajasthan|manali|shimla|udaipur|varanasi|rishikesh|munnar|ooty|hampi|mysore|pune|bangalore|bengaluru|chennai|kolkata|hyderabad|darjeeling|ladakh|kashmir)$/i.test(dest);
+    const cost = n => inr ? `₹${(n * 1000).toLocaleString('en-IN')}` : `${n * 12} USD`;
+    const T = [['Arrival & First Impressions', 'Check in and rest after the journey', 'Easy walk through the main town area', 'Sunset at a popular viewpoint'], ['Culture & Heritage', 'Visit the best-known historic sites early, before the crowds', 'Museum or local craft workshop', 'Night market and street food'],
+      ['Nature Day', 'Day trip to the nearest beach, lake or hills', 'Picnic lunch and a short hike', 'Relaxed dinner near the hotel'], ['Local Life', 'Morning market and a cooking class', 'Neighbourhood walk with a local guide', 'Live music or a cultural show'],
+      ['Leisure', 'Slow breakfast and free time', 'Spa, pool or café hopping', 'Farewell dinner at a well-rated restaurant'], ['Hidden Corners', 'Lesser-known village or viewpoint', 'Lunch at a family-run place', 'Photo walk at golden hour'], ['Departure', 'Last souvenirs', 'Check out and transfer', 'Travel home']];
+    const n = Math.max(1, Math.min(d, 7));
+    const days = Array.from({ length: n }, (_, i) => { const t = T[Math.min(i, T.length - 1)]; const b = 3 + (i % 3);
+      return `## Day ${i + 1}: ${t[0]}\n\n**Morning Activities**\n- ${t[1]}\n\n**Afternoon Activities**\n- ${t[2]}\n\n**Evening Activities**\n- ${t[3]}\n\n**Recommended Food:** local specialities at busy, well-reviewed places\n\n**Transportation:** ${i === 0 ? 'airport or station transfer by pre-paid taxi' : 'rented scooter, local buses or app-based cabs'}\n\n**Estimated Daily Budget:** ${cost(b)}`; });
+    const total = Array.from({ length: n }, (_, i) => 3 + (i % 3)).reduce((a, b) => a + b, 0);
+    return `# ${d}-Day ${dest} Travel Itinerary\n\n${days.join('\n\n')}\n\n## Trip Summary\n\n- **Estimated total:** about ${cost(total)} per person, without flights\n- **Tips:** book stays early in peak season, carry cash for small shops, and keep one flexible half day for weather`;
   },
   // places a tour guide talks about when asked "tell me about X"
   PLACES: /^(kerala|goa|rajasthan|jaipur|agra|delhi|new delhi|mumbai|bangalore|bengaluru|chennai|kolkata|hyderabad|pune|kashmir|ladakh|himachal( pradesh)?|manali|shimla|darjeeling|sikkim|varanasi|rishikesh|udaipur|jaisalmer|pondicherry|puducherry|munnar|ooty|hampi|mysore|mysuru|andaman( islands)?|india|paris|london|rome|venice|florence|tokyo|kyoto|osaka|dubai|abu dhabi|bali|singapore|thailand|bangkok|phuket|japan|france|italy|spain|germany|switzerland|europe|new york|san francisco|sydney|melbourne|maldives|sri lanka|nepal|kathmandu|bhutan|vietnam|egypt|cairo|turkey|istanbul|greece|athens|santorini|amsterdam|berlin|munich|barcelona|madrid|prague|vienna|lisbon|iceland|norway|scotland|ireland|canada|australia|new zealand|mexico|peru|brazil|kenya|south africa)$/i,
@@ -81,6 +99,117 @@ const FakeLLM = {
     });
     return [{ id: 'call_' + Math.random().toString(36).slice(2, 14), type: 'function', function: { name: best.f.name, arguments: JSON.stringify(args) } }];
   },
+  // "What's 'Apple' in German?": the word and the language asked for
+  wordAsk(text) {
+    const m = String(text || '').match(/(?:what'?s|what is|how do (?:you|i) say|translate)\s+(?:the word\s+)?["'“‘]?([^"'”’?\n]{1,40}?)["'”’]?\s+(?:in|into|to)\s+(german|french|spanish|hindi|italian|japanese)\b/i);
+    return m ? { word: m[1].trim(), lang: m[2].charAt(0).toUpperCase() + m[2].slice(1).toLowerCase() } : null;
+  },
+  WORDS: { apple: ['Apfel', 'Pomme', 'Manzana', 'सेब', 'Mela', 'りんご'], 'good night': ['Gute Nacht', 'Bonne nuit', 'Buenas noches', 'शुभ रात्रि', 'Buona notte', 'おやすみなさい'],
+    'good morning': ['Guten Morgen', 'Bonjour', 'Buenos días', 'सुप्रभात', 'Buongiorno', 'おはようございます'], hello: ['Hallo', 'Bonjour', 'Hola', 'नमस्ते', 'Ciao', 'こんにちは'],
+    'thank you': ['Danke', 'Merci', 'Gracias', 'धन्यवाद', 'Grazie', 'ありがとう'], water: ['Wasser', 'Eau', 'Agua', 'पानी', 'Acqua', '水'], house: ['Haus', 'Maison', 'Casa', 'घर', 'Casa', '家'],
+    book: ['Buch', 'Livre', 'Libro', 'किताब', 'Libro', '本'], friend: ['Freund', 'Ami', 'Amigo', 'दोस्त', 'Amico', '友達'], cat: ['Katze', 'Chat', 'Gato', 'बिल्ली', 'Gatto', '猫'],
+    dog: ['Hund', 'Chien', 'Perro', 'कुत्ता', 'Cane', '犬'], car: ['Auto', 'Voiture', 'Coche', 'कार', 'Macchina', '車'], 'how are you': ['Wie geht es dir?', 'Comment ça va ?', '¿Cómo estás?', 'आप कैसे हैं?', 'Come stai?', 'お元気ですか'],
+    invoice: ['Rechnung', 'Facture', 'Factura', 'चालान', 'Fattura', '請求書'], order: ['Bestellung', 'Commande', 'Pedido', 'ऑर्डर', 'Ordine', '注文'], goodbye: ['Auf Wiedersehen', 'Au revoir', 'Adiós', 'अलविदा', 'Arrivederci', 'さようなら'] },
+  wordIn(word, lang) {
+    const i = ['German', 'French', 'Spanish', 'Hindi', 'Italian', 'Japanese'].indexOf(lang); const w = FakeLLM.WORDS[String(word).toLowerCase().replace(/[.!?]+$/, '')];
+    return w && i >= 0 ? w[i] : `${word} (${lang})`;
+  },
+  wordQuestion(raw) { const q = FakeLLM.wordAsk(raw); return q ? `In ${q.lang}, "${q.word}" is **"${FakeLLM.wordIn(q.word, q.lang)}"**.` : ''; },
+  // sentiment of a message: negative and positive cue words, else neutral (English and German cues)
+  sentiment(raw) {
+    const t = String(raw || '').toLowerCase();
+    const neg = /(angry|terrible|disappoint|unacceptable|worst|frustrat|furious|refund|broken|leak|still not|never again|enttäusch|ärger|schlecht|unzufrieden|wütend|beschwer)/.test(t);
+    const pos = /(thank you so much|great service|excellent|love|happy|delighted|wonderful|awesome|super zufrieden|toll|ausgezeichnet|vielen dank für die schnelle)/.test(t);
+    const s = neg ? 'negative' : pos ? 'positive' : 'neutral';
+    return `The sentiment of the support request is **${s}**.\n\n${FakeLLM.JUST[s]}`;
+  },
+  JUST: { neutral: 'Justification: The customer politely and factually asks about the status of a delayed order without expressing strong emotions or dissatisfaction.',
+    negative: 'Justification: The customer expresses clear dissatisfaction and frustration with the service.', positive: 'Justification: The customer expresses satisfaction and thanks the team.' },
+  // a JSON object in the prompt ("example response {...}") becomes the shape of the answer
+  jsonExample(text) {
+    const s = String(text || ''); const i = s.indexOf('{'); if (i < 0) return null;
+    let depth = 0; for (let j = i; j < s.length; j++) { if (s[j] === '{') depth++; else if (s[j] === '}' && --depth === 0) { try { return FakeLLM.schemaOf(JSON.parse(s.slice(i, j + 1))); } catch (e) { return null; } } }
+    return null;
+  },
+  schemaOf(v) {
+    if (Array.isArray(v)) return { type: 'array', items: FakeLLM.schemaOf(v[0]) };
+    if (v && typeof v === 'object') return { type: 'object', properties: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, FakeLLM.schemaOf(x)])) };
+    return { type: typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'boolean' : 'string' };
+  },
+  // "Return the urgency and the sentiment as JSON": the keys the instructions name
+  jsonWords(sys) {
+    const t = String(sys || '').toLowerCase(); const props = {};
+    if (/urgency/.test(t)) props.urgency = { type: 'string', enum: ['high', 'medium', 'low'] };
+    if (/sentiment/.test(t)) props.sentiment = { type: 'string', enum: ['positive', 'neutral', 'negative'] };
+    if (/categor/.test(t)) props.category = { type: 'string' };
+    if (/summary|summari/.test(t)) props.summary = { type: 'string' };
+    if (/solution|suggest/.test(t)) props.suggested_solution = { type: 'string' };
+    if (/language/.test(t)) props.language = { type: 'string' };
+    return Object.keys(props).length ? { type: 'object', properties: props } : null;
+  },
+  FIN_CLOSE: '# Finance Closing Process in SAP S/4HANA\n\n## Overview\n\nThe finance closing process in S/4HANA is a structured set of activities performed at the end of an accounting period to ensure accurate financial reporting. S/4HANA streamlines this through:\n\n- The Universal Journal (table ACDOCA), so finance and controlling post to one ledger\n- Real-time postings, so many period-end steps run during the month\n- SAP S/4HANA Cloud for advanced financial closing, which schedules and monitors the closing tasks\n\n## Key Steps\n\n1. **Pre-closing checks:** post open documents, clear GR/IR accounts\n2. **Accruals and deferrals:** post accruals for services received but not yet invoiced\n3. **Depreciation run:** run depreciation for fixed assets\n4. **Foreign currency valuation:** revalue open items in foreign currency\n5. **Reconciliation:** reconcile intercompany balances and subledgers\n6. **Period lock:** close the posting period and open the next one\n\n## Special Periods\n\nSpecial periods 13 to 16 hold year-end adjustments, such as audit corrections, after the last regular period is closed.',
+  // a leave request summary built from the request text (masked values stay masked)
+  leaveSummary(raw) {
+    const t = String(raw || ''); const f = re => ((t.match(re) || [])[1] || '').trim().replace(/[.,;]+$/, '');
+    const name = f(/(?:employee(?: name)?|name)\s*:\s*([^\n,(]+?)(?:\s*\(|,|\n|\. |$)/i) || f(/\b(MASKED_PERSON(?:_\d+)?)\b/);
+    const id = f(/\b(?:employee id|id)\s*:?\s*([A-Z]{2,4}-\d{3,6})\b/i) || f(/\b([A-Z]{3}-\d{4,6})\b/);
+    const type = f(/leave type\s*:\s*([^\n.,]+)/i) || (/sick/i.test(t) ? 'Sick Leave' : /annual|vacation/i.test(t) ? 'Annual Leave' : '');
+    const dates = f(/(?:dates?|duration|from)\s*:\s*([^\n]+?)(?:\.\s|\n|$)/i) || f(/(\d{1,2}(?:st|nd|rd|th)? (?:to|-|–) \d{1,2}(?:st|nd|rd|th)? [A-Z][a-z]+(?: \d{4})?)/);
+    const reason = f(/reason\s*:\s*([^\n]+?)(?:\.\s|\n|$)/i);
+    const doc = f(/\b(Dr\.?\s+(?:MASKED_PERSON(?:_\d+)?|[A-Z][a-z]+(?:\s[A-Z][a-z]+)?)(?:\s+(?:at|from)\s+(?:MASKED_ORG(?:_\d+)?|[A-Z][\w&]*(?:\s[A-Z][\w&]*){0,4})))/);
+    const mail = f(/\b(MASKED_EMAIL(?:_\d+)?|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)\b/); const tel = f(/(MASKED_PHONE_NUMBER(?:_\d+)?|\+?\d[\d\s-]{7,}\d)/);
+    const L = [];
+    if (name) L.push(`**Employee:** ${name}${id ? ` (ID: ${id})` : ''}`); if (type) L.push(`**Leave Type:** ${type.replace(/\b\w/g, c => c.toUpperCase())}`);
+    if (dates) L.push(`**Duration:** ${dates}`); if (reason) L.push(`**Reason:** ${reason.charAt(0).toUpperCase() + reason.slice(1)}`);
+    if (doc) L.push(`**Medical Provider:** ${doc}`); if (mail || tel) L.push(`**Contact Information:** ${[mail, tel].filter(Boolean).join(' / ')}`);
+    return `# Leave Request Summary\n\n${(L.length ? L : ['**Request:** ' + t.replace(/\s+/g, ' ').slice(0, 160)]).join('\n\n')}\n\n---\n\n**Status:** Ready for review and approval`;
+  },
+  // a summary that keeps the names, contacts and organizations of the text (or their MASKED_ placeholders)
+  summarize(raw) {
+    const t = String(raw || '').replace(/^[^:\n]{0,80}:\s*/, ''); const all = re => [...new Set(t.match(re) || [])];
+    const people = all(/\bMASKED_PERSON(?:_\d+)?\b|\b(?:Dr\.|Mr\.|Ms\.|Mrs\.)\s[A-Z][a-z]+(?:\s[A-Z][a-z]+)?|\b[A-Z][a-z]+\s(?:Doe|Johnson|Smith|Sharma|Patel|Kumar|Müller|Schmidt|Mehta|Rao)\b/g);
+    const orgs = all(/\bMASKED_ORG(?:_\d+)?\b|\b[A-Z][\w&]*(?:\s[A-Z][\w&]*)?\s(?:Inc\.?|GmbH|AG|Ltd\.?|LLC|Corp\.?|Hospital|University)\b/g);
+    const contacts = all(/\bMASKED_(?:EMAIL|PHONE_NUMBER)(?:_\d+)?\b|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?\d[\d\s-]{8,}\d/g);
+    const first = (t.replace(/\s+/g, ' ').match(/[^.!?]{20,220}[.!?]/) || [t.slice(0, 160)])[0].trim();
+    const L = ['**Summary**', `- ${first}`];
+    if (people.length) L.push(`- **People:** ${people.join(', ')}`); if (orgs.length) L.push(`- **Organizations:** ${orgs.join(', ')}`); if (contacts.length) L.push(`- **Contact:** ${contacts.join(', ')}`);
+    L.push('- **Next step:** review the details and reply to the sender.');
+    return L.join('\n');
+  },
+  // output translation (SAP Document Translation in the real service): whole sentences and labels this practice model writes
+  T: {
+    'de-DE': { neutral: 'neutral', negative: 'negativ', positive: 'positiv', s: 'Die Stimmung der Supportanfrage ist **%s**.', 'Justification: The customer politely and factually asks about the status of a delayed order without expressing strong emotions or dissatisfaction.': 'Begründung: Der Kunde fragt höflich und sachlich nach dem Status seiner verspäteten Bestellung, ohne starke Emotionen oder Unzufriedenheit auszudrücken.',
+      'Justification: The customer expresses clear dissatisfaction and frustration with the service.': 'Begründung: Der Kunde drückt deutliche Unzufriedenheit und Frustration über den Service aus.', 'Justification: The customer expresses satisfaction and thanks the team.': 'Begründung: Der Kunde drückt Zufriedenheit aus und bedankt sich beim Team.',
+      'Hello! How can I help you today?': 'Hallo! Wie kann ich Ihnen heute helfen?', Employee: 'Mitarbeiter', 'Leave Type': 'Abwesenheitsart', Duration: 'Dauer', Reason: 'Grund', 'Medical Provider': 'Behandelnder Arzt', 'Contact Information': 'Kontaktdaten', Status: 'Status',
+      'Leave Request Summary': 'Zusammenfassung des Urlaubsantrags', 'Ready for review and approval': 'Bereit zur Prüfung und Genehmigung', 'Sick Leave': 'Krankheitsurlaub', Summary: 'Zusammenfassung', People: 'Personen', Organizations: 'Organisationen', Contact: 'Kontakt', 'Next step': 'Nächster Schritt' },
+    'es-ES': { neutral: 'neutral', negative: 'negativo', positive: 'positivo', s: 'El sentimiento de la solicitud de soporte es **%s**.', 'Justification: The customer politely and factually asks about the status of a delayed order without expressing strong emotions or dissatisfaction.': 'Justificación: El cliente pregunta de forma educada y objetiva por el estado de un pedido retrasado, sin expresar emociones fuertes ni insatisfacción.',
+      'Justification: The customer expresses clear dissatisfaction and frustration with the service.': 'Justificación: El cliente expresa una clara insatisfacción y frustración con el servicio.', 'Justification: The customer expresses satisfaction and thanks the team.': 'Justificación: El cliente expresa satisfacción y agradece al equipo.',
+      'Hello! How can I help you today?': '¡Hola! ¿En qué puedo ayudarte hoy?', Employee: 'Empleado', 'Leave Type': 'Tipo de permiso', Duration: 'Duración', Reason: 'Motivo', 'Medical Provider': 'Proveedor médico', 'Contact Information': 'Información de contacto', Status: 'Estado',
+      'Leave Request Summary': 'Resumen de la solicitud de permiso', 'Ready for review and approval': 'Listo para revisión y aprobación', 'Sick Leave': 'Baja por enfermedad', Summary: 'Resumen', People: 'Personas', Organizations: 'Organizaciones', Contact: 'Contacto', 'Next step': 'Siguiente paso' },
+    'fr-FR': { neutral: 'neutre', negative: 'négatif', positive: 'positif', s: "Le sentiment de la demande d'assistance est **%s**.", 'Justification: The customer politely and factually asks about the status of a delayed order without expressing strong emotions or dissatisfaction.': "Justification : Le client demande poliment et objectivement le statut d'une commande en retard, sans exprimer d'émotions fortes ni d'insatisfaction.",
+      'Justification: The customer expresses clear dissatisfaction and frustration with the service.': "Justification : Le client exprime une nette insatisfaction et de la frustration à l'égard du service.", 'Justification: The customer expresses satisfaction and thanks the team.': "Justification : Le client exprime sa satisfaction et remercie l'équipe.",
+      'Hello! How can I help you today?': "Bonjour ! Comment puis-je vous aider aujourd'hui ?", Employee: 'Employé', 'Leave Type': 'Type de congé', Duration: 'Durée', Reason: 'Motif', 'Medical Provider': 'Prestataire médical', 'Contact Information': 'Coordonnées', Status: 'Statut',
+      'Leave Request Summary': 'Résumé de la demande de congé', 'Ready for review and approval': 'Prêt pour examen et approbation', 'Sick Leave': 'Congé maladie', Summary: 'Résumé', People: 'Personnes', Organizations: 'Organisations', Contact: 'Contact', 'Next step': 'Étape suivante' },
+    'hi-IN': { neutral: 'तटस्थ', negative: 'नकारात्मक', positive: 'सकारात्मक', s: 'सहायता अनुरोध की भावना **%s** है।', 'Justification: The customer politely and factually asks about the status of a delayed order without expressing strong emotions or dissatisfaction.': 'औचित्य: ग्राहक विनम्रता से और तथ्यात्मक रूप से देरी से आए ऑर्डर की स्थिति के बारे में पूछता है, बिना कोई तीव्र भावना या असंतोष व्यक्त किए।',
+      'Justification: The customer expresses clear dissatisfaction and frustration with the service.': 'औचित्य: ग्राहक सेवा से स्पष्ट असंतोष और निराशा व्यक्त करता है।', 'Justification: The customer expresses satisfaction and thanks the team.': 'औचित्य: ग्राहक संतोष व्यक्त करता है और टीम को धन्यवाद देता है।',
+      'Hello! How can I help you today?': 'नमस्ते! आज मैं आपकी कैसे मदद कर सकता हूँ?', Employee: 'कर्मचारी', 'Leave Type': 'छुट्टी का प्रकार', Duration: 'अवधि', Reason: 'कारण', 'Medical Provider': 'चिकित्सा प्रदाता', 'Contact Information': 'संपर्क जानकारी', Status: 'स्थिति',
+      'Leave Request Summary': 'छुट्टी अनुरोध का सारांश', 'Ready for review and approval': 'समीक्षा और अनुमोदन के लिए तैयार', 'Sick Leave': 'बीमारी की छुट्टी', Summary: 'सारांश', People: 'व्यक्ति', Organizations: 'संगठन', Contact: 'संपर्क', 'Next step': 'अगला कदम' },
+  },
+  // returns the translated text, or null when this practice model has no translation for it
+  translate(text, lang) {
+    const key = Object.keys(FakeLLM.T).find(k => k === lang || k.slice(0, 2) === String(lang || '').slice(0, 2)); const T = key && FakeLLM.T[key];
+    if (!T) return null;
+    let hit = false;
+    const out = String(text).split('\n').map(line => {
+      let m = line.match(/^The sentiment of the support request is \*\*(\w+)\*\*\.$/);
+      if (m) { hit = true; return T.s.replace('%s', T[m[1]] || m[1]); }
+      if (T[line.trim()]) { hit = true; return T[line.trim()]; }
+      return line.replace(/^(#\s+)(.+)$/, (a, h, x) => T[x] ? (hit = true, h + T[x]) : a)
+        .replace(/\*\*([^*:]+):\*\*/g, (a, x) => T[x] ? (hit = true, `**${T[x]}:**`) : a)
+        .replace(/\b(Sick Leave|Ready for review and approval)\b/g, x => T[x] ? (hit = true, T[x]) : x);
+    }).join('\n');
+    return hit ? out : null;
+  },
   // response format: build a JSON value that follows the schema, with values picked from the prompt
   fromSchema(schema, prompt) {
     const p = String(prompt || '').toLowerCase();
@@ -102,9 +231,12 @@ const FakeLLM = {
         if (/emergency|repair|urgent/.test(k)) return urgent; if (/routine|maintenance/.test(k)) return /(routine|maintenance|schedule|clean|inspection|replace)/.test(p) || (!urgent && /(repair|fix|check)/.test(p));
         return words.some(w => p.includes(w)); }
       if (t === 'integer' || t === 'number') { const n = (String(prompt).match(/\d+(?:\.\d+)?/) || [])[0]; return n ? +n : 0; }
-      if (/language/.test(k)) return /\b(hallo|danke|bitte|wie|und)\b/.test(p) ? 'German' : /\b(bonjour|merci|le|la|est)\b/.test(p) ? 'French' : 'English';
+      const wq = FakeLLM.wordAsk(prompt);
+      if (/language/.test(k)) return wq ? wq.lang : /\b(hallo|danke|bitte|wie|und)\b/.test(p) ? 'German' : /\b(bonjour|merci|le|la|est)\b/.test(p) ? 'French' : 'English';
+      if (/translat/.test(k) && wq) return FakeLLM.wordIn(wq.word, wq.lang);
       if (/summary|description|reason|translation|text|answer/.test(k)) return String(prompt).replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s/)[0].slice(0, 140);
-      if (/category|type|topic/.test(k)) return urgent ? 'repair' : neg ? 'complaint' : /\?/.test(p) ? 'question' : 'request';
+      if (/solution|suggest|action|recommend|next_step/.test(k)) return /(refund|broken|damaged|wrong item)/.test(p) ? 'Apologize to the customer, offer a replacement or a full refund for the damaged item, and confirm the next steps by email within 24 hours.' : urgent ? 'Send a technician today and tell the requester when to expect the visit.' : /(late|delay|not arrived|where is)/.test(p) ? 'Check the shipment status with the carrier and send the customer the tracking link and a new delivery date.' : 'Answer the request and confirm that it has been handled.';
+      if (/category|type|topic/.test(k)) return /(refund|complain|damaged|arrived broken|wrong item)/.test(p) ? 'complaint' : urgent ? 'repair' : neg ? 'complaint' : /\?/.test(p) ? 'question' : 'request';
       return `sample ${k}`;
     };
     return gen(schema, '');

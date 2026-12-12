@@ -115,16 +115,16 @@ const MX = (id, label, provider, exec, caps, inputs, ctx, x = {}) => {
 };
 const MODELS = [
   // Anthropic, through Amazon Bedrock
-  MX('anthropic--claude-3-haiku', 'Claude 3 Haiku', 'Anthropic', 'aws-bedrock', [TG, IR], ['Image', 'Text'], 200000, { helm: .263, arena: 1195, air: .827, bias: .69, c: 1, d: 'Fast and compact Claude 3 model.' }),
+  MX('anthropic--claude-3-haiku', 'Claude 3 Haiku', 'Anthropic', 'aws-bedrock', [TG, IR], ['Image', 'Text'], 200000, { mo: 4096, helm: .263, arena: 1195, air: .827, bias: .69, c: 1, d: 'Fast and compact Claude 3 model.' }),
   MX('anthropic--claude-3.7-sonnet', 'Claude 3.7 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { arena: 1306, air: .818, bias: .803, c: 4, d: 'Hybrid reasoning model with extended thinking.' }),
-  MX('anthropic--claude-4-opus', 'Claude 4 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { arena: 1370, c: 5, d: 'Claude 4 model for complex, long-running tasks.' }),
-  MX('anthropic--claude-4-sonnet', 'Claude 4 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'Text'], 200000, { arena: 1343, c: 4, d: 'Balanced Claude 4 model.' }),
-  MX('anthropic--claude-4.1-opus', 'Claude 4.1 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { c: 5, d: 'Update of Claude 4 Opus for agentic and coding tasks.' }),
+  MX('anthropic--claude-4-opus', 'Claude 4 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { mo: 32000, arena: 1370, c: 5, d: 'Claude 4 model for complex, long-running tasks.' }),
+  MX('anthropic--claude-4-sonnet', 'Claude 4 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'Text'], 200000, { mo: 32000, arena: 1343, c: 4, d: 'Balanced Claude 4 model.' }),
+  MX('anthropic--claude-4.1-opus', 'Claude 4.1 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { mo: 32000, c: 5, d: 'Update of Claude 4 Opus for agentic and coding tasks.' }),
   MX('anthropic--claude-4.5-haiku', 'Claude 4.5 Haiku', 'Anthropic', 'aws-bedrock', [TG, IR], ['Image', 'PDF', 'Text'], 200000, { air: .932, c: 2, d: 'Fast, low-cost Claude model for high-volume tasks.' }),
   MX('anthropic--claude-4.5-opus', 'Claude 4.5 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { c: 5, d: 'Most capable Claude 4.5 model for complex reasoning.' }),
   MX('anthropic--claude-4.5-sonnet', 'Claude 4.5 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { c: 4, d: 'Balanced Claude 4.5 model with strong coding and agent skills.' }),
   MX('anthropic--claude-4.6-opus', 'Claude 4.6 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { c: 5, d: 'Newest Opus model.' }),
-  MX('anthropic--claude-3.5-sonnet', 'Claude 3.5 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR], ['Image', 'PDF', 'Text'], 200000, { arena: 1268, air: .86, bias: .84, c: 4, dep: '2026-07-31', repl: 'anthropic--claude-4.5-sonnet' }),
+  MX('anthropic--claude-3.5-sonnet', 'Claude 3.5 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR], ['Image', 'PDF', 'Text'], 200000, { mo: 8192, arena: 1268, air: .86, bias: .84, c: 4, dep: '2026-07-31', repl: 'anthropic--claude-4.5-sonnet' }),
   // OpenAI, through Azure OpenAI
   MX('gpt-4.1', 'GPT-4.1', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1384, air: .648, bias: .61, c: 3 }),
   MX('gpt-4.1-mini', 'GPT-4.1 mini', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1337, air: .604, bias: .54, c: 1 }),
