@@ -85,7 +85,7 @@
   };
   DAW.ws = () => {
     const st = DAI.store();
-    if (!st.ws) { st.ws = { v: 1, schemas: [], docs: [], channels: [], workflows: [], execs: [], refdata: [], transports: [], learn: {}, conf: { retention: '', flow: false, learning: false, feedback: false, env: 'Best-performing' }, seq: 1 }; seed(st.ws); }
+    if (!st.ws) { st.ws = { v: 1, schemas: [], docs: [], channels: [], workflows: [], execs: [], refdata: [], transports: [], learn: {}, conf: { retention: '', flow: false, learning: false, feedback: false, env: 'Best-performing' }, seq: 1 }; const ci = DAI.access().inst; if (!(ci && ci.blank)) seed(st.ws); else st.ws.blank = true; }
     return st.ws;
   };
   DAW.schema = id => DAW.ws().schemas.find(s => s.id === id) || DAW.content().find(s => s.id === id) || DAW.ws().docs.map(d => d.gen || []).flat().find(s => s.id === id);
@@ -185,7 +185,8 @@
     Object.values(S.dai.data).forEach(st => (st.ws ? st.ws.docs : []).forEach(d => {
       const age = Date.now() - (d.t0 || 0);
       if (d.status === 'open' && age > 1200) { d.status = 'inProgress'; ch = true; if (DAW.notify) DAW.notify(d); }
-      else if (d.status === 'inProgress' && age > (d.slow ? 9000 : 4200)) { finishExtraction(d); ch = true; if (DAW.notify) DAW.notify(d); }
+      else if (d.status === 'inProgress' && d.flowAt) { if (!d.extWait && Date.now() > d.flowAt) { d.status = d.flowVal ? 'readyForPosting' : 'confirmed'; delete d.flowAt; delete d.flowVal; d.changed = now(); ch = true; if (DAW.notify) DAW.notify(d); } }
+      else if (d.status === 'inProgress' && !d.extWait && age > (d.slow ? 9000 : 4200)) { finishExtraction(d); ch = true; if (DAW.notify) DAW.notify(d); }
     }));
     if (DAW.tickMore && DAW.tickMore()) ch = true;
     return ch;

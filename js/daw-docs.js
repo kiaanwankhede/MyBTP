@@ -279,7 +279,7 @@
       onSubmit: v => {
         if (d.draft) saveDraft(d, true); d.draft = null; d.draftBy = '';
         const flow = DAW.ws().conf.flow; const valExt = ver.out.exts.some(e => e.type === 'Validation');
-        d.status = flow && ver.out.exts.length ? 'inProgress' : valExt ? 'readyForPosting' : 'confirmed'; if (d.status === 'inProgress') d.t0 = Date.now() - 3000;
+        d.status = flow && ver.out.exts.length ? 'inProgress' : valExt ? 'readyForPosting' : 'confirmed'; if (d.status === 'inProgress') { d.flowAt = Date.now() + 3000; d.flowVal = valExt; if (DAW.afterExtraction) DAW.afterExtraction(d, ver); }
         d.confirmedBy = DAW.me(); d.changed = now(); DAW.allCells(d.res).forEach(c => { if (c.x.v !== '') c.x.c = 1; }); d.conf = DAW.docConf(d.res);
         if (learnOn && v.il) { const L = DAW.ws().learn[d.schema] || (DAW.ws().learn[d.schema] = {}); DAW.allCells(d.res).forEach(c => { if (!c.x.box) return; const blk = d.blocks.find(b => { const r = DAI.brect(b); return r[0] >= c.x.box[0] - 1 && r[1] >= c.x.box[1] - 1 && r[0] <= c.x.box[0] + c.x.box[2]; }); if (blk && blk.k) L[c.fid + (c.li != null ? '#l' : '')] = blk.k; }); d.learned = (d.learned || 0) + 1; }
         detState(d).view = 'saved'; DAW.ui.editing = false; if (DAW.notify) DAW.notify(d); commit('Extraction results confirmed');

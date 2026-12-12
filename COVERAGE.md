@@ -9,7 +9,7 @@ Every screen of MyBTP, how closely it follows the real SAP screen, where its det
 
 **Sources used throughout:** SAP Help Portal deliverables (read through help.sap.com/http.svc), SAP tutorials (developers.sap.com), SAP Learning, and the real screenshots in the MyNotes books `sap-btp`, `sap-ai` and `sap-joule`.
 
-Tests: `node tests/flows.js [filter]` (68 tests). The filter is any part of a test name below.
+Tests: `node tests/flows.js [filter]` (72 tests). The filter is any part of a test name below.
 
 ## BTP Cockpit: global account and directories
 
@@ -118,8 +118,18 @@ Tests: `node tests/flows.js [filter]` (68 tests). The filter is any part of a te
 | Schema Studio (current, user and generated schemas, edit entity tree, Extract, Save As, Compare, change document type) | details page side panel | daw-schema.js | From SAP Help | Schema Studio | – | document ai workspace: schemas… |
 | Schemas (content and user schemas, enable, create, import, versions, entities with details panel, display entities, processing settings, configuration, automation, outbound channels, protection, limits) | #/document-ai/workspace/schemas/… | daw-schema.js, daw-content.js | From SAP Help | Schemas pages, Content Schemas, Technical Limits | – | document ai workspace: schemas… |
 
+## SAP Document AI workspace (part 2)
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Channels (inbound mail and outbound HTTP, create wizard with authentication, targets, parameters; activate with 2FA, deactivate, edit, lock, delete with destination; execution history; fetch and notification runtime) | #/document-ai/workspace/channels/… | daw-chan.js | From SAP Help | Channels pages (Create, Inbound/Outbound, Authentication, Execution History) | – | document ai workspace: channels |
+| Workflow expression language (keywords, operators, templates, SAP utility classes) | – | daw-wfx.js | From SAP Help | Workflow Expressions, Utility Classes | – | document ai workspace: expressions… |
+| Workflows (Basic and Extension, canvas with 9 node types, For Each loop, conditions, node panels with validation, parameters, activate, execute, executions list and timeline, After Prediction and Validation extensions) | #/document-ai/workspace/workflows/… | daw-wf.js, daw-wfx.js | Matched | Workflows pages; canvas images from SAP Help | 144 | document ai workspace: workflows… |
+| Transports (export wizard, history, Manage Import into the second instance via SAP Cloud Transport Management) | #/document-ai/workspace/transports | daw-tr.js | From SAP Help | Transports pages | – | document ai workspace: transports… |
+| Reference Data (entities, attributes, records, CSV import with template, export) | #/document-ai/workspace/refdata/… | daw-tr.js | From SAP Help | Reference Data pages | – | document ai workspace: transports… |
+
 ## Not built yet
 
-- SAP Document AI workspace part 2 (Channels, Workflows, Transports, Reference Data: next), SAP Integration Suite, SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
+- SAP Integration Suite, SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
 - The on-premise Cloud Connector administration UI (to connect a new Cloud Connector yourself).
 - Practice exercises: to be discussed with Hitesh first.

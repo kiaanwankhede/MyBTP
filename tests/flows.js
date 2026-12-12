@@ -1708,6 +1708,108 @@ test('document ai workspace: authorization policies, settings, user menu', async
   await h.expect(await p.evaluate(() => S.dai.wsTheme) === 'sap_horizon_dark', 'dark theme saved');
 });
 
+const dawFast = p => p.evaluate(() => { if (window._dawFast) return; window._dawFast = setInterval(() => { DAW.ws().docs.forEach(d => { if (d.status === 'open' || (d.status === 'inProgress' && !d.res)) d.t0 = Date.now() - 20000; }); }, 150); });
+test('document ai workspace: channels (create outbound, destination, inbound validation, activate, test email, protection, delete)', async (h, p) => {
+  await h.fresh('#/document-ai/workspace/channels'); await h.wait(900); await h.has('ap_invoices_mailbox'); await h.has('erp_notifications');
+  await p.locator('#dawChCreate').click(); await h.wait(500);
+  await h.fill('name', 'sap_erp_validation'); await p.locator('ui5-dialog[open] ui5-radio-button[value="Outbound"]').click(); await h.wait(400);
+  await h.fill('url', 'https://erp.example.com/api/validate'); await h.fill('dest', 'ERP_VALIDATE'); await h.ok('Next Step'); await h.wait(300);
+  await h.select('oauth', 'BasicAuthentication'); await h.fill('user', 'docai'); await h.fill('pw', 'secret-1'); await h.ok('Next Step'); await h.wait(300);
+  await h.has('Review', 'dlg'); await h.ok('Create'); await h.wait(700);
+  let s = await h.state(); const sa = s.subaccounts.find(x => x.id === 'sa-ai'); const dest = sa.dests.find(d => d.name === 'DOC_AI_ERP_VALIDATE');
+  await h.expect(dest && dest.auth === 'BasicAuthentication' && dest.url === 'https://erp.example.com/api/validate', 'destination with prefix DOC_AI_ created');
+  await h.has('sap_erp_validation'); await h.has('Inactive');
+  // inbound: forbidden folder
+  await h.go('#/document-ai/workspace/channels'); await h.wait(400); await p.locator('#dawChCreate').click(); await h.wait(500);
+  await h.fill('name', 'mail_test'); await h.fill('email', 'scan@example.com'); await h.fill('folder', 'Inbox'); await h.fill('dest', 'MAIL_TEST'); await h.ok('Next Step'); await h.wait(300);
+  await h.has("For security reasons you can't use the folder Inbox", 'dlg'); await h.ok('Cancel');
+  // activate the seeded inbound channel; the first fetch brings a test email
+  const id = await p.evaluate(() => DAW.ws().channels.find(c => c.name === 'ap_invoices_mailbox').id);
+  await h.go('#/document-ai/workspace/channels/' + id); await h.wait(500); await p.locator('#dawChAct').click(); await h.wait(5500);
+  const c = await p.evaluate(id => DAW.ws().channels.find(x => x.id === id), id);
+  await h.expect(c.status === 'Active' && c.hist.length === 1 && c.hist[0].docs.length === 2, 'first fetch: body and attachment became 2 documents');
+  // protection blocks deactivate and delete
+  await p.locator('#dawChLock').click(); await h.wait(400); await h.expect(await p.locator('#dawChDeact[disabled]').count() === 1, 'protected channel cannot be deactivated');
+  await p.locator('#dawChLock').click(); await h.wait(300); await p.locator('#dawChDeact').click(); await h.wait(400);
+  await p.locator('#dawChDel1').click(); await h.wait(300); await h.check('dd', true); await h.ok('Delete'); await h.wait(500);
+  s = await h.state(); await h.expect(!s.subaccounts.find(x => x.id === 'sa-ai').dests.some(d => d.name === 'DOC_AI_AP_MAILBOX'), 'destination deleted with the channel');
+});
+test('document ai workspace: expressions language', async (h, p) => {
+  await h.fresh('#/document-ai/workspace/home'); await h.wait(700);
+  const r = await p.evaluate(() => { const X = DAW.wfx; const f = X.addFile({ name: 'Invoice 7.eml', kind: 'email', mail: { from: 'a@b.example', fromName: 'Smith, John', subject: 'Invoice: XYZ Corp.', to: [{ name: 'AP', address: 'ap@example.com' }], cc: [], atts: ['x.pdf', 'y.pdf'] } });
+    const env = { SAP: X.SAP, fileId: f.id };
+    return [X.check('a == '), X.check('(a > 100 || b > 50) && (c == false)'), X.tmpl('Doc ${"A" == "A"}', {}), X.eval('!(1 > 2) && "x" != "y"', {}),
+      X.eval('SAP.EmailUtils.getSubject(fileId) == \'Invoice: XYZ Corp.\' && SAP.EmailUtils.getNumberOfAttachments(fileId) > 1', env), X.eval('SAP.EmailUtils.getTo(fileId)[0].getAddress()', env), X.eval('SAP.StringUtils.substring(SAP.FileUtils.getFileName(fileId), 0, 7)', env)];
+  });
+  await h.expect(r[0] && r[1] === '' && r[2] === 'Doc true' && r[3] === true && r[4] === true && r[5] === 'ap@example.com' && r[6] === 'Invoice', 'parser and evaluator: ' + JSON.stringify(r));
+});
+test('document ai workspace: workflows (example workflow run, create, nodes, panel checks, activate, execute, extension workflow)', async (h, p) => {
+  await h.fresh('#/document-ai/workspace/workflows'); await h.wait(900); await h.has('invoicesFromEmail'); await h.has('supplierCheck'); await dawFast(p);
+  // run the SAP Help example with an email that has an invoice and another attachment
+  const wfId = await p.evaluate(() => DAW.ws().workflows.find(w => w.name === 'invoicesFromEmail').id);
+  const exId = await p.evaluate(id => DAW.wfx.run(DAW.ws().workflows.find(w => w.id === id), { file: 'Invoice_88.eml', mail: { from: 'billing@x.example', subject: 'Invoice 88', atts: ['invoice-88.pdf', 'terms.pdf'] } }).id, wfId);
+  for (let i = 0; i < 40; i++) { await h.wait(500); if (await p.evaluate(id => !['Scheduled', 'Running'].includes(DAW.ws().execs.find(e => e.id === id).status), exId)) break; }
+  const ex = await p.evaluate(id => DAW.ws().execs.find(e => e.id === id), exId);
+  const loop = ex.steps.find(s => s.kind === 'forEach');
+  await h.expect(ex.status === 'Completed' && loop.iters.length === 3, 'example workflow completed with 3 iterations: ' + ex.status + ' ' + ex.error);
+  const taken = loop.iters.map(it => it.steps.find(s => s.kind === 'condition').out['Branch Taken']);
+  await h.expect(taken.join(',') === 'default,True,default', 'only the invoice goes to the True branch: ' + taken);
+  await h.go(`#/document-ai/workspace/workflows/${wfId}/executions/${exId}`); await h.wait(600); await h.has('Iteration 2: invoice-88.pdf'); await h.has('Invoice Extraction');
+  // create a workflow, add nodes with the + buttons
+  await h.go('#/document-ai/workspace/workflows'); await h.wait(400); await p.locator('#dawWfCreate').click(); await h.wait(400);
+  await h.fill('name', 'po flow'); await h.ok('Create'); await h.wait(300); await h.has('Workflow names cannot include whitespaces', 'dlg'); await h.fill('name', 'poFlow'); await h.ok('Create'); await h.wait(700);
+  await p.locator('.wfc-plus').first().click(); await h.wait(300); await h.menu('Extraction'); await h.wait(500);
+  await h.expect(await p.locator('#wfPanel').count() === 1, 'node panel opens');
+  await p.locator('#wfPanel ui5-input[data-k="ident"] input').fill('if'); await p.locator('#wfApply').click(); await h.wait(400); await h.has('if is a reserved keyword');
+  await p.locator('#wfPanel ui5-input[data-k="ident"] input').fill('poExtraction');
+  await p.locator('#wfPanel ui5-select[data-k="cfg.sv"]').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'purchase_order_schema (version 1)' }).filter({ visible: true }).first().click(); await h.wait(500);
+  await p.locator('#wfApply').click(); await h.wait(500);
+  let wf = await p.evaluate(() => DAW.ws().workflows.find(w => w.name === 'poFlow'));
+  await h.expect(wf.nodes.length === 1 && wf.nodes[0].ident === 'poExtraction' && /\|1$/.test(wf.nodes[0].cfg.sv), 'extraction node saved');
+  // a condition with a broken expression blocks activation
+  await p.locator('.wfc-plus').last().click(); await h.wait(300); await h.menu('Condition'); await h.wait(500); await p.locator('#wfPanel [data-cb]').last().count();
+  await p.locator('#wfPanel ui5-textarea[data-k="branches.0.expr"] textarea').fill('poExtraction.fetchValue("grossAmount") > '); await p.locator('#wfApply').click(); await h.wait(400);
+  await h.has('The expression ends too early');
+  await p.locator('#wfPanel ui5-textarea[data-k="branches.0.expr"] textarea').fill('poExtraction.fetchValue("grossAmount") > 1000'); await p.locator('#wfApply').click(); await h.wait(400);
+  // start node: a parameter
+  await p.locator('#wfStart').click(); await h.wait(400); await p.locator('#wfPAdd').click(); await h.wait(300); await p.locator('#wfPanel ui5-input[data-pn="0"] input').fill('region'); await p.locator('#wfPApply').click(); await h.wait(400);
+  await p.locator('#wfAct').click(); await h.wait(500);
+  wf = await p.evaluate(() => DAW.ws().workflows.find(w => w.name === 'poFlow')); await h.expect(wf.status === 'Active' && wf.params[0].name === 'region' && wf.nodes.length === 2, 'activated with 2 nodes and a parameter');
+  // execute with a file
+  await p.locator('#wfExec').click(); await h.wait(400);
+  const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator('#wfxBrowse').click()]); await fc.setFiles([{ name: 'po-5000.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF') }]); await h.wait(300);
+  await h.ok('Submit'); await h.wait(500);
+  for (let i = 0; i < 30; i++) { await h.wait(500); if (await p.evaluate(() => DAW.ws().execs.find(e => e.wfName === 'poFlow' && e.status === 'Completed'))) break; }
+  const e2 = await p.evaluate(() => DAW.ws().execs.find(e => e.wfName === 'poFlow'));
+  await h.expect(e2.status === 'Completed' && e2.steps.length === 2, 'manual execution completed: ' + e2.status + ' ' + e2.error);
+  await h.has('Executions (1)');
+  // extension workflow: after prediction on invoice_schema version 1
+  const extId = await p.evaluate(() => { const w = DAW.ws(); const x = w.workflows.find(y => y.name === 'supplierCheck'); x.status = 'Active'; const s = w.schemas.find(y => y.name === 'invoice_schema'); s.versions[0].out.exts.push({ type: 'After Prediction', target: 'Workflow', ref: x.id }); const d = DAW.newDoc({ name: 'invoice-77.pdf', type: 'invoice', schema: s.id, ver: 1 }); save(); return d.id; });
+  for (let i = 0; i < 40; i++) { await h.wait(500); if (await p.evaluate(id => { const d = DAW.doc(id); return d && ['reviewNeeded', 'confirmed', 'rejected', 'failed'].includes(d.status); }, extId)) break; }
+  const ext = await p.evaluate(id => ({ d: DAW.doc(id).status, ex: DAW.ws().execs.find(e => e.docId === id) }), extId);
+  await h.expect(ext.ex && ext.ex.phase === 'afterPrediction' && ext.ex.status === 'Completed' && ext.d === 'reviewNeeded', 'extension workflow ran after prediction: ' + JSON.stringify([ext.d, ext.ex && ext.ex.status, ext.ex && ext.ex.error]));
+});
+test('document ai workspace: transports (export, history, import into the production instance) and reference data', async (h, p) => {
+  await h.fresh('#/document-ai/workspace/transports'); await h.wait(900); await h.has('doc-ai-export');
+  await p.locator('#trType ui5-segmented-button-item[data-k="schemas"]').click(); await h.wait(300);
+  await p.locator('tr', { hasText: 'invoiceClassifier' }).locator('ui5-checkbox').click(); await h.wait(300);
+  await p.locator('#trExport').click(); await h.wait(400); await h.ok('Next Step'); await h.fill('desc', 'classifier to prod'); await h.ok('Next Step'); await h.ok('Next Step'); await h.ok('Export'); await h.wait(500);
+  await h.has('In Progress'); await h.wait(4500); await h.go('#/document-ai/workspace/documents'); await h.go('#/document-ai/workspace/transports'); await h.wait(500); await h.has('Completed');
+  // change to the production instance and import
+  await p.evaluate(() => { const c = DAI.access(); const prod = c.sa.insts.find(i => i.name === 'doc-ai-prod'); S.dai.inst = prod.id; S.dai.client = 'default'; DAW.ui.trView = 'objects'; save(); });
+  await h.go('#/document-ai/workspace/home'); await h.go('#/document-ai/workspace/transports'); await h.wait(600);
+  await h.expect(await p.evaluate(() => DAW.ws().schemas.length) === 0, 'production instance starts empty');
+  await p.locator('#trImport').click(); await h.wait(500); await p.locator('ui5-dialog[open] ui5-radio-button').first().click(); await h.wait(300); await p.locator('#trImportGo').click(); await h.wait(400); await h.ok('Import'); await h.wait(4500);
+  await h.go('#/document-ai/workspace/home'); await h.go('#/document-ai/workspace/transports'); await h.wait(500);
+  await h.expect(await p.evaluate(() => DAW.ws().schemas.some(s => s.name === 'invoiceClassifier')), 'schema imported into doc-ai-prod');
+  // reference data
+  await h.go('#/document-ai/workspace/refdata'); await h.wait(500); await p.locator('#rdCreate').click(); await h.wait(300);
+  await h.fill('name', 'sap_vendors'); await h.ok('Create'); await h.wait(300); await h.has("can't start with sap_", 'dlg'); await h.fill('name', 'Cost Centers'); await h.ok('Create'); await h.wait(600);
+  await p.locator('#rdAttrAdd').click(); await h.wait(300); await h.fill('name', 'cost center'); await h.ok('Save'); await h.wait(300); await h.has('no spaces', 'dlg'); await h.fill('name', 'cost_center'); await h.ok('Save'); await h.wait(400);
+  await h.tab('Data Records'); await p.locator('#rdRecAdd').click(); await h.wait(300); await h.fill('a_cost_center', 'CC-100'); await h.ok('Save'); await h.wait(400);
+  const e = await p.evaluate(() => DAW.ws().refdata.find(x => x.name === 'Cost Centers')); await h.expect(e.attrs[0].primary && e.recs[0].v.cost_center === 'CC-100', 'attribute and record saved');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');
