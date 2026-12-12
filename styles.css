@@ -1969,3 +1969,38 @@ ui5-dialog.sb-cp::part(content){padding:0;display:flex;flex-direction:column;bac
 .mon-chart{width:100%;max-width:44rem;height:auto;display:block;margin-top:.5rem}
 .mon-leg{display:flex;gap:1rem;font-size:.75rem;color:#556b82;margin:.375rem 0}.mon-leg i{display:inline-block;width:.75rem;height:.75rem;border-radius:.125rem;margin-right:.25rem;vertical-align:-1px}
 .mon-leg i.a{background:#c35500}.mon-leg i.u{background:#0070f2}.mon-leg i.ln{height:0;border-top:2px dashed #556b82;border-radius:0}
+/* SAP Build Connectors: actions and events */
+.ac-m{display:inline-block;min-width:2.75rem;text-align:center;font-size:.6875rem;font-weight:700;border-radius:.25rem;padding:.0625rem .25rem;background:#ebf8ff;color:#0057d2;flex:none}
+.ac-m.p{background:#f5fae5;color:#256f3a}.ac-m.u{background:#fff3b8;color:#8d5e00}.ac-m.d{background:#ffeaf4;color:#aa0808}.ac-m.e{background:#f5ecff;color:#7800a4}
+.sb-pic.act{background:#c2fcee;color:#0a6b5d}.sb-pic.evt{background:#f5ecff;color:#7800a4}
+.ac-src .sb-cpbody{background:linear-gradient(#fdf0f6 0,#fdf0f6 9rem,#f5f6f7 9rem)}
+.ac-hd h2{font-size:1.75rem;text-align:center}
+.ac-grp summary{font-weight:700;margin:.5rem 0;cursor:pointer}
+.ac-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:.75rem;margin:.5rem 0}
+.ac-card{background:#fff;border-radius:.75rem;box-shadow:0 0 .125rem rgba(34,53,72,.15),0 .125rem .25rem rgba(34,53,72,.12);padding:1rem;display:flex;flex-direction:column;gap:.5rem;cursor:pointer;min-height:7rem;border:2px solid transparent}
+.ac-card.sm{min-height:5rem}.ac-card span{font-size:.8125rem;color:#556b82}.ac-card:hover{box-shadow:0 .25rem .75rem rgba(34,53,72,.2)}.ac-card.on{border-color:#0064d9}
+.ac-q{width:100%;margin:.5rem 0}
+.ac-drop{border:2px dashed #bcc3ca;border-radius:.75rem;padding:2rem;text-align:center;background:#fff}.ac-drop ui5-icon{width:2.5rem;height:2.5rem;color:#556b82}
+.ac-name{display:flex;flex-direction:column;gap:.375rem;max-width:40rem;margin:1rem auto}.ac-name ui5-input,.ac-name ui5-textarea{width:100%}
+.ac-addf{display:flex;gap:.5rem;padding:.5rem 0}.ac-addf ui5-input{flex:1}
+.ac-addl{max-height:26rem;overflow:auto;border-top:1px solid #e5e5e5}
+.ac-gh{display:flex;gap:.5rem;align-items:center;padding:.5rem .25rem;cursor:pointer;border-bottom:1px solid #eee;background:#fafafa}
+.ac-ar{display:flex;gap:.625rem;align-items:center;padding:.375rem .25rem .375rem 1.5rem;border-bottom:1px solid #eee;font-size:.8125rem}
+.page.ac-ed{padding:0;max-width:none;background:#f5f6f7;min-height:100%}
+.ac-bar{display:flex;align-items:center;gap:.75rem;background:#fff;padding:.5rem 1rem;border-bottom:1px solid #e5e5e5}.ac-ver{width:12rem}
+.ac-tabs{background:#fff;padding:0 .5rem}
+.ac-ov{display:grid;grid-template-columns:repeat(auto-fill,minmax(22rem,1fr));gap:.75rem;padding:.75rem 1rem}
+.ac-split{display:flex;min-height:calc(100vh - 10rem)}
+.ac-left{width:18rem;flex:none;background:#fff;border-right:1px solid #e5e5e5;padding:.5rem}
+.ac-ls{display:flex;gap:.25rem;margin-bottom:.5rem}.ac-ls ui5-input{flex:1}
+.ac-li{display:flex;gap:.5rem;align-items:flex-start;padding:.5rem;border-radius:.375rem;cursor:pointer;font-size:.8125rem}.ac-li:hover{background:#f5f6f7}.ac-li.on{background:#ebf8ff;box-shadow:inset 3px 0 #0064d9}
+.ac-right{flex:1;min-width:0;background:#fff;margin:.5rem;border-radius:.75rem;padding:.75rem 1rem;box-shadow:0 0 .125rem rgba(34,53,72,.15)}
+.ac-ah{display:flex;align-items:center;gap:.25rem}.ac-ah h3{margin:0;font-size:1.0625rem}
+.ac-ep{display:flex;gap:.5rem;align-items:center;margin:.5rem 0}.ac-ep ui5-input{flex:1;max-width:36rem}
+.ac-sec{margin:.75rem 0}.ac-sec h4{margin:.25rem 0}.ac-row{display:flex;gap:.5rem;align-items:center}
+.ac-tw{width:.875rem;height:.875rem;margin-right:.25rem;cursor:pointer}
+.ac-side{width:20rem;flex:none;background:#fff;border-left:1px solid #e5e5e5;padding:.75rem;display:flex;flex-direction:column;gap:.25rem}.ac-side ui5-input,.ac-side ui5-select,.ac-side ui5-textarea,.ac-side ui5-multi-combobox{width:100%}.ac-side ui5-label{margin-top:.375rem}
+.ac-conn{display:flex;flex-direction:column;gap:.375rem;max-width:28rem}
+.ac-code{background:#f5f6f7;border-radius:.5rem;padding:.75rem;font-size:.8125rem;max-height:22rem;overflow:auto;white-space:pre-wrap}
+.ac-ok{color:#256f3a}
+.ac-addf ui5-multi-combobox{width:14rem;flex:none}

@@ -1129,6 +1129,63 @@ test('build monitoring: tiles, instances with filters and actions, logs and cont
   await h.go('#/build/monitoring/quota'); await h.wait(500); await h.has('Quota Management');
 });
 
+test('build actions: API sources, add actions, parameters, test with variants, output, release, publish, settings, custom action, upload spec', async (h, p) => {
+  await h.fresh('#/build/actions'); await h.wait(600); await h.has('tutorial_API_BUSINESS_PARTNER');
+  await p.locator('#acCreate').click(); await h.wait(500); await h.has('Live API (6)', 'dlg'); await h.has('API Specification (3)', 'dlg');
+  // CAP lists only CAP destinations
+  await p.locator('ui5-dialog[open] .ac-card[data-k="CAP"]').click(); await h.wait(400); await h.has('tutorial_Badge_Service', 'dlg');
+  await h.expect(await p.locator('ui5-dialog[open] .ac-card[data-p="northwind"]').count() === 0, 'northwind is not a CAP destination');
+  await p.locator('ui5-dialog[open] .ac-card[data-p="tutorial_Badge_Service"]').click(); await h.wait(300); await p.locator('#srcNext').click(); await h.wait(400);
+  await p.locator('#apName input').fill('tutorial_Badge'); await p.locator('#srcCreate').click(); await h.wait(1200);
+  await h.has('Add Actions to tutorial_Badge', 'dlg');
+  await p.locator('ui5-dialog[open] .ac-ar ui5-checkbox').first().click(); await h.wait(200);
+  await p.locator('#aaM').evaluate(m => { [...m.querySelectorAll('ui5-mcb-item')].forEach(i => { i.selected = i.text === 'POST'; }); m.dispatchEvent(new CustomEvent('selection-change', { detail: { items: [...m.querySelectorAll('ui5-mcb-item')].filter(i => i.selected) } })); }); await h.wait(400);
+  await p.locator('ui5-dialog[open] .ac-ar', { hasText: '/createBadge' }).locator('ui5-checkbox').click(); await h.wait(200);
+  await h.has('Selected: 2 / 20', 'dlg'); await p.locator('#aaAdd').click(); await h.wait(600);
+  let s = await h.state(); let x = s.build.actions.find(a => a.name === 'tutorial_Badge'); await h.expect(x && x.acts.length === 2 && x.acts.some(a => a.path === '/createBadge'), 'two actions added');
+  // test createBadge
+  await p.locator('.ac-li', { hasText: 'createBadge' }).click(); await h.wait(400); await h.tab('Test'); await h.wait(300);
+  await p.locator('.tBody[data-k="lastname"] input').fill('Doe'); await p.locator('#tRun').click(); await h.wait(500); await h.has('201: Created'); await h.has('CREATED');
+  await h.btn('Generate Output'); s = await h.state(); x = s.build.actions.find(a => a.name === 'tutorial_Badge'); await h.expect(x.acts.find(a => a.path === '/createBadge').outputs['201'].body.some(f => f.key === 'status'), 'output generated');
+  // save a test variant
+  await p.locator('#tVar').click(); await h.wait(300); await h.menu('Save As'); await h.fill('n', 'Doe badge'); await h.ok('Save'); s = await h.state();
+  await h.expect(s.build.actions.find(a => a.name === 'tutorial_Badge').acts.find(a => a.path === '/createBadge').variants[0].body.lastname === 'Doe', 'variant saved');
+  // business partner: missing key gives 400, then 200 with the value
+  await h.go('#/build/actions/ap-bp'); await h.wait(600); await h.tab('Test'); await p.locator('#tRun').click(); await h.wait(400); await h.has('400: Bad Request');
+  await p.locator('.tIn[data-k="BusinessPartner"] input').fill('1003764'); await p.locator('#tRun').click(); await h.wait(400); await h.has('200: OK'); await h.has('John');
+  // input parameter side panel: type change warning, then a custom header parameter
+  await h.tab('Input'); await p.locator('ui5-table-row', { hasText: 'BusinessPartner' }).first().click(); await h.wait(400); await h.has('Mandatory');
+  await p.locator('#prmAdd').click(); await h.wait(300); await h.fill('key', 'x-csrf-token'); await h.select('in', 'header'); await h.check('static', true); await h.fill('value', 'fetch'); await h.ok('Add');
+  s = await h.state(); await h.expect(s.build.actions.find(a => a.id === 'ap-bp').acts[0].input.params.some(q => q.key === 'x-csrf-token' && q.static), 'header parameter added');
+  // release 1.0.1, settings
+  await p.locator('#acRelease').click(); await h.wait(300); await h.fill('v', '1.0.0'); await h.ok('Release'); await h.has('This version exists', 'dlg');
+  await h.fill('v', '1.0.1'); await h.ok('Release'); s = await h.state(); await h.expect(s.build.actions.find(a => a.id === 'ap-bp').status === 'Released', 'released');
+  await p.locator('#acPublish').click(); await h.wait(300); await h.ok('Publish'); s = await h.state(); await h.expect(s.build.actions.find(a => a.id === 'ap-bp').status === 'Published', 'published');
+  await p.locator('#acSettings').click(); await h.wait(300); await h.check('csrf', true); await h.fill('ep', 'bad'); await h.ok('Save'); await h.has('Start with /', 'dlg'); await h.fill('ep', '/sap/opu/odata/sap/API_BUSINESS_PARTNER'); await h.fill('rp', '/v1'); await h.ok('Save');
+  s = await h.state(); await h.expect(s.build.actions.find(a => a.id === 'ap-bp').settings.csrf, 'csrf on');
+  // custom action
+  await p.locator('#acAdd').click(); await h.wait(300); await h.menu('Custom Action'); await h.fill('name', 'Ping'); await h.fill('ep', 'ping'); await h.ok('Add'); await h.has('Enter a path', 'dlg');
+  await h.fill('ep', '/ping'); await h.ok('Add'); s = await h.state(); await h.expect(s.build.actions.find(a => a.id === 'ap-bp').acts.some(a => a.path === '/ping'), 'custom action');
+  // build from scratch and RFC
+  await h.go('#/build/actions'); await p.locator('#acCreate').click(); await h.wait(500); await p.locator('ui5-dialog[open] .ac-card[data-k="NEW"]').click(); await h.wait(300);
+  await p.locator('#apName input').fill('tutorial_API_BUSINESS_PARTNER'); await p.locator('#srcCreate').click(); await h.wait(300); await h.has('already exists', 'dlg');
+  await p.locator('#apName input').fill('Scratch1'); await p.locator('#srcCreate').click(); await h.wait(800); s = await h.state(); await h.expect(s.build.actions.some(a => a.name === 'Scratch1' && a.source === 'Build from Scratch'), 'scratch project');
+  await h.go('#/build/actions'); await p.locator('#acCreate').click(); await h.wait(500); await p.locator('ui5-dialog[open] .ac-card[data-k="RFC"]').click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .ac-card[data-p="S4H_RFC"]').click(); await h.wait(300); await p.locator('ui5-dialog[open] ui5-checkbox.ac-rfc').first().click(); await h.wait(300);
+  await p.locator('#srcNext').click(); await h.wait(300); await p.locator('#srcCreate').click(); await h.wait(1000); await h.has('BAPI_BUPA_CENTRAL_GETDETAIL', 'dlg');
+});
+
+test('build events and automation sdk: event source, event project, release, publish, sdk list', async (h, p) => {
+  await h.fresh('#/build/events'); await h.wait(600); await h.has('SalesOrderEvents');
+  await p.locator('#acCreate').click(); await h.wait(500); await h.has('Choose an Event Source', 'dlg');
+  await p.locator('ui5-dialog[open] .ac-card[data-k="HUB"]').click(); await h.wait(300); await p.locator('ui5-dialog[open] .ac-card[data-p="Business Partner Events"]').click(); await h.wait(300);
+  await p.locator('#evNext').click(); await h.wait(300); await p.locator('#evName input').fill('BPEvents'); await p.locator('#evCreate').click(); await h.wait(800);
+  await h.has('Business partner created'); await h.has('sap.s4.beh.businesspartner.v1.BusinessPartner.Created.v1');
+  await p.locator('#evRelease').click(); await h.wait(300); await h.ok('Release'); await p.locator('#evPublish').click(); await h.wait(300); await h.select('lob', 'Finance'); await h.select('prod', 'SAP S/4HANA Cloud'); await h.ok('Publish');
+  let s = await h.state(); await h.expect(s.build.events.find(e => e.name === 'BPEvents').status === 'Published', 'event project published');
+  await h.go('#/build/sdk'); await h.wait(500); await h.has('Core SDK'); await h.btn('Add SDK from Store'); await h.wait(500); await h.has('Items (3)');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
