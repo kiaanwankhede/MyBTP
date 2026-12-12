@@ -119,7 +119,7 @@ const SB = window.SB = { pages: {}, ui: { view: 'All Projects', q: '', filterBar
     ensure();
     const rows = list();
     const hero = `<div class="sb-hero ${U.quick ? 'qs' : ''}"><div class="sb-hero-top"><div><h1>Welcome to SAP Build</h1><p>Create apps, automate processes, and build business sites using productivity or no-code tools.</p></div>
-      <div class="sb-env"><span>Development</span><ui5-icon name="hint" interactive tooltip="About this tenant" data-cb="${cb(el => tenantPop(el))}"></ui5-icon>
+      <div class="sb-env"><span>${esc((B().tenant || {}).type || 'Development')}</span><ui5-icon name="hint" interactive tooltip="About this tenant" data-cb="${cb(el => tenantPop(el))}"></ui5-icon>
       <ui5-button design="Default" icon="${U.quick ? 'hide' : 'show'}" data-cb="${cb(() => { U.quick = !U.quick; render(); })}" tooltip="${U.quick ? 'Hide Quick Start' : 'Show Quick Start'}">${U.quick ? 'Hide' : 'Show'}</ui5-button></div></div>
       ${U.quick ? quickStart() : ''}</div>`;
     const bar = `<div class="sb-bar"><ui5-button design="Transparent" class="sb-variant" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, Object.keys(views()).map(v => ({ label: v, icon: v === U.view ? 'accept' : '', fn: () => { U.view = v; U.open = null; render(); } }))))}">${esc(U.view)}</ui5-button>
@@ -142,7 +142,7 @@ const SB = window.SB = { pages: {}, ui: { view: 'All Projects', q: '', filterBar
   };
   const objOf = t => ['Process', 'Automation'].includes(t) ? 'Automated Process' : t === 'Joule Agent and Skill' ? 'Joule Agent and Skill' : 'Application';
   function tenantPop(el) {
-    const pop = document.createElement('ui5-popover'); pop.headerText = 'Tenant'; pop.innerHTML = `<div style="padding:.75rem 1rem;max-width:20rem" class="small">This SAP Build tenant is marked as a <b>Development</b> tenant. Build and test projects here, then transport released versions to your test and production tenants.<br><br>Subaccount: Build-Dev<br>Region: Europe (Frankfurt)</div>`;
+    const pop = document.createElement('ui5-popover'); pop.headerText = 'Tenant'; pop.innerHTML = `<div style="padding:.75rem 1rem;max-width:20rem" class="small">${esc((B().tenant || {}).desc || '')}${(B().tenant || {}).desc ? '<br><br>' : ''}This SAP Build tenant is marked as a <b>${esc((B().tenant || {}).type || 'Development')}</b> tenant${(B().tenant || {}).name ? ` (${esc(B().tenant.name)})` : ''}. Build and test projects here, then transport released versions to your test and production tenants.<br><br>Subaccount: Build-Dev<br>Region: Europe (Frankfurt)</div>`;
     pop.addEventListener('close', () => pop.remove()); document.body.appendChild(pop); pop.opener = el; pop.open = true;
   }
   function filterBar() {

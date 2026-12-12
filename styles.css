@@ -1889,3 +1889,41 @@ ui5-dialog.sb-cp::part(content){padding:0;display:flex;flex-direction:column;bac
 .bas-status{display:flex;gap:1rem;padding:.2rem .75rem;background:#0064d9;color:#fff;font-size:.75rem}
 .bas-start{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5rem;height:70vh}
 .bas-back{color:#9ccbff;text-decoration:none}
+/* SAP Build Control Tower */
+.page.ct-page{padding:1rem 1.5rem 2rem;max-width:none;background:#f5f6f7;min-height:100%}
+.ct-gh{font-size:1.125rem;font-weight:700;margin:1rem 0 .5rem;color:#1d2d3e}
+.ct-tiles{display:flex;flex-wrap:wrap;gap:.5rem}
+.ct-tile{width:6.75rem;height:6.75rem;background:#fff;border-radius:.5rem;box-shadow:0 0 .125rem rgba(34,53,72,.15),0 .125rem .25rem rgba(34,53,72,.12);padding:.625rem .625rem;display:flex;flex-direction:column;justify-content:space-between;color:#1d2d3e;text-decoration:none;font-size:.75rem;font-weight:700;line-height:1.2}
+.ct-tile:hover{box-shadow:0 0 .125rem rgba(34,53,72,.15),0 .5rem 1rem rgba(34,53,72,.15)}
+.ct-tile ui5-icon{width:1.25rem;height:1.25rem;color:#556b82}
+.ct-card{background:#fff;border-radius:.75rem;box-shadow:0 0 .125rem rgba(34,53,72,.15),0 .125rem .25rem rgba(34,53,72,.12);padding:.75rem 1rem 1rem;margin-top:.75rem}
+.ct-card h3{margin:.25rem 0 .75rem;font-size:1rem}
+.ct-lh{display:flex;align-items:center;gap:.5rem;min-height:2.75rem;flex-wrap:wrap}
+.ct-lh h2{font-size:1.125rem;margin:0;font-weight:700}.ct-lh h3,.ct-lh h4{margin:0}
+.ct-search{width:15rem}
+.ct-form{display:flex;flex-direction:column;gap:.375rem;max-width:44rem}
+.ct-form ui5-input,.ct-form ui5-select,.ct-form ui5-textarea,.ct-form ui5-multi-combobox{width:100%;max-width:32rem}
+.ct-foot{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem;max-width:32rem}
+.ct-sw{display:flex;gap:.75rem;align-items:flex-start;margin:.5rem 0}
+.ct-link{gap:.5rem;margin-bottom:.25rem}.ct-link ui5-input{flex:1}
+.ct-etag{display:inline-block;border-radius:.5rem;padding:.0625rem .5rem;font-size:.75rem;font-weight:700;background:#eaecee;color:#1d2d3e}
+.ct-etag.c-indigo{background:#e2e5ff;color:#3c2fb3}.ct-etag.c-teal{background:#c2fcee;color:#0a6b5d}.ct-etag.c-pink{background:#ffdcf3;color:#a1005b}.ct-etag.c-raspberry{background:#ffd9df;color:#a1003e}.ct-etag.c-mango{background:#fff3b8;color:#7a4b00}.ct-etag.c-green{background:#e3f9c4;color:#256f3a}.ct-etag.c-blue{background:#d1efff;color:#0040b0}.ct-etag.c-red{background:#ffeaf4;color:#aa0808}
+.ct-ehead{display:flex;gap:1rem;align-items:flex-start;background:#fff;border-radius:.75rem .75rem 0 0;padding:.75rem 1rem;margin-top:.5rem}
+.ct-ehead>div:first-child{flex:1}
+.ct-emeta{display:flex;flex-wrap:wrap;gap:.5rem 2.5rem;margin-top:.5rem;font-size:.875rem}.ct-emeta>div{display:flex;flex-direction:column;gap:.125rem}
+.ct-eacts{display:flex;gap:.5rem}
+.ct-etabs{background:#fff;padding:0 .5rem}
+.ct-env .ct-card{margin-top:.5rem}
+.ct-share{display:flex;flex-direction:column;gap:.75rem}.ct-share h4{margin:.5rem 0 0}
+.ct-shadd{display:flex;gap:.75rem;align-items:flex-end}.ct-shadd>div{display:flex;flex-direction:column;gap:.25rem}.ct-shadd .grow{flex:1}.ct-shadd ui5-input,.ct-shadd ui5-multi-combobox{width:100%}
+.ct-shrow{display:grid;grid-template-columns:1fr 22rem 2.5rem;gap:.75rem;align-items:center;font-size:.875rem}.ct-shrow>span:first-child{display:flex;align-items:center;gap:.5rem}
+.ct-dfil{display:flex;gap:1rem;align-items:flex-end;margin-bottom:.75rem}.ct-dfil>div{display:flex;flex-direction:column;gap:.25rem}.ct-dfil ui5-select{width:14rem}.ct-dfil ui5-input{width:20rem}
+.ct-dh{border-bottom:2px solid #d9dde1;padding-bottom:.375rem;margin:.75rem 0 .25rem}
+.ct-drow{display:flex;gap:.5rem;align-items:center;padding:.5rem 0;border-bottom:1px solid #eee;font-size:.875rem}
+.ct-chip{display:inline-block;background:#eff1f2;border-radius:.25rem;padding:0 .375rem;font-size:.75rem;color:#556b82;margin-left:.25rem}
+.ct-joule{margin-top:1rem;display:flex;flex-direction:column;gap:.375rem;max-width:30rem}
+.ct-afil{display:flex;flex-wrap:wrap;gap:.75rem;margin-bottom:.5rem}.ct-afil>div{display:flex;flex-direction:column;gap:.25rem}.ct-afil ui5-input,.ct-afil ui5-select{width:11rem}
+.ct-ents{display:grid;grid-template-columns:repeat(3,1fr);gap:0 .5rem}
+.ct-kv{margin-bottom:.75rem}
+.page.ct-page > ui5-tabcontainer.ct-etabs{margin:0;border-radius:0 0 .75rem .75rem}
+.ct-tile{width:7.5rem;height:7.5rem}

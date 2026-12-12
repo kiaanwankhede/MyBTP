@@ -1026,6 +1026,49 @@ test('build lobby: create project wizard for each objective, clone from Git, add
   await h.expect(await p.locator('ui5-menu[open] ui5-menu-item[text="Full-Stack Node.JS"]').count() === 1, 'recent type listed');
 });
 
+test('build control tower: tiles, environments, env tabs, destinations wizard, safelist, attributes, agent update, document grounding', async (h, p) => {
+  await h.fresh('#/build/control'); await h.wait(600);
+  for (const t of ['Tenant Details', 'Environments', 'Destinations', 'Agents', 'Agent Update', 'External IP Safelist', 'Document Grounding', 'Joule Assistants']) await h.has(t);
+  // Environments: create with validation, identifier follows the name
+  await p.locator('.ct-tile', { hasText: 'Environments' }).first().click(); await h.wait(500); await h.has('Public');
+  await h.btn('Create'); await h.wait(400);
+  await h.fill('name', 'Public'); await h.ok('Create'); await h.has('An environment with this name exists', 'dlg');
+  await h.fill('name', 'QA Team'); await h.wait(200);
+  await h.expect(await h.dlg().locator('[name="ident"]').evaluate(e => e.value) === 'qa_team', 'identifier from name');
+  await h.ok('Create'); await h.wait(400); await h.has('QA Team');
+  let s = await h.state(); const env = s.build.envs.find(e => e.name === 'QA Team'); await h.expect(env && env.type === 'Shared', 'shared env created');
+  // Environment detail and its tabs
+  await h.go('#/build/control/environments/' + env.id); await h.wait(600); await h.has('QA Team');
+  for (const t of ['Variables', 'API Keys']) { await h.tab(t); await h.wait(400); }
+  await h.go('#/build/control/environments/' + env.id + '/joule'); await h.wait(600); await h.has('Joule Digital Assistant');
+  // Destinations: two-step wizard
+  await h.go('#/build/control/destinations'); await h.wait(500);
+  const before = (await h.state()).build.dests.length;
+  await h.btn('Add'); await h.wait(500);
+  await h.expect(await p.locator('#adNext').evaluate(e => e.disabled), 'Next needs a destination');
+  await p.locator('ui5-dialog[open] ui5-radio-button[name="adPick"]').first().click(); await h.wait(300);
+  await p.locator('#adNext').click(); await h.wait(400); await h.has('Associate Environments', 'dlg');
+  await p.locator('ui5-dialog[open] ui5-radio-button[value="some"]').click(); await h.wait(300);
+  await h.expect(await p.locator('#adDo').evaluate(e => e.disabled), 'Add needs an environment in Specific mode');
+  await p.locator('ui5-dialog[open] ui5-checkbox.adEnv[data-n="QA Team"]').click(); await h.wait(300);
+  await p.locator('#adDo').click(); await h.wait(500);
+  s = await h.state(); await h.expect(s.build.dests.length === before + 1 && s.build.dests.at(-1).envs.includes('QA Team'), 'destination added for QA Team');
+  // External IP Safelist validation
+  await h.go('#/build/control/external-ip-safelist'); await h.wait(500);
+  await h.btn('Add'); await h.wait(400); await h.fill('ip', '300.1.1.1'); await h.ok('Add'); await h.has('Enter an IPv4 address or CIDR range', 'dlg');
+  await h.fill('ip', '198.51.100.0/24'); await h.ok('Add'); await h.has('198.51.100.0/24');
+  // Agent attributes: 25 character limit
+  await h.go('#/build/control/agent-attributes'); await h.wait(500);
+  await h.btn('Create'); await h.wait(400); await h.fill('name', 'A'.repeat(26)); await h.fill('vals', 'x'); await h.ok('Save'); await h.has('Use at most 25 characters', 'dlg');
+  await h.fill('name', 'Cost Center'); await h.fill('vals', 'CC100\nCC200'); await h.ok('Save'); await h.has('Cost Center');
+  // Agent Update: delay 0 to 21
+  await h.go('#/build/control/agent-update'); await h.wait(500);
+  await h.btn('Change Settings'); await h.wait(400); await h.fill('d', '30'); await h.ok('Save'); await h.has('Enter a whole number from 0 to 21', 'dlg');
+  await h.fill('d', '3'); await h.ok('Save'); s = await h.state(); await h.expect(s.build.agentUpdate.delay === 3, 'delay saved');
+  // Agent detail opens from the list
+  await h.go('#/build/control/agents/ag1'); await h.wait(500); await h.has('Jobs Executed');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
