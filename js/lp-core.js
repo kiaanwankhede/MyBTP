@@ -244,7 +244,7 @@
   LP.feedback = () => form({ title: 'Give Feedback', size: 'sm', fields: [
     { name: 'rate', label: 'How would you rate SAP AI Launchpad?', type: 'radio', value: '4', options: [{ v: '5', l: 'Excellent' }, { v: '4', l: 'Good' }, { v: '3', l: 'Average' }, { v: '2', l: 'Poor' }, { v: '1', l: 'Very poor' }] },
     { name: 'text', label: 'Tell us more', type: 'textarea', placeholder: 'What did you like? What could be better?' },
-    { name: 'ctx', label: 'Include the name of the app you are using', type: 'checkbox', value: true }], submit: 'Send', onSubmit: () => { toast('Thank you for your feedback (dummy: nothing was sent)'); } });
+    { name: 'ctx', label: 'Include the name of the app you are using', type: 'checkbox', value: true }], submit: 'Send', onSubmit: () => { toast('Thank you for your feedback.'); } });
   LP.help = el => showMenu(el, [
     { label: 'SAP AI Launchpad documentation', icon: 'course-book', fn: () => window.open('https://help.sap.com/docs/ai-launchpad', '_blank') },
     { label: "What's New", icon: 'marketing-campaign', fn: () => window.open('https://help.sap.com/whats-new/', '_blank') },

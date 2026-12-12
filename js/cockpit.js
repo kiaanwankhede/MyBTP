@@ -113,7 +113,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
       { h: 'Labels', f: r => (r.o.labels || []).map(l => `<span class="pill">${esc(l)}</span>`).join('') },
       { h: '', w: '40px', f: r => r.kind === 'Subaccount' ? `<span class="dots" data-menu="1" data-cb="${cb(el => showMenu(el, saMenu(r.o)))}">⋯</span>` : '' }], rows);
     return learn('<b class="k">Account model:</b> a <b>global account</b> holds <b>directories</b> (optional folders, up to 7 levels) and <b>subaccounts</b>. A subaccount sits in one <b>region</b> and is where you subscribe to apps and create service instances. Click a subaccount to enter it.') +
-      head(`Global Account: ${esc(S.ga.name)} - Account Explorer`, menuBtn('Create', [{ label: 'Subaccount', fn: () => createSubaccount() }, { label: 'Directory', fn: createDirectory }], 'primary') + btn('Switch Global Account', () => toast('There is only one global account in this dummy'), 'ghost'),
+      head(`Global Account: ${esc(S.ga.name)} - Account Explorer`, menuBtn('Create', [{ label: 'Subaccount', fn: () => createSubaccount() }, { label: 'Directory', fn: createDirectory }], 'primary') + btn('Switch Global Account', () => go(`${base}/ga/home`), 'ghost'),
         `All: ${plural(dirs.length, 'directory').replace('directorys', 'directories')}, ${plural(subs.length, 'subaccount')} | Subdomain: <span class="mono">${esc(S.ga.subdomain)}</span> | Commercial model: ${esc(S.ga.commercial)} | <a data-cb="${cb(auditLog)}">Open in Audit Log Viewer ↗</a>`) +
       `<div class="toolbar">${searchBox(CK.search, v => { CK.search = v; render(); })}
         <label class="small muted">Regions:</label><select style="width:220px" data-chg="${cb(el => { CK.region = el.value; render(); })}"><option>All</option>${REGIONS.map(r => `<option value="${r.code}" ${CK.region === r.code ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select>
@@ -172,8 +172,8 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
       onSubmit: v => { s.dir = v.parent || null; commit('Subaccount moved'); } });
   }
   function deleteSubaccount(s) {
-    form({ title: 'Delete Subaccount', html: `<div class="banner warn">Deleting removes all its service instances, subscriptions and data. In a real account you must delete subscriptions and instances first.</div>`, fields: [{ name: 'c', label: `Type ${s.name} to confirm`, req: true, validate: v => v !== s.name ? 'Name does not match' : '' }], submit: 'Delete',
-      onSubmit: () => { S.subaccounts = S.subaccounts.filter(x => x !== s); commit('Subaccount deleted'); go(`${base}/ga/explorer`); } });
+    const f = window.Cockpit.deleteSubaccount; if (f && f !== deleteSubaccount) return f(s);
+    confirmDlg('Delete Subaccount', `Delete subaccount <b>${esc(s.name)}</b>?`, () => { S.subaccounts = S.subaccounts.filter(x => x !== s); commit('Subaccount deleted'); go(`${base}/ga/explorer`); }, 'Delete', true);
   }
   function createDirectory() {
     form({ title: 'Create Directory', intro: 'The cockpit supports multi-level directories (up to 7 levels).', fields: [
@@ -321,7 +321,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
       `<div class="split"><div>${table([{ h: 'User Name', f: u => `<b>${esc(u.email)}</b>${u.email === S.me.email ? ' <span class="badge info">you</span>' : ''}<div class="small muted">${esc(u.idp)}</div>` }], owner.users, { onRow: u => { CK.selUser = u.email; render(); }, sel: u => u === sel })}</div>
        <div>${sel ? `<div class="card"><div class="row"><h2 style="margin:0">${esc(sel.email)}</h2><span class="right"></span>${sel.email !== S.me.email ? btn('Delete', () => { owner.users = owner.users.filter(x => x !== sel); commit('User deleted'); }, 'danger sm') : ''}</div>
           ${kv([['Identity Provider', esc(sel.idp)], ['E-Mail', esc(sel.email)], ['Origin', esc(sel.origin || 'sap.default')]])}
-          <div class="toolbar" style="margin-top:14px"><h3 style="margin:0">Role Collections</h3><span class="grow"></span>${btn('Assign Role Collection', () => form({ title: 'Assign Role Collection', fields: [{ name: 'rcs', label: 'Role Collections', type: 'checks', options: allRcs.filter(r => !sel.rcs.includes(r)).map(r => ({ v: r, l: r })) }], submit: 'Assign Role Collection', onSubmit: v => { sel.rcs.push(...v.rcs); commit('Role collections assigned. In a real system the user may need to log out and in again.'); } }), 'sm')}</div>
+          <div class="toolbar" style="margin-top:14px"><h3 style="margin:0">Role Collections</h3><span class="grow"></span>${btn('Assign Role Collection', () => form({ title: 'Assign Role Collection', fields: [{ name: 'rcs', label: 'Role Collections', type: 'checks', options: allRcs.filter(r => !sel.rcs.includes(r)).map(r => ({ v: r, l: r })) }], submit: 'Assign Role Collection', onSubmit: v => { sel.rcs.push(...v.rcs); commit('Role collections assigned. They apply at the user\'s next logon.'); } }), 'sm')}</div>
           ${table([{ h: 'Role Collection', f: r => esc(r) }, { h: '', w: '40px', f: r => `<a title="Remove" data-cb="${cb(() => { sel.rcs = sel.rcs.filter(x => x !== r); commit('Removed'); })}">✕</a>` }], sel.rcs, { empty: 'No role collections. This user can log in but do nothing.' })}</div>` : ''}</div></div>`;
   }
   function rcsPage(owner, kind, name, scope) {
@@ -438,7 +438,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
     return head(`${esc(c.name)}`, btn('Create', () => createInstance(sa, tech), 'primary')) + `<div class="subline">Technical name: <span class="mono">${esc(c.tech)}</span> · Category: ${esc(c.cat)}</div>` +
       learn(`<b>Instance</b> plans give you credentials (a service key) to call the service from code. <b>Subscription</b> plans (marked "Application") give you a ready web app with a URL. ${c.app ? 'After subscribing, open it from Instances and Subscriptions → Go to Application.' : ''}`) +
       `<div class="card"><p>${esc(c.desc)}</p><h3>Service Plans</h3>` + table([{ h: 'Plan', f: p => `<b>${esc(p.name)}</b>` }, { h: 'Type', f: p => p.kind === 'subscription' ? 'Subscription (Application)' : p.kind === 'environment' ? 'Environment' : 'Instance' }, { h: 'Description', f: p => esc(p.desc || '') + (p.free ? ' ' + badge('Free Tier', 'info') : '') }, { h: 'Available in this subaccount', f: p => isEntitled(sa, tech, p.name, p.kind) ? badge('Yes', 'ok') : `${badge('No')} <a href="${saH(sa, 'entitlements')}" class="small">Add entitlement</a>` }], c.plans) + '</div>' +
-      `<div class="card"><h3 style="margin-top:0">Documentation</h3><p class="small muted">In the real cockpit this tab links to SAP Help, the Discovery Center and API references.</p></div>`;
+      `<div class="card"><h3 style="margin-top:0">Documentation</h3><p><a href="https://help.sap.com/docs/search?q=${encodeURIComponent(c.name)}" target="_blank" rel="noopener">SAP Help Portal: ${esc(c.name)}</a></p><p><a href="https://discovery-center.cloud.sap/search/${encodeURIComponent(c.name)}" target="_blank" rel="noopener">SAP Discovery Center: ${esc(c.name)}</a></p></div>`;
   }
   function createInstance(sa, tech) {
     if (window.Cockpit.newInstance) return window.Cockpit.newInstance(sa, tech);
@@ -478,17 +478,14 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
     const subsT = table([{ h: 'Application', f: s => `<b>${esc(svc(s.svc).name)}</b>` }, { h: 'Plan', f: s => esc(s.plan) }, { h: 'Status', f: s => badge(s.status) }, { h: 'Changed On', f: s => fmtDate(s.created) },
       { h: 'Actions', f: s => `${s.status === 'Subscribed' ? `<a data-cb="${cb(() => openApp(sa, s))}">Go to Application ↗</a>` : ''} <span class="dots" data-menu="1" data-cb="${cb(el => showMenu(el, [{ label: 'Go to Application', fn: () => openApp(sa, s) }, { label: 'Delete (unsubscribe)', fn: () => confirmDlg('Delete Subscription', `Unsubscribe from ${esc(svc(s.svc).name)}? Its data is deleted.`, () => { sa.subs = sa.subs.filter(z => z !== s); commit('Unsubscribed'); }, 'Delete', true) }]))}">⋯</span>` }], sa.subs, { empty: 'No subscriptions. Create one from the Service Marketplace or with Create.' });
     const instT = table([{ h: 'Instance', f: i => `<a href="${saH(sa, 'instances/' + i.id)}"><b>${esc(i.name)}</b></a>` }, { h: 'Service', f: i => esc(svc(i.svc).name) }, { h: 'Plan', f: i => esc(i.plan) }, { h: 'Runtime Environment', f: i => esc(i.env) }, { h: 'Scope', f: i => esc(i.space || '-') }, { h: 'Credentials', f: i => i.keys.length ? `${i.keys.length} key${i.keys.length > 1 ? 's' : ''}` : '-' }, { h: 'Status', f: i => badge(i.status) },
-      { h: '', f: i => `<span class="dots" data-menu="1" data-cb="${cb(el => showMenu(el, [{ label: 'Create Service Key', fn: () => createKey(sa, i) }, { label: 'View', fn: () => go(saH(sa, 'instances/' + i.id)) }, { label: 'Delete', fn: () => confirmDlg('Delete Instance', `Delete ${esc(i.name)}? Delete its keys and bindings first in a real account.`, () => { sa.insts = sa.insts.filter(z => z !== i); commit('Deleted'); }, 'Delete', true) }]))}">⋯</span>` }], sa.insts, { empty: 'No instances.' });
+      { h: '', f: i => `<span class="dots" data-menu="1" data-cb="${cb(el => showMenu(el, [{ label: 'Create Service Key', fn: () => createKey(sa, i) }, { label: 'View', fn: () => go(saH(sa, 'instances/' + i.id)) }, { label: 'Delete', fn: () => confirmDlg('Delete Instance', `Delete ${esc(i.name)}? Service keys and bindings of the instance must be deleted first.`, () => { sa.insts = sa.insts.filter(z => z !== i); commit('Deleted'); }, 'Delete', true) }]))}">⋯</span>` }], sa.insts, { empty: 'No instances.' });
     return learn('<b>Subscriptions</b> are apps you open in the browser. <b>Instances</b> are services you call from code; they need a <b>service key</b> (or a binding to an app) to get credentials.') +
       head(`Subaccount: ${esc(sa.name)} - Instances and Subscriptions`, btn('Create', () => createInstance(sa), 'primary')) +
       tabs([{ id: 'subs', label: `Subscriptions (${sa.subs.length})` }, { id: 'insts', label: `Instances (${sa.insts.length})` }, { id: 'envs', label: `Environments (${envs.length})` }], t, id => `${saH(sa, 'instances')}?tab=${id}`) +
       (t === 'subs' ? subsT : t === 'insts' ? instT : table([{ h: 'Name', f: e => esc(e.name) }, { h: 'Environment', f: e => e.type }, { h: 'Plan', f: e => esc(e.plan) }, { h: 'Status', f: e => badge(e.status) }], envs, { empty: 'No environments. Enable Cloud Foundry or Kyma on the Overview page.' }));
   }
   function openApp(sa, s) {
-    if (window.Cockpit.goApp) return window.Cockpit.goApp(sa, s);
-    const c = svc(s.svc);
-    if (c.roleNeeded && !hasRc(sa, c.roleNeeded)) { go(saH(sa, 'noaccess/' + s.svc)); return; }
-    if (c.app) { if (s.svc === 'ai-launchpad') S.ai.sa = sa.id; go(c.app); } else infoDlg(c.name, `<p>The real ${esc(c.name)} would open in a new tab at</p><pre>https://${esc(sa.subdomain)}.${esc(s.svc)}.cfapps.${esc(sa.region)}.hana.ondemand.com</pre><p class="small muted">This dummy has no screens for it.</p>`);
+    return window.Cockpit.goApp(sa, s);
   }
   function noaccess(sa, tech) {
     const c = svc(tech);

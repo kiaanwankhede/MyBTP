@@ -431,3 +431,11 @@ function infoDlg(title, html, size = '') {
 }
 function copy(text) { navigator.clipboard?.writeText(text).then(() => toast('Copied to clipboard'), () => toast('Copy not allowed here')); }
 function later(ms, fn) { setTimeout(() => { fn(); save(); if (document.querySelectorAll('.overlay').length === 0) render(); }, ms); }
+/* Pick a local file and add its name and (text) content to a textarea, as the Attach / Upload file buttons do. */
+function attachToTextarea(sel) {
+  const inp = document.createElement('input'); inp.type = 'file';
+  inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; const r = new FileReader();
+    r.onload = () => { const ta = document.querySelector(sel); if (ta) { ta.value = `${ta.value}${ta.value ? '\n\n' : ''}[Attached: ${f.name}]\n${String(r.result).slice(0, 4000)}`; ta.focus(); } toast(`${f.name} attached`); };
+    r.readAsText(f); };
+  inp.click();
+}
