@@ -115,6 +115,74 @@ test('cockpit: switch global account, legal pages', async (h, p) => {
   for (const l of ['privacy-link', 'privacy', 'terms', 'disclosure', 'copyright', 'cookies']) { await h.go('#/cockpit/ga/legal/' + l); const t = await h.text(); await h.expect(t.length > 40, 'legal page ' + l); }
 });
 
+
+/* ---------- cockpit: resource providers, boosters, system landscape ---------- */
+test('cockpit resource providers: create, validate, delete', async (h, p) => {
+  await h.fresh('#/cockpit/ga/providers');
+  await h.btn('New Provider'); await h.select('vendor', 'Amazon Web Services');
+  await h.fill('name', 'My AWS'); await h.fill('tech', 'Bad-Name'); await h.ok('Create');
+  await h.expect(await h.dlg().locator('[name="tech"][value-state="Negative"]').count() === 1, 'technical name should be rejected');
+  await h.fill('tech', 'my_aws'); await h.fill('c_access_key_id', 'AKIA1'); await h.fill('c_secret_access_key', 'x'); await h.fill('c_vpc_id', 'vpc-1'); await h.fill('c_region', 'eu-central-1'); await h.ok('Create');
+  await h.has('my_aws'); const s = await h.state(); await h.expect(s.ga.quota['postgresql-db:my_aws:instance'] === 10, 'entitlement added to global account');
+  await h.icon('Delete Resource Provider'); await h.ok('Delete'); await h.hasNot('my_aws');
+});
+test('cockpit boosters: search, details, run on new subaccount', async (h, p) => {
+  await h.fresh('#/cockpit/ga/boosters');
+  await h.has('Get Started with SAP Build Code'); await h.has('Set Up SAP Ariba Buying');
+  await p.locator('.btile', { hasText: 'Set up account for SAP Build Process Automation' }).locator('ui5-button', { hasText: 'Details' }).click(); await h.wait(400);
+  await h.tab('Components'); await h.has('process-automation'); await h.tab('Additional Resources'); await h.has('documentation');
+  await h.btn('Start'); await h.has('Done', 'dlg'); await h.ok('Next Step'); await h.ok('Next Step');
+  await h.fill('saName', 'BPA Booster'); await h.select('region', 'Europe (Frankfurt) - AWS'); await h.ok('Next Step');
+  await h.fill('devs', 'dev1@example.com'); await h.ok('Next Step'); await h.has('BPA Booster', 'dlg'); await h.ok('Finish');
+  await h.wait(6500); await h.has('The booster finished', 'dlg'); await h.ok('Navigate to Subaccount');
+  const s = await h.state(); const sa = s.subaccounts.find(x => x.name === 'BPA Booster');
+  await h.expect(sa && sa.subs.some(x => x.svc === 'process-automation'), 'subscription created');
+  await h.expect(sa.users.some(u => u.email === 'dev1@example.com' && u.rcs.includes('ProcessAutomationDeveloper')), 'developer has role collection');
+});
+test('cockpit boosters: ABAP on existing subaccount with extra step', async (h, p) => {
+  await h.fresh('#/cockpit/ga/boosters/abap');
+  await h.btn('Start'); await h.ok('Next Step'); await h.check('scn', false);
+  await p.locator('ui5-dialog[open] ui5-radio-button[value="existing"]').click(); await h.wait(300); await h.ok('Next Step');
+  await h.select('sa', 'Build-Dev'); await h.ok('Next Step'); await h.ok('Next Step');
+  await h.fill('sid', 'h1'); await h.ok('Next Step'); await h.expect(await h.dlg().locator('[name="sid"][value-state="Negative"]').count() === 1, 'SID validated');
+  await h.fill('sid', 'H01'); await h.ok('Next Step'); await h.ok('Finish'); await h.wait(7000); await h.has('The booster finished', 'dlg');
+  const s = await h.state(); const sa = s.subaccounts.find(x => x.name === 'Build-Dev');
+  await h.expect(sa.insts.some(i => i.svc === 'abap' && i.keys.length), 'ABAP instance with key'); await h.expect(sa.cf && sa.cf.spaces.length, 'CF space');
+});
+test('cockpit boosters: failed prerequisites block the wizard', async (h, p) => {
+  await h.fresh('#/cockpit/ga/boosters/ariba');
+  await h.btn('Start'); await h.has('Failed', 'dlg'); await h.ok('Next Step'); await h.has('Check Prerequisites', 'dlg'); await h.has('Some prerequisites failed', 'dlg');
+});
+test('cockpit systems: add, token, register, formation, deregister, remove', async (h, p) => {
+  await h.fresh('#/cockpit/ga/systems');
+  await h.has('S4H-DEV'); await h.has('Subaccount/Build-Dev');
+  await h.btn('Add System'); await h.select('type', 'SAP SuccessFactors'); await h.fill('name', 'sf-prod-sfsf'); await h.ok('Add');
+  await h.wait(400); await h.has('Valid until', 'dlg'); await h.ok('Close');
+  await h.wait(6500); await h.go('#/cockpit/ga/systems'); let s = await h.state(); await h.expect(s.ga.systems.find(x => x.name === 'sf-prod-sfsf').status === 'Registered', 'registered after token');
+  // merge the auto-discovered SF-TEST into it
+  await h.rowAction('SF-TEST'); await h.menu('Merge System'); await h.select('t', 'sf-prod-sfsf'); await h.ok('Merge'); await h.hasNot('SF-TEST');
+  // formation with it
+  await h.go('#/cockpit/ga/formations'); await h.btn('Create Formation'); await h.fill('name', 'Task-F'); await h.select('type', 'SAP Task Center'); await h.select('sa', 'Build-Dev'); await h.ok('Next Step');
+  await h.dlg().locator('ui5-checkbox[text="sf-prod-sfsf"]').click({ position: { x: 10, y: 10 } }); await h.ok('Next Step'); await h.ok('Create'); await h.has('Task-F'); await h.has('Synchronizing');
+  await h.wait(2800); await h.go('#/cockpit/ga/systems');
+  await h.rowAction('sf-prod-sfsf'); await h.menu('Deregister System'); await h.has('Exclude', 'dlg'); await h.ok('Close');
+  s = await h.state(); const f = s.ga.formations.find(x => x.name === 'Task-F');
+  await h.go('#/cockpit/ga/formations/' + f.id); await h.btn('Exclude'); await h.ok('Exclude');
+  await h.go('#/cockpit/ga/systems'); await h.rowAction('sf-prod-sfsf'); await h.menu('Deregister System'); await h.ok('Deregister'); await h.wait(2800);
+  await h.go('#/cockpit/ga/systems'); await h.rowAction('sf-prod-sfsf'); await h.menu('Remove System'); await h.ok('Remove'); await h.wait(2300); await h.go('#/cockpit/ga/systems'); await h.hasNot('sf-prod-sfsf');
+});
+test('cockpit systems: BTP application needs namespace', async (h, p) => {
+  await h.fresh('#/cockpit/ga/systems');
+  await h.btn('Add System'); await h.select('type', 'SAP BTP Application'); await h.fill('name', 'leave-app'); await h.fill('ns', 'Bad'); await h.ok('Add');
+  await h.expect(await h.dlg().locator('[name="ns"][value-state="Negative"]').count() === 1, 'namespace checked');
+  await h.fill('ns', 'sap.acme.leave'); await h.ok('Add'); await h.has('leave-app');
+});
+test('cockpit consent: request, approve incoming', async (h, p) => {
+  await h.fresh('#/cockpit/ga/consent');
+  await h.btn('Request Consent'); await h.fill('url', 'https://my1.s4hana.cloud.sap'); await h.fill('to', 'partner-ga'); await h.ok('Request'); await h.has('my1.s4hana');
+  await h.tab('Incoming'); await h.btn('Approve'); const s = await h.state(); await h.expect(s.ga.consent.some(c => c.dir === 'in' && c.status === 'Approved'), 'approved');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

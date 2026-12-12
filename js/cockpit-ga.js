@@ -363,7 +363,7 @@
     if (k.dirs.length || k.subs.length) return infoDlg('Delete Directory', `<ui5-message-strip design="Critical" hide-close-button>You can only delete a directory that contains no subaccounts or subdirectories. Move or delete its ${k.subs.length} subaccount(s) and ${k.dirs.length} directory(ies) first.</ui5-message-strip>`);
     confirmDlg('Delete Directory', `Delete directory <b>${esc(d.name)}</b>?`, () => { S.directories = S.directories.filter(x => x !== d); S.ga.home.favs = S.ga.home.favs.filter(f => f.id !== d.id); commit('Directory deleted'); if (location.hash.includes(d.id)) go(h('explorer')); }, 'Delete', true);
   }
-  Object.assign(C, { createSubaccount, createFromExisting, editSubaccount, moveEntity, deleteSubaccount, createDirectory, editDirectory, deleteDirectory, switchGa, gaSettings, editGa });
+  Object.assign(C, { newSa, createSubaccount, createFromExisting, editSubaccount, moveEntity, deleteSubaccount, createDirectory, editDirectory, deleteDirectory, switchGa, gaSettings, editGa });
 
   /* ======================= LEGAL INFORMATION ======================= */
   C.GA.legal = ctx => {
