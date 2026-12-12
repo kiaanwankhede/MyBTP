@@ -8,7 +8,20 @@ const FakeLLM = {
     let out;
     const scoped = /outside (your|its|my) scope|only (answer|respond)|tour guid/i.test(sys);
     const travel = /(travel|touris|tour\b|trip|visit|days in|itinerary|kyoto|paris|goa|delhi|india|city|beach|hotel|flight)/.test(p);
-    if (scoped && !travel) out = `I appreciate your question, but I'm a tour guide, and that topic is outside my scope.\n\nI can help you with:\n- **Destinations** and what to see\n- **Itineraries** for a few days\n- **Local food**, transport and the best time to travel\n\nWhere would you like to go?`;
+    const hist = opt.history || []; const files = opt.files || [];
+    const prevUser = hist.filter(x => x.role === 'user' && x.content);
+    const myName = (raw.match(/\bmy name is ([A-Z][\w-]*)/i) || [])[1];
+    const knownName = hist.map(x => x.role === 'user' && (String(x.content).match(/\bmy name is ([A-Z][\w-]*)/i) || [])[1]).filter(Boolean).pop();
+    if (files.length && !(scoped && !travel)) {
+      const imgs = files.filter(f => /^image\//.test(f.type)), pdfs = files.filter(f => /pdf/.test(f.type));
+      out = `I received ${[imgs.length ? `${imgs.length === 1 ? 'one image' : imgs.length + ' images'} (${imgs.map(f => `**${f.name}**`).join(', ')})` : '', pdfs.length ? `${pdfs.length === 1 ? 'one PDF' : pdfs.length + ' PDFs'} (${pdfs.map(f => `**${f.name}**`).join(', ')})` : ''].filter(Boolean).join(' and ')}.\n\n`
+        + `*This practice model does not look inside files.* What was sent: ${imgs.length ? 'each image as a base64 data URL in an `image_url` content part' : ''}${imgs.length && pdfs.length ? ', and ' : ''}${pdfs.length ? 'each PDF as base64 `file_data`' : ''}, next to your text${raw ? ` ("${raw.slice(0, 80)}${raw.length > 80 ? '…' : ''}")` : ''}. Files count toward the 5.00 MB message size.`;
+    }
+    else if (/(what did i (just )?(ask|say|write)|my (last|previous|first|earlier) (question|message)|what was my question)/.test(p)) out = prevUser.length ? `Your previous message was:\n\n> ${String(prevUser[prevUser.length - 1].content).slice(0, 200)}` : "I can't see any earlier message from you. Only your latest message reached me: either this is the start of the chat, or the chat's **Context History** is set to 1.";
+    else if (/what('?s| is) my name/.test(p)) out = knownName ? `Your name is **${knownName}**.` : "I don't know your name. If you told me earlier, that message was not part of the context history sent with this request.";
+    else if (myName && raw.length < 60) out = `Nice to meet you, ${myName}! How can I help you today?`;
+    else if (/^(hi|hello|hey)\b/.test(p) && scoped) out = 'Hello! I am your tour guide. Where would you like to travel?';
+    else if (scoped && !travel) out =`I appreciate your question, but I'm a tour guide, and that topic is outside my scope.\n\nI can help you with:\n- **Destinations** and what to see\n- **Itineraries** for a few days\n- **Local food**, transport and the best time to travel\n\nWhere would you like to go?`;
     else if (/^(hi|hello|hey)\b/.test(p)) out = 'Hello! How can I help you today?';
     else if (/(identify yourself|who are you|what model|which model|your capabilities)/.test(p)) out = prov === 'Google' ? 'I am a large language model, trained by Google.' : prov === 'Anthropic' ? `I'm Claude, an AI assistant made by Anthropic (${mName}). I can help with writing, analysis, coding and answering questions.` : prov === 'OpenAI' ? `I'm a model from OpenAI (${mName}). I can answer questions, write and summarise text, and help with code.` : `I am ${mName}${prov ? ` from ${prov}` : ''}, served through the generative AI hub in SAP AI Core.`;
     else if (/translate/.test(p)) out = 'Hier ist die Übersetzung:\n\n> ' + raw.replace(/.*translate[^:]*:?\s*/i, '').slice(0, 160) + '\n\n*(Dummy German translation.)*';

@@ -350,6 +350,56 @@ test('launchpad model library: filters, leaderboard, chart, model card, deploy, 
   s = await h.state(); await h.expect(s.ai.rateLimits.some(r => r.model === 'gpt-4o' && r.requested === 50 && r.status === 'PENDING_APPROVAL'), 'rate limit request saved');
 });
 
+test('launchpad chat: send, context history, model switch, settings, template, attachments, download, clear', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/chat');
+  await h.has('Start a chat with a model'); await h.has('Generic Disclaimer'); await h.has('GPT-4o Mini (2024-07-18)');
+  const send = async text => { await p.locator('#chatIn').fill(text); await p.locator('.lp-inrow .send').click(); await h.wait(2600); };
+  await send('my name is Asha'); await h.has('Nice to meet you, Asha');
+  await send('what is my name'); await h.has('Your name is Asha');
+  // Context History 1: only the newest message reaches the model
+  await h.icon('Configure'); await h.tab('Chat Context');
+  await p.locator('ui5-dialog[open] ui5-slider.hist').evaluate(s => { s.value = 1; });
+  await h.ok('Save');
+  let s = await h.state(); await h.expect(s.ai.chats['aicore-conn/grounding'].history === 1, 'context history saved');
+  await send('what is my name?'); await h.has("I don't know your name");
+  // Use in Chat from a model card switches the model and shows a divider
+  await h.go('#/launchpad/models/' + encodeURIComponent('gemini-2.5-flash-lite@001'));
+  await p.locator('ui5-split-button.mc-use').click(); await h.wait(800);
+  await h.has('Model updated from GPT-4o Mini to Gemini 2.5 Flash Lite'); await h.has('Gemini 2.5 Flash Lite (001)');
+  // pick a model in Configure Chat Settings, then a template with variables
+  await h.icon('Configure'); await p.locator('ui5-dialog[open] ui5-icon.vh').click(); await h.wait(500);
+  await h.has('Model Selection', 'dlg'); await h.has('Orchestration Deployment ID', 'dlg');
+  await p.locator('ui5-dialog[open] .mb-card', { hasText: 'Claude 4.5 Haiku' }).click(); await h.wait(400);
+  await h.has('Claude 4.5 Haiku · Version 1 · Anthropic', 'dlg'); await h.has('Parameters (4)', 'dlg');
+  await h.expect(await p.locator('ui5-dialog[open] .cs-model').evaluate(e => e.value) === 'anthropic--claude-4.5-haiku', 'the model field shows the model ID');
+  await h.tab('Chat Context'); await h.btn('Select Template', h.dlg()); await h.wait(300);
+  await p.locator('ui5-dialog[open] .lp-tpltab tr', { hasText: 'tour' }).click(); await h.wait(400);
+  await h.has('Variable Definitions (2)', 'dlg');
+  await p.locator('ui5-dialog[open] ui5-input[data-v="dest"][data-f="cur"] input').fill('Kyoto');
+  await h.ok('Save');
+  s = await h.state(); const c = s.ai.chats['aicore-conn/grounding'];
+  await h.expect(c.model === 'anthropic--claude-4.5-haiku@1' && c.ctx.some(x => x.role === 'system') && c.vars.dest.cur === 'Kyoto', 'model, template and variable saved');
+  await send('what is the capital of france'); await h.has('outside my scope');
+  // an image goes with the next message; Claude 4.5 Haiku accepts images
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  await p.locator('#chatFile').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: png }); await h.wait(400);
+  await h.expect(await p.locator('.lp-infiles .lp-fchip').count() === 1, 'the image waits in the input');
+  await send('plan a trip to the place in this picture'); await h.has('I received one image');
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('.lp-chatbar .dl').click()]);
+  const json = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+  await h.expect(dl.suggestedFilename().endsWith('.json') && json.messages.length >= 8 && json.model.name === 'anthropic--claude-4.5-haiku', 'chat downloads as JSON');
+  // a text-only model starts a new chat after images
+  await p.evaluate(() => { LP.ui.chatModel = 'mistralai--mistral-large-instruct'; render(); }); await h.wait(500);
+  await h.has('Start a chat with a model'); await h.has('Mistral Large Instruct (2407)');
+  await send('hello'); await h.has('Hello! I am your tour guide');
+  await p.locator('.lp-chatbar .clr').click(); await h.wait(400); await h.has('Start a chat with a model');
+  // without an orchestration deployment, chat offers to create one
+  await p.evaluate(() => { S.ai.deployments.filter(d => d.rg === 'grounding').forEach(d => { d.status = 'STOPPED'; }); save(); render(); }); await h.wait(300);
+  await h.has('No Running Orchestration Deployment'); await h.btn('Create Deployment'); await h.wait(5200);
+  await h.has('Start a chat with a model');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

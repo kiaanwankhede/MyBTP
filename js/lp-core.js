@@ -47,6 +47,8 @@
   LP.vars = text => [...new Set((String(text).match(/\{\{\?([\w.-]+)\}\}/g) || []).map(s => s.slice(3, -2)))];
   LP.fill = (text, vals) => String(text).replace(/\{\{\?([\w.-]+)\}\}/g, (m, k) => vals[k] ?? m);
   LP.orchDeployment = () => LP.inRg(ai().deployments).find(d => { const c = ai().configs.find(c => c.id === d.config); return c && c.scenario === 'orchestration' && d.status === 'RUNNING'; });
+  // disclaimer set in Generative AI Hub > Administration; shown on Chat and Prompt Editor while active
+  LP.disc = () => { const a = ai(); if (!a.disclaimer || typeof a.disclaimer !== 'object') a.disclaimer = { title: 'Generic Disclaimer (Ethics or Data related)', details: 'Do not send personal data to any model. This includes customer data, personal data of customers and personal data of employees.', active: true }; return a.disclaimer; };
   LP.bytes = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(2)} KB` : `${(n / 1048576).toFixed(2)} MB`;
 
   /* ---------- side navigation (as in launchpad-left-menu) ---------- */

@@ -108,7 +108,7 @@ const MX = (id, label, provider, exec, caps, inputs, ctx, x = {}) => {
     inCost: x.inc ?? +(0.00012 * (x.c || 2) ** 2).toFixed(5), outCost: x.outc ?? +(0.0005 * (x.c || 2) ** 2).toFixed(5),
     maxOut: x.mo || (ctx >= 200000 ? 64000 : 16384), rpm: x.rpm || (x.c >= 4 ? 60 : x.c === 3 ? 120 : 300),
     stream: x.stream ?? tg, orch: x.orch ?? (tg || caps.includes(IG)), llm: x.llm ?? true,
-    hosting: /^aicore-/.test(exec) ? 'SAP-Hosted' : 'Remote', desc: x.d || '', released: x.rel || '' };
+    hosting: exec === 'aicore-sap' ? 'SAP Managed' : /^aicore-/.test(exec) ? 'SAP Hosted' : 'Remote', desc: x.d || '', released: x.rel || '' };
   m.key = id + '@' + m.version;
   if (x.dep) { m.deprecated = true; m.retire = x.dep; m.replacement = x.repl || ''; }
   return m;
@@ -142,8 +142,8 @@ const MODELS = [
   MX('gpt-4o-transcribe', 'GPT-4o Transcribe', 'OpenAI', 'azure-openai', [STT], ['Audio'], 16000, { v: '2025-03-20', c: 2, orch: false }),
   MX('text-embedding-3-small', 'Text Embedding 3 Small', 'OpenAI', 'azure-openai', [EM], ['Text'], 8191, { c: 1, mo: 1536, orch: false }),
   MX('text-embedding-3-large', 'Text Embedding 3 Large', 'OpenAI', 'azure-openai', [EM], ['Text'], 8191, { c: 1, mo: 3072, orch: false }),
-  MX('gpt-4', 'GPT-4', 'OpenAI', 'azure-openai', [TG], ['Text'], 8192, { v: '0613', helm: .962, arena: 1163, c: 5, dep: '2026-03-31', repl: 'gpt-4.1' }),
-  MX('gpt-35-turbo', 'GPT-3.5 Turbo', 'OpenAI', 'azure-openai', [TG], ['Text'], 16384, { v: '0125', helm: .358, arena: 1106, c: 1, dep: '2026-01-31', repl: 'gpt-4o-mini' }),
+  MX('gpt-4', 'GPT-4', 'OpenAI', 'azure-openai', [TG], ['Text'], 8192, { v: '0613', helm: .962, arena: 1163, c: 5, mo: 8192, dep: '2026-03-31', repl: 'gpt-4.1' }),
+  MX('gpt-35-turbo', 'GPT-3.5 Turbo', 'OpenAI', 'azure-openai', [TG], ['Text'], 16384, { v: '0125', helm: .358, arena: 1106, c: 1, mo: 4096, dep: '2026-01-31', repl: 'gpt-4o-mini' }),
   // Google, through Vertex AI
   MX('gemini-2.5-flash', 'Gemini 2.5 Flash', 'Google', 'gcp-vertexai', [TG, IR, STT], ['Audio', 'Image', 'Text', 'Video'], 1000000, { arena: 1409, c: 1 }),
   MX('gemini-2.5-flash-lite', 'Gemini 2.5 Flash Lite', 'Google', 'gcp-vertexai', [TG, IR, STT], ['Audio', 'Image', 'Text', 'Video'], 1000000, { arena: 1351, c: 1 }),
@@ -270,7 +270,7 @@ function seedState() {
       conn: null, rg: null,
       rgs: [{ id: 'default', grounding: false, labels: [], status: 'PROVISIONED' }, { id: 'grounding', grounding: true, labels: [{ k: 'ext.ai.sap.com/document-grounding', v: 'true' }], status: 'PROVISIONED' }],
       configs: [], deployments: [], executions: [], templates: [], orch: [], repos: [], gitRepos: [], apps: [], dockerSecrets: [], osSecrets: [], genericSecrets: [], rateLimits: [], optJobs: [], datasets: [], aimodels: [], schedules: [],
-      disclaimer: 'Do not enter personal or confidential data into chat.',
+      disclaimer: { title: 'Generic Disclaimer (Ethics or Data related)', details: 'Do not send personal data to any model. This includes customer data, personal data of customers and personal data of employees.', active: true },
     },
     build: {
       envs: [{ id: 'public', name: 'Public', ident: 'public', type: 'Public', color: 'Grey', desc: 'Default environment (to be deprecated)', members: 1 }, { id: 'env-shared', name: 'shared env', ident: 'shared_env', type: 'Private', color: 'Teal', desc: 'Shared Joule capabilities', members: 3, joule: 'Shared' }],
@@ -298,10 +298,10 @@ function seedState() {
   ['default', 'grounding'].forEach(rg => {
     const oc = { id: guid(), name: 'defaultOrchestrationConfig', rg, scenario: 'orchestration', executable: 'orchestration', version: '0.0.1', params: {}, created: t0 };
     ai.configs.push(oc);
-    ai.deployments.push({ id: 'd' + uid(), config: oc.id, rg, status: 'RUNNING', target: 'RUNNING', created: t0, duration: 'Standard' });
+    ai.deployments.push({ id: hexId('d'), config: oc.id, rg, status: 'RUNNING', target: 'RUNNING', created: t0, duration: 'Standard' });
   });
   const mc = { id: guid(), name: 'gpt-4o-mini-config', rg: 'default', scenario: 'foundation-models', executable: 'azure-openai', version: '0.0.1', params: { modelName: 'gpt-4o-mini', modelVersion: 'latest' }, created: t0 };
-  ai.configs.push(mc); ai.deployments.push({ id: 'd' + uid(), config: mc.id, rg: 'default', status: 'RUNNING', target: 'RUNNING', created: t0, duration: 'Standard' });
+  ai.configs.push(mc); ai.deployments.push({ id: hexId('d'), config: mc.id, rg: 'default', status: 'RUNNING', target: 'RUNNING', created: t0, duration: 'Standard' });
   ai.templates.push({ id: guid(), name: 'tour', version: '1.0.0', scenario: 'foundation-models', access: 'Resource Group', rg: 'grounding', managedBy: 'imperative', created: t0,
     messages: [{ role: 'system', content: 'You are a tour guide. Answer questions about tourism and travel. For any other topic, say it is outside your scope.' }, { role: 'user', content: 'Plan {{?days}} days in {{?dest}}.' }] });
   ai.repos.push({ id: guid(), name: 'hr-policies', store: 'S3', embed: 'text-embedding-3-large', status: 'Completed', docs: ['leave-policy.pdf', 'travel-policy.pdf', 'code-of-conduct.pdf'], rg: 'grounding', created: t0 });

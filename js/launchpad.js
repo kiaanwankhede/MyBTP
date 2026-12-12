@@ -262,7 +262,7 @@
         (t === 'quota' ? `<div class="toolbar"><span class="grow"></span>${btn('Create', () => form({ title: 'Create Rate Limit Request', fields: [{ name: 'rg', label: 'Resource Group', type: 'readonly', value: ai().rg }, { name: 'model', label: 'Model', type: 'select', req: true, options: MODELS.filter(m => !m.deprecated).map(m => ({ v: m.id, l: m.label })) }, { name: 'cur', label: 'Current Rate Limit', type: 'readonly', value: '-' }, { name: 'limit', label: 'Set Rate Limit (requests per minute)', type: 'number', req: true }, { name: 'reason', label: 'Request Reason', type: 'textarea', req: true, hint: 'Up to 1000 characters' }], submit: 'Submit', onSubmit: v => { ai().rateLimits.push({ model: v.model, limit: v.limit, reason: v.reason, status: 'PENDING_APPROVAL', rg: ai().rg, at: now() }); commit('Request submitted'); } }), 'primary')}</div>` +
           table([{ h: 'Model', f: r => esc(model(r.model).label) }, { h: 'Requested', f: r => r.limit }, { h: 'Reason', f: r => esc(r.reason) }, { h: 'Status', f: r => badge(r.status) }, { h: 'Resource Group', f: r => esc(r.rg) }, { h: '', f: r => r.status === 'PENDING_APPROVAL' ? `<a data-cb="${cb(() => { r.status = 'APPROVED'; commit('Approved (as an admin)'); })}">Approve</a>` : '' }], ai().rateLimits, { empty: 'No rate limit requests' })
           : t === 'user' ? '<div class="card"><label class="check"><input type="checkbox" checked> Store chat history for users</label><p class="small muted">Users can delete their own data. Admins can delete all user data here.</p>' + btn('Delete All User Data', () => { LP.chat = []; toast('User data deleted'); }, 'danger') + '</div>'
-            : `<div class="card"><div class="field"><label class="l">Disclaimer shown in Chat</label><textarea id="disc">${esc(ai().disclaimer)}</textarea></div>${btn('Save', () => { ai().disclaimer = $('#disc').value; commit('Saved'); }, 'primary')}</div>`); });
+            : `<div class="card"><div class="field"><label class="l">Disclaimer shown in Chat</label><textarea id="disc">${esc(window.LP.disc().details)}</textarea></div>${btn('Save', () => { window.LP.disc().details = $('#disc').value; commit('Saved'); }, 'primary')}</div>`); });
   }
 
   /* ---------------- SAP AI Core Administration ---------------- */
@@ -302,7 +302,7 @@
     onSubmit: v => { const c = { id: guid(), name: v.name, rg: ai().rg, scenario: v.scenario, executable: v.exec, version: v.version || '0.0.1', params: v.scenario === 'foundation-models' ? { modelName: v.modelName, modelVersion: v.modelVersion } : {}, created: now() }; ai().configs.push(c); commit('Configuration created'); go(L('configs/' + c.id)); } });
   }
   function startDeployment(c, dur) {
-    const d = { id: 'd' + uid(), config: c.id, rg: c.rg || ai().rg, status: 'UNKNOWN', target: 'RUNNING', created: now(), duration: dur }; ai().deployments.push(d); commit('Deployment scheduled');
+    const d = { id: hexId('d'), config: c.id, rg: c.rg || ai().rg, status: 'UNKNOWN', target: 'RUNNING', created: now(), duration: dur }; ai().deployments.push(d); commit('Deployment scheduled');
     later(1200, () => { d.status = 'PENDING'; }); later(4500, () => { if (d.target === 'RUNNING') d.status = 'RUNNING'; });
     return d;
   }

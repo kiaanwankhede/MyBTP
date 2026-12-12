@@ -7,6 +7,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = (p = '') => p + Math.random().toString(16).slice(2, 10);
+// AI Core deployment and execution IDs: a letter and 15 hex digits, like d0ec625b8d8f47cf
+const hexId = (p = 'd') => p + Array.from({ length: 15 }, () => (Math.random() * 16 | 0).toString(16)).join('');
 const guid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
 const now = () => new Date().toISOString();
 const fmtDate = iso => { try { return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); } catch (e) { return iso; } };
@@ -129,7 +131,7 @@ function buildShell(P, ctx, nav, title, sub, jctx) {
   $('#learnBtn').addEventListener('click', () => { document.body.classList.toggle('nolearn'); localStorage.setItem('btp-dummy-nolearn', document.body.classList.contains('nolearn') ? '1' : ''); toast(document.body.classList.contains('nolearn') ? 'Learning notes hidden' : 'Learning notes shown'); });
   const sbItems = P.shellItems ? P.shellItems(ctx) : [];
   $$('ui5-shellbar-item.sbi', sb).forEach(el => el.addEventListener('click', e => { e.preventDefault(); const it = sbItems[+el.dataset.i]; if (it && it.fn) it.fn(e.detail && e.detail.targetRef || el); }));
-  $('#navToggle')?.addEventListener('click', () => { navCollapsed = !navCollapsed; $('#sidenav').collapsed = navCollapsed; });
+  $('#navToggle')?.addEventListener('click', () => { navCollapsed = !navCollapsed; $('#sidenav').collapsed = navCollapsed; [0, 120, 350, 800].forEach(t => setTimeout(snPatch, t)); });
   $('#jouleBtn')?.addEventListener('click', () => { Joule.open = !Joule.open; Joule.draw(); });
   [0, 200, 800].forEach(t => setTimeout(snPatch, t));
   // clicking the product title goes to the product's home
@@ -137,17 +139,20 @@ function buildShell(P, ctx, nav, title, sub, jctx) {
 }
 // The real SAP menus cut long labels with "…" (UI5 Web Components wrap them); add that rule inside each menu item.
 // In the floating shell (SAP AI Launchpad) the selected item shows a light background and a blue dot instead of a left bar.
-let SN_CSS = null; let SN_DOT = null;
+let SN_CSS = null; let SN_DOT = null; let SN_COL = null;
 function snPatch() {
   try {
+    // collapsed floating menu (AI Launchpad): icons only, no arrows, the selected group underlined
+    if (!SN_COL) { SN_COL = new CSSStyleSheet(); SN_COL.replaceSync('.ui5-sn-item-toggle-icon{display:none!important}.ui5-sn-item{justify-content:center}.ui5-sn-item::before{display:none!important}.ui5-sn-item.ui5-sn-item-selected:after{left:.5rem;right:.5rem;top:auto;bottom:0;width:auto;height:.125rem;margin:0;border-radius:0;background:var(--sapContent_IconColor,#1d2d3e)}'); }
     if (!SN_CSS) { SN_CSS = new CSSStyleSheet(); SN_CSS.replaceSync('.ui5-sn-item-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'); }
     if (!SN_DOT) { SN_DOT = new CSSStyleSheet(); SN_DOT.replaceSync('.ui5-sn-item.ui5-sn-item-selected,.ui5-sn-item.ui5-sn-item-selected:hover{background:var(--sapList_SelectionBackgroundColor)!important;position:relative}.ui5-sn-item.ui5-sn-item-selected:after{content:"";position:absolute;right:.75rem;top:50%;width:.375rem;height:.375rem;margin-top:-.1875rem;border-radius:50%;background:var(--sapSelectedColor,#0064d9)}'); }
   } catch (e) { return; }
   const dot = document.body.dataset.shell === 'floating';
   $$('#sidenav ui5-side-navigation-item, #sidenav ui5-side-navigation-sub-item').forEach(el => {
     const r = el.shadowRoot; if (!r) return;
-    const want = dot ? [SN_CSS, SN_DOT] : [SN_CSS];
-    if (want.some(s => !r.adoptedStyleSheets.includes(s))) r.adoptedStyleSheets = [...r.adoptedStyleSheets.filter(s => s !== SN_CSS && s !== SN_DOT), ...want];
+    const want = dot ? (navCollapsed ? [SN_CSS, SN_DOT, SN_COL] : [SN_CSS, SN_DOT]) : [SN_CSS];
+    const mine = [SN_CSS, SN_DOT, SN_COL];
+    if (want.some(s => !r.adoptedStyleSheets.includes(s)) || r.adoptedStyleSheets.some(s => mine.includes(s) && !want.includes(s))) r.adoptedStyleSheets = [...r.adoptedStyleSheets.filter(s => !mine.includes(s)), ...want];
   });
 }
 function navHtml(items, ctx) {
