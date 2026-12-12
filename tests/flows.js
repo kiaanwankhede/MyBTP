@@ -1186,6 +1186,43 @@ test('build events and automation sdk: event source, event project, release, pub
   await h.go('#/build/sdk'); await h.wait(500); await h.has('Core SDK'); await h.btn('Add SDK from Store'); await h.wait(500); await h.has('Items (3)');
 });
 
+test('build process: project overview, process editor, smart menu, mail, condition, design console, form, decision, release, deploy, start form', async (h, p) => {
+  await h.fresh('#/build/lobby'); await h.wait(600);
+  const pid = await p.evaluate(() => { const x = SB.newProject('TestFlow', 'Process', 'Test'); save(); return x.id; });
+  await h.go('#/build/project/' + pid); await h.wait(600); await h.has('All Artifacts'); await h.has('Artifacts (1)');
+  await h.expect(await p.locator('#sidenav').count() === 0, 'the project frame hides the lobby navigation');
+  await p.locator('.pa-arow ui5-link', { hasText: 'TestFlow' }).click(); await h.wait(700); await h.has('Process Details'); await h.has('How do you want to start your process?');
+  await p.locator('#peAddTrig').click(); await h.wait(300); await h.menu('API Trigger'); await h.fill('name', 'Start TestFlow'); await h.ok('Create'); await h.wait(400); await h.has('API Trigger');
+  await p.locator('.pe-plusb').first().click(); await h.wait(400); await h.has('Choose what happens next');
+  await p.locator('.pe-tile[data-tile="Email"]').click(); await h.wait(500); await h.has('Mail Body is empty');
+  await p.locator('#mlTo input').fill('security@example.com'); await p.locator('#mlTo input').press('Enter'); await p.locator('#mlSubj input').fill('Badge lost'); await p.locator('#mlSubj input').press('Enter'); await h.wait(300);
+  await p.locator('#mlBody').click(); await h.wait(500); await p.locator('#mbBody').click(); await p.keyboard.type('Hello security'); await p.locator('#mbApply').click(); await h.wait(500); await h.has('Mail Body has content');
+  await p.locator('.pe-plusb').last().click(); await h.wait(300); await p.locator('.pe-tile[data-tile="Controls and Events"]').click(); await h.wait(300); await p.locator('.pe-opt[data-opt="Condition"]').click(); await h.wait(500);
+  await h.has('Design Console (1)'); await p.locator('#paSave').click(); await h.wait(400);
+  let s = await h.state(); let a = s.build.projects.find(x => x.id === pid).artifacts.find(x => x.kind === 'Process');
+  await h.expect(a.steps.length === 2 && a.steps[0].type === 'Mail' && a.steps[1].type === 'Condition' && a.triggers[0].kind === 'API', 'mail and condition saved');
+  await p.locator('#paRelease').click(); await h.wait(400); await h.has("can't be released", 'dlg'); await h.ok('Close');
+  await p.locator('.pe-node', { hasText: 'Condition' }).click(); await h.wait(300); await p.locator('.cdEdit').click(); await h.wait(400);
+  await p.locator('ui5-dialog[open] .ceL').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'Process Metadata › Process Started By' }).filter({ visible: true }).first().click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .ceR input').fill('me'); await p.locator('#ceApply').click(); await h.wait(400); await h.has('Design Console (0)'); await p.locator('#paSave').click(); await h.wait(300);
+  await p.locator('.pa-tab', { hasText: 'Overview' }).click(); await h.wait(500);
+  await p.locator('#paCreate').click(); await h.wait(300); await h.menu('Decision'); await h.fill('name', 'Approver'); await h.ok('Create'); await h.wait(700); await h.has('Decision Diagram');
+  await p.locator('.pe-tab', { hasText: 'Inputs/Output' }).click(); await h.wait(300); await p.locator('#deIn').click(); await h.wait(300); await h.fill('name', 'Amount'); await h.select('type', 'Number'); await h.ok('Create'); await h.wait(300);
+  await p.locator('#deOut').click(); await h.wait(300); await h.fill('name', 'Approver'); await h.ok('Create'); await h.wait(300);
+  await p.locator('.pe-tab', { hasText: 'Rules' }).click(); await h.wait(300); await p.locator('#deRule').click(); await h.wait(300); await h.fill('name', 'ByAmount'); await h.ok('Next'); await h.wait(200); await h.ok('Next'); await h.wait(200); await h.ok('Create'); await h.wait(500);
+  await p.locator('.de-table tbody tr').first().locator('input.de-cell').nth(0).fill('> 1000'); await p.locator('.de-table tbody tr').first().locator('input.de-cell').nth(1).fill("'cfo@example.com'");
+  const r = await p.evaluate(pid2 => { const pr = S.build.projects.find(x => x.id === pid2); const d = pr.artifacts.find(x => x.kind === 'Decision'); return SB.pa.runDecision(pr, d, { Amount: 5000 }).res.Approver; }, pid);
+  await h.expect(r === 'cfo@example.com', 'decision table should return cfo, got ' + r); await p.locator('#paSave').click(); await h.wait(300);
+  await p.locator('.pa-tab', { hasText: 'Overview' }).click(); await h.wait(400);
+  await p.locator('#paCreate').click(); await h.wait(300); await h.menu('Form'); await h.fill('name', 'Start Form'); await h.ok('Create'); await h.wait(700);
+  await p.locator('.fe-pi[data-ft="Text"]').click(); await h.wait(400); await p.locator('#feLabel input').fill('Employee'); await p.locator('#feLabel input').press('Enter'); await h.wait(300);
+  await h.has('Employee'); await p.locator('#paSave').click(); await h.wait(300);
+  await p.locator('.pa-tab', { hasText: 'Overview' }).click(); await h.wait(400); await p.locator('#paRelease').click(); await h.wait(400); await h.ok('Release'); await h.wait(700);
+  await h.has('Released'); await p.locator('#paDeploy').click(); await h.wait(400); await p.locator('.pa-env', { hasText: 'Public' }).click(); await h.wait(200); await p.locator('#depGo').click(); await h.wait(600);
+  s = await h.state(); const v = s.build.projects.find(x => x.id === pid).versions[0]; await h.expect(v.v === '1.0.0' && v.state === 'Deployed' && v.envs.includes('Public'), 'version 1.0.0 deployed to Public');
+  await h.has('Active'); await p.locator('.pa-otab', { hasText: 'Triggers' }).click(); await h.wait(300); await h.has('Start TestFlow');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

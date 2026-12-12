@@ -429,7 +429,9 @@ const SB = window.SB = { pages: {}, ui: { view: 'All Projects', q: '', filterBar
   /* ---------- the product ---------- */
   Products.build = Object.assign({}, OLD, {
     shell: 'build',
-    nav: () => [{ label: 'Lobby', icon: 'home', href: H('lobby'), match: H('lobby') },
+    // editors (project, action and event projects) use the whole width, like the real tools
+    sub: ctx => ctx.parts[0] === 'project' && ['Process', 'Automation'].includes(((B().projects || []).find(x => x.id === ctx.parts[1]) || {}).type) ? 'Process Automation' : '',
+    nav: ctx => ctx && (ctx.parts[0] === 'project' || ((ctx.parts[0] === 'actions' || ctx.parts[0] === 'events') && ctx.parts[1])) ? null : [{ label: 'Lobby', icon: 'home', href: H('lobby'), match: H('lobby') },
       { label: 'Connectors', icon: 'connected', open: true, children: [{ label: 'Actions', href: H('actions') }, { label: 'Events', href: H('events') }, { label: 'Automation SDK', href: H('sdk') }] },
       { label: 'Store', icon: 'retail-store', href: H('store') }, { label: 'Monitoring', icon: 'trend-up', href: H('monitoring') }, { label: 'Control Tower', icon: 'wrench', href: H('control') }],
     shellItems: () => [{ icon: 'download', text: 'Download Desktop Agent', fn: () => infoDlg('Desktop Agent', '<p>The SAP Build Process Automation Desktop Agent runs automations on a Windows PC. Download it from the SAP Software Center (Desktop Agent 3), install it, then register it to this tenant from its system tray icon. Registered agents appear in <a href="#/build/control">Control Tower → Agents</a>.</p>') },
@@ -441,7 +443,7 @@ const SB = window.SB = { pages: {}, ui: { view: 'All Projects', q: '', filterBar
       const p = ctx.parts[0] || 'lobby';
       const sa = Cockpit.SA('sa-build');
       if (!(sa && Cockpit.hasRc(sa, ['ProcessAutomationAdmin', 'ProcessAutomationDeveloper']))) return OLD.page(ctx);
-      if (SB.pages[p]) return SB.pages[p](ctx);
+      if (SB.pages[p]) { const r = SB.pages[p](ctx); if (r) return r; }
       return OLD.page(ctx);
     },
   });
