@@ -70,10 +70,11 @@ const iconName = i => (i && ICONS[i]) || (i && /^[a-z0-9-]+$/.test(i) ? i : 'cir
 
 let navCollapsed = false;
 let shellKey = '';
+let curP = null;
 function render() {
   CB.clear();
   const ctx = parseHash(); CTX = ctx;
-  const P = Products[ctx.product] || Products.home;
+  const P = Products[ctx.product] || Products.home; curP = P;
   let page;
   try { page = P.page(ctx); } catch (err) { console.error(err); page = { html: `<div class="page"><ui5-message-strip design="Negative" hide-close-button>This dummy screen failed to draw: ${esc(err.message)}</ui5-message-strip><p><a href="#/">Back to start</a></p></div>` }; }
   if (typeof page === 'string') page = { html: page };
@@ -85,12 +86,15 @@ function render() {
   const key = JSON.stringify([ctx.product, titleBits, sub, !!jctx, nav && navSig(nav)]);
   if (key !== shellKey || !$('#shell')) { shellKey = key; buildShell(P, ctx, nav, titleBits, sub, jctx); }
   else if (nav) selectNav(nav, ctx);
+  if (P.notifications) { const n = P.notifications().filter(x => !x.read).length; const sb = $('#shell'); if (sb) sb.notificationsCount = n ? String(n) : ''; }
   const main = $('#main');
   main.innerHTML = `<div class="page ${page.full ? 'full' : ''}">${page.html}</div>`;
   // learning notes that sit above the page title move just below the title band, so the band stays one piece
   const ph = $('.page > .pagehead', main);
   if (ph) { let anchor = ph; while (anchor.nextElementSibling && (anchor.nextElementSibling.matches('.subline,ui5-tabcontainer.tabs'))) anchor = anchor.nextElementSibling;
     $$('.page > .learn', main).filter(l => l.compareDocumentPosition(ph) & Node.DOCUMENT_POSITION_FOLLOWING).reverse().forEach(l => anchor.after(l)); }
+  // ui5-card-header stops clicks on its action buttons from bubbling, so those get a direct listener
+  $$('ui5-card-header [data-cb]', main).forEach(el => el.addEventListener('click', e => { const fn = CB.get(el.dataset.cb); if (fn) { e.stopPropagation(); fn(el, e); } }));
   if (page.after) page.after();
   if (jctx) Joule.fab(jctx); else Joule.hide();
 }
@@ -103,7 +107,7 @@ function activeNav(items, ctx) {
 }
 function buildShell(P, ctx, nav, title, sub, jctx) {
   $('#app').innerHTML = `
-    <ui5-shellbar id="shell" primary-title="${esc(title)}" secondary-title="${esc(sub)}" show-product-switch>
+    <ui5-shellbar id="shell" primary-title="${esc(title)}" secondary-title="${esc(sub)}" show-product-switch ${P.notifications ? 'show-notifications' : ''}>
       ${nav ? '<ui5-button id="navToggle" slot="startButton" icon="menu2" design="Transparent" tooltip="Collapse or expand the navigation"></ui5-button>' : ''}
       <ui5-tag slot="content" design="Critical" hide-state-icon title="Nothing here is real. Data lives only in this browser.">DUMMY · for learning</ui5-tag>
       ${jctx ? '<ui5-button id="jouleBtn" slot="assistant" icon="ai" tooltip="Joule"></ui5-button>' : ''}
@@ -118,6 +122,7 @@ function buildShell(P, ctx, nav, title, sub, jctx) {
   const sb = $('#shell');
   sb.addEventListener('product-switch-click', e => { e.preventDefault(); openSwitcher(e.detail.targetRef); });
   sb.addEventListener('profile-click', e => openProfile(e.detail.targetRef));
+  sb.addEventListener('notifications-click', e => { e.preventDefault(); openNotifications(e.detail.targetRef); });
   $('#learnBtn').addEventListener('click', () => { document.body.classList.toggle('nolearn'); localStorage.setItem('btp-dummy-nolearn', document.body.classList.contains('nolearn') ? '1' : ''); toast(document.body.classList.contains('nolearn') ? 'Learning notes hidden' : 'Learning notes shown'); });
   $('#homeBtn').addEventListener('click', () => go('#/'));
   $('#navToggle')?.addEventListener('click', () => { navCollapsed = !navCollapsed; $('#sidenav').collapsed = navCollapsed; });
@@ -127,17 +132,21 @@ function buildShell(P, ctx, nav, title, sub, jctx) {
 }
 function navHtml(items, ctx) {
   const best = activeNav(items, ctx);
+  let html = '';
   const has = (i, t) => i === t || (i.children || []).some(c => has(c, t));
   const one = i => {
+    const slot = i.fixed ? ' slot="fixedItems"' : '';
     const tip = i.disabled ? ` tooltip="${esc(i.disabled === true ? 'Not available yet' : i.disabled)}" disabled` : '';
     if (i.children) {
-      return `<ui5-side-navigation-item text="${esc(i.label)}" icon="${iconName(i.icon)}" unselectable ${has(i, best) || i.open === true ? 'expanded' : ''}${tip}>${i.children.map(c =>
+      return `<ui5-side-navigation-item${slot} text="${esc(i.label)}" icon="${iconName(i.icon)}" unselectable ${has(i, best) || i.open === true ? 'expanded' : ''}${tip}>${i.children.map(c =>
         `<ui5-side-navigation-sub-item text="${esc(c.label)}" ${c.href && !c.disabled ? `href="${c.href}"` : ''} data-href="${esc(c.href || '')}" ${c === best ? 'selected' : ''}${c.disabled ? ` disabled tooltip="${esc(c.disabled === true ? 'Not available yet' : c.disabled)}"` : ''}></ui5-side-navigation-sub-item>`).join('')}</ui5-side-navigation-item>`;
     }
-    return `<ui5-side-navigation-item text="${esc(i.label)}" icon="${iconName(i.icon)}" ${i.href && !i.disabled ? `href="${i.href}"` : ''} data-href="${esc(i.href || '')}" ${i === best ? 'selected' : ''}${tip}></ui5-side-navigation-item>`;
+    return `<ui5-side-navigation-item${slot} text="${esc(i.label)}" icon="${iconName(i.icon)}" ${i.href && !i.disabled ? `href="${i.href}"` : ''} data-href="${esc(i.href || '')}" ${i === best ? 'selected' : ''}${tip}></ui5-side-navigation-item>`;
   };
   // "sect" entries start a titled group, like the real cockpit's "Subaccount" / "Global Account" sections
-  let html = ''; let grp = null;
+  let grp = null;
+  items.filter(i => i.fixed).forEach(i => { html += one(i); });
+  items = items.filter(i => !i.fixed);
   items.forEach(i => {
     if (i.sect) { if (grp !== null) html += '</ui5-side-navigation-group>'; grp = i.sect; html += `<ui5-side-navigation-group text="${esc(i.sect)}" expanded>`; return; }
     html += one(i);
@@ -173,13 +182,34 @@ function openSwitcher(opener) {
   document.body.appendChild(pop); pop.opener = opener; pop.open = true;
 }
 function openProfile(opener) {
+  const extra = curP && curP.profileMenu ? curP.profileMenu() : [];
   showMenu(opener, [
     { label: `${S.me.name} (${S.me.email})`, icon: 'person-placeholder', fn: () => infoDlg('User', kv([['Name', esc(S.me.name)], ['E-mail', esc(S.me.email)], ['Identity provider', 'Default identity provider (dummy)']])) },
-    null,
+    null, ...extra, ...(extra.length ? [null] : []),
     { label: document.body.classList.contains('nolearn') ? 'Show learning notes' : 'Hide learning notes', icon: 'lightbulb', fn: () => $('#learnBtn').click() },
     { label: 'MyBTP start page', icon: 'home', fn: () => go('#/') },
     { label: 'Reset dummy data', icon: 'refresh', fn: () => confirmDlg('Reset dummy data', 'Put every screen back to the starting example data? Everything you created in this browser is removed.', () => { resetState(); go('#/'); render(); toast('Dummy data reset'); }, 'Reset', true) },
   ]);
+}
+
+/* Notifications popover (bell in the shell bar), for products that keep a notification list */
+function openNotifications(opener) {
+  let pop = $('#notifPop');
+  if (pop) { pop.open = false; pop.remove(); return; }
+  const items = curP.notifications();
+  const PRIO = { High: 'Negative', Medium: 'Critical', Low: 'Positive', None: 'None' };
+  pop = document.createElement('ui5-popover'); pop.id = 'notifPop'; pop.setAttribute('placement', 'Bottom'); pop.setAttribute('header-text', `Notifications (${items.length})`); pop.style.width = '26rem';
+  const draw = () => {
+    pop.innerHTML = items.length ? `<ui5-notification-list>${items.map(n => `<ui5-li-notification title-text="${esc(n.t)}" state="${PRIO[n.prio] || 'None'}" ${n.read ? 'read' : ''} show-close data-id="${esc(n.id)}" wrapping-type="Normal">${esc(n.d)}<span slot="footnotes">${esc(fmtDate(n.at))}</span></ui5-li-notification>`).join('')}</ui5-notification-list>
+      <div slot="footer" class="dlg-foot">${items.some(n => !n.read) ? `<ui5-button design="Transparent" id="nAllRead">Mark All as Read</ui5-button>` : ''}<ui5-button design="Transparent" id="nClear">Clear All</ui5-button></div>`
+      : `<ui5-illustrated-message name="NoEntries" design="Dot" title-text="No new notifications" subtitle-text="You are all caught up."></ui5-illustrated-message>`;
+    $('#nAllRead', pop)?.addEventListener('click', () => { items.forEach(n => { n.read = true; }); save(); draw(); render(); });
+    $('#nClear', pop)?.addEventListener('click', () => { items.splice(0); save(); draw(); render(); });
+  };
+  pop.addEventListener('item-click', e => { const it = e.detail.item; const n = items.find(x => x.id === it.dataset.id); if (n && !n.read) { n.read = true; it.read = true; save(); render(); } });
+  pop.addEventListener('item-close', e => { const it = e.detail.item; const i = items.findIndex(x => x.id === it.dataset.id); if (i >= 0) items.splice(i, 1); save(); draw(); render(); });
+  pop.addEventListener('close', () => pop.remove());
+  draw(); document.body.appendChild(pop); pop.opener = opener; pop.open = true;
 }
 
 /* ---------------- small HTML helpers ---------------- */

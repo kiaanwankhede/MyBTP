@@ -1,5 +1,6 @@
 /* BTP Cockpit: global account, directories, subaccounts, entitlements, services, security, connectivity. */
 'use strict';
+window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
 (function () {
   const CK = { search: '', region: 'All', view: 'tiles', tab: 'all', mkSearch: '', mkType: 'All', mkCat: 'All', mkEnv: 'All', edit: null, selUser: null, entityAssign: null, svcSearch: '', commercial: false };
   const SA = id => S.subaccounts.find(s => s.id === id);
@@ -20,7 +21,7 @@
   /* ---------------- navigation ---------------- */
   function nav(ctx) {
     const [lvl, id] = ctx.parts;
-    const common = [{ label: 'Home', icon: '⌂', href: `${base}/ga/explorer`, match: '#/cockpit/home' }];
+    const common = [{ label: 'Global Account', icon: 'home', href: `${base}/ga/home`, match: '#/cockpit/ga/home' }];
     if (lvl === 'sa' && SA(id)) {
       const sa = SA(id); const h = p => saH(sa, p);
       const items = [...common, { sect: 'Subaccount' }, { label: 'Overview', icon: '▤', href: h('overview') },
@@ -29,7 +30,7 @@
       items.push({ label: 'HTML5 Applications', icon: '▣', href: h('html5') },
         { label: 'Connectivity', icon: '⇄', children: [{ label: 'Destinations', href: h('destinations') }, { label: 'Cloud Connectors', href: h('connectors') }] },
         { label: 'Security', icon: '⛨', children: [{ label: 'Users', href: h('users') }, { label: 'Role Collections', href: h('rcs') }, { label: 'Roles', href: h('roles') }, { label: 'Trust Configuration', href: h('trust') }, { label: 'Settings', href: h('settings') }] },
-        { label: 'Entitlements', icon: '✎', href: h('entitlements') }, { label: 'Usage Analytics', icon: '📈', href: h('usage') });
+        { label: 'Entitlements', icon: 'product', href: h('entitlements') }, { label: 'Usage Analytics', icon: 'line-chart', href: h('usage') }, ...legalNav());
       return items;
     }
     if (lvl === 'dir' && DIR(id)) {
@@ -37,16 +38,23 @@
       return [...common, { sect: 'Directory' }, { label: 'Overview', icon: '▤', href: h('overview') }, { label: 'Entitlements', icon: '✎', href: h('entitlements') }, { label: 'Users', icon: '👤', href: h('users') }, { label: 'Usage', icon: '📈', href: h('usage') }];
     }
     const h = p => `${base}/ga/${p}`;
-    return [...common, { sect: 'Global Account' }, { label: 'Account Explorer', icon: '🗂', href: h('explorer') }, { label: 'Resource Providers', icon: '⚙', href: h('providers') }, { label: 'Boosters', icon: '🚀', href: h('boosters') },
-      { label: 'System Landscape', icon: '🖧', children: [{ label: 'Systems', href: h('systems') }, { label: 'Formations', href: h('formations') }, { label: 'Consent Requests', href: h('consent') }] },
-      { label: 'Entitlements', icon: '✎', children: [{ label: 'Entity Assignments', href: h('entity-assignments') }, { label: 'Service Assignments', href: h('service-assignments') }] },
-      { label: 'Security', icon: '⛨', children: [{ label: 'Users', href: h('users') }, { label: 'Role Collections', href: h('rcs') }, { label: 'Trust Configuration', href: h('trust') }] },
-      { label: 'Usage', icon: '📈', href: h('usage') }];
+    return [{ label: 'Home', icon: 'home', href: h('home') }, { label: 'Account Explorer', icon: 'tree', href: h('explorer') }, { label: 'Boosters', icon: 'paper-plane', href: h('boosters') },
+      { label: 'Resource Providers', icon: 'cloud', href: h('providers') },
+      { label: 'System Landscape', icon: 'it-system', children: [{ label: 'Systems', href: h('systems') }, { label: 'Formations', href: h('formations') }, { label: 'Consent Requests', href: h('consent') }] },
+      { label: 'Entitlements', icon: 'product', children: [{ label: 'Entity Assignments', href: h('entity-assignments') }, { label: 'Service Assignments', href: h('service-assignments') }] },
+      { label: 'Security', icon: 'shield', children: [{ label: 'Users', href: h('users') }, { label: 'Role Collections', href: h('rcs') }, { label: 'Trust Configuration', href: h('trust') }] },
+      { label: S.ga.commercial.includes('CPEA') ? 'Costs and Usage' : 'Usage', icon: 'line-chart', href: h('usage') },
+      ...legalNav()];
+  }
+  function legalNav() {
+    const h = p => `${base}/ga/legal/${p}`;
+    return [{ label: 'Legal Information', icon: 'compare', fixed: true, children: [{ label: 'Configure Privacy Link', href: h('privacy-link') }, { label: 'Privacy', href: h('privacy') }, { label: 'Terms of Use', href: h('terms') }, { label: 'Legal Disclosure', href: h('disclosure') }, { label: 'Copyright and Trademarks', href: h('copyright') }, { label: 'Cookie Preferences', href: h('cookies') }] }];
   }
   function crumb(sa, dir) {
-    const list = [{ label: 'Home', href: `${base}/ga/explorer` }, { label: S.ga.name, href: `${base}/ga/explorer` }];
-    if (sa && sa.dir) list.push({ label: DIR(sa.dir).name, href: `${base}/dir/${sa.dir}/overview` });
-    if (dir) list.push({ label: dir.name, href: `${base}/dir/${dir.id}/overview` });
+    // the first breadcrumb is always the global account (SAP Help, Navigate in the Cockpit)
+    const list = [{ label: S.ga.name, href: `${base}/ga/explorer` }];
+    const path = []; let d = sa ? (sa.dir && DIR(sa.dir)) : dir; while (d) { path.unshift(d); d = d.parent ? DIR(d.parent) : null; }
+    path.forEach(x => list.push({ label: x.name, href: `${base}/dir/${x.id}/overview` }));
     if (sa) list.push({ label: sa.name, href: saH(sa) });
     return crumbs(list);
   }
@@ -54,7 +62,7 @@
   /* ---------------- page dispatcher ---------------- */
   function page(ctx) {
     const [lvl = 'ga', id, sub, extra] = ctx.parts;
-    if (lvl === 'ga') return gaPage(id || 'explorer', ctx);
+    if (lvl === 'ga' || !lvl) return gaPage(id || 'home', ctx);
     if (lvl === 'dir') { const d = DIR(id); if (!d) return missing(); return dirPage(d, sub || 'overview'); }
     if (lvl === 'sa') { const sa = SA(id); if (!sa) return missing(); return saPage(sa, sub || 'overview', extra, ctx); }
     return missing();
@@ -64,6 +72,7 @@
   /* ================= GLOBAL ACCOUNT ================= */
   function gaPage(p, ctx) {
     const c = crumb();
+    if (window.Cockpit.GA[p]) { const r = window.Cockpit.GA[p](ctx); return r && typeof r === 'object' ? Object.assign({}, r, { html: c + r.html }) : c + r; }
     const fn = { explorer, providers, boosters, systems, formations, consent, 'entity-assignments': entityAssignments, 'service-assignments': serviceAssignments, users: () => usersPage(S.ga, 'Global Account', S.ga.name), rcs: () => rcsPage(S.ga, 'Global Account', S.ga.name, 'ga'), trust: gaTrust, usage: gaUsage, rc: () => rcDetail(S.ga, ctx.parts[2], 'ga') }[p];
     return c + (fn ? fn(ctx) : missing());
   }
@@ -566,6 +575,7 @@
     return head(`Subaccount: ${esc(sa.name)} - Usage Analytics`) + '<div class="subline">Made-up numbers, redrawn each visit.</div>' + table([{ h: 'Service', f: r => esc(r.s) }, { h: 'Plan', f: r => esc(r.p) }, { h: 'Usage (current month)', f: r => r.u + ' units' }], rows);
   }
 
-  Products.cockpit = { title: 'BTP Cockpit', homeHash: '#/cockpit', nav, page, joule: 'cockpit' };
-  window.Cockpit = { SA, keyJson, addAppRcs, hasRc };
+  Products.cockpit = { title: 'BTP Cockpit', homeHash: '#/cockpit/ga/home', nav, page, joule: 'cockpit' };
+  Object.assign(window.Cockpit, { SA, DIR, keyJson, addAppRcs, hasRc, crumb, saH, base, CK, meIn, isEntitled, entKind, entKey, gaQuota, assignedTotal, remaining, parentName,
+    createSubaccount, editSubaccount, moveSubaccount, deleteSubaccount, createDirectory, runBooster, entEditor, addServicePlans, usersPage, rcsPage, rcDetail });
 })();
