@@ -3117,3 +3117,15 @@ body[data-shell=wzs] #shell{display:none}body[data-shell=wzs] .main{padding:0;ba
 .mk-plans{width:100%;border-collapse:collapse;font-size:.875rem}.mk-plans th{text-align:left;font-weight:400;color:#556b82;padding:.5rem;border-bottom:1px solid #e5e5e5}.mk-plans td{padding:.6rem .5rem;border-bottom:1px solid #eee;vertical-align:top}.mk-plans tr.off td{color:#8396a8}
 .mk-ok{color:#256f3a;width:1rem;height:1rem;vertical-align:middle}
 .mk-cant{text-align:right;font-size:.875rem;margin:.5rem 0 -.5rem}
+
+/* ===== Cockpit: Instances and Subscriptions ===== */
+.is-anchor{border-bottom:1px solid #e5e5e5;margin:-.5rem 0 1rem;position:sticky;top:0;background:var(--sapBackgroundColor,#f5f6f7);z-index:2}
+.is-sec{margin-bottom:1.5rem;scroll-margin-top:3rem}.is-sec h2{font-size:1.25rem;margin:.5rem 0 .75rem}
+.is-sh{display:flex;align-items:center;gap:.5rem;margin-bottom:.5rem}.is-sh a{cursor:pointer;color:#0064d9}.is-sh a.on{font-weight:700;text-decoration:underline}.is-sh h4{margin:0}
+.is-tbl{width:100%;border-collapse:collapse;font-size:.875rem}.is-tbl th{text-align:left;font-weight:400;color:#556b82;padding:.5rem;border-bottom:1px solid #e5e5e5;white-space:nowrap}
+.is-tbl td{padding:.35rem .5rem;border-bottom:1px solid #eee;vertical-align:middle}.is-tbl tr[data-row]{cursor:pointer}.is-tbl tr[data-row]:hover td{background:#f5f6f7}.is-tbl tr.on td{background:#ebf8ff}
+.is-tbl a{color:#0064d9;cursor:pointer}.is-act{text-align:right;white-space:nowrap;width:4.5rem}.is-act>ui5-icon{width:.875rem;height:.875rem;color:#556b82;vertical-align:middle}
+.is-app{display:inline-flex;align-items:center;gap:.25rem}.is-empty{text-align:center;color:#556b82;padding:1.25rem!important}.is-ok{color:#256f3a}
+.is-begin{width:45%;min-width:28rem;overflow:auto;padding:1rem 1.5rem;border-right:1px solid #d9d9d9;background:#f5f6f7}.is-begin .mk-fbar .mk-q ui5-input{width:14rem}
+.is-fcl .mk-mid .mk-mh{padding-top:.25rem}.is-json{background:#f5f6f7;border-radius:.5rem;padding:.75rem;font-size:.8125rem;overflow:auto;max-height:24rem;margin:0}
+.is-begin{overflow-x:hidden}.is-begin .mk-card{overflow-x:auto}.is-begin .pagehead h1{font-size:1.25rem}

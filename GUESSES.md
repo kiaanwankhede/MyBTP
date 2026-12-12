@@ -87,3 +87,9 @@ Sources: SAP Help (Subscribe to Multitenant Applications Using the Cockpit, Crea
 - The Overview column lists type, technical name, solution and links to SAP Help, Discovery Center and Business Accelerator Hub (search links). The real overview text comes from each service's catalog entry.
 - Example JSON parameters (xsuaa, destination, HANA Cloud) are typical values, not a full schema.
 - Enabling Cloud Foundry or Kyma from the wizard opens the same dialogs as the Overview page buttons.
+
+## Cockpit: Instances and Subscriptions
+Sources: SAP Help (SAP Service Manager: Service Instances, Updating / Deleting Service Instances, Service Keys, Service Bindings, Environment Instances; BTP: Subscribe to Multitenant Applications, Labels), MyNotes screenshots sa-instances-subscriptions-tabs and acct-instances-subscriptions.
+- The details column tabs (Overview, Service Keys and Bindings, Parameters, Labels) are arranged by MyBTP; the real column shows the same information in its own layout.
+- Application URLs follow the usual pattern <subdomain>.<app>.cfapps.<region>.hana.ondemand.com; real apps use their own hosts.
+- Status texts Usable / Creation Succeeded follow the real tables; timings of Processing and Deleting are shortened.

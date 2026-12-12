@@ -483,6 +483,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
       (t === 'subs' ? subsT : t === 'insts' ? instT : table([{ h: 'Name', f: e => esc(e.name) }, { h: 'Environment', f: e => e.type }, { h: 'Plan', f: e => esc(e.plan) }, { h: 'Status', f: e => badge(e.status) }], envs, { empty: 'No environments. Enable Cloud Foundry or Kyma on the Overview page.' }));
   }
   function openApp(sa, s) {
+    if (window.Cockpit.goApp) return window.Cockpit.goApp(sa, s);
     const c = svc(s.svc);
     if (c.roleNeeded && !hasRc(sa, c.roleNeeded)) { go(saH(sa, 'noaccess/' + s.svc)); return; }
     if (c.app) { if (s.svc === 'ai-launchpad') S.ai.sa = sa.id; go(c.app); } else infoDlg(c.name, `<p>The real ${esc(c.name)} would open in a new tab at</p><pre>https://${esc(sa.subdomain)}.${esc(s.svc)}.cfapps.${esc(sa.region)}.hana.ondemand.com</pre><p class="small muted">This dummy has no screens for it.</p>`);

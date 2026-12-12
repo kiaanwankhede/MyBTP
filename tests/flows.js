@@ -1288,6 +1288,35 @@ test('cockpit marketplace: entitled tiles by solution, filters, service column w
   await h.has('already subscribed', 'dlg');
 });
 
+test('cockpit instances and subscriptions: sections, filters, details column, service key, update, labels, delete, subscription details', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-ai/instances'); await h.wait(900);
+  await h.has('Subscriptions (2)'); await h.has('Instances (2)'); await h.has('Environments (1)'); await h.has('Creation Succeeded');
+  // Service filter
+  await p.locator('ui5-select[data-is="svc"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'SAP AI Core' }).filter({ visible: true }).first().click(); await h.wait(400);
+  await h.expect(await p.locator('.is-tbl tr[data-row]').count() === 2, 'only the AI Core instance and the environment remain');
+  await p.evaluate(() => { Cockpit.isUI.svc = 'All'; render(); }); await h.wait(300);
+  // details column and a new service key
+  const id = await p.locator('.is-tbl tr[data-row]', { hasText: 'aicore' }).first().getAttribute('data-row');
+  await p.locator(`.is-tbl tr[data-row="${id}"] td`).first().click(); await h.wait(600); await h.has('Instance ID');
+  await p.locator('#isDetKey').click(); await h.wait(400); await h.fill('name', 'aicore-key2'); await h.ok('Create'); await h.wait(400);
+  let s = await h.state(); let i = s.subaccounts.find(x => x.id === 'sa-ai').insts.find(x => x.id === id); await h.expect(i.keys.length === 2 && i.keys[1].json.clientid, 'service key created');
+  await h.has('aicore-key2');
+  // update the instance name
+  await p.locator('#isDetMenu').click(); await h.wait(300); await h.menu('Update'); await h.wait(400);
+  await h.fill('name', 'aicore-main'); await h.ok('Next Step'); await h.ok('Next Step'); await h.ok('Update'); await h.wait(2300);
+  s = await h.state(); i = s.subaccounts.find(x => x.id === 'sa-ai').insts.find(x => x.id === id); await h.expect(i.name === 'aicore-main' && i.status === 'Created' && i.lastOp === 'Update Succeeded', 'instance updated');
+  // labels
+  await p.locator('#isDetMenu').click(); await h.wait(300); await h.menu('Add Labels'); await h.wait(300); await h.fill('l', 'team:ai, stage:dev'); await h.ok('Save'); await h.wait(300);
+  s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-ai').insts.find(x => x.id === id).labels.length === 2, 'labels saved');
+  // delete the object store instance (it has a key: a warning is shown)
+  const os = await p.locator('.is-tbl tr[data-row]', { hasText: 'objectstore' }).first().getAttribute('data-row');
+  await p.locator(`.is-tbl tr[data-row="${os}"] td`).first().click(); await h.wait(500);
+  await p.locator('#isDetMenu').click(); await h.wait(300); await h.menu('Delete'); await h.wait(400); await h.has('service key', 'dlg'); await h.ok('Delete'); await h.wait(2300);
+  s = await h.state(); await h.expect(!s.subaccounts.find(x => x.id === 'sa-ai').insts.some(x => x.id === os), 'instance deleted');
+  // subscription details: application URL
+  await h.go('#/cockpit/sa/sa-ai/instances/sub~hana-cloud'); await h.wait(700); await h.has('Application URL'); await h.has('hana-cloud-tools');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');
