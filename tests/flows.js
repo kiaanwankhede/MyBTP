@@ -1317,6 +1317,42 @@ test('cockpit instances and subscriptions: sections, filters, details column, se
   await h.go('#/cockpit/sa/sa-ai/instances/sub~hana-cloud'); await h.wait(700); await h.has('Application URL'); await h.has('hana-cloud-tools');
 });
 
+test('cockpit cloud foundry: spaces, space quota, deploy, app overview, env, routes, space and org members', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-ai/spaces'); await h.has('Spaces (1 of 1)'); await h.has('Org Quota');
+  await p.locator('#cfCreateSpace').click(); await h.wait(300); await h.fill('name', 'qa'); await h.ok('Create'); await h.has('qa');
+  let s = await h.state(); let sa = s.subaccounts.find(x => x.id === 'sa-ai'); let sp = sa.cf.spaces.find(x => x.name === 'qa');
+  await h.expect(sp && sp.members[0].roles.includes('Space Developer'), 'creator should get Space Developer');
+  await h.go('#/cockpit/sa/sa-ai/spacequotas'); await h.has('small-dev');
+  await p.locator('#cfCreateQuota').click(); await h.wait(300); await h.has('Org Quota:', 'dlg');
+  await h.fill('name', 'tiny'); await h.fill('mem', '512'); await h.fill('routes', '5'); await h.fill('svcs', '5'); await h.fill('perInst', '512'); await h.fill('appInst', '4'); await h.ok('Create'); await h.has('tiny');
+  await h.tab('Quota Assignments'); await h.wait(300); await h.expect(/tab=assign/.test(await p.evaluate(() => location.hash)), 'tab should switch to Quota Assignments');
+  await p.locator('tr[data-space="qa"] ui5-button[tooltip="Edit"]').click(); await h.wait(300); await h.select('q', 'tiny'); await h.ok('Save');
+  s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-ai').cf.spaces.find(x => x.name === 'qa').quota === 'tiny', 'quota should be assigned');
+  await h.go('#/cockpit/sa/sa-ai/spacequotas'); await h.icon('Delete', p.locator('.cf-card[data-quota="tiny"]')); await h.has('assigned', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  await h.go('#/cockpit/sa/sa-ai/spaces'); await h.has('Space Quota: tiny');
+  // deploy: the manifest default (1024 MB) does not fit the 512 MB quota
+  await h.go('#/cockpit/sa/sa-ai/space/qa/apps'); await h.has('Applications (0)');
+  await p.locator('#cfDeploy').click(); await h.wait(300);
+  await h.dlg().locator('ui5-file-uploader[name="file"] input[type="file"]').setInputFiles({ name: 'hello.zip', mimeType: 'application/zip', buffer: Buffer.from('PK') }); await h.wait(400);
+  await h.ok('Deploy'); await h.has('Not enough memory quota', 'dlg');
+  await h.dlg().locator('ui5-radio-button[text="Custom Settings"]').click(); await h.wait(400);
+  await h.fill('mem', '256'); await h.ok('Deploy'); await h.wait(400); await h.has('hello');
+  s = await h.state(); let app = s.subaccounts.find(x => x.id === 'sa-ai').cf.spaces.find(x => x.name === 'qa').apps.find(a => a.name === 'hello');
+  await h.expect(app && app.state === 'Started' && app.mem === 256, 'app should be deployed and started with 256 MB');
+  await h.go('#/cockpit/sa/sa-ai/space/qa/app/hello/overview'); await h.has('Instances (1)');
+  await p.locator('#cfAddInst').click(); await h.wait(400); await h.has('Instances (2)');
+  await p.locator('#cfAddInst').click(); await h.wait(400); await h.has('Not Enough Memory', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  await h.go('#/cockpit/sa/sa-ai/space/qa/app/hello/env'); await h.has('VCAP_APPLICATION');
+  await p.locator('#cfAddEnv').click(); await h.wait(300); await h.fill('k', 'GREETING'); await h.fill('v', 'hi'); await h.ok('Save'); await h.has('GREETING');
+  await h.go('#/cockpit/sa/sa-ai/space/qa/routes'); await h.has('hello.');
+  await h.go('#/cockpit/sa/sa-ai/space/qa/members'); await p.locator('#cfAddSpaceMembers').click(); await h.wait(300);
+  await h.fill('mails', 'dev1@example.com'); await h.ok('Add'); await h.has('dev1@example.com');
+  await h.go('#/cockpit/sa/sa-ai/space/qa/events'); await h.has('audit.app.create');
+  await h.go('#/cockpit/sa/sa-ai/orgmembers'); await p.locator('#cfAddOrgMembers').click(); await h.wait(300);
+  await h.fill('mails', 'aud@example.com'); await h.ok('Add'); await h.has('aud@example.com');
+  await h.hasNot('not simulated');
+});
+
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
   await h.fresh('#/workzone/sites'); await h.wait(800);
   await h.has('Site Directory'); await h.has('Employee Hub');

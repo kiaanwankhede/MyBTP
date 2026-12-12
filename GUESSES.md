@@ -93,3 +93,11 @@ Sources: SAP Help (SAP Service Manager: Service Instances, Updating / Deleting S
 - The details column tabs (Overview, Service Keys and Bindings, Parameters, Labels) are arranged by MyBTP; the real column shows the same information in its own layout.
 - Application URLs follow the usual pattern <subdomain>.<app>.cfapps.<region>.hana.ondemand.com; real apps use their own hosts.
 - Status texts Usable / Creation Succeeded follow the real tables; timings of Processing and Deleting are shortened.
+
+## Cockpit: Cloud Foundry Spaces, space and application pages, Space Quotas, Org Members
+Sources: SAP Help (Managing Spaces, Create Spaces, Managing Space Quota Plans, Assign Quota Plans to Spaces, Add Org Members, Add Space Members, Deploy Business Applications in the Cloud Foundry Environment, Application Logs, Environment Variables), SAP Help screenshots of the Spaces cards, Space Quotas cards, Quota Assignments table and Create Space Quota dialog.
+- The org quota values (routes 20, service instances 500, memory per instance 16384 MB, app instances unlimited) are the defaults shown in the SAP Help dialog; memory follows the MEMORY entitlement.
+- Instance CPU, memory use and uptime numbers are made up; real values come from the running containers.
+- Log lines and audit event names follow the Cloud Foundry formats (APP/PROC/WEB, audit.app.start), but the dummy writes only a few of them.
+- The layout of the application Overview (Application Information plus Instances table) follows the cockpit's application page; exact field order is partly guessed.
+- The example space quota "small-dev" is seed data for learning.

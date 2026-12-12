@@ -3129,3 +3129,22 @@ body[data-shell=wzs] #shell{display:none}body[data-shell=wzs] .main{padding:0;ba
 .is-begin{width:45%;min-width:28rem;overflow:auto;padding:1rem 1.5rem;border-right:1px solid #d9d9d9;background:#f5f6f7}.is-begin .mk-fbar .mk-q ui5-input{width:14rem}
 .is-fcl .mk-mid .mk-mh{padding-top:.25rem}.is-json{background:#f5f6f7;border-radius:.5rem;padding:.75rem;font-size:.8125rem;overflow:auto;max-height:24rem;margin:0}
 .is-begin{overflow-x:hidden}.is-begin .mk-card{overflow-x:auto}.is-begin .pagehead h1{font-size:1.25rem}
+/* Cloud Foundry org/space pages (cockpit-cf.js) */
+.cf-th{display:flex;align-items:center;gap:.5rem;margin:.5rem 0 1rem}.cf-th h3{margin:0;font-size:1rem;font-weight:700;color:#1d2d3e}.cf-th ui5-input{width:14rem}
+.cf-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(20rem,1fr));gap:1rem}
+.cf-card{background:#fff;border-radius:.75rem;box-shadow:0 0 .125rem rgba(34,53,72,.15),0 .125rem .5rem rgba(34,53,72,.15);padding:1rem;display:flex;flex-direction:column;gap:.75rem}
+.cf-ch{display:flex;align-items:flex-start;gap:.25rem}.cf-ch ui5-icon,.cf-ch ui5-button{flex:none}
+.cf-name{font-size:1rem;font-weight:700;color:#0064d9;text-decoration:none;cursor:pointer}b.cf-name{color:#1d2d3e}.cf-card .small{color:#556b82;font-size:.8125rem;margin-top:.25rem}
+.cf-sep{color:#c4c4c4;margin:0 .25rem}
+.cf-cb{border-top:1px solid #e5e5e5;padding-top:.75rem;font-size:.8125rem}.cf-cb>b{display:block;margin-bottom:.5rem;color:#1d2d3e}
+.cf-row{display:flex;justify-content:space-between;color:#556b82;margin:.5rem 0 .25rem}
+.cf-bar{height:.375rem;border-radius:.25rem;background:#e5e5e5;overflow:hidden}.cf-bar i{display:block;height:100%;background:#0070f2;border-radius:.25rem}.cf-bar.hi i{background:#e76500}
+.cf-qgrid{border-top:1px solid #e5e5e5;padding-top:.75rem;display:grid;grid-template-columns:1fr 1fr;column-gap:1rem;row-gap:.15rem;font-size:.8125rem}.cf-qgrid span{color:#556b82;margin-top:.5rem}.cf-qgrid b{color:#1d2d3e;font-weight:400}
+.cf-tabs{margin-bottom:1rem;border-bottom:1px solid #e5e5e5}
+.cf-mem th.c,.cf-mem td.c{text-align:center}
+.cf-th{padding-bottom:.5rem;border-bottom:1px solid #d9d9d9}.cf-ch{padding-bottom:.75rem;border-bottom:1px solid #e5e5e5;margin:0 -1rem;padding-left:1rem;padding-right:1rem}.cf-cb{border-top:0;padding-top:0}
+.cf-hint{width:.875rem;height:.875rem;color:#556b82;vertical-align:-.125rem;margin-left:.25rem}
+.cf-cards>.mk-empty{grid-column:1/-1;background:none;box-shadow:none}
+.cf-card .cf-qgrid{border-top:0;padding-top:0}
+.cf-msh{display:flex;align-items:center;gap:.5rem;margin-bottom:.5rem}.cf-msh b{white-space:nowrap;font-size:1rem}.cf-msh ui5-input{width:14rem}
+.is-sh>b{white-space:nowrap;font-size:1rem}.is-sh>ui5-input{width:16rem}
