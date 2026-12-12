@@ -96,32 +96,96 @@ const PLATFORM_ROLES = [
   { name: 'Central Disaster Recovery Administrator', app: 'cdr!b1', tmpl: 'CDR_Admin', desc: 'Manage disaster recovery' },
 ];
 
-/* AI models shown in the AI Launchpad model library. Names follow the generative AI hub style; figures are made up. */
+/* Generative AI hub model library, as in the AI Launchpad Model Library (Catalog / Leaderboard / Chart).
+   Names, providers, versions, capabilities and input types follow the class screenshots and the SAP Help screenshots (Dec 2026).
+   Benchmark values shown in those screenshots are reused (Claude 3 Haiku, Claude 3.7 Sonnet, Claude 4 Opus/Sonnet, GPT-4.1 family,
+   GPT-4o versions, GPT-4o Mini, Nova); all other benchmark values, cost factors and rate limits are made up. */
+const TG = 'Text Generation', IR = 'Image Recognition', RS = 'Reasoning', EM = 'Embedding', IG = 'Image Generation', STT = 'Speech To Text', STS = 'Speech To Speech';
+const MX = (id, label, provider, exec, caps, inputs, ctx, x = {}) => {
+  const tg = caps.includes(TG);
+  const m = { id, label, provider, exec, caps, inputs, ctx, version: x.v || (provider === 'Google' ? '001' : '1'),
+    helm: x.helm, arena: x.arena, hcap: x.hcap, air: x.air, bias: x.bias,
+    inCost: x.inc ?? +(0.00012 * (x.c || 2) ** 2).toFixed(5), outCost: x.outc ?? +(0.0005 * (x.c || 2) ** 2).toFixed(5),
+    maxOut: x.mo || (ctx >= 200000 ? 64000 : 16384), rpm: x.rpm || (x.c >= 4 ? 60 : x.c === 3 ? 120 : 300),
+    stream: x.stream ?? tg, orch: x.orch ?? (tg || caps.includes(IG)), llm: x.llm ?? true,
+    hosting: /^aicore-/.test(exec) ? 'SAP-Hosted' : 'Remote', desc: x.d || '', released: x.rel || '' };
+  m.key = id + '@' + m.version;
+  if (x.dep) { m.deprecated = true; m.retire = x.dep; m.replacement = x.repl || ''; }
+  return m;
+};
 const MODELS = [
-  { id: 'gpt-4o', label: 'GPT-4o', provider: 'OpenAI', exec: 'azure-openai', caps: ['Chat', 'Image input'], ctx: '128k', bench: .81, cost: 3 },
-  { id: 'gpt-4o-mini', label: 'GPT-4o mini', provider: 'OpenAI', exec: 'azure-openai', caps: ['Chat', 'Image input'], ctx: '128k', bench: .74, cost: 1 },
-  { id: 'gpt-4.1', label: 'GPT-4.1', provider: 'OpenAI', exec: 'azure-openai', caps: ['Chat', 'Image input'], ctx: '1M', bench: .84, cost: 3 },
-  { id: 'gpt-5', label: 'GPT-5', provider: 'OpenAI', exec: 'azure-openai', caps: ['Chat', 'Reasoning', 'Image input'], ctx: '400k', bench: .90, cost: 4 },
-  { id: 'gpt-5-mini', label: 'GPT-5 mini', provider: 'OpenAI', exec: 'azure-openai', caps: ['Chat', 'Reasoning'], ctx: '400k', bench: .85, cost: 2 },
-  { id: 'gpt-4', label: 'GPT-4', provider: 'OpenAI', exec: 'azure-openai', caps: ['Chat'], ctx: '8k', bench: .70, cost: 5, deprecated: true },
-  { id: 'text-embedding-3-small', label: 'Text Embedding 3 Small', provider: 'OpenAI', exec: 'azure-openai', caps: ['Embeddings'], ctx: '8k', bench: .6, cost: 1 },
-  { id: 'text-embedding-3-large', label: 'Text Embedding 3 Large', provider: 'OpenAI', exec: 'azure-openai', caps: ['Embeddings'], ctx: '8k', bench: .66, cost: 1 },
-  { id: 'anthropic--claude-4.5-haiku', label: 'Claude 4.5 Haiku', provider: 'Anthropic', exec: 'aws-bedrock', caps: ['Chat', 'Image input'], ctx: '200k', bench: .82, cost: 2 },
-  { id: 'anthropic--claude-4.5-sonnet', label: 'Claude 4.5 Sonnet', provider: 'Anthropic', exec: 'aws-bedrock', caps: ['Chat', 'Reasoning', 'Image input'], ctx: '200k', bench: .91, cost: 4 },
-  { id: 'anthropic--claude-4.5-opus', label: 'Claude 4.5 Opus', provider: 'Anthropic', exec: 'aws-bedrock', caps: ['Chat', 'Reasoning', 'Image input'], ctx: '200k', bench: .93, cost: 5 },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', provider: 'Google', exec: 'gcp-vertexai', caps: ['Chat', 'Reasoning', 'Image input'], ctx: '1M', bench: .89, cost: 4 },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', provider: 'Google', exec: 'gcp-vertexai', caps: ['Chat', 'Image input'], ctx: '1M', bench: .83, cost: 1 },
-  { id: 'amazon--nova-pro', label: 'Amazon Nova Pro', provider: 'Amazon', exec: 'aws-bedrock', caps: ['Chat', 'Image input'], ctx: '300k', bench: .78, cost: 2 },
-  { id: 'amazon--nova-lite', label: 'Amazon Nova Lite', provider: 'Amazon', exec: 'aws-bedrock', caps: ['Chat'], ctx: '300k', bench: .7, cost: 1 },
-  { id: 'mistralai--mistral-large-instruct', label: 'Mistral Large Instruct', provider: 'Mistral AI', exec: 'aicore-mistralai', caps: ['Chat'], ctx: '128k', bench: .77, cost: 2 },
-  { id: 'mistralai--mistral-small-instruct', label: 'Mistral Small Instruct', provider: 'Mistral AI', exec: 'aicore-mistralai', caps: ['Chat'], ctx: '32k', bench: .68, cost: 1 },
-  { id: 'cohere--command-a', label: 'Command A', provider: 'Cohere', exec: 'aws-bedrock', caps: ['Chat'], ctx: '256k', bench: .76, cost: 2 },
-  { id: 'nvidia--llama-nemotron', label: 'Llama Nemotron', provider: 'NVIDIA', exec: 'aicore-nvidia', caps: ['Chat'], ctx: '128k', bench: .74, cost: 1 },
-  { id: 'perplexity--sonar-pro', label: 'Sonar Pro', provider: 'Perplexity', exec: 'perplexity-ai', caps: ['Chat', 'Web search'], ctx: '200k', bench: .79, cost: 3 },
-  { id: 'sap-rpt-1', label: 'SAP RPT-1', provider: 'SAP', exec: 'aicore-sap', caps: ['Tabular prediction'], ctx: '-', bench: .8, cost: 2 },
-  { id: 'prior-labs--tabpfn', label: 'TabPFN', provider: 'Prior Labs', exec: 'aicore-priorlabs', caps: ['Tabular prediction'], ctx: '-', bench: .78, cost: 2 },
+  // Anthropic, through Amazon Bedrock
+  MX('anthropic--claude-3-haiku', 'Claude 3 Haiku', 'Anthropic', 'aws-bedrock', [TG, IR], ['Image', 'Text'], 200000, { helm: .263, arena: 1195, air: .827, bias: .69, c: 1, d: 'Fast and compact Claude 3 model.' }),
+  MX('anthropic--claude-3.7-sonnet', 'Claude 3.7 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { arena: 1306, air: .818, bias: .803, c: 4, d: 'Hybrid reasoning model with extended thinking.' }),
+  MX('anthropic--claude-4-opus', 'Claude 4 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { arena: 1370, c: 5, d: 'Claude 4 model for complex, long-running tasks.' }),
+  MX('anthropic--claude-4-sonnet', 'Claude 4 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'Text'], 200000, { arena: 1343, c: 4, d: 'Balanced Claude 4 model.' }),
+  MX('anthropic--claude-4.1-opus', 'Claude 4.1 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { c: 5, d: 'Update of Claude 4 Opus for agentic and coding tasks.' }),
+  MX('anthropic--claude-4.5-haiku', 'Claude 4.5 Haiku', 'Anthropic', 'aws-bedrock', [TG, IR], ['Image', 'PDF', 'Text'], 200000, { air: .932, c: 2, d: 'Fast, low-cost Claude model for high-volume tasks.' }),
+  MX('anthropic--claude-4.5-opus', 'Claude 4.5 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { c: 5, d: 'Most capable Claude 4.5 model for complex reasoning.' }),
+  MX('anthropic--claude-4.5-sonnet', 'Claude 4.5 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { c: 4, d: 'Balanced Claude 4.5 model with strong coding and agent skills.' }),
+  MX('anthropic--claude-4.6-opus', 'Claude 4.6 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { c: 5, d: 'Newest Opus model.' }),
+  MX('anthropic--claude-3.5-sonnet', 'Claude 3.5 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR], ['Image', 'PDF', 'Text'], 200000, { arena: 1268, air: .86, bias: .84, c: 4, dep: '2026-07-31', repl: 'anthropic--claude-4.5-sonnet' }),
+  // OpenAI, through Azure OpenAI
+  MX('gpt-4.1', 'GPT-4.1', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1384, air: .648, bias: .61, c: 3 }),
+  MX('gpt-4.1-mini', 'GPT-4.1 mini', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1337, air: .604, bias: .54, c: 1 }),
+  MX('gpt-4.1-nano', 'GPT-4.1 nano', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1287, air: .615, bias: .498, c: 1 }),
+  MX('gpt-4o', 'GPT-4o', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-11-20', helm: .928, arena: 1381, hcap: .634, inc: .00175, outc: .00677, rpm: 78, c: 3 }),
+  MX('gpt-4o', 'GPT-4o', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-08-06', helm: .93, arena: 1278, c: 3 }),
+  MX('gpt-4o', 'GPT-4o', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-05-13', helm: .938, arena: 1301, air: .528, bias: .519, c: 3 }),
+  MX('gpt-4o-mini', 'GPT-4o Mini', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-07-18', helm: .701, arena: 1285, c: 1 }),
+  MX('gpt-5', 'GPT-5', 'OpenAI', 'azure-openai', [TG, IR, RS], ['Image', 'Text'], 400000, { v: '2025-08-07', arena: 1440, c: 4, d: 'OpenAI flagship reasoning model.' }),
+  MX('gpt-5-mini', 'GPT-5 mini', 'OpenAI', 'azure-openai', [TG, IR, RS], ['Image', 'Text'], 400000, { v: '2025-08-07', arena: 1395, c: 2 }),
+  MX('gpt-5-nano', 'GPT-5 nano', 'OpenAI', 'azure-openai', [TG, IR, RS], ['Image', 'Text'], 400000, { v: '2025-08-07', arena: 1340, c: 1 }),
+  MX('o3', 'o3', 'OpenAI', 'azure-openai', [TG, IR, RS], ['Image', 'Text'], 200000, { v: '2025-04-16', arena: 1418, air: .71, bias: .66, c: 4, stream: false }),
+  MX('o4-mini', 'o4-mini', 'OpenAI', 'azure-openai', [TG, IR, RS], ['Image', 'Text'], 200000, { v: '2025-04-16', arena: 1362, air: .69, bias: .63, c: 2, stream: false }),
+  MX('gpt-realtime', 'GPT Realtime', 'OpenAI', 'azure-openai', [STS], ['Audio', 'Text'], 32000, { v: '2025-08-28', c: 4, orch: false, d: 'Listens and answers in a synthetic voice.' }),
+  MX('gpt-4o-transcribe', 'GPT-4o Transcribe', 'OpenAI', 'azure-openai', [STT], ['Audio'], 16000, { v: '2025-03-20', c: 2, orch: false }),
+  MX('text-embedding-3-small', 'Text Embedding 3 Small', 'OpenAI', 'azure-openai', [EM], ['Text'], 8191, { c: 1, mo: 1536, orch: false }),
+  MX('text-embedding-3-large', 'Text Embedding 3 Large', 'OpenAI', 'azure-openai', [EM], ['Text'], 8191, { c: 1, mo: 3072, orch: false }),
+  MX('gpt-4', 'GPT-4', 'OpenAI', 'azure-openai', [TG], ['Text'], 8192, { v: '0613', helm: .962, arena: 1163, c: 5, dep: '2026-03-31', repl: 'gpt-4.1' }),
+  MX('gpt-35-turbo', 'GPT-3.5 Turbo', 'OpenAI', 'azure-openai', [TG], ['Text'], 16384, { v: '0125', helm: .358, arena: 1106, c: 1, dep: '2026-01-31', repl: 'gpt-4o-mini' }),
+  // Google, through Vertex AI
+  MX('gemini-2.5-flash', 'Gemini 2.5 Flash', 'Google', 'gcp-vertexai', [TG, IR, STT], ['Audio', 'Image', 'Text', 'Video'], 1000000, { arena: 1409, c: 1 }),
+  MX('gemini-2.5-flash-lite', 'Gemini 2.5 Flash Lite', 'Google', 'gcp-vertexai', [TG, IR, STT], ['Audio', 'Image', 'Text', 'Video'], 1000000, { arena: 1351, c: 1 }),
+  MX('gemini-2.5-pro', 'Gemini 2.5 Pro', 'Google', 'gcp-vertexai', [TG, IR, RS, STT], ['Audio', 'Image', 'Text', 'Video'], 1000000, { arena: 1456, c: 4 }),
+  MX('gemini-3-pro', 'Gemini 3 Pro', 'Google', 'gcp-vertexai', [TG, IR, RS, STT], ['Audio', 'Image', 'PDF', 'Text', 'Video'], 1000000, { arena: 1492, c: 4 }),
+  MX('gemini-2.5-flash-image', 'Gemini 2.5 Flash Image', 'Google', 'gcp-vertexai', [IG, IR, TG], ['Image', 'Text'], 32768, { c: 3 }),
+  MX('gemini-3-pro-image', 'Gemini 3 Pro Image', 'Google', 'gcp-vertexai', [IG, TG], ['Image', 'Text'], 65536, { c: 4 }),
+  MX('gemini-3.1-flash-image', 'Gemini 3.1 Flash Image', 'Google', 'gcp-vertexai', [IG, TG], ['Image', 'Text'], 65536, { c: 3 }),
+  MX('gemini-embedding', 'Gemini Embedding', 'Google', 'gcp-vertexai', [EM], ['Text'], 2048, { c: 1, mo: 3072, orch: false }),
+  MX('gemini-1.5-pro', 'Gemini 1.5 Pro', 'Google', 'gcp-vertexai', [TG, IR], ['Audio', 'Image', 'Text', 'Video'], 2000000, { v: '002', helm: .914, arena: 1302, c: 3, dep: '2026-04-30', repl: 'gemini-2.5-pro' }),
+  MX('gemini-2.0-flash', 'Gemini 2.0 Flash', 'Google', 'gcp-vertexai', [TG, IR], ['Audio', 'Image', 'Text', 'Video'], 1000000, { helm: .823, arena: 1354, c: 1, dep: '2026-09-30', repl: 'gemini-2.5-flash' }),
+  // Amazon
+  MX('amazon--nova-lite', 'Nova Lite', 'Amazon', 'aws-bedrock', [TG, IR], ['Image', 'Text', 'Video'], 300000, { helm: .708, arena: 1230, c: 1 }),
+  MX('amazon--nova-micro', 'Nova Micro', 'Amazon', 'aws-bedrock', [TG], ['Text'], 128000, { helm: .524, arena: 1212, c: 1 }),
+  MX('amazon--nova-premier', 'Nova Premier', 'Amazon', 'aws-bedrock', [TG, IR, RS], ['Image', 'Text', 'Video'], 1000000, { c: 4 }),
+  MX('amazon--nova-pro', 'Nova Pro', 'Amazon', 'aws-bedrock', [TG, IR], ['Image', 'Text', 'Video'], 300000, { helm: .885, arena: 1260, c: 2 }),
+  MX('amazon--titan-embed-text', 'Titan Text Embeddings V2', 'Amazon', 'aws-bedrock', [EM], ['Text'], 8192, { v: '2', c: 1, mo: 1024, orch: false }),
+  // Mistral AI, hosted in SAP AI Core
+  MX('mistralai--mistral-large-instruct', 'Mistral Large Instruct', 'Mistral AI', 'aicore-mistralai', [TG], ['Text'], 128000, { v: '2407', helm: .768, arena: 1251, air: .41, bias: .44, c: 2 }),
+  MX('mistralai--mistral-medium-instruct', 'Mistral Medium Instruct', 'Mistral AI', 'aicore-mistralai', [TG, IR], ['Image', 'Text'], 128000, { v: '2505', arena: 1340, c: 2 }),
+  MX('mistralai--mistral-small-instruct', 'Mistral Small Instruct', 'Mistral AI', 'aicore-mistralai', [TG, IR], ['Image', 'Text'], 128000, { v: '2503', arena: 1240, c: 1 }),
+  MX('mistralai--pixtral-large-instruct', 'Pixtral Large Instruct', 'Mistral AI', 'aicore-mistralai', [TG, IR], ['Image', 'Text'], 128000, { v: '2411', c: 2 }),
+  MX('mistralai--mixtral-8x7b-instruct', 'Mixtral 8x7B Instruct', 'Mistral AI', 'aicore-mistralai', [TG], ['Text'], 32000, { v: 'v01', helm: .51, arena: 1114, c: 1, dep: '2026-02-28', repl: 'mistralai--mistral-small-instruct' }),
+  // Cohere
+  MX('cohere--command-a', 'Command A', 'Cohere', 'aws-bedrock', [TG], ['Text'], 256000, { arena: 1312, c: 2 }),
+  MX('cohere--command-a-reasoning', 'Command A Reasoning', 'Cohere', 'aws-bedrock', [TG, RS], ['Text'], 256000, { c: 3 }),
+  MX('cohere--embed-v4', 'Embed v4', 'Cohere', 'aws-bedrock', [EM], ['Image', 'Text'], 128000, { c: 1, mo: 1536, orch: false }),
+  // NVIDIA, hosted in SAP AI Core
+  MX('nvidia--llama-3.3-nemotron-super', 'Llama 3.3 Nemotron Super', 'NVIDIA', 'aicore-nvidia', [TG, RS], ['Text'], 128000, { v: '49b-v1.5', c: 1 }),
+  MX('nvidia--llama-3.2-nv-embedqa', 'Llama 3.2 NV EmbedQA', 'NVIDIA', 'aicore-nvidia', [EM], ['Text'], 8192, { v: '1b-v2', c: 1, mo: 2048, orch: false }),
+  // Perplexity
+  MX('perplexity--sonar', 'Sonar', 'Perplexity', 'perplexity-ai', [TG], ['Text'], 128000, { c: 2, d: 'Answers with live web search and citations.' }),
+  MX('perplexity--sonar-pro', 'Sonar Pro', 'Perplexity', 'perplexity-ai', [TG], ['Text'], 200000, { c: 3, d: 'Answers with live web search and citations.' }),
+  // Prior Labs and SAP: tabular foundation models (no chat)
+  MX('prior-labs--tabpfn-2.5', 'TabPFN-2.5', 'Prior Labs', 'aicore-priorlabs', [], ['Text'], 0, { c: 2, orch: false, d: 'Tabular foundation model for classification and regression.' }),
+  MX('sap-rpt-1-small', 'SAP-RPT-1 Small', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 1, orch: false, d: 'Relational pretrained transformer: predicts missing values in tables without training.' }),
+  MX('sap-rpt-1-large', 'SAP-RPT-1 Large', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 2, orch: false, d: 'Larger SAP-RPT-1 model for tabular prediction.' }),
+  MX('sap-abap-1', 'SAP-ABAP-1', 'SAP', 'aicore-sap', [TG], ['Text'], 128000, { c: 2, d: 'Generates and explains ABAP code.' }),
 ];
-const model = id => MODELS.find(m => m.id === id) || { id, label: id, provider: '?' };
+// newest version of a model id, or a given model@version key
+const model = id => MODELS.filter(m => m.id === id || m.key === id).sort((a, b) => String(b.version).localeCompare(String(a.version)))[0] || { id, key: id, label: id, provider: '?', caps: [], inputs: [], version: '' };
+const chatModels = () => MODELS.filter(m => m.caps.includes('Text Generation') && !m.deprecated && m.orch).filter((m, i, all) => all.findIndex(x => x.id === m.id) === i);
 
 /* AI Core scenarios that exist in every tenant with the extended plan */
 const AI_SCENARIOS = [
@@ -129,7 +193,8 @@ const AI_SCENARIOS = [
     { id: 'azure-openai', name: 'azure-openai', params: ['modelName', 'modelVersion'] }, { id: 'aws-bedrock', name: 'aws-bedrock', params: ['modelName', 'modelVersion'] },
     { id: 'gcp-vertexai', name: 'gcp-vertexai', params: ['modelName', 'modelVersion'] }, { id: 'aicore-mistralai', name: 'aicore-mistralai', params: ['modelName', 'modelVersion'] },
     { id: 'aicore-sap', name: 'aicore-sap', params: ['modelName', 'modelVersion'] }, { id: 'aicore-nvidia', name: 'aicore-nvidia', params: ['modelName', 'modelVersion'] },
-    { id: 'perplexity-ai', name: 'perplexity-ai', params: ['modelName', 'modelVersion'] }, { id: 'aicore-priorlabs', name: 'aicore-priorlabs', params: ['modelName', 'modelVersion'] }] },
+    { id: 'perplexity-ai', name: 'perplexity-ai', params: ['modelName', 'modelVersion'] }, { id: 'aicore-priorlabs', name: 'aicore-priorlabs', params: ['modelName', 'modelVersion'] },
+    { id: 'aicore-opensource', name: 'aicore-opensource', params: ['modelName', 'modelVersion'] }] },
   { id: 'orchestration', name: 'orchestration', desc: 'One endpoint for templating, filtering, masking, grounding and the model call.', executables: [{ id: 'orchestration', name: 'orchestration', params: [] }] },
 ];
 

@@ -29,7 +29,7 @@ function H(p) {
     async check(name, on = true) { const el = dlg().locator(`[name="${name}"]`).first(); const cur = await el.evaluate(e => !!e.checked); if (cur !== on) { const box = await el.boundingBox(); await el.click({ position: { x: 12, y: Math.min(box.height / 2, 18) } }); await p.waitForTimeout(300); } },
     async ok(text) { await h.btn(text, dlg()); await p.waitForTimeout(400); },
     async text() { return p.locator('#main').evaluate(m => m.innerText + ' ' + [...m.querySelectorAll('[title-text],[subtitle-text],[text],[header-text]')].map(e => ['title-text', 'subtitle-text', 'text', 'header-text'].map(a => e.getAttribute(a) || '').join(' ')).join(' ')); },
-    async dlgText() { return dlg().evaluate(m => m.innerText + ' ' + [...m.querySelectorAll('[title-text],[text],[header-text]')].map(e => ['title-text', 'text', 'header-text'].map(a => e.getAttribute(a) || '').join(' ')).join(' ')); },
+    async dlgText() { return dlg().evaluate(m => (m.getAttribute('header-text') || '') + ' ' + m.innerText + ' ' + [...m.querySelectorAll('[title-text],[text],[header-text]')].map(e => ['title-text', 'text', 'header-text'].map(a => e.getAttribute(a) || '').join(' ')).join(' ') + ' ' + [...m.querySelectorAll('[slot="valueStateMessage"]')].map(e => e.textContent).join(' ')); },
     async tab(text) { await p.locator('ui5-tabcontainer [role="tab"]', { hasText: new RegExp('^\\s*' + text.replace(/[()&]/g, m => '\\' + m)) }).filter({ visible: true }).first().click(); await p.waitForTimeout(350); },
     async expect(cond, msg) { if (!cond) throw new Error(msg); },
     async has(str, where) { const t = where === 'dlg' ? await h.dlgText() : await h.text(); if (!t.includes(str)) throw new Error(`expected "${str}" on ${where === 'dlg' ? 'the dialog' : 'the page'}`); },
@@ -290,6 +290,64 @@ test('cockpit usage analytics: subaccount views, directory needs user management
   await h.go('#/cockpit/sa/sa-ai/usage?view=spaces'); await h.has('Space');
   await h.go('#/cockpit/dir/dir-app/usage'); const s = await h.state(); const d = s.directories.find(x => x.id === 'dir-app');
   if (!d.manageUsers) await h.has('only for directories that have user management');
+});
+
+/* ---------- AI Launchpad ---------- */
+test('launchpad workspaces: connection rules, add from key, select, resource group, edit, delete', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await h.has('AI API Connections (1)'); await h.hasNot('Model Library');
+  await h.btn('Add'); await h.fill('name', 'Bad_Name'); await h.ok('Create');
+  await h.has('Use only lowercase letters', 'dlg');
+  await h.fill('name', 'aicore-conn'); await h.ok('Create'); await h.has('already exists', 'dlg');
+  await h.fill('name', 'my-conn.2'); await h.dlg().locator('a.dummykey').click(); await h.wait(300);
+  await h.ok('Create'); let s = await h.state(); const c = s.ai.connections.find(x => x.name === 'my-conn.2');
+  await h.expect(c && /\/oauth\/token$/.test(c.xsuaa) && c.url.startsWith('https://'), 'connection should take the key values');
+  await p.locator('.lp-tile.conn', { hasText: 'aicore-conn' }).click(); await h.wait(500);
+  await h.has('Resource Groups (2)'); await h.has('Tenant ID'); await h.expect(await p.locator('#sidenav ui5-side-navigation-sub-item[text="Model Library"]').count() === 1, 'Model Library should be in the menu');
+  await h.expect(await p.locator('#sidenav ui5-side-navigation-sub-item[text="Chat"][disabled]').count() === 1, 'Chat stays disabled without a resource group');
+  await p.locator('.lp-tile.rg', { has: p.locator('.t', { hasText: /^default$/ }) }).click(); await h.wait(500);
+  await h.expect(await p.locator('#shell').getAttribute('secondary-title') === 'aicore-conn (default)', 'header should show connection and resource group');
+  await h.expect(await p.locator('#sidenav ui5-side-navigation-sub-item[text="Grounding Management"][disabled]').count() === 1, 'grounding needs a grounding-enabled group');
+  await p.locator('.lp-tile.rg', { has: p.locator('.t', { hasText: /^grounding$/ }) }).click(); await h.wait(500);
+  await h.expect(await p.locator('#sidenav ui5-side-navigation-sub-item[text="Grounding Management"][disabled]').count() === 0, 'grounding is enabled now');
+  await p.locator('.lp-tile.rg', { has: p.locator('.t', { hasText: /^grounding$/ }) }).locator('ui5-button[tooltip="Labels"]').click(); await h.wait(300); await h.has('document-grounding', 'dlg'); await h.ok('Close');
+  await p.locator('.lp-tile.conn', { hasText: 'my-conn.2' }).locator('ui5-button[tooltip="Edit"]').click(); await h.wait(300);
+  await h.has('Update AI API Connection', 'dlg'); await h.fill('url', 'http://wrong'); await h.ok('Update'); await h.has('https://', 'dlg');
+  await h.fill('url', 'https://api.ai.example.com'); await h.ok('Update');
+  s = await h.state(); await h.expect(s.ai.connections.find(x => x.name === 'my-conn.2').url === 'https://api.ai.example.com', 'edit should save');
+  await p.locator('.lp-tile.conn', { hasText: 'my-conn.2' }).locator('ui5-button[tooltip="Delete"]').click(); await h.wait(300); await h.ok('Delete');
+  s = await h.state(); await h.expect(!s.ai.connections.some(x => x.name === 'my-conn.2'), 'connection should be deleted');
+});
+test('launchpad model library: filters, leaderboard, chart, model card, deploy, rate limit', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/models');
+  const count = async () => +(await p.locator('.mb-count').innerText()).match(/\d+/)[0];
+  const all = await count(); await h.expect(all > 40, 'many models, got ' + all);
+  await p.locator('.mb-opt', { hasText: 'Image Generation' }).locator('ui5-radio-button').click(); await h.wait(300);
+  await h.expect(await count() === 3, 'three image generation models');
+  await p.locator('.mb-token', { hasText: 'Image Generation' }).locator('ui5-icon').click(); await h.wait(300);
+  await h.expect(await count() === all, 'removing the token resets the filter');
+  await p.locator('.mb-token', { hasText: 'Hide Deprecated' }).locator('ui5-icon').click(); await h.wait(300);
+  await h.expect(await count() > all, 'deprecated models show');
+  await p.locator('.mb-gh', { hasText: 'Model Provider' }).click(); await h.wait(200);
+  await p.locator('.mb-opt', { hasText: 'Anthropic' }).locator('ui5-checkbox').click(); await h.wait(300);
+  await h.has('Claude 3.5 Sonnet'); await h.hasNot('GPT-4o');
+  await p.locator('.mb-mode ui5-segmented-button-item[data-m="Leaderboard"]').click(); await h.wait(300);
+  await h.has('AIRBench Refusal Rate'); await h.has('0.827');
+  await p.locator('.mb-mode ui5-segmented-button-item[data-m="Chart"]').click(); await h.wait(300);
+  await h.expect(await p.locator('.mb-svg .pt').count() >= 1, 'chart should plot points');
+  await p.locator('.mb-fhead ui5-button[tooltip="Reset All Filters"]').click(); await h.wait(300);
+  await p.locator('.mb-mode ui5-segmented-button-item[data-m="Catalog"]').click(); await h.wait(300);
+  await p.locator('.mb-search input').fill('gpt-4o'); await h.wait(600);
+  await p.locator('.mb-card', { hasText: '2024-11-20' }).click(); await h.wait(500);
+  await h.has('HELM Lite Accuracy Mean Win Rate'); await h.has('0.00175'); await h.has('Tenant Rate limit');
+  await p.locator('a', { hasText: 'Fetch Deployments' }).click(); await h.wait(300); await h.has('No Deployments');
+  await h.btn('Deploy'); await h.ok('Deploy'); await h.wait(300);
+  let s = await h.state(); await h.expect(s.ai.configs.some(c => c.params && c.params.modelName === 'gpt-4o' && c.rg === 'grounding'), 'deploy creates a configuration');
+  await p.locator('a', { hasText: 'Request Quota' }).click(); await h.wait(300);
+  await h.has('Create Rate Limit Request', 'dlg'); await h.ok('Submit'); await h.has('Enter a rate limit', 'dlg');
+  await h.fill('limit', '50'); await h.fill('reason', 'Load test for the leave chatbot'); await h.ok('Submit');
+  s = await h.state(); await h.expect(s.ai.rateLimits.some(r => r.model === 'gpt-4o' && r.requested === 50 && r.status === 'PENDING_APPROVAL'), 'rate limit request saved');
 });
 
 /* ---------- runner ---------- */

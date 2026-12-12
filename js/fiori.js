@@ -17,6 +17,8 @@ const fmtDay = iso => { const d = new Date(iso); return isNaN(d) ? esc(iso || '-
 
 /* ---------- small region flags (drawn, no images) ---------- */
 const FLAG_OF = { us10: 'us', us20: 'us', us21: 'us', us30: 'us', eu10: 'eu', eu11: 'eu', eu20: 'eu', eu30: 'eu', jp10: 'jp', jp20: 'jp', ap10: 'au', ap20: 'au', ap21: 'sg', ap11: 'sg', in30: 'in', br10: 'br', ca10: 'ca', ch20: 'ch', cn40: 'cn', kr10: 'kr', ae01: 'ae' };
+// flag and region name kept on one line
+function rgnCell(code) { return `<span class="rgn">${flag(code)}${esc(region(code).label)}</span>`; }
 function flag(code) {
   const f = FLAG_OF[code] || (code || '').slice(0, 2);
   const svg = {

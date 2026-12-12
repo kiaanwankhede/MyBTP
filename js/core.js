@@ -89,7 +89,7 @@ function render() {
   else if (nav) selectNav(nav, ctx);
   if (P.notifications) { const n = P.notifications().filter(x => !x.read).length; const sb = $('#shell'); if (sb) sb.notificationsCount = n ? String(n) : ''; }
   const main = $('#main');
-  main.innerHTML = `<div class="page ${page.full ? 'full' : ''}">${page.html}</div>`;
+  main.innerHTML = `<div class="page ${page.full ? 'full' : ''} ${page.cls || ''}">${page.html}</div>`;
   // a product adds its level breadcrumbs and a page may add its own: join them into one trail
   const trails = $$('.page > ui5-breadcrumbs.crumbs', main);
   if (trails.length > 1) { trails.slice(1).forEach(t => { [...t.children].forEach(it => trails[0].appendChild(it)); t.remove(); });
@@ -131,8 +131,24 @@ function buildShell(P, ctx, nav, title, sub, jctx) {
   $$('ui5-shellbar-item.sbi', sb).forEach(el => el.addEventListener('click', e => { e.preventDefault(); const it = sbItems[+el.dataset.i]; if (it && it.fn) it.fn(e.detail && e.detail.targetRef || el); }));
   $('#navToggle')?.addEventListener('click', () => { navCollapsed = !navCollapsed; $('#sidenav').collapsed = navCollapsed; });
   $('#jouleBtn')?.addEventListener('click', () => { Joule.open = !Joule.open; Joule.draw(); });
+  [0, 200, 800].forEach(t => setTimeout(snPatch, t));
   // clicking the product title goes to the product's home
   sb.addEventListener('click', e => { const p = e.composedPath(); if (p.some(n => n.classList && (n.classList.contains('ui5-shellbar-title') || n.classList.contains('ui5-shellbar-logo-area')))) go(P.homeHash || '#/'); });
+}
+// The real SAP menus cut long labels with "…" (UI5 Web Components wrap them); add that rule inside each menu item.
+// In the floating shell (SAP AI Launchpad) the selected item shows a light background and a blue dot instead of a left bar.
+let SN_CSS = null; let SN_DOT = null;
+function snPatch() {
+  try {
+    if (!SN_CSS) { SN_CSS = new CSSStyleSheet(); SN_CSS.replaceSync('.ui5-sn-item-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'); }
+    if (!SN_DOT) { SN_DOT = new CSSStyleSheet(); SN_DOT.replaceSync('.ui5-sn-item.ui5-sn-item-selected,.ui5-sn-item.ui5-sn-item-selected:hover{background:var(--sapList_SelectionBackgroundColor)!important;position:relative}.ui5-sn-item.ui5-sn-item-selected:after{content:"";position:absolute;right:.75rem;top:50%;width:.375rem;height:.375rem;margin-top:-.1875rem;border-radius:50%;background:var(--sapSelectedColor,#0064d9)}'); }
+  } catch (e) { return; }
+  const dot = document.body.dataset.shell === 'floating';
+  $$('#sidenav ui5-side-navigation-item, #sidenav ui5-side-navigation-sub-item').forEach(el => {
+    const r = el.shadowRoot; if (!r) return;
+    const want = dot ? [SN_CSS, SN_DOT] : [SN_CSS];
+    if (want.some(s => !r.adoptedStyleSheets.includes(s))) r.adoptedStyleSheets = [...r.adoptedStyleSheets.filter(s => s !== SN_CSS && s !== SN_DOT), ...want];
+  });
 }
 function navHtml(items, ctx) {
   const best = activeNav(items, ctx);
@@ -268,7 +284,7 @@ function toast(msg) {
   $$('ui5-toast').forEach(x => x.remove());
   const t = document.createElement('ui5-toast'); t.className = 'toast'; t.setAttribute('placement', 'BottomCenter'); t.textContent = msg;
   t.addEventListener('close', () => t.remove());
-  document.body.appendChild(t); requestAnimationFrame(() => { t.open = true; });
+  document.body.appendChild(t); requestAnimationFrame(() => { if (t.isConnected) t.open = true; });
 }
 function closeMenu() { $$('ui5-menu.menu').forEach(m => { m.open = false; }); }
 function showMenu(anchor, items) {
