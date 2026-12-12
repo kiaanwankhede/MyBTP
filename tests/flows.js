@@ -1223,6 +1223,48 @@ test('build process: project overview, process editor, smart menu, mail, conditi
   await h.has('Active'); await p.locator('.pa-otab', { hasText: 'Triggers' }).click(); await h.wait(300); await h.has('Start TestFlow');
 });
 
+test('build joule: skill editor, inputs, confirmation message, test with timeline, release, deploy, Joule chat, agent', async (h, p) => {
+  await h.fresh('#/build/project/p-badge'); await h.wait(800); await h.has('All Artifacts'); await h.has('Joule Skill'); await h.has('Dependencies (1)');
+  await p.locator('.pa-arow ui5-link', { hasText: 'CreateBadge' }).click(); await h.wait(700); await h.has('When a scenario is called'); await h.has('Allow Joule to generate a response');
+  await p.locator('.pe-tab', { hasText: 'Parameters' }).click(); await h.wait(300); await p.locator('#jsCfg_ins').click(); await h.wait(400); await h.has('Configure Skill Inputs', 'dlg');
+  await p.locator('#jpAdd').click(); await h.wait(300); await p.locator('ui5-dialog[open] .pName').last().locator('input').fill('CommunityID'); await h.wait(100); await p.locator('#jpApply').click(); await h.wait(300);
+  await h.has('Fill in every required field', 'dlg'); await p.locator('ui5-dialog[open] .pDesc').last().locator('input').fill('Community ID'); await p.locator('#jpApply').click(); await h.wait(400);
+  await h.has('CommunityID');
+  await p.locator('.pe-plusb').last().click(); await h.wait(300); await h.has('Choose what happens next'); await p.locator('.pe-tile[data-tile="Send Response"]').click(); await h.wait(300);
+  await p.locator('.pe-opt[data-opt="Confirmation Message"]').click(); await h.wait(500); await h.has('Design Console (1)');
+  await h.btn('Open Message Editor'); await h.wait(400); await h.has('Edit User Interaction', 'dlg');
+  await p.locator('ui5-dialog[open] .muF[data-k="title"] input').fill('Create the badge?'); await p.locator('ui5-dialog[open] .muF[data-k="text"] textarea').fill('A badge for ${Skill Inputs › FirstName} will be created.'); await h.wait(100);
+  await p.locator('#muSave').click(); await h.wait(400); await h.has('Design Console (0)');
+  // move the confirmation before the action
+  await p.locator('.pe-node', { hasText: 'Confirmation Message' }).hover(); await p.locator('.pe-node', { hasText: 'Confirmation Message' }).locator('.pe-more').click(); await h.wait(300); await h.menu('Move Up'); await h.wait(200);
+  await p.locator('.pe-node', { hasText: 'Confirmation Message' }).hover(); await p.locator('.pe-node', { hasText: 'Confirmation Message' }).locator('.pe-more').click(); await h.wait(300); await h.menu('Move Up'); await h.wait(300);
+  await p.locator('#paSave').click(); await h.wait(400);
+  let s = await h.state(); let sk = s.build.projects.find(x => x.id === 'p-badge').artifacts[0];
+  await h.expect(sk.steps[0].type === 'Confirmation Message' && sk.ins.length === 4, 'confirmation first and 4 inputs saved');
+  await p.locator('#paTest').click(); await h.wait(400); await h.has('Test of CreateBadge', 'dlg'); await h.ok('Continue'); await h.wait(700); await h.has('Timeline');
+  await p.locator('#jtIn input').fill('Create a badge for employee 1003764 with status requested for John, community ID 4711'); await p.locator('#jtIn input').press('Enter'); await h.wait(700);
+  await h.has('Create the badge?'); await p.locator('.js-conf[data-ok]').click(); await h.wait(700); await h.has('Badge has been created for John'); await h.has('Resolving input slots');
+  await p.locator('#paStopTest').click(); await h.wait(500);
+  await p.locator('#paRelease').click(); await h.wait(400); await h.ok('Release'); await h.wait(700); await h.has('Released');
+  await p.locator('#paDeploy').click(); await h.wait(400); await p.locator('.pa-env', { hasText: 'Public' }).click(); await h.wait(300); await h.has('cannot be deployed to the Public', 'dlg');
+  await p.locator('.pa-env').filter({ hasNotText: 'Public' }).first().click(); await h.wait(200); await p.locator('#depGo').click(); await h.wait(400);
+  if (await p.locator('ui5-dialog[open] .depVar').count()) { await p.locator('ui5-dialog[open] .depVar').first().click(); await h.wait(300); await p.locator('ui5-option').filter({ visible: true }).nth(1).click(); await h.wait(200); await p.locator('#depGo').click(); await h.wait(500); }
+  s = await h.state(); const v = s.build.projects.find(x => x.id === 'p-badge').versions.at(-1); await h.expect(v.state === 'Deployed' && !v.envs.includes('Public'), 'released version deployed to a non-public environment');
+  await h.go('#/joule'); await h.wait(600); await p.locator('#jIn').fill('Create a badge for employee 1003764 with status requested for Anna, community ID 12'); await p.locator('#jIn').press('Enter'); await h.wait(600);
+  await h.has('Create the badge?'); await p.locator('.js-conf[data-ok]').last().click(); await h.wait(700); await h.has('Badge has been created for Anna');
+  await h.go('#/build/project/p-badge'); await h.wait(700); await p.locator('#paVer').click(); await h.wait(300); await h.menu('Editable'); await h.wait(500);
+  await p.locator('#paCreate').click(); await h.wait(300); await h.menu('Joule Agent'); await h.wait(400); await h.has('AI agent builder', 'dlg'); await h.ok('Close');
+  await p.evaluate(() => { S.build.agentBuilder = { on: true }; save(); });
+  await p.locator('#paCreate').click(); await h.wait(300); await h.menu('Joule Agent'); await h.wait(400); await h.fill('name', 'Badge Agent'); await h.fill('desc', 'Creates badges and calculates badge fees'); await h.ok('Create'); await h.wait(800);
+  await h.has('Expertise and Instructions'); await h.has('Design Console (3)');
+  await p.locator('#ja_expertise textarea').fill('You help facility managers with badges.'); await p.locator('#ja_instructions textarea').fill('When asked to create a badge, use the skill "CreateBadge".'); await p.locator('#ja_instructions textarea').press('Tab'); await h.wait(400);
+  await p.locator('#jaAddTool').click(); await h.wait(300); await h.menu('Calculator'); await h.ok('Add'); await h.wait(400);
+  await p.locator('#jaSave').click(); await h.wait(400); await h.has('Design Console (0)');
+  await p.locator('#paTest').click(); await h.wait(400); await h.ok('Continue'); await h.wait(700);
+  await p.locator('#jtIn input').fill('Badge agent: what is the fee for 3 * 12.5 badges'); await p.locator('#jtIn input').press('Enter'); await h.wait(700);
+  await h.has('37.5'); await h.has('Agent planning');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

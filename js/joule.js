@@ -10,6 +10,7 @@ const Joule = {
     this.draw();
   },
   hide() { $('.joule-panel')?.remove(); this.open = false; },
+  // the new-chat button also clears open questions of skills (missing inputs, confirmations)
   chips() {
     if (this.ctx === 'cockpit') return ['Show my subaccounts', 'Add alex.admin@example.com to subaccount LeaveApp-Dev', 'Which entitlements does AI-Dev have?', 'What can you do?'];
     const caps = Joule.capabilities().slice(0, 2).map(c => c.kind === 'Joule Skill' ? `Run ${c.name}` : `Ask ${c.name}`);
@@ -17,7 +18,7 @@ const Joule = {
   },
   bodyHtml(full) {
     const m = this.msgs.length ? this.msgs : [{ r: 'a', t: `Hi ${S.me.name}, I'm Joule. How can I help?` }];
-    return `<div class="msgs" id="jMsgs">${m.map(x => x.r === 'sys' ? `<div class="msg sys">${esc(x.t)}</div>` : `<div class="msg ${x.r === 'u' ? 'u' : 'a'}">${esc(x.t)}${x.html ? `<div class="cardlike">${x.html}</div>` : ''}</div>`).join('')}</div>
+    return `<div class="msgs" id="jMsgs">${m.map(x => x.r === 'sys' ? `<div class="msg sys">${esc(x.t)}</div>` : (x.r !== 'u' && !x.t && x.html && /js-(bub|card)/.test(x.html) ? `<div class="msg a js-raw">${x.html}</div>` : `<div class="msg ${x.r === 'u' ? 'u' : 'a'}">${esc(x.t)}${x.html ? `<div class="cardlike">${x.html}</div>` : ''}</div>`)).join('')}</div>
       <div class="chips">${this.chips().map(c => `<a data-cb="${cb(() => this.send(c))}">${esc(c)}</a>`).join('')}</div>
       <div class="inp"><input id="jIn" placeholder="Message Joule…" data-enter="${cb(el => this.send(el.value))}">${btn('➤', () => this.send($('#jIn').value), 'primary')}</div><div class="small muted" style="text-align:center;padding:0 0 6px">Joule uses AI. Verify results. (Dummy rules here.)</div>`;
   },
@@ -27,7 +28,7 @@ const Joule = {
     let p = $('.joule-panel');
     if (!this.open) { p?.remove(); return; }
     if (!p) { p = document.createElement('div'); p.className = 'joule-panel'; document.body.appendChild(p); }
-    p.innerHTML = `<header>◆ Joule <span class="small" style="opacity:.8;margin-left:6px">${esc({ cockpit: 'in BTP cockpit', build: 'in SAP Build', site: 'in your site' }[this.ctx] || '')}</span><button data-cb="${cb(() => { this.msgs = []; this.draw(); })}" title="New chat">⟲</button><button data-cb="${cb(() => { this.open = false; this.draw(); })}">✕</button></header><div class="chat" style="flex:1;min-height:0">${this.bodyHtml()}</div>`;
+    p.innerHTML = `<header>◆ Joule <span class="small" style="opacity:.8;margin-left:6px">${esc({ cockpit: 'in BTP cockpit', build: 'in SAP Build', site: 'in your site' }[this.ctx] || '')}</span><button data-cb="${cb(() => { this.msgs = []; this.jconv = {}; this.draw(); })}" title="New chat">⟲</button><button data-cb="${cb(() => { this.open = false; this.draw(); })}">✕</button></header><div class="chat" style="flex:1;min-height:0">${this.bodyHtml()}</div>`;
     const m = $('#jMsgs', p); if (m) m.scrollTop = m.scrollHeight; $('#jIn', p)?.focus();
   },
   say(t, html) { this.msgs.push({ r: 'a', t, html }); },
@@ -61,7 +62,8 @@ const Joule = {
     const add = text.match(/add\s+(?:user\s+)?([\w.+-]+@[\w-]+\.[\w.]+)\s+to\s+(?:the\s+)?(?:subaccount\s+)?([\w-]+)(?:\s+with\s+(?:the\s+)?(?:role collection\s+)?(.+))?/i);
     if (add) { this.addUser(add[1], add[2], add[3] && add[3].trim()); return; }
     if (/leave (balance|days)|my leave/.test(t)) { this.say('', '<b>Leave balance</b><br>Dear Learner, your leave balance is 12 days. (Dummy data.)'); return; }
-    // deployed skills and agents
+    // deployed skills and agents of Joule Studio, classic edition: the runtime in sb-joule.js (scenario selection, input slots, activities)
+    if (window.SB && SB.joule && SB.joule.answer) { const r = SB.joule.answer(text, this.jconv || (this.jconv = {})); if (r) { r.forEach(m => this.say(m.t || '', m.html)); return; } }
     const caps = this.capabilities(); const words = t.split(/\W+/).filter(w => w.length > 3);
     const scored = caps.map(c => ({ c, s: (t.includes(c.name.toLowerCase()) ? 5 : 0) + words.filter(w => c.name.toLowerCase().includes(w)).length * 2 + words.filter(w => (c.desc || '').toLowerCase().includes(w)).length })).sort((a, b) => b.s - a.s);
     if (scored[0] && scored[0].s >= 2) {

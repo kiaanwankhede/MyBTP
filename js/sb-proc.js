@@ -11,7 +11,8 @@
   const ME = () => S.me.email;
   const PA = SB.pa = { ui: { tabs: {}, ver: {}, otab: 'Artifacts', hdr: true, q: '', tq: '', panel: true, zoom: 100, sel: {}, cons: false, ptab: 'General', clip: null }, editors: {}, saved: {} };
   const U = PA.ui;
-  const PA_TYPES = ['Process', 'Automation'];
+  const PA_TYPES = ['Process', 'Automation', 'Joule Agent and Skill'];
+  const isJ = p => p.type === 'Joule Agent and Skill';
   const day = n => Date.now() - n * 864e5;
   const ago = t => { const d = Math.floor((Date.now() - t) / 864e5); return d <= 0 ? 'Today' : d === 1 ? 'A day ago' : d < 30 ? `${d} days ago` : new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }); };
   const fmtL = t => new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
@@ -37,7 +38,7 @@
 
   /* ---------- data: upgrade old projects to the new model once ---------- */
   function norm(p) {
-    if (p.paV === 2) return;
+    if (p.paV === 2) { if (isJ(p) && PA.normJoule) PA.normJoule(p); return; }
     p.artifacts = p.artifacts || []; p.versions = p.versions || [];
     p.deps = p.deps || { sdk: [], other: [] }; p.envVars = p.envVars || []; p.agentAttrs = p.agentAttrs || [];
     if (p.type === 'Automation' && !p.agent) p.agent = { ver: '3.28', os: 'Windows' };
@@ -47,6 +48,7 @@
     p.artifacts.forEach(a => PA.normArt && PA.normArt(p, a));
     if (p.type === 'Automation' && !p.artifacts.some(a => a.kind === 'Automation')) p.artifacts.push(PA.newArt(p, 'Automation', p.name, identOf(p.name), p.desc || ''));
     p.paV = 2;
+    if (isJ(p) && PA.normJoule) PA.normJoule(p);
   }
   PA.norm = norm;
   PA.newArt = (p, kind, name, ident, desc, extra = {}) => {
@@ -71,23 +73,26 @@
   PA.issues = (p, a) => (PA.check[a.kind] ? PA.check[a.kind](p, a) : []);
   PA.check = {};
   const allIssues = p => PA.arts(p).filter(a => a.active !== false).flatMap(a => PA.issues(p, a).map(i => Object.assign({ art: a }, i)));
+  const errOnly = l => l.filter(i => i.lvl !== 'warn');
 
   /* ---------- the frame: centred project title, version picker, artifact tabs, Release / Deploy, settings ---------- */
   function frame(p, aid, body, opt = {}) {
     const v = curVer(p); const ro = !!v;
     const tabs = (U.tabs[p.id] = (U.tabs[p.id] || []).filter(id => PA.arts(p).some(a => a.id === id)));
-    const top = `<div class="pa-top"><span class="pa-pname" title="${esc(p.name)}">${esc(p.name)}</span>${v ? `<span class="pa-vnum">${esc(v.v)}</span>${stateTag(v)}` : '<span class="pa-vtag">Editable</span>'}
+    const T = isJ(p) && SB.joule && SB.joule.tests[p.id];
+    const top = `<div class="pa-top"><span class="pa-pname" title="${esc(p.name)}">${esc(p.name)}</span>${T ? '<span class="pa-vtag test">Testing...</span>' : v ? `<span class="pa-vnum">${esc(v.v)}</span>${stateTag(v)}` : '<span class="pa-vtag">Editable</span>'}
       <ui5-button id="paVer" design="Transparent" icon="slim-arrow-down" tooltip="Switch version" data-cb="${cb(el => verMenu(p, el))}"></ui5-button></div>`;
-    const tabH = `<div class="pa-tabs"><ui5-button id="paFind" icon="sys-find" tooltip="Search Artifacts" data-cb="${cb(el => findArt(p, el))}"></ui5-button>
+    const tabH = `<div class="pa-tabs">${isJ(p) ? `<ui5-button id="paJoule" icon="ai" tooltip="Joule" ${ro || T ? 'disabled' : ''} data-cb="${cb(() => SB.joule.vibe(p))}"></ui5-button>` : ''}<ui5-button id="paFind" icon="sys-find" tooltip="Search Artifacts" data-cb="${cb(el => findArt(p, el))}"></ui5-button>
       <div class="pa-tab ${aid ? '' : 'on'}" data-cb="${cb(() => go(H('project/' + p.id)))}"><ui5-icon name="folder-blank"></ui5-icon>Overview</div>
       ${tabs.map(id => { const a = PA.arts(p).find(x => x.id === id); return `<div class="pa-tab art ${id === aid ? 'on' : ''}" data-cb="${cb((el, e) => { if (e.target.closest('.pa-x')) return; go(H(`project/${p.id}/${id}`)); })}">${PA.kicon(a.kind, 'sm')}<span class="pa-tl">${a._dirty ? '*' : ''}${esc(a.name)}</span><ui5-icon class="pa-x" name="decline" interactive data-cb="${cb(() => closeTab(p, a, id === aid))}"></ui5-icon></div>`; }).join('')}
-      <span class="grow"></span>${ro ? `<ui5-button id="paDeploy" design="Default" icon="journey-arrive" data-cb="${cb(() => deployDlg(p, v))}">Deploy</ui5-button>` : `<ui5-button id="paRelease" icon="upload" data-cb="${cb(() => releaseDlg(p))}">Release</ui5-button>`}
+      ${T ? `<div class="pa-tab art ${aid === 'test' ? 'on' : ''}" id="paTestTab" data-cb="${cb((el, e) => { if (e.target.closest('.pa-x')) return; go(H(`project/${p.id}/test`)); })}"><ui5-icon name="media-play"></ui5-icon><span class="pa-tl">${esc(p.name)} Test</span><ui5-icon class="pa-x" name="decline" interactive data-cb="${cb(() => SB.joule.stopTest(p))}"></ui5-icon></div>` : ''}
+      <span class="grow"></span>${isJ(p) && !ro ? (T ? `<ui5-button id="paStopTest" icon="stop" class="pa-stop" data-cb="${cb(() => SB.joule.stopTest(p))}">Stop Testing</ui5-button>` : `<ui5-button id="paTest" icon="media-play" data-cb="${cb(() => SB.joule.startTest(p))}">Test</ui5-button>`) : ''}${ro ? `<ui5-button id="paDeploy" design="Default" icon="journey-arrive" data-cb="${cb(() => deployDlg(p, v))}">Deploy</ui5-button>` : `<ui5-button id="paRelease" icon="upload" data-cb="${cb(() => releaseDlg(p))}">Release</ui5-button>`}
       <ui5-button id="paSettings" icon="settings" tooltip="Manage the project properties" data-cb="${cb(() => settingsDlg(p))}"></ui5-button></div>`;
-    const iss = allIssues(p);
+    const iss = allIssues(p); const nW = iss.filter(i => i.lvl === 'warn').length; const cf = U.cf || 'All'; const shown = iss.filter(i => cf === 'All' || (cf === 'Errors') === (i.lvl !== 'warn'));
     const cons = `<div class="pa-cons ${U.cons ? 'open' : ''}"><div class="pa-consh"><span class="pa-ctab on" data-cb="${cb(() => { U.cons = !U.cons; render(); })}">Design Console (${iss.length})</span>${opt.testConsole ? `<span class="pa-ctab" data-cb="${cb(() => { U.cons = true; U.ctab = 'test'; render(); })}">Test Console (${opt.testConsole.length})</span>` : ''}<span class="grow"></span>
       <ui5-button design="Transparent" icon="${U.cons ? 'collapse-group' : 'expand-group'}" tooltip="${U.cons ? 'Collapse' : 'Expand'}" data-cb="${cb(() => { U.cons = !U.cons; render(); })}"></ui5-button></div>
       ${U.cons ? `<div class="pa-consb">${U.ctab === 'test' && opt.testConsole ? opt.testConsole.map(l => `<div class="pa-cl ${l.err ? 'err' : ''}"><ui5-icon name="${l.err ? 'error' : 'message-success'}"></ui5-icon><span class="mono small">${esc(l.at)}</span> ${esc(l.t)}</div>`).join('') || '<div class="pa-cl muted">Run a test to see its log here.</div>'
-        : iss.length ? iss.map(i => `<div class="pa-cl err" data-cb="${cb(() => { U.sel[i.art.id] = i.step || null; U.panel = true; go(H(`project/${p.id}/${i.art.id}`)); })}"><ui5-icon name="error"></ui5-icon><b>${esc(i.art.name)}</b><span>${esc(i.where ? i.where + ': ' : '')}${esc(i.msg)}</span></div>`).join('') : '<div class="pa-cl muted">There are no errors or warnings.</div>'}</div>` : ''}</div>`;
+        : iss.length ? `<div class="pa-cfil">${[['All', iss.length], ['Errors', iss.length - nW], ['Warnings', nW], ['Info', 0]].map(([k, n]) => `<span class="pa-cf ${cf === k ? 'on' : ''}" data-cb="${cb(() => { U.cf = k; render(); })}">${k === 'Errors' ? '<ui5-icon name="error"></ui5-icon>' : k === 'Warnings' ? '<ui5-icon name="alert"></ui5-icon>' : k === 'Info' ? '<ui5-icon name="information"></ui5-icon>' : ''}${k} (${n})</span>`).join('')}</div>` + shown.map(i => `<div class="pa-cl ${i.lvl === 'warn' ? 'warn' : 'err'}" data-cb="${cb(() => { U.sel[i.art.id] = i.step || null; U.panel = true; go(H(`project/${p.id}/${i.art.id}`)); })}"><ui5-icon name="${i.lvl === 'warn' ? 'alert' : 'error'}"></ui5-icon><b>${esc(i.art.name)}</b><span>${esc(i.where ? i.where + ': ' : '')}${esc(i.msg)}</span></div>`).join('') : '<div class="pa-cl muted">There are no errors or warnings.</div>'}</div>` : ''}</div>`;
     return { full: true, cls: 'pa-page', html: top + tabH + `<div class="pa-body ${opt.cls || ''}">${body}</div>` + cons, after: opt.after };
   }
   PA.frame = frame;
@@ -107,7 +112,8 @@
 
   /* ---------- the overview ---------- */
   const OTABS = ['Artifacts', 'Triggers', 'Dependencies', 'Members', 'Environment Variables', 'Agent Version', 'Attributes'];
-  function triggersOf(p) { return PA.arts(p).filter(a => a.kind === 'Process').flatMap(a => (a.triggers || []).filter(t => t.kind !== 'Form' || true).map(t => ({ t, a }))); }
+  const OTABS_J = ['Artifacts', 'Triggers', 'Dependencies', 'Environment Variables'];
+  function triggersOf(p) { return [...PA.arts(p).filter(a => a.kind === 'Process').flatMap(a => (a.triggers || []).map(t => ({ t, a }))), ...PA.arts(p).filter(a => a.kind === 'Joule Skill').map(a => ({ t: { id: 'scn-' + a.id, kind: 'Scenario', name: a.name, ident: a.ident }, a }))]; }
   function overview(p) {
     const v = curVer(p); const ro = !!v; const arts = PA.arts(p);
     const tabCount = { Artifacts: arts.length, Triggers: triggersOf(p).length, Dependencies: p.deps.sdk.length + p.deps.other.length, Attributes: p.agentAttrs.length };
@@ -117,26 +123,26 @@
     const head = `<div class="pa-ovh"><div class="pa-ovt"><div><div class="pa-ovtitle"><h1>${esc(p.name)}</h1>${v ? `<b class="pa-vbig">${esc(v.v)}</b>${stateTag(v)}${v.state === 'Deployed' ? '<span class="pa-vtag act">Active</span>' : ''}` : ''}</div><div class="pa-ovdesc">${esc(p.desc || '')}</div></div><span class="grow"></span>
       ${envs.length ? `<span class="pa-depin">Deployed in <ui5-link id="paEnvs" data-cb="${cb(el => showMenu(el, envs.map(n => { const e = B().envs.find(x => x.name === n) || {}; return { label: n, icon: 'switch-views', fn: () => go(SB.H(`control/environments/${e.id || ''}`)) }; })))}">Environments <ui5-icon name="slim-arrow-down"></ui5-icon></ui5-link></span>` : ''}
       <ui5-button design="Transparent" icon="history" tooltip="Version history" data-cb="${cb(() => historyDlg(p))}"></ui5-button><ui5-button design="Transparent" icon="refresh" tooltip="Refresh" data-cb="${cb(() => { render(); toast('Project refreshed'); })}"></ui5-button></div>
-      ${U.hdr ? `<div class="pa-facts">${PA.kicon('Process', 'xl')}
+      ${U.hdr ? `<div class="pa-facts">${PA.kicon(isJ(p) ? 'Joule Skill' : 'Process', 'xl')}
         <div><h4>Update</h4><div><ui5-label show-colon>Last Updated On</ui5-label> ${fmtL(p.modified || p.created)}</div><div><ui5-label show-colon>By</ui5-label> ${esc(who(p.modBy || p.createdBy || ME()))}</div></div>
         <div><h4>Creation</h4><div><ui5-label show-colon>Created On</ui5-label> ${fmtL(p.created || Date.now())}</div><div><ui5-label show-colon>By</ui5-label> ${esc(who(p.createdBy || ME()))}</div></div>
         <div><h4>Bundle Size</h4><div><ui5-label show-colon>Project Size</ui5-label> ${kb(size)}</div><div><ui5-label show-colon>Estimated Package Size</ui5-label> ${kb(Math.round(size * 0.83))}</div></div>
         ${p.agent ? `<div><h4>&nbsp;</h4><div><ui5-label>Agent version</ui5-label></div><div>${esc(p.agent.ver)}</div></div>` : ''}
         <div><h4>&nbsp;</h4><div><ui5-label>Collaborators</ui5-label></div><div class="pa-avs">${(p.members || [{ email: ME() }]).map(m => `<ui5-avatar size="XS" initials="${esc(m.email.slice(0, 2).toUpperCase())}" color-scheme="Accent${m.email === ME() ? 6 : 2}" tooltip="${esc(m.email)}"></ui5-avatar>`).join('')}</div></div></div>` : ''}
       <div class="pa-hdrtog"><ui5-button icon="${U.hdr ? 'slim-arrow-up' : 'slim-arrow-down'}" tooltip="${U.hdr ? 'Collapse Header' : 'Expand Header'}" data-cb="${cb(() => { U.hdr = !U.hdr; render(); })}"></ui5-button></div>
-      <div class="pa-otabs">${OTABS.filter(t => t !== 'Agent Version' || p.agent || arts.some(a => a.kind === 'Automation')).map(t => `<span class="pa-otab ${U.otab === t ? 'on' : ''}" data-cb="${cb(() => { U.otab = t; render(); })}">${tabLabel(t)}</span>`).join('')}</div></div>`;
+      <div class="pa-otabs">${(isJ(p) ? OTABS_J : OTABS).filter(t => t !== 'Agent Version' || p.agent || arts.some(a => a.kind === 'Automation')).map(t => `<span class="pa-otab ${U.otab === t ? 'on' : ''}" data-cb="${cb(() => { U.otab = t; render(); })}">${tabLabel(t)}</span>`).join('')}</div></div>`;
     const body = { Artifacts: artTab, Triggers: trigTab, Dependencies: depTab, Members: memTab, 'Environment Variables': varTab, 'Agent Version': agentTab, Attributes: attrTab }[U.otab] || artTab;
-    return frame(p, null, `<div class="pa-ov">${head}<div class="pa-ovc">${learn(ro ? `You are looking at the released version <b>${esc(v.v)}</b>. Released versions are read-only: <b>Deploy</b> it to an environment, or switch back to <b>Editable</b> with the arrow next to the project name to keep working.` : 'The project <b>Overview</b> lists the artifacts of a business process project: processes, forms, decisions, data types, automations and more. <b>Create</b> adds one, a click opens it in its own tab. When the Design Console shows no errors, <b>Release</b> freezes a version; open that version with the arrow next to the project name and <b>Deploy</b> it.', 'docs')}${body(p, ro)}</div></div>`);
+    return frame(p, null, `<div class="pa-ov">${head}<div class="pa-ovc">${learn(ro ? `You are looking at the released version <b>${esc(v.v)}</b>. Released versions are read-only: <b>Deploy</b> it to an environment, or switch back to <b>Editable</b> with the arrow next to the project name to keep working.` : isJ(p) ? 'A <b>Joule Agent and Skill</b> project holds <b>Joule skills</b> (fixed flows that Joule starts when a request matches the skill description) and <b>Joule agents</b> (expertise, instructions, models and tools; the agent plans its own steps). <b>Test</b> deploys the saved project to a test environment and opens a Joule chat with a timeline of every step. <b>Release</b> freezes a version; open it with the arrow next to the project name and <b>Deploy</b> it to a shared or standalone environment so that Joule users can use it.' : 'The project <b>Overview</b> lists the artifacts of a business process project: processes, forms, decisions, data types, automations and more. <b>Create</b> adds one, a click opens it in its own tab. When the Design Console shows no errors, <b>Release</b> freezes a version; open that version with the arrow next to the project name and <b>Deploy</b> it.', 'docs')}${body(p, ro)}</div></div>`);
   }
 
   function artTab(p, ro) {
     const q = U.q.toLowerCase(); const arts = PA.arts(p).filter(a => !q || (a.name + ' ' + a.desc + ' ' + a.kind).toLowerCase().includes(q));
     const isAuto = p.type === 'Automation';
-    const create = isAuto ? ['Automation', 'Data Type', 'File'] : ['Process', 'Automation', 'Form', 'Approval Form', 'Decision', 'Data Type', 'Notification Template', 'File'];
+    const create = isJ(p) ? ['Joule Skill', 'Joule Agent', 'Data Type'] : isAuto ? ['Automation', 'Data Type', 'File'] : ['Process', 'Automation', 'Form', 'Approval Form', 'Decision', 'Data Type', 'Notification Template', 'File'];
     const tools = ro ? '' : `<ui5-button design="Transparent" icon="paste" tooltip="Paste" ${U.clip ? '' : 'disabled'} data-cb="${cb(() => paste(p))}"></ui5-button>
-      ${isAuto ? '' : `<ui5-button design="Transparent" icon="ai" id="paGen" data-cb="${cb(() => generateDlg(p))}">Generate</ui5-button>`}
+      ${isAuto ? '' : `<ui5-button design="Transparent" icon="ai" id="paGen" data-cb="${cb(() => isJ(p) ? SB.joule.vibe(p) : generateDlg(p))}">Generate</ui5-button>`}
       <ui5-button id="paCreate" design="Emphasized" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, create.map(k => ({ label: k, icon: KIND[k].i === 'chev' ? 'process' : KIND[k].i, fn: () => createDlg(p, k) }))))}">Create</ui5-button>
-      <ui5-button id="paImport" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, [...(isAuto ? [] : [{ label: 'Process (BPMN File)', icon: 'process', fn: () => importDlg(p, 'bpmn') }, { label: 'SAPUI5 Form', icon: 'form', fn: () => importDlg(p, 'ui5') }]), { label: 'Data Type from Excel', icon: 'excel-attachment', fn: () => importDlg(p, 'xlsx') }, { label: 'File', icon: 'document', fn: () => importDlg(p, 'file') }]))}">Import</ui5-button>`;
+      <ui5-button id="paImport" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, [...(isAuto || isJ(p) ? [] : [{ label: 'Process (BPMN File)', icon: 'process', fn: () => importDlg(p, 'bpmn') }, { label: 'SAPUI5 Form', icon: 'form', fn: () => importDlg(p, 'ui5') }]), { label: 'Data Type from Excel', icon: 'excel-attachment', fn: () => importDlg(p, 'xlsx') }, ...(isJ(p) ? [] : [{ label: 'File', icon: 'document', fn: () => importDlg(p, 'file') }])]))}">Import</ui5-button>`;
     const rows = arts.map(a => `<div class="pa-arow ${a.active === false ? 'off' : ''}" data-cb="${cb((el, e) => { if (e.target.closest('.pa-more')) return; PA.openArt(p, a); })}">
       <span class="pa-an">${PA.kicon(a.kind, 'md')}<ui5-link>${esc(a.name)}</ui5-link></span><span>${esc(a.desc || '')}</span><span>${esc(a.kind)}${a.active === false ? ' <span class="pa-vtag">Deactivated</span>' : ''}</span><span>${ago(a.modified)}</span><span>${esc(who(a.by))}</span><span>${fmtL(a.created)}</span>
       <span>${ro ? '' : `<ui5-button class="pa-more" design="Transparent" icon="overflow" tooltip="More" data-cb="${cb(el => artMenu(p, a, el))}"></ui5-button>`}</span></div>`).join('');
@@ -159,15 +165,15 @@
   function trigTab(p, ro) {
     const v = curVer(p); const dep = v && v.state === 'Deployed';
     const l = triggersOf(p).filter(x => !U.tq || x.t.name.toLowerCase().includes(U.tq.toLowerCase()));
-    const ICON = { Form: 'form', API: 'internet-browser', Event: 'bell', Scheduled: 'fob-watch' };
+    const ICON = { Form: 'form', API: 'internet-browser', Event: 'bell', Scheduled: 'fob-watch', Scenario: 'da' };
     return `<div class="pa-card"><div class="pa-ch"><h3>Triggers</h3><ui5-input class="pa-search" placeholder="Search..." value="${esc(U.tq)}" show-clear-icon data-chg="${cb(el => { U.tq = el.value; render(); })}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>
       <div class="pa-tgrid pa-ahead"><span>Name</span><span>Type</span><span>Executing</span><span></span></div>
-      ${l.map(({ t, a }) => `<div class="pa-tgrid pa-trow ${t.active === false ? 'off' : ''}"><span class="pa-an"><span class="pa-ki green md"><ui5-icon name="${ICON[t.kind] || 'action'}"></ui5-icon></span><ui5-link data-cb="${cb(() => { U.sel[a.id] = 'trigger:' + t.id; PA.openArt(p, a); })}">${esc(t.name)}</ui5-link></span><span>${esc(t.kind === 'Event' ? 'Event Trigger' : t.kind + ' Trigger')}</span><span class="pa-an">${PA.kicon('Process', 'md')}${esc(a.name)}</span>
+      ${l.map(({ t, a }) => `<div class="pa-tgrid pa-trow ${t.active === false ? 'off' : ''}"><span class="pa-an"><span class="pa-ki green md"><ui5-icon name="${ICON[t.kind] || 'action'}"></ui5-icon></span><ui5-link data-cb="${cb(() => { U.sel[a.id] = 'trigger:' + t.id; PA.openArt(p, a); })}">${esc(t.name)}</ui5-link></span><span>${esc(t.kind === 'Event' ? 'Event Trigger' : t.kind === 'Scenario' ? 'When a scenario is called' : t.kind + ' Trigger')}</span><span class="pa-an">${PA.kicon(a.kind, 'md')}${esc(a.name)}</span>
         <span>${dep && t.kind === 'Form' ? `<ui5-button design="Transparent" icon="action" class="pa-openform" data-cb="${cb(() => PA.runForm(p, v, a, t))}">Open Form</ui5-button>` : ''}${dep && t.kind === 'API' ? `<ui5-button design="Transparent" icon="copy" data-cb="${cb(() => apiInfo(p, a, t))}">API Details</ui5-button>` : ''}
-        ${ro ? '' : `<ui5-button class="pa-more" design="Transparent" icon="overflow" tooltip="More" data-cb="${cb(el => showMenu(el, [{ label: 'Edit', fn: () => form({ title: 'Edit Trigger', size: 'sm', fields: [{ name: 'name', label: 'Name', req: true, value: t.name, validate: x => x.length > 64 ? 'The trigger name cannot be longer than 64 characters' : '' }, { name: 'desc', label: 'Description', type: 'textarea', value: t.desc || '' }], submit: 'Save', onSubmit: x => { t.name = x.name; t.desc = x.desc; PA.touch(p, a); commit('Trigger updated'); } }) },
+        ${ro || t.kind === 'Scenario' ? '' : `<ui5-button class="pa-more" design="Transparent" icon="overflow" tooltip="More" data-cb="${cb(el => showMenu(el, [{ label: 'Edit', fn: () => form({ title: 'Edit Trigger', size: 'sm', fields: [{ name: 'name', label: 'Name', req: true, value: t.name, validate: x => x.length > 64 ? 'The trigger name cannot be longer than 64 characters' : '' }, { name: 'desc', label: 'Description', type: 'textarea', value: t.desc || '' }], submit: 'Save', onSubmit: x => { t.name = x.name; t.desc = x.desc; PA.touch(p, a); commit('Trigger updated'); } }) },
           { label: t.active === false ? 'Activate' : 'Deactivate', fn: () => { t.active = t.active === false; PA.touch(p, a); commit(t.active ? 'Trigger activated. It is deployed with the next deployment.' : 'Trigger deactivated. It is not deployed.'); } },
           { label: 'Delete', fn: () => confirmDlg('Delete Trigger', `Delete the trigger <b>${esc(t.name)}</b>?`, () => { a.triggers = a.triggers.filter(x => x !== t); PA.touch(p, a); commit('Trigger deleted'); }, 'Delete', true) }]))}"></ui5-button>`}</span></div>`).join('') || `<div class="pa-empty">${illus('NoEntries', 'There are no triggers yet', 'Add a trigger in the process editor: Add a Trigger on the trigger tile.', '', 'Spot')}</div>`}
-      ${dep ? '' : '<div class="pa-note">Form triggers can be opened and API triggers called once a version is deployed. Scheduled and event triggers are activated per environment in Control Tower &gt; Environments &gt; Triggers.</div>'}</div>`;
+      ${dep || isJ(p) ? '' : '<div class="pa-note">Form triggers can be opened and API triggers called once a version is deployed. Scheduled and event triggers are activated per environment in Control Tower &gt; Environments &gt; Triggers.</div>'}</div>`;
   }
   function apiInfo(p, a, t) {
     const env = (curVer(p).envs || [])[0] || 'Public';
@@ -216,11 +222,12 @@
     const k = KIND[kind]; const firstAuto = kind === 'Automation' && !p.artifacts.some(a => a.kind === 'Automation') && !p.agentSet;
     const fields = [{ name: 'name', label: 'Name', req: true, placeholder: k.ph, validate: x => p.artifacts.some(a => a.kind === kind && a.name.toLowerCase() === x.trim().toLowerCase()) ? `A ${kind.toLowerCase()} with this name already exists` : '' },
       { name: 'ident', label: 'Identifier', req: true, placeholder: k.id, validate: x => !/^[A-Za-z_][\w]*$/.test(x) ? 'Use letters, digits and underscores, starting with a letter' : '' },
-      { name: 'desc', label: 'Description', placeholder: k.d }];
+      { name: 'desc', label: 'Description', type: kind.startsWith('Joule') ? 'textarea' : undefined, req: kind.startsWith('Joule'), placeholder: k.d, hint: kind === 'Joule Skill' ? 'Joule uses the description to identify and trigger the skill. Write it in English and include all relevant key words, e.g. "Get today\'s local weather forecast".' : '' }];
+    if (kind === 'Joule Agent' && !(B().agentBuilder || {}).on) { infoDlg('Create Joule Agent', `<p>Joule agents need the AI agent builder. An administrator switches it on in Control Tower &gt; AI Agent Builder Activation.</p><ui5-button design="Emphasized" data-cb="${cb(() => { $$('ui5-dialog').forEach(d => d.open = false); go(SB.H('control/ai-agent-builder-activation')); })}">Open Control Tower</ui5-button>`); return; }
     if (kind === 'Notification Template') fields.push({ name: 'evt', label: 'Associated Event', type: 'select', placeholder: false, options: ['None', 'Task Created', 'Task Updated', 'Task Completed', 'Task Due Date Approaching', 'Task Overdue'] }, { name: 'based', label: 'Based on Template', type: 'select', options: () => ['', ...p.artifacts.filter(a => a.kind === kind).map(a => a.name)] });
     if (kind === 'Automation') { if (firstAuto) fields.unshift({ name: 'agent', label: 'Minimal agent version', type: 'select', placeholder: false, options: ['3.28', '3.27', '3.26', '3.25'], hint: 'The automation can only be run by an agent with this version or a higher one. You choose it once per project; change it later in the project settings.' }); fields.push({ name: 'sub', label: 'Can only be started from another automation', type: 'switch' }); }
     if (kind === 'File') fields.push({ name: 'file', label: 'File', type: 'file', req: true, hint: 'Files can be read by automations, for example an Excel template. Maximum 20 MB.' });
-    form({ title: `Create ${kind === 'Notification Template' ? 'Notification Template' : kind}`, size: 'sm', fields, submit: 'Create', live: (x, n) => n === 'name' ? { ident: identOf(x.name) } : null,
+    form({ title: `Create ${kind === 'Notification Template' ? 'Notification Template' : kind}`, size: 'sm', fields, intro: kind === 'Joule Agent' ? '<ui5-message-strip design="Information" hide-close-button>Enter a description to help identify the AI agent. Provide information about its capabilities, objectives, and the tasks it can perform. Make sure you include relevant key words.</ui5-message-strip>' : '', submit: 'Create', live: (x, n) => n === 'name' ? { ident: identOf(x.name) } : null,
       onSubmit: x => {
         const extra = {}; if (x.evt) extra.evt = x.evt; if (x.sub) extra.subOnly = true;
         if (kind === 'File') extra.file = { name: x.file__name || 'file', size: String(x.file || '').length, at: Date.now() };
@@ -259,7 +266,7 @@
 
   /* ---------- release, version history, deploy, undeploy ---------- */
   function releaseDlg(p) {
-    const iss = allIssues(p);
+    const iss = errOnly(allIssues(p));
     if (iss.length) { U.cons = true; render(); infoDlg('Release Project', `<ui5-message-strip design="Negative" hide-close-button>The project can't be released because it has ${plural(iss.length, 'error')}. Fix the errors listed in the Design Console first.</ui5-message-strip><ul class="pa-ilist">${iss.slice(0, 8).map(i => `<li><b>${esc(i.art.name)}</b> ${esc(i.where ? i.where + ': ' : '')}${esc(i.msg)}</li>`).join('')}</ul>`); return; }
     if (p.artifacts.some(a => a._dirty)) { infoDlg('Release Project', '<ui5-message-strip design="Critical" hide-close-button>Some artifacts have unsaved changes (marked with *). Save them first: only saved changes are released.</ui5-message-strip>'); return; }
     const first = !p.versions.length; const hasAuto = p.artifacts.some(a => a.kind === 'Automation');
@@ -293,8 +300,8 @@
       const depV = e => p.versions.find(x => (x.envs || []).includes(e.name));
       const here = pick && depV(pick);
       if (step === 1) d.innerHTML = `<ui5-input id="depQ" class="pa-wide" placeholder="Search" value="${esc(q)}" show-clear-icon><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input>
-        <div class="pa-envs">${envs.map(e => { const dv = depV(e); return `<div class="pa-env ${pick === e ? 'on' : ''}" data-id="${esc(e.id)}"><ui5-radio-button name="depEnv" ${pick === e ? 'checked' : ''}></ui5-radio-button><div><span class="ct-etag c-${esc((e.color || 'Grey').toLowerCase())}">${esc(e.name)}</span><div class="small">${esc(e.desc || '')}</div>${dv ? `<div class="small"><b>Deployed version: ${esc(dv.v)}</b></div>` : ''}</div></div>`; }).join('') || '<p class="muted">No environment matches.</p>'}</div>
-        <div slot="footer" class="dlg-foot">${here ? `<ui5-button design="Emphasized" id="depGo">${here === v ? 'Redeploy' : here.v < v.v ? 'Upgrade' : 'Downgrade'}</ui5-button><ui5-button design="Negative" id="depUn">Undeploy</ui5-button>` : `<ui5-button design="Emphasized" id="depGo" ${pick ? '' : 'disabled'}>${destVars.length ? 'Next' : 'Deploy'}</ui5-button>`}<ui5-button design="Transparent" id="depX">Cancel</ui5-button></div>`;
+        ${isJ(p) && pick && pick.type === 'Public' ? '<ui5-message-strip design="Negative" hide-close-button>This project cannot be deployed to the Public environment because it contains Joule artifacts. Choose a shared or standalone environment.</ui5-message-strip>' : ''}<div class="pa-envs">${envs.map(e => { const dv = depV(e); return `<div class="pa-env ${pick === e ? 'on' : ''}" data-id="${esc(e.id)}"><ui5-radio-button name="depEnv" ${pick === e ? 'checked' : ''}></ui5-radio-button><div><span class="ct-etag c-${esc((e.color || 'Grey').toLowerCase())}">${esc(e.name)}</span><div class="small">${esc(e.desc || '')}</div>${dv ? `<div class="small"><b>Deployed version: ${esc(dv.v)}</b></div>` : ''}</div></div>`; }).join('') || '<p class="muted">No environment matches.</p>'}</div>
+        <div slot="footer" class="dlg-foot">${here ? `<ui5-button design="Emphasized" id="depGo">${here === v ? 'Redeploy' : here.v < v.v ? 'Upgrade' : 'Downgrade'}</ui5-button><ui5-button design="Negative" id="depUn">Undeploy</ui5-button>` : `<ui5-button design="Emphasized" id="depGo" ${pick && !(isJ(p) && pick.type === 'Public') ? '' : 'disabled'}>${destVars.length ? 'Next' : 'Deploy'}</ui5-button>`}<ui5-button design="Transparent" id="depX">Cancel</ui5-button></div>`;
       else d.innerHTML = `<h3 class="pa-dh">Define Variables</h3><p>Set the destination for each destination variable of the project in <b>${esc(pick.name)}</b>. Destinations must be added to the environment in Control Tower first.</p>
         ${destVars.map(x => { const opts = (B().dests || []).filter(dd => (dd.envs || []).includes('All Environments') || (dd.envs || []).includes(pick.name)); return `<div class="pa-form2"><ui5-label required show-colon>${esc(x.ident)}</ui5-label><ui5-select class="depVar" data-k="${esc(x.ident)}"><ui5-option value="">Select a destination</ui5-option>${opts.map(o => `<ui5-option value="${esc(o.name)}" ${vals[x.ident] === o.name ? 'selected' : ''}>${esc(o.name)}</ui5-option>`).join('')}</ui5-select></div>`; }).join('')}<div id="depErr" class="sb-err"></div>
         <div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="depBack">Previous</ui5-button><ui5-button design="Emphasized" id="depGo">Deploy</ui5-button><ui5-button design="Transparent" id="depX">Cancel</ui5-button></div>`;
@@ -305,7 +312,7 @@
       $('#depBack', d)?.addEventListener('click', () => { step = 1; draw(); });
       $('#depUn', d)?.addEventListener('click', () => { close(); confirmDlg('Undeploy', `Undeploy version <b>${esc(here.v)}</b> from <b>${esc(pick.name)}</b>? Its environment variables and triggers in this environment are deleted, and runtime data of visibility scenarios is removed.`, () => { here.envs = here.envs.filter(n => n !== pick.name); if (!here.envs.length) here.state = 'Released'; syncStatus(p); commit(`Version ${here.v} undeployed from ${pick.name}`); }, 'Undeploy', true); });
       $('#depGo', d).addEventListener('click', () => {
-        if (!pick) return;
+        if (!pick || (isJ(p) && pick.type === 'Public')) return;
         if (step === 1 && destVars.length) { step = 2; draw(); return; }
         if (step === 2 && destVars.some(x => !vals[x.ident])) { $('#depErr', d).textContent = 'Select a destination for every variable.'; return; }
         p.versions.forEach(x => { if (x !== v && (x.envs || []).includes(pick.name)) { x.envs = x.envs.filter(n => n !== pick.name); if (!x.envs.length) x.state = 'Released'; } });
@@ -324,7 +331,7 @@
     const ro = PA.ro(p);
     const draw = () => {
       let body = '';
-      if (tab === 'General') body = `<div class="pa-form2"><ui5-label show-colon>Name</ui5-label><ui5-input readonly value="${esc(p.name)}"></ui5-input><ui5-label show-colon>Description</ui5-label><ui5-textarea readonly value="${esc(p.desc || '')}"></ui5-textarea><ui5-label show-colon>Type</ui5-label><span>${esc(p.type === 'Process' ? 'Business Process' : p.type)}</span><ui5-label show-colon>Created</ui5-label><span>${fmtL(p.created || Date.now())} by ${esc(who(p.createdBy || ME()))}</span></div><p class="pa-note">The name and description can only be changed in the lobby.</p>`;
+      if (tab === 'General') body = `<div class="pa-form2"><ui5-label show-colon>Name</ui5-label><ui5-input readonly value="${esc(p.name)}"></ui5-input><ui5-label show-colon>Description</ui5-label><ui5-textarea readonly value="${esc(p.desc || '')}"></ui5-textarea><ui5-label show-colon>Type</ui5-label><span>${esc(p.type === 'Process' ? 'Business Process' : isJ(p) ? 'Joule Agent and Skill (Joule Studio, classic edition)' : p.type)}</span><ui5-label show-colon>Created</ui5-label><span>${fmtL(p.created || Date.now())} by ${esc(who(p.createdBy || ME()))}</span></div><p class="pa-note">The name and description can only be changed in the lobby.</p>`;
       if (tab === 'Share') body = `${(p.members || []).map(m => `<div class="pa-hrow"><b>${esc(m.email)}</b> <span class="small">${esc(m.auth)}</span></div>`).join('')}<p class="pa-note">Members are managed in the lobby: open the project details and choose Members.</p>`;
       if (tab === 'Environment Variables') body = varTab(p, ro);
       if (tab === 'Agent Version') body = agentTab(p, ro);
@@ -360,6 +367,7 @@
     norm(p);
     if (U.ver[p.id] && !curVer(p)) delete U.ver[p.id];
     const aid = ctx.parts[2];
+    if (aid === 'test' && isJ(p)) return SB.joule.testPage(p);
     if (aid) {
       const a = PA.arts(p).find(x => x.id === aid);
       if (!a) return frame(p, null, illus('NoData', 'Artifact not found', 'It is not part of this version.', '', 'Scene'));

@@ -433,6 +433,9 @@
   }
 
   SB.ACT_SPECS = SPECS;
+  /* used by Joule skills to call an action at runtime: a fake call through the action's own test logic */
+  SB.actSim = (x, a, vals) => { const c = U.conn; U.conn = 'Manual'; try { return runTest(x, a, { vals: Object.assign({}, vals), body: Object.fromEntries(Object.entries(vals || {}).filter(([k]) => !a.input.params.some(p => p.key === k))), url: 'https://' + String(x.dest || 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.example.com' }); } finally { U.conn = c; } };
+  SB.actMk = mkAction; SB.actOps = opsOf; SB.actEnsure = () => { SB.ensure(); ensure(); };
   SB.pages.actions = ctx => { SB.ensure(); ensure(); const id = ctx.parts[1]; return id ? editor(id) : listPage('actions'); };
   SB.pages.action = ctx => { go(H('actions/' + (ctx.parts[1] || ''))); return { full: true, html: '' }; };
   SB.pages.events = ctx => { SB.ensure(); ensure(); const id = ctx.parts[1]; return id ? eventEditor(id) : listPage('events'); };

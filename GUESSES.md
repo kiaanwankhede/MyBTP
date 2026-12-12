@@ -42,3 +42,11 @@ reconstructed from public SAP tutorials or general knowledge and may differ from
 - Automation steps, test runs and agent connection are simulated: no desktop agent runs, and the Test Console output is generated.
 - Decision rules are evaluated by a small built-in engine (comparisons, ranges, lists); real SAP supports more expression types.
 - "Generate" (AI) builds a process from keywords in the text, not from a real model.
+
+## Joule Studio, classic edition (js/sb-joule.js)
+- Sources: SAP Help "Joule Studio, classic edition" (skills, activities, responses, formulas, variables, conditions, agents, tools, MCP servers, testing, vibe coding) and tutorial screenshots in MyNotes (t23-*, t24-*, studio-*).
+- Joule in MyBTP is rule based: scenario selection scores words of the request against skill and agent names and descriptions; input slots are filled from simple patterns (numbers, capitalised names, "status requested"). The real Joule uses an LLM.
+- Agents plan with keyword matching and call skills, the calculator or document tools; answers without a matching tool come from the practice model.
+- Message types follow SAP Help (Text, Illustrated Message, List, Card, plus Status Update and Confirmation). Image choices and the list of illustrations are guessed.
+- Model names per provider are taken from screenshots and help (postfixes Minimal, Low, Auto); the exact list in a real tenant differs by region.
+- The Joule (vibe coding) dialog builds an agent proposal from the project's skills; the real one uses generative AI.

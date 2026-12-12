@@ -430,7 +430,7 @@ const SB = window.SB = { pages: {}, ui: { view: 'All Projects', q: '', filterBar
   Products.build = Object.assign({}, OLD, {
     shell: 'build',
     // editors (project, action and event projects) use the whole width, like the real tools
-    sub: ctx => ctx.parts[0] === 'project' && ['Process', 'Automation'].includes(((B().projects || []).find(x => x.id === ctx.parts[1]) || {}).type) ? 'Process Automation' : '',
+    sub: ctx => { if (ctx.parts[0] !== 'project') return ''; const t = ((B().projects || []).find(x => x.id === ctx.parts[1]) || {}).type; return ['Process', 'Automation'].includes(t) ? 'Process Automation' : t === 'Joule Agent and Skill' ? 'Joule Studio, classic edition' : ''; },
     nav: ctx => ctx && (ctx.parts[0] === 'project' || ((ctx.parts[0] === 'actions' || ctx.parts[0] === 'events') && ctx.parts[1])) ? null : [{ label: 'Lobby', icon: 'home', href: H('lobby'), match: H('lobby') },
       { label: 'Connectors', icon: 'connected', open: true, children: [{ label: 'Actions', href: H('actions') }, { label: 'Events', href: H('events') }, { label: 'Automation SDK', href: H('sdk') }] },
       { label: 'Store', icon: 'retail-store', href: H('store') }, { label: 'Monitoring', icon: 'trend-up', href: H('monitoring') }, { label: 'Control Tower', icon: 'wrench', href: H('control') }],
