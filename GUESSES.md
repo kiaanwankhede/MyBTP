@@ -107,3 +107,10 @@ Sources: SAP Help (Managing Spaces, Create Spaces, Managing Space Quota Plans, A
 Sources: SAP Help (HTML5 Application Repository: Deploying, Consuming, Redeploying and Undeploying Content; Managed Application Router), SAP Community answer that the page shows the subaccount's HTML5 Application Repository content. No public screenshot of the page was found.
 - The table columns (Application Name, Version, Business Solution, Visibility, Last Changed), the business solution filter, the "Show All Versions" switch and the details dialog are MyBTP's design from the documented app metadata; the real page may differ.
 - The seeded apps (Manage Products, Bookshop, Leave Requests) and their data are examples; opening an app shows a small list report in a browser-like frame.
+
+## Cockpit: Destinations
+Sources: SAP Help, Connectivity / Destination Service (Replacement of the Old Destinations Editor, Using the Destinations Editor in the Cockpit, Create HTTP/RFC/LDAP/TCP/MAIL Destinations, Destinations Pointing to Service Instances, Check the Availability of a Destination, Duplicate, Edit and Delete, Import, Export, HTTP Destinations and each authentication type) with its screenshots.
+- Fields per authentication type follow the property names in SAP Help; optional SAML attributes beyond Name ID Format are left to Additional Properties.
+- Check Connection is simulated: Internet URLs answer "200: OK" unless they are private hosts; on-premise checks look at the Cloud Connectors page (Location ID, system mappings).
+- The "Consumed By" card is MyBTP's own help for learners; the real detail view does not have it.
+- Bulk export downloads a .zip archive, as in SAP Help; the import accepts JSON, simple YAML and .properties files.

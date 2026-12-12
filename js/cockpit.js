@@ -387,7 +387,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   function saPage(sa, p, extra, ctx) {
     const c = crumb(sa);
     if (window.Cockpit.SAP[p]) return withC(c, window.Cockpit.SAP[p](sa, extra, ctx));
-    const map = { overview: saOverview, marketplace: extra ? svcDetail : marketplace, instances: extra ? instDetail : instances, spaces: spaces, space: spaceDetail, destinations, connectors,
+    const map = { overview: saOverview, marketplace: extra ? svcDetail : marketplace, instances: extra ? instDetail : instances, spaces: spaces, space: spaceDetail, connectors,
       users: s => usersPage(s, 'Subaccount', s.name), rcs: s => rcsPage(s, 'Subaccount', s.name, 'sa'), rc: (s, e) => rcDetail(s, e, 'sa'), roles: saRoles, trust: saTrust, settings: saSettings, entitlements: s => learn('Assign quota from the global account to this subaccount. Then the service shows up as creatable in the Service Marketplace.') + head(`Subaccount: ${esc(s.name)} - Entitlements`) + entEditor(s, 'sa-' + s.id), usage: saUsage, noaccess };
     const fn = map[p]; return c + (fn ? fn(sa, extra, ctx) : missing());
   }
@@ -535,35 +535,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   }
   function connectors() { return learn('Cloud Connectors are installed on-premise and connect <b>to</b> the subaccount; they are not created here. Once connected, they show here with their Location ID.') + head('Cloud Connectors') + '<div class="empty card">No Cloud Connectors are connected to this subaccount.</div>'; }
 
-  function destinations(sa) {
-    return learn('A <b>destination</b> stores a target URL and how to authenticate. SAP Build, Joule Studio and apps call systems by destination name. Extra properties such as <span class="mono">sap.processautomation.enabled=true</span> make it visible to SAP Build.') +
-      head(`Subaccount: ${esc(sa.name)} - Destinations`, menuBtn('Create Destination', [{ label: 'From Scratch', fn: () => editDest(sa) }, { label: 'From File', fn: () => importDest(sa) }, { label: 'From Service Instance', fn: () => toast('Pick a service instance: not simulated') }], 'primary')) +
-      table([{ h: 'Name', f: d => `<b>${esc(d.name)}</b>` }, { h: 'Type', f: d => esc(d.type) }, { h: 'URL', f: d => `<span class="mono small">${esc(d.url)}</span>` }, { h: 'Proxy Type', f: d => esc(d.proxy) }, { h: 'Authentication', f: d => esc(d.auth) },
-        { h: 'Actions', f: d => `<a data-cb="${cb(() => checkConn(sa, d))}">Check Connection</a> · <a data-cb="${cb(() => editDest(sa, d))}">Edit</a> · <a data-cb="${cb(() => { const blob = new Blob([JSON.stringify(d, null, 2)]); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = d.name; a.click(); })}">Export</a> · <a data-cb="${cb(() => { sa.dests = sa.dests.filter(x => x !== d); commit('Deleted'); })}">Delete</a>` }], sa.dests, { empty: 'No destinations' });
-  }
-  function checkConn(sa, d) {
-    const ok = d.proxy !== 'OnPremise' || sa.connectors.length;
-    infoDlg('Check Connection', ok ? `<div class="banner ok">Connection to "${esc(d.name)}" established. Response returned: "200: OK"</div>` : `<div class="banner err">Failed to reach "${esc(d.name)}". No Cloud Connector with this Location ID is connected to the subaccount.</div>`);
-  }
-  function editDest(sa, d) {
-    const AUTH = ['NoAuthentication', 'BasicAuthentication', 'OAuth2ClientCredentials', 'OAuth2SAMLBearerAssertion', 'OAuth2UserTokenExchange', 'OAuth2JWTBearer', 'OAuth2Password', 'PrincipalPropagation', 'ClientCertificateAuthentication', 'SAMLAssertion'];
-    form({ title: d ? `Edit ${d.name}` : 'Create New Destination', size: 'wide', values: d ? { name: d.name, type: d.type, desc: d.desc, url: d.url, proxy: d.proxy, auth: d.auth, props: (d.props || []).map(p => `${p.k}=${p.v}`).join('\n') } : { type: 'HTTP', proxy: 'Internet', auth: 'NoAuthentication' },
-      fields: [{ name: 'name', label: 'Name', req: true, readonlyIf: () => !!d }, { name: 'type', label: 'Type', type: 'select', placeholder: false, options: ['HTTP', 'RFC', 'LDAP', 'MAIL', 'TCP'] }, { name: 'desc', label: 'Description' },
-        { name: 'url', label: 'URL', req: true, show: v => v.type === 'HTTP' }, { name: 'proxy', label: 'Proxy Type', type: 'select', placeholder: false, show: v => v.type === 'HTTP', options: ['Internet', 'OnPremise', 'PrivateLink'] },
-        { name: 'loc', label: 'Location ID', show: v => v.proxy === 'OnPremise', hint: 'Must match the Location ID of the Cloud Connector.' },
-        { name: 'auth', label: 'Authentication', type: 'select', placeholder: false, show: v => v.type === 'HTTP', options: AUTH },
-        { name: 'user', label: 'User', show: v => ['BasicAuthentication', 'OAuth2Password'].includes(v.auth) }, { name: 'pw', label: 'Password', type: 'password', show: v => ['BasicAuthentication', 'OAuth2Password'].includes(v.auth) },
-        { name: 'cid', label: 'Client ID', show: v => v.auth.startsWith('OAuth2') }, { name: 'csec', label: 'Client Secret', type: 'password', show: v => v.auth.startsWith('OAuth2') },
-        { name: 'tsut', label: 'Token Service URL Type', type: 'radio', value: 'Dedicated', show: v => v.auth.startsWith('OAuth2'), options: ['Dedicated', 'Common'] }, { name: 'tsu', label: 'Token Service URL', show: v => v.auth.startsWith('OAuth2') },
-        { name: 'jdk', label: 'Use default JDK truststore', type: 'checkbox', value: true },
-        { name: 'props', label: 'Additional Properties (one key=value per line)', type: 'textarea', mono: true, placeholder: 'sap.processautomation.enabled=true\nsap.applicationdevelopment.actions.enabled=true\nHTML5.DynamicDestination=true' }],
-      submit: d ? 'Save' : 'Create',
-      onSubmit: v => { const o = { name: v.name, type: v.type, desc: v.desc, url: v.url, proxy: v.proxy, auth: v.auth, props: v.props.split('\n').filter(l => l.includes('=')).map(l => ({ k: l.split('=')[0].trim(), v: l.split('=').slice(1).join('=').trim() })) };
-        if (d) Object.assign(d, o); else { if (sa.dests.some(x => x.name === v.name)) return 'A destination with this name exists'; sa.dests.push(o); } commit(d ? 'Saved' : 'Destination created'); } });
-  }
-  function importDest(sa) {
-    form({ title: 'Import Destination', fields: [{ name: 'file', label: 'Destination file (JSON or properties)', type: 'file', req: true, fileLabel: v => v.file__name }], submit: 'Import', onSubmit: v => { let o; try { o = JSON.parse(v.file); } catch (e) { o = { name: (v.file__name || 'imported').replace(/\.\w+$/, ''), type: 'HTTP', url: 'https://example.com', proxy: 'Internet', auth: 'NoAuthentication', props: [] }; } sa.dests.push(o); commit('Imported'); } });
-  }
+
   function saRoles(sa) {
     return learn('Roles come from <b>role templates</b> that each application defines. Platform roles (cis-local, xsuaa…) are always there; subscribing to an app adds its roles.') +
       head(`Subaccount: ${esc(sa.name)} - Roles`) + table([{ h: 'Role Name', f: r => `<b>${esc(r.name)}</b>` }, { h: 'Application Identifier', f: r => `<span class="mono">${esc(r.app)}</span>` }, { h: 'Role Template', f: r => esc(r.tmpl) }, { h: 'Description', f: r => esc(r.desc || '') }], rolesFor(sa, 'sa'));

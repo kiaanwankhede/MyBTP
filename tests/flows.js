@@ -1290,7 +1290,7 @@ test('cockpit marketplace: entitled tiles by solution, filters, service column w
 
 test('cockpit instances and subscriptions: sections, filters, details column, service key, update, labels, delete, subscription details', async (h, p) => {
   await h.fresh('#/cockpit/sa/sa-ai/instances'); await h.wait(900);
-  await h.has('Subscriptions (2)'); await h.has('App Instances (2)'); await h.has('Environments (1)'); await h.has('Creation Succeeded');
+  await h.has('Subscriptions (2)'); await h.has('Instances (2)'); await h.has('Environments (1)'); await h.has('Creation Succeeded');
   // Service filter
   await p.locator('ui5-select[data-is="svc"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'SAP AI Core' }).filter({ visible: true }).first().click(); await h.wait(400);
   await h.expect(await p.locator('.is-tbl tr[data-row]').count() === 2, 'only the AI Core instance and the environment remain');
@@ -1362,6 +1362,48 @@ test('cockpit html5 applications: latest versions, all versions, business soluti
   await h.go('#/cockpit/sa/sa-build/html5'); await p.locator('tr[data-h5="sap.capire.bookshop.browse"] ui5-button[tooltip="Delete"]').click(); await h.wait(300); await h.ok('Delete');
   const s = await h.state(); await h.expect(!s.subaccounts.find(x => x.id === 'sa-build').h5.some(a => a.appId === 'sap.capire.bookshop.browse'), 'app version should be deleted');
   await h.go('#/cockpit/sa/sa-ai/html5'); await h.has('No HTML5 applications are deployed');
+});
+
+test('cockpit destinations: create from scratch (validation, auth fields, properties), detail, check connection, duplicate, edit, export, import, service instance, bulk, filter', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-build/destinations'); await h.has('All: 2'); await h.has('S4HANA_MOCK');
+  await p.locator('#dsCreate').click(); await h.wait(400); await h.has('From Scratch', 'dlg'); await h.has('Service Instance', 'dlg'); await h.ok('Create'); await h.wait(700);
+  await h.has('Create Destination'); await h.has('Unnamed');
+  await p.locator('#dsSave').click(); await h.wait(400); await h.expect(await p.locator('ui5-input[data-k="name"][value-state="Negative"]').count() === 1, 'empty name should be flagged');
+  const typeIn = async (k, v) => { await p.locator(`ui5-input[data-k="${k}"] input`).first().fill(v); await h.wait(80); };
+  await typeIn('name', 'Demo_HTTP'); await typeIn('url', 'https://api.example.com/v1');
+  await p.locator('ui5-select[data-k="auth"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'OAuth2ClientCredentials' }).filter({ visible: true }).first().click(); await h.wait(500);
+  await h.has('Token Service URL');
+  await p.locator('#dsSave').click(); await h.wait(400); await h.expect(await p.locator('ui5-input[data-k="f.clientId"][value-state="Negative"]').count() === 1, 'client ID should be required');
+  await typeIn('f.clientId', 'sb-demo'); await typeIn('f.clientSecret', 'secret'); await typeIn('f.tokenServiceURL', 'https://demo.authentication.eu10.hana.ondemand.com/oauth/token');
+  await p.locator('#dsAddProp').click(); await h.wait(400); await p.locator('ui5-combobox[data-pk="0"] input').fill('URL.headers.apiKey'); await p.locator('ui5-input[data-pv="0"] input').fill('abc123'); await h.wait(100);
+  await p.locator('#dsSave').click(); await h.wait(700);
+  let s = await h.state(); let d = s.subaccounts.find(x => x.id === 'sa-build').dests.find(x => x.name === 'Demo_HTTP');
+  await h.expect(d && d.auth === 'OAuth2ClientCredentials' && d.f.clientId === 'sb-demo' && d.props[0].k === 'URL.headers.apiKey', 'destination should be saved with auth fields and property');
+  await h.has('Edit'); await h.has('(hidden)');
+  await p.locator('#dsCheck').click(); await h.wait(400); await h.has('200: OK', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  await p.locator('#dsDup').click(); await h.wait(600); await h.has('Duplicate of Demo_HTTP'); await p.locator('#dsSave').click(); await h.wait(600);
+  s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-build').dests.some(x => x.name === 'Demo_HTTP_copy'), 'duplicate should be created');
+  await p.locator('#dsEdit').click(); await h.wait(600); await p.locator('ui5-select[data-k="proxy"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'OnPremise' }).filter({ visible: true }).first().click(); await h.wait(500);
+  await typeIn('loc', 'LOC1'); await p.locator('#dsSave').click(); await h.wait(600);
+  await p.locator('#dsCheck').click(); await h.wait(400); await h.has('Backend status could not be determined', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  // import a .properties file: opens the create page for review
+  await h.go('#/cockpit/sa/sa-build/destinations'); await p.locator('#dsCreate').click(); await h.wait(400);
+  await p.locator('ui5-dialog[open] .ds-opt[data-opt="file"]').click(); await h.wait(150); await h.ok('Create'); await h.wait(500);
+  await h.dlg().locator('ui5-file-uploader input[type="file"]').setInputFiles({ name: 'mail_dest', mimeType: 'text/plain', buffer: Buffer.from('Name=Mail_Out\nType=MAIL\nProxyType=Internet\nAuthentication=BasicAuthentication\nUser=mailer\nmail.smtp.host=smtp.example.com\nmail.transport.protocol=smtp\n') }); await h.wait(400);
+  await h.ok('Upload'); await h.wait(800); await h.has('Imported from mail_dest'); await typeIn('f.Password', 'pw'); await p.locator('#dsSave').click(); await h.wait(600);
+  s = await h.state(); d = s.subaccounts.find(x => x.id === 'sa-build').dests.find(x => x.name === 'Mail_Out'); await h.expect(d && d.type === 'MAIL' && d.props.some(x => x.k === 'mail.smtp.host'), 'imported MAIL destination should be saved');
+  // service instance template
+  await h.go('#/cockpit/sa/sa-ai/destinations/~svc'); await h.wait(400); await h.has('Choose Service Instance');
+  const row = p.locator('tr[data-inst] ui5-radio-button:not([disabled])').first(); await row.click(); await h.wait(300); await p.locator('#dsNext').click(); await h.wait(400);
+  await p.locator('#dsGenKey').click(); await h.wait(400); await p.locator('#dsNext').click(); await h.wait(400); await p.locator('#dsNext').click(); await h.wait(400); await h.has('Review'); await p.locator('#dsNext').click(); await h.wait(600);
+  s = await h.state(); await h.expect(s.subaccounts.find(x => x.id === 'sa-ai').dests.some(x => (x.props || []).some(q => q.k === 'sap.cloud.service.instance')), 'service instance destination should exist');
+  // bulk export and filter
+  await h.go('#/cockpit/sa/sa-build/destinations'); await p.locator('#dsBulk').click(); await h.wait(300);
+  await p.locator('tr[data-row] ui5-checkbox').nth(0).click(); await p.locator('tr[data-row] ui5-checkbox').nth(1).click(); await h.wait(300);
+  const [dl] = await Promise.all([p.waitForEvent('download'), (async () => { await p.locator('#dsExport').click(); await h.wait(300); await h.ok('Export'); })()]);
+  await h.expect(dl.suggestedFilename() === 'destinations.zip', 'bulk export should download an archive');
+  await p.locator('#dsFilter').click(); await h.wait(300); await h.check('types'); await h.ok('Apply'); await h.wait(300);
+  await h.hasNot('Mail_Out');
 });
 
 test('workzone: site manager, content manager group, site runtime with search, app finder, apps, inbox, settings, edit page, groups mode', async (h, p) => {
@@ -1507,8 +1549,8 @@ test('joule studio new: create agent, clarifying questions, intent, requirement,
     n++;
     const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, ignoreHTTPSErrors: true, acceptDownloads: true });
     const p = await ctx.newPage(); const errs = [];
-    p.on('pageerror', e => errs.push(e.message));
-    p.on('console', m => { if (m.type() === 'error' && !/fonts|cdn|ERR_|net::|locale|CLDR|Failed to load resource/i.test(m.text())) errs.push(m.text()); });
+    p.on('pageerror', e => { if (e.message !== 'Failed to fetch') errs.push(e.message); }); // UI5 loads CLDR data from a CDN; offline test runs can't reach it
+    p.on('console', m => { if (m.type() === 'error' && !/fonts|cdn|ERR_|net::|locale|CLDR|Failed to load resource|Failed to fetch/i.test(m.text())) errs.push(m.text()); });
     try { await t.fn(H(p), p); if (errs.length) throw new Error('page error: ' + errs.join(' | ')); console.log('ok   ', t.name); }
     catch (e) { fail++; console.log('FAIL ', t.name, '\n      ', e.message.split('\n')[0]); await p.screenshot({ path: path.join(OUT, t.name.replace(/[^a-z0-9]+/gi, '-') + '.png') }).catch(() => {}); }
     await ctx.close();
