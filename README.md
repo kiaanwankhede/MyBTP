@@ -41,3 +41,7 @@ Every blue learning note says whether it comes from your notes or is **partly gu
 - `.github/workflows/pages.yml` – publishes the site on every push to `main`
 
 Not affiliated with or endorsed by SAP. SAP product and service names are used only to describe what each screen imitates.
+
+## How it is built
+
+The screens use SAP's open-source [UI5 Web Components](https://ui5.github.io/webcomponents/) (Apache-2.0) with the Fiori "Horizon" theme, so the shell bar, side navigation, buttons, fields, tables and dialogs are the real Fiori controls. They are bundled once into `vendor/ui5.js` (`cd tools/ui5 && npm install && npm run build`). The app itself is plain JavaScript with no build step. The 72 font loads from the jsDelivr CDN.

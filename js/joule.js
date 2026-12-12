@@ -6,10 +6,10 @@ const Joule = {
   open: false, ctx: null, msgs: [],
   fab(ctx) {
     this.ctx = ctx;
-    if (!$('.joule-fab')) { const b = document.createElement('button'); b.className = 'joule-fab'; b.title = 'Joule'; b.textContent = '◆'; b.onclick = () => { this.open = !this.open; this.draw(); }; document.body.appendChild(b); }
+    // Joule opens from the shell bar's Joule button (top right), as in the real products
     this.draw();
   },
-  hide() { $('.joule-fab')?.remove(); $('.joule-panel')?.remove(); },
+  hide() { $('.joule-panel')?.remove(); this.open = false; },
   chips() {
     if (this.ctx === 'cockpit') return ['Show my subaccounts', 'Add alex.admin@example.com to subaccount LeaveApp-Dev', 'Which entitlements does AI-Dev have?', 'What can you do?'];
     const caps = Joule.capabilities().slice(0, 2).map(c => c.kind === 'Joule Skill' ? `Run ${c.name}` : `Ask ${c.name}`);

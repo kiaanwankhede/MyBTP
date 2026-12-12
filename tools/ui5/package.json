@@ -1,0 +1,12 @@
+{
+  "name": "mybtp-ui5-bundle",
+  "private": true,
+  "description": "Builds vendor/ui5.js: the SAP UI5 Web Components (open source, Apache-2.0) that MyBTP uses for the Fiori look.",
+  "scripts": { "build": "esbuild entry.js --bundle --minify --format=iife --legal-comments=none --outfile=../../vendor/ui5.js" },
+  "dependencies": {
+    "@ui5/webcomponents": "2.29.0",
+    "@ui5/webcomponents-fiori": "2.29.0",
+    "@ui5/webcomponents-icons": "2.29.0"
+  },
+  "devDependencies": { "esbuild": "0.28.2" }
+}
