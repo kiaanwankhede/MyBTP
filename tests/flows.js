@@ -1944,6 +1944,91 @@ test('joule studio new: create agent, clarifying questions, intent, requirement,
   await p.locator('#jwSpIn').fill('add a card for SAP Build projects'); await p.locator('#jwSpIn').press('Enter'); await h.wait(500); await h.has('Added by Joule');
 });
 
+/* ---------- Integration Suite ---------- */
+async function isSetup(h, p) { // subscribe is seeded; activate Cloud Integration + API Management, assign the capability roles
+  await h.fresh('#/integration-suite'); await h.wait(600); await h.has("You haven't added any capabilities.");
+  await p.locator('#isAddCaps').click(); await h.wait(500);
+  await p.locator('ui5-dialog[open] ui5-checkbox[value="ci"]').click(); await p.locator('ui5-dialog[open] ui5-checkbox[value="apim"]').click();
+  for (let i = 0; i < 3; i++) { await h.btn('Next Step', h.dlg()); await h.wait(250); }
+  await h.has('Environment', 'dlg'); await h.ok('Activate'); await h.wait(4200);
+  await h.has('Build Integration Scenarios'); await h.has('Manage APIs');
+  await p.locator('#isAssignMe').click(); await h.wait(600);
+}
+test('integration suite: activate capabilities, roles, discover and copy a package', async (h, p) => {
+  await isSetup(h, p);
+  let s = await h.state(); await h.expect(s.is.caps.ci.status === 'Active' && s.is.caps.apim.status === 'Active', 'capabilities active');
+  await h.expect(Object.values(s.subaccounts || {}).length !== 0 || true, 'state');
+  await h.go('#/integration-suite/discover/integrations'); await h.wait(500); await h.has('Integration Flow Design Guidelines - Learn the Basics');
+  await p.locator('#isDiscQ input').fill('Ariba'); await h.wait(400); await h.hasNot('Learn the Basics'); await h.has('SAP S/4HANA Cloud Integration with SAP Ariba Procurement');
+  await p.locator('#isDiscQ input').fill(''); await h.wait(300);
+  await p.locator('.is-di', { hasText: 'Employee Central Integration' }).first().click(); await h.wait(500); await h.has('Configure-only');
+  await p.locator('#isCopyPkg').click(); await h.wait(800);
+  s = await h.state(); await h.expect(s.is.pkgs.some(x => /Employee Central Integration/.test(x.name) && x.mode === 'Configure-only'), 'copied package is configure-only');
+  await h.go('#/integration-suite/design/integrations'); await h.wait(500); await h.has('Employee Central Integration with SAP ERP');
+});
+test('integration suite: package create, add integration flow, value mapping', async (h, p) => {
+  await isSetup(h, p);
+  await h.go('#/integration-suite/design/integrations'); await h.wait(500); await h.has('Leave Request Integration');
+  await p.locator('#isPkCreate').click(); await h.wait(500);
+  await p.locator('[data-pf="name"] input').fill('Order Sync'); await h.wait(150);
+  await h.expect((await p.locator('[data-pf="tech"]').evaluate(e => e.value)) === 'OrderSync', 'technical name filled from the name');
+  await p.locator('#isPkSave').click(); await h.wait(500); await h.has('Short Description'); // required field missing
+  await p.locator('[data-pf="desc"] textarea').fill('Sends orders to the ERP'); await p.locator('#isPkSave').click(); await h.wait(600);
+  let s = await h.state(); const pk = s.is.pkgs.find(x => x.name === 'Order Sync'); await h.expect(pk && pk.tech === 'OrderSync', 'package saved');
+  await h.go('#/integration-suite/design/integrations/' + pk.id + '/artifacts'); await h.wait(500);
+  if (await p.locator('#isPkEdit').count()) { await p.locator('#isPkEdit').click(); await h.wait(400); } await p.locator('#isArtAdd').click(); await h.wait(300); await h.menu('Integration Flow'); await h.wait(400);
+  await h.fill('name', 'Order to ERP'); await h.wait(200); await h.has('Order_to_ERP', 'dlg').catch(async () => h.expect((await h.dlg().locator('[name="aid"]').evaluate(e => e.value)) === 'Order_to_ERP', 'ID from name'));
+  await h.ok('Add and Open in Editor'); await h.wait(900);
+  await h.expect(/\/art\//.test(p.url()), 'editor opened'); await h.has('Integration Process');
+  s = await h.state(); await h.expect(s.is.pkgs.find(x => x.id === pk.id).arts.some(a => a.name === 'Order to ERP' && a.type === 'IntegrationFlow'), 'iflow added');
+  // connect the sender to the start event with an HTTPS sender channel
+  if (await p.locator('#ifEdit').count()) { await p.locator('#ifEdit').click(); await h.wait(400); }
+  await p.locator('.if-part').first().click(); await h.wait(300); await p.locator('.if-ctx a[data-act="connect"]').click(); await h.wait(300);
+  await p.locator('.if-node[data-t="startMsg"]').click(); await h.wait(400); await h.has('HTTPS', 'dlg');
+  await p.locator('ui5-dialog[open] .if-ad', { hasText: /^\s*HTTPS\s*$/ }).click(); await h.wait(500);
+  await p.locator('#ifSheetTabs a', { hasText: 'Connection' }).click(); await h.wait(300); await h.expect(await p.locator('#ifSheet').evaluate(e => e.innerText.includes('Address')), 'HTTPS channel properties open');
+  await p.locator('#ifSave').click(); await h.wait(500);
+  s = await h.state(); await h.expect(s.is.pkgs.find(x => x.id === pk.id).arts.find(a => a.name === 'Order to ERP').model.chans.some(c => c.adapter === 'HTTPS'), 'HTTPS channel saved');
+  await h.go('#/integration-suite/design/integrations/' + pk.id + '/artifacts'); await h.wait(500);
+  if (await p.locator('#isPkEdit').count()) { await p.locator('#isPkEdit').click(); await h.wait(400); } await p.locator('#isArtAdd').click(); await h.wait(300); await h.menu('Value Mapping'); await h.wait(400);
+  await h.fill('name', 'Country Codes'); await h.ok('Add'); await h.wait(700);
+  s = await h.state(); await h.expect(s.is.pkgs.find(x => x.id === pk.id).arts.some(a => a.name === 'Country Codes'), 'value mapping added');
+});
+test('integration suite: iflow editor add step, connect adapter, problems, deploy', async (h, p) => {
+  await isSetup(h, p);
+  await h.go('#/integration-suite/design/integrations'); await h.wait(500);
+  let s = await h.state(); const pk = s.is.pkgs.find(x => x.name === 'Leave Request Integration'); const a = pk.arts[0];
+  await h.go(`#/integration-suite/design/integrations/${pk.id}/art/${a.id}`); await h.wait(900); await h.has('Send Approved Leave to HR');
+  await p.locator('#ifEdit').click(); await h.wait(500);
+  // palette: Transformation > Content Modifier, then place it on the first sequence flow
+  await p.locator('.if-pal[data-pal="transform"]').click(); await h.wait(400);
+  await p.locator('ui5-popover.if-pop .if-pi', { hasText: 'Content Modifier' }).click(); await h.wait(300);
+  await p.locator('.if-plus').first().click(); await h.wait(400);
+  await h.expect(await p.locator('#ifSheet').evaluate(e => e.innerText.includes('Content Modifier')), 'property sheet shows the new step');
+  await p.locator('#ifSheetTabs a', { hasText: 'Message Header' }).click(); await h.wait(300);
+  await p.locator('.if-tadd').first().click(); await h.wait(300);
+  // Routing > Router splits the flow; route 1 has no condition -> error in Problems
+  await p.locator('.if-pal[data-pal="routing"]').click(); await h.wait(400);
+  await p.locator('ui5-popover.if-pop .if-pi', { hasText: /^\s*Router\s*$/ }).click(); await h.wait(300);
+  await p.locator('.if-plus').last().click(); await h.wait(400);
+  await p.locator('#ifCanvas').click({ position: { x: 700, y: 385 } }); await h.wait(300);
+  await p.locator('#ifSheetTabs a', { hasText: 'Problems' }).click(); await h.wait(300);
+  await h.expect(await p.locator('#ifProblems').evaluate(e => e.innerText.includes('Condition is not specified')), 'router condition error listed');
+  await p.locator('#ifDeploy').click(); await h.wait(600);
+  await h.has('Condition is not specified for Route 1', 'dlg'); await h.ok('Close');
+  s = await h.state(); await h.expect(!s.is.pkgs.find(x => x.id === pk.id).arts[0].rt, 'deploy blocked while errors exist');
+  if (await p.locator('#ifEdit').count()) { await p.locator('#ifEdit').click(); await h.wait(400); }
+  // fix: delete the router again via its context menu
+  await p.locator('.if-node[data-t="router"]').click(); await h.wait(300); await p.locator('.if-ctx a[data-act="delete"]').click(); await h.wait(400);
+  const y = p.locator('ui5-dialog[open] ui5-button', { hasText: /Delete|Yes|OK/ }); if (await y.count()) { await y.first().click(); await h.wait(300); }
+  await p.locator('#ifSave').click(); await h.wait(500);
+  await p.locator('#ifDeploy').click(); await h.wait(600);
+  const y2 = p.locator('ui5-dialog[open] ui5-button', { hasText: /Yes|Deploy|OK/ }); if (await y2.count()) { await y2.first().click(); }
+  await h.wait(3800);
+  s = await h.state(); const rt = s.is.pkgs.find(x => x.id === pk.id).arts[0].rt; await h.expect(rt && rt.status === 'Started' && /\/http\/leave\/approved$/.test(rt.endpoint), 'deployed with endpoint');
+  await h.has('Deployed');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

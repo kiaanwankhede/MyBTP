@@ -9,7 +9,7 @@ Every screen of MyBTP, how closely it follows the real SAP screen, where its det
 
 **Sources used throughout:** SAP Help Portal deliverables (read through help.sap.com/http.svc), SAP tutorials (developers.sap.com), SAP Learning, and the real screenshots in the MyNotes books `sap-btp`, `sap-ai` and `sap-joule`.
 
-Tests: `node tests/flows.js [filter]` (72 tests). The filter is any part of a test name below.
+Tests: `node tests/flows.js [filter]` (75 tests). The filter is any part of a test name below.
 
 ## BTP Cockpit: global account and directories
 
@@ -128,8 +128,19 @@ Tests: `node tests/flows.js [filter]` (72 tests). The filter is any part of a te
 | Transports (export wizard, history, Manage Import into the second instance via SAP Cloud Transport Management) | #/document-ai/workspace/transports | daw-tr.js | From SAP Help | Transports pages | – | document ai workspace: transports… |
 | Reference Data (entities, attributes, records, CSV import with template, export) | #/document-ai/workspace/refdata/… | daw-tr.js | From SAP Help | Reference Data pages | – | document ai workspace: transports… |
 
+## SAP Integration Suite (part 1)
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Home (carousel, Recent, Monitoring tiles, capability tiles, Resources; Help, Get Support, News, About) | #/integration-suite | is-core.js | Matched | Integration Suite help; tutorial cp-starter-isuite-onboard-subscribe | 145 | integration suite: activate… |
+| Activate / Manage Capabilities wizard (capabilities, environment, message queues, API options, summary) and role collection assignment | #/integration-suite | is-core.js | Matched | Activating and Managing Capabilities | 146 | integration suite: activate… |
+| Discover integrations (search, package detail tabs, Copy to Design) | #/integration-suite/discover/integrations | is-design.js | From SAP Help | Discover pages; tutorial btp-integration-suite-design-guidelines | – | integration suite: activate… |
+| Design: packages list, create/import, package editor (Header, Overview, Artifacts, Documents, Tags), export, versions | #/integration-suite/design/integrations/… | is-design.js | Matched | Creating an Integration Package; tutorial cp-starter-integration-cpi-design-iflow | 147 | integration suite: package… |
+| Artifacts: add integration flow (create/upload), value mapping editor, script collection editor, configure, deploy, download, copy, delete, version history | …/<package>/artifacts | is-design.js | From SAP Help | Cloud Integration development pages | – | integration suite: package… |
+| Integration flow editor (palette with all step groups, canvas, sender/receiver, 26 adapters with their tabs, property sheet, router branches, externalized parameters, Problems, Deployment Status, Design Guidelines, deploy) | …/art/<artifact> | is-iflow.js, is-cat.js | Matched | Cloud Integration help (steps, adapters); tutorials with screenshots | 148 | integration suite: iflow editor… |
+
 ## Not built yet
 
-- SAP Integration Suite, SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
+- SAP Integration Suite part 2 (Monitor, API Management, Settings, Inspect, simulation), SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
 - The on-premise Cloud Connector administration UI (to connect a new Cloud Connector yourself).
 - Practice exercises: to be discussed with Hitesh first.
