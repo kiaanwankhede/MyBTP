@@ -1290,7 +1290,7 @@ test('cockpit marketplace: entitled tiles by solution, filters, service column w
 
 test('cockpit instances and subscriptions: sections, filters, details column, service key, update, labels, delete, subscription details', async (h, p) => {
   await h.fresh('#/cockpit/sa/sa-ai/instances'); await h.wait(900);
-  await h.has('Subscriptions (2)'); await h.has('Instances (2)'); await h.has('Environments (1)'); await h.has('Creation Succeeded');
+  await h.has('Subscriptions (3)'); await h.has('Instances (4)'); await h.has('Environments (1)'); await h.has('Creation Succeeded');
   // Service filter
   await p.locator('ui5-select[data-is="svc"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'SAP AI Core' }).filter({ visible: true }).first().click(); await h.wait(400);
   await h.expect(await p.locator('.is-tbl tr[data-row]').count() === 2, 'only the AI Core instance and the environment remain');
@@ -2098,6 +2098,97 @@ test('integration suite: iflow simulation with start and end point', async (h, p
   await h.expect(await p.locator('.if-simm.env').count() === 3, 'three message envelopes');
   await p.locator('.if-simm.env').last().click(); await h.wait(300); await p.locator('#ifSheetTabs a', { hasText: 'Body' }).click(); await h.wait(200);
   await h.expect((await p.locator('#ifSimBody').innerText()).includes('"status":"OK"'), 'message content after the request reply');
+});
+
+/* ---------- SAP HANA Cloud ---------- */
+async function dbxLogin(h, p) {
+  await h.go('#/hana-cloud/instances/hana-genai'); await h.wait(600);
+  await p.click('#hcOpen'); await h.wait(300); await h.menu('SQL Console'); await h.wait(900);
+  await h.has('Database Credentials', 'dlg'); await h.fill('pwd', 'wrong'); await h.ok('OK'); await h.has('authentication failed', 'dlg');
+  await h.fill('pwd', 'Welcome1!'); await h.ok('OK'); await h.wait(600);
+}
+async function dbxRun(h, p, sql) { await p.fill('#dbxEd', sql); await p.click('#dbxRun'); await h.wait(700); }
+async function dbxMsgs(p) { await p.locator('#dbxRtabs a', { hasText: 'Messages' }).click(); await p.waitForTimeout(250); return p.locator('#dbxMsgs').innerText(); }
+
+test('hana cloud central: instances, details tabs, filters, manage configuration with NLP, stop and start', async (h, p) => {
+  await h.fresh('#/hana-cloud/instances'); await h.wait(600);
+  await h.has('All Instances'); await h.has('Instances (1)'); await h.has('hana-genai');
+  await p.locator('#hcQ input').fill('nothing'); await h.wait(700); await h.has('No instances match the filters.');
+  await p.locator('#hcQ input').fill(''); await h.wait(700);
+  await p.locator('tr.is-row', { hasText: 'hana-genai' }).click(); await h.wait(600);
+  await h.has('Manage Configuration'); await h.has('Copy SQL Endpoint'); await h.has('DBADMIN');
+  await h.go('#/hana-cloud/instances/hana-genai/connections'); await h.wait(500); await h.has('SQL Endpoint'); await h.has('hanacloud.ondemand.com:443');
+  await h.go('#/hana-cloud/instances/hana-genai/configuration'); await h.wait(500); await h.has('Natural Language Processing (NLP)');
+  // NLP needs 32 GB or more: switch it on
+  await p.click('#hcManage'); await h.wait(500); await h.check('nlp', true); await h.ok('Save'); await h.wait(500);
+  let s = await h.state(); await h.expect(s.hana.insts[0].nlp === true, 'NLP enabled');
+  await h.wait(4500); s = await h.state(); await h.expect(s.hana.insts[0].state === 'Running', 'back to Running after the update');
+  // stop and start from the overflow menu
+  await p.locator('.hc-acts ui5-button[icon="overflow"]').click(); await h.wait(300); await h.menu('Stop'); await h.ok('OK').catch(() => h.ok('Stop'));
+  await h.wait(3500); s = await h.state(); await h.expect(s.hana.insts[0].state === 'Stopped', 'stopped');
+  await p.locator('.hc-acts ui5-button[icon="overflow"]').click(); await h.wait(300); await h.menu('Start'); await h.wait(4500);
+  s = await h.state(); await h.expect(s.hana.insts[0].state === 'Running', 'started');
+  // create instance wizard opens
+  await h.go('#/hana-cloud/instances'); await h.wait(400); await p.click('#hcCreate'); await h.wait(600); await h.has('Create Instance', 'dlg');
+  await h.ok('Next Step'); await h.fill('name', 'rag-db'); await h.fill('pwd', 'Secret123'); await h.fill('pwd2', 'Secret123'); await h.ok('Next Step');
+  await h.ok('Next Step'); await h.ok('Create Instance'); await h.wait(500);
+  const err = await p.locator('ui5-dialog[open]').count(); if (err) throw new Error('create failed: ' + (await h.dlgText()).slice(0, 300));
+  await h.has('rag-db'); await h.wait(6500); s = await h.state(); await h.expect(s.hana.insts.find(i => i.name === 'rag-db').state === 'Running', 'new instance running');
+});
+
+test('hana database explorer: vector table, similarity search, errors, NLP embeddings, HNSW index, table definition, data', async (h, p) => {
+  await h.fresh('#/'); await dbxLogin(h, p);
+  await h.has('SQL Console 1'); await h.has('Current schema: DBADMIN');
+  await dbxRun(h, p, "CREATE TABLE VT (ID INT, V REAL_VECTOR(3));\nINSERT INTO VT VALUES (1, TO_REAL_VECTOR('[2,3,5]'));\nINSERT INTO VT VALUES (2, TO_REAL_VECTOR('[7,11,13]'));\nSELECT ID, COSINE_SIMILARITY(V, TO_REAL_VECTOR('[1,1,2]')) AS COS FROM VT ORDER BY COS DESC;");
+  await h.expect((await p.locator('#dbxGrid').innerText()).includes('0.99'), 'cosine similarity result');
+  let m = await dbxMsgs(p); await h.expect(/successfully executed in .* ms/.test(m) && m.includes('Rows Affected: 1') && m.includes('Fetched 2 row(s)'), 'DBX message format');
+  // dimension mismatch and unknown table
+  await dbxRun(h, p, "INSERT INTO VT VALUES (3, TO_REAL_VECTOR('[1,2]'));"); m = await dbxMsgs(p); await h.expect(m.includes('Could not execute') && m.includes('SAP DBTech JDBC'), 'dimension error');
+  await dbxRun(h, p, 'SELECT * FROM NOPE;'); m = await dbxMsgs(p); await h.expect(m.includes('[259]: invalid table name'), 'invalid table name');
+  // NLP models need the additional feature
+  await dbxRun(h, p, 'SELECT * FROM NLP_VECTOR_EMBEDDING_MODELS;'); await h.expect((await p.locator('#dbxGrid').innerText()).split('\n').length < 3, 'no NLP models without the feature');
+  await p.evaluate(() => { HC.ensure().insts[0].nlp = true; save(); });
+  await dbxRun(h, p, "CREATE TABLE T2 (ID INT PRIMARY KEY, TEXT NCLOB);\nINSERT INTO T2 VALUES (1, 'shortest path between vertices');\nINSERT INTO T2 VALUES (2, 'sick leave policy');\nALTER TABLE T2 ADD (EMB REAL_VECTOR);\nCALL CREATE_VECTOR_EMBEDDINGS(SCHEMA_NAME => CURRENT_SCHEMA, TABLE_NAME => 'T2', TEXT_COLUMN_NAME => 'TEXT', EMBEDDING_COLUMN_NAME => 'EMB', TEXT_TYPE => 'DOCUMENT', MODEL_AND_VERSION => 'SAP_NEB.20240715');\nSELECT TOP 1 ID, COSINE_SIMILARITY(EMB, VECTOR_EMBEDDING('how to find the shortest route', 'QUERY', 'SAP_NEB.20240715')) AS S FROM T2 ORDER BY S DESC;");
+  m = await dbxMsgs(p); await h.expect(!m.includes('Could not execute'), 'NLP flow runs: ' + m.slice(-300));
+  await p.locator('#dbxRtabs a', { hasText: 'Result' }).last().click(); await h.wait(300);
+  await h.expect(/^\s*1\s+1\s/m.test(await p.locator('#dbxGrid').innerText()), 'semantic top hit is row 1');
+  // HNSW index from the examples menu
+  await p.fill('#dbxEd', ''); await p.click('#dbxEx'); await h.wait(300); await h.menu('HNSW vector index'); await p.click('#dbxRun'); await h.wait(700);
+  m = await dbxMsgs(p); await h.expect(m.includes('CREATE HNSW VECTOR INDEX') && !m.includes('Could not execute'), 'index created');
+  // history
+  await p.locator('#dbxRtabs a', { hasText: 'History' }).click(); await h.wait(300); await h.expect(await p.locator('#dbxHist .dbx-hi').count() > 5, 'history entries');
+  // catalog: Tables folder, table definition, Open Data
+  await p.locator('.dbx-node.lvl3', { hasText: 'Tables' }).click(); await h.wait(400); await h.has('GRAPH_DOCU');
+  await p.locator('#dbxObjs .dbx-obj', { hasText: 'GRAPH_DOCU' }).dblclick(); await h.wait(500);
+  await h.expect((await p.locator('#dbxCols').innerText()).includes('REAL_VECTOR'), 'vector column in the definition');
+  await p.locator('.dbx-stabs a', { hasText: 'Indexes' }).click(); await h.wait(300); await h.expect((await p.locator('#dbxIdx').innerText()).includes('GRAPH_DOCU_IDX'), 'index listed');
+  await p.click('#dbxOpenData'); await h.wait(500); await h.expect(await p.locator('#dbxDGrid tr').count() === 17, '16 rows plus header');
+  await p.locator('#dbxDGrid .dbx-vec').first().click(); await h.wait(400); await h.has('dimension 1536', 'dlg');
+});
+
+test('hana database explorer: remote source to SAP AI Core with an X.509 key, semantic search, AI_TEXT_COMPLETION', async (h, p) => {
+  await h.fresh('#/cockpit/sa/sa-ai/instances'); await h.wait(900);
+  const id = await p.locator('.is-tbl tr[data-row]', { hasText: 'aicore' }).first().getAttribute('data-row');
+  await p.locator(`.is-tbl tr[data-row="${id}"] td`).first().click(); await h.wait(600);
+  await p.locator('#isDetKey').click(); await h.wait(400); await h.fill('name', 'aicore-x509');
+  await h.fill('params', '{"xsuaa": {"credential-type": "x509", "x509": {"key-length": 2048, "validity": 365, "validity-type": "DAYS"}}}'); await h.ok('Create'); await h.wait(400);
+  await dbxLogin(h, p);
+  // without the remote source the search fails
+  await p.click('#dbxEx'); await h.wait(300); await h.menu('Semantic search'); await p.click('#dbxRun'); await h.wait(700);
+  let m = await dbxMsgs(p); await h.expect(m.includes('[471]: invalid data source name: GENAIHUB'), 'missing remote source');
+  await p.fill('#dbxEd', ''); await p.click('#dbxEx'); await h.wait(300); await h.menu('Remote source to the generative AI hub'); await h.wait(300);
+  await h.expect((await p.inputValue('#dbxEd')).includes('values filled from your SAP AI Core X.509 service key'), 'values filled in');
+  await p.click('#dbxRun'); await h.wait(900); m = await dbxMsgs(p); await h.expect(!m.includes('Could not execute') && /Fetched \d+ row/.test(m), 'remote source created and models listed: ' + m.slice(-200));
+  await p.fill('#dbxEd', ''); await p.click('#dbxEx'); await h.wait(300); await h.menu('Semantic search'); await p.click('#dbxRun'); await h.wait(1500);
+  await h.expect(/Shortest path/.test((await p.locator('#dbxGrid').innerText()).split('\n')[1]), 'top hit is about shortest paths');
+  await p.fill('#dbxEd', ''); await p.click('#dbxEx'); await h.wait(300); await h.menu('Text completion'); await p.click('#dbxRun'); await h.wait(900);
+  await h.expect((await p.locator('#dbxGrid').innerText()).includes('SHORTEST_PATH'), 'answer from the context');
+  // a stopped deployment breaks the remote source
+  await p.evaluate(() => { S.ai.deployments.forEach(d => { d.status = 'STOPPED'; }); save(); });
+  await p.click('#dbxRun'); await h.wait(700); m = await dbxMsgs(p); await h.expect(m.includes('no RUNNING orchestration deployment'), 'deployment stopped error');
+  // Remote Sources folder and Test Connection
+  await p.locator('.dbx-node.lvl3', { hasText: 'Remote Sources' }).click(); await h.wait(400);
+  await p.locator('#dbxObjs .dbx-obj', { hasText: 'GENAIHUB' }).dblclick(); await h.wait(500); await h.has('sapgenaihub');
 });
 
 /* ---------- runner ---------- */

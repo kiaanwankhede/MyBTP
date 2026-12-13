@@ -151,8 +151,19 @@ Tests: `node tests/flows.js [filter]` (78 tests). The filter is any part of a te
 | Data Stores, Variables, Message Queues, Number Ranges, System Log Files, Message Locks, Designtime Artifact Locks | …/datastores, variables, queues, numberranges, logs, msglocks, artlocks | is-store.js | From SAP Help | Manage Stores, Access Logs, Manage Locks pages | – | integration suite monitor: trace… |
 | Integration flow simulation (start and end point on sequence flows, simulation input, simulation response, message content per flow) | editor | is-iflow.js | From SAP Help | Simulation of an Integration Flow | – | integration suite: iflow simulation… |
 
+## SAP HANA Cloud: Cloud Central, Database Explorer, vector engine
+
+| Screen / feature | Route | File | Status | Sources |
+|---|---|---|---|---|
+| HANA Cloud Central: All Instances (filters, list), details (Overview, Connections, Configuration, Version), Manage Configuration (memory, NLP, script server, JSON store, allowed connections, Cloud Connector), Open menu, Copy SQL Endpoint, Stop/Start/Delete, Create Instance wizard | #/hana-cloud/instances | hana-hcc.js | Matched (compare 152) | SAP HANA Cloud administration help; MyNotes screenshot rag-hana-sql-endpoint.png |
+| Database Explorer: instances (add, credentials, menu), catalog folders, object list with search and schema, SQL console (Run, Run Statement, Run Line, Prepare Statement, Explain Plan, import, download, examples, Statement Library), Result/Messages/History with the real message format, vector cell viewer, CSV | #/hana-dbx | hana-dbx.js | Matched (compare 153-154) | SAP HANA Database Explorer help (deliverable sap-hana-database-explorer); tutorials hana-dbx-overview, hana-dbx-create-schema |
+| Table definition (Columns, Indexes, Properties, Runtime Information, Generate SELECT/CREATE), Open Data with filter, remote source details with Test Connection, vector index details | #/hana-dbx | hana-dbx.js | From SAP Help | same |
+| SQL engine with the vector engine: REAL_VECTOR/HALF_VECTOR, TO_REAL_VECTOR, COSINE_SIMILARITY, L2DISTANCE, VECTOR_EMBEDDING (NLP or remote source), CREATE_VECTOR_EMBEDDINGS, CROSS_ENCODE, HNSW vector index, NLP views, PSE + remote source "sapgenaihub", GET_REMOTE_SOURCE_AI_MODELS, AI_TEXT_COMPLETION | SQL console | hana-sql.js, embed.js | From SAP Help | Vector Engine Guide; AI development guide; Data Access Guide "Create a Generative AI Hub Remote Source"; SQL reference |
+| X.509 service key for SAP AI Core (credential-type x509: certificate, key, certurl) | cockpit instances | cockpit-inst.js | From SAP Help | SAP AI Core service key docs |
+
 ## Not built yet
 
-- SAP Integration Suite part 2b (API Management, Settings, Inspect), SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
+- SAP Integration Suite part 2b (API Management, Settings, Inspect), a full SAP Business Application Studio.
+- Database Explorer: the statement help side panel (Statement/Syntax, Tables and Views), groups, SQL debugger, graph viewer; HANA Cloud Central: alerts, plugins, data products, usage monitoring pages.
 - The on-premise Cloud Connector administration UI (to connect a new Cloud Connector yourself).
 - Practice exercises: to be discussed with Hitesh first.

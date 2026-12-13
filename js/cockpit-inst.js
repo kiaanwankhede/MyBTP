@@ -51,9 +51,14 @@
   function newKey(sa, i) {
     form({ title: 'New Service Key', size: 'wide', fields: [{ name: 'name', label: 'Service Key Name', req: true, value: i.name + '-key', validate: v => !/^[A-Za-z0-9._-]+$/.test(v) ? 'Use only letters, numbers, ".", "-" and "_"' : i.keys.some(k => k.name === v) ? 'A key with this name already exists' : '' },
       { name: 'mode', label: 'Configure binding parameters', type: 'radio', value: 'json', options: [{ v: 'json', l: 'JSON' }, { v: 'file', l: 'File Upload' }] },
-      { name: 'params', label: 'JSON', type: 'textarea', mono: true, rows: 5, show: v => v.mode === 'json', value: i.svc === 'xsuaa' ? '{\n  "credential-type": "binding-secret"\n}' : '', validate: v => { if (!String(v).trim()) return ''; try { JSON.parse(v); return ''; } catch (e) { return 'Not valid JSON'; } } },
+      { name: 'params', label: 'JSON', type: 'textarea', mono: true, rows: 5, show: v => v.mode === 'json', value: i.svc === 'xsuaa' ? '{\n  "credential-type": "binding-secret"\n}' : '', hint: i.svc === 'aicore' ? 'For X.509 credentials (needed by an SAP HANA Cloud remote source) enter {"xsuaa": {"credential-type": "x509", "x509": {"key-length": 2048, "validity": 365, "validity-type": "DAYS"}}}' : '', validate: v => { if (!String(v).trim()) return ''; try { JSON.parse(v); return ''; } catch (e) { return 'Not valid JSON'; } } },
       { name: 'file', label: 'JSON file', type: 'file', show: v => v.mode === 'file', accept: '.json' }], submit: 'Create',
-    onSubmit: v => { i.keys.push({ name: v.name, created: now(), json: C.keyJson(i.svc, sa), params: v.params }); U.dtab = 'keys'; commit('Service key created'); } });
+    onSubmit: v => { const json = C.keyJson(i.svc, sa);
+      // X.509 credentials (SAP AI Core: {"xsuaa": {"credential-type": "x509", ...}}) add certificate, key and certurl
+      if (/"credential-type"\s*:\s*"x509"/i.test(v.params || '')) { const b64 = n => Array.from({ length: n }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[Math.random() * 64 | 0]).join('');
+        const pem = (t, n) => `-----BEGIN ${t}-----\n${Array.from({ length: n }, () => b64(64)).join('\n')}\n-----END ${t}-----\n`;
+        json.certificate = pem('CERTIFICATE', 18) + pem('CERTIFICATE', 22); json.key = pem('RSA PRIVATE KEY', 25); json.certurl = json.url.replace('.authentication.', '.authentication.cert.'); json['credential-type'] = 'x509'; delete json.clientsecret; }
+      i.keys.push({ name: v.name, created: now(), json, params: v.params }); U.dtab = 'keys'; commit('Service key created'); } });
   }
   function bindApp(sa, i) {
     const apps = (sa.cf?.spaces.find(s => s.name === i.space)?.apps) || [];
