@@ -167,6 +167,8 @@ Tests: `node tests/flows.js [filter]` (78 tests). The filter is any part of a te
 | CAP runtime: CDS parser (entities, aspects, associations, services, projections, functions, actions), OData V4 (query options, CRUD, $metadata), handlers in JS with @sap/cds facade, SAP Cloud SDK for AI (orchestration, foundation models) calling the simulated AI Core deployments | preview / curl | bas-cap.js | From SAP/CAP docs | capire; SAP Cloud SDK for AI docs (v2) |
 | Deploy to Cloud Foundry: MTA services (HDI container on HANA Cloud, XSUAA, existing aicore), apps and routes in the cockpit, HDI deploy of tables and CSV data, XSUAA token flow, protected app | cf deploy | bas-run.js | From SAP Help | CAP deployment guide; SAP BTP Cloud Foundry docs |
 
+| RAG part 1: guide "Store documents as vectors in SAP HANA Cloud and search them"; CAP apps read and write the HDI container in hybrid and deployed mode (connect to db > hana), cds.Vector → REAL_VECTOR, cosine_similarity / to_real_vector in CQL columns and tagged where, cds.run with SQL text, fs in handlers, OrchestrationEmbeddingClient (SAP Cloud SDK for AI), SQLite without vector functions | #/bas/<space> (Guide Center) | bas-cap.js, bas-run.js, bas-guide.js | From SAP/CAP docs | capire Vector Embeddings guide; SAP Cloud SDK for AI orchestration embedding docs |
+
 ## Not built yet
 
 - SAP Integration Suite part 2b (API Management, Settings, Inspect).

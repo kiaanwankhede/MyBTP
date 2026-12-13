@@ -2264,6 +2264,30 @@ test('bas: deploy to cloud foundry with mta, XSUAA token, call the deployed app'
   await h.go('#/cockpit/sa/sa-ai/space/dev/apps'); await h.wait(800); await h.has('genai-app-srv');
 });
 
+test('bas: rag part 1, vectors in SAP HANA Cloud, sqlite has no cosine_similarity, hybrid HANA search', async (h, p) => {
+  await basOpen(h, p);
+  await basGuide(h, p, 'rag', 'Create rag-app'); await h.wait(9000);
+  await basGuide(h, p, 'rag', 'Insert Snippet', 0); await basGuide(h, p, 'rag', 'Insert Snippet', 1);
+  await h.expect(await p.evaluate(() => !!S.build.devSpaces[0].fs['/home/user/projects/rag-app/srv/rag-service.js']), 'handler created');
+  await basTerm(p, 'cf login -a https://api.cf.eu10-004.hana.ondemand.com --sso', 800); await basTerm(p, await p.evaluate(() => S.build.devSpaces[0].passcode), 1200);
+  await basTerm(p, 'cds bind -2 aicore', 2000); await basTerm(p, 'cds watch --profile hybrid', 3500);
+  await p.click('#bxNewTerm'); await h.wait(500);
+  const LOAD = 'curl -X POST http://localhost:4004/odata/v4/rag/loadDocuments -H "Content-Type: application/json" -d "{}"';
+  const SEARCH = `curl "http://localhost:4004/odata/v4/rag/search(question='How many vacation days can I carry over')"`;
+  await basTerm(p, LOAD, 2500); await h.expect((await basOut(p)).includes('"value":13'), '13 chunks embedded into sqlite');
+  await basTerm(p, SEARCH, 2500); await h.expect((await basOut(p)).includes('no such function: cosine_similarity'), 'sqlite has no vector functions');
+  await p.evaluate(() => { const sp = S.build.devSpaces[0]; sp.curTerm = sp.terms[0].id; save(); render(); }); await h.wait(300);
+  await p.focus('#bxTIn'); await p.keyboard.press('Control+C'); await h.wait(300);
+  await basTerm(p, 'cds add hana && npm install', 4500); await basTerm(p, 'cds deploy --to hana', 6000);
+  await h.expect((await basOut(p)).includes('SAP_CAPIRE_BOOKSHOP_DOCUMENTCHUNKS.hdbtable"... ok'), 'vector table deployed');
+  await basTerm(p, 'cds watch --profile hybrid', 3500); await h.expect((await basOut(p)).includes('connect to db > hana'), 'hybrid uses HANA');
+  await p.evaluate(() => { const sp = S.build.devSpaces[0]; sp.curTerm = sp.terms[1].id; save(); render(); }); await h.wait(300);
+  await basTerm(p, LOAD, 3000); await basTerm(p, SEARCH, 3000);
+  const o = await basOut(p); const last = o.slice(o.lastIndexOf('search(question'));
+  await h.expect(last.includes('Collection(RagService.SearchResult)') && /"text":"Employees get 28 days[^"]*carried over/.test(last), 'best chunk first: ' + last.slice(0, 300));
+  await h.expect(await p.evaluate(() => { const hdi = S.subaccounts.flatMap(sa => sa.insts || []).find(x => x.name === 'rag-app-db'); const db = HC.db(HC.inst(hdi.hana)); return db.schemas[hdi.schema].tables.SAP_CAPIRE_BOOKSHOP_DOCUMENTCHUNKS.rows.length; }) === 13, '13 rows in the HDI table');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

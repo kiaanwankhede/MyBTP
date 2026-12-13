@@ -34,7 +34,7 @@
     const [inst, keyName] = to.split(':'); const r = keyOfInstance(sa, inst, keyName);
     if (r.err) { err(`[bind] - Error: ${r.err} (org ${c.org}, space ${c.space}).`); return fin(false); }
     const kind = { aicore: 'aicore', xsuaa: 'xsuaa', hana: 'hana', destination: 'destination' }[r.i.svc] || r.i.svc;
-    const svcName = name || kind; const p = priv(sp, root); p.requires = p.requires || {}; p.requires[`[${prof}]`] = p.requires[`[${prof}]`] || {};
+    const svcName = name || (kind === 'hana' ? 'db' : kind); const p = priv(sp, root); p.requires = p.requires || {}; p.requires[`[${prof}]`] = p.requires[`[${prof}]`] || {};
     p.requires[`[${prof}]`][svcName] = { binding: { type: 'cf', apiEndpoint: c.api, org: c.org, space: c.space, instance: inst, key: r.k.name, resolved: false }, kind, vcap: { name: svcName } };
     out('[bind] - Retrieving data from Cloud Foundry...');
     setTimeout(() => { FS.write(sp, root + '/.cdsrc-private.json', JSON.stringify(p, null, 2) + '\n'); out(`[bind] - Binding ${svcName} to Cloud Foundry managed service ${inst}:${r.k.name} with kind ${kind}.\n[bind] - Saving bindings to .cdsrc-private.json in profile ${prof}.\n\nTIP: Run with cloud bindings: cds watch --profile ${prof}`); BAS.refreshTree && BAS.refreshTree(sp); fin(); }, 700);
@@ -71,14 +71,16 @@
             if (r.err) { err(`[cds] - Error: ${r.err}`); t.busy = null; return fin(false); }
             out(`[cds] - bound ${name} to cf managed service ${b.binding.instance}:${b.binding.key}`);
             if (b.kind === 'aicore') srv.ai = r.k.json;
+            if (b.kind === 'hana') { const hi = bsa.insts.find(x => x.name === b.binding.instance); if (hi && hi.hana) srv.hana = { inst: hi.hana, schema: hi.schema, name, host: r.k.json.host, user: r.k.json.user }; }
           }
         }
         if (srv.env.AICORE_SERVICE_KEY) { try { const k = JSON.parse(srv.env.AICORE_SERVICE_KEY); if (k.clientid && k.serviceurls) srv.ai = srv.ai || k; } catch (e) { err('[cds] - Warning: AICORE_SERVICE_KEY in .env is not valid JSON. Keep the whole service key on one line.'); } }
         out("[cds] - connect using bindings from: { registry: '~/.cds-services.json' }");
-        out(`[cds] - connect to db > sqlite { url: ':memory:' }`);
+        if (srv.hana) { out(`[cds] - connect to db > hana {\n  host: '${srv.hana.host}',\n  port: '443',\n  user: '${srv.hana.user}',\n  schema: '${srv.hana.schema}',\n  encrypt: true\n}`); }
+        else out(`[cds] - connect to db > sqlite { url: ':memory:' }`);
         CAP.start(srv);
-        Object.values(srv.M.entities).forEach(e => { if (srv.D[e.name]._csv) out(`  > init from ${rel(srv.D[e.name]._csv)}`); });
-        out('/> successfully deployed to in-memory database.\n');
+        if (srv.hana) { try { CAP.hanaLoad(srv); } catch (e) { err(`[cds] - ${e.message}`); } out(''); }
+        else { Object.values(srv.M.entities).forEach(e => { if (srv.D[e.name]._csv) out(`  > init from ${rel(srv.D[e.name]._csv)}`); }); out('/> successfully deployed to in-memory database.\n'); }
         out("[cds] - using auth strategy {\n  kind: 'mocked',\n  impl: 'node_modules/@sap/cds/lib/srv/middlewares/auth/basic-auth'\n}\n");
         out('[cds] - using new OData adapter');
         Object.values(srv.M.services).forEach(s => out(`[cds] - serving ${s.short} { ${s.impl ? `impl: '${s.impl}', ` : ''}path: '${s.path}' }`));
@@ -137,7 +139,7 @@
       run(`CREATE COLUMN TABLE "${schema}"."${tn}" (${cols.map(f => `"${f.name.toUpperCase()}" ${BAS.sqlType(f.type)}`).join(', ')}, PRIMARY KEY ("${CAP.keyOf(e).toUpperCase()}"))`);
       log(`Deploying "src/gen/${tn}.hdbtable"... ok`);
       const csv = Object.keys(files).find(f => f.startsWith(root + '/') && /\/db\/data\//.test(f) && f.endsWith('/' + e.name.replace(/\.(?=[^.]*$)/, '-') + '.csv'));
-      if (csv) { const rows = CAP.csv(files[csv]); rows.forEach(r => { const vals = cols.map(f => { const v = r[f.name]; if (v === undefined || v === null || v === '') return 'NULL'; if (f.vec) return `TO_REAL_VECTOR('${v}')`; return /INTEGER|DECIMAL|DOUBLE|BIGINT|SMALLINT|TINYINT/.test(BAS.sqlType(f.type)) ? Number(v) : `'${String(v).replace(/'/g, "''")}'`; }); run(`INSERT INTO "${schema}"."${tn}" VALUES (${vals.join(', ')})`); }); log(`Deploying "src/gen/data/${e.name.replace(/\./g, '-')}.hdbtabledata"... ok (${rows.length} rows)`); }
+      if (csv) { const rows = CAP.csv(files[csv]); rows.forEach(r => { const vals = cols.map(f => { const v = r[f.name]; if (v === undefined || v === null || v === '') return 'NULL'; if (f.vec) return `TO_REAL_VECTOR('${v}')`; return /INTEGER|DECIMAL|DOUBLE|BIGINT|SMALLINT|TINYINT/.test(BAS.sqlType(f.type)) ? Number(v) : `'${String(v).replace(/'/g, "''")}'`; }); run(`INSERT INTO "${schema}"."${tn}" VALUES (${vals.join(', ')})`); }); log(`Deploying "src/gen/data/${e.name.replace(/\.(?=[^.]*$)/, '-')}.hdbtabledata"... ok (${rows.length} rows)`); }
     });
   }
   BAS.deployHana = (sp, t, root, instName, fin) => {
@@ -151,7 +153,7 @@
     T.stream(sp, t, ['[cds] - building project with { target: \'gen\', tasks: [ { src: \'db\', for: \'hana\' } ] }', 'done > wrote output to: gen/db', `[cds] - using container ${name}`,
       () => { if (!i) { i = { id: guid(), name, svc: 'hana', plan: 'hdi-shared', env: 'Cloud Foundry', space: c.space, status: 'Created', created: now(), keys: [], bindings: [], schema: guid().replace(/-/g, '').toUpperCase().slice(0, 32), hana: hana.id }; sa.insts.push(i); return `[cds] - creating service instance ${name} (hana:hdi-shared)... done`; } return `[cds] - service instance ${name} exists`; },
       () => { if (!i.keys.length) i.keys.push({ name: `${name}-key`, created: now(), json: { host: HC.host(hana), port: '443', schema: i.schema, user: i.schema + '_RT', password: uid() + uid(), hdi_user: i.schema + '_DT', certificate: '-----BEGIN CERTIFICATE-----…' } }); return `[cds] - creating service key ${name}-key... done`; },
-      'Deploying to the container "' + i?.schema + '"...',
+      () => 'Deploying to the container "' + i.schema + '"...',
       () => { const lines = []; hdiDeploy(sa, hana, i.schema, M, sp.fs, root, l => lines.push(l)); return lines.join('\n'); },
       () => { const p = priv(sp, root); p.requires = p.requires || {}; p.requires['[hybrid]'] = p.requires['[hybrid]'] || {}; p.requires['[hybrid]'].db = { binding: { type: 'cf', apiEndpoint: c.api, org: c.org, space: c.space, instance: name, key: `${name}-key`, resolved: false }, kind: 'hana', vcap: { name: 'db' } }; FS.write(sp, root + '/.cdsrc-private.json', JSON.stringify(p, null, 2) + '\n'); return `Deployment to container ${i.schema} done [Deployment ID: none].\n[cds] - Saving bindings to .cdsrc-private.json in profile hybrid.\n\nTIP: The tables are in SAP HANA Cloud instance ${hana.name}, schema ${i.schema}. See them in SAP HANA Database Explorer.`; }],
       () => { BAS.refreshTree && BAS.refreshTree(sp); fin(); }, 220);
@@ -219,7 +221,7 @@
     if (!srv) {
       const pkg = (() => { try { return JSON.parse(rec.files[rec.root + '/package.json']); } catch (e) { return {}; } })();
       const installed = Object.fromEntries(Object.keys({ ...(pkg.dependencies || {}) }).map(k => [k, '1']));
-      srv = { id: 'cf:' + rec.id, root: rec.root, profile: 'production', files: rec.files, installed, ai: rec.ai, auth: rec.auth ? 'xsuaa' : null, env: { VCAP_SERVICES: JSON.stringify(rec.vcap || {}) }, logs: [], log };
+      srv = { id: 'cf:' + rec.id, root: rec.root, profile: 'production', files: rec.files, installed, ai: rec.ai, hana: rec.hana ? Object.assign({ name: 'db' }, rec.hana) : null, auth: rec.auth ? 'xsuaa' : null, env: { VCAP_SERVICES: JSON.stringify(rec.vcap || {}) }, logs: [], log };
       try { CAP.start(srv); await srv.ready; } catch (e) { log(e.message); return { status: 502, headers: { 'content-type': 'text/plain' }, body: `502 Bad Gateway: Registered endpoint failed to handle the request.\n${e.message}` }; }
       RT[srv.id] = srv;
     }

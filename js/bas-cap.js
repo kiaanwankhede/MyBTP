@@ -61,15 +61,16 @@
         const usings = {}; src.replace(/using\s*\{([^}]*)\}\s*from\s*'([^']+)'/g, (_, list, from) => { list.split(',').forEach(x => { const mm = /([\w.]+)(?:\s+as\s+(\w+))?/.exec(x.trim()); if (mm) usings[mm[2] || mm[1].split('.').pop()] = mm[1]; }); });
         src.replace(/using\s+([\w.]+)\s+as\s+(\w+)\s+from/g, (_, full, al) => { usings[al] = full; });
         src.replace(/\btype\s+(\w+)\s*:\s*([^;{]+);/g, (_, n, t) => { types[n] = t.trim(); });
+        src.replace(/\btype\s+(\w+)\s*:?\s*\{([^}]*)\}/g, (_, n, b) => { types[n] = 'struct'; M.types = M.types || {}; M.types[n] = b.split(';').map(x => x.trim()).filter(Boolean).map(x => { const [fn, ft] = x.split(':').map(y => y.trim()); return { name: fn, type: ft || 'String' }; }); });
         // services
         const svcRe = /((?:@[^\n]*\n\s*)*)service\s+([\w.]+)\s*(@\([^)]*\)|@path\s*:\s*'[^']*')?\s*\{/g; let sm; const svcRanges = [];
         while ((sm = svcRe.exec(src))) {
           const open = src.indexOf('{', sm.index + sm[0].length - 1); const close = block(src, open); svcRanges.push([sm.index, close]);
           const body = src.slice(open + 1, close); const name = q(sm[2]);
           const S = M.services[name] = { name, short: sm[2], path: CAP.svcPath(sm[2], (sm[1] || '') + (sm[3] || '')), file, entities: {}, ops: {}, requires: (/@requires\s*:\s*'([^']+)'/.exec(sm[1] || '') || [])[1] || '' };
-          body.replace(/entity\s+(\w+)\s+as\s+(?:projection\s+on|select\s+from)\s+([\w.]+)/g, (_, en, base) => { const parts = base.split('.'); let full = base; if (usings[parts[0]]) full = usings[parts[0]] + (parts.length > 1 ? '.' + parts.slice(1).join('.') : ''); S.entities[en] = { name: en, base: full }; });
+          body.replace(/entity\s+(\w+)\s+as\s+(?:projection\s+on|select\s+from)\s+([\w.]+)(\s+excluding\s*\{([^}]*)\})?/g, (_, en, base, _x, excl) => { const parts = base.split('.'); let full = base; if (usings[parts[0]]) full = usings[parts[0]] + (parts.length > 1 ? '.' + parts.slice(1).join('.') : ''); S.entities[en] = { name: en, base: full, excl: (excl || '').split(',').map(x => x.trim()).filter(Boolean) }; });
           body.replace(/\b(function|action)\s+(\w+)\s*\(([^)]*)\)\s*(?:returns\s+([^;]+))?;/g, (_, kind, on, params, ret) => {
-            S.ops[on] = { kind, name: on, params: params.split(',').map(p => p.trim()).filter(Boolean).map(p => { const [pn, pt] = p.split(':').map(x => x.trim()); return { name: pn, type: pt || 'String' }; }), returns: (ret || '').trim() };
+            S.ops[on] = { kind, name: on, params: params.split(',').map(p => p.trim()).filter(Boolean).map(p => { const [pn, pt] = p.split(':').map(x => x.trim()); return { name: pn, type: pt || 'String' }; }), returns: (ret || '').trim().replace(/^array\s+of\s+/, 'many ') };
           });
         }
         // entities outside services
@@ -120,7 +121,7 @@
   class Query {
     constructor(kind, target) { this.kind = kind; this.target = target; this._where = null; this._cols = null; this._limit = null; this._order = null; this._one = false; }
     columns(...c) { this._cols = c.flat().map(x => typeof x === 'string' ? x : x && x.ref ? x.ref[0] : String(x)); return this; }
-    where(w, ...vals) { if (typeof w === 'string') { const o = {}; const parts = w.split(/\s+and\s+/i); let k = 0; parts.forEach(p => { const mm = /(\w+)\s*=\s*(\?|'[^']*'|[\w.-]+)/.exec(p); if (mm) o[mm[1]] = mm[2] === '?' ? vals[k++] : mm[2].replace(/^'|'$/g, ''); }); this._where = Object.assign(this._where || {}, o); } else this._where = Object.assign(this._where || {}, w); return this; }
+    where(w, ...vals) { if (Array.isArray(w) && w.raw) { this._raw = (this._raw ? this._raw + ' AND ' : '') + '(' + w.reduce((a, str, i) => a + str + (i < vals.length ? CAP.lit(vals[i]) : ''), '') + ')'; return this; } if (typeof w === 'string' && /\(|\b(like|in|between|or)\b|[<>]/i.test(w)) { let k = 0; this._raw = (this._raw ? this._raw + ' AND ' : '') + '(' + w.replace(/\?/g, () => CAP.lit(vals[k++])) + ')'; return this; } if (typeof w === 'string') { const o = {}; const parts = w.split(/\s+and\s+/i); let k = 0; parts.forEach(p => { const mm = /(\w+)\s*=\s*(\?|'[^']*'|[\w.-]+)/.exec(p); if (mm) o[mm[1]] = mm[2] === '?' ? vals[k++] : mm[2].replace(/^'|'$/g, ''); }); this._where = Object.assign(this._where || {}, o); } else this._where = Object.assign(this._where || {}, w); return this; }
     limit(n, o) { this._limit = [n, o || 0]; return this; }
     orderBy(...o) { this._order = o.flat(); return this; }
     entries(...e) { this._entries = e.flat(); return this; }
@@ -161,6 +162,86 @@
     if (q.kind === 'DELETE') { const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) if (match(rows[i], q._where)) rows.splice(i, 1); return before - rows.length; }
     throw new Error('Unsupported query');
   }
+
+  /* ---------- SQL backends: SAP HANA Cloud (HDI container) or the in-memory SQLite stand-in ---------- */
+  CAP.lit = (v, f) => { if (v === null || v === undefined) return 'NULL'; if (f && f.vec) return `TO_REAL_VECTOR('${typeof v === 'string' ? v : JSON.stringify(Array.from(v))}')`; if (Array.isArray(v) || v instanceof Float32Array) return `TO_REAL_VECTOR('${JSON.stringify(Array.from(v))}')`; if (typeof v === 'number') return String(v); if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'; return `'${String(v).replace(/'/g, "''")}'`; };
+  CAP.tableOf = e => e.name.replace(/\./g, '_').toUpperCase();
+  const VEC_FN = /\b(cosine_similarity|l2distance|to_real_vector|vector_embedding)\s*\(/i;
+  function entOf(M, target) {
+    let e = M.entities[target] || Object.values(M.entities).find(x => x.short === target || x.name.endsWith('.' + target));
+    if (!e) for (const S2 of Object.values(M.services)) { const pe = S2.entities[String(target).split('.').pop()]; if (pe && pe.ent) { e = pe.ent; break; } }
+    return e;
+  }
+  CAP.entOf = entOf;
+  function hanaOf(srv) {
+    const inst = typeof HC !== 'undefined' ? HC.inst(srv.hana.inst) : null;
+    if (!inst) throw Object.assign(new Error(`Connection failed: the SAP HANA Cloud instance of binding ${srv.hana.name || 'db'} does not exist any more.`), { code: 'ECONNREFUSED' });
+    if (inst.state !== 'Running') throw Object.assign(new Error(`Connection failed: SAP DBTech JDBC: [-10709]: Connection failed (RTE:[89006] System call 'connect' failed, rc=111:Connection refused). The SAP HANA Cloud instance ${inst.name} is ${String(inst.state).toLowerCase()}; start it in SAP HANA Cloud Central.`), { code: 'ECONNREFUSED' });
+    return { inst, db: HC.db(inst), schema: srv.hana.schema };
+  }
+  // run SQL text on HANA (schema of the HDI container) or on a temporary copy of the in-memory data
+  function runSql(srv, sql) {
+    let inst, db, schema;
+    if (srv.hana) ({ inst, db, schema } = hanaOf(srv));
+    else {
+      if (VEC_FN.test(sql)) { const fn = VEC_FN.exec(sql)[1]; throw Object.assign(new Error(`SQLITE_ERROR: no such function: ${fn}`), { code: 'SQLITE_ERROR', query: sql }); }
+      inst = { id: 'sqlite', name: 'sqlite' }; db = HSQL.newDb('APP'); schema = 'APP';
+      Object.values(srv.M.entities).forEach(e => { const cols = CAP.columns(e); const rows = srv.D[e.name] || [];
+        HSQL.run(db, inst, `CREATE COLUMN TABLE "${CAP.tableOf(e)}" (${cols.map(c => `"${c.name.toUpperCase()}" ${BAS.sqlType(c.type)}`).join(', ')})`);
+        rows.forEach(r => HSQL.run(db, inst, `INSERT INTO "${CAP.tableOf(e)}" VALUES (${cols.map(c => CAP.lit(r[c.name], c)).join(', ')})`)); });
+    }
+    const prev = db.cur; db.cur = schema;
+    try {
+      const r = HSQL.run(db, inst, sql); const e = r.find(x => x.type === 'err');
+      if (e) throw Object.assign(new Error(srv.hana ? `${e.text.replace(/^\[\d+\]: /, '')}` : `SQLITE_ERROR: ${e.text.replace(/^\[\d+\]: /, '')}`), { code: srv.hana ? e.code : 'SQLITE_ERROR', query: sql });
+      return r[r.length - 1] || { type: 'msg', n: 0 };
+    } finally { db.cur = prev; }
+  }
+  CAP.runSql = runSql;
+  // rows of a result set → objects with the entity's element names (HANA returns upper-case column names)
+  function rowsOf(rs, ent) {
+    const names = {}; (ent ? CAP.columns(ent) : []).forEach(c => { names[c.name.toUpperCase()] = c.name; });
+    return (rs.rows || []).map(r => { const o = {}; rs.cols.forEach((c, i) => { let v = r[i]; if (HSQL.isVec(v)) v = HSQL.vText(v); o[names[c] || (c === c.toUpperCase() && /[A-Z]/.test(c) ? c.toLowerCase() : c)] = v === undefined ? null : v; }); return o; });
+  }
+  CAP.rowsOf = rowsOf;
+  const col = c => /^[A-Za-z_]\w*$/.test(c) ? `"${c.toUpperCase()}"` : c;
+  const whereSql = (q, ent) => { const parts = []; if (q._where) Object.entries(q._where).forEach(([k, v]) => { const f = ent.fields.find(x => x.name === k); parts.push(`${col(k)} = ${CAP.lit(v, f)}`); }); if (q._raw) parts.push(q._raw); return parts.length ? ' WHERE ' + parts.join(' AND ') : ''; };
+  function sqlExec(srv, q) {
+    const M = srv.M; const ent = entOf(M, q.target);
+    if (!ent) throw Object.assign(new Error(srv.hana ? `invalid table name: Could not find table/view ${String(q.target).replace(/\./g, '_').toUpperCase()} in schema ${srv.hana.schema}` : `no such table: ${String(q.target).replace(/\./g, '_')}`), { code: srv.hana ? 259 : 'SQLITE_ERROR' });
+    const T = `"${CAP.tableOf(ent)}"`;
+    if (q.kind === 'SELECT') {
+      const cols = q._cols && q._cols.length && q._cols[0] !== '*' ? q._cols.map(c => { const a = /^(.*?)\s+as\s+(\w+)$/i.exec(c); return a ? `${col(a[1].trim())} AS "${a[2]}"` : col(c); }).join(', ') : '*';
+      const order = q._order ? ' ORDER BY ' + q._order.map(o => { const [c, d] = String(o).trim().split(/\s+(?=asc$|desc$)/i); const al = (q._cols || []).some(x => new RegExp(`\\s+as\\s+${c}$`, 'i').test(x)); return `${al ? `"${c}"` : col(c)}${d ? ' ' + d.toUpperCase() : ''}`; }).join(', ') : '';
+      const lim = q._one ? ' LIMIT 1' : q._limit ? ` LIMIT ${q._limit[0]} OFFSET ${q._limit[1] || 0}` : '';
+      const rs = runSql(srv, `SELECT ${cols} FROM ${T}${whereSql(q, ent)}${order}${lim}`);
+      const out = rowsOf(rs, ent); return q._one ? (out[0] || null) : out;
+    }
+    if (!srv.hana) return execOn(srv.D, M, q);
+    const cols = CAP.columns(ent);
+    if (q.kind === 'INSERT' || q.kind === 'UPSERT') {
+      const key = CAP.keyOf(ent); let n = 0;
+      (q._entries || []).forEach(e0 => { const e = Object.assign({}, e0); if (cols.some(c => c.name === 'ID' && c.type === 'UUID') && !e.ID) e.ID = guid(); if (cols.some(c => c.name === 'createdAt')) { e.createdAt = e.modifiedAt = new Date().toISOString(); e.createdBy = e.modifiedBy = srv.user || 'anonymous'; }
+        cols.forEach(c => { if (e[c.name] === undefined && c.def !== undefined) e[c.name] = conv(c, c.def); });
+        if (q.kind === 'UPSERT') runSql(srv, `DELETE FROM ${T} WHERE ${col(key)} = ${CAP.lit(e[key])}`);
+        runSql(srv, `INSERT INTO ${T} (${cols.map(c => col(c.name)).join(', ')}) VALUES (${cols.map(c => CAP.lit(e[c.name], c)).join(', ')})`); n++; });
+      return { affectedRows: n };
+    }
+    if (q.kind === 'UPDATE') { const d = q._data || {}; const set = Object.entries(d).map(([k, v]) => `${col(k)} = ${CAP.lit(v, cols.find(c => c.name === k))}`); if (!set.length) return 0; const r = runSql(srv, `UPDATE ${T} SET ${set.join(', ')}${whereSql(q, ent)}`); return r.n || 0; }
+    if (q.kind === 'DELETE') { const r = runSql(srv, `DELETE FROM ${T}${whereSql(q, ent)}`); return r.n || 0; }
+    throw new Error('Unsupported query');
+  }
+  CAP.sqlExec = sqlExec;
+  // cds.run / cds.db.run: a query object or SQL text with ? parameters
+  CAP.runAny = (srv, q, params) => {
+    if (q && q instanceof Query) return q.then(x => x);
+    if (typeof q === 'string') { let k = 0; const p = [].concat(params || []); const sql = q.replace(/\?/g, () => CAP.lit(p[k++])); return Promise.resolve().then(() => { const r = runSql(srv, sql); return r.type === 'rs' ? rowsOf(r, null) : (r.n !== undefined ? r.n : 0); }); }
+    if (Array.isArray(q)) return Promise.all(q.map(x => CAP.runAny(srv, x)));
+    return Promise.resolve(q);
+  };
+  // OData requests read srv.D: on HANA, load it from the tables first and write changed entity sets back
+  CAP.hanaLoad = srv => { const snap = {}; Object.values(srv.M.entities).forEach(e => { const rs = runSql(srv, `SELECT * FROM "${CAP.tableOf(e)}"`); const rows = rowsOf(rs, e); rows._csv = null; srv.D[e.name] = rows; snap[e.name] = JSON.stringify(rows); }); return snap; };
+  CAP.hanaSave = (srv, snap) => { Object.values(srv.M.entities).forEach(e => { const rows = srv.D[e.name]; if (!rows || JSON.stringify(rows) === snap[e.name]) return; const cols = CAP.columns(e); runSql(srv, `DELETE FROM "${CAP.tableOf(e)}"`); rows.forEach(r => runSql(srv, `INSERT INTO "${CAP.tableOf(e)}" (${cols.map(c => col(c.name)).join(', ')}) VALUES (${cols.map(c => CAP.lit(r[c.name], c)).join(', ')})`)); }); };
 
   /* ---------- SAP Cloud SDK for AI (simulated) ---------- */
   const NO_KEY = 'Could not find service credentials for AI Core. Please check the service binding.';
@@ -224,9 +305,23 @@
         srv.log(`[ai-sdk] POST /v2/inference/deployments/<${this.model} deployment>/embeddings (${inp.length} input(s), ${vecs[0].length} dimensions)`);
         return { data: { data: vecs.map((e, i) => ({ index: i, embedding: e })) }, getEmbedding: (i = 0) => vecs[i], getEmbeddings: () => vecs }; }
     }
+    class OrchestrationEmbeddingClient {
+      constructor(config, deploymentConfig) { if (!config || !config.embeddings || !config.embeddings.model || !config.embeddings.model.name) throw new Error('Orchestration embedding configuration is required: { embeddings: { model: { name } } }'); this.config = config; this.dep = deploymentConfig || {}; }
+      async embed(request = {}) {
+        aiCtx(srv); const rg = this.dep.resourceGroup || 'default'; const dep = orchDeployment(rg); const name = this.config.embeddings.model.name; modelOk(name, 'embed');
+        const inp = Array.isArray(request.input) ? request.input : [request.input]; if (!inp.length || inp.some(x => x === undefined || x === null || x === '')) throw Object.assign(new Error('Request failed with status code 400.\nError message: 400 - Embeddings: input must be a non-empty string or array of strings.'), { status: 400 });
+        const ty = String(request.type || 'text').toLowerCase() === 'query' ? 'QUERY' : 'DOCUMENT';
+        const dims = this.config.embeddings.model.params && this.config.embeddings.model.params.dimensions;
+        const vecs = inp.map(t => { let v = Array.from(EMB.embed(String(t), name, ty)); if (dims && dims < v.length) v = v.slice(0, dims); return v; });
+        const tokens = inp.reduce((n, t) => n + Math.ceil(String(t).length / 4), 0);
+        srv.log(`[ai-sdk] POST ${dep.url || 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2/inference/deployments/' + dep.id}/v2/embeddings (resource group ${rg}, model ${name}, ${inp.length} input(s), ${vecs[0].length} dimensions)`);
+        const data = { request_id: guid(), final_result: { object: 'list', data: vecs.map((e, i) => ({ object: 'embedding', index: i, embedding: e })), model: name, usage: { prompt_tokens: tokens, total_tokens: tokens } } };
+        return { response: { status: 200, data }, getEmbeddings: () => data.final_result.data, getTokenUsage: () => data.final_result.usage, getIntermediateResults: () => undefined };
+      }
+    }
     const buildAzureContentSafetyFilter = (x) => ({ type: 'azure_content_safety', config: x || {} });
     return {
-      '@sap-ai-sdk/orchestration': { OrchestrationClient, buildAzureContentSafetyFilter },
+      '@sap-ai-sdk/orchestration': { OrchestrationClient, OrchestrationEmbeddingClient, buildAzureContentSafetyFilter },
       '@sap-ai-sdk/foundation-models': { AzureOpenAiChatClient, AzureOpenAiEmbeddingClient },
     };
   }
@@ -253,7 +348,7 @@
       after(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'after', ev: e, ent, fn })); return this; }
       init() { return Promise.resolve(); }
       get entities() { const S2 = M.services[this.name]; return Object.fromEntries(Object.keys((S2 || {}).entities || {}).map(n => [n, { name: n }])); }
-      run(q) { return q; }
+      run(q, p) { return CAP.runAny(srv, q, p); }
     }
     const cdsLog = id => { const f = (...a) => srv.log(`[${id || 'cds'}] - ` + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')); return { info: f, log: f, warn: f, error: f, debug: () => {}, trace: () => {} }; };
     const cds = {
@@ -261,11 +356,12 @@
       service: { impl: fn => { const C = class extends ApplicationService { init() { return fn.call(this, this); } }; C._impl = true; return C; } },
       ql: CAP.ql, ...CAP.ql,
       log: cdsLog, env: { requires: srv.ai ? { aicore: { kind: 'aicore', credentials: srv.ai } } : {}, profiles: [srv.profile] },
-      run: q => q, connect: { to: async () => ({ run: q => q }) },
+      run: (q, p) => CAP.runAny(srv, q, p), get db() { return { run: (q, p) => CAP.runAny(srv, q, p), kind: srv.hana ? 'hana' : 'sqlite' }; }, connect: { to: async n => ({ run: (q, p) => CAP.runAny(srv, q, p), kind: n === 'db' ? (srv.hana ? 'hana' : 'sqlite') : n }) },
       get entities() { return Object.fromEntries(Object.values(M.entities).map(e => [e.short, { name: e.name }])); },
       utils: { uuid: guid }, version: '9.4.1',
     };
-    Query.exec = q => execOn(D, M, q);
+    srv.exec = q => (srv.hana || q._raw || (q._cols || []).some(c => /[()]/.test(c)) ? sqlExec(srv, q) : execOn(srv.D, M, q));
+    Query.exec = srv.exec;
     const sdkMods = sdk(srv);
     const env = Object.assign({}, srv.env || {});
     if (srv.ai && srv.profile !== 'production') env.VCAP_SERVICES = JSON.stringify({ aicore: [{ name: 'aicore', label: 'aicore', credentials: srv.ai }] });
@@ -275,7 +371,11 @@
       if (name === 'dotenv') return { config: () => ({ parsed: {} }) };
       if (name === 'express') throw new Error('express is started by cds for you; custom express servers are not part of this practice runtime');
       if (/^\.\.?\//.test(name)) { let p = (from.replace(/\/[^/]*$/, '') + '/' + name).split('/'); const st = []; p.forEach(x => { if (x === '..') st.pop(); else if (x !== '.') st.push(x); }); let f = st.join('/'); if (!own[f] && own[f + '.js']) f += '.js'; if (!own[f]) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${from}`), { code: 'MODULE_NOT_FOUND' }); return load(f); }
-      if (/^node:|^(fs|path|util|crypto)$/.test(name)) return name.includes('crypto') ? { randomUUID: guid } : name.includes('path') ? { join: (...a) => a.join('/'), resolve: (...a) => a.join('/') } : {};
+      if (/^(node:)?fs(\/promises)?$/.test(name)) { const abs = p => { p = String(p); if (!p.startsWith('/')) p = root + '/' + p; const st = []; p.split('/').forEach(x => { if (x === '..') st.pop(); else if (x && x !== '.') st.push(x); }); return '/' + st.join('/'); }; const enoent = p => Object.assign(new Error(`ENOENT: no such file or directory, open '${p}'`), { code: 'ENOENT' });
+        const readFileSync = p => { const a = abs(p); if (files[a] === undefined) throw enoent(a); return files[a]; }; const readdirSync = p => { const a = abs(p).replace(/\/$/, '') + '/'; const names = new Set(Object.keys(files).filter(k => k.startsWith(a)).map(k => k.slice(a.length).split('/')[0])); if (!names.size) throw enoent(a); return [...names]; };
+        const api = { readFileSync, readdirSync, existsSync: p => { const a = abs(p); return files[a] !== undefined || Object.keys(files).some(k => k.startsWith(a + '/')); } };
+        return /promises/.test(name) ? { readFile: async p => readFileSync(p), readdir: async p => readdirSync(p) } : Object.assign(api, { promises: { readFile: async p => readFileSync(p), readdir: async p => readdirSync(p) } }); }
+      if (/^node:|^(path|util|crypto)$/.test(name)) return name.includes('crypto') ? { randomUUID: guid } : name.includes('path') ? { join: (...a) => a.join('/').replace(/\/+/g, '/'), resolve: (...a) => a.join('/').replace(/\/+/g, '/'), basename: p => String(p).split('/').pop(), extname: p => (/\.[^./]+$/.exec(p) || [''])[0] } : {};
       if (!installed[name]) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${from}`), { code: 'MODULE_NOT_FOUND', hint: name });
       if (sdkMods[name]) return sdkMods[name];
       throw new Error(`The package ${name} is installed, but this practice runtime cannot load it. Supported: ${CAP.SUPPORTED.join(', ')}`);
@@ -291,7 +391,7 @@
         .replace(/^\s*export\s+default\s+/m, 'module.exports = ').replace(/^\s*export\s+(class|function|const|async)/gm, '$1');
       const consoleObj = { log: (...a) => srv.log(a.map(x => typeof x === 'string' ? x : JSON.stringify(x, null, 2)).join(' ')), error: (...a) => srv.log(a.map(x => x && x.message ? x.message : typeof x === 'string' ? x : JSON.stringify(x)).join(' ')), warn: (...a) => srv.log(a.join(' ')), info: (...a) => srv.log(a.join(' ')) };
       const proc = { env, cwd: () => root, argv: [] };
-      try { new Function('require', 'module', 'exports', 'console', 'process', 'cds', 'SELECT', 'INSERT', 'UPSERT', 'UPDATE', 'DELETE', '__filename', '{\n' + code + '\n}')(n => req(f, n), module, module.exports, consoleObj, proc, cds, CAP.ql.SELECT, CAP.ql.INSERT, CAP.ql.UPSERT, CAP.ql.UPDATE, CAP.ql.DELETE, f); }
+      try { new Function('require', 'module', 'exports', 'console', 'process', 'cds', 'SELECT', 'INSERT', 'UPSERT', 'UPDATE', 'DELETE', '__filename', '__dirname', '{\n' + code + '\n}')(n => req(f, n), module, module.exports, consoleObj, proc, cds, CAP.ql.SELECT, CAP.ql.INSERT, CAP.ql.UPSERT, CAP.ql.UPDATE, CAP.ql.DELETE, f, f.replace(/\/[^/]*$/, '')); }
       catch (e) { const where = /<anonymous>:(\d+):(\d+)/.exec(e.stack || ''); throw Object.assign(new Error(`${f.replace(root + '/', '')}${where ? ':' + (where[1] - 2) : ''}\n${e.name}: ${e.message}`), { orig: e }); }
       return module.exports;
     }
@@ -359,10 +459,20 @@ ${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
 </edmx:Edmx>`;
   // handle one HTTP request against a running server: returns { status, headers, body, type }
   CAP.handle = async (srv, method, url, body, headers = {}) => {
+    await srv.ready; const p0 = decodeURIComponent(url.split('?')[0]); let snap = null;
+    const last = (p0.split('/').pop() || '').split('(')[0]; const isOp = !!(srv.M && Object.values(srv.M.services).some(S2 => S2.ops[last]));
+    if (srv.hana && !isOp && p0 !== '/' && p0 !== '' && !/\$metadata$/.test(p0) && srv.M && !Object.values(srv.M.services).some(S2 => S2.path === p0.replace(/\/$/, ''))) {
+      try { snap = CAP.hanaLoad(srv); } catch (e) { srv.log(`[error] - ${e.message}`); return { status: 500, headers: { 'content-type': 'application/json' }, body: { error: { code: String(e.code || '500'), message: e.message } } }; }
+    }
+    const r = await handle0(srv, method, url, body, headers);
+    if (snap && r.status < 400) { try { CAP.hanaSave(srv, snap); } catch (e) { srv.log(`[error] - ${e.message}`); return { status: 500, headers: { 'content-type': 'application/json' }, body: { error: { code: String(e.code || '500'), message: e.message } } }; } }
+    return r;
+  };
+  const handle0 = async (srv, method, url, body, headers = {}) => {
     method = method.toUpperCase(); await srv.ready;
     const [pathPart, qs] = url.split('?'); const path = decodeURIComponent(pathPart);
     const q = {}; (qs || '').split('&').filter(Boolean).forEach(p => { const [k, ...v] = p.split('='); q[decodeURIComponent(k)] = decodeURIComponent(v.join('=').replace(/\+/g, ' ')); });
-    const M = srv.M; const t0 = performance.now();
+    const M = srv.M; const t0 = performance.now(); if (srv.exec) Query.exec = srv.exec;
     if (path !== '/' && path !== '' && !/^\/(favicon|\$fiori)/.test(path)) srv.log(`[odata] - ${method} ${url}`);
     const done = r => { if (r.status >= 400) srv.log(`[error] - ${r.status} > ${method} ${url}`); r.ms = Math.round(performance.now() - t0 + 3); r.headers = Object.assign({ 'content-type': r.type || 'application/json;odata.metadata=minimal', 'x-correlation-id': guid(), 'odata-version': '4.0' }, r.headers || {}); return r; };
     if (path === '/' || path === '') return done({ status: 200, type: 'text/html', body: 'index' });
@@ -385,7 +495,7 @@ ${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
       const r = await runHandlers(srv, S2, name, null, data);
       if (r.body) return done(r);
       const v = r.result === undefined ? null : r.result;
-      return done({ status: v === null && op.kind === 'action' ? 204 : 200, body: v === null && op.kind === 'action' ? '' : { '@odata.context': `$metadata#${/^many /.test(op.returns) ? 'Collection(' : ''}${xmlType(op.returns.replace(/^many /, '')).split('"')[0]}${/^many /.test(op.returns) ? ')' : ''}`, value: v } });
+      return done({ status: v === null && op.kind === 'action' ? 204 : 200, body: v === null && op.kind === 'action' ? '' : (() => { const base = op.returns.replace(/^many /, ''); const prim = /^(cds\.)?(UUID|Boolean|Integer|Int16|Int32|Int64|UInt8|Decimal|Double|Date|Time|DateTime|Timestamp|String|LargeString|Binary|LargeBinary)\b/.test(base) || !base; const t = prim ? xmlType(base).split('"')[0] : (S2.entities[base] ? base : `${S2.short}.${base}`); return { '@odata.context': `$metadata#${/^many /.test(op.returns) ? `Collection(${t})` : t}`, value: v }; })() });
     }
     const pe = S2.entities[name]; if (!pe) return done(err(404, `Invalid resource path "${name}"`));
     const ent = pe.ent; const key = CAP.keyOf(ent); const rows = srv.D[ent.name];
@@ -395,7 +505,8 @@ ${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
       if (keyVal !== null) {
         const r = await runHandlers(srv, S2, 'READ', target, {}, { params: [keyVal], generic: async () => rows.find(x => String(x[key]) === String(keyVal)) || null });
         if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found'));
-        return done({ status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, Array.isArray(r.result) ? r.result[0] : r.result) });
+        const one = Object.assign({}, Array.isArray(r.result) ? r.result[0] : r.result); (pe.excl || []).forEach(k => delete one[k]);
+        return done({ status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, one) });
       }
       const r = await runHandlers(srv, S2, 'READ', target, {}, { query: q, generic: async () => {
         let out = rows.slice();
@@ -406,6 +517,7 @@ ${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
       } });
       if (r.body) return done(r);
       let out = Array.isArray(r.result) ? r.result : r.result ? [r.result] : [];
+      if (pe.excl && pe.excl.length) out = out.map(x => { const o = Object.assign({}, x); pe.excl.forEach(k => delete o[k]); return o; });
       if (q.$select) { const cols = q.$select.split(',').map(s => s.trim()); if (!cols.includes(key)) cols.unshift(key); out = out.map(x => Object.fromEntries(cols.map(c => [c, x[c] === undefined ? null : x[c]]))); }
       const b = { '@odata.context': `$metadata#${name}` }; if (q.$count === 'true') b['@odata.count'] = rows.length; b.value = out;
       return done({ status: 200, body: b });

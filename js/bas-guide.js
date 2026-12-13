@@ -45,6 +45,123 @@ module.exports = class ${svc} extends cds.ApplicationService {
   }
 };
 `;
+
+  /* ---------- RAG: documents, model, retrieval handler ---------- */
+  const RAG_DOCS = {
+    'sap-ai-core.md': `# SAP AI Core and the generative AI hub
+
+SAP AI Core is the SAP BTP service that runs AI workloads. It trains models with workflows, serves them as deployments and gives access to large language models from several providers through the generative AI hub.
+
+Work in SAP AI Core is organised in resource groups. A resource group holds its own configurations, executions, deployments and secrets, so teams or tenants stay separated.
+
+The orchestration service is a deployment of the scenario orchestration. One call to it can combine templating, data masking, content filtering, grounding and the model call itself, and the model is chosen per request.
+
+Grounding adds facts from your own documents to the prompt. A data repository holds the document chunks with their embeddings, and the grounding module retrieves the chunks that best match the user question before the model answers.
+
+Applications call SAP AI Core with the SAP Cloud SDK for AI. In a CAP application the SDK reads the credentials of the bound aicore service instance from VCAP_SERVICES, or locally from a hybrid binding created with cds bind.
+`,
+    'sap-hana-vector.md': `# SAP HANA Cloud vector engine
+
+The SAP HANA Cloud vector engine stores embeddings in columns of type REAL_VECTOR next to the business data. An embedding is a list of numbers that represents the meaning of a text, so texts with a similar meaning get vectors that point in a similar direction.
+
+COSINE_SIMILARITY compares two vectors and returns a value between -1 and 1, where 1 means the same direction. L2DISTANCE returns the Euclidean distance, where smaller means closer. TO_REAL_VECTOR turns a text such as '[0.1,0.2]' into a vector.
+
+An HNSW vector index speeds up the nearest neighbour search on large tables. Without an index SAP HANA Cloud compares the question vector with every row.
+
+In CAP, an element of type Vector(1536) becomes a REAL_VECTOR(1536) column when the model is deployed to SAP HANA Cloud. The local SQLite database has no vector functions, so similarity search needs a hybrid binding to an HDI container.
+
+Retrieval augmented generation, or RAG, first finds the most similar chunks with a vector search and then passes them to the language model together with the question, so the answer is based on your own documents.
+`,
+    'leave-policy.md': `# Leave policy (example company document)
+
+Employees get 28 days of paid vacation per calendar year. Up to 5 unused days can be carried over to the next year and must be taken by 31 March.
+
+Sick leave of more than three days needs a doctor's certificate. The certificate is uploaded in the leave request app within one week.
+
+Parental leave is requested at least seven weeks before it starts. The manager confirms the request and HR checks the entitlement.
+`,
+  };
+  const RAG_CDS = ns => `using { cuid } from '@sap/cds/common';
+${ns ? `namespace ${ns};\n` : ''}
+entity DocumentChunks : cuid {
+  source    : String(200);
+  text      : LargeString;
+  embedding : Vector(1536);
+}
+`;
+  const RAG_SRV = ns => `using { ${ns ? ns + '.' : ''}DocumentChunks as db } from '../db/rag';
+
+service RagService {
+  @readonly entity DocumentChunks as projection on db excluding { embedding };
+
+  type SearchResult {
+    source : String;
+    text   : LargeString;
+    score  : Double;
+  }
+
+  action   loadDocuments() returns Integer;
+  function search(question : String) returns array of SearchResult;
+}
+`;
+  const RAG_JS = ns => `const cds = require('@sap/cds');
+const fs = require('fs');
+const path = require('path');
+const { OrchestrationEmbeddingClient } = require('@sap-ai-sdk/orchestration');
+
+// text-embedding-3-small returns 1536 numbers, the size of DocumentChunks.embedding
+const embedder = new OrchestrationEmbeddingClient(
+  { embeddings: { model: { name: 'text-embedding-3-small' } } },
+  { resourceGroup: 'default' }
+);
+
+module.exports = class RagService extends cds.ApplicationService {
+  init() {
+    const DocumentChunks = '${ns ? ns + '.' : ''}DocumentChunks';
+
+    // split db/docs/*.md into paragraphs, embed them and store text + vector
+    this.on('loadDocuments', async () => {
+      const dir = path.join(__dirname, '../db/docs');
+      const chunks = [];
+      for (const file of fs.readdirSync(dir)) {
+        const text = fs.readFileSync(path.join(dir, file), 'utf8');
+        text.split(/\\n\\s*\\n/).map(p => p.trim()).filter(p => p.length > 40 && !p.startsWith('#'))
+          .forEach(p => chunks.push({ source: file, text: p }));
+      }
+      const response = await embedder.embed({ input: chunks.map(c => c.text), type: 'document' });
+      response.getEmbeddings().forEach(e => { chunks[e.index].embedding = JSON.stringify(e.embedding); });
+      await DELETE.from(DocumentChunks);
+      await INSERT.into(DocumentChunks).entries(chunks);
+      console.log('Embedded chunks:', chunks.length, 'tokens:', JSON.stringify(response.getTokenUsage()));
+      return chunks.length;
+    });
+
+    // embed the question and return the 3 most similar chunks
+    this.on('search', async req => {
+      const { question } = req.data;
+      if (!question) return req.reject(400, 'Please pass a question.');
+      const response = await embedder.embed({ input: question, type: 'query' });
+      const vector = JSON.stringify(response.getEmbeddings()[0].embedding);
+      return SELECT.from(DocumentChunks)
+        .columns('source', 'text', \`cosine_similarity(embedding, to_real_vector('\${vector}')) as score\`)
+        .orderBy('score desc')
+        .limit(3);
+    });
+
+    return super.init();
+  }
+};
+`;
+  const nsOf = (sp, root) => (/^\s*namespace\s+([\w.]+)\s*;/m.exec(sp.fs[root + '/db/schema.cds'] || '') || [])[1] || '';
+  BAS.ragSnippet = (sp, root, part) => {
+    const ns = nsOf(sp, root);
+    if (part === 'model') {
+      Object.entries(RAG_DOCS).forEach(([n, c]) => { if (!FS.isFile(sp, root + '/db/docs/' + n)) FS.write(sp, root + '/db/docs/' + n, c); });
+      FS.write(sp, root + '/db/rag.cds', RAG_CDS(ns)); FS.write(sp, root + '/srv/rag-service.cds', RAG_SRV(ns)); save(); BAS.onSave(sp, root + '/srv/rag-service.cds'); BAS.openFile(sp, root + '/db/rag.cds'); return;
+    }
+    if (part === 'handler') { if (!FS.isFile(sp, root + '/srv/rag-service.cds')) { toast('Insert the data model first (step 2)'); return; } FS.write(sp, root + '/srv/rag-service.js', RAG_JS(ns)); save(); BAS.onSave(sp, root + '/srv/rag-service.js'); BAS.openFile(sp, root + '/srv/rag-service.js'); return; }
+    if (part === 'http') { const p = root + '/test/rag.http'; FS.write(sp, p, `@server = http://localhost:4004\n\n### 1. Embed the documents in db/docs and store them\nPOST {{server}}/odata/v4/rag/loadDocuments\nContent-Type: application/json\n\n{}\n\n### 2. The stored chunks (without the vectors)\nGET {{server}}/odata/v4/rag/DocumentChunks?$select=source,text\n\n### 3. Similarity search\nGET {{server}}/odata/v4/rag/search(question='How many vacation days can I carry over')\n\n### 4. Another question\nGET {{server}}/odata/v4/rag/search(question='What does the grounding module do')\n`); save(); BAS.openFile(sp, p); }
+  };
   BAS.GUIDES = [
     { id: 'cap', title: 'Create and run a CAP project', desc: 'Generate a CAP project with the Template Wizard, install its dependencies and run it locally.', steps: [
       { t: 'Create the project', d: 'Open the Template Wizard, choose <b>CAP Project</b>, enter a name (for example <code>genai-app</code>) and select <b>Basic Sample</b>. The wizard runs npm install for you.', a: [['Open Template Wizard', sp => BAS.openTab(sp, { k: 'wizard', step: 0 }, 'wizard')]] },
@@ -58,6 +175,15 @@ module.exports = class ${svc} extends cds.ApplicationService {
       { t: 'Implement the handler', d: 'Creates the implementation next to the service file (same name, .js). It builds an <b>OrchestrationClient</b> with a prompt template and returns <code>response.getContent()</code>.', a: [['Insert Snippet', sp => pickProject(sp, 'Insert Snippet', root => { const f = svcFile(sp, root); if (!f) { toast('The project has no service in srv/*.cds'); return; } const js = f.replace(/\.cds$/, '.js'); const svc = svcName(sp, f) || 'Service'; if (FS.isFile(sp, js) && sp.fs[js].trim()) { toast(`${js.split('/').pop()} exists; open it and add the handler yourself`); BAS.openFile(sp, js); return; } FS.write(sp, js, AI_HANDLER(svc, 'ask')); save(); BAS.onSave(sp, js); BAS.openFile(sp, js); toast('Snippet inserted'); })]] },
       { t: 'Bind SAP AI Core for hybrid testing', d: 'Log in to Cloud Foundry (org of the subaccount with SAP AI Core) and bind the instance. <code>cds bind</code> stores only a reference in .cdsrc-private.json; the credentials are read when the app starts.', a: [['Log in to Cloud Foundry', sp => { sp.ui.side = 'cf'; save(); render(); }], ['cds bind -2 aicore', sp => run(sp, 'cds bind -2 aicore')]] },
       { t: 'Run with the binding and test', d: 'Run with the hybrid profile, then call the function, for example <code>GET http://localhost:4004/odata/v4/&lt;service&gt;/ask(question=\'What is SAP BTP\')</code> from the preview or a .http file.', a: [['cds watch --profile hybrid', sp => run(sp, 'cds watch --profile hybrid')], ['Create test.http', sp => pickProject(sp, 'Create test.http', root => { const f = svcFile(sp, root); const M = CAP.model(FS.files(sp, root)); const s = Object.values(M.services)[0]; const p = root + '/test/ask.http'; FS.write(sp, p, `@server = http://localhost:4004\n\n### Ask the generative AI hub\nGET {{server}}${s ? s.path : '/odata/v4/service'}/ask(question='What is SAP BTP')\n\n### The same as POST, if you declare ask as an action\n# POST {{server}}${s ? s.path : ''}/ask\n# Content-Type: application/json\n#\n# { "question": "What is SAP BTP" }\n`); save(); BAS.openFile(sp, p); })]] },
+    ] },
+    { id: 'rag', title: 'Store documents as vectors in SAP HANA Cloud and search them', desc: 'Part 1 of retrieval augmented generation (RAG): embed document chunks with the SAP Cloud SDK for AI, store them in a Vector column in SAP HANA Cloud and find the chunks closest to a question.', steps: [
+      { t: 'Prepare the project', d: 'Use the project from the guide <b>Call the generative AI hub from a CAP service</b>, or create one: <code>cds init rag-app --add sample</code>, <code>npm install</code> and <code>npm add @sap-ai-sdk/orchestration</code>. Embeddings use the orchestration deployment in resource group <b>default</b>, like chat completion.', a: [['Create rag-app', sp => BAS.termRun(sp, 'cds init rag-app --add sample && cd rag-app && npm install && npm add @sap-ai-sdk/orchestration', PROJ)]] },
+      { t: 'Add the data model and the documents', d: 'Creates <code>db/rag.cds</code> with the entity <b>DocumentChunks</b> (text and <code>embedding : Vector(1536)</code>), <code>srv/rag-service.cds</code> with the action <b>loadDocuments</b> and the function <b>search</b>, and three Markdown files in <code>db/docs</code>.', a: [['Insert Snippet', sp => pickProject(sp, 'Insert Snippet', root => { BAS.ragSnippet(sp, root, 'model'); toast('Snippet inserted'); })]] },
+      { t: 'Implement loading and search', d: 'Creates <code>srv/rag-service.js</code>. <b>loadDocuments</b> splits the files into paragraphs, embeds them with the <b>OrchestrationEmbeddingClient</b> (type document) and inserts text and vector. <b>search</b> embeds the question (type query) and orders the chunks by <code>cosine_similarity(embedding, to_real_vector(...))</code>.', a: [['Insert Snippet', sp => pickProject(sp, 'Insert Snippet', root => { BAS.ragSnippet(sp, root, 'handler'); toast('Snippet inserted'); })], ['Create test/rag.http', sp => pickProject(sp, 'Create test/rag.http', root => BAS.ragSnippet(sp, root, 'http'))]] },
+      { t: 'Bind SAP AI Core and try it locally', d: 'Embeddings need the SAP AI Core credentials: log in to Cloud Foundry, <code>cds bind -2 aicore</code> and <code>cds watch --profile hybrid</code>. In test/rag.http, request 1 (load) works and stores the vectors in the local SQLite database, but request 3 (search) fails with <i>no such function: cosine_similarity</i>: SQLite has no vector functions.', a: [['Log in to Cloud Foundry', sp => { sp.ui.side = 'cf'; save(); render(); }], ['cds bind -2 aicore', sp => run(sp, 'cds bind -2 aicore')], ['cds watch --profile hybrid', sp => run(sp, 'cds watch --profile hybrid')]] },
+      { t: 'Deploy the tables to SAP HANA Cloud', d: 'Stop cds watch (Ctrl+C), then <code>cds add hana</code>, <code>npm install</code> and <code>cds deploy --to hana</code>. This creates the HDI container <i>&lt;project&gt;-db</i> on the running SAP HANA Cloud instance of the subaccount, deploys the tables (the Vector element becomes REAL_VECTOR(1536)) and adds the binding <b>db</b> to the hybrid profile.', a: [['cds add hana && npm install', sp => run(sp, 'cds add hana && npm install')], ['cds deploy --to hana', sp => run(sp, 'cds deploy --to hana')]] },
+      { t: 'Run with SAP HANA Cloud and search', d: 'Run <code>cds watch --profile hybrid</code> again: the log shows <i>connect to db &gt; hana</i>, so the app reads and writes the HDI container. Send request 1 (load) and then request 3 (search): the best chunk comes first, with the highest score.', a: [['cds watch --profile hybrid', sp => run(sp, 'cds watch --profile hybrid')]] },
+      { t: 'See the vectors in SAP HANA Database Explorer', d: 'Open the SAP HANA Cloud instance in Database Explorer, log in as DBADMIN and look at the schema of the HDI container (its name is shown in a message when Database Explorer opens; choose it with the schema filter of Catalog › Tables): the table <i>&lt;NAMESPACE&gt;_DOCUMENTCHUNKS</i> holds the text and the REAL_VECTOR column. You can run the same similarity search there with SQL.', a: [['Open Database Explorer', sp => { const insts = typeof HC !== 'undefined' ? HC.ensure().insts.filter(i => i.type === 'SAP HANA Database') : []; const hdi = S.subaccounts.flatMap(sa => sa.insts || []).find(x => x.svc === 'hana' && x.schema && /-db$/.test(x.name)); const i = (hdi && insts.find(x => x.id === hdi.hana)) || insts.find(x => x.state === 'Running') || insts[0]; if (!i) { go('#/hana-cloud/instances'); return; } if (hdi) toast(`Schema of the HDI container ${hdi.name}: ${hdi.schema}`); HC.openDbx(i); }]] },
     ] },
     { id: 'deploy', title: 'Deploy a CAP project to Cloud Foundry', desc: 'Add SAP HANA Cloud, XSUAA and an MTA descriptor, build the archive and deploy it.', steps: [
       { t: 'Add deployment configuration', d: '<code>cds add hana,xsuaa,mta</code> adds @cap-js/hana and @sap/xssec, xs-security.json and mta.yaml with an HDI container and an XSUAA instance. Run <code>npm install</code> afterwards.', a: [['cds add hana,xsuaa,mta', sp => run(sp, 'cds add hana,xsuaa,mta && npm install')]] },
