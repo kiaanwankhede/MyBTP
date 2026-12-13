@@ -9,7 +9,7 @@ Every screen of MyBTP, how closely it follows the real SAP screen, where its det
 
 **Sources used throughout:** SAP Help Portal deliverables (read through help.sap.com/http.svc), SAP tutorials (developers.sap.com), SAP Learning, and the real screenshots in the MyNotes books `sap-btp`, `sap-ai` and `sap-joule`.
 
-Tests: `node tests/flows.js [filter]` (75 tests). The filter is any part of a test name below.
+Tests: `node tests/flows.js [filter]` (78 tests). The filter is any part of a test name below.
 
 ## BTP Cockpit: global account and directories
 
@@ -139,8 +139,20 @@ Tests: `node tests/flows.js [filter]` (75 tests). The filter is any part of a te
 | Artifacts: add integration flow (create/upload), value mapping editor, script collection editor, configure, deploy, download, copy, delete, version history | …/<package>/artifacts | is-design.js | From SAP Help | Cloud Integration development pages | – | integration suite: package… |
 | Integration flow editor (palette with all step groups, canvas, sender/receiver, 26 adapters with their tabs, property sheet, router branches, externalized parameters, Problems, Deployment Status, Design Guidelines, deploy) | …/art/<artifact> | is-iflow.js, is-cat.js | Matched | Cloud Integration help (steps, adapters); tutorials with screenshots | 148 | integration suite: iflow editor… |
 
+## SAP Integration Suite (part 2a: runtime and Monitor)
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Runtime: deployed integration flows process messages (steps, expressions, router, splitters, local processes, data stores, variables, number ranges, JMS queues, ProcessDirect, timers, exception subprocess, receivers with credential / Cloud Connector / known hosts checks) | – | is-run.js | From SAP Help | Message Status, Simple Expression Language, step pages | – | integration suite monitor… |
+| Monitor overview (tile sections, edit/add tiles), Message Status Overview | #/integration-suite/monitor/integrations, …/overview | is-mon.js | Matched | Monitor, Monitor Message Status Overview | 149 | integration suite monitor: send… |
+| Monitor Message Processing (filters, Filters dialog, table settings, paging, details: Status, Properties, Logs with run steps and trace, Attachments, Artifact Details) | …/messages | is-mon.js | Matched | Monitor Message Processing, Message Processing Log | 150, 151 | integration suite monitor: send… |
+| Manage Integration Content (endpoints, restart, undeploy, download, log level with 10-minute trace) and HTTP client (learning tool) | …/content | is-mon.js | From SAP Help | Manage Integration Content, Setting Log Levels | – | integration suite monitor… |
+| Security Material (7 types, edit, delete, where-used, authorize), Keystore (current, backup, key history; create, add, rename, update, downloads, back up, restore, delete), PGP Keys, Access Policies, JDBC Material, User Roles, Connectivity Tests (9 kinds) | …/security, keystore, pgp, access, jdbc, roles, connectivity | is-sec.js | From SAP Help | Manage Security pages | – | integration suite monitor: trace… |
+| Data Stores, Variables, Message Queues, Number Ranges, System Log Files, Message Locks, Designtime Artifact Locks | …/datastores, variables, queues, numberranges, logs, msglocks, artlocks | is-store.js | From SAP Help | Manage Stores, Access Logs, Manage Locks pages | – | integration suite monitor: trace… |
+| Integration flow simulation (start and end point on sequence flows, simulation input, simulation response, message content per flow) | editor | is-iflow.js | From SAP Help | Simulation of an Integration Flow | – | integration suite: iflow simulation… |
+
 ## Not built yet
 
-- SAP Integration Suite part 2 (Monitor, API Management, Settings, Inspect, simulation), SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
+- SAP Integration Suite part 2b (API Management, Settings, Inspect), SAP HANA Cloud (Cloud Central, Database Explorer), a full SAP Business Application Studio.
 - The on-premise Cloud Connector administration UI (to connect a new Cloud Connector yourself).
 - Practice exercises: to be discussed with Hitesh first.

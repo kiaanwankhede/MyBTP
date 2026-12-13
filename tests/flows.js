@@ -2029,6 +2029,77 @@ test('integration suite: iflow editor add step, connect adapter, problems, deplo
   await h.has('Deployed');
 });
 
+async function isDeploySeed(h, p) {
+  await h.go('#/integration-suite/design/integrations'); await h.wait(500);
+  const s = await h.state(); const pk = s.is.pkgs.find(x => x.name === 'Leave Request Integration'); const a = pk.arts[0];
+  await h.go(`#/integration-suite/design/integrations/${pk.id}/art/${a.id}`); await h.wait(800);
+  await p.locator('#ifDeploy').click(); await h.wait(400); await h.ok('Yes'); await h.wait(3800);
+  return { pk, a };
+}
+test('integration suite monitor: send a message, missing credential fails, deploy credential, completed, run steps', async (h, p) => {
+  await isSetup(h, p); await isDeploySeed(h, p);
+  await h.go('#/integration-suite/monitor/integrations'); await h.wait(600); await h.has('Monitor Message Processing'); await h.has('Manage Security');
+  await p.locator('#isCt-c2').click(); await h.wait(600); await h.has('Send Approved Leave to HR'); await h.has('/http/leave/approved');
+  await p.locator('.isCiSend').click(); await h.wait(500);
+  await p.locator('#isHcSend').click(); await h.wait(400); await h.has('CSRF token validation failed', 'dlg');
+  await p.locator('#isHcFetch').click(); await h.wait(300); await p.locator('#isHcSend').click(); await h.wait(500); await h.has('500', 'dlg'); await h.has('HR_API_USER', 'dlg');
+  await p.locator('#isHcMpl').click(); await h.wait(800); await h.has('Failed');
+  await p.locator('#isMpTbl tr[data-mid]').first().click(); await h.wait(400); await h.has('No credentials for alias');
+  // deploy the credential, then send again
+  await h.go('#/integration-suite/monitor/integrations/security'); await h.wait(500);
+  await p.locator('#isSmCreate').click(); await h.wait(300); await h.menu('User Credentials');
+  await h.fill('name', 'HR_API_USER'); await h.fill('user', 'hr-api'); await h.fill('pw', 'Secret1!'); await h.ok('Deploy'); await h.wait(400);
+  await h.has('HR_API_USER'); await h.has('User Credentials');
+  await h.go('#/integration-suite/monitor/integrations/content'); await h.wait(500); await p.locator('.isCiSend').click(); await h.wait(400);
+  await p.locator('#isHcFetch').click(); await h.wait(300); await p.locator('#isHcSend').click(); await h.wait(500); await h.has('201', 'dlg');
+  await p.locator('#isHcMpl').click(); await h.wait(800); await h.has('Completed');
+  await p.locator('#isMpTbl tr[data-mid]').first().click(); await h.wait(400); await p.locator('#isMpTabs a[data-k="logs"]').click(); await h.wait(300);
+  await p.locator('#isMpRun1').click(); await h.wait(400); await h.has('Set Content Type', 'dlg'); await h.has('Request Reply', 'dlg'); await h.ok('Close');
+  const s = await h.state(); await h.expect(s.is.msgs.length === 2 && s.is.msgs[0].status === 'Completed' && s.is.msgs[1].status === 'Failed', 'two MPLs: failed, then completed');
+  await h.go('#/integration-suite/monitor/integrations/overview'); await h.wait(500); await h.has('Send Approved Leave to HR');
+});
+test('integration suite monitor: trace log level, keystore key pair, connectivity tests, number range, data store', async (h, p) => {
+  await isSetup(h, p); await isDeploySeed(h, p);
+  await h.go('#/integration-suite/monitor/integrations/content'); await h.wait(500);
+  await p.locator('#isCiLevel').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'Trace' }).filter({ visible: true }).first().click(); await h.wait(500);
+  await h.has('Trace is active'); let s = await h.state(); await h.expect(s.is.pkgs[0].arts[0].rt.log === 'Trace', 'trace set');
+  await h.go('#/integration-suite/monitor/integrations/keystore'); await h.wait(500); await h.has('sap_cloudintegrationcertificate');
+  await p.locator('#isKsCreate').click(); await h.wait(300); await h.menu('Key Pair'); await h.fill('alias', 'acme_client'); await h.fill('cn', 'acme-client'); await h.fill('c', 'DE'); await h.ok('Create'); await h.wait(400);
+  await h.has('acme_client'); await h.has('Tenant Administrator');
+  await h.go('#/integration-suite/monitor/integrations/connectivity'); await h.wait(500);
+  await p.locator('.is-ctf[data-k="host"]').locator('input').fill('https://api.example.com'); await p.locator('#isCtSend').click(); await h.wait(300); await h.has('must not contain a schema');
+  await p.locator('.is-ctf[data-k="host"]').locator('input').fill('api.example.com'); await p.locator('#isCtSend').click(); await h.wait(300); await h.has('TLS handshake succeeded');
+  await h.tab('SSH').catch(() => {}); await p.locator('#isCtTabs a[data-k="SSH"]').click(); await h.wait(300);
+  await p.locator('.is-ctf[data-k="host"]').locator('input').fill('sftp.example.com'); await p.locator('#isCtSend').click(); await h.wait(300); await h.has('Host key verification failed');
+  await p.locator('#isCtTabs a[data-k="Cloud Connector"]').click(); await h.wait(300); await p.locator('#isCtSend').click(); await h.wait(300); await h.has('No connected Cloud Connector');
+  await h.go('#/integration-suite/monitor/integrations/numberranges'); await h.wait(400); await p.locator('#isNrAdd').click(); await h.wait(300);
+  await h.fill('name', 'EDI_ICN'); await h.fill('max', '99'); await h.fill('len', '1'); await h.ok('Create'); await h.wait(300); await h.has('field length must be at least 2', 'dlg');
+  await h.fill('len', '5'); await h.ok('Create'); await h.wait(300); await h.has('EDI_ICN'); await h.has('00001');
+  // a data store write through the runtime shows up in Data Stores
+  await p.evaluate(() => { const a = IS.allArts()[0]; const m = a.rt.snap; const id = 'nDsw'; m.nodes[id] = { id, t: 'dsWrite', cfg: { name: 'Write', ds: 'LeaveRequests', entry: '${header.SAP_ApplicationID}', over: false } }; m.pools[0].seq.splice(1, 0, id); IS.run(a, { body: '<leave/>', headers: { SAP_ApplicationID: 'LR-7' } }); });
+  await h.go('#/integration-suite/monitor/integrations/datastores'); await h.wait(500); await h.has('LeaveRequests'); await h.has('LR-7');
+  s = await h.state(); await h.expect(s.is.msgs[0].trace.length > 0, 'trace recorded with log level Trace');
+});
+test('integration suite: iflow simulation with start and end point', async (h, p) => {
+  await isSetup(h, p);
+  await h.go('#/integration-suite/design/integrations'); await h.wait(500);
+  const s = await h.state(); const pk = s.is.pkgs[0]; const a = pk.arts[0];
+  await h.go(`#/integration-suite/design/integrations/${pk.id}/art/${a.id}`); await h.wait(800);
+  await p.locator('#ifEdit').click(); await h.wait(400);
+  await p.locator('.if-pal[data-pal="_simrun"]').click(); await h.wait(300);
+  await p.locator('.if-seqhit').nth(0).dispatchEvent('click'); await h.wait(300); await p.locator('.if-ctx a[data-simact="start"]').click(); await h.wait(400);
+  await p.locator('ui5-dialog[open] [name="body"] textarea').fill('{"employee":"E1001"}'); await h.ok('OK');
+  await p.locator('.if-seqhit').nth(2).dispatchEvent('click'); await h.wait(300); await p.locator('.if-ctx a[data-simact="end"]').click(); await h.wait(300);
+  await p.locator('.if-pal[data-pal="_simrun"]').click(); await h.wait(500);
+  await h.expect(await p.locator('.if-simm.env').count() < 3, 'request reply without simulation response stops the simulation');
+  await p.locator('.if-node[data-t="requestReply"]').click(); await h.wait(300); await p.locator('.if-ctx a[data-act="simresp"]').click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] [name="body"] textarea').fill('{"status":"OK"}'); await h.ok('OK');
+  await p.locator('.if-pal[data-pal="_simrun"]').click(); await h.wait(500);
+  await h.expect(await p.locator('.if-simm.env').count() === 3, 'three message envelopes');
+  await p.locator('.if-simm.env').last().click(); await h.wait(300); await p.locator('#ifSheetTabs a', { hasText: 'Body' }).click(); await h.wait(200);
+  await h.expect((await p.locator('#ifSimBody').innerText()).includes('"status":"OK"'), 'message content after the request reply');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

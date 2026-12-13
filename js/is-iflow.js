@@ -113,7 +113,13 @@
         const [x1, y1] = c(l.from, 'r'); const [x2, y2] = c(l.to, 'l');
         const d = l.k === 'br' ? `M${x1},${y1} L${x1 + 14},${y1} L${x1 + 14},${y2} L${x2},${y2}` : `M${x1},${y1} L${x2},${y2}`;
         const bsel = l.k === 'br' && sel.k === 'branch' && sel.id === l.br.id;
-        svg += `<path d="${d}" class="if-seq ${bsel ? 'sel' : ''}" marker-end="url(#ifArrow)"/>`;
+        const ssel = sel.k === 'seq' && sel.from === l.from && sel.to === l.to;
+        svg += `<path d="${d}" class="if-seq ${bsel || ssel ? 'sel' : ''}" marker-end="url(#ifArrow)"/><path d="${d}" class="if-seqhit" data-from="${l.from}" data-to="${l.to}"/>`;
+        { const sm = U().sim || {}; const mx = l.k === 'br' ? x2 - 34 : (x1 + x2) / 2; const my = y2; const key = l.from + '>' + l.to;
+          if (sm.start === key) plus += `<a class="if-simm start" style="left:${mx - 12}px;top:${my - 32}px" data-simk="start" title="Start Point: choose to edit the simulation input">${I('flag')}</a>`;
+          if (sm.end === key) plus += `<a class="if-simm end" style="left:${mx - 12}px;top:${my - 32}px" data-simk="end" title="End Point">${I('stop')}</a>`;
+          if (sm.res && sm.res.trace.some(t => t.id === l.to)) plus += `<a class="if-simm env" style="left:${mx - 11}px;top:${my - 11}px" data-env="${l.to}" title="Message content">${I('email')}</a>`;
+          if (ssel) plus += `<div class="if-ctx" style="left:${mx + 14}px;top:${my - 44}px"><a data-simact="start" title="Add Start Point">${I('flag')}</a><a data-simact="end" title="Add End Point">${I('stop')}</a>${sm.start === key || sm.end === key ? `<a data-simact="rm" title="Remove Simulation Point">${I('decline')}</a>` : ''}</div>`; }
         if (l.k === 'br') svg += `<text x="${x1 + 20}" y="${y2 - 6}" class="if-brl" data-br="${l.br.id}" data-node="${l.node.id}">${esc(l.br.name)}${l.br.def ? ' (Default)' : ''}</text>`;
         if (place && edit && !isEventPlace(place)) { const px = l.k === 'br' ? x2 - 22 : (x1 + x2) / 2; const py = y2; const gi = l.gap.i; plus += `<a class="if-plus" style="left:${px - 11}px;top:${py - 11}px" data-gap="${esc(l.k === 'br' ? l.gap.router.id + '|' + l.br.id : '')}" data-after="${esc(l.from)}" data-to="${esc(l.to)}" title="Place here">${I('add')}</a>`; void gi; }
       } else {
@@ -147,7 +153,7 @@
   const eventTarget = (place, n, m) => { const k = place.split(':')[0]; const s = ST[k]; const ns = ST[n.t]; if (ns.shape !== 'ev') return false; if (s.ev === 'start') return ns.ev === 'start'; if (s.ev === 'end') return ns.ev === 'end'; return false; };
   function ctxIcons(n, p, m) {
     const s = ST[n.t]; const canConnect = s.call || n.t === 'endMsg';
-    return `<div class="if-ctx" style="left:${p.x + p.w + 6}px;top:${p.y - 6}px"><a data-act="info" title="Information">${I('hint')}</a>${s.shape === 'task' ? `<a data-act="copy" title="Copy">${I('copy')}</a>` : ''}${canConnect ? `<a data-act="connect" title="${s.call === 'poll' ? 'Connect to a sender' : 'Connect to a receiver'}">${I('arrow-right')}</a>` : ''}${s.script ? `<a data-act="script" title="${n.cfg.file ? 'Open script' : 'Create script'}">${I('syntax')}</a>` : ''}<a data-act="delete" title="Delete">${I('delete')}</a></div>`;
+    return `<div class="if-ctx" style="left:${p.x + p.w + 6}px;top:${p.y - 6}px"><a data-act="info" title="Information">${I('hint')}</a>${s.shape === 'task' ? `<a data-act="copy" title="Copy">${I('copy')}</a>` : ''}${canConnect ? `<a data-act="connect" title="${s.call === 'poll' ? 'Connect to a sender' : 'Connect to a receiver'}">${I('arrow-right')}</a>` : ''}${(s.call === 'sync' || s.call === 'async') && U().sim ? `<a data-act="simresp" title="Simulation Response">${I('response')}</a>` : ''}${s.script ? `<a data-act="script" title="${n.cfg.file ? 'Open script' : 'Create script'}">${I('syntax')}</a>` : ''}<a data-act="delete" title="Delete">${I('delete')}</a></div>`;
   }
 
   /* ---------- palette ---------- */
@@ -155,7 +161,7 @@
     const dis = edit ? '' : 'disabled';
     const btn = (k, icon, title) => `<ui5-button design="Transparent" icon="${icon}" tooltip="${esc(title)}" ${dis} class="if-pal" data-pal="${k}"></ui5-button>`;
     const groups = IS.PALETTE.map(([k, icon, title]) => btn(k, icon, title)).join('');
-    return `<div class="if-palette" id="ifPalette">${btn('_copy', 'copy', 'Copy')}${btn('_paste', 'paste', 'Paste')}<span class="if-sep"></span>${groups}<span class="if-sep"></span><ui5-button design="Transparent" icon="sys-help" tooltip="Context-Sensitive Help" class="if-pal" data-pal="_help"></ui5-button><span class="grow"></span><ui5-input id="ifPalQ" placeholder="Search for steps and adapters" show-clear-icon ${dis}><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>`;
+    return `<div class="if-palette" id="ifPalette">${btn('_copy', 'copy', 'Copy')}${btn('_paste', 'paste', 'Paste')}<span class="if-sep"></span>${groups}<span class="if-sep"></span><ui5-button design="Transparent" icon="media-play" tooltip="Run Simulation" class="if-pal" data-pal="_simrun"></ui5-button><ui5-button design="Transparent" icon="reset" tooltip="Clear Simulation" class="if-pal" data-pal="_simclr"></ui5-button><ui5-button design="Transparent" icon="sys-help" tooltip="Context-Sensitive Help" class="if-pal" data-pal="_help"></ui5-button><span class="grow"></span><ui5-input id="ifPalQ" placeholder="Search for steps and adapters" show-clear-icon ${dis}><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>`;
   }
   function palMenu(el, key) {
     const g = IS.PALETTE.find(x => x[0] === key); if (!g) return;
@@ -255,6 +261,10 @@
     if (s.k === 'node' && m.nodes[s.id]) { const n = m.nodes[s.id]; title = ST[n.t].l; path = 'n.' + n.id; tabs = ST[n.t].tabs.map(([t, fs]) => [t, fs]); }
     else if (s.k === 'chan' && m.chans.find(c => c.id === s.id)) { const c = m.chans.find(x => x.id === s.id); const dir = m.parts.find(x => x.id === c.to) ? 'r' : 's'; title = c.adapter; path = 'c.' + c.id;
       tabs = [['General', [{ k: '_info', t: 'info', html: kv([['Name', esc(c.name)], ['Adapter Type', esc(IS.ADAPTERS[c.adapter].base || c.adapter)], ['Direction', dir === 'r' ? 'Receiver' : 'Sender'], ['Transport Protocol', esc(/Mail/.test(c.adapter) ? (dir === 'r' ? 'SMTP' : 'IMAP4') : /SFTP|FTP/.test(c.adapter) ? c.adapter : /JMS|AMQP|Kafka|ProcessDirect/.test(c.adapter) ? 'Not Applicable' : 'HTTPS')], ['Message Protocol', esc(c.adapter.includes(' ') ? c.adapter.split(' ').slice(-2).join(' ') : c.adapter === 'IDoc' ? 'IDoc SOAP' : c.adapter === 'HTTP' || c.adapter === 'HTTPS' ? 'None' : c.adapter)], ['Version', '1.' + (c.adapter.length % 9 + 10)]]) }]], ...IS.adapterTabs(c.adapter, dir)]; }
+    else if (s.k === 'env' && U().sim && U().sim.res) { const tr = U().sim.res.trace.find(z => z.id === s.id) || { before: { h: {}, p: {}, body: '' } }; const b = tr.before; title = 'Message Content';
+      const tbl = o => `<table class="is-tbl"><tr><th>Name</th><th>Value</th></tr>${Object.entries(o || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">None</td></tr>'}</table>`;
+      tabs = [['Header', [{ k: '_h', t: 'info', html: tbl(b.h) }]], ['Properties', [{ k: '_p', t: 'info', html: tbl(b.p) }]], ['Body', [{ k: '_b', t: 'info', html: `<pre class="is-pre" id="ifSimBody">${esc(b.body || '')}</pre>${U().sim.res.status !== 'Completed' && tr.step === 'End Point' ? '' : ''}` }]]]; }
+    else if (s.k === 'seq') { title = 'Sequence Flow'; tabs = [['General', [{ k: '_i', t: 'info', html: `${kv([['From', esc((m.nodes[s.from] || {}).cfg?.name || '')], ['To', esc((m.nodes[s.to] || {}).cfg?.name || '')]])}<p class="muted small">Use the icons next to the connection to add a simulation start point or end point. Then choose Run Simulation in the palette.</p>` }]]]; }
     else if (s.k === 'part' && m.parts.find(x => x.id === s.id)) { const pt = m.parts.find(x => x.id === s.id); title = pt.kind === 's' ? 'Sender' : 'Receiver'; path = 'p.' + pt.id; tabs = [['General', NAMEF]]; }
     else if (s.k === 'pool' && m.pools.find(x => x.id === s.id)) { const pl = m.pools.find(x => x.id === s.id); title = pl.kind === 'ip' ? 'Integration Process' : 'Local Integration Process'; path = 'pool.' + pl.id; tabs = [['General', NAMEF], ['Processing', [{ k: 'trans', l: 'Transaction Handling', t: 'select', o: ['Not Required', 'Required for JDBC', 'Required for JMS'] }]]]; }
     else if (s.k === 'branch' && m.nodes[s.node]) { const r = m.nodes[s.node]; title = 'Route'; path = `b.${r.id}.${s.id}`; tabs = [['General', NAMEF], ['Processing', r.t === 'router' ? [{ k: 'etype', l: 'Expression Type', t: 'select', o: ['XML', 'Non-XML'] }, { k: 'cond', l: 'Condition', t: 'text', show: c => !c.def }, { k: 'def', l: 'Default Route', t: 'check' }] : [{ k: 'def', l: 'Default Branch', t: 'check' }]]]; }
@@ -344,12 +354,37 @@
       submit: keys.length ? 'Save' : 'Close', onSubmit: (v, close) => { if (!keys.length) return; const d = $$('ui5-dialog').pop(); a.ext = a.ext || {}; keys.forEach(k => { const el = $(`[name="x_${CSS.escape(k)}"]`, d); if (el) a.ext[k] = el.value === m.ext[k].def ? undefined : el.value; Object.keys(a.ext).forEach(z => a.ext[z] === undefined && delete a.ext[z]); }); IS.touch(p); commit('Configuration saved. Deploy the integration flow to apply it.'); } });
   };
 
+  /* ---------- simulation (SAP Help "Simulation of an Integration Flow") ---------- */
+  function simInput() {
+    const sm = U().sim = U().sim || { input: { h: [], p: [], body: '' } }; const inp = sm.input;
+    const rows = list => list.map(r => `${r.k}=${r.v}`).join('\n');
+    form({ title: 'Simulation Input', size: 'wide', intro: 'The message that enters the integration flow at the start point.', fields: [{ name: 'h', label: 'Headers (name=value, one per line)', type: 'textarea', rows: 3, value: rows(inp.h) }, { name: 'p', label: 'Properties (name=value, one per line)', type: 'textarea', rows: 3, value: rows(inp.p) }, { name: 'f', label: 'Body: Load from file', type: 'file', accept: '*' }, { name: 'body', label: 'Body', type: 'textarea', rows: 8, value: inp.body }],
+      onChange: (v, k) => { if (k === 'f' && v.f) v.body = v.f; }, submit: 'OK',
+      onSubmit: v => { const parse = t => String(t || '').split('\n').map(l => { const i = l.indexOf('='); return i > 0 ? { k: l.slice(0, i).trim(), v: l.slice(i + 1).trim() } : null; }).filter(Boolean); inp.h = parse(v.h); inp.p = parse(v.p); inp.body = v.body; sm.res = null; render(); } });
+  }
+  function simRun(a, m) {
+    const sm = U().sim || {}; if (!sm.start || !sm.end) return toast('Select a sequence flow and add a start point and an end point first.');
+    const sTo = sm.start.split('>')[1]; const eTo = sm.end.split('>')[1];
+    const seqS = findSeq(m, sTo); const seqE = findSeq(m, eTo);
+    if (!seqS || !seqE || seqS.ctx.pool !== seqE.ctx.pool) return infoDlg('Simulation', '<ui5-message-strip design="Negative" hide-close-button>The start point and the end point must be in the same integration process.</ui5-message-strip>');
+    if (seqS.arr === seqE.arr && seqS.arr.indexOf(eTo) < seqS.arr.indexOf(sTo)) return infoDlg('Simulation', '<ui5-message-strip design="Negative" hide-close-button>The end point must come after the start point.</ui5-message-strip>');
+    const P = problems(m, a).filter(x => x.sev === 'Error'); if (P.length) return infoDlg('Simulation', `<ui5-message-strip design="Negative" hide-close-button>Fix the errors in the Problems tab before you run a simulation (${P.length}).</ui5-message-strip>`);
+    const inp = sm.input || { h: [], p: [], body: '' };
+    const r = IS.run(a, { body: inp.body, headers: Object.fromEntries(inp.h.map(x => [x.k, x.v])), props: Object.fromEntries(inp.p.map(x => [x.k, x.v])) }, { sim: true, model: m, startAt: sTo, stopAt: eTo, simResp: U().simResp || {} });
+    sm.res = { status: r.msg.status, err: r.msg.err, trace: r.trace.slice() };
+    if (!sm.res.trace.some(t => t.id === eTo) && r.msg.status === 'Completed') sm.res.trace.push({ id: eTo, step: 'End Point', before: { h: { ...r.headers }, p: { ...r.props }, body: r.body } });
+    render(); toast(r.msg.status === 'Completed' ? 'Simulation completed' : 'Simulation failed: ' + r.msg.err);
+  }
+  IS.seqFrom = (m, id) => { const s = findSeq(m, id); return s ? s.arr.slice(s.arr.indexOf(id)) : null; };
+
   /* ---------- wiring ---------- */
   function wire(p, a, m, edit) {
     const cv = $('#ifCanvas'); if (!cv) return;
     $$('.if-pal').forEach(b => b.addEventListener('click', () => {
       const k = b.dataset.pal;
       if (k === '_help') return window.open('https://help.sap.com/docs/cloud-integration/sap-cloud-integration/overview-of-integration-flow-editor', '_blank');
+      if (k === '_simrun') return simRun(a, m);
+      if (k === '_simclr') { U().sim = null; U().simResp = {}; if (U().ifSel && U().ifSel.k === 'env') U().ifSel = null; render(); return toast('Simulation cleared'); }
       if (!edit) return;
       if (k === '_copy') { const s = U().ifSel; const n = s && s.k === 'node' && m.nodes[s.id]; if (!n || ST[n.t].shape !== 'task') return toast('Select a step to copy'); U().clip = clone(n); return toast('Step copied'); }
       if (k === '_paste') { if (!U().clip) return toast('Copy a step first'); U().place = '_paste'; return render(); }
@@ -362,7 +397,11 @@
     $('#ifConnCancel')?.addEventListener('click', () => { U().conn = null; render(); });
     $$('.if-plus').forEach(x => x.addEventListener('click', e => { e.stopPropagation(); insertAt(m, x.dataset.after, x.dataset.to, x.dataset.gap); }));
     cv.addEventListener('click', e => {
+      const smEl = e.target.closest('.if-simm');
+      if (smEl) { if (smEl.dataset.env) { U().ifSel = { k: 'env', id: smEl.dataset.env }; U().sheet = Math.max(U().sheet || 0, 1); U().sheetTab = null; return render(); } if (smEl.dataset.simk === 'start') return simInput(); return; }
       if (e.target.closest('.if-plus,.if-ctx,.if-nav,.if-zbtn')) return;
+      const sqEl = e.target.closest('.if-seqhit');
+      if (sqEl && !U().conn && !U().place) { U().ifSel = { k: 'seq', from: sqEl.dataset.from, to: sqEl.dataset.to }; U().sheetTab = null; return render(); }
       const nEl = e.target.closest('.if-node'); const ptEl = e.target.closest('.if-part'); const chEl = e.target.closest('[data-chan]'); const brEl = e.target.closest('[data-br]'); const plEl = e.target.closest('.if-pool');
       if (U().conn) { const t = nEl ? nEl.dataset.node : ptEl ? ptEl.dataset.part : null; if (t) return finishConnect(m, t); return; }
       if (U().place && edit) {
@@ -374,7 +413,11 @@
       if (U().ifSel && !U().sheet) U().sheet = 1; U().sheetTab = null; render();
     });
     cv.addEventListener('dblclick', e => { if (e.target.closest('.if-node,.if-part,[data-chan]')) { U().sheet = 2; render(); } });
-    $$('.if-ctx a').forEach(x => x.addEventListener('click', e => { e.stopPropagation(); const s = U().ifSel; const act = x.dataset.act;
+    $$('.if-ctx a[data-simact]').forEach(x => x.addEventListener('click', e => { e.stopPropagation(); const s = U().ifSel; const key = s.from + '>' + s.to; const sm = U().sim = U().sim || { input: { h: [], p: [], body: '' } }; sm.res = null;
+      if (x.dataset.simact === 'start') { sm.start = key; if (sm.end === key) sm.end = null; } else if (x.dataset.simact === 'end') { sm.end = key; if (sm.start === key) sm.start = null; } else { if (sm.start === key) sm.start = null; if (sm.end === key) sm.end = null; }
+      render(); if (x.dataset.simact === 'start') simInput(); }));
+    $$('.if-ctx a[data-act]').forEach(x => x.addEventListener('click', e => { e.stopPropagation(); const s = U().ifSel; const act = x.dataset.act;
+      if (act === 'simresp') { const cur = (U().simResp || {})[s.id] || { body: '' }; return form({ title: 'Simulation Response', size: 'wide', intro: 'In a simulation the step does not call the receiver. It returns this response instead.', fields: [{ name: 'f', label: 'Load from file', type: 'file', accept: '*' }, { name: 'body', label: 'Response Body', type: 'textarea', rows: 8, value: cur.body }, { name: 'h', label: 'Response Headers (name=value, one per line)', type: 'textarea', rows: 2, value: Object.entries(cur.headers || {}).map(([k, v]) => k + '=' + v).join('\n') }], onChange: (v, k) => { if (k === 'f' && v.f) v.body = v.f; }, submit: 'OK', onSubmit: v => { U().simResp = U().simResp || {}; U().simResp[s.id] = { body: v.body, headers: Object.fromEntries(String(v.h || '').split('\n').map(l => l.split('=')).filter(x => x.length > 1).map(([k, ...r]) => [k.trim(), r.join('=').trim()])) }; render(); toast('Simulation response saved'); } }); }
       if (act === 'delete') return deleteSel(m);
       if (act === 'copy') { U().clip = clone(m.nodes[s.id]); return toast('Step copied. Use Paste in the palette.'); }
       if (act === 'info') { const n = m.nodes[s.id]; return infoDlg('Information', kv([['Name', esc(n.cfg.name)], ['Type', esc(ST[n.t].l)], ['Version', '1.' + (n.t.length % 6 + 1)]])); }
@@ -424,7 +467,7 @@
     $('#ifScCancel', d).addEventListener('click', () => { close(); render(); });
     $('#ifScOk', d)?.addEventListener('click', () => { const code = $('#ifScript', d).value; if (kind === 'groovy' && !/def\s+Message\s+\w+\s*\(/.test(code) && !n.cfg.fn) return toast('The script needs a function like "def Message processData(Message message)"'); m.res.script[name] = code; close(); render(); });
   }
-  const ODATA = { espm: { match: /espm/, ents: { Products: ['ProductId', 'Category', 'CategoryName', 'CurrencyCode', 'DimensionDepth', 'DimensionHeight', 'DimensionUnit', 'DimensionWidth', 'LongDescription', 'Name', 'PictureUrl', 'Price', 'QuantityUnit', 'ShortDescription', 'SupplierId', 'Weight', 'WeightUnit'], Customers: ['CustomerId', 'EmailAddress', 'PhoneNumber', 'FirstName', 'LastName', 'DateOfBirth', 'City', 'PostalCode', 'Street', 'Country'], SalesOrderHeaders: ['SalesOrderId', 'CustomerId', 'CurrencyCode', 'GrossAmount', 'NetAmount', 'TaxAmount', 'LifeCycleStatus', 'CreatedAt'], Suppliers: ['SupplierId', 'SupplierName', 'EmailAddress', 'City', 'Country'] } },
+  const ODATA = IS.ODATA = { espm: { match: /espm/, ents: { Products: ['ProductId', 'Category', 'CategoryName', 'CurrencyCode', 'DimensionDepth', 'DimensionHeight', 'DimensionUnit', 'DimensionWidth', 'LongDescription', 'Name', 'PictureUrl', 'Price', 'QuantityUnit', 'ShortDescription', 'SupplierId', 'Weight', 'WeightUnit'], Customers: ['CustomerId', 'EmailAddress', 'PhoneNumber', 'FirstName', 'LastName', 'DateOfBirth', 'City', 'PostalCode', 'Street', 'Country'], SalesOrderHeaders: ['SalesOrderId', 'CustomerId', 'CurrencyCode', 'GrossAmount', 'NetAmount', 'TaxAmount', 'LifeCycleStatus', 'CreatedAt'], Suppliers: ['SupplierId', 'SupplierName', 'EmailAddress', 'City', 'Country'] } },
     nw: { match: /northwind/i, ents: { Products: ['ProductID', 'ProductName', 'SupplierID', 'CategoryID', 'QuantityPerUnit', 'UnitPrice', 'UnitsInStock', 'Discontinued'], Orders: ['OrderID', 'CustomerID', 'EmployeeID', 'OrderDate', 'ShipCity', 'ShipCountry', 'Freight'], Customers: ['CustomerID', 'CompanyName', 'ContactName', 'City', 'Country'], Employees: ['EmployeeID', 'LastName', 'FirstName', 'Title', 'City'] } } };
   function odataWizard(m, path) {
     const c = target(m, path); const svc = Object.values(ODATA).find(x => x.match.test(c.addr || ''));
