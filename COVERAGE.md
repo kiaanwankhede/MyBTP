@@ -77,7 +77,7 @@ Tests: `node tests/flows.js [filter]` (78 tests). The filter is any part of a te
 | Connectors: Actions, Events, Automation SDK | #/build/actions, events, sdk | sb-act.js | Matched | Process Automation help | 73–74 | build actions, build events and automation sdk |
 | Process Automation project, process editor, forms, decisions, automations | #/build/project/<id>/… | sb-proc.js, sb-pe.js, sb-art.js | Matched | Process Automation help (deliverable 26314921) | 75–79 | build process |
 | Joule Studio, classic edition (skills, agents, test) | #/build/project/<id>/… | sb-joule.js | Matched | Joule Studio classic help (38814696) | 80–84 | build joule |
-| Business Application Studio dev space (small) | #/build/bas/<id> | sb-bas.js | First cut | SAP Business Application Studio help | – | – |
+| Business Application Studio (code projects from the SAP Build lobby open in the full IDE) | #/build/bas/<id> → #/bas/<space> | bas-core.js | Rebuilt | SAP Business Application Studio help | – | – |
 | SAP Build Apps App Editor | #/build-apps/<id>/… | ba-core.js, ba-logic.js, ba-data.js | Matched | SAP Build Apps help (28107361) | 93–100 | build apps |
 
 ## Joule
@@ -161,9 +161,16 @@ Tests: `node tests/flows.js [filter]` (78 tests). The filter is any part of a te
 | SQL engine with the vector engine: REAL_VECTOR/HALF_VECTOR, TO_REAL_VECTOR, COSINE_SIMILARITY, L2DISTANCE, VECTOR_EMBEDDING (NLP or remote source), CREATE_VECTOR_EMBEDDINGS, CROSS_ENCODE, HNSW vector index, NLP views, PSE + remote source "sapgenaihub", GET_REMOTE_SOURCE_AI_MODELS, AI_TEXT_COMPLETION | SQL console | hana-sql.js, embed.js | From SAP Help | Vector Engine Guide; AI development guide; Data Access Guide "Create a Generative AI Hub Remote Source"; SQL reference |
 | X.509 service key for SAP AI Core (credential-type x509: certificate, key, certurl) | cockpit instances | cockpit-inst.js | From SAP Help | SAP AI Core service key docs |
 
+| SAP Business Application Studio: Dev Space Manager (list, start/stop, edit, delete, download, Create Dev Space with 6 types, predefined and additional extensions) | #/bas/manager | bas-core.js | From SAP Help | SAP Business Application Studio help (deliverable sap-business-application-studio) |
+| IDE: application menu, command palette, activity bar (Explorer, Search, Source Control, Run Configurations, Extensions, Cloud Foundry, Guide Center), Get Started page, Template Wizard (CAP Project, Basic MTA), editor with save and live CDS problems, .http Send Request, preview tab, terminals | #/bas/<space> | bas-core.js, bas-guide.js | Matched (compare 155) | same; tutorial ai-core-orchestration-consumption |
+| Terminal: bash basics, npm, cds (init, add hana/xsuaa/mta/sample/data/http, watch with --profile hybrid, build, deploy, bind, env, compile), cf CLI with MultiApps (login incl. --sso, target, apps, services, service keys, deploy, logs, env, start/stop), mbt build, git, curl | terminal | bas-term.js, bas-run.js | From SAP/CAP docs | capire (cap.cloud.sap), cf CLI help, Cloud MTA Build Tool docs |
+| CAP runtime: CDS parser (entities, aspects, associations, services, projections, functions, actions), OData V4 (query options, CRUD, $metadata), handlers in JS with @sap/cds facade, SAP Cloud SDK for AI (orchestration, foundation models) calling the simulated AI Core deployments | preview / curl | bas-cap.js | From SAP/CAP docs | capire; SAP Cloud SDK for AI docs (v2) |
+| Deploy to Cloud Foundry: MTA services (HDI container on HANA Cloud, XSUAA, existing aicore), apps and routes in the cockpit, HDI deploy of tables and CSV data, XSUAA token flow, protected app | cf deploy | bas-run.js | From SAP Help | CAP deployment guide; SAP BTP Cloud Foundry docs |
+
 ## Not built yet
 
-- SAP Integration Suite part 2b (API Management, Settings, Inspect), a full SAP Business Application Studio.
+- SAP Integration Suite part 2b (API Management, Settings, Inspect).
+- Business Application Studio: Java runtime, Fiori generator, debugger, Storyboard and graphical CDS modeler, SQL console tab.
 - Database Explorer: the statement help side panel (Statement/Syntax, Tables and Views), groups, SQL debugger, graph viewer; HANA Cloud Central: alerts, plugins, data products, usage monitoring pages.
 - The on-premise Cloud Connector administration UI (to connect a new Cloud Connector yourself).
 - Practice exercises: to be discussed with Hitesh first.

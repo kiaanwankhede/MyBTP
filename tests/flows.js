@@ -1002,9 +1002,10 @@ test('build lobby: create project wizard for each objective, clone from Git, add
   await p.locator('[data-k="type:Full-Stack Node.JS"]').click(); await next();
   await p.locator('#cpName input').fill('bookshop2'); await next(); await h.has('Enter a dev space name', 'dlg');
   await p.locator('#cpSpaceName input').fill('BookSpace'); await next(); await h.has('BookSpace (new)', 'dlg'); await next(); await h.wait(700);
-  await h.expect((await p.evaluate(() => location.hash)).startsWith('#/build/bas/'), 'opens in BAS'); await h.has('EXPLORER'); await h.has('schema.cds');
-  await p.locator('#basTxt').fill('namespace changed;'); await h.wait(200);
-  s = await h.state(); await h.expect(Object.values(s.build.projects.find(x => x.name === 'bookshop2').files).includes('namespace changed;'), 'file edit saved');
+  await h.wait(800); await h.expect((await p.evaluate(() => location.hash)).startsWith('#/bas/'), 'opens in BAS'); await h.has('EXPLORER'); await h.has('bookshop2');
+  const f2 = await p.evaluate(() => { const sp = S.build.devSpaces.find(d => d.name === 'BookSpace') || S.build.devSpaces[0]; const f = Object.keys(sp.fs).find(k => k.includes('/bookshop2/') && k.endsWith('.cds')); BAS.openFile(sp, f); return f; }); await h.wait(500);
+  await p.fill('#bxEd', 'namespace changed;'); await p.press('#bxEd', 'Control+s'); await h.wait(400);
+  await h.expect(await p.evaluate(f => S.build.devSpaces.some(d => d.fs && d.fs[f] === 'namespace changed;'), f2), 'file edit saved');
   // Joule Agent and Skill: Objective, Name, Summary
   await h.go('#/build/lobby'); await p.locator('#sbCreate').click(); await h.wait(600);
   await p.locator('[data-k="obj:Joule Agent and Skill"]').click(); await next(); await p.locator('#cpName input').fill('tutorial_CreateBadge'); await next(); await next(); await h.wait(500);
@@ -2189,6 +2190,78 @@ test('hana database explorer: remote source to SAP AI Core with an X.509 key, se
   // Remote Sources folder and Test Connection
   await p.locator('.dbx-node.lvl3', { hasText: 'Remote Sources' }).click(); await h.wait(400);
   await p.locator('#dbxObjs .dbx-obj', { hasText: 'GENAIHUB' }).dblclick(); await h.wait(500); await h.has('sapgenaihub');
+});
+
+/* ---------- SAP Business Application Studio ---------- */
+const basTerm = async (p, c, w = 1500) => { await p.fill('#bxTIn', c); await p.press('#bxTIn', 'Enter'); await p.waitForTimeout(w); };
+const basOut = async p => p.locator('#bxTerm').innerText();
+const basOpen = async (h, p) => { await h.fresh('#/bas/manager'); await h.wait(600); const id = await p.evaluate(() => S.build.devSpaces[0].id); await h.go('#/bas/' + id); await h.wait(900); };
+const basGuide = async (h, p, g, label, nth = 0) => { await p.evaluate(g => BAS.openTab(S.build.devSpaces[0], { k: 'guide', g }, 'guide'), g); await h.wait(500); await p.locator('.bx-gb ui5-button', { hasText: label }).nth(nth).click(); await h.wait(500); if (await p.locator('ui5-dialog[open]').count()) await h.ok('OK'); await h.wait(500); await p.evaluate(() => { const sp = S.build.devSpaces[0]; sp.ui.panelOpen = true; sp.ui.panel = 'terminal'; save(); render(); }); await h.wait(300); };
+test('bas: dev space manager, create a dev space, template wizard, cds watch, preview, CDS error in problems', async (h, p) => {
+  await h.fresh('#/bas/manager'); await h.wait(600);
+  await h.has('Dev Space Manager'); await h.has('MyDevSpace'); await h.has('FioriSpace');
+  await h.go('#/bas/manager/create'); await h.wait(600); await h.has('Create a New Dev Space'); await h.has('SAP HANA Native Application');
+  await p.locator('#bxName input').fill('GenAI'); await h.wait(300); await p.click('#bxSave'); await h.wait(800);
+  await h.has('GenAI'); await h.expect(await p.evaluate(() => S.build.devSpaces.some(d => d.name === 'GenAI')), 'dev space created');
+  const id = await p.evaluate(() => S.build.devSpaces[0].id); await h.go('#/bas/' + id); await h.wait(900);
+  await h.has('Get Started with SAP Business Application Studio'); await h.has('Projects (3)');
+  await p.locator('.bx-stl a', { hasText: 'New Project from Template' }).click(); await h.wait(600); await h.has('Select Template and Target Location');
+  await basTerm(p, 'cds init demo'); await basTerm(p, 'cd demo'); await basTerm(p, 'cds watch', 2000);
+  await h.expect((await basOut(p)).includes('npm install'), 'cds watch needs npm install first');
+  await basTerm(p, 'cd ../bookshop'); await basTerm(p, 'cds watch', 3500);
+  await h.expect((await basOut(p)).includes("serving CatalogService { path: '/odata/v4/catalog' }"), 'service served');
+  await p.locator('ui5-button', { hasText: 'Open in a New Tab' }).first().click(); await h.wait(1200);
+  await h.has('Welcome to @sap/cds Server'); await p.locator('.bx-plink', { hasText: 'Books' }).first().click(); await h.wait(1200);
+  await h.has('Wuthering Heights');
+  // a CDS error shows in PROBLEMS and stops the watch restart
+  await p.evaluate(() => { const sp = S.build.devSpaces[0]; const f = '/home/user/projects/bookshop/srv/cat-service.cds'; BAS.fs.write(sp, f, sp.fs[f].replace('my.Books', 'my.Bookz')); save(); BAS.onSave(sp, f); render(); }); await h.wait(1500);
+  await h.expect((await p.locator('.bx-status').innerText()).trim().startsWith('1'), 'one problem in the status bar');
+});
+test('bas: generative AI hub from a CAP service, hybrid binding with cf login --sso, ask() answers', async (h, p) => {
+  await basOpen(h, p);
+  await basTerm(p, 'cds init genai-app --add sample'); await basTerm(p, 'cd genai-app'); await basTerm(p, 'npm install', 3500);
+  await basGuide(h, p, 'genai', 'Insert Snippet', 0); await basGuide(h, p, 'genai', 'Insert Snippet', 1);
+  await basTerm(p, 'cds watch', 3500);
+  await h.expect((await basOut(p)).includes("Cannot find module '@sap-ai-sdk/orchestration'"), 'SDK not installed yet');
+  await p.focus('#bxTIn'); await p.keyboard.press('Control+C'); await h.wait(400);
+  await basTerm(p, 'npm add @sap-ai-sdk/orchestration', 3500);
+  await basTerm(p, 'cds bind -2 aicore', 1500); await h.expect((await basOut(p)).includes('Not logged in'), 'bind needs cf login');
+  await basTerm(p, 'cf login -a https://api.cf.eu10-004.hana.ondemand.com --sso', 800);
+  await basTerm(p, await p.evaluate(() => S.build.devSpaces[0].passcode), 1200);
+  await h.expect((await basOut(p)).includes('Targeted space dev.'), 'logged in');
+  await basTerm(p, 'cds bind -2 aicore', 2000); await h.expect((await basOut(p)).includes('Saving bindings to .cdsrc-private.json in profile hybrid'), 'bound');
+  // without the profile the SDK finds no credentials
+  await basTerm(p, 'cds watch', 3500); await p.click('#bxNewTerm'); await h.wait(500);
+  await basTerm(p, `curl "http://localhost:4004/odata/v4/catalog/ask(question='What is SAP BTP')"`, 2500);
+  await h.expect((await basOut(p)).includes('Could not find service credentials for AI Core'), 'no credentials without hybrid profile');
+  await p.evaluate(() => { const sp = S.build.devSpaces[0]; sp.curTerm = sp.terms[0].id; save(); render(); }); await h.wait(300);
+  await p.focus('#bxTIn'); await p.keyboard.press('Control+C'); await h.wait(400);
+  await basTerm(p, 'cds watch --profile hybrid', 3500); await h.expect((await basOut(p)).includes('bound aicore to cf managed service'), 'hybrid binding resolved');
+  await p.evaluate(() => BAS.preview(S.build.devSpaces[0], "http://localhost:4004/odata/v4/catalog/ask(question='What is SAP BTP')")); await h.wait(2500);
+  await h.has('$metadata#Edm.String'); await h.has('SAP Business Technology Platform');
+});
+test('bas: deploy to cloud foundry with mta, XSUAA token, call the deployed app', async (h, p) => {
+  await basOpen(h, p);
+  await basTerm(p, 'cds init genai-app --add sample'); await basTerm(p, 'cd genai-app'); await basTerm(p, 'npm install', 3500);
+  await basGuide(h, p, 'genai', 'Insert Snippet', 0); await basGuide(h, p, 'genai', 'Insert Snippet', 1);
+  await basTerm(p, 'npm add @sap-ai-sdk/orchestration', 3500);
+  await basTerm(p, 'cds add hana,xsuaa,mta && npm install', 4500); await h.expect(await p.evaluate(() => !!S.build.devSpaces[0].fs['/home/user/projects/genai-app/mta.yaml']), 'mta.yaml');
+  await basGuide(h, p, 'deploy', 'Insert Snippet', 0);
+  await basTerm(p, 'mbt build', 5000); await h.expect((await basOut(p)).includes('mta_archives/genai-app_1.0.0.mtar'), 'archive built');
+  await basTerm(p, 'cf deploy mta_archives/genai-app_1.0.0.mtar', 1500); await h.expect((await basOut(p)).includes('Not logged in'), 'deploy needs login');
+  await basTerm(p, 'cf login -a https://api.cf.eu10-004.hana.ondemand.com --sso', 800); await basTerm(p, await p.evaluate(() => S.build.devSpaces[0].passcode), 1200);
+  await basTerm(p, 'cf deploy mta_archives/genai-app_1.0.0.mtar', 9000);
+  const o = await basOut(p); await h.expect(o.includes('Binding service instance "genai-app-auth" to application "genai-app-srv"') && o.includes('Process finished.'), 'deployed');
+  await h.expect(await p.evaluate(() => S.subaccounts.find(s => s.id === 'sa-ai').cf.spaces[0].apps.some(a => a.name === 'genai-app-srv' && a.state === 'Started')), 'app started in the cockpit model');
+  const url = 'https://acme-learning-ai-dev-dev-genai-app-srv.cfapps.eu10.hana.ondemand.com/odata/v4/catalog';
+  await basTerm(p, `curl "${url}/Books"`, 2000); await h.expect((await basOut(p)).trim().endsWith('Unauthorized\nuser: genai-app $') || (await basOut(p)).includes('Unauthorized'), '401 without token');
+  await basTerm(p, 'cf create-service-key genai-app-auth key', 1200); await basTerm(p, 'cf service-key genai-app-auth key', 1200);
+  const key = await p.evaluate(() => { const t = document.querySelector('#bxTerm').innerText; const m = t.lastIndexOf('"credentials"'); return JSON.parse('{' + t.slice(m).split('\nuser:')[0]).credentials; });
+  await basTerm(p, `curl -X POST ${key.url}/oauth/token -u "${key.clientid}:${key.clientsecret}" -d grant_type=client_credentials`, 2000);
+  const tok = /"access_token":"([^"]+)"/.exec(await basOut(p))[1];
+  await basTerm(p, `curl -H "Authorization: Bearer ${tok}" "${url}/Books?$top=1"`, 2500); await h.expect((await basOut(p)).includes('Wuthering Heights'), 'data from the HDI container');
+  await basTerm(p, `curl -H "Authorization: Bearer ${tok}" "${url}/ask(question='What is SAP AI Core')"`, 3000); await h.expect((await basOut(p)).includes('resource groups'), 'answer from the deployed app');
+  await h.go('#/cockpit/sa/sa-ai/space/dev/apps'); await h.wait(800); await h.has('genai-app-srv');
 });
 
 /* ---------- runner ---------- */

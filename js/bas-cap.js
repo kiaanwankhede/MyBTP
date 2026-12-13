@@ -1,0 +1,447 @@
+/* SAP Business Application Studio: a small runtime for CAP Node.js projects (practice).
+   - CDS model: namespace, entities (with cuid/managed aspects, keys, defaults, Association/Composition, cds.Vector), services
+     (projections, functions, actions, @path), CSV initial data in db/data/<namespace>-<Entity>.csv.
+   - Server: OData V4 (service document, $metadata, entity sets with $top/$skip/$filter eq/$select/$orderby/$count,
+     single entities, POST/PATCH/DELETE, functions and actions), the "Welcome to @sap/cds Server" index page.
+   - Custom handlers in srv/*.js really run: require('@sap/cds') gives a small cds (ApplicationService, service.impl,
+     SELECT/INSERT/UPDATE/DELETE, cds.log, cds.env), and the SAP Cloud SDK for AI packages @sap-ai-sdk/orchestration and
+     @sap-ai-sdk/foundation-models are simulated against this account's SAP AI Core state (orchestration deployment,
+     model catalog) and the practice model (FakeLLM).
+   Sources: capire (cap.cloud.sap/docs: Getting Started, CDS, Serving OData, Providing Services, Hybrid Testing, Deploy to
+   CF), SAP Cloud SDK for AI docs (sap.github.io/ai-sdk: Connecting to AI Core, Orchestration Chat Completion). */
+'use strict';
+(function () {
+  const CAP = window.CAP = {};
+  const strip = s => String(s || '').replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, m => ' '.repeat(m.length));
+  const kebab = s => s.replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/_/g, '-').toLowerCase();
+  CAP.svcPath = (name, ann) => { const p = /@\(?\s*path\s*:\s*'([^']+)'/.exec(ann || '') || /@path\s*:\s*'([^']+)'/.exec(ann || ''); const base = p ? p[1].replace(/^\//, '') : kebab(name.split('.').pop().replace(/Service$/, '') || name); return '/odata/v4/' + base; };
+  class CdsErr extends Error { constructor(file, line, col, msg) { super(`${file}:${line}:${col}: ${msg}`); this.file = file; this.line = line; this.col = col; this.short = msg; } }
+  CAP.CdsErr = CdsErr;
+  const lineOf = (src, off) => { const pre = src.slice(0, off); return [pre.split('\n').length, off - pre.lastIndexOf('\n')]; };
+  function block(src, open) { let d = 0; for (let i = open; i < src.length; i++) { if (src[i] === '{') d++; else if (src[i] === '}') { d--; if (!d) return i; } } return -1; }
+  const ASPECTS = {
+    cuid: [{ name: 'ID', type: 'UUID', key: true }],
+    managed: [{ name: 'createdAt', type: 'Timestamp' }, { name: 'createdBy', type: 'String(255)' }, { name: 'modifiedAt', type: 'Timestamp' }, { name: 'modifiedBy', type: 'String(255)' }],
+    CodeList: [{ name: 'name', type: 'String(255)' }, { name: 'descr', type: 'String(1000)' }],
+    temporal: [{ name: 'validFrom', type: 'Timestamp' }, { name: 'validTo', type: 'Timestamp' }],
+  };
+  const KNOWN = /^(cds\.)?(UUID|Boolean|Integer|Int16|Int32|Int64|UInt8|Decimal|Double|Date|Time|DateTime|Timestamp|String|LargeString|Binary|LargeBinary|Vector|Association|Composition|array|many|Map)\b/;
+  function fields(body, file, src, off, types) {
+    const out = []; const re = /(?:@[\w.]+(?:\s*:\s*(?:'[^']*'|[\w.#]+)|\s*\([^)]*\))?\s*)*(key\s+)?(\w+)\s*:\s*([^;]+);/g; let m;
+    // remove inline annotation lines before parsing
+    while ((m = re.exec(body))) {
+      let [, key, name, rest] = m; rest = rest.trim();
+      const def = /\s+default\s+(.+)$/i.exec(rest); if (def) rest = rest.slice(0, def.index).trim();
+      const nn = /\s+not\s+null\s*$/i.test(rest); rest = rest.replace(/\s+not\s+null\s*$/i, '');
+      const loc = /^localized\s+/.test(rest); if (loc) rest = rest.replace(/^localized\s+/, '');
+      const typeName = rest.split(/[\s(]/)[0];
+      if (!KNOWN.test(rest) && !types[typeName] && !/^[A-Z]/.test(typeName)) { const [l, c] = lineOf(src, off + m.index + m[0].indexOf(rest)); throw new CdsErr(file, l, c, `No artifact has been found with name “${typeName}”`); }
+      const cm = /^(?:sap\.common\.)?(Currency|Country|Language)$/.exec(rest); if (cm) { name = name + '_code'; rest = cm[1] === 'Currency' ? 'String(3)' : cm[1] === 'Country' ? 'String(3)' : 'String(14)'; }
+      const f = { name, type: rest, key: !!key, nn }; if (loc) f.localized = true;
+      if (def) f.def = def[1].trim().replace(/^'(.*)'$/, '$1');
+      const as = /^(Association|Composition)\s+(?:to|of)\s+(?:many\s+|one\s+)?([\w.]+)/.exec(rest); if (as) { f.assoc = as[1]; f.target = as[2]; f.many = /\bmany\b/.test(rest); }
+      const vec = /^(?:cds\.)?Vector\s*\(\s*(\d+)\s*\)/.exec(rest); if (vec) f.vec = +vec[1];
+      out.push(f);
+    }
+    return out;
+  }
+  /* parse all .cds files of a project into a model */
+  CAP.model = files => {
+    const M = { entities: {}, services: {}, errors: [], files: [] };
+    const cds = Object.keys(files).filter(f => /\.cds$/.test(f) && !/node_modules|\/gen\//.test(f)).sort((a, b) => (/\/db\//.test(b) - /\/db\//.test(a)) || a.localeCompare(b));
+    const types = {};
+    cds.forEach(file => {
+      const raw = files[file]; const src = strip(raw); M.files.push(file);
+      try {
+        // brace balance
+        let d = 0; for (let i = 0; i < src.length; i++) { if (src[i] === '{') d++; if (src[i] === '}') { d--; if (d < 0) { const [l, c] = lineOf(src, i); throw new CdsErr(file, l, c, 'Extraneous input “}”'); } } }
+        if (d > 0) { const [l, c] = lineOf(src, src.length); throw new CdsErr(file, l, c, 'Missing “}” at end of file'); }
+        const ns = (/^\s*namespace\s+([\w.]+)\s*;/m.exec(src) || [])[1] || '';
+        const q = n => (ns ? ns + '.' : '') + n;
+        const usings = {}; src.replace(/using\s*\{([^}]*)\}\s*from\s*'([^']+)'/g, (_, list, from) => { list.split(',').forEach(x => { const mm = /([\w.]+)(?:\s+as\s+(\w+))?/.exec(x.trim()); if (mm) usings[mm[2] || mm[1].split('.').pop()] = mm[1]; }); });
+        src.replace(/using\s+([\w.]+)\s+as\s+(\w+)\s+from/g, (_, full, al) => { usings[al] = full; });
+        src.replace(/\btype\s+(\w+)\s*:\s*([^;{]+);/g, (_, n, t) => { types[n] = t.trim(); });
+        // services
+        const svcRe = /((?:@[^\n]*\n\s*)*)service\s+([\w.]+)\s*(@\([^)]*\)|@path\s*:\s*'[^']*')?\s*\{/g; let sm; const svcRanges = [];
+        while ((sm = svcRe.exec(src))) {
+          const open = src.indexOf('{', sm.index + sm[0].length - 1); const close = block(src, open); svcRanges.push([sm.index, close]);
+          const body = src.slice(open + 1, close); const name = q(sm[2]);
+          const S = M.services[name] = { name, short: sm[2], path: CAP.svcPath(sm[2], (sm[1] || '') + (sm[3] || '')), file, entities: {}, ops: {}, requires: (/@requires\s*:\s*'([^']+)'/.exec(sm[1] || '') || [])[1] || '' };
+          body.replace(/entity\s+(\w+)\s+as\s+(?:projection\s+on|select\s+from)\s+([\w.]+)/g, (_, en, base) => { const parts = base.split('.'); let full = base; if (usings[parts[0]]) full = usings[parts[0]] + (parts.length > 1 ? '.' + parts.slice(1).join('.') : ''); S.entities[en] = { name: en, base: full }; });
+          body.replace(/\b(function|action)\s+(\w+)\s*\(([^)]*)\)\s*(?:returns\s+([^;]+))?;/g, (_, kind, on, params, ret) => {
+            S.ops[on] = { kind, name: on, params: params.split(',').map(p => p.trim()).filter(Boolean).map(p => { const [pn, pt] = p.split(':').map(x => x.trim()); return { name: pn, type: pt || 'String' }; }), returns: (ret || '').trim() };
+          });
+        }
+        // entities outside services
+        const entRe = /entity\s+(\w+)\s*(?::\s*([\w.,\s]+?))?\s*\{/g; let em;
+        while ((em = entRe.exec(src))) {
+          if (svcRanges.some(([a, b]) => em.index > a && em.index < b)) continue;
+          const open = src.indexOf('{', em.index + em[0].length - 1); const close = block(src, open);
+          const aspects = (em[2] || '').split(',').map(x => x.trim()).filter(Boolean);
+          let fl = [];
+          aspects.forEach(a => { const n = a.split('.').pop(); if (ASPECTS[n]) fl.push(...ASPECTS[n].map(x => ({ ...x }))); else if (!usings[n] && !M.entities[q(n)]) { const [l, c] = lineOf(src, em.index); throw new CdsErr(file, l, c, `No artifact has been found with name “${a}”`); } });
+          fl = fl.concat(fields(src.slice(open + 1, close), file, src, open + 1, types));
+          M.entities[q(em[1])] = { name: q(em[1]), short: em[1], ns, file, fields: fl };
+        }
+      } catch (e) { M.errors.push(e instanceof CdsErr ? e : new CdsErr(file, 1, 1, e.message)); }
+    });
+    // resolve service projections
+    Object.values(M.services).forEach(S => Object.values(S.entities).forEach(e => {
+      const base = M.entities[e.base] || Object.values(M.entities).find(x => x.short === e.base.split('.').pop());
+      if (!base) M.errors.push(new CdsErr(S.file, 1, 1, `No artifact has been found with name “${e.base}”`)); else e.ent = base;
+    }));
+    return M;
+  };
+  CAP.keyOf = ent => (ent.fields.find(f => f.key) || ent.fields[0] || { name: 'ID' }).name;
+
+  /* ---------- CSV ---------- */
+  CAP.csv = text => {
+    const lines = String(text || '').split(/\r?\n/).filter(l => l.trim()); if (!lines.length) return [];
+    const sep = lines[0].includes(';') ? ';' : ',';
+    const cells = l => { const out = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const ch = l[i]; if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; };
+    const head = cells(lines[0]).map(h => h.trim());
+    return lines.slice(1).map(l => { const c = cells(l); const o = {}; head.forEach((h, i) => { o[h] = c[i] === undefined ? null : c[i]; }); return o; });
+  };
+  const conv = (f, v) => { if (v === null || v === undefined || v === '') return v === '' && /String/.test(f.type) ? '' : null; if (/^(cds\.)?(Integer|Int\d+|UInt8)/.test(f.type)) return parseInt(v, 10); if (/^(cds\.)?(Decimal|Double)/.test(f.type)) return Number(v); if (/^(cds\.)?Boolean/.test(f.type)) return v === true || v === 'true'; return v; };
+
+  /* ---------- database (in-memory, like sqlite :memory:) ---------- */
+  CAP.db = (M, files, root) => {
+    const D = {};
+    Object.values(M.entities).forEach(e => {
+      const csvFile = Object.keys(files).find(f => f.startsWith(root + '/') && /\/(db|srv)\/(data|csv)\//.test(f) && (f.endsWith('/' + e.name.replace(/\.(?=[^.]*$)/, '-') + '.csv') || f.endsWith('/' + e.name.replace(/\./g, '-') + '.csv')));
+      D[e.name] = csvFile ? CAP.csv(files[csvFile]).map(r => { const o = {}; e.fields.forEach(f => { if (f.assoc && !f.many) { const fk = f.name + '_' + 'ID'; if (r[fk] !== undefined) o[fk] = /^-?\d+$/.test(r[fk]) ? +r[fk] : r[fk]; } else if (!f.assoc) o[f.name] = r[f.name] !== undefined ? conv(f, r[f.name]) : (f.def !== undefined ? conv(f, f.def) : null); }); if (e.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); return o; }) : [];
+      D[e.name]._csv = csvFile || null;
+    });
+    return D;
+  };
+  CAP.columns = e => e.fields.filter(f => !f.many).map(f => f.assoc ? { name: f.name + '_ID', type: 'UUID', fk: f } : f);
+
+  /* ---------- queries (cds.ql subset) ---------- */
+  class Query {
+    constructor(kind, target) { this.kind = kind; this.target = target; this._where = null; this._cols = null; this._limit = null; this._order = null; this._one = false; }
+    columns(...c) { this._cols = c.flat().map(x => typeof x === 'string' ? x : x && x.ref ? x.ref[0] : String(x)); return this; }
+    where(w, ...vals) { if (typeof w === 'string') { const o = {}; const parts = w.split(/\s+and\s+/i); let k = 0; parts.forEach(p => { const mm = /(\w+)\s*=\s*(\?|'[^']*'|[\w.-]+)/.exec(p); if (mm) o[mm[1]] = mm[2] === '?' ? vals[k++] : mm[2].replace(/^'|'$/g, ''); }); this._where = Object.assign(this._where || {}, o); } else this._where = Object.assign(this._where || {}, w); return this; }
+    limit(n, o) { this._limit = [n, o || 0]; return this; }
+    orderBy(...o) { this._order = o.flat(); return this; }
+    entries(...e) { this._entries = e.flat(); return this; }
+    with(d) { this._data = d; return this; }
+    set(d) { this._data = d; return this; }
+    then(res, rej) { return Promise.resolve().then(() => (Query.exec || (() => { throw new Error('No database connection'); }))(this)).then(res, rej); }
+  }
+  const tgt = t => typeof t === 'string' ? t : t && t.name ? t.name : String(t);
+  CAP.ql = {
+    SELECT: Object.assign((...c) => ({ from: t => new Query('SELECT', tgt(t)).columns(...c) }), { from: (t, k) => { const q = new Query('SELECT', tgt(t)); if (k !== undefined) { q._one = true; q.where(typeof k === 'object' ? k : { ID: k }); } return q; }, one: { from: (t, k) => { const q = CAP.ql.SELECT.from(t, k); q._one = true; return q; } } }),
+    INSERT: { into: t => new Query('INSERT', tgt(t)) },
+    UPSERT: { into: t => new Query('UPSERT', tgt(t)) },
+    UPDATE: Object.assign(t => new Query('UPDATE', tgt(t)), { entity: t => new Query('UPDATE', tgt(t)) }),
+    DELETE: { from: t => new Query('DELETE', tgt(t)) },
+  };
+  CAP.Query = Query;
+  const match = (r, w) => !w || Object.entries(w).every(([k, v]) => String(r[k]) === String(v));
+  function execOn(D, M, q) {
+    let name = q.target; let rows = D[name];
+    if (!rows) { const e = Object.values(M.entities).find(x => x.short === name || x.name.endsWith('.' + name)); if (e) { name = e.name; rows = D[name]; } }
+    if (!rows) { for (const S of Object.values(M.services)) { const pe = S.entities[name.split('.').pop()]; if (pe && pe.ent) { name = pe.ent.name; rows = D[name]; break; } } }
+    if (!rows) throw Object.assign(new Error(`no such table: ${q.target.replace(/\./g, '_')}`), { code: 'SQLITE_ERROR' });
+    const ent = M.entities[name];
+    if (q.kind === 'SELECT') {
+      let out = rows.filter(r => match(r, q._where));
+      if (q._order) { const [col, dir] = String(q._order[0]).split(/\s+/); out = out.slice().sort((a, b) => (a[col] > b[col] ? 1 : a[col] < b[col] ? -1 : 0) * (/desc/i.test(dir || '') ? -1 : 1)); }
+      if (q._limit) out = out.slice(q._limit[1], q._limit[1] + q._limit[0]);
+      out = out.map(r => { const o = {}; (q._cols && q._cols.length && q._cols[0] !== '*' ? q._cols : Object.keys(r)).forEach(c => { o[c] = r[c] === undefined ? null : r[c]; }); return o; });
+      return q._one ? (out[0] || null) : out;
+    }
+    if (q.kind === 'INSERT' || q.kind === 'UPSERT') {
+      (q._entries || []).forEach(e => { const o = {}; ent.fields.forEach(f => { if (!f.assoc) o[f.name] = e[f.name] !== undefined ? e[f.name] : f.def !== undefined ? conv(f, f.def) : null; }); if (ent.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); if (ent.fields.some(f => f.name === 'createdAt')) { o.createdAt = o.modifiedAt = new Date().toISOString(); o.createdBy = o.modifiedBy = 'anonymous'; }
+        const k = CAP.keyOf(ent); const ex = rows.findIndex(r => String(r[k]) === String(o[k]));
+        if (ex >= 0) { if (q.kind === 'INSERT') throw Object.assign(new Error('Entity already exists'), { code: 400 }); rows[ex] = Object.assign(rows[ex], e); } else rows.push(o); });
+      return { affectedRows: (q._entries || []).length };
+    }
+    if (q.kind === 'UPDATE') { let n = 0; rows.forEach(r => { if (match(r, q._where)) { Object.assign(r, q._data || {}); n++; } }); return n; }
+    if (q.kind === 'DELETE') { const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) if (match(rows[i], q._where)) rows.splice(i, 1); return before - rows.length; }
+    throw new Error('Unsupported query');
+  }
+
+  /* ---------- SAP Cloud SDK for AI (simulated) ---------- */
+  const NO_KEY = 'Could not find service credentials for AI Core. Please check the service binding.';
+  function aiCtx(srv) {
+    if (!srv.ai) throw new Error(NO_KEY);
+    return srv.ai;
+  }
+  function orchDeployment(rg) {
+    const deps = (S.ai && S.ai.deployments || []).filter(d => d.status === 'RUNNING' && (d.rg || 'default') === rg && (S.ai.configs || []).some(c => c.id === d.config && c.scenario === 'orchestration'));
+    if (!deps.length) throw new Error(`No deployment matched the given criteria: {"scenarioId":"orchestration","executableId":"orchestration"}. Make sure the deployment is successful and it is available in the "${rg}" resource group.`);
+    return deps[0];
+  }
+  const fill = (t, vals) => String(t).replace(/\{\{\s*\?\s*([\w-]+)\s*\}\}/g, (m, k) => { if (vals[k] === undefined) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - Templating: Missing value for placeholder ${k}`), { status: 400 }); return String(vals[k]); });
+  function modelOk(name, kind) {
+    const m = (typeof MODELS !== 'undefined' ? MODELS : []).find(x => x.id === name);
+    if (!m) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - LLM Module: Model ${name} in version latest not found.`), { status: 400 });
+    if (kind === 'chat' && !m.caps.includes('Text Generation')) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - LLM Module: Model ${name} does not support chat completion.`), { status: 400 });
+    if (kind === 'embed' && !m.caps.includes('Embedding')) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - Model ${name} does not support embeddings.`), { status: 400 });
+    return m;
+  }
+  function respObj(text, model, pt, rt, msgs) {
+    const data = { request_id: guid(), final_result: { id: 'chatcmpl-' + uid(), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model, choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }], usage: { completion_tokens: rt, prompt_tokens: pt, total_tokens: pt + rt } } };
+    return { data, rawResponse: { status: 200, data }, getContent: () => text, getFinishReason: () => 'stop', getTokenUsage: () => data.final_result.usage, getAssistantMessage: () => ({ role: 'assistant', content: text }), getAllMessages: () => [...msgs, { role: 'assistant', content: text }], getToolCalls: () => undefined, getRefusal: () => undefined, getIntermediateFailures: () => undefined };
+  }
+  function sdk(srv) {
+    const llm = (model, msgs) => {
+      const sys = msgs.filter(m => m.role === 'system').map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n');
+      const user = msgs.filter(m => m.role === 'user').map(m => typeof m.content === 'string' ? m.content : (m.content || []).map(c => c.text || '').join(' ')).pop() || '';
+      const hist = msgs.slice(0, -1).filter(m => m.role !== 'system');
+      const r = (typeof FakeLLM !== 'undefined') ? FakeLLM.reply(user, { model, system: sys, history: hist }) : { text: 'OK', promptTokens: 10, responseTokens: 1 };
+      return { text: String(r.text || r), pt: r.promptTokens || Math.ceil((sys + user).length / 4), rt: r.responseTokens || Math.ceil(String(r.text || r).length / 4) };
+    };
+    class OrchestrationClient {
+      constructor(config, deploymentConfig, destination) { this.config = config; this.dep = deploymentConfig || {}; this.dest = destination; if (!config) throw new Error('Orchestration module configuration is required.'); }
+      async chatCompletion(request = {}) {
+        aiCtx(srv); const cfg = Array.isArray(this.config) ? this.config[0] : this.config;
+        const rg = this.dep.resourceGroup || 'default'; const dep = orchDeployment(rg);
+        const pt = cfg.promptTemplating || (cfg.llm ? { model: { name: cfg.llm.model_name || cfg.llm.name }, prompt: cfg.templating } : null);
+        if (!pt || !pt.model || !pt.model.name) throw new Error('Request failed with status code 400.\nError message: 400 - The promptTemplating module needs a model: promptTemplating: { model: { name: "..." } }');
+        const name = pt.model.name; modelOk(name, 'chat');
+        const vals = request.placeholderValues || request.inputParams || {};
+        const tmpl = (pt.prompt && (pt.prompt.template || (Array.isArray(pt.prompt) ? pt.prompt : null))) || [];
+        const msgs = [...(request.messagesHistory || []), ...tmpl.map(m => ({ role: m.role, content: typeof m.content === 'string' ? fill(m.content, vals) : m.content })), ...(request.messages || [])];
+        if (!msgs.some(m => m.role === 'user')) throw new Error('Request failed with status code 400.\nError message: 400 - Templating: The request contains no user message. Add a template or pass messages to chatCompletion().');
+        srv.log(`[ai-sdk] POST ${dep.url || 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2/inference/deployments/' + dep.id}/v2/completion (resource group ${rg}, model ${name})`);
+        const r = llm(name, msgs); return respObj(r.text, name, r.pt, r.rt, msgs);
+      }
+      async stream(request) { const r = await this.chatCompletion(request); const text = r.getContent(); return { stream: { async *toContentStream() { for (const w of text.split(/(?<=\s)/)) yield w; } }, getFinishReason: () => 'stop', getTokenUsage: () => r.getTokenUsage() }; }
+    }
+    class AzureOpenAiChatClient {
+      constructor(model, destination) { this.model = typeof model === 'string' ? model : model && (model.modelName || model.name); }
+      async run(req = {}) { aiCtx(srv); modelOk(this.model, 'chat'); const msgs = req.messages || []; const r = llm(this.model, msgs);
+        const data = { id: 'chatcmpl-' + uid(), object: 'chat.completion', model: this.model, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: 'stop' }], usage: { prompt_tokens: r.pt, completion_tokens: r.rt, total_tokens: r.pt + r.rt } };
+        srv.log(`[ai-sdk] POST /v2/inference/deployments/<${this.model} deployment>/chat/completions`);
+        return { data, getContent: () => r.text, getFinishReason: () => 'stop', getTokenUsage: () => data.usage }; }
+    }
+    class AzureOpenAiEmbeddingClient {
+      constructor(model) { this.model = typeof model === 'string' ? model : model && (model.modelName || model.name); }
+      async run(req = {}) { aiCtx(srv); modelOk(this.model, 'embed'); const inp = Array.isArray(req.input) ? req.input : [req.input];
+        const vecs = inp.map(t => Array.from(EMB.embed(String(t), this.model, 'DOCUMENT')));
+        srv.log(`[ai-sdk] POST /v2/inference/deployments/<${this.model} deployment>/embeddings (${inp.length} input(s), ${vecs[0].length} dimensions)`);
+        return { data: { data: vecs.map((e, i) => ({ index: i, embedding: e })) }, getEmbedding: (i = 0) => vecs[i], getEmbeddings: () => vecs }; }
+    }
+    const buildAzureContentSafetyFilter = (x) => ({ type: 'azure_content_safety', config: x || {} });
+    return {
+      '@sap-ai-sdk/orchestration': { OrchestrationClient, buildAzureContentSafetyFilter },
+      '@sap-ai-sdk/foundation-models': { AzureOpenAiChatClient, AzureOpenAiEmbeddingClient },
+    };
+  }
+  CAP.SDK_PKGS = ['@sap-ai-sdk/orchestration', '@sap-ai-sdk/foundation-models'];
+  CAP.SUPPORTED = ['@sap/cds', '@sap/cds-dk', '@cap-js/sqlite', '@cap-js/hana', '@sap/xssec', 'express', 'dotenv', ...CAP.SDK_PKGS];
+
+  /* ---------- the server ---------- */
+  // srv = { files, root, profile, port, log(line), ai: credentials|null, deployed, user }
+  CAP.start = srv => {
+    const files = srv.files; const root = srv.root;
+    const own = Object.fromEntries(Object.entries(files).filter(([k]) => k.startsWith(root + '/')));
+    const M = CAP.model(own); srv.M = M;
+    if (M.errors.length) { M.errors.forEach(e => srv.log(`[ERROR] ${e.message.replace(root + '/', '')}`)); throw new Error('CDS compilation failed'); }
+    const D = CAP.db(M, own, root); srv.D = D;
+    const pkg = (() => { try { return JSON.parse(own[root + '/package.json'] || '{}'); } catch (e) { return {}; } })(); srv.pkg = pkg;
+    const installed = srv.installed || {};
+    srv.handlers = {};
+    // the cds facade given to handler files
+    const services = {};
+    class ApplicationService {
+      constructor(name) { this.name = name; this._h = []; }
+      on(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'on', ev: e, ent, fn })); return this; }
+      before(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'before', ev: e, ent, fn })); return this; }
+      after(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'after', ev: e, ent, fn })); return this; }
+      init() { return Promise.resolve(); }
+      get entities() { const S2 = M.services[this.name]; return Object.fromEntries(Object.keys((S2 || {}).entities || {}).map(n => [n, { name: n }])); }
+      run(q) { return q; }
+    }
+    const cdsLog = id => { const f = (...a) => srv.log(`[${id || 'cds'}] - ` + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')); return { info: f, log: f, warn: f, error: f, debug: () => {}, trace: () => {} }; };
+    const cds = {
+      ApplicationService, Service: ApplicationService,
+      service: { impl: fn => { const C = class extends ApplicationService { init() { return fn.call(this, this); } }; C._impl = true; return C; } },
+      ql: CAP.ql, ...CAP.ql,
+      log: cdsLog, env: { requires: srv.ai ? { aicore: { kind: 'aicore', credentials: srv.ai } } : {}, profiles: [srv.profile] },
+      run: q => q, connect: { to: async () => ({ run: q => q }) },
+      get entities() { return Object.fromEntries(Object.values(M.entities).map(e => [e.short, { name: e.name }])); },
+      utils: { uuid: guid }, version: '9.4.1',
+    };
+    Query.exec = q => execOn(D, M, q);
+    const sdkMods = sdk(srv);
+    const env = Object.assign({}, srv.env || {});
+    if (srv.ai && srv.profile !== 'production') env.VCAP_SERVICES = JSON.stringify({ aicore: [{ name: 'aicore', label: 'aicore', credentials: srv.ai }] });
+    const cache = {};
+    const req = (from, name) => {
+      if (name === '@sap/cds') return cds;
+      if (name === 'dotenv') return { config: () => ({ parsed: {} }) };
+      if (name === 'express') throw new Error('express is started by cds for you; custom express servers are not part of this practice runtime');
+      if (/^\.\.?\//.test(name)) { let p = (from.replace(/\/[^/]*$/, '') + '/' + name).split('/'); const st = []; p.forEach(x => { if (x === '..') st.pop(); else if (x !== '.') st.push(x); }); let f = st.join('/'); if (!own[f] && own[f + '.js']) f += '.js'; if (!own[f]) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${from}`), { code: 'MODULE_NOT_FOUND' }); return load(f); }
+      if (/^node:|^(fs|path|util|crypto)$/.test(name)) return name.includes('crypto') ? { randomUUID: guid } : name.includes('path') ? { join: (...a) => a.join('/'), resolve: (...a) => a.join('/') } : {};
+      if (!installed[name]) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${from}`), { code: 'MODULE_NOT_FOUND', hint: name });
+      if (sdkMods[name]) return sdkMods[name];
+      throw new Error(`The package ${name} is installed, but this practice runtime cannot load it. Supported: ${CAP.SUPPORTED.join(', ')}`);
+    };
+    function load(f) {
+      if (cache[f]) return cache[f].exports;
+      const module = { exports: {} }; cache[f] = module;
+      let code = own[f];
+      // ES module syntax → CommonJS (CAP Node.js projects are CommonJS by default)
+      code = code.replace(/^\s*import\s+(\w+)\s+from\s+['"]([^'"]+)['"];?/gm, 'const $1 = require("$2");')
+        .replace(/^\s*import\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"];?/gm, (m, l, p) => `const {${l.replace(/\s+as\s+/g, ': ')}} = require("${p}");`)
+        .replace(/^\s*import\s+\*\s+as\s+(\w+)\s+from\s+['"]([^'"]+)['"];?/gm, 'const $1 = require("$2");')
+        .replace(/^\s*export\s+default\s+/m, 'module.exports = ').replace(/^\s*export\s+(class|function|const|async)/gm, '$1');
+      const consoleObj = { log: (...a) => srv.log(a.map(x => typeof x === 'string' ? x : JSON.stringify(x, null, 2)).join(' ')), error: (...a) => srv.log(a.map(x => x && x.message ? x.message : typeof x === 'string' ? x : JSON.stringify(x)).join(' ')), warn: (...a) => srv.log(a.join(' ')), info: (...a) => srv.log(a.join(' ')) };
+      const proc = { env, cwd: () => root, argv: [] };
+      try { new Function('require', 'module', 'exports', 'console', 'process', 'cds', 'SELECT', 'INSERT', 'UPSERT', 'UPDATE', 'DELETE', '__filename', '{\n' + code + '\n}')(n => req(f, n), module, module.exports, consoleObj, proc, cds, CAP.ql.SELECT, CAP.ql.INSERT, CAP.ql.UPSERT, CAP.ql.UPDATE, CAP.ql.DELETE, f); }
+      catch (e) { const where = /<anonymous>:(\d+):(\d+)/.exec(e.stack || ''); throw Object.assign(new Error(`${f.replace(root + '/', '')}${where ? ':' + (where[1] - 2) : ''}\n${e.name}: ${e.message}`), { orig: e }); }
+      return module.exports;
+    }
+    srv.load = load;
+    // implementation of each service: srv/<file>.js next to its .cds, or @impl
+    const ready = [];
+    Object.values(M.services).forEach(S2 => {
+      const js = S2.file.replace(/\.cds$/, '.js'); const inst = new ApplicationService(S2.name); services[S2.name] = inst; S2.inst = inst; S2.impl = null;
+      if (own[js]) {
+        const ex = load(js); S2.impl = js.replace(root + '/', '');
+        let Impl = ex; if (Impl && typeof Impl === 'object' && Impl.default) Impl = Impl.default;
+        if (typeof Impl === 'function' && Impl.prototype instanceof ApplicationService) { const o = new Impl(S2.name); o._h = []; services[S2.name] = o; S2.inst = o; ready.push(Promise.resolve(o.init())); }
+        else if (typeof Impl === 'function') ready.push(Promise.resolve(Impl.call(inst, inst)));
+      }
+    });
+    srv.ready = Promise.all(ready).catch(e => { srv.log(`[ERROR] ${e.message}`); throw e; });
+    return srv;
+  };
+
+  /* ---------- request handling ---------- */
+  const err = (code, msg) => ({ status: code, body: { error: { code: String(code), message: msg } } });
+  function parseArgs(s) { const o = {}; if (!s) return o; s.split(/,(?=(?:[^']*'[^']*')*[^']*$)/).forEach(p => { const [k, ...v] = p.split('='); let val = decodeURIComponent(v.join('=').trim()); if (/^'.*'$/.test(val)) val = val.slice(1, -1).replace(/''/g, "'"); else if (!isNaN(val) && val !== '') val = Number(val); else if (val === 'true' || val === 'false') val = val === 'true'; o[k.trim()] = val; }); return o; }
+  async function runHandlers(srv, S2, ev, entName, data, extra = {}) {
+    const inst = S2.inst; const hs = (inst._h || []).filter(h => (h.ev === ev || h.ev === '*') && (!h.ent || [].concat(h.ent).some(x => (x && x.name || x) === entName)));
+    let replied; let rejected = null;
+    const req = { event: ev, data: data || {}, params: extra.params || [], target: entName ? { name: entName } : null, query: extra.query || null, user: { id: srv.user || 'anonymous', is: r => r === 'authenticated-user' && srv.user && srv.user !== 'anonymous' }, headers: {}, http: { req: {}, res: {} },
+      error(c, m) { if (typeof c !== 'number') { m = c; c = 500; } rejected = { status: c, message: m }; return this; }, reject(c, m) { if (typeof c !== 'number') { m = c; c = 400; } const e = Object.assign(new Error(m), { status: c, rejected: true }); throw e; },
+      reply(x) { replied = x; return x; }, notify() {}, warn() {}, info() {} };
+    try {
+      for (const h of hs.filter(h => h.phase === 'before')) { await h.fn(req); if (rejected) break; }
+      if (rejected) return err(rejected.status, rejected.message);
+      let result;
+      const ons = hs.filter(h => h.phase === 'on');
+      if (ons.length) { for (const h of ons) { const r = await h.fn(req, async () => extra.generic ? extra.generic() : undefined); if (r !== undefined) { result = r; break; } if (replied !== undefined) { result = replied; break; } if (rejected) break; } }
+      else if (extra.generic) result = await extra.generic();
+      else return err(501, `Service "${S2.short}" has no handler for "${ev}".`);
+      if (rejected) return err(rejected.status, rejected.message);
+      for (const h of hs.filter(h => h.phase === 'after')) await h.fn(result, req);
+      return { status: 200, result };
+    } catch (e) {
+      if (e.rejected) return err(e.status, e.message);
+      srv.log(`[cds] - ${e.status ? '' : 'Error: '}${e.message}`);
+      return err(e.status || 500, e.message);
+    }
+  }
+  const xmlType = t => { const b = String(t || 'String').replace(/^cds\./, ''); const m = /^(\w+)(?:\((\d+)(?:,\s*(\d+))?\))?/.exec(b) || []; const T = { UUID: 'Edm.Guid', String: 'Edm.String', LargeString: 'Edm.String', Integer: 'Edm.Int32', Int16: 'Edm.Int16', Int32: 'Edm.Int32', Int64: 'Edm.Int64', UInt8: 'Edm.Byte', Decimal: 'Edm.Decimal', Double: 'Edm.Double', Boolean: 'Edm.Boolean', Date: 'Edm.Date', Time: 'Edm.TimeOfDay', DateTime: 'Edm.DateTimeOffset', Timestamp: 'Edm.DateTimeOffset', Binary: 'Edm.Binary', LargeBinary: 'Edm.Binary', Vector: 'Edm.String' }[m[1]] || 'Edm.String'; return T + (m[2] && m[1] === 'String' ? `" MaxLength="${m[2]}` : '') + (m[1] === 'Decimal' && m[2] ? `" Precision="${m[2]}" Scale="${m[3] || 0}` : ''); };
+  CAP.metadata = (S2) => `<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="${S2.short}" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityContainer Name="EntityContainer">
+${Object.values(S2.entities).map(e => `        <EntitySet Name="${e.name}" EntityType="${S2.short}.${e.name}"/>`).join('\n')}
+${Object.values(S2.ops).map(o => o.kind === 'function' ? `        <FunctionImport Name="${o.name}" Function="${S2.short}.${o.name}"/>` : `        <ActionImport Name="${o.name}" Action="${S2.short}.${o.name}"/>`).join('\n')}
+      </EntityContainer>
+${Object.values(S2.entities).filter(e => e.ent).map(e => `      <EntityType Name="${e.name}">
+        <Key><PropertyRef Name="${CAP.keyOf(e.ent)}"/></Key>
+${CAP.columns(e.ent).map(f => `        <Property Name="${f.name}" Type="${xmlType(f.type)}"${f.key ? ' Nullable="false"' : ''}/>`).join('\n')}
+      </EntityType>`).join('\n')}
+${Object.values(S2.ops).map(o => `      <${o.kind === 'function' ? 'Function' : 'Action'} Name="${o.name}" IsBound="false">
+${o.params.map(p => `        <Parameter Name="${p.name}" Type="${xmlType(p.type)}"/>`).join('\n')}
+${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
+      </${o.kind === 'function' ? 'Function' : 'Action'}>`).join('\n')}
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>`;
+  // handle one HTTP request against a running server: returns { status, headers, body, type }
+  CAP.handle = async (srv, method, url, body, headers = {}) => {
+    method = method.toUpperCase(); await srv.ready;
+    const [pathPart, qs] = url.split('?'); const path = decodeURIComponent(pathPart);
+    const q = {}; (qs || '').split('&').filter(Boolean).forEach(p => { const [k, ...v] = p.split('='); q[decodeURIComponent(k)] = decodeURIComponent(v.join('=').replace(/\+/g, ' ')); });
+    const M = srv.M; const t0 = performance.now();
+    if (path !== '/' && path !== '' && !/^\/(favicon|\$fiori)/.test(path)) srv.log(`[odata] - ${method} ${url}`);
+    const done = r => { if (r.status >= 400) srv.log(`[error] - ${r.status} > ${method} ${url}`); r.ms = Math.round(performance.now() - t0 + 3); r.headers = Object.assign({ 'content-type': r.type || 'application/json;odata.metadata=minimal', 'x-correlation-id': guid(), 'odata-version': '4.0' }, r.headers || {}); return r; };
+    if (path === '/' || path === '') return done({ status: 200, type: 'text/html', body: 'index' });
+    const S2 = Object.values(M.services).filter(s => path === s.path || path.startsWith(s.path + '/')).sort((a, b) => b.path.length - a.path.length)[0];
+    if (!S2) return done({ status: 404, type: 'text/html', body: `Cannot ${method} ${path}` });
+    // authentication (production with xsuaa, or @requires)
+    if ((srv.auth === 'xsuaa' && !headers.authorization) || (S2.requires && srv.auth === 'xsuaa' && !headers.authorization)) return done({ status: 401, type: 'text/plain', body: 'Unauthorized' });
+    const rest = path.slice(S2.path.length).replace(/^\//, '');
+    if (!rest) return done({ status: 200, body: { '@odata.context': '$metadata', value: [...Object.keys(S2.entities).map(n => ({ name: n, url: n })), ...Object.values(S2.ops).filter(o => o.kind === 'function').map(o => ({ name: o.name, url: o.name, kind: 'FunctionImport' }))] } });
+    if (rest === '$metadata') return done({ status: 200, type: 'application/xml', body: CAP.metadata(S2) });
+    const m = /^(\w+)(?:\((.*)\))?(?:\/(\w+))?$/.exec(rest); if (!m) return done(err(404, `Invalid resource path "${rest}"`));
+    const [, name, args] = m;
+    // functions and actions
+    if (S2.ops[name]) {
+      const op = S2.ops[name];
+      if (op.kind === 'function' && method !== 'GET') return done(err(405, `Method ${method} is not allowed for function ${name}`));
+      if (op.kind === 'action' && method !== 'POST') return done(err(405, `Method ${method} is not allowed for action ${name}. Use POST.`));
+      const data = op.kind === 'function' ? parseArgs(args) : (body || {});
+      for (const p of op.params) if (data[p.name] === undefined) data[p.name] = null;
+      const r = await runHandlers(srv, S2, name, null, data);
+      if (r.body) return done(r);
+      const v = r.result === undefined ? null : r.result;
+      return done({ status: v === null && op.kind === 'action' ? 204 : 200, body: v === null && op.kind === 'action' ? '' : { '@odata.context': `$metadata#${/^many /.test(op.returns) ? 'Collection(' : ''}${xmlType(op.returns.replace(/^many /, '')).split('"')[0]}${/^many /.test(op.returns) ? ')' : ''}`, value: v } });
+    }
+    const pe = S2.entities[name]; if (!pe) return done(err(404, `Invalid resource path "${name}"`));
+    const ent = pe.ent; const key = CAP.keyOf(ent); const rows = srv.D[ent.name];
+    let keyVal = null; if (args !== undefined) { const a = parseArgs(args.includes('=') ? args : `${key}=${args}`); keyVal = a[key] !== undefined ? a[key] : Object.values(a)[0]; }
+    const target = name;
+    if (method === 'GET') {
+      if (keyVal !== null) {
+        const r = await runHandlers(srv, S2, 'READ', target, {}, { params: [keyVal], generic: async () => rows.find(x => String(x[key]) === String(keyVal)) || null });
+        if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found'));
+        return done({ status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, Array.isArray(r.result) ? r.result[0] : r.result) });
+      }
+      const r = await runHandlers(srv, S2, 'READ', target, {}, { query: q, generic: async () => {
+        let out = rows.slice();
+        if (q.$filter) { const parts = q.$filter.split(/\s+and\s+/i); out = out.filter(row => parts.every(p => { const mm = /^(\w+)\s+(eq|ne|gt|lt|ge|le)\s+(.+)$/.exec(p.trim()); if (!mm) { const c = /^contains\((\w+),\s*'([^']*)'\)$/.exec(p.trim()); return c ? String(row[c[1]] || '').toLowerCase().includes(c[2].toLowerCase()) : true; } let v = mm[3].trim(); v = /^'.*'$/.test(v) ? v.slice(1, -1) : v === 'null' ? null : isNaN(v) ? v : Number(v); const x = row[mm[1]]; return { eq: x == v, ne: x != v, gt: x > v, lt: x < v, ge: x >= v, le: x <= v }[mm[2]]; })); }
+        if (q.$orderby) { const [c, d] = q.$orderby.split(/\s+/); out.sort((a, b) => (a[c] > b[c] ? 1 : a[c] < b[c] ? -1 : 0) * (d === 'desc' ? -1 : 1)); }
+        if (q.$skip) out = out.slice(+q.$skip); if (q.$top) out = out.slice(0, +q.$top);
+        return out;
+      } });
+      if (r.body) return done(r);
+      let out = Array.isArray(r.result) ? r.result : r.result ? [r.result] : [];
+      if (q.$select) { const cols = q.$select.split(',').map(s => s.trim()); if (!cols.includes(key)) cols.unshift(key); out = out.map(x => Object.fromEntries(cols.map(c => [c, x[c] === undefined ? null : x[c]]))); }
+      const b = { '@odata.context': `$metadata#${name}` }; if (q.$count === 'true') b['@odata.count'] = rows.length; b.value = out;
+      return done({ status: 200, body: b });
+    }
+    if (method === 'POST') {
+      if (keyVal !== null) return done(err(405, 'Method POST is not allowed on a single entity'));
+      const r = await runHandlers(srv, S2, 'CREATE', target, body || {}, { generic: async () => { await new Query('INSERT', ent.name).entries(body || {}); const k = (body || {})[key]; return k !== undefined ? rows.find(x => String(x[key]) === String(k)) : rows[rows.length - 1]; } });
+      if (r.body) return done(r); return done({ status: 201, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, r.result) });
+    }
+    if (method === 'PATCH' || method === 'PUT') {
+      if (keyVal === null) return done(err(405, `Method ${method} is only allowed on a single entity, like ${name}(${key}=...)`));
+      const r = await runHandlers(srv, S2, 'UPDATE', target, body || {}, { params: [keyVal], generic: async () => { const row = rows.find(x => String(x[key]) === String(keyVal)); if (!row) return null; Object.assign(row, body || {}); if ('modifiedAt' in row) row.modifiedAt = new Date().toISOString(); return row; } });
+      if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found')); return done({ status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, r.result) });
+    }
+    if (method === 'DELETE') {
+      if (keyVal === null) return done(err(405, 'Method DELETE is only allowed on a single entity'));
+      const r = await runHandlers(srv, S2, 'DELETE', target, {}, { params: [keyVal], generic: async () => { const i = rows.findIndex(x => String(x[key]) === String(keyVal)); if (i < 0) return null; rows.splice(i, 1); return 1; } });
+      if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found')); return done({ status: 204, body: '' });
+    }
+    return done(err(405, `Method ${method} is not allowed`));
+  };
+
+  /* ---------- .http files (REST Client) ---------- */
+  CAP.parseHttp = text => {
+    const vars = {}; const reqs = []; let cur = null;
+    String(text).split('\n').forEach((line, i) => {
+      const vm = /^@(\w+)\s*=\s*(.*)$/.exec(line.trim()); if (vm && !cur) { vars[vm[1]] = vm[2].trim(); return; }
+      if (/^###/.test(line)) { if (cur) reqs.push(cur); cur = null; return; }
+      const rm = /^(GET|POST|PATCH|PUT|DELETE)\s+(\S+)(?:\s+HTTP\/[\d.]+)?\s*$/i.exec(line.trim());
+      if (rm && !cur) { cur = { line: i, method: rm[1].toUpperCase(), url: rm[2], headers: {}, body: '', inBody: false }; return; }
+      if (!cur) return;
+      if (!cur.inBody) { const hm = /^([\w-]+)\s*:\s*(.*)$/.exec(line.trim()); if (hm) { cur.headers[hm[1].toLowerCase()] = hm[2]; return; } if (!line.trim()) { cur.inBody = true; return; } }
+      else cur.body += line + '\n';
+    });
+    if (cur) reqs.push(cur);
+    const sub = s => String(s).replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => vars[k] !== undefined ? vars[k] : m);
+    return reqs.map(r => ({ ...r, url: sub(r.url), body: sub(r.body.trim()), headers: Object.fromEntries(Object.entries(r.headers).map(([k, v]) => [k, sub(v)])) }));
+  };
+})();
