@@ -25,7 +25,7 @@
     const kids = [...el.children]; if (!kids.length) return el.textContent;
     const o = {}; kids.forEach(k => { const v = xml2json(k); if (o[k.nodeName] === undefined) o[k.nodeName] = v; else { if (!Array.isArray(o[k.nodeName])) o[k.nodeName] = [o[k.nodeName]]; o[k.nodeName].push(v); } }); return o;
   }
-  IS.json2xml = json2xml;
+  IS.json2xml = json2xml; IS.xml2json = xml2json;
   function xpath(body, expr, type) {
     const d = parseXml(body); if (!d) throw new Error('org.xml.sax.SAXParseException: Content is not allowed in prolog. The message body is not XML.');
     const ns = d.documentElement.namespaceURI; const r = d.evaluate(expr, d, ns ? () => ns : null, type === 'bool' ? XPathResult.BOOLEAN_TYPE : type === 'str' ? XPathResult.STRING_TYPE : XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
@@ -133,6 +133,7 @@
     const val = (f, i) => /Id$|ID$/.test(f) ? String(1000 + i + 1) : /Price|Amount|Weight|Dimension/.test(f) ? (12.5 * (i + 1)).toFixed(2) : /Currency/.test(f) ? 'EUR' : /Date|At$/.test(f) ? '2026-12-0' + (i + 1) + 'T10:00:00' : /Email/.test(f) ? `customer${i + 1}@example.com` : /Country/.test(f) ? ['DE', 'US', 'IN'][i % 3] : `${f} ${i + 1}`;
     return Array.from({ length: Math.min(top, 10) }, (_, i) => Object.fromEntries(use.map(f => [f, val(f, i)])));
   }
+  IS.sampleRows = (a, e, q) => sampleRows(a, e, q);
   IS.keyAliases = () => (store().keys || IS.KEYSTORE_SEED || []).map(k => String(k.alias).toLowerCase());
 
   /* ---------- step handlers ---------- */
