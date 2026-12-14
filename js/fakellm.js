@@ -99,7 +99,9 @@ const FakeLLM = {
       else if (s.type === 'integer' || s.type === 'number') { const n = nums.shift(); if (n != null) args[k] = s.type === 'integer' ? parseInt(n, 10) : +n; }
       else if (s.type === 'boolean') args[k] = /\b(yes|true|urgent|express)\b/.test(p);
       else { const q = quoted.shift(); const id = /id$|number|code/i.test(k) ? nums.shift() : null; const place = (String(prompt).match(/\b(?:in|at|for|to)\s+([A-Z][a-zA-Z]+)/) || [])[1];
-        args[k] = q || id || (/(city|location|place|destination)/i.test(k) && place) || (String(prompt).match(/\b([A-Z][a-zA-Z0-9-]{2,})\b/) || [])[1] || ''; }
+        const codeLike = (String(prompt).match(/\b([A-Z][A-Z0-9-]*\d[A-Z0-9-]*)\b/) || [])[1]; const QW = /^(How|What|Which|Who|Where|When|Why|Can|Could|Please|Show|Tell|Give|Get|Is|Are|Do|Does|The|I|My)$/;
+        const cap = (String(prompt).match(/\b[A-Z][a-zA-Z0-9-]{2,}\b/g) || []).find(w => !QW.test(w));
+        args[k] = q || id || (/(city|location|place|destination)/i.test(k) && place) || codeLike || cap || ''; }
     });
     return [{ id: 'call_' + Math.random().toString(36).slice(2, 14), type: 'function', function: { name: best.f.name, arguments: JSON.stringify(args) } }];
   },

@@ -37,6 +37,7 @@
   AIC.request = (req) => {
     const t0 = performance.now(); const method = String(req.method || 'GET').toUpperCase(); const headers = req.headers || {};
     const done = (status, body, extraH) => ({ status, body, headers: Object.assign({ 'content-type': typeof body === 'string' ? 'text/plain; charset=utf-8' : 'application/json', 'x-request-id': uid() + uid() }, extraH || {}), ms: Math.round(performance.now() - t0 + 40 + Math.random() * 120) });
+    if (window.LP && LP.gr && LP.gr.flush) LP.gr.flush();
     let u; try { u = new URL(req.url); } catch (e) { return { status: 0, error: `Invalid URL: ${req.url}`, headers: {}, ms: 1 }; }
     const h = u.host.toLowerCase(); const path = u.pathname.replace(/\/+$/, '') || '/';
     // token endpoint of a service key
@@ -60,6 +61,7 @@
     if (!AIC.validToken(auth[1])) return done(401, { error: { code: '401', message: 'Unauthorized: the token is invalid or expired. Get a new token.' } });
     const rg = hget(headers, 'ai-resource-group');
     let body = req.body; if (typeof body === 'string' && body.trim()) { try { body = JSON.parse(body); } catch (e) { return done(400, { error: { code: '400', message: 'Request body is not valid JSON' } }); } }
+    AIC._via = req.via || 'api';
     const [st, js, xh] = AIC.core(method, path + (u.search || ''), rg, body || {});
     if (window.PR) PR.emit('aicore-api', { m: method, p: path, rg, st, body: (typeof req.body === 'string' ? req.body : J(req.body || '')).slice(0, 2000), via: req.via || 'api' });
     return done(st, js, xh);
@@ -143,6 +145,41 @@
       if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);
       const c = ai().configs.find(x => x.id === d.config) || {}; if (c.scenario !== 'orchestration') return err(404, 'This is not an orchestration deployment');
       return AIC.orchestrate(body, rg, /\/v2\/completion$/.test(p) ? 2 : 1);
+    }
+    /* foundation-model deployments: chat completions (with tool calling) and embeddings */
+    if (seg[1] === 'inference' && seg[2] === 'deployments' && /\/(chat\/completions|embeddings)$/.test(p)) {
+      const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return err(404, 'No deployment with this ID in this resource group. Check the AI-Resource-Group header.');
+      if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);
+      const c = ai().configs.find(x => x.id === d.config) || {}; if (c.scenario !== 'foundation-models') return err(404, c.scenario === 'orchestration' ? 'Use /v2/completion on an orchestration deployment' : 'Not a foundation-models deployment');
+      const mname = (c.params || {}).modelName || ''; const isEmb = /embed/i.test(mname);
+      if (/\/embeddings$/.test(p)) {
+        if (!isEmb) return err(400, `The model ${mname} does not support embeddings`);
+        const inp = Array.isArray(body.input) ? body.input : [body.input]; if (!inp.length || inp.some(x => x == null || x === '')) return err(400, "'input' must be a non-empty string or array of strings");
+        const data = inp.map((t, i) => ({ object: 'embedding', index: i, embedding: Array.from(EMB.embed(String(t), mname, 'DOCUMENT')) }));
+        const tk = inp.reduce((n, t) => n + Math.ceil(String(t).length / 4), 0);
+        return [200, { object: 'list', data, model: mname, usage: { prompt_tokens: tk, total_tokens: tk } }];
+      }
+      if (isEmb) return err(400, `The model ${mname} is an embedding model: use /embeddings`);
+      const msgs = body.messages || []; if (!msgs.length) return err(400, "'messages' is a required property");
+      const ctext = m => typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map(x => x.text || '').join(' ') : '';
+      const sys = msgs.filter(m => m.role === 'system').map(ctext).join('\n'); const last = msgs[msgs.length - 1]; const userQ = msgs.filter(m => m.role === 'user').map(ctext).pop() || '';
+      let message; let finish = 'stop';
+      const tools = body.tools || [];
+      if (tools.length && last.role === 'user' && FakeLLM.toolCalls) { const calls = FakeLLM.toolCalls(userQ, tools); if (calls) { message = { role: 'assistant', content: null, tool_calls: calls }; finish = 'tool_calls'; } }
+      if (!message && last.role === 'tool') {
+        // tool results so far; a tool that was not called yet and fits the question is called next with the results as input (an agent loop)
+        const names = {}; msgs.forEach(m => (m.tool_calls || []).forEach(c => { names[c.id] = (c.function || {}).name; }));
+        const done = msgs.filter(m => m.role === 'tool').map(m => ({ n: names[m.tool_call_id] || m.name || 'tool', r: ctext(m) }));
+        const left = tools.filter(t => !done.some(d => d.n === (t.function || {}).name));
+        const next = left.length && FakeLLM.toolCalls ? FakeLLM.toolCalls(done.map(d => d.r).join(' ') + ' ' + userQ, left) : null;
+        if (next) { message = { role: 'assistant', content: null, tool_calls: next }; finish = 'tool_calls'; }
+        else message = { role: 'assistant', content: `Here is what I found for "${userQ.slice(0, 120)}":\n\n${done.map(d => `- ${d.n}: ${d.r.slice(0, 600)}`).join('\n')}` };
+      }
+      if (!message) { const rg0 = AIC.rag(userQ, sys); if (rg0) message = { role: 'assistant', content: rg0 }; }
+      if (!message) message = { role: 'assistant', content: FakeLLM.reply(userQ, { model: mname, system: sys, history: msgs.slice(0, -1).filter(m => m.role !== 'system') }).text };
+      const pt = Math.max(1, Math.round(J(msgs).length / 4)); const ct = Math.max(1, Math.round(String(message.content || '').length / 4));
+      if (window.PR) PR.emit('fm-chat', { rg, model: mname, tools: tools.length, toolCalls: !!message.tool_calls });
+      return [200, { id: 'chatcmpl-' + uid() + uid(), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mname, choices: [{ index: 0, message, finish_reason: finish }], usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct } }];
     }
     /* git repositories and object store secrets (tenant level) */
     if (p === '/v2/admin/repositories') {
@@ -267,12 +304,26 @@
     if (v === 1) {
       const mc = ((body.orchestration_config || {}).module_configurations) || {}; const t = mc.templating_module_config || {}; const l = mc.llm_module_config || {}; const g = mc.grounding_module_config; const mk = mc.masking_module_config; const f = mc.filtering_module_config;
       return { tmpl: t.template || [], defaults: t.defaults || {}, rf: t.response_format, tools: t.tools || [], model: l.model_name, params: l.model_params || {}, version: l.model_version,
-        g: g && { filters: (g.config || {}).filters || [], input: (g.config || {}).input_params || [], output: (g.config || {}).output_param }, mask: mk, filt: f, vals: body.input_params || {}, hist: body.messages_history || [] };
+        g: g && { filters: (g.config || {}).filters || [], input: (g.config || {}).input_params || [], output: (g.config || {}).output_param }, mask: mk, filt: f, vals: body.input_params || {}, hist: body.messages_history || [], tr: { in: (mc.input_translation_module_config || {}).config, out: (mc.output_translation_module_config || {}).config } };
     }
     const m = ((body.config || {}).modules) || {}; const pt = m.prompt_templating || {}; const pr = pt.prompt || {}; const g = m.grounding;
     return { tmpl: pr.template || [], defaults: pr.defaults || {}, rf: pr.response_format, tools: pr.tools || [], model: (pt.model || {}).name, params: (pt.model || {}).params || {}, version: (pt.model || {}).version,
-      g: g && { filters: (g.config || {}).filters || [], input: ((g.config || {}).placeholders || {}).input || [], output: ((g.config || {}).placeholders || {}).output }, mask: m.masking, filt: m.filtering, vals: body.placeholder_values || {}, hist: body.messages_history || [] };
+      g: g && { filters: (g.config || {}).filters || [], input: ((g.config || {}).placeholders || {}).input || [], output: ((g.config || {}).placeholders || {}).output }, mask: m.masking, filt: m.filtering, vals: body.placeholder_values || {}, hist: body.messages_history || [], tr: { in: ((m.translation || {}).input || {}).config, out: ((m.translation || {}).output || {}).config } };
   }
+  // prompts that carry retrieved context (RAG): answer from that context, as bas-cap.js does
+  AIC.rag = (user, sys) => {
+    if (typeof HSQL_ragAnswer === 'undefined' || !HSQL_ragAnswer) return null;
+    const cq = /(?:^|\n)\s*context\s*:\s*([\s\S]*?)\s*(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]+)$/i.exec(user) || ((m => m ? [m[0], m[2], m[1]] : null)(/(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]*?)\s*context\s*:\s*([\s\S]+)$/i.exec(user)));
+    if (!cq) return null;
+    let ctx = cq[1].trim();
+    // ' '.join(str(rows)) in SAP's HANA tutorial spaces out every character: join them again
+    const tk = ctx.split(/\s+/); if (tk.length > 20 && tk.filter(t => t.length === 1).length > tk.length * .9) ctx = ctx.split(/ {3}/).map(w => w.replace(/ /g, '')).join(' ');
+    ctx = ctx.replace(/[\[\]()]/g, ' ').replace(/(^|[\s,])\d+,\s*['"]/g, '$1').replace(/['"]\s*(,|$)/g, ' ').replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim();
+    const n = (/(\w+)\s+sentences?/i.exec(sys) || [])[0] || 'two sentences';
+    let text = HSQL_ragAnswer(`Answer in ${n}. context: ${ctx} question: ${cq[2].trim().split('\n')[0]}`) || '';
+    if (/does not contain information|context is empty/.test(text) && /don.?t know|do not know|cannot answer/i.test(sys)) text = "I don't know. The documents I was given don't contain information about this.";
+    return text || null;
+  };
   const content = c => typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join('\n') : String(c || '');
   AIC.orchestrate = (body, rg, v) => {
     const o = O(); const n = norm(body, v); const rid = guid(); const inter = {};
@@ -297,6 +348,11 @@
     if (miss.length) return fail(400, 'Prompt Templating', `Missing value for the template variable(s): ${miss.join(', ')}`);
     let msgs = n.hist.map(m => ({ role: m.role, content: content(m.content) })).concat(n.tmpl.map(m => ({ role: m.role, content: o.fill(content(m.content), vals) })));
     inter.templating = msgs.map(m => ({ role: m.role, content: m.content }));
+    // input translation (SAP Document Translation): to English before the model
+    const tin = n.tr && n.tr.in; const tout = n.tr && n.tr.out;
+    if (tin && tin.target_language) { const src = tin.source_language || (o.detect ? o.detect(msgs.filter(m => m.role === 'user').map(m => m.content).join(' ')) : 'auto');
+      if (/^en/i.test(tin.target_language) && o.toEnglish) msgs = msgs.map(m => ({ role: m.role, content: o.toEnglish(m.content, src) }));
+      inter.input_translation = { message: `Input to LLM is translated successfully from ${src} to ${tin.target_language}.`, data: { source_language: src, target_language: tin.target_language } }; }
     // masking
     let mst = null;
     const mp = n.mask && (n.mask.masking_providers || n.mask.providers || [])[0];
@@ -317,18 +373,19 @@
       if (n.rf && n.rf.type === 'json_schema' && FakeLLM.fromSchema) text = J(FakeLLM.fromSchema(n.rf.json_schema.schema, prompt + '\n' + sys));
       else if (n.g && chunks.length && o.vars(J(n.tmpl)).includes(n.g.output)) { const c = chunks[0]; text = `According to the provided context, ${c.text.replace(/^Section [\d.]+(?: [A-Za-z ]+)?:\s*/, '')}${chunks.length > 1 ? `\n\nRelated: ${chunks[1].text}` : ''}`; }
       else if (n.g && !chunks.length) text = 'The provided context does not contain information about this request.';
-      else text = FakeLLM.reply(prompt, { model: (mod || {}).key || n.model, system: sys, history }).text;
+      else text = AIC.rag(prompt, sys) || FakeLLM.reply(prompt, { model: (mod || {}).key || n.model, system: sys, history }).text;
     }
     const cap = n.params.max_tokens ?? n.params.max_completion_tokens; let finish = calls ? 'tool_calls' : 'stop';
     if (text && cap != null && cap < Math.round(text.length / 4)) { text = text.slice(0, Math.max(4, cap * 4)); finish = 'length'; }
     const fo = fcfg('output');
     if (fo && text) { const r = o.filter(text, fo, 'output'); if (r.blocked) { text = ''; finish = 'content_filter'; inter.output_filtering = { message: 'Content filtered due to safety violations.', data: { choices: [{ index: 0, [r.blocked.by]: r.blocked.cats }] } }; } else inter.output_filtering = { message: 'Output filter passed successfully.', data: { choices: [{ index: 0, azure_content_safety: r.az }] } }; }
     if (mst && mst.method === 'pseudonymization' && text) text = o.unmask(text, mst);
+    if (tout && tout.target_language && text && o.translateOut) { const r = o.translateOut(text, tout.target_language); text = r.text; inter.output_translation = { message: r.ok ? `Output of LLM is translated successfully to ${tout.target_language}.` : `Output kept in its language: no ${tout.target_language} translation for this text in the practice tenant.` }; }
     const msg = calls ? { role: 'assistant', content: '', tool_calls: calls.map(c => Object.assign({ id: `call_${uid()}${uid()}`.slice(0, 29), type: 'function' }, c)) } : { role: 'assistant', content: text };
     const ptoks = Math.max(1, Math.round(J(msgs).length / 4)); const ctoks = Math.max(1, Math.round((text || '').length / 4));
     const llm = { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mod ? mod.id : n.model, system_fingerprint: 'fp_' + uid(), choices: [{ index: 0, message: msg, finish_reason: finish }], usage: { completion_tokens: ctoks, prompt_tokens: ptoks, total_tokens: ptoks + ctoks } };
     inter.llm = llm;
-    if (window.PR) PR.emit('orch-api', { v, rg, model: n.model, grounding: !!n.g, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), ok: true });
+    if (window.PR) PR.emit('orch-api', { via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), ok: true });
     return v === 1 ? [200, { request_id: rid, module_results: inter, orchestration_result: llm }] : [200, { request_id: rid, intermediate_results: inter, final_result: llm }];
   };
 })();

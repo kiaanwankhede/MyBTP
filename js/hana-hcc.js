@@ -32,6 +32,7 @@
     ['Performance', 'Graph algorithms run in memory. Keep vertex and edge tables as column tables and define key columns as NOT NULL with a unique constraint so that the graph engine can build its index.'],
     ['Page rank', 'Page rank measures the importance of each vertex based on the number and quality of incoming edges. Run it as a built-in algorithm and order the result by rank.'],
   ];
+  HC.DOCS = DOCS;
   function seedDb(inst) {
     const db = HSQL.newDb('DBADMIN');
     const sql = `CREATE COLUMN TABLE GRAPH_DOCU (ID1 BIGINT, ID2 BIGINT PRIMARY KEY, L1 NVARCHAR(3), FILENAME NVARCHAR(100), HEADER1 NVARCHAR(5000), TEXT NCLOB, VECTOR_STR REAL_VECTOR(1536) COMMENT 'Embedding of TEXT, created with text-embedding-3-small')`;

@@ -126,7 +126,7 @@
         case 'mv': case 'cp': { const [s1, d1] = a.filter(x => !x.startsWith('-')); const ps = FS.resolve(t.cwd, s1); let pd = FS.resolve(t.cwd, d1); if (!FS.isFile(sp, ps) && !FS.isDir(sp, ps)) { errOut(`${cmd}: cannot stat '${s1}': No such file or directory`); return fin(false); } if (FS.isDir(sp, pd) && !FS.isFile(sp, pd)) pd += '/' + ps.split('/').pop(); if (cmd === 'mv') FS.mv(sp, ps, pd); else if (FS.isFile(sp, ps)) FS.write(sp, pd, sp.fs[ps]); else Object.keys(sp.fs).filter(f => f.startsWith(ps + '/')).forEach(f => FS.write(sp, pd + f.slice(ps.length), sp.fs[f])); BAS.refreshTree && BAS.refreshTree(sp); return fin(); }
         case 'echo': { const txt = a.join(' ').replace(/\$(\w+)/g, (m, k) => ({ HOME, USER: 'user', PWD: t.cwd })[k] || ''); if (redirect) { const p = FS.resolve(t.cwd, redirect.file); FS.write(sp, p, (redirect.append ? (sp.fs[p] || '') : '') + txt + '\n'); BAS.refreshTree && BAS.refreshTree(sp); } else out(txt); return fin(); }
         case 'node': if (a[0] === '-v' || a[0] === '--version') { out('v22.17.0'); return fin(); } errOut('Run your CAP application with cds watch (or npm start) in this practice dev space.'); return fin(false);
-        case 'help': out('Commands in this dev space: ls, cd, pwd, cat, mkdir, touch, rm, mv, cp, echo, clear, git, npm, npx, cds, cds-tsx, cf, mbt, curl, node -v. Ctrl+C stops a running process.'); return fin();
+        case 'help': out('Commands in this dev space: ls, cd, pwd, cat, mkdir, touch, rm, mv, cp, echo, clear, git, npm, npx, cds, cds-tsx, cf, mbt, curl, node -v, python, pip. Ctrl+C stops a running process.'); return fin();
         case 'npm': return npm(sp, t, a, fin);
         case 'npx': if (a[0] === 'cds') return cds(sp, t, a.slice(1), fin); if (a[0] === 'mbt') return mbt(sp, t, a.slice(1), fin); errOut(`npm error could not determine executable to run`); return fin(false);
         case 'cds': case 'cds-tsx': return cds(sp, t, a, fin);
@@ -134,7 +134,7 @@
         case 'mbt': return mbt(sp, t, a, fin);
         case 'git': return git(sp, t, a, fin);
         case 'curl': return curl(sp, t, a, fin);
-        default: errOut(`bash: ${cmd}: command not found`); return fin(false);
+        default: if (BAS.extCmd && BAS.extCmd[cmd]) return BAS.extCmd[cmd](sp, t, a, { out, errOut, fin, raw }); errOut(`bash: ${cmd}: command not found`); return fin(false);
       }
     } catch (e) { errOut(e.message); return fin(false); }
   }

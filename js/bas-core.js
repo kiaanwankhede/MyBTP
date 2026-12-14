@@ -87,7 +87,7 @@
   /* ---------- IDE ---------- */
   const tabTitle = (sp, tb) => tb.k === 'start' ? 'Get Started' : tb.k === 'wizard' ? 'Template Wizard' : tb.k === 'guide' ? 'Guide Center' : tb.k === 'preview' ? `Preview: ${tb.url.replace(/^https?:\/\//, '')}` : tb.k === 'resp' ? `Response(${tb.ms || 0}ms)` : tb.k === 'ext' ? 'Extensions' : tb.path.split('/').pop();
   const tabIcon = tb => tb.k === 'start' ? 'home' : tb.k === 'wizard' ? 'create-form' : tb.k === 'guide' ? 'learning-assistant' : tb.k === 'preview' ? 'internet-browser' : tb.k === 'resp' ? 'response' : fileIcon(tb.path || '');
-  function fileIcon(p) { if (/\.cds$/.test(p)) return 'database'; if (/\.js$|\.mjs$|\.ts$/.test(p)) return 'syntax'; if (/\.json$/.test(p)) return 'source-code'; if (/\.ya?ml$/.test(p)) return 'list'; if (/\.md$/.test(p)) return 'hint'; if (/\.csv$/.test(p)) return 'table-view'; if (/\.http$/.test(p)) return 'world'; if (/\.mtar$/.test(p)) return 'shipping-status'; if (/^\./.test(p.split('/').pop())) return 'settings'; return 'document-text'; }
+  function fileIcon(p) { if (/\.ipynb$/.test(p)) return 'notes'; if (/\.py$/.test(p)) return 'syntax'; if (/\.cds$/.test(p)) return 'database'; if (/\.js$|\.mjs$|\.ts$/.test(p)) return 'syntax'; if (/\.json$/.test(p)) return 'source-code'; if (/\.ya?ml$/.test(p)) return 'list'; if (/\.md$/.test(p)) return 'hint'; if (/\.csv$/.test(p)) return 'table-view'; if (/\.http$/.test(p)) return 'world'; if (/\.mtar$/.test(p)) return 'shipping-status'; if (/^\./.test(p.split('/').pop())) return 'settings'; return 'document-text'; }
   BAS.openFile = (sp, path) => { const ui = sp.ui; let tb = ui.tabs.find(x => x.k === 'file' && x.path === path); if (!tb) { tb = { k: 'file', id: 'f' + uid(), path }; ui.tabs.push(tb); } ui.cur = tb.id; save(); render(); };
   const openTab = (sp, tb, key) => { const ui = sp.ui; let ex = key && ui.tabs.find(x => x.key === key); if (!ex) { ex = Object.assign({ id: 'x' + uid(), key }, tb); ui.tabs.push(ex); } else Object.assign(ex, tb); ui.cur = ex.id; save(); render(); return ex; };
   BAS.openTab = openTab;
@@ -108,7 +108,7 @@
   function gitMark(sp, p) { const root = FS.projectOf(sp, p); if (!root || !sp.git || !sp.git[root]) return ''; const rel = p.slice(root.length + 1); const c = BAS.gitChanges(sp, root).find(x => x.f === rel); return c ? (c.k === 'A' ? 'U' : c.k) : ''; }
   function treeMenu(sp, el, p, kind) {
     const dir = kind === 'dir' ? p : p.replace(/\/[^/]*$/, '');
-    showMenu(el, [{ label: 'New File...', icon: 'add-document', fn: () => newItem(sp, dir, 'file') }, { label: 'New Folder...', icon: 'add-folder', fn: () => newItem(sp, dir, 'dir') }, null,
+    showMenu(el, [{ label: 'New File...', icon: 'add-document', fn: () => newItem(sp, dir, 'file') }, { label: 'New Folder...', icon: 'add-folder', fn: () => newItem(sp, dir, 'dir') }, { label: 'Upload...', icon: 'upload', fn: () => BAS.upload(sp, dir) }, null,
       { label: 'Open in Integrated Terminal', icon: 'command-line-interfaces', fn: () => { const t = T.newTerm(sp, dir); sp.ui.panelOpen = true; sp.ui.panel = 'terminal'; save(); render(); } },
       ...(kind === 'file' && /\.mtar$/.test(p) ? [{ label: 'Deploy MTA Archive', icon: 'upload-to-cloud', fn: () => termRun(sp, `cf deploy ${p.replace(FS.projectOf(sp, p) + '/', '')}`, FS.projectOf(sp, p)) }] : []),
       ...(kind === 'file' && /mta\.yaml$/.test(p) ? [{ label: 'Build MTA Project', icon: 'wrench', fn: () => termRun(sp, 'mbt build', p.replace(/\/mta\.yaml$/, '')) }] : []),
@@ -121,6 +121,13 @@
   }
   function termRun(sp, cmd, cwd) { let t = (sp.terms || []).find(x => x.id === sp.curTerm && !x.busy); if (!t) t = T.newTerm(sp, cwd || PROJ); if (cwd) t.cwd = cwd; sp.curTerm = t.id; sp.ui.panelOpen = true; sp.ui.panel = 'terminal'; save(); render(); setTimeout(() => T.run(sp, t, cmd), 50); }
   BAS.termRun = termRun;
+  // Explorer > Upload...: text files from the computer into the dev space (binary files are refused)
+  BAS.upload = (sp, dir) => {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.id = 'bxUpload'; inp.style.display = 'none'; document.body.appendChild(inp);
+    inp.addEventListener('change', async () => { const done = []; for (const f of inp.files) { const buf = new Uint8Array(await f.arrayBuffer()); if (buf.includes(0)) { toast(`${f.name}: binary files cannot be uploaded to this practice dev space`); continue; } FS.write(sp, dir + '/' + f.name, new TextDecoder().decode(buf)); done.push(f.name); }
+      inp.remove(); if (done.length) { sp.ui.open[dir] = true; save(); render(); toast(`Uploaded ${done.join(', ')} to ${dir.replace(HOME, '~')}`); if (window.PR) PR.emit('bas-upload', { dir, files: done }); } });
+    inp.click();
+  };
 
   // side views
   function sideView(sp) {
@@ -217,7 +224,8 @@
   }
   // a file in the editor
   function editor(sp, tb) {
-    const ui = sp.ui; const p = tb.path; if (!FS.isFile(sp, p)) return `<div class="bx-pad">${illus('NoData', 'File not found', `${esc(p)} was deleted or renamed.`)}</div>`;
+    const ui = sp.ui; const p = tb.path; if (/\.ipynb$/.test(p) && !tb.raw && BAS.nbView && FS.isFile(sp, p)) return BAS.nbView(sp, tb);
+    if (!FS.isFile(sp, p)) return `<div class="bx-pad">${illus('NoData', 'File not found', `${esc(p)} was deleted or renamed.`)}</div>`;
     const txt = ui.buf[p] !== undefined ? ui.buf[p] : sp.fs[p]; const n = txt.split('\n').length;
     const errs = (BAS.problems(sp).filter(e => e.path === p));
     const http = /\.http$/.test(p) ? CAP.parseHttp(txt) : null;
@@ -326,7 +334,7 @@
     const cur = sp.ui.tabs.find(x => x.id === sp.ui.cur); const curPath = cur && cur.path;
     return [
       ['Open Template Wizard', () => openTab(sp, { k: 'wizard', step: 0 }, 'wizard')], ['Help: Get Started', () => openTab(sp, { k: 'start' }, 'start')], ['Guide Center', () => { sp.ui.side = 'guide'; save(); render(); }],
-      ['File: Save', () => curPath && (saveFile(sp, curPath), render())], ['File: Save All', () => { Object.keys(sp.ui.buf).forEach(p => saveFile(sp, p)); render(); }], ['File: New File...', () => newItem(sp, PROJ, 'file')], ['File: New Folder...', () => newItem(sp, PROJ, 'dir')],
+      ['File: Save', () => curPath && (saveFile(sp, curPath), render())], ['File: Save All', () => { Object.keys(sp.ui.buf).forEach(p => saveFile(sp, p)); render(); }], ['File: New File...', () => newItem(sp, PROJ, 'file')], ['Create: New Jupyter Notebook', () => BAS.nbNew && BAS.nbNew(sp)], ['Jupyter: Create New Blank Notebook', () => BAS.nbNew && BAS.nbNew(sp)], ['File: New Folder...', () => newItem(sp, PROJ, 'dir')],
       ['View: Toggle Terminal', () => { sp.ui.panelOpen = !sp.ui.panelOpen; sp.ui.panel = 'terminal'; save(); render(); }], ['Terminal: Create New Terminal', () => { T.newTerm(sp, PROJ); sp.ui.panelOpen = true; sp.ui.panel = 'terminal'; save(); render(); }],
       ['View: Show Explorer', () => { sp.ui.side = 'explorer'; save(); render(); }], ['View: Show Search', () => { sp.ui.side = 'search'; save(); render(); }], ['View: Show Source Control', () => { sp.ui.side = 'scm'; save(); render(); }], ['View: Show Run Configurations', () => { sp.ui.side = 'run'; save(); render(); }], ['View: Show Problems', () => { sp.ui.panelOpen = true; sp.ui.panel = 'problems'; save(); render(); }],
       ['CF: Login to Cloud Foundry', () => cfLoginDlg(sp)], ['CF: Set Cloud Foundry Target', () => cfLoginDlg(sp)], ['CF: Logout from Cloud Foundry', () => { sp.cf = {}; commit('Logged out from Cloud Foundry'); }],
@@ -350,7 +358,7 @@
 
   /* ---------- IDE page ---------- */
   const MENUS = sp => ({
-    File: [{ label: 'New File...', fn: () => newItem(sp, PROJ, 'file') }, { label: 'New Folder...', fn: () => newItem(sp, PROJ, 'dir') }, { label: 'New Project from Template', fn: () => openTab(sp, { k: 'wizard', step: 0 }, 'wizard') }, null, { label: 'Save (Ctrl+S)', fn: () => { const c = sp.ui.tabs.find(x => x.id === sp.ui.cur); if (c && c.path) { saveFile(sp, c.path); render(); } } }, { label: 'Save All', fn: () => { Object.keys(sp.ui.buf).forEach(p => saveFile(sp, p)); render(); } }, null, { label: 'Close Editor', fn: () => { const c = sp.ui.tabs.find(x => x.id === sp.ui.cur); if (c) closeTab(sp, c); } }],
+    File: [{ label: 'New File...', fn: () => newItem(sp, PROJ, 'file') }, { label: 'New Jupyter Notebook', fn: () => BAS.nbNew && BAS.nbNew(sp) }, { label: 'New Folder...', fn: () => newItem(sp, PROJ, 'dir') }, { label: 'New Project from Template', fn: () => openTab(sp, { k: 'wizard', step: 0 }, 'wizard') }, null, { label: 'Save (Ctrl+S)', fn: () => { const c = sp.ui.tabs.find(x => x.id === sp.ui.cur); if (c && c.path) { saveFile(sp, c.path); render(); } } }, { label: 'Save All', fn: () => { Object.keys(sp.ui.buf).forEach(p => saveFile(sp, p)); render(); } }, null, { label: 'Close Editor', fn: () => { const c = sp.ui.tabs.find(x => x.id === sp.ui.cur); if (c) closeTab(sp, c); } }],
     Edit: [{ label: 'Find in Files', fn: () => { sp.ui.side = 'search'; save(); render(); } }],
     View: [{ label: 'Command Palette... (F1)', fn: () => palette(sp) }, null, ...[['Explorer', 'explorer'], ['Search', 'search'], ['Source Control', 'scm'], ['Run Configurations', 'run'], ['Extensions', 'ext'], ['Cloud Foundry', 'cf'], ['Guide Center', 'guide']].map(([l, k]) => ({ label: l, fn: () => { sp.ui.side = k; save(); render(); } })), null, { label: 'Problems', fn: () => { sp.ui.panelOpen = true; sp.ui.panel = 'problems'; save(); render(); } }, { label: 'Output', fn: () => { sp.ui.panelOpen = true; sp.ui.panel = 'output'; save(); render(); } }, { label: 'Terminal', fn: () => { sp.ui.panelOpen = true; sp.ui.panel = 'terminal'; save(); render(); } }],
     Run: [{ label: 'Run Configurations', fn: () => { sp.ui.side = 'run'; save(); render(); } }],
@@ -382,6 +390,7 @@
     $$('.bx-tab').forEach(el => el.addEventListener('click', e => { const x = e.target.closest('.bx-x'); const tb = ui.tabs.find(t => t.id === el.dataset.id); if (x) { closeTab(sp, tb); return; } ui.cur = el.dataset.id; save(); render(); }));
     wireTree(sp);
     const t = (sp.terms || []).find(x => x.id === sp.curTerm); if (t && ui.panelOpen && ui.panel === 'terminal') { wireTerm(sp, t); const box = $('#bxTerm'); if (box) { box.scrollTop = box.scrollHeight; box.addEventListener('click', e => { if (!e.target.closest('a') && !window.getSelection().toString()) $('#bxTIn')?.focus(); }); } }
+    if (BAS.nbWire) BAS.nbWire(sp);
     const ed = $('#bxEd');
     if (ed) {
       const p = ed.dataset.p; const gut = $('#bxGut');

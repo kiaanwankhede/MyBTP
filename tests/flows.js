@@ -2664,6 +2664,114 @@ test('practice: Document AI tutorials, generative AI schema for delivery notes, 
   open = await auto('cp-aibus-dox-free-service-instance'); await h.expect(!open, 'free tier steps done, open: ' + open);
 });
 
+/* ---------- phase 3: API client, Jupyter notebooks, Python and Bruno practice paths ---------- */
+const PRAC_KEY = p => p.evaluate(() => { const sa = S.subaccounts.find(s => s.id === 'sa-ai'); const i = sa.insts.find(x => x.svc === 'aicore'); i.keys = i.keys || []; const j = Cockpit.keyJson('aicore', sa); i.keys.push({ name: 'aicore-practice-key', created: now(), json: j }); save(); return typeof j === 'string' ? JSON.parse(j) : j; });
+const prOpen = (p, id) => p.evaluate(id => { const it = PR.items[id]; const r = PR.P.items[id]; return PR.stepsOf(it, r).filter((s, i) => !r.done[i]).map(s => s.t); }, id);
+// a notebook in MyDevSpace › projects/genai-practice; cells run through the cell's run button like a user
+async function nbOpen(h, p, nb, files) {
+  await h.go('#/bas/manager'); await h.wait(500);
+  const id = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id);
+  await h.go('#/bas/' + id); await h.wait(2500);
+  await p.evaluate(([nb, files]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const D = '/home/user/projects/genai-practice/';
+    Object.entries(files || {}).forEach(([f, t]) => BAS.fs.write(sp, f.startsWith('/') ? f : D + f, t)); BAS.fs.write(sp, D + nb, ''); save(); BAS.openFile(sp, D + nb); }, [nb, files]); await h.wait(700);
+}
+async function nbRun(h, p, code, t = 150000) {
+  const i = await p.evaluate(code => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); const nb = tb._nb;
+    let i = nb.cells.findIndex(c => c.cell_type === 'code' && !c.source.join('') && c.execution_count == null); if (i < 0) { nb.cells.push({ cell_type: 'code', id: 'c' + nb.cells.length, metadata: {}, outputs: [], execution_count: null, source: [] }); i = nb.cells.length - 1; }
+    nb.cells[i].source = code.split(/(?<=\n)/); render(); return i; }, code);
+  await p.locator(`.bx-cell[data-i="${i}"]`).hover(); await p.locator(`.bx-crun[data-i="${i}"]`).click(); await h.wait(300);
+  if (await p.locator('ui5-menu[open]').count()) await p.locator('ui5-menu[open] ui5-menu-item').nth(1).click();
+  await p.waitForFunction(i => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); const c = tb._nb.cells[i]; return c.execution_count != null || (c.outputs || []).some(o => o.output_type === 'error'); }, i, { timeout: t }); await h.wait(300);
+  return p.evaluate(i => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); return tb._nb.cells[i].outputs.map(o => o.output_type === 'error' ? 'ERROR ' + o.ename + ': ' + o.evalue : o.text || (o.data && o.data['text/plain']) || '').join(''); }, i);
+}
+const sample = async (p, f) => { const [dl] = await Promise.all([p.waitForEvent('download'), p.evaluate(f => PY_SAMPLE(f), f)]); return fs.readFileSync(await dl.path(), 'utf8'); };
+
+test('api client: MyBTP sample collection, environment from a service key, token, grounding practice path (Bruno)', async (h, p) => {
+  await h.fresh('#/api-client'); await PRAC_KEY(p);
+  await p.evaluate(() => PR.start('ai-core-orchestration-grounding', 'bruno')); await h.go('#/cockpit/sa/sa-ai/instances'); await h.go('#/api-client'); await h.wait(500);
+  await p.locator('#apSample').click(); await h.wait(500);
+  await p.locator('.ap-r[data-req="get_token"]').first().click(); await h.wait(300);
+  await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400);
+  await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500);
+  let openF = null;
+  const send = async (folder, name, fix) => { if (fix) await p.evaluate(([folder, name, fix]) => { const c = S.apic.cols[0]; const it = (folder ? c.items.find(x => x.name === folder) : c).items.find(x => x.name === name); (new Function('it', fix))(it); save(); render(); }, [folder, name, fix]);
+    if (folder && openF !== folder) { if (openF) await p.locator('.ap-f', { hasText: openF }).first().click(); await h.wait(200); await p.locator('.ap-f', { hasText: folder }).first().click(); await h.wait(250); openF = folder; }
+    await p.locator(`.ap-r[data-req="${name}"]`).first().click(); await h.wait(250); await p.locator('#apSend').click(); await h.wait(700); return p.locator('.ap-rb').innerText(); };
+  await h.expect(/access_token/.test(await send(null, 'get_token')), 'token');
+  await send('01_resource_group', 'create'); await h.wait(2800);
+  const cid = ((await send('02_deployments', 'create_configuration')).match(/"id"\s*:\s*"([^"]+)"/) || [])[1]; await h.expect(cid, 'configuration id');
+  await send('02_deployments', 'create_deployment', `it.request.body.json = it.request.body.json.replace('<CONFIGURATION_ID>', '${cid}')`); await h.wait(9000); await send('02_deployments', 'get_deployment');
+  await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500);
+  await h.expect(/created/.test(await send('03_generic_secret', 'create')), 'secret');
+  const pid = ((await send('04_pipeline', 'create_pipeline')).match(/"pipelineId"\s*:\s*"([^"]+)"/) || [])[1]; await h.wait(4500);
+  await h.expect(/FINISHED/.test(await send('04_pipeline', 'get_pipeline_status_by_pipeline_id', `it.request.url = it.request.url.replace('<PIPELINE_ID>', '${pid}')`)), 'pipeline finished');
+  await send('07_retrieval', 'dataRepositories');
+  const ans = await send('05_orchestration', 'completion'); await h.expect(/grounding/.test(ans), 'grounded completion: ' + ans.slice(0, 200));
+  const open = await prOpen(p, 'ai-core-orchestration-grounding'); await h.expect(!open.length, 'bruno steps done, open: ' + open);
+});
+
+test('bas: jupyter notebook with Pyodide, pip, AI Core SDK and orchestration v2 with masking and translation (practice python path)', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  await p.evaluate(() => PR.start('ai-core-orchestration-consumption-opt-v2', 'py'));
+  await nbOpen(h, p, 'Untitled.ipynb', {});
+  const sup = await sample(p, 'support-request.txt');
+  await nbOpen(h, p, 'sentiment.ipynb', { 'creds.json': JSON.stringify(K, null, 2), 'support-request.txt': sup });
+  await h.expect(/3\.14/.test(await nbRun(h, p, 'import sys\nprint(sys.version)')), 'python 3.14');
+  await h.expect(/ModuleNotFoundError/.test(await nbRun(h, p, 'import gen_ai_hub')), 'not installed yet');
+  await h.expect(/Successfully installed/.test(await nbRun(h, p, 'pip install sap-ai-sdk-gen')), 'pip');
+  await nbRun(h, p, `import json, os\nwith open('creds.json') as f:\n    credCF = json.load(f)\nos.environ['AICORE_AUTH_URL'] = credCF['url'] + '/oauth/token'\nos.environ['AICORE_CLIENT_ID'] = credCF['clientid']\nos.environ['AICORE_CLIENT_SECRET'] = credCF['clientsecret']\nos.environ['AICORE_BASE_URL'] = credCF['serviceurls']['AI_API_URL'] + '/v2'\nos.environ['AICORE_RESOURCE_GROUP'] = 'default'`);
+  await h.expect(/default/.test(await nbRun(h, p, 'from ai_core_sdk.ai_core_v2_client import AICoreV2Client\nc = AICoreV2Client.from_env()\nprint([r.resource_group_id for r in c.resource_groups.query().resources])')), 'resource groups');
+  await nbRun(h, p, 'from gen_ai_hub.orchestration_v2.utils import load_text_file\nsupport_request = load_text_file("support-request.txt")');
+  const out = await nbRun(h, p, `from gen_ai_hub.orchestration_v2.models.message import SystemMessage, UserMessage
+from gen_ai_hub.orchestration_v2.models.template import Template, PromptTemplatingModuleConfig
+from gen_ai_hub.orchestration_v2.models.llm_model_details import LLMModelDetails
+from gen_ai_hub.orchestration_v2.models.data_masking import MaskingModuleConfig, MaskingProviderConfig, MaskingMethod, DPIStandardEntity, ProfileEntity
+from gen_ai_hub.orchestration_v2.models.translation import TranslationModuleConfig, SAPDocumentTranslation, TranslationConfig
+from gen_ai_hub.orchestration_v2.models.azure_content_filter import AzureContentFilter, AzureThreshold
+from gen_ai_hub.orchestration_v2.models.content_filtering import FilteringModuleConfig, InputFiltering, OutputFiltering
+from gen_ai_hub.orchestration_v2.models.content_filter import ContentFilter, ContentFilterProvider
+from gen_ai_hub.orchestration_v2.models.config import ModuleConfig, OrchestrationConfig
+from gen_ai_hub.orchestration_v2.service import OrchestrationService
+template = Template(template=[SystemMessage(content="You are a customer support assistant. Return whether the sentiment is positive, neutral, or negative with a one-line justification."), UserMessage(content="Please analyze the sentiment of the following support request: {{ ?support_text }}")])
+masking = MaskingModuleConfig(masking_providers=[MaskingProviderConfig(method=MaskingMethod.ANONYMIZATION, entities=[DPIStandardEntity(type=ProfileEntity.EMAIL), DPIStandardEntity(type=ProfileEntity.PHONE), DPIStandardEntity(type=ProfileEntity.PERSON)])])
+tr = TranslationModuleConfig(input=SAPDocumentTranslation(config=TranslationConfig(source_language="de-DE", target_language="en-US")), output=SAPDocumentTranslation(config=TranslationConfig(source_language="en-US", target_language="de-DE")))
+az = AzureContentFilter(hate=AzureThreshold.ALLOW_SAFE, violence=AzureThreshold.ALLOW_SAFE, self_harm=AzureThreshold.ALLOW_SAFE, sexual=AzureThreshold.ALLOW_SAFE)
+filt = FilteringModuleConfig(input=InputFiltering(filters=[ContentFilter(type=ContentFilterProvider.AZURE, config=az)]), output=OutputFiltering(filters=[ContentFilter(type=ContentFilterProvider.AZURE, config=az)]))
+config = OrchestrationConfig(modules=ModuleConfig(prompt_templating=PromptTemplatingModuleConfig(prompt=template, model=LLMModelDetails(name="gpt-5-nano")), masking=masking, translation=tr, filtering=filt))
+result = OrchestrationService().run(config=config, placeholder_values={"support_text": support_request})
+print(result.final_result.choices[0].message.content)`);
+  await h.expect(/negativ/.test(out), 'German sentiment answer: ' + out.slice(0, 200));
+  const open = await prOpen(p, 'ai-core-orchestration-consumption-opt-v2'); await h.expect(!open.length, 'python steps done, open: ' + open);
+});
+
+test('practice: HANA RAG tutorial in Python with SAP code, LangGraph agent challenge with two tools', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  await p.evaluate(() => PR.start('ai-core-genai-hana-vector'));
+  await nbOpen(h, p, 'Untitled.ipynb', {});
+  const csv = await sample(p, 'GRAPH_DOCU_2503.csv'); await h.expect(csv.split('\n')[0] === 'ID1,ID2,L1,L2,L3,FILENAME,HEADER1,HEADER2,TEXT,VECTOR_STR', 'csv header');
+  const cfg = JSON.stringify({ AICORE_AUTH_URL: K.url + '/oauth/token', AICORE_CLIENT_ID: K.clientid, AICORE_CLIENT_SECRET: K.clientsecret, AICORE_BASE_URL: K.serviceurls.AI_API_URL + '/v2', AICORE_RESOURCE_GROUP: 'default' });
+  await nbOpen(h, p, 'hana-rag.ipynb', { 'GRAPH_DOCU_2503.csv': csv, '/home/user/.aicore/config.json': cfg });
+  await nbRun(h, p, '!pip install hdbcli\n!pip install hana_ml\n!pip install generative-ai-hub-sdk[langchain]\n!pip install tiktoken');
+  await h.expect(/^17/.test(await nbRun(h, p, "import csv\ndata = []\nwith open('GRAPH_DOCU_2503.csv', encoding='utf-8') as csvfile:\n    for row in csv.reader(csvfile):\n        data.append(row)\nprint(len(data))")), 'csv rows');
+  const host = await p.evaluate(() => HC.host(S.hana.insts.find(i => i.name === 'hana-genai')));
+  await h.expect(/16/.test(await nbRun(h, p, `from hdbcli import dbapi\ncc = dbapi.connect(address='${host}', port='443', user='DBADMIN', password='Welcome1!', encrypt=True)\ncursor = cc.cursor()\ncursor.execute('''CREATE TABLE GRAPH_DOCU_2503(ID1 BIGINT, ID2 BIGINT, L1 NVARCHAR(3), L2 NVARCHAR(3), L3 NVARCHAR(3), FILENAME NVARCHAR(100), HEADER1 NVARCHAR(5000), HEADER2 NVARCHAR(5000), TEXT NCLOB, VECTOR_STR REAL_VECTOR);''')\ncursor.executemany('INSERT INTO GRAPH_DOCU_2503(ID1, ID2, L1, L2, L3, FILENAME, HEADER1, HEADER2, TEXT, VECTOR_STR) VALUES (?,?,?,?,?,?,?,?,?,TO_REAL_VECTOR(?))', data[1:])\ncursor.execute('SELECT COUNT(*) FROM GRAPH_DOCU_2503')\nprint(cursor.fetchall())`)), 'table filled');
+  const noDep = await nbRun(h, p, 'from gen_ai_hub.proxy.native.openai import embeddings\ndef get_embedding(input, model="text-embedding-ada-002"):\n    return embeddings.create(model_name=model, input=input).data[0].embedding\nget_embedding("hi")');
+  await h.expect(/No deployment found with: model_name == text-embedding-ada-002/.test(noDep), 'ada-002 not deployed: ' + noDep.slice(0, 120));
+  await nbRun(h, p, "from ai_core_sdk.ai_core_v2_client import AICoreV2Client\nfrom ai_api_client_sdk.models.parameter_binding import ParameterBinding\nfrom ai_api_client_sdk.models.status import Status\nimport time\nc = AICoreV2Client.from_env()\ncf = c.configuration.create(name='emb', scenario_id='foundation-models', executable_id='azure-openai', parameter_bindings=[ParameterBinding('modelName','text-embedding-3-small'), ParameterBinding('modelVersion','latest')], resource_group='default')\nde = c.deployment.create(configuration_id=cf.id, resource_group='default')\nfor _ in range(30):\n    if c.deployment.get(de.id, resource_group='default').status == Status.RUNNING: break\n    time.sleep(1)\ndef get_embedding(input, model='text-embedding-3-small'):\n    return embeddings.create(model_name=model, input=input).data[0].embedding");
+  const top = await nbRun(h, p, `cursor = cc.cursor()\ndef run_vector_search(query, metric="COSINE_SIMILARITY", k=4):\n    sort = 'ASC' if metric == 'L2DISTANCE' else 'DESC'\n    qv = get_embedding(query)\n    sql = '''SELECT TOP {k} "ID2", "TEXT" FROM "GRAPH_DOCU_2503" ORDER BY "{metric}"("VECTOR_STR", TO_REAL_VECTOR('{qv}')) {sort}'''.format(k=k, metric=metric, qv=qv, sort=sort)\n    cursor.execute(sql)\n    return cursor.fetchall()[:k]\nprint(run_vector_search("I want to calculate a shortest path")[0][1])`);
+  await h.expect(/shortest path/i.test(top), 'vector search: ' + top.slice(0, 120));
+  const ans = await nbRun(h, p, `from langchain.prompts import PromptTemplate\nfrom gen_ai_hub.proxy.langchain.openai import ChatOpenAI\npromptTemplate = PromptTemplate.from_template("Use the following pieces of context to answer the question at the end.\\nContext:\\n{context}\\nQuestion:\\n{query}\\n")\ndef retrieve_and_query_llm(query, metric='COSINE_SIMILARITY', k=4):\n    context = run_vector_search(query, metric, k)\n    prompt = promptTemplate.format(query=query, context=' '.join(str(context)))\n    print(ChatOpenAI(proxy_model_name='gpt-4o-mini', max_tokens=8000).invoke(prompt).content)\nretrieve_and_query_llm("I want to calculate a shortest path. How do I do that?")`);
+  await h.expect(/SHORTEST_PATH/.test(ans), 'RAG answer from the context: ' + ans.slice(0, 200));
+  let open = await prOpen(p, 'ai-core-genai-hana-vector'); await h.expect(!open.length, 'hana vector steps done, open: ' + open);
+  // LangGraph challenge: the model calls get_stock, then to_pallets with its result
+  await p.evaluate(() => PR.start('py-langgraph-agent'));
+  await nbOpen(h, p, 'agent.ipynb', {});
+  await nbRun(h, p, 'pip install sap-ai-sdk-gen[langchain] langgraph');
+  const ag = await nbRun(h, p, `from gen_ai_hub.proxy.langchain.openai import ChatOpenAI\nfrom langchain_core.tools import tool\nfrom langgraph.prebuilt import create_react_agent\n@tool\ndef get_stock(material: str) -> int:\n    """Get the stock quantity of a material."""\n    return {"TG11": 1240}.get(material, 0)\n@tool\ndef to_pallets(quantity: int) -> int:\n    """Convert a quantity of pieces to pallets (40 pieces each)."""\n    return -(-quantity // 40)\nagent = create_react_agent(ChatOpenAI(proxy_model_name="gpt-4o-mini"), [get_stock, to_pallets])\nres = agent.invoke({"messages": [{"role": "user", "content": "How many pallets do I need for the stock of material TG11?"}]})\nprint(res["messages"][-1].content)`);
+  await h.expect(/1240/.test(ag) && /31/.test(ag), 'agent used both tools: ' + ag.slice(0, 200));
+  open = await prOpen(p, 'py-langgraph-agent'); await h.expect(!open.length, 'langgraph steps done, open: ' + open);
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

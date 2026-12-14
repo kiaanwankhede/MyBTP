@@ -149,16 +149,21 @@
     runSync(r, set, true);
   }
   // a synchronization: status goes NEW/INPROGRESS → FINISHED, documents are processed one by one
+  // timed steps also run on flush(): a Python loop that sleeps blocks the browser's timers, but its API calls flush what is due
+  const DUE = [];
+  const when = (fn, ms) => { const t = { at: Date.now() + ms, fn, done: false }; DUE.push(t); setTimeout(() => fire(t), ms); };
+  const fire = t => { if (t.done) return; t.done = true; DUE.splice(DUE.indexOf(t), 1); t.fn(); };
+  const flush = () => DUE.filter(t => !t.done && t.at <= Date.now()).forEach(fire);
   function runSync(r, set, first) {
     const s = { id: guid(), start: now(), end: null, status: 'INPROGRESS' };
-    setTimeout(() => { if (!repoById(r.id)) return; r.status = 'INPROGRESS'; r.syncs.push(s); if (first) set.forEach(n => { r.docs.push(n); r.dst[n] = 'TO_BE_PROCESSED'; }); save(); if (onPage(r)) render(); }, first ? 1200 : 300);
-    setTimeout(() => { if (!repoById(r.id)) return;
+    when(() => { if (!repoById(r.id)) return; r.status = 'INPROGRESS'; r.syncs.push(s); if (first) set.forEach(n => { r.docs.push(n); r.dst[n] = 'TO_BE_PROCESSED'; }); save(); if (onPage(r)) render(); }, first ? 1200 : 300);
+    when(() => { if (!repoById(r.id)) return;
       (first ? set : r.docs).forEach(n => { if (r.dst[n] !== 'FAILED') r.dst[n] = first ? 'INDEXED' : 'REINDEXED'; });
       s.end = now(); s.status = Object.values(r.dst).includes('FAILED') ? 'FINISHEDWITHERRORS' : 'FINISHED'; s.docs = r.docs.map(n => ({ n, st: r.dst[n] }));
       r.status = s.status; r.lastSync = s.end; save(); if (onPage(r)) render(); toast(first ? 'Data repository is ready: all documents were added' : 'Synchronization completed'); }, first ? 4200 : 2600);
   }
   const onPage = r => location.hash.includes('/grounding');
-  LP.gr = { SETS, EMBED, TYPES, runSync: (r, set, first) => runSync(r, set, first) };
+  LP.gr = { SETS, EMBED, TYPES, runSync: (r, set, first) => runSync(r, set, first), flush };
   function delRepo(r, back) {
     confirmDlg('Delete Data Repository', `Delete <b>${esc(r.name)}</b>? The pipeline stops and all documents, chunks and embeddings of this data repository are deleted. Orchestration configurations that use it no longer find its content. You can't undo this.`, () => {
       r.status = 'DELETION_INPROGRESS'; save(); render();

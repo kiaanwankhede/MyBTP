@@ -104,14 +104,14 @@ const HSQL = (() => {
       if (t.t === 'num') { this.i++; return { k: 'lit', v: t.v }; }
       if (t.t === 'str') { this.i++; return { k: 'lit', v: t.v }; }
       if (t.t === 'hex') { this.i++; return { k: 'hex', v: t.v }; }
-      if (t.t === 'op' && t.v === '?') { this.i++; return { k: 'param', p: t.p }; }
+      if (t.t === 'op' && t.v === '?') { this.i++; this.pn = (this.pn || 0) + 1; return { k: 'param', p: t.p, n: this.pn - 1 }; }
       if (t.t === 'op' && t.v === '(') { this.i++; if (this.is('SELECT')) { const q = this.query(); this.need(')'); return { k: 'sub', q }; } const e = this.expr(); this.need(')'); return e; }
       if (this.is('NULL')) { this.i++; return { k: 'lit', v: null }; }
       if (this.is('TRUE') || this.is('FALSE')) { this.i++; return { k: 'lit', v: t.v === 'TRUE' }; }
       if (this.is('CASE')) return this.caseExpr();
       if (t.t === 'id') {
         this.i++;
-        if (this.is('(') && !t.q) {
+        if (this.is('(')) { // quoted names call functions too: "COSINE_SIMILARITY"(...)
           this.i++; const args = []; let star = false, distinct = false;
           if (this.eat('*')) star = true; else if (!this.is(')')) { distinct = this.eat('DISTINCT'); args.push(this.expr()); while (this.eat(',')) args.push(this.expr()); }
           this.need(')');
@@ -242,7 +242,7 @@ const HSQL = (() => {
     switch (e.k) {
       case 'lit': return e.v;
       case 'hex': return { $hex: e.v };
-      case 'param': { if (cx.pi >= cx.params.length) E(257, `parameter ${cx.pi + 1} has no value. Use Run › Prepare Statement or the parameter dialog to enter it`, e.p); const v = cx.params[cx.pi++]; return v === '' ? null : v; }
+      case 'param': { const ix = e.n != null ? e.n : cx.pi++; if (ix >= cx.params.length) E(257, `parameter ${ix + 1} has no value. Use Run › Prepare Statement or the parameter dialog to enter it`, e.p); const v = cx.params[ix]; return v === '' ? null : v; }
       case 'col': return colLookup(env, e);
       case 'neg': { const v = ev(cx, e.e, env); return v === null ? null : -v; }
       case 'not': { const v = ev(cx, e.e, env); return v === null ? null : !truthy(v); }
