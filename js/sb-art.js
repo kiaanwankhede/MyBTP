@@ -175,6 +175,7 @@
   /* ======================= decisions ======================= */
   const BASIC = ['String', 'Number', 'Boolean', 'Date', 'Date/Time'];
   const dts = p => p.artifacts.filter(x => x.kind === 'Data Type');
+  const dtOfStep = (p, name) => { const m = /^Create (.+) variable$/.exec(name || ''); return m ? dts(p).find(d => d.name === m[1]) : null; };
   const vocab = (p, a) => { const v = []; const add = (par, io) => { const dt = dts(p).find(x => x.name === par.type); if (dt && !par.list) (dt.fields || []).forEach(f2 => v.push({ k: `${par.name}.${f2.name}`, t: f2.type, io })); else v.push({ k: par.name, t: par.type, io, list: par.list }); }; (a.inputs || []).forEach(x => add(x, 'in')); if (a.out) add(a.out, 'out'); return v; };
   PA.check.Decision = (p, a) => { const o = []; if (!a.out) o.push({ where: 'Inputs/Output', msg: 'Define the output parameter' }); if (!(a.inputs || []).length) o.push({ where: 'Inputs/Output', msg: 'Define at least one input parameter' }); if (!(a.rules || []).length) o.push({ where: 'Rules', msg: 'Add at least one rule' });
     (a.rules || []).forEach(r => { if (r.kind === 'Decision Table' && !r.rows.length) o.push({ where: r.name, msg: 'The decision table has no rows' }); if (r.kind === 'Text Rule' && !String(r.text.if || '').trim()) o.push({ where: r.name, msg: 'The If expression is empty' }); }); return o; };
@@ -184,6 +185,8 @@
     let e = String(expr ?? '').trim(); if (e === '' || e === '-') return true;
     if (op && op !== 'Expression' && !/^(=|!=|>=|<=|>|<|IN|NOTIN)\b/i.test(e)) e = `${op} ${e}`;
     let m;
+    // EXISTSIN['A','B'] and NOT EXISTSIN[...]: the value is one of the listed ones
+    if ((m = e.match(/^(NOT\s*)?EXISTSIN\s*\[(.*)\]$/i))) { const hit = m[2].split(',').map(lit).some(x => String(x) === String(val)); return m[1] ? !hit : hit; }
     if ((m = e.match(/^(NOT\s*IN|NOTIN|IN)\s*([[(])\s*([^.]+?)\s*\.\.\s*(.+?)\s*([\])])$/i))) { const lo = +m[3], hi = +m[4]; const v = +val; const inR = (m[2] === '[' ? v >= lo : v > lo) && (m[5] === ']' ? v <= hi : v < hi); return /NOT/i.test(m[1]) ? !inR : inR; }
     if ((m = e.match(/^(>=|<=|!=|=|>|<)\s*(.+)$/))) { const r = lit(m[2]); const l = typeof r === 'number' ? +val : val; return { '=': l == r, '!=': l != r, '>': l > r, '<': l < r, '>=': l >= r, '<=': l <= r }[m[1]]; } // eslint-disable-line eqeqeq
     if (e.includes(',')) return e.split(',').map(lit).some(x => x == val); // eslint-disable-line eqeqeq
@@ -344,18 +347,21 @@
   /* ======================= automations ======================= */
   const CTRLS = [['Condition', 'split', 'If / Else if / Else'], ['For Each', 'refresh', 'Repeat for every item of a list'], ['Forever', 'synchronize', 'Repeat until Exit Loop'], ['Exit Loop', 'log', 'Leave the current loop'], ['Try Catch', 'shield', 'Handle errors of the steps inside'], ['Group', 'group-2', 'Group steps to keep the flow tidy'], ['Custom Script', 'source-code', 'JavaScript on the automation data'], ['Throw Error', 'error', 'Stop with a business error']];
   const PARAMS = { 'Log Message': ['message'], 'Wait': ['duration (ms)'], 'Call Web Service': ['url', 'method', 'body'], 'Call Web Service with Destination': ['destination', 'path', 'method'], 'API Access Token': ['destination'], 'Activate Screen': ['screen'], 'Execute Command': ['command'], 'Start Web Page': ['url', 'browser'], 'Get Local Agent Variable': ['name'], 'Get Local Agent Credential': ['name'] };
-  const sdkActs = p => { const core = { name: 'Core SDK', activities: Object.keys(PARAMS) }; const extra = (B().sdks || []).filter(s => p.deps.sdk.some(d => d.name === s.name)); return [core, ...extra]; };
+  const sdkActs = p => { const core = { name: 'Core SDK', activities: Object.keys(PARAMS).filter(k => !(PA.AU_SDK_OF || {})[k]) }; const extra = (B().sdks || []).filter(s => p.deps.sdk.some(d => d.name === s.name)); return [core, ...extra]; };
+  // other files add activities: PA.AU_PARAMS (inputs), PA.AU_REQ (required inputs), PA.AU_OUT (default output variable), PA.AU_RUN (what a test run does)
+  PA.AU_PARAMS = PARAMS; PA.AU_REQ = {}; PA.AU_OUT = {}; PA.AU_RUN = {}; PA.AU_SDK_OF = {};
   PA.check.Automation = (p, a) => { const o = []; (a.steps || []).forEach(s => (s.req || []).forEach(k => { if (!String((s.params || {})[k] || '').trim()) o.push({ where: s.name, msg: `Input "${k}" is required` }); })); return o; };
   PA.editors.Automation = (p, a, ro) => {
     a.steps = a.steps || []; a.io = a.io || { in: [], out: [] }; a.trigs = a.trigs || [];
     const tab = U.autab || 'Tools'; const sid = (U.ausel || {})[a.id]; const cur = a.steps.find(s => s.id === sid); const view = U.auview || 'Main';
-    const addStep = (name, kind, icon) => { snap(a); const params = Object.fromEntries((PARAMS[name] || (kind === 'activity' ? ['input'] : [])).map(k => [k, ''])); const s = { id: uid('as'), name, kind, icon, params, req: PARAMS[name] ? PARAMS[name].slice(0, 1) : [] , err: view === 'Error' }; a.steps.push(s); (U.ausel = U.ausel || {})[a.id] = s.id; done(p, a); };
+    const addStep = (name, kind, icon) => { snap(a); const dt = dtOfStep(p, name); const keys = dt ? (dt.fields || []).map(f => f.name) : (PARAMS[name] || (kind === 'activity' ? ['input'] : []));
+      const params = Object.fromEntries(keys.map(k => [k, ''])); const s = { id: uid('as'), name, kind, icon, params, req: PA.AU_REQ[name] || (PARAMS[name] ? PARAMS[name].slice(0, 1) : []), out: PA.AU_OUT[name] || (dt ? PA.identOf(dt.name) : ''), err: view === 'Error' }; a.steps.push(s); (U.ausel = U.ausel || {})[a.id] = s.id; done(p, a); };
     const list = a.steps.filter(s => !!s.err === (view === 'Error'));
     const flowH = `<div class="au-flow"><div class="au-trig"><ui5-icon name="slim-arrow-right"></ui5-icon>Trigger(s)${a.trigs.length ? ` <span class="small muted">(${a.trigs.length})</span>` : ''}<span class="grow"></span>${ro ? '' : `<ui5-button design="Emphasized" icon="add" tooltip="Add Trigger" data-cb="${cb(el => showMenu(el, [{ label: 'API Trigger', fn: () => { a.trigs.push({ kind: 'API', at: Date.now() }); done(p, a, 'API trigger added. It is created in the environment after deployment.'); } }, { label: 'Scheduled Trigger', fn: () => { a.trigs.push({ kind: 'Scheduled', at: Date.now() }); done(p, a, 'Scheduled trigger added. Configure the schedule in Control Tower after deployment.'); } }, { label: 'Attended (Automation Launcher)', fn: () => { a.trigs.push({ kind: 'Attended', at: Date.now() }); done(p, a, 'The automation can be started by users from the Desktop Agent'); } }]))}"></ui5-button>`}</div>
       <div class="au-line"></div><div class="au-se start">Start</div><div class="au-line"></div>
       ${list.length ? list.map(s => `<div class="au-step ${s.id === sid ? 'sel' : ''}" data-cb="${cb(() => { (U.ausel = U.ausel || {})[a.id] = s.id; render(); })}"><span class="pa-ki ${s.kind === 'control' ? 'grey' : 'yellow'} md"><ui5-icon name="${s.icon || 'activities'}"></ui5-icon></span><span>${esc(s.label || s.name)}</span>${(s.req || []).some(k => !String(s.params[k] || '').trim()) ? '<ui5-icon class="pe-nerr" name="error"></ui5-icon>' : ''}</div><div class="au-line"></div>`).join('')
         : `<div class="au-info"><ui5-icon name="hint"></ui5-icon>Start building your automation by dragging activities from the panel to the flow.</div><div class="au-line"></div>`}
-      <div class="au-se end">End</div></div>`;
+      <div class="au-se end ${sid === '__end' ? 'sel' : ''}" id="auEnd" data-cb="${cb(() => { (U.ausel = U.ausel || {})[a.id] = '__end'; render(); })}">End</div></div>`;
     const tools = () => { const q = (U.auq || '').toLowerCase(); const grp = (name, items) => { const open = (U.auopen = U.auopen || { Activities: true })[name]; const its = items.filter(i => !q || i[0].toLowerCase().includes(q)); return `<div class="au-grp"><div class="au-gh" data-cb="${cb(() => { U.auopen[name] = !open; render(); })}"><ui5-icon name="${open || q ? 'slim-arrow-down' : 'slim-arrow-right'}"></ui5-icon>${esc(name)} <span class="small muted">(${its.length})</span></div>${open || q ? its.map(([n, icon, d, kind]) => `<div class="au-tool" draggable="false" title="${esc(d || '')}" ${ro ? '' : `data-cb="${cb(() => addStep(n, kind || 'activity', icon))}"`}><ui5-icon name="${icon}"></ui5-icon>${esc(n)}</div>`).join('') : ''}</div>`; };
       return `<ui5-input id="auQ" class="pa-wide" placeholder="Search..." value="${esc(U.auq || '')}" data-chg="${cb(el => { U.auq = el.value; render(); })}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input>
         ${grp('Automations', p.artifacts.filter(x => x.kind === 'Automation' && x.id !== a.id).map(x => [x.name, 'action-settings', 'Run this automation as a sub-automation', 'activity']))}
@@ -365,8 +371,11 @@
         ${grp('Controls', CTRLS.map(([n, i, d]) => [n, i, d, 'control']))}
         <div class="pe-hint">Add more activities with an SDK dependency (project settings, Dependencies, SDK).</div>`; };
     let side = '';
-    if (cur) side = `<div class="pe-sh"><span class="pa-ki ${cur.kind === 'control' ? 'grey' : 'yellow'} xl"><ui5-icon name="${cur.icon || 'activities'}"></ui5-icon></span><span class="pe-st">${esc(cur.name)}</span><span class="grow"></span>${ro ? '' : `<ui5-button design="Transparent" icon="delete" tooltip="Delete" data-cb="${cb(() => { snap(a); a.steps = a.steps.filter(x => x !== cur); U.ausel[a.id] = null; done(p, a); })}"></ui5-button>`}<ui5-button design="Transparent" icon="decline" data-cb="${cb(() => { U.ausel[a.id] = null; render(); })}"></ui5-button></div><div class="pe-sb">
-      ${fl('Step Label', inp(cur.label || cur.name, (v, rr) => { cur.label = v; PA.dirty(p, a); if (rr) render(); }, { ro }))}<h4>Input Parameters</h4>${Object.keys(cur.params).map(k => fl(k, inp(cur.params[k], (v, rr) => { cur.params[k] = v; PA.dirty(p, a); if (rr) render(); }, { ro, ph: 'Value or expression, e.g. Step1.output' }), { req: (cur.req || []).includes(k) })).join('') || '<div class="pe-hint">No inputs.</div>'}
+    if (sid === '__end') { a.endMap = a.endMap || {};
+      side = `<div class="pe-sh"><span class="pe-st big">End</span><span class="grow"></span><ui5-button design="Transparent" icon="decline" data-cb="${cb(() => { U.ausel[a.id] = null; render(); })}"></ui5-button></div><div class="pe-sb"><h4>Output Parameters</h4>${a.io.out.map(o => fl(`${o.name} (${o.type})`, inp(a.endMap[o.name] || '', (v, rr) => { a.endMap[o.name] = v; PA.dirty(p, a); if (rr) render(); }, { ro, id: 'auEnd_' + PA.identOf(o.name), ph: 'Variable, e.g. myInvoiceData' }))).join('') || '<div class="pe-hint">The automation has no output parameters. Add them in Automation Details › Input/Output.</div>'}
+        <div class="pe-hint">Variables you can pass: ${[...a.io.in.map(i => i.name), ...a.steps.filter(s => s.out).map(s => s.out)].map(x => `<span class="mono">${esc(x)}</span>`).join(', ') || 'none yet'}.</div></div>`; }
+    else if (cur) side = `<div class="pe-sh"><span class="pa-ki ${cur.kind === 'control' ? 'grey' : 'yellow'} xl"><ui5-icon name="${cur.icon || 'activities'}"></ui5-icon></span><span class="pe-st">${esc(cur.name)}</span><span class="grow"></span>${ro ? '' : `<ui5-button design="Transparent" icon="delete" tooltip="Delete" data-cb="${cb(() => { snap(a); a.steps = a.steps.filter(x => x !== cur); U.ausel[a.id] = null; done(p, a); })}"></ui5-button>`}<ui5-button design="Transparent" icon="decline" data-cb="${cb(() => { U.ausel[a.id] = null; render(); })}"></ui5-button></div><div class="pe-sb">
+      ${PA.auSide && PA.auSide[cur.name] ? PA.auSide[cur.name](p, a, cur, ro) : ''}${dtOfStep(p, cur.name) ? `<div class="pe-hint">Value: <b>Create Custom Data</b>. Map each field to a value or a variable, for example <span class="mono">extractedData.documentNumber</span>.</div>` : ''}${fl('Step Label', inp(cur.label || cur.name, (v, rr) => { cur.label = v; PA.dirty(p, a); if (rr) render(); }, { ro }))}<h4>Input Parameters</h4>${Object.keys(cur.params).map(k => fl(k, inp(cur.params[k], (v, rr) => { cur.params[k] = v; PA.dirty(p, a); if (rr) render(); }, { ro, ph: 'Value or expression, e.g. Step1.output' }), { req: (cur.req || []).includes(k) })).join('') || '<div class="pe-hint">No inputs.</div>'}
       <h4>Output Parameters</h4>${fl('Variable', inp(cur.out || '', (v, rr) => { cur.out = v; PA.dirty(p, a); if (rr) render(); }, { ro, ph: 'e.g. ' + PA.identOf(cur.name) + 'Result' }))}
       ${ro ? '' : `<div class="pe-row"><ui5-button icon="navigation-up-arrow" data-cb="${cb(() => { snap(a); const i = a.steps.indexOf(cur); if (i > 0) a.steps.splice(i - 1, 0, a.steps.splice(i, 1)[0]); done(p, a); })}">Move Up</ui5-button><ui5-button icon="navigation-down-arrow" data-cb="${cb(() => { snap(a); const i = a.steps.indexOf(cur); if (i < a.steps.length - 1) a.steps.splice(i + 1, 0, a.steps.splice(i, 1)[0]); done(p, a); })}">Move Down</ui5-button></div>`}</div>`;
     else {
@@ -380,16 +389,41 @@
     const tl = (U.autest || {})[a.id];
     return PA.frame(p, a.id, toolbar(p, a, ro, '') .replace('<div class="pe-tool">', `<div class="pe-tool">${mid}`) + `<div class="pe-main"><div class="au-canvas"><div class="au-seg">${['Main', 'Error'].map(v => `<span class="${v === view ? 'on' : ''}" data-cb="${cb(() => { U.auview = v; render(); })}">${v}</span>`).join('')}</div>${flowH}</div><div class="pe-side">${side}</div></div>`, { cls: 'au', testConsole: tl || [] });
   };
+  /* a test or a process run of an automation: steps in order on the automation data (inputs, step outputs), End maps the outputs */
+  const pathVal = (vars, k) => String(k).split('.').reduce((o, x) => (o == null ? o : o[x]), vars);
+  const evalE = (expr, vars) => { const e = String(expr ?? '').trim(); if (/^'.*'$|^".*"$/.test(e)) return e.slice(1, -1); if (/^[A-Za-z_]\w*(\.\w+)*$/.test(e) && pathVal(vars, e.split('.')[0]) !== undefined) return pathVal(vars, e); if (e !== '' && !isNaN(+e)) return +e; return e; };
+  const show = v => v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  PA.evalE = evalE;
+  PA.simAuto = (p, a, inputs) => {
+    const vars = Object.assign({}, inputs); const log = []; let failed = false; let err = '';
+    (a.io.in || []).forEach(i => { if (i.req && (vars[i.name] === undefined || vars[i.name] === '')) { failed = true; err = `Input parameter ${i.name} is mandatory`; log.push({ t: err, err: true }); } });
+    for (const st of (a.steps || []).filter(x => !x.err)) {
+      if (failed) break; const lab = st.label || st.name;
+      const miss = (st.req || []).find(k => !String((st.params || {})[k] || '').trim()); if (miss) { failed = true; err = `${lab}: input "${miss}" is empty`; log.push({ t: err, err: true }); break; }
+      const vals = Object.fromEntries(Object.entries(st.params || {}).map(([k, v]) => [k, evalE(v, vars)]));
+      const dt = dtOfStep(p, st.name); let out;
+      if (dt) { out = {}; (dt.fields || []).forEach(f => { const v = vals[f.name]; out[f.name] = f.type === 'Number' && v !== '' && v != null && !isNaN(+v) ? +v : v ?? ''; }); log.push({ t: `${lab} executed` }); }
+      else if (PA.AU_RUN[st.name]) { const r = PA.AU_RUN[st.name](p, st, vals, vars); (r.log || []).forEach(t => log.push({ t })); if (r.err) { failed = true; err = `${lab}: ${r.err}`; log.push({ t: err, err: true }); break; } out = r.value; log.push({ t: `${lab} executed` }); }
+      else if (st.name === 'Log Message') { log.push({ t: `${lab} executed: ${show(vals.message)}` }); }
+      else log.push({ t: `${lab} executed` });
+      if (st.out && out !== undefined) vars[st.out] = out;
+    }
+    const outs = {}; (a.io.out || []).forEach(o => { const m = (a.endMap || {})[o.name]; if (m) outs[o.name] = evalE(m, vars); });
+    return { log, vars, outs, failed, err };
+  };
   function testAuto(p, a, debug) {
-    const ags = (B().agents || []);
-    form({ title: debug ? 'Debug Automation' : 'Test Automation', size: 'sm', intro: 'A test runs on a Desktop Agent that is registered to this tenant and connected. The agent goes into test mode.', fields: [{ name: 'ag', label: 'Agent', type: 'select', req: true, options: ags.map(x => ({ v: x.id, l: `${x.machine} (${x.status})` })) }, ...a.io.in.map(x => ({ name: 'in_' + x.name, label: x.name, req: x.req }))], submit: debug ? 'Debug' : 'Test',
+    if (SB.ctEnsure) SB.ctEnsure(); const ags = (B().agents || []);
+    form({ title: debug ? 'Debug Automation' : 'Test Automation', size: 'sm', intro: 'A test runs on a Desktop Agent that is registered to this tenant and connected. The agent goes into test mode.', fields: [{ name: 'ag', label: 'Agent', type: 'select', req: true, options: ags.map(x => ({ v: x.id, l: `${x.machine} (${x.status})` })) }, ...a.io.in.map(x => ({ name: 'in_' + x.name, label: x.name, req: x.req, hint: x.desc || '' }))], submit: debug ? 'Debug' : 'Test',
       onSubmit: v => { const ag = ags.find(x => x.id === v.ag); if (!ag || ag.status === 'Disconnected') return `${ag ? ag.machine : 'The agent'} is disconnected. Start the Desktop Agent on that machine, or pick another agent.`;
-        const t0 = Date.now(); const ts = n => new Date(t0 + n * 700).toLocaleTimeString(); const log = [{ at: ts(0), t: `Test started on ${ag.machine}${debug ? ' (debug mode: breakpoints on every step)' : ''}` }];
-        let failed = false; a.steps.filter(s => !s.err).forEach((s, i) => { if (failed) return; const miss = (s.req || []).find(k => !String(s.params[k] || '').trim()); if (miss) { failed = true; log.push({ at: ts(i + 1), t: `${s.label || s.name}: input "${miss}" is empty`, err: true }); } else log.push({ at: ts(i + 1), t: `${s.label || s.name} executed${s.name === 'Log Message' && s.params.message ? ': ' + s.params.message : ''}` }); });
-        log.push({ at: ts(a.steps.length + 1), t: failed ? 'Test failed' : 'Test finished successfully', err: failed });
+        const t0 = Date.now(); const ts = n => new Date(t0 + n * 700).toLocaleTimeString();
+        const r = PA.simAuto(p, a, Object.fromEntries(a.io.in.map(x => [x.name, x.type === 'Number' && v['in_' + x.name] !== '' ? +v['in_' + x.name] : v['in_' + x.name]])));
+        const log = [{ at: ts(0), t: `Test started on ${ag.machine}${debug ? ' (debug mode: breakpoints on every step)' : ''}` }, ...r.log.map((l, i) => Object.assign({ at: ts(i + 1) }, l))];
+        if (!r.failed && Object.keys(r.outs).length) log.push({ at: ts(log.length), t: `Output: ${JSON.stringify(r.outs)}` });
+        log.push({ at: ts(log.length), t: r.failed ? 'Test failed' : 'Test finished successfully', err: r.failed });
         (U.autest = U.autest || {})[a.id] = log; U.cons = true; U.ctab = 'test';
-        if (B().mon && B().mon.jobs) B().mon.jobs.unshift({ id: guid(), automation: a.name, status: failed ? 'Failed' : 'Successful', project: p.name, version: 'Editable', env: 'Test', machine: ag.machine, login: ag.login, trigger: 'Test', updated: Date.now(), duration: (a.steps.length + 1) * 0.7, traces: failed, test: true, unattended: false, child: false, error: failed ? log.at(-2).t : undefined });
-        save(); render(); toast(failed ? 'Test failed. See the Test Console.' : 'Test finished'); } });
+        if (B().mon && B().mon.jobs) B().mon.jobs.unshift({ id: guid(), automation: a.name, status: r.failed ? 'Failed' : 'Successful', project: p.name, version: 'Editable', env: 'Test', machine: ag.machine, login: ag.login, trigger: 'Test', updated: Date.now(), duration: (a.steps.length + 1) * 0.7, traces: r.failed, test: true, unattended: false, child: false, error: r.failed ? r.err : undefined });
+        if (window.PR) PR.emit('auto-test', { auto: a.name, project: p.name, ok: !r.failed, outs: r.outs, steps: a.steps.map(x => x.name) });
+        save(); render(); toast(r.failed ? 'Test failed. See the Test Console.' : 'Test finished'); } });
   }
 
   /* ======================= files ======================= */

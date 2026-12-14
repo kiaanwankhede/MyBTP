@@ -55,13 +55,14 @@
       alerts: [{ at: hr(9), pkg: 'InvoiceExtraction', auto: 'Process Invoices', sev: 'High', name: 'Agent Disconnected', msg: 'Agent VM-RPA-01 is disconnected.' }],
       rules: [{ id: 'r1', name: 'SalesOrderRules', desc: 'Approval thresholds per sales organization', status: 'Active', ver: '3', by: 'alex.admin@example.com', at: day(12), hist: [['Activated version 3', day(12)], ['Activated version 2', day(40)], ['Created', day(90)]] }, { id: 'r2', name: 'SupplierRiskRules', desc: 'Risk score rules from the Supplier Onboarding live process', status: 'Inactive', ver: '1', by: ME(), at: day(70), hist: [['Imported from the live process package', day(70)]] }],
       quota: { att: 2, unatt: 3, changed: day(45) } };
-    b.instances = [...l, ...(b.instances || []).filter(i => !i.id).map(i => inst(Object.assign({}, i, { project: (b.projects.find(p => (p.artifacts || []).some(a => a.name === i.name)) || {}).name || i.name.replace(/\W+/g, ''), version: '1.0.0' })))];
+    b.instances = [...(b.instances || []).filter(i => i.id), ...l, ...(b.instances || []).filter(i => !i.id).map(i => inst(Object.assign({}, i, { project: (b.projects.find(p => (p.artifacts || []).some(a => a.name === i.name)) || {}).name || i.name.replace(/\W+/g, ''), version: '1.0.0' })))];
   }
   function ensure() {
     const b = B(); if (!b.mon || b.mon.v !== 1) { seed(b); save(); }
     if (b.instances.some(i => !i.id)) { b.instances = b.instances.map(i => i.id ? i : inst(Object.assign({}, i, { project: (b.projects.find(p => (p.artifacts || []).some(a => a.name === i.name)) || {}).name || i.name.replace(/\W+/g, ''), version: '1.0.0' }))); save(); }
   }
   const M = () => B().mon;
+  SB.monEnsure = ensure;
 
   /* ---------- tiles ---------- */
   const TILES = { Monitor: [['Process and Workflow Instances', 'process', 'instances'], ['Automation Jobs', 'it-system', 'jobs'], ['Acquired Events', 'inbox', 'events'], ['Automation Overview', 'line-chart', 'overview'], ['Simultaneous Quota Usage', 'measure', 'quota']],
@@ -103,6 +104,7 @@
     const tab = U.itab || 'Logs'; const can = { Retry: i.status === 'Erroneous', 'Put on Hold': ['Running', 'Erroneous'].includes(i.status), Resume: i.status === 'Suspended', Cancel: !['Completed', 'Canceled'].includes(i.status), Restart: i.status !== 'Running' };
     const act = (n) => { const t = Date.now();
       const done = (msg, fn) => { fn(); i.logs.push({ t: msg, at: t, by: ME() }); commit(msg); };
+      if (n === 'Retry' && i.run && SB.pa.retryInst) return done('Failed step retried', () => SB.pa.retryInst(i));
       if (n === 'Retry') done('Failed step retried', () => { i.status = 'Running'; i.logs.push({ t: 'Action "Get Sales Order" succeeded', at: t + 1 }); });
       if (n === 'Put on Hold') done('Workflow Suspended by ' + ME(), () => { i.status = 'Suspended'; });
       if (n === 'Resume') done('Workflow Resumed by ' + ME(), () => { i.status = 'Running'; });

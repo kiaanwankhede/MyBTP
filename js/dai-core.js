@@ -104,6 +104,7 @@
     { name: 'Maple Leaf Office Supply Ltd.', extra: 'Unit 4', house: '88', street: 'King Street West', city: 'Toronto', state: 'ON', zip: 'M5H 1A1', cc: 'CA', country: 'Canada', email: 'ar@mapleleaf-office.example', tax: '123456789RT0001', bank: '00211-004-1234567', cur: 'CAD', sym: 'CA$', style: 2 },
     { name: 'Harbor Freight Parts LLC', extra: 'Building C', house: '4500', street: 'Harbor Boulevard', city: 'Long Beach', state: 'CA', zip: '90802', cc: 'US', country: 'United States', email: 'invoices@harborparts.example', tax: '33-0981234', bank: '026009593 4471', cur: 'USD', sym: '$', style: 0 },
   ];
+  const ABC_SUP = { name: 'ABC Communication', extra: '', house: '24', street: 'Harbour Road', city: 'Springfield', state: 'IL', zip: '62701', cc: 'US', country: 'United States', email: 'billing@abc-communication.example', tax: '36-4417702', bank: '071000013 5521', cur: 'USD', sym: '', style: 0 };
   const BUYERS = [
     { name: 'Test Business', extra: '', house: '123', street: 'Somewhere St', city: 'Melbourne', state: 'VIC', zip: '3000', cc: 'AU', country: 'Australia', contact: 'test@test.com', tax: '51 824 753 556', id: '100045' },
     { name: 'Acme Learning Ltd.', extra: 'Floor 3', house: '5', street: 'Market Square', city: 'Leeds', state: '', zip: 'LS1 6DT', cc: 'GB', country: 'United Kingdom', contact: 'Priya Sharma', tax: 'GB123456789', id: '100212' },
@@ -148,7 +149,9 @@
   DAI.genDoc = (type, name) => {
     const r = rng(type + '|' + name);
     const { L, add, row, rule } = layout();
-    const sup = /invoice-1\b|invoice_1\b/.test(name) ? SUPPLIERS[0] : pick(r, SUPPLIERS); const buy = /invoice-1\b/.test(name) ? BUYERS[0] : pick(r, BUYERS);
+    // sample-invoice-abc.pdf: the invoice of SAP's tutorial series on SAP Build Process Automation (ABC Communication, 174221, 220.00)
+    const ABC = /invoice-abc\b/.test(name);
+    const sup = ABC ? ABC_SUP : /invoice-1\b|invoice_1\b/.test(name) ? SUPPLIERS[0] : pick(r, SUPPLIERS); const buy = /invoice-1\b/.test(name) ? BUYERS[0] : pick(r, BUYERS);
     const base = new Date(Date.UTC(2025 + Math.floor(r() * 2), Math.floor(r() * 12), 13 + Math.floor(r() * 15)));
     const T = { h: {}, l: [] }; const style = sup.style;
     const lineCount = 1 + Math.floor(r() * 4);
@@ -156,12 +159,13 @@
     for (let i = 0; i < lineCount; i++) { let it; do { it = pick(r, style === 0 && i === 0 ? ITEMS.slice(0, 3) : ITEMS); } while (used.has(it[0]) && used.size < ITEMS.length); used.add(it[0]);
       const q = it[3] === 'h' ? 1 + Math.floor(r() * 8) : 1 + Math.floor(r() * 40); const up = Math.round((it[3] === 'h' ? 60 + r() * 90 : 3 + r() * 180) * 100) / 100; lines.push({ it, q, up, amt: Math.round(q * up * 100) / 100 }); }
     if (/invoice-1\b/.test(name)) { lines.length = 1; lines[0] = { it: ITEMS[0], q: 1, up: 85, amt: 85 }; }
+    if (ABC) { lines.length = 2; lines[0] = { it: ['Internet service (monthly)', 'Business fibre 500 Mbit/s', 'TEL-NET', 'EA'], q: 1, up: 150, amt: 150 }; lines[1] = { it: ['Mobile plan', 'Two SIM cards, 20 GB', 'TEL-MOB', 'EA'], q: 2, up: 25, amt: 50 }; }
     const net = Math.round(lines.reduce((a, l) => a + l.amt, 0) * 100) / 100;
     const add2 = (o, f, v) => { o[f] = v; };
     if (type === 'invoice') {
-      const no = /invoice-1\b/.test(name) ? 'INV-3337' : 'INV-' + (1000 + Math.floor(r() * 8999)); const po = /invoice-1\b/.test(name) ? '12345' : String(10000 + Math.floor(r() * 89999));
+      const no = ABC ? '174221' : /invoice-1\b/.test(name) ? 'INV-3337' : 'INV-' + (1000 + Math.floor(r() * 8999)); const po = /invoice-1\b/.test(name) ? '12345' : String(10000 + Math.floor(r() * 89999));
       const d = /invoice-1\b/.test(name) ? new Date(Date.UTC(2016, 0, 25)) : base; const due = new Date(d.getTime() + (style === 1 ? 14 : /invoice-1\b/.test(name) ? 6 : 30) * 864e5);
-      const taxRate = /invoice-1\b/.test(name) ? 10 : style === 1 ? 19 : pick(r, [0, 5, 8.25, 10, 13]); const tax = Math.round(net * taxRate) / 100; const ship = /invoice-1\b/.test(name) ? 0 : pick(r, [0, 0, 7.5, 12]);
+      const taxRate = ABC || /invoice-1\b/.test(name) ? 10 : style === 1 ? 19 : pick(r, [0, 5, 8.25, 10, 13]); const tax = Math.round(net * taxRate) / 100; const ship = ABC || /invoice-1\b/.test(name) ? 0 : pick(r, [0, 0, 7.5, 12]);
       const gross = Math.round((net + tax + ship) * 100) / 100; const terms = style === 1 ? 'Zahlbar innerhalb 14 Tagen ohne Abzug' : `within ${Math.round((due - d) / 864e5)} days from date of invoice.`;
       const dn = r() < 0.5 ? 'DN-' + (20000 + Math.floor(r() * 9999)) : '';
       const dfmt = style === 1 ? deDate : longDate;

@@ -2542,6 +2542,82 @@ test('practice: ML Ops tutorials, Hello World repository and app, house price tr
   r = await item('ai-core-generative-ai'); await h.expect(r.done[8], 'follow-up chat step done: ' + Object.keys(r.done));
 });
 
+test('practice: Process Automation with Document AI, invoice template, annotation, automation test, form link, My Inbox approval', async (h, p) => {
+  await h.fresh('#/practice/area/spadox'); await h.has('Create an Invoice Approval Process'); await h.has('Release, Deploy and Run the Process');
+  const open = id => p.evaluate(id => { PR.check(); const r = PR.P.items[id]; return PR.stepsOf(PR.item(id), r).map((st, i) => st.manual || r.done[i] ? '' : i).filter(x => x !== '').join(','); }, id);
+  await p.evaluate(() => PR.start('spa-dox-create-process'));
+  const pid = await p.evaluate(() => { const x = SB.newProject('Invoice Approval', 'Process', 'The process to extract information from an invoice and get the needed approvals'); x.artifacts.find(y => y.kind === 'Process').name = 'Get Invoice Details'; save(); return x.id; });
+  await p.evaluate(pid => { const pr = SB.pa.P(pid); const PA = SB.pa; const F = (type, label, o) => Object.assign({ id: uid('ff'), type, label, key: PA.identOf(label), req: false, ro: false }, o || {});
+    const f0 = PA.newArt(pr, 'Form', 'Invoice Request Form', 'invoiceRequestForm', ''); f0.fields = [F('Headline 1', '', { text: 'Invoice Request Form' }), F('Text', 'Employee Name', { req: true }), F('Text', 'File Path', { req: true }), F('Date', 'Current Date', { req: true })]; pr.artifacts.push(f0);
+    pr.artifacts.find(a => a.kind === 'Process').triggers = [{ id: 't1', kind: 'Form', name: f0.name, ident: f0.ident, ref: f0.id }]; save(); }, pid);
+  await h.expect(!(await open('spa-dox-create-process')), 'project, process and start form done');
+  // automation tutorial: the document template wizard in SAP Build
+  await p.evaluate(() => PR.start('spa-dox-create-automation'));
+  await h.go('#/build/project/' + pid); await h.wait(700);
+  await p.locator('#paCreate').click(); await h.wait(300); await h.menu('Document Template'); await h.wait(400);
+  await h.ok('Next Step'); await h.fill('name', 'ABCSchema'); await h.dlg().locator('input[type=file]').first().setInputFiles({ name: 'sample-invoice-abc.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') }); await h.wait(200);
+  await h.ok('Next Step'); await h.ok('Next Step'); await h.ok('Next Step'); await h.fill('schName', 'ABCSchema'); await h.ok('Next Step');
+  await h.ok('Next Step'); await h.has('Add at least one header field', 'dlg');
+  for (const [n, t] of [['documentNumber'], ['grossAmount', 'number'], ['senderName']]) { await p.locator('#dxAdd').click(); await h.wait(250); await h.dlg().locator('.dxN input').last().fill(n); if (t) { await h.dlg().locator('.dxT').last().click(); await h.wait(200); await p.locator('ui5-option', { hasText: t }).filter({ visible: true }).first().click(); await h.wait(200); } }
+  await h.ok('Next Step'); await h.has('ABCSchema (new)', 'dlg'); await h.ok('Add'); await h.wait(700); await h.has('Not annotated');
+  let s = await h.state(); await h.expect(s.build.projects.find(x => x.id === pid).deps.sdk.some(d => d.name === 'Document Information Extraction SDK'), 'SDK added as a dependency');
+  await p.evaluate(() => { Object.values(S.dai.data).forEach(st => st.docs.forEach(d => { d.readyAt = 0; })); DAI.tick(); save(); }); await p.locator('#dxRefresh').click(); await h.wait(400);
+  // annotate in SAP Document AI: draw a box over each value and assign it
+  await p.locator('#dxOpen').click(); await h.wait(1200); await p.locator('#daiEdit').click(); await h.wait(600);
+  const mark = async (first, last, field) => { const a = p.locator('.dai-w', { hasText: new RegExp('^' + first + '$') }).first(); await a.scrollIntoViewIfNeeded(); await h.wait(200); const b1 = await a.boundingBox(); const b2 = await p.locator('.dai-w', { hasText: new RegExp('^' + last + '$') }).first().boundingBox();
+    await p.mouse.move(b1.x - 2, b1.y - 2); await p.mouse.down(); await p.mouse.move((b1.x + b2.x + b2.width) / 2, b1.y + 4, { steps: 4 }); await p.mouse.move(b2.x + b2.width + 2, b2.y + b2.height + 2, { steps: 4 }); await p.mouse.up(); await h.wait(500);
+    await daiSelect(p, 'daiAfField', field); await p.locator('#daiAfApply').click(); await h.wait(400); };
+  await mark('174221', '174221', 'documentNumber'); await mark('ABC( Communication)?', '(ABC )?Communication', 'senderName'); await mark('220\\.00', '220\\.00', 'grossAmount');
+  await p.locator('#daiSave').click(); await h.wait(500);
+  await h.go('#/build/project/' + pid); await h.wait(500); await p.evaluate(pid => { const pr = SB.pa.P(pid); SB.pa.openArt(pr, pr.artifacts.find(a => a.kind === 'Document Template')); }, pid); await h.wait(500);
+  await h.has('Annotated'); await h.hasNot('Not annotated');
+  // the automation, its data type and the process mapping (editors are covered by the build tests)
+  await p.evaluate(pid => { const pr = SB.pa.P(pid); const PA = SB.pa;
+    const dt = PA.newArt(pr, 'Data Type', 'Invoice', 'Invoice', ''); dt.fields = [{ id: 'f1', name: 'DocumentNumber', type: 'String', children: [] }, { id: 'f2', name: 'GrossAmount', type: 'Number', children: [] }, { id: 'f3', name: 'SenderName', type: 'String', children: [] }]; pr.artifacts.push(dt);
+    const au = PA.newArt(pr, 'Automation', 'Extract Invoice Data', 'ExtractInvoiceData', ''); au.io = { in: [{ name: 'FilePath', type: 'String', req: true }], out: [{ name: 'InvoiceDetails', type: 'Invoice' }] };
+    au.steps = [{ id: 'x1', name: 'Extract Data (Template)', params: { template: 'ABCSchema', documentPath: 'FilePath' }, req: ['template', 'documentPath'], out: 'extractedData' },
+      { id: 'x2', name: 'Create Invoice variable', params: { DocumentNumber: 'extractedData.documentNumber', GrossAmount: 'extractedData.grossAmount', SenderName: 'extractedData.senderName' }, out: 'myInvoiceData' },
+      { id: 'x3', name: 'Log Message', params: { message: 'myInvoiceData' } }]; au.endMap = { InvoiceDetails: 'myInvoiceData' }; pr.artifacts.push(au);
+    pr.artifacts.find(a => a.kind === 'Process').steps = [{ id: 's1', type: 'Automation', name: 'Extract Invoice Data', ref: au.id, cfg: { map: { FilePath: '${Invoice Request Form › File Path}' } } }]; save(); }, pid);
+  await p.evaluate(pid => { const pr = SB.pa.P(pid); SB.pa.openArt(pr, pr.artifacts.find(a => a.name === 'Extract Invoice Data')); }, pid); await h.wait(700);
+  await p.locator('#auTest').click(); await h.wait(400); await h.select('ag', 'LAPTOP-7F3KQ2'); await h.fill('in_FilePath', 'C:\\Users\\learner\\Downloads\\sample-invoice-abc.pdf'); await h.ok('Test'); await h.wait(1500);
+  await h.expect(!(await open('spa-dox-create-automation')), 'automation tutorial done: ' + await open('spa-dox-create-automation'));
+  // decision and forms
+  await p.evaluate(() => PR.start('spa-dox-create-decision'));
+  await p.evaluate(pid => { const pr = SB.pa.P(pid); const PA = SB.pa; const A = (k, n) => { const a = PA.newArt(pr, k, n, PA.identOf(n), ''); pr.artifacts.push(a); return a; };
+    const F = (type, label, o) => Object.assign({ id: uid('ff'), type, label, key: PA.identOf(label), req: false, ro: false }, o || {});
+    const ap = A('Data Type', 'Approver'); ap.fields = [{ id: 'f4', name: 'eMail', type: 'String', children: [] }];
+    const fa = A('Approval Form', 'Invoice Approval Form'); fa.fields = [F('Headline 1', '', { text: 'Invoice Approval' }), F('Text', 'Company Name', { ro: true }), F('Text', 'Invoice Number', { ro: true }), F('Number', 'Gross Amount', { ro: true }), F('Text', 'Employee Name', { ro: true })];
+    const fn = A('Form', 'Invoice Approval Notification Form'); fn.fields = [F('Headline 1', '', { text: 'Invoice Approval' }), F('Text', 'Invoice Number', { ro: true })];
+    const fr = A('Form', 'Invoice Reject Notification Form'); fr.fields = [F('Headline 1', '', { text: 'Invoice Rejection' }), F('Text', 'Invoice Number', { ro: true })];
+    const de = A('Decision', 'Determine Approver'); de.inputs = [{ id: 'i1', name: 'Invoice Parameter', type: 'Invoice' }]; de.out = { name: 'Approver Output', type: 'Approver', fields: [{ name: 'eMail', type: 'String' }] };
+    de.rules = [{ id: 'r1', kind: 'Decision Table', name: 'DT Determine Approver', hit: 'First Match', conds: [{ attr: 'Invoice Parameter.SenderName', op: 'Expression' }], results: [{ attr: 'Approver Output.eMail' }], rows: [{ id: 'w1', c: ["EXISTSIN['ABC Communication']"], r: [`'${S.me.email}'`] }, { id: 'w2', c: ["EXISTSIN['Telecommunications']"], r: ["'jane.doe@example.com'"] }] }];
+    const IV = 'Extract Invoice Data › InvoiceDetails.'; const pa = pr.artifacts.find(a => a.kind === 'Process');
+    pa.steps.push({ id: 's2', type: 'Decision', name: 'Determine Approver', ref: de.id, cfg: { map: { 'Invoice Parameter': '${Extract Invoice Data › InvoiceDetails}' } } },
+      { id: 's3', type: 'Approval', name: 'Invoice Approval Form', ref: fa.id, cfg: { subject: 'Please approve the invoice ${' + IV + 'DocumentNumber}', users: '${Determine Approver › eMail}', map: { 'Company Name': '${' + IV + 'SenderName}', 'Invoice Number': '${' + IV + 'DocumentNumber}', 'Gross Amount': '${' + IV + 'GrossAmount}', 'Employee Name': '${Invoice Request Form › Employee Name}' } },
+        outs: { Approve: [{ id: 's4', type: 'Form', name: fn.name, ref: fn.id, cfg: { subject: 'Approved Invoice: ${' + IV + 'DocumentNumber}', users: '${Process Metadata › Process Started By}', map: { 'Invoice Number': '${' + IV + 'DocumentNumber}' } } }],
+          Reject: [{ id: 's5', type: 'Form', name: fr.name, ref: fr.id, cfg: { subject: 'Rejected Invoice: ${' + IV + 'DocumentNumber}', users: '${Process Metadata › Process Started By}', map: { 'Invoice Number': '${' + IV + 'DocumentNumber}' } } }] } }); save(); }, pid);
+  await h.expect(!(await open('spa-dox-create-decision')), 'decision done: ' + await open('spa-dox-create-decision'));
+  await p.evaluate(() => PR.start('spa-dox-forms')); await h.wait(300); await h.expect(!(await open('spa-dox-forms')), 'forms done: ' + await open('spa-dox-forms'));
+  // release, deploy, start from the form link, approve in My Inbox
+  await p.evaluate(() => PR.start('spa-dox-run-process'));
+  await h.go('#/build/project/' + pid); await h.wait(700); await p.locator('#paRelease').click(); await h.wait(400); await h.ok('Release'); await h.wait(700);
+  await p.locator('#paDeploy').click(); await h.wait(400); await p.locator('.pa-env', { hasText: 'Public' }).click(); await h.wait(200); await p.locator('#depGo').click(); await h.wait(700);
+  await p.evaluate(pid => { const pr = SB.pa.P(pid); SB.pa.openArt(pr, pr.artifacts.find(a => a.kind === 'Process')); }, pid); await h.wait(700);
+  await p.locator('.pe-trow').first().click(); await h.wait(500); const link = await p.locator('#trLink').getAttribute('value');
+  await h.expect(/#\/build\/form\//.test(link), 'form link shown for the deployed version: ' + link);
+  await p.goto(link); await h.wait(900); await h.has('Employee Name', 'dlg');
+  await p.locator('ui5-dialog[open] #ff1 input').fill('Priya Sharma'); await p.locator('ui5-dialog[open] #ff2 input').fill('C:\\Users\\learner\\Downloads\\sample-invoice-abc.pdf');
+  await p.locator('ui5-dialog[open] #ff3').evaluate(e => { e.value = '2026-12-14'; }); await h.ok('Submit'); await h.wait(800);
+  s = await h.state(); let inst = s.build.instances.find(i => i.name === 'Get Invoice Details'); await h.expect(inst && inst.status === 'Running' && inst.tasks[0].subject === 'Please approve the invoice 174221', 'process waits for the approval: ' + (inst && inst.logs.map(l => l.t).join(' | ')));
+  await h.go('#/build/lobby'); await h.wait(500); await p.locator('ui5-shellbar-item[text="My Inbox"]').evaluate(e => e.click()); await h.wait(900);
+  await h.has('Please approve the invoice 174221'); await h.expect(await p.locator('[data-tf="Company Name"]').getAttribute('value') === 'ABC Communication', 'approval form shows the sender'); await p.locator('#wzsApprove').click(); await h.wait(700);
+  await h.has('Approved Invoice: 174221'); await p.locator('#wzsSubmit').click(); await h.wait(600);
+  s = await h.state(); inst = s.build.instances.find(i => i.name === 'Get Invoice Details'); await h.expect(inst.status === 'Completed', 'process completed after the notification');
+  await h.go('#/build/monitoring/instances/' + inst.id); await h.wait(500); await h.go('#/build/monitoring/jobs'); await h.wait(500); await h.has('Extract Invoice Data');
+  await h.expect(!(await open('spa-dox-run-process')), 'run tutorial done: ' + await open('spa-dox-run-process'));
+});
+
 test('practice: Document AI tutorials, generative AI schema for delivery notes, power of attorney template, free tier instance', async (h, p) => {
   await h.fresh('#/practice/area/docai'); await h.has('Create Schema for Custom Documents');
   const auto = id => p.evaluate(id => { PR.check(); const r = PR.P.items[id]; return PR.stepsOf(PR.item(id), r).map((st, i) => st.manual || r.done[i] ? '' : i).filter(x => x !== '').join(','); }, id);
@@ -2600,7 +2676,7 @@ test('practice: Document AI tutorials, generative AI schema for delivery notes, 
     p.on('pageerror', e => { if (e.message !== 'Failed to fetch') errs.push(e.message); }); // UI5 loads CLDR data from a CDN; offline test runs can't reach it
     p.on('console', m => { if (m.type() === 'error' && !/fonts|cdn|ERR_|net::|locale|CLDR|Failed to load resource|Failed to fetch/i.test(m.text())) errs.push(m.text()); });
     try { await t.fn(H(p), p); if (errs.length) throw new Error('page error: ' + errs.join(' | ')); console.log('ok   ', t.name); }
-    catch (e) { fail++; console.log('FAIL ', t.name, '\n      ', e.message.split('\n')[0]); await p.screenshot({ path: path.join(OUT, t.name.replace(/[^a-z0-9]+/gi, '-') + '.png') }).catch(() => {}); }
+    catch (e) { fail++; console.log('FAIL ', t.name, '\n      ', e.message.split('\n')[0], (e.stack || '').split('\n').filter(l => /flows.js/.test(l)).slice(0, 2).join(' ')); await p.screenshot({ path: path.join(OUT, t.name.replace(/[^a-z0-9]+/gi, '-') + '.png') }).catch(() => {}); }
     await ctx.close();
   }
   await b.close();

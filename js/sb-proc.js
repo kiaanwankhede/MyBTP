@@ -138,7 +138,7 @@
   function artTab(p, ro) {
     const q = U.q.toLowerCase(); const arts = PA.arts(p).filter(a => !q || (a.name + ' ' + a.desc + ' ' + a.kind).toLowerCase().includes(q));
     const isAuto = p.type === 'Automation';
-    const create = isJ(p) ? ['Joule Skill', 'Joule Agent', 'Data Type'] : isAuto ? ['Automation', 'Data Type', 'File'] : ['Process', 'Automation', 'Form', 'Approval Form', 'Decision', 'Data Type', 'Notification Template', 'File'];
+    const create = isJ(p) ? ['Joule Skill', 'Joule Agent', 'Data Type'] : isAuto ? ['Automation', 'Data Type', 'File'] : ['Process', 'Automation', 'Form', 'Approval Form', 'Decision', 'Data Type', 'Notification Template', 'File'].concat(isJ(p) ? [] : PA.CREATE_EXTRA || []);
     const tools = ro ? '' : `<ui5-button design="Transparent" icon="paste" tooltip="Paste" ${U.clip ? '' : 'disabled'} data-cb="${cb(() => paste(p))}"></ui5-button>
       ${isAuto ? '' : `<ui5-button design="Transparent" icon="ai" id="paGen" data-cb="${cb(() => isJ(p) ? SB.joule.vibe(p) : generateDlg(p))}">Generate</ui5-button>`}
       <ui5-button id="paCreate" design="Emphasized" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, create.map(k => ({ label: k, icon: KIND[k].i === 'chev' ? 'process' : KIND[k].i, fn: () => createDlg(p, k) }))))}">Create</ui5-button>
@@ -153,7 +153,7 @@
   function artMenu(p, a, el) {
     const k = KIND[a.kind] || {};
     showMenu(el, [{ label: 'Copy', disabled: !k.copy, fn: () => { U.clip = { a: JSON.parse(JSON.stringify(a)) }; toast(`${a.name} copied. Use Paste to add it to a project.`); render(); } },
-      { label: 'Duplicate', disabled: !k.copy, fn: () => { const c = dup(p, a); p.artifacts.push(c); PA.touch(p); commit(`${c.name} created`); } },
+      { label: 'Duplicate', disabled: !k.copy, fn: () => form({ title: 'Duplicate Artifact', size: 'sm', submit: 'Duplicate', values: { name: dup(p, a).name, desc: a.desc || '' }, fields: [{ name: 'name', label: 'Name', req: true, validate: x => p.artifacts.some(y => y.name.toLowerCase() === x.trim().toLowerCase()) ? 'An artifact with this name already exists' : '' }, { name: 'desc', label: 'Description', type: 'textarea' }], onSubmit: v => { const c = dup(p, a); c.name = v.name.trim(); c.ident = identOf(c.name); c.desc = v.desc; p.artifacts.push(c); PA.touch(p); save(); toast(`${c.name} created`); PA.openArt(p, c); } }) },
       { label: a.active === false ? 'Activate' : 'Deactivate', disabled: !k.deact, fn: () => { a.active = a.active === false; PA.touch(p, a); commit(a.active ? `${a.name} activated` : `${a.name} deactivated. It is not part of the next release.`); } },
       { label: 'Rename', fn: () => form({ title: 'Rename Artifact', size: 'sm', fields: [{ name: 'name', label: 'Name', req: true, value: a.name, validate: x => p.artifacts.some(o => o !== a && o.kind === a.kind && o.name === x.trim()) ? `A ${a.kind.toLowerCase()} with this name exists` : '' }], submit: 'Rename', onSubmit: x => { a.name = x.name.trim(); PA.touch(p, a); commit('Artifact renamed'); } }) },
       { label: 'Delete', fn: () => { const used = usedBy(p, a); confirmDlg('Delete Artifact', used.length ? `<b>${esc(a.name)}</b> is used in ${used.map(u => `<b>${esc(u)}</b>`).join(', ')}. Deleting it breaks those steps. Delete anyway?` : `Delete <b>${esc(a.name)}</b>? This can't be undone.`, () => { p.artifacts = p.artifacts.filter(x => x !== a); U.tabs[p.id] = (U.tabs[p.id] || []).filter(x => x !== a.id); PA.touch(p); commit(`${a.name} deleted`); }, 'Delete', true); } }]);
@@ -219,6 +219,7 @@
 
   /* ---------- create, generate and import artifacts ---------- */
   function createDlg(p, kind, done) {
+    if (PA.KIND[kind] && kind === 'Document Template' && PA.doxWizard) { PA.doxWizard(p, null, done); return; }
     const k = KIND[kind]; const firstAuto = kind === 'Automation' && !p.artifacts.some(a => a.kind === 'Automation') && !p.agentSet;
     const fields = [{ name: 'name', label: 'Name', req: true, placeholder: k.ph, validate: x => p.artifacts.some(a => a.kind === kind && a.name.toLowerCase() === x.trim().toLowerCase()) ? `A ${kind.toLowerCase()} with this name already exists` : '' },
       { name: 'ident', label: 'Identifier', req: true, placeholder: k.id, validate: x => !/^[A-Za-z_][\w]*$/.test(x) ? 'Use letters, digits and underscores, starting with a letter' : '' },

@@ -4015,3 +4015,13 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .pr-ltab { width: 100%; border-collapse: collapse; margin-top: .6rem; font-size: .8125rem; }
 .pr-ltab th, .pr-ltab td { text-align: left; vertical-align: top; padding: .35rem .5rem; border-bottom: 1px solid #e5e5e5; }
 .pr-ltab th { color: #556b82; font-weight: 600; }
+/* SAP Build: document templates */
+.dx-hf { border-collapse: collapse; width: 100%; margin: .5rem 0; font-size: .875rem; }
+.dx-hf th, .dx-hf td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #e5e5e5; vertical-align: middle; }
+.dx-hf th { color: #556b82; font-weight: 600; }
+.dx-hf ui5-icon.ok { color: #256f3a; width: .9rem; height: .9rem; vertical-align: middle; }
+.dx-card { align-items: flex-start; }
+.wzs-tf { display: grid; grid-template-columns: 12rem 1fr; gap: .4rem .8rem; align-items: center; max-width: 44rem; margin-bottom: .8rem; }
+.pa-flink { max-width: 40rem; margin: 4rem auto; padding: 2rem; background: var(--sapGroup_ContentBackground, #fff); border-radius: .75rem; box-shadow: var(--sapContent_Shadow1); text-align: center; }
+.pr-mini { border-collapse: collapse; margin: .3rem 0; font-size: .8rem; }
+.pr-mini th, .pr-mini td { border: 1px solid var(--sapList_BorderColor, #e5e5e5); padding: .15rem .4rem; text-align: left; }
