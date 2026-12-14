@@ -158,6 +158,7 @@
       r.status = s.status; r.lastSync = s.end; save(); if (onPage(r)) render(); toast(first ? 'Data repository is ready: all documents were added' : 'Synchronization completed'); }, first ? 4200 : 2600);
   }
   const onPage = r => location.hash.includes('/grounding');
+  LP.gr = { SETS, EMBED, TYPES, runSync: (r, set, first) => runSync(r, set, first) };
   function delRepo(r, back) {
     confirmDlg('Delete Data Repository', `Delete <b>${esc(r.name)}</b>? The pipeline stops and all documents, chunks and embeddings of this data repository are deleted. Orchestration configurations that use it no longer find its content. You can't undo this.`, () => {
       r.status = 'DELETION_INPROGRESS'; save(); render();

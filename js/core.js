@@ -192,6 +192,7 @@ const SWITCH = [
   { t: 'BTP Cockpit', s: 'Accounts, services, security', i: 'it-system', h: '#/cockpit' },
   { t: 'AI Launchpad', s: 'Generative AI hub, ML operations', i: 'ai', h: '#/launchpad' },
   { t: 'AI Core API', s: 'Call the AI API', i: 'source-code', h: '#/aicore' },
+  { t: 'API Client', s: 'Collections for the AI Core API (Bruno style)', i: 'paper-plane', h: '#/api-client' },
   { t: 'SAP Build', s: 'Lobby, apps, processes, Joule', i: 'puzzle', h: '#/build' },
   { t: 'Work Zone', s: 'Site Manager', i: 'home', h: '#/workzone' },
   { t: 'Integration Suite', s: 'Cloud Integration, APIs', i: 'combine', h: '#/integration-suite' },

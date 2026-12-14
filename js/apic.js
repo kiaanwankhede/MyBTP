@@ -1,0 +1,297 @@
+/* API client in the style of Bruno, the open-source API client SAP's AI Core tutorials use ("API (Bruno Client)"):
+   collections of requests in folders, environments with variables ({{ai_api_url}}), Auth (bearer, basic), Body (JSON, form URL
+   encoded, text), Headers, Params, Vars, Script (pre-request and post-response, with bru.setEnvVar, res.getStatus(), res.body),
+   Assert and Tests, and a response pane (Response, Headers, Timeline, Tests). It imports Bruno collection JSON files such as
+   the Bruno_config.json of SAP's tutorial "Grounding in SAP AI Core". Requests go to MyBTP's SAP AI Core (aic-api.js): the token
+   URL of an AI Core service key and its AI_API_URL. Collections and environments are kept in S.apic. */
+'use strict';
+(function () {
+  const H = p => '#/api-client' + (p ? '/' + p : '');
+  const U = { tab: 'body', rtab: 'response', resp: {}, open: {}, q: '' };
+  const A = () => { S.apic = S.apic || { cols: [], cur: null, runtime: {} }; return S.apic; };
+  const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
+  const MCOL = { GET: 'g', POST: 'p', PUT: 'u', PATCH: 'u', DELETE: 'd', OPTIONS: 'o', HEAD: 'o' };
+  const J2 = o => JSON.stringify(o, null, 2);
+
+  /* ---------- the collection tree: Bruno's JSON (items of type folder / http) ---------- */
+  const walk = (items, f, path = []) => (items || []).forEach((it, i) => { f(it, path.concat(i)); if (it.type === 'folder') walk(it.items, f, path.concat(i)); });
+  const col = id => A().cols.find(c => c.uid === id);
+  const itemAt = (c, path) => path.reduce((l, i, n) => n === path.length - 1 ? l[i] : l[i].items, c.items);
+  const findItem = uidv => { for (const c of A().cols) { let hit = null; walk(c.items, (it, path) => { if (it.uid === uidv) hit = { c, it, path }; }); if (hit) return hit; } return null; };
+  const listOf = (c, path) => path.length ? itemAt(c, path.slice(0, -1)).items : c.items; // the array that holds the item at path
+  const blankReq = name => ({ uid: uid('r'), type: 'http', name, seq: 1, request: { url: '', method: 'GET', headers: [], params: [], body: { mode: 'none', json: '', formUrlEncoded: [], text: '' }, script: {}, vars: {}, assertions: [], tests: '', docs: '', auth: { mode: 'inherit' } } });
+  function normalize(items) { walk(items, it => { it.uid = it.uid || uid('r'); if (it.type === 'folder') it.items = it.items || []; else { const r = it.request = it.request || {}; r.headers = r.headers || []; r.params = r.params || []; r.body = Object.assign({ mode: 'none', json: '', formUrlEncoded: [], text: '' }, r.body || {}); r.script = r.script || {}; r.vars = r.vars || {}; r.assertions = r.assertions || []; r.auth = r.auth || { mode: 'none' }; } }); return items; }
+  function importCol(json, file) {
+    let d; try { d = typeof json === 'string' ? JSON.parse(json) : json; } catch (e) { return toast('This is not a JSON file'); }
+    if (!d || !Array.isArray(d.items)) return toast(d && d.info && d.info.schema ? 'This looks like a Postman collection. MyBTP imports Bruno collections (JSON with "items").' : 'Not a Bruno collection: the file has no "items"');
+    const c = { uid: uid('c'), name: d.name || (file || 'collection').replace(/\.json$/, ''), items: normalize(d.items), envs: (d.environments || []).map(e => ({ uid: uid('e'), name: e.name, variables: (e.variables || []).map(v => ({ name: v.name, value: v.value ?? '', enabled: v.enabled !== false, secret: !!v.secret })) })), env: null, vars: [] };
+    A().cols.push(c); U.open[c.uid] = true; save();
+    if (window.PR) PR.emit('apic-import', { name: c.name, requests: count(c), envs: c.envs.length });
+    toast(`Collection ${c.name} imported: ${count(c)} requests`); render();
+  }
+  const count = c => { let n = 0; walk(c.items, it => { if (it.type === 'http') n++; }); return n; };
+  AIC_SAMPLE_COL(); // defines window.APIC_SAMPLE
+
+  /* ---------- variables and interpolation ---------- */
+  const envOf = c => c && c.envs.find(e => e.uid === c.env);
+  function vars(c, it) {
+    const v = {}; (c.vars || []).forEach(x => { if (x.enabled !== false) v[x.name] = x.value; });
+    const e = envOf(c); if (e) e.variables.forEach(x => { if (x.enabled !== false) v[x.name] = x.value; });
+    Object.assign(v, (A().runtime || {})[c.uid] || {});
+    ((it && it.request.vars && it.request.vars.req) || []).forEach(x => { if (x.enabled !== false) v[x.name] = x.value; });
+    return v;
+  }
+  const interp1 = (s, v) => String(s ?? '').replace(/\{\{\s*([\w.$-]+)\s*\}\}/g, (m, k) => v[k] != null ? v[k] : m);
+  const interp = (s, v) => interp1(interp1(s, v), v); // a variable may hold another one, e.g. {{ai_api_url}}/v2/inference/...
+
+  /* ---------- scripts: a small bru / req / res API, chai-like expect, test() ---------- */
+  function expect(val) {
+    const fail = m => { throw new Error(m); }; const self = {};
+    const api = {
+      equal: x => val === x || fail(`expected ${JSON.stringify(val)} to equal ${JSON.stringify(x)}`), eql: x => JSON.stringify(val) === JSON.stringify(x) || fail(`expected ${JSON.stringify(val)} to deeply equal ${JSON.stringify(x)}`),
+      property: (k, x) => (val != null && k in Object(val) && (x === undefined || val[k] === x)) || fail(`expected object to have property ${k}`), a: t => (t === 'array' ? Array.isArray(val) : typeof val === t) || fail(`expected ${JSON.stringify(val)} to be a ${t}`),
+      include: x => (String(Array.isArray(val) ? '' : val).includes(x) || (Array.isArray(val) && val.includes(x))) || fail(`expected ${JSON.stringify(val)} to include ${JSON.stringify(x)}`),
+      above: x => val > x || fail(`expected ${val} to be above ${x}`), below: x => val < x || fail(`expected ${val} to be below ${x}`), lengthOf: n => (val || []).length === n || fail(`expected length ${n}`),
+    };
+    Object.assign(self, api); self.an = self.a; self.contain = self.include;
+    ['to', 'be', 'been', 'is', 'that', 'which', 'and', 'has', 'have', 'with', 'deep', 'not'].forEach(w => Object.defineProperty(self, w, { get: () => self }));
+    Object.defineProperty(self, 'ok', { get: () => (!!val || fail(`expected ${JSON.stringify(val)} to be truthy`)) });
+    Object.defineProperty(self, 'true', { get: () => (val === true || fail(`expected ${val} to be true`)) });
+    return self;
+  }
+  function runScript(code, ctx) {
+    if (!String(code || '').trim()) return { logs: [] };
+    const logs = []; const con = { log: (...a) => logs.push(a.map(x => typeof x === 'object' ? JSON.stringify(x) : String(x)).join(' ')) }; con.error = con.log; con.info = con.log; con.warn = con.log;
+    try {
+      // the script sees bru, req, res, test, expect and console; browser globals are shadowed
+      // eslint-disable-next-line no-new-func
+      const f = new Function('bru', 'req', 'res', 'test', 'expect', 'console', 'window', 'document', 'localStorage', 'fetch', 'XMLHttpRequest', 'S', 'globalThis', `"use strict";\n${code}`);
+      f(ctx.bru, ctx.req, ctx.res, ctx.test, expect, con, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
+    } catch (e) { logs.push('Error: ' + e.message); return { logs, error: e.message }; }
+    return { logs };
+  }
+
+  /* ---------- send ---------- */
+  function send(c, it) {
+    const r = it.request; const v = vars(c, it); const tl = []; const results = [];
+    const runtime = (A().runtime = A().runtime || {})[c.uid] = (A().runtime[c.uid] || {});
+    const setEnv = (k, val) => { const e = envOf(c); if (!e) { runtime[k] = val; return; } const x = e.variables.find(y => y.name === k); if (x) x.value = String(val); else e.variables.push({ name: k, value: String(val), enabled: true, secret: false }); v[k] = val; };
+    const bru = { getEnvVar: k => { const e = envOf(c); const x = e && e.variables.find(y => y.name === k); return x ? x.value : undefined; }, setEnvVar: setEnv, getVar: k => runtime[k], setVar: (k, val) => { runtime[k] = val; v[k] = val; }, interpolate: s => interp(s, v), getEnvName: () => (envOf(c) || {}).name, getCollectionVar: k => ((c.vars || []).find(x => x.name === k) || {}).value };
+    // the request as sent
+    const q = { method: r.method, url: r.url, headers: {}, body: undefined };
+    const reqApi = { getUrl: () => q.url, setUrl: u => { q.url = u; }, getMethod: () => q.method, setMethod: m => { q.method = m; }, getHeader: k => q.headers[k], setHeader: (k, val) => { q.headers[k] = val; }, getHeaders: () => q.headers, getBody: () => q.body, setBody: b => { q.body = b; } };
+    const test = (name, fn) => { try { fn(); results.push({ name, ok: true }); } catch (e) { results.push({ name, ok: false, err: e.message }); } };
+    const pre = runScript(r.script && r.script.req, { bru, req: reqApi, res: undefined, test });
+    // build
+    let url = interp(q.url, v); const ps = (r.params || []).filter(p => p.enabled !== false && p.type !== 'path');
+    if (ps.length && !url.includes('?')) url += '?' + ps.map(p => `${encodeURIComponent(interp(p.name, v))}=${encodeURIComponent(interp(p.value, v))}`).join('&');
+    (r.headers || []).filter(x => x.enabled !== false && x.name).forEach(x => { q.headers[interp(x.name, v)] = interp(x.value, v); });
+    let auth = r.auth || { mode: 'none' }; if (auth.mode === 'inherit') auth = c.auth || { mode: 'none' };
+    if (auth.mode === 'bearer') q.headers.Authorization = 'Bearer ' + interp((auth.bearer || {}).token, v);
+    if (auth.mode === 'basic') q.headers.Authorization = 'Basic ' + btoa(`${interp((auth.basic || {}).username, v)}:${interp((auth.basic || {}).password, v)}`);
+    const b = r.body || {};
+    if (b.mode === 'json') { q.body = interp(b.json, v); if (!Object.keys(q.headers).some(k => k.toLowerCase() === 'content-type')) q.headers['Content-Type'] = 'application/json'; }
+    if (b.mode === 'formUrlEncoded') { q.body = (b.formUrlEncoded || []).filter(x => x.enabled !== false).map(x => `${encodeURIComponent(interp(x.name, v))}=${encodeURIComponent(interp(x.value, v))}`).join('&'); if (!Object.keys(q.headers).some(k => k.toLowerCase() === 'content-type')) q.headers['Content-Type'] = 'application/x-www-form-urlencoded'; }
+    if (b.mode === 'text') q.body = interp(b.text, v);
+    const left = (url + J2(q.headers) + (q.body || '')).match(/\{\{\s*[\w.$-]+\s*\}\}/g);
+    tl.push({ k: 'req', t: `${q.method} ${url}`, h: q.headers, b: q.body });
+    let resp;
+    if (!/^https?:\/\//.test(url)) resp = { status: 0, error: left ? `Invalid URL: ${url}. These variables have no value: ${[...new Set(left)].join(', ')}. Select an environment or set them.` : `Invalid URL: ${url}`, headers: {}, ms: 0 };
+    else resp = AIC.request({ method: q.method, url, headers: q.headers, body: q.body, via: 'api-client' });
+    const body = resp.body; const status = resp.status;
+    const resApi = { status, body, headers: resp.headers, getStatus: () => status, getBody: () => body, getHeader: k => (resp.headers || {})[String(k).toLowerCase()], getHeaders: () => resp.headers, getResponseTime: () => resp.ms, responseTime: resp.ms };
+    const post = runScript(r.script && r.script.res, { bru, req: reqApi, res: resApi, test });
+    // assertions: "res.status eq 200", "res.body.access_token isDefined"
+    (r.assertions || []).filter(a => a.enabled !== false && a.name).forEach(a => { const got = String(a.name).replace(/^res\./, '').split('.').reduce((o, k) => o == null ? o : k === 'status' && o === resApi ? status : o[k], { status, body, headers: resp.headers });
+      const [op, ...rest] = String(a.value || '').trim().split(/\s+/); const want = interp(rest.join(' '), v); const num = x => isNaN(+x) ? x : +x;
+      const ok = { eq: got == num(want), neq: got != num(want), gt: got > +want, gte: got >= +want, lt: got < +want, lte: got <= +want, isDefined: got !== undefined, isUndefined: got === undefined, isNull: got === null, isEmpty: got == null || got === '' || (typeof got === 'object' && !Object.keys(got).length), isNotEmpty: !(got == null || got === ''), contains: String(JSON.stringify(got)).includes(want), isString: typeof got === 'string', isNumber: typeof got === 'number', isTruthy: !!got }[op]; // eslint-disable-line eqeqeq
+      results.push({ name: `assert: ${a.name} ${a.value}`, ok: !!ok, err: ok ? '' : `got ${JSON.stringify(got)}` }); });
+    const tst = runScript(r.tests, { bru, req: reqApi, res: resApi, test });
+    tl.push({ k: 'res', t: status ? `${status} ${STXT[status] || ''}` : 'Error', h: resp.headers, b: resp.error || body });
+    U.resp[it.uid] = { status, body, headers: resp.headers, ms: resp.ms, error: resp.error, size: typeof body === 'string' ? body.length : JSON.stringify(body || '').length, tl, results, logs: [...pre.logs, ...post.logs, ...tst.logs], at: Date.now() };
+    save();
+    if (window.PR) PR.emit('apic-send', { col: c.name, name: it.name, method: q.method, url, status, rg: q.headers['AI-Resource-Group'] || q.headers['ai-resource-group'] || '', body: String(q.body || '').slice(0, 3000), out: typeof body === 'object' ? JSON.stringify(body).slice(0, 3000) : String(body || '').slice(0, 1000), env: (envOf(c) || {}).name || '' });
+    render();
+  }
+  const STXT = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 412: 'Precondition Failed', 413: 'Payload Too Large', 500: 'Internal Server Error', 503: 'Service Unavailable' };
+
+  /* ---------- environments dialog ---------- */
+  function envDlg(c) {
+    const { d, close } = dialogShell(`Environments of ${c.name}`, 'wide');
+    let sel = c.env || (c.envs[0] || {}).uid;
+    const draw = () => {
+      const e = c.envs.find(x => x.uid === sel);
+      d.innerHTML = `<div class="ap-envd"><aside>${c.envs.map(x => `<a class="${x.uid === sel ? 'on' : ''}" data-e="${x.uid}">${esc(x.name)}</a>`).join('') || '<p class="muted small">No environments yet.</p>'}<ui5-button id="apEnvNew" icon="add" design="Transparent">Create</ui5-button></aside>
+        <section>${e ? `<div class="ap-envh"><ui5-input id="apEnvName" value="${esc(e.name)}"></ui5-input><span class="grow"></span><ui5-button id="apEnvKey" icon="key">Fill from a service key</ui5-button><ui5-button id="apEnvDel" design="Transparent" icon="delete" tooltip="Delete environment"></ui5-button></div>
+          <table class="ap-kv"><thead><tr><th></th><th>Name</th><th>Value</th><th>Secret</th><th></th></tr></thead><tbody>${e.variables.map((x, i) => `<tr><td><input type="checkbox" class="ev-on" data-i="${i}" ${x.enabled !== false ? 'checked' : ''}></td><td><input class="ev-n mono" data-i="${i}" value="${esc(x.name)}"></td><td><input class="ev-v mono" data-i="${i}" type="${x.secret ? 'password' : 'text'}" value="${esc(x.value)}"></td><td><input type="checkbox" class="ev-s" data-i="${i}" ${x.secret ? 'checked' : ''}></td><td><a class="ev-x" data-i="${i}" title="Delete">✕</a></td></tr>`).join('')}</tbody></table>
+          <ui5-button id="apEnvAdd" icon="add" design="Transparent">Add Variable</ui5-button>
+          <p class="muted small">Use a variable as {{name}} in a URL, header, body or auth field. A post-response script can set one with bru.setEnvVar("access_token", res.body.access_token).</p>` : '<p class="muted">Create an environment for your SAP AI Core keys.</p>'}</section></div>
+        <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" id="apEnvSave">Save</ui5-button><ui5-button id="apEnvUse" ${e ? '' : 'disabled'}>Save and Activate</ui5-button><ui5-button design="Transparent" id="apEnvClose">Close</ui5-button></div>`;
+      const keep = () => { if (!e) return; const n = $('#apEnvName', d); if (n) e.name = n.value.trim() || e.name; $$('.ev-n', d).forEach(i => { e.variables[+i.dataset.i].name = i.value.trim(); }); $$('.ev-v', d).forEach(i => { e.variables[+i.dataset.i].value = i.value; }); $$('.ev-on', d).forEach(i => { e.variables[+i.dataset.i].enabled = i.checked; }); $$('.ev-s', d).forEach(i => { e.variables[+i.dataset.i].secret = i.checked; }); e.variables = e.variables.filter(x => x.name || x.value); };
+      $$('[data-e]', d).forEach(a => a.addEventListener('click', () => { keep(); sel = a.dataset.e; draw(); }));
+      $('#apEnvNew', d).addEventListener('click', () => { keep(); const x = { uid: uid('e'), name: `env-${c.envs.length + 1}`, variables: [['ai_auth_url', ''], ['ai_api_url', ''], ['client_id', ''], ['client_secret', ''], ['resource_group', 'default'], ['access_token', '']].map(([n, v]) => ({ name: n, value: v, enabled: true, secret: n === 'client_secret' || n === 'access_token' })) }; c.envs.push(x); sel = x.uid; draw(); });
+      const add = $('#apEnvAdd', d); if (add) add.addEventListener('click', () => { keep(); e.variables.push({ name: '', value: '', enabled: true, secret: false }); draw(); });
+      $$('.ev-x', d).forEach(a => a.addEventListener('click', () => { keep(); e.variables.splice(+a.dataset.i, 1); draw(); }));
+      $$('.ev-s', d).forEach(i => i.addEventListener('change', () => { keep(); draw(); }));
+      const del = $('#apEnvDel', d); if (del) del.addEventListener('click', () => { c.envs = c.envs.filter(x => x !== e); if (c.env === e.uid) c.env = null; sel = (c.envs[0] || {}).uid; save(); draw(); });
+      const key = $('#apEnvKey', d); if (key) key.addEventListener('click', () => { keep(); keyPick(k => { const set = (n, v) => { const x = e.variables.find(y => y.name === n); if (x) x.value = v; else e.variables.push({ name: n, value: v, enabled: true, secret: /secret|token/.test(n) }); };
+        set('ai_auth_url', k.j.url); set('ai_api_url', k.j.serviceurls.AI_API_URL); set('client_id', k.j.clientid); set('client_secret', k.j.clientsecret); if (!e.variables.some(y => y.name === 'resource_group')) set('resource_group', 'default');
+        const rg = (e.variables.find(y => y.name === 'resource_group') || {}).value || 'default'; const ai = S.ai || { deployments: [], configs: [] };
+        const od = ai.deployments.find(x => x.rg === rg && x.status === 'RUNNING' && ((ai.configs.find(c2 => c2.id === x.config) || {}).scenario === 'orchestration'));
+        if (od) set('orchestration_service_url', `${k.j.serviceurls.AI_API_URL}/v2/inference/deployments/${od.id}`); else if (e.variables.some(y => y.name === 'orchestration_service_url')) set('orchestration_service_url', '');
+        draw(); toast(`Filled from ${k.key.name} (${k.sa.name})${od ? ` · orchestration deployment ${od.id} of ${rg}` : ` · no running orchestration deployment in ${rg}`}`); }); });
+      $('#apEnvSave', d).addEventListener('click', () => { keep(); save(); toast('Environment saved'); draw(); });
+      $('#apEnvUse', d).addEventListener('click', () => { keep(); c.env = sel; save(); close(); render(); if (window.PR) PR.emit('apic-env', { col: c.name, env: (envOf(c) || {}).name, vars: Object.fromEntries((envOf(c) || { variables: [] }).variables.map(x => [x.name, x.value])) }); toast('Environment activated'); });
+      $('#apEnvClose', d).addEventListener('click', () => { keep(); save(); close(); render(); });
+    };
+    draw();
+  }
+  function keyPick(fn) {
+    const ks = AIC.keys();
+    if (!ks.length) return infoDlg('No SAP AI Core service key', '<p>Create a service key for an SAP AI Core instance first: BTP Cockpit › your subaccount › Instances and Subscriptions › the SAP AI Core instance › <b>Create Service Key</b>.</p>', 'sm');
+    form({ title: 'Fill from a Service Key', size: 'sm', fields: [{ name: 'k', label: 'SAP AI Core service key', type: 'select', req: true, value: String(Math.max(0, ks.findIndex(k => k.key.name === ((window.PR && PR.L.aicoreKey) || 'aicore-practice-key')))), options: ks.map((k, i) => ({ v: String(i), l: `${k.key.name} · ${k.inst.name} · ${k.sa.name}` })) }], submit: 'Fill', onSubmit: v => fn(ks[+v.k]) });
+  }
+
+  /* ---------- code generation ---------- */
+  function genCode(c, it) {
+    const r = it.request; const v = vars(c, it); const url = interp(r.url, v); const hs = (r.headers || []).filter(x => x.enabled !== false).map(x => [interp(x.name, v), interp(x.value, v)]);
+    const auth = r.auth && r.auth.mode === 'bearer' ? [['Authorization', 'Bearer ' + interp(r.auth.bearer.token, v)]] : []; const all = auth.concat(hs);
+    const body = r.body.mode === 'json' ? interp(r.body.json, v) : r.body.mode === 'formUrlEncoded' ? r.body.formUrlEncoded.filter(x => x.enabled !== false).map(x => `${x.name}=${interp(x.value, v)}`).join('&') : '';
+    const curl = `curl -X ${r.method} '${url}'${all.map(([k, x]) => ` \\\n  -H '${k}: ${x}'`).join('')}${body ? ` \\\n  -d '${body.replace(/'/g, "'\\''")}'` : ''}`;
+    const py = `import requests\n\nresp = requests.request(\n    "${r.method}",\n    "${url}",\n    headers=${JSON.stringify(Object.fromEntries(all), null, 4).replace(/\n/g, '\n    ')},${body ? `\n    data=${JSON.stringify(body)},` : ''}\n)\nprint(resp.status_code)\nprint(resp.text)`;
+    infoDlg(`Generate Code: ${it.name}`, `<h4>curl</h4><pre class="ap-pre">${esc(curl)}</pre><h4>Python (requests)</h4><pre class="ap-pre">${esc(py)}</pre>`, 'wide');
+  }
+
+  /* ---------- the page ---------- */
+  function sidebar() {
+    const a = A(); const cur = a.cur;
+    const node = (c, it, path, depth) => {
+      if (it.type === 'folder') { const k = c.uid + ':' + it.uid; const open = !!U.open[k];
+        return `<div class="ap-n ap-f" style="padding-left:${depth * 14 + 8}px" data-cb="${cb(() => { U.open[k] = !open; render(); })}"><ui5-icon name="${open ? 'slim-arrow-down' : 'slim-arrow-right'}"></ui5-icon><ui5-icon name="folder-blank"></ui5-icon><span>${esc(it.name)}</span><a class="ap-more" data-cb="${cb((el, e) => { e.stopPropagation(); menu(el, c, it, path); })}">⋯</a></div>${open ? it.items.map((x, i) => node(c, x, path.concat(i), depth + 1)).join('') : ''}`; }
+      const m = (it.request.method || 'GET').toUpperCase();
+      return `<div class="ap-n ap-r ${cur === it.uid ? 'on' : ''}" style="padding-left:${depth * 14 + 26}px" data-req="${esc(it.name)}" data-cb="${cb(() => { a.cur = it.uid; save(); render(); })}"><span class="ap-m ap-m-${MCOL[m] || 'o'}">${m === 'DELETE' ? 'DEL' : m}</span><span>${esc(it.name)}</span><a class="ap-more" data-cb="${cb((el, e) => { e.stopPropagation(); menu(el, c, it, path); })}">⋯</a></div>`;
+    };
+    return `<aside class="ap-side"><div class="ap-sh"><b>Collections</b><span class="grow"></span><ui5-button id="apColMenu" design="Transparent" icon="overflow" tooltip="Create or import" data-cb="${cb(el => showMenu(el, [
+        { label: 'Create Collection', icon: 'add', fn: () => form({ title: 'Create Collection', size: 'sm', fields: [{ name: 'n', label: 'Name', req: true, value: 'my-collection' }], submit: 'Create', onSubmit: v => { const c = { uid: uid('c'), name: v.n.trim(), items: [], envs: [], env: null, vars: [] }; A().cols.push(c); U.open[c.uid] = true; save(); render(); } }) },
+        { label: 'Import Collection', icon: 'upload', fn: () => $('#apImport').click() },
+        { label: 'Add the MyBTP sample: SAP AI Core', icon: 'learning-assistant', fn: () => importCol(window.APIC_SAMPLE(), 'sap-ai-core-mybtp') }]))}"></ui5-button></div>
+      <input type="file" id="apImport" accept=".json,application/json" style="display:none" data-chg="${cb(el => { const f = el.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importCol(rd.result, f.name); rd.readAsText(f); el.value = ''; })}">
+      <div class="ap-tree">${a.cols.map(c => { const open = U.open[c.uid] !== false && (U.open[c.uid] || a.cols.length < 3);
+        return `<div class="ap-n ap-c" data-col="${esc(c.name)}" data-cb="${cb(() => { U.open[c.uid] = !open; render(); })}"><ui5-icon name="${open ? 'slim-arrow-down' : 'slim-arrow-right'}"></ui5-icon><ui5-icon name="product"></ui5-icon><b>${esc(c.name)}</b><a class="ap-more" data-cb="${cb((el, e) => { e.stopPropagation(); menu(el, c, null, []); })}">⋯</a></div>${open ? c.items.map((x, i) => node(c, x, [i], 1)).join('') : ''}`; }).join('') || `<div class="ap-empty"><p>No collections yet.</p><ui5-button id="apImportBtn" icon="upload" data-cb="${cb(() => $('#apImport').click())}">Import Collection</ui5-button><ui5-button id="apSample" icon="learning-assistant" data-cb="${cb(() => importCol(window.APIC_SAMPLE(), 'sap-ai-core-mybtp'))}">Add the SAP AI Core sample</ui5-button>
+        <p class="small muted">SAP's tutorials link a Bruno collection, for example <a href="https://raw.githubusercontent.com/sap-tutorials/Tutorials/master/tutorials/ai-core-orchestration-grounding/img/Bruno_config.json" target="_blank" rel="noopener">Bruno_config.json</a> of "Grounding in SAP AI Core". Download it and import it here.</p></div>`}</div></aside>`;
+  }
+  function menu(el, c, it, path) {
+    const items = [];
+    const addTo = list => [{ label: 'New Request', icon: 'add-document', fn: () => form({ title: 'New Request', size: 'sm', fields: [{ name: 'n', label: 'Request Name', req: true }, { name: 'm', label: 'Method', type: 'select', options: METHODS, value: 'GET' }, { name: 'u', label: 'URL', placeholder: '{{ai_api_url}}/v2/lm/scenarios' }], submit: 'Create', onSubmit: v => { const r = blankReq(v.n.trim()); r.request.method = v.m; r.request.url = v.u; r.request.auth = { mode: 'inherit' }; list.push(r); A().cur = r.uid; save(); render(); } }) },
+      { label: 'New Folder', icon: 'folder-blank', fn: () => form({ title: 'New Folder', size: 'sm', fields: [{ name: 'n', label: 'Folder Name', req: true }], submit: 'Create', onSubmit: v => { list.push({ uid: uid('f'), type: 'folder', name: v.n.trim(), items: [] }); save(); render(); } }) }];
+    if (!it) items.push(...addTo(c.items), { label: 'Environments…', icon: 'settings', fn: () => envDlg(c) }, { label: 'Collection Settings (Auth)', icon: 'locked', fn: () => colAuth(c) }, { label: 'Rename', icon: 'edit', fn: () => rename(c) }, { label: 'Export (Bruno JSON)', icon: 'download', fn: () => exportCol(c) }, { label: 'Remove', icon: 'delete', fn: () => confirmDlg('Remove Collection', `Remove <b>${esc(c.name)}</b> and its environments from the API client?`, () => { A().cols = A().cols.filter(x => x !== c); save(); render(); }, 'Remove', true) });
+    else if (it.type === 'folder') items.push(...addTo(it.items), { label: 'Rename', icon: 'edit', fn: () => rename(it) }, { label: 'Delete', icon: 'delete', fn: () => { listOf(c, path).splice(path[path.length - 1], 1); save(); render(); } });
+    else items.push({ label: 'Clone', icon: 'copy', fn: () => { const x = JSON.parse(JSON.stringify(it)); x.uid = uid('r'); x.name = it.name + ' copy'; listOf(c, path).splice(path[path.length - 1] + 1, 0, x); save(); render(); } }, { label: 'Generate Code', icon: 'source-code', fn: () => genCode(c, it) }, { label: 'Rename', icon: 'edit', fn: () => rename(it) }, { label: 'Delete', icon: 'delete', fn: () => { listOf(c, path).splice(path[path.length - 1], 1); save(); render(); } });
+    showMenu(el, items);
+  }
+  const rename = x => form({ title: 'Rename', size: 'sm', fields: [{ name: 'n', label: 'Name', req: true, value: x.name }], submit: 'Rename', onSubmit: v => { x.name = v.n.trim(); save(); render(); } });
+  const colAuth = c => form({ title: `Auth of ${c.name}`, size: 'sm', intro: 'Requests with Auth mode "inherit" use this.', fields: [{ name: 'mode', label: 'Mode', type: 'select', options: ['none', 'bearer'], value: (c.auth || {}).mode || 'none' }, { name: 't', label: 'Token', value: ((c.auth || {}).bearer || {}).token || '{{access_token}}' }], submit: 'Save', onSubmit: v => { c.auth = v.mode === 'bearer' ? { mode: 'bearer', bearer: { token: v.t } } : { mode: 'none' }; save(); render(); } });
+  function exportCol(c) { const d = { name: c.name, version: '1', items: c.items, environments: c.envs.map(e => ({ name: e.name, variables: e.variables.map(x => Object.assign({ type: 'text' }, x, { value: x.secret ? '' : x.value })) })) }; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([J2(d)], { type: 'application/json' })); a.download = c.name + '.json'; a.click(); }
+
+  const kvTable = (rows, cls, opt = {}) => `<table class="ap-kv"><thead><tr><th></th><th>${opt.k || 'Name'}</th><th>${opt.v || 'Value'}</th><th></th></tr></thead><tbody>${rows.map((x, i) => `<tr><td><input type="checkbox" class="${cls}-on" data-i="${i}" ${x.enabled !== false ? 'checked' : ''}></td><td><input class="${cls}-n mono" data-i="${i}" value="${esc(x.name)}"></td><td><input class="${cls}-v mono" data-i="${i}" value="${esc(x.value)}"></td><td><a class="${cls}-x ap-x" data-i="${i}">✕</a></td></tr>`).join('')}</tbody></table><ui5-button design="Transparent" icon="add" class="${cls}-add">Add</ui5-button>`;
+  function bindKv(root, cls, rows, onChange) {
+    $$(`.${cls}-n`, root).forEach(i => i.addEventListener('input', () => { rows[+i.dataset.i].name = i.value; onChange(); }));
+    $$(`.${cls}-v`, root).forEach(i => i.addEventListener('input', () => { rows[+i.dataset.i].value = i.value; onChange(); }));
+    $$(`.${cls}-on`, root).forEach(i => i.addEventListener('change', () => { rows[+i.dataset.i].enabled = i.checked; onChange(); }));
+    $$(`.${cls}-x`, root).forEach(a => a.addEventListener('click', () => { rows.splice(+a.dataset.i, 1); onChange(); render(); }));
+    $$(`.${cls}-add`, root).forEach(b => b.addEventListener('click', () => { rows.push({ name: '', value: '', enabled: true }); onChange(); render(); }));
+  }
+  function reqPane(c, it) {
+    const r = it.request; const tab = U.tab; const resp = U.resp[it.uid]; const v = vars(c, it);
+    const TABS = [['params', 'Params', r.params.length], ['body', 'Body', r.body.mode !== 'none' ? '•' : ''], ['headers', 'Headers', r.headers.length], ['auth', 'Auth', ''], ['vars', 'Vars', ((r.vars || {}).req || []).length], ['script', 'Script', (r.script.req || r.script.res) ? '•' : ''], ['assert', 'Assert', r.assertions.length], ['tests', 'Tests', r.tests ? '•' : ''], ['docs', 'Docs', '']];
+    let body = '';
+    if (tab === 'params') body = kvTable(r.params, 'pp', { k: 'Name', v: 'Value' }) + '<p class="muted small">Query parameters are added to the URL when it has no "?" yet.</p>';
+    if (tab === 'headers') body = kvTable(r.headers, 'hh', { k: 'Header', v: 'Value' }) + '<p class="muted small">SAP AI Core needs <span class="mono">AI-Resource-Group</span> on most paths, for example {{resource_group}}.</p>';
+    if (tab === 'body') body = `<div class="ap-row"><select id="apBodyMode">${['none', 'json', 'formUrlEncoded', 'text'].map(m => `<option value="${m}" ${r.body.mode === m ? 'selected' : ''}>${{ none: 'No Body', json: 'JSON', formUrlEncoded: 'Form URL Encoded', text: 'Text' }[m]}</option>`).join('')}</select>${r.body.mode === 'json' ? '<ui5-button design="Transparent" id="apPretty" icon="text-align-left">Prettify</ui5-button>' : ''}</div>`
+      + (r.body.mode === 'json' ? `<textarea id="apBodyJson" class="ap-code" spellcheck="false">${esc(r.body.json)}</textarea>` : r.body.mode === 'text' ? `<textarea id="apBodyText" class="ap-code" spellcheck="false">${esc(r.body.text)}</textarea>` : r.body.mode === 'formUrlEncoded' ? kvTable(r.body.formUrlEncoded, 'fb') : '<p class="muted">This request has no body.</p>');
+    if (tab === 'auth') { const a = r.auth || { mode: 'none' }; body = `<div class="ap-row"><label>Mode</label><select id="apAuthMode">${['inherit', 'none', 'bearer', 'basic'].map(m => `<option ${a.mode === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>`
+      + (a.mode === 'bearer' ? `<div class="ap-row"><label>Token</label><input id="apTok" class="mono" value="${esc((a.bearer || {}).token || '')}" placeholder="{{access_token}}"></div><p class="muted small">Sends Authorization: Bearer &lt;token&gt;. Get the token with the get_token request first.</p>` : a.mode === 'basic' ? `<div class="ap-row"><label>Username</label><input id="apBu" class="mono" value="${esc((a.basic || {}).username || '')}"></div><div class="ap-row"><label>Password</label><input id="apBp" class="mono" value="${esc((a.basic || {}).password || '')}"></div>` : a.mode === 'inherit' ? `<p class="muted small">Uses the collection's auth (${esc((c.auth || { mode: 'none' }).mode)}). Change it in the collection menu › Collection Settings.</p>` : '<p class="muted small">No Authorization header.</p>'); }
+    if (tab === 'vars') { r.vars.req = r.vars.req || []; body = kvTable(r.vars.req, 'vv') + '<p class="muted small">Pre-request variables override environment variables for this request.</p>'; }
+    if (tab === 'script') body = `<h4>Pre Request</h4><textarea id="apPre" class="ap-code sm" spellcheck="false" placeholder="req.setHeader('AI-Resource-Group', bru.getEnvVar('resource_group'));">${esc(r.script.req || '')}</textarea><h4>Post Response</h4><textarea id="apPost" class="ap-code sm" spellcheck="false" placeholder="if (res.getStatus() == 200) { bru.setEnvVar('access_token', res.body.access_token); }">${esc(r.script.res || '')}</textarea>`;
+    if (tab === 'assert') body = kvTable(r.assertions, 'as', { k: 'Expression', v: 'Operator and value' }) + '<p class="muted small">For example <span class="mono">res.status</span> with <span class="mono">eq 200</span>, or <span class="mono">res.body.access_token</span> with <span class="mono">isDefined</span>.</p>';
+    if (tab === 'tests') body = `<textarea id="apTests" class="ap-code" spellcheck="false" placeholder="test('status is 200', () => { expect(res.getStatus()).to.equal(200); });">${esc(r.tests || '')}</textarea>`;
+    if (tab === 'docs') body = `<textarea id="apDocs" class="ap-code sm" placeholder="Notes about this request (Markdown)">${esc(r.docs || '')}</textarea>`;
+    const st = resp ? resp.status : null;
+    const rbody = !resp ? '<div class="ap-ph"><ui5-icon name="paper-plane"></ui5-icon><p>Send the request to see the response.</p><p class="small muted">Ctrl+Enter sends.</p></div>'
+      : U.rtab === 'headers' ? `<table class="ap-kv ro"><tbody>${Object.entries(resp.headers || {}).map(([k, x]) => `<tr><td class="mono">${esc(k)}</td><td class="mono">${esc(x)}</td></tr>`).join('')}</tbody></table>`
+      : U.rtab === 'timeline' ? resp.tl.map(x => `<div class="ap-tl"><b>${x.k === 'req' ? '→' : '←'} ${esc(x.t)}</b><pre class="ap-pre">${esc(Object.entries(x.h || {}).map(([k, y]) => `${k}: ${/authorization/i.test(k) ? String(y).slice(0, 24) + '…' : y}`).join('\n'))}${x.b ? '\n\n' + esc(typeof x.b === 'string' ? x.b : J2(x.b)) : ''}</pre></div>`).join('')
+      : U.rtab === 'tests' ? (resp.results.map(t => `<div class="ap-test ${t.ok ? 'ok' : 'no'}">${t.ok ? '✔' : '✘'} ${esc(t.name)}${t.err ? ` <span class="muted">${esc(t.err)}</span>` : ''}</div>`).join('') || '<p class="muted">No tests or assertions.</p>') + (resp.logs.length ? `<h4>Console</h4><pre class="ap-pre">${esc(resp.logs.join('\n'))}</pre>` : '')
+      : resp.error ? `<div class="ap-err"><b>Error invoking remote method 'send-http-request'</b><pre class="ap-pre">${esc(resp.error)}</pre></div>` : `<pre class="ap-pre ap-json" id="apResp">${esc(typeof resp.body === 'string' ? resp.body || '(empty body)' : J2(resp.body))}</pre>`;
+    const left = (r.url.match(/\{\{\s*([\w.$-]+)\s*\}\}/g) || []).map(x => x.replace(/[{}\s]/g, '')).filter(k => v[k] == null);
+    return `<section class="ap-main"><div class="ap-top"><span class="ap-crumb">${esc(c.name)} › ${esc(it.name)}</span><span class="grow"></span>
+        <select id="apEnv" title="Environment">${['<option value="">No Environment</option>', ...c.envs.map(e => `<option value="${e.uid}" ${c.env === e.uid ? 'selected' : ''}>${esc(e.name)}</option>`)].join('')}</select><ui5-button id="apEnvCfg" design="Transparent" icon="settings" tooltip="Configure environments" data-cb="${cb(() => envDlg(c))}"></ui5-button></div>
+      <div class="ap-urlbar"><select id="apMethod" class="ap-m-${MCOL[r.method] || 'o'}">${METHODS.map(m => `<option ${r.method === m ? 'selected' : ''}>${m}</option>`).join('')}</select><input id="apUrl" class="mono" value="${esc(r.url)}" spellcheck="false" placeholder="Enter URL or paste a curl request"><ui5-button id="apSend" design="Emphasized" icon="paper-plane" data-cb="${cb(() => send(c, it))}">Send</ui5-button></div>
+      ${left.length ? `<div class="ap-warn">Variables without a value: ${left.map(k => `<span class="mono">${esc(k)}</span>`).join(', ')}. ${c.envs.length ? (c.env ? 'Set them in the environment.' : 'Select an environment.') : 'Create an environment (gear icon).'}</div>` : ''}
+      <div class="ap-split"><div class="ap-reqp"><div class="ap-tabs">${TABS.map(([k, l, n]) => `<a class="${tab === k ? 'on' : ''}" data-cb="${cb(() => { U.tab = k; render(); })}">${l}${n ? `<sup>${n}</sup>` : ''}</a>`).join('')}</div><div class="ap-tb">${body}</div></div>
+        <div class="ap-resp"><div class="ap-rhead">${resp ? `<span class="ap-st ${st >= 200 && st < 300 ? 'ok' : 'no'}">${st ? `${st} ${STXT[st] || ''}` : 'Error'}</span><span class="muted small">${resp.ms} ms · ${resp.size < 1024 ? resp.size + ' B' : (resp.size / 1024).toFixed(1) + ' KB'}</span>` : '<span class="muted">Response</span>'}<span class="grow"></span>
+          <div class="ap-tabs sm">${[['response', 'Response'], ['headers', 'Headers'], ['timeline', 'Timeline'], ['tests', `Tests${resp && resp.results.length ? ` ${resp.results.filter(x => x.ok).length}/${resp.results.length}` : ''}`]].map(([k, l]) => `<a class="${U.rtab === k ? 'on' : ''}" data-cb="${cb(() => { U.rtab = k; render(); })}">${l}</a>`).join('')}</div></div><div class="ap-rb">${rbody}</div></div></div></section>`;
+  }
+  function page(ctx) {
+    const a = A(); const f = a.cur && findItem(a.cur);
+    const main = f && f.it.type === 'http' ? reqPane(f.c, f.it) : `<section class="ap-main ap-home"><div><ui5-icon name="source-code" class="ap-logo"></ui5-icon><h2>API Client</h2><p>Call the SAP AI Core REST API with collections of requests, the way SAP's tutorials do with the Bruno client.</p>
+      <ol><li>Import SAP's Bruno collection, or add the MyBTP sample (<b>Collections ⋯</b>).</li><li>Open the collection's <b>Environments</b> and choose <b>Fill from a service key</b>: ai_auth_url, ai_api_url, client_id and client_secret come from your SAP AI Core service key (for example ${esc((window.PR && PR.L.aicoreKey) || 'aicore-practice-key')}).</li><li>Activate the environment, run <b>get_token</b> (its script stores access_token), then any other request.</li></ol>
+      <p class="muted small">MyBTP answers from its own SAP AI Core: what you create here appears in SAP AI Launchpad too.</p></div></section>`;
+    return { full: true, cls: 'ap-page', html: `<div class="ap-wrap">${sidebar()}${main}</div>`, after: () => bindPane(f) };
+  }
+  function bindPane(f) {
+    if (!f || f.it.type !== 'http') return; const { c, it } = f; const r = it.request; const root = $('.ap-main'); if (!root) return;
+    const sv = () => { clearTimeout(U.st); U.st = setTimeout(save, 300); };
+    const on = (id, ev, fn) => { const el = $('#' + id, root); if (el) el.addEventListener(ev, () => { fn(el); sv(); }); };
+    on('apUrl', 'input', el => { r.url = el.value.trim(); }); on('apUrl', 'change', () => render());
+    $('#apUrl', root).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(c, it); } });
+    on('apMethod', 'change', el => { r.method = el.value; render(); });
+    on('apEnv', 'change', el => { c.env = el.value || null; save(); render(); });
+    on('apBodyMode', 'change', el => { r.body.mode = el.value; render(); });
+    on('apBodyJson', 'input', el => { r.body.json = el.value; }); on('apBodyText', 'input', el => { r.body.text = el.value; });
+    const pr = $('#apPretty', root); if (pr) pr.addEventListener('click', () => { try { r.body.json = J2(JSON.parse(r.body.json)); save(); render(); } catch (e) { toast('The body is not valid JSON: ' + e.message); } });
+    on('apAuthMode', 'change', el => { r.auth = { mode: el.value }; if (el.value === 'bearer') r.auth.bearer = { token: '{{access_token}}' }; if (el.value === 'basic') r.auth.basic = { username: '', password: '' }; render(); });
+    on('apTok', 'input', el => { r.auth.bearer = { token: el.value }; }); on('apBu', 'input', el => { r.auth.basic.username = el.value; }); on('apBp', 'input', el => { r.auth.basic.password = el.value; });
+    on('apPre', 'input', el => { r.script.req = el.value; }); on('apPost', 'input', el => { r.script.res = el.value; }); on('apTests', 'input', el => { r.tests = el.value; }); on('apDocs', 'input', el => { r.docs = el.value; });
+    bindKv(root, 'pp', r.params, sv); bindKv(root, 'hh', r.headers, sv); bindKv(root, 'fb', r.body.formUrlEncoded, sv); bindKv(root, 'vv', (r.vars.req = r.vars.req || []), sv);
+    // assertions keep the Bruno shape { name, value, enabled }
+    bindKv(root, 'as', r.assertions, sv);
+    $$('.ap-code', root).forEach(t => t.addEventListener('keydown', e => { if (e.key === 'Tab') { e.preventDefault(); const s = t.selectionStart; t.value = t.value.slice(0, s) + '  ' + t.value.slice(t.selectionEnd); t.selectionStart = t.selectionEnd = s + 2; t.dispatchEvent(new Event('input')); } }));
+    root.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(c, it); } });
+  }
+  Products['api-client'] = { title: 'API Client', homeHash: H(), page };
+  window.APIC = { importCol, send: uidv => { const f = findItem(uidv); if (f) send(f.c, f.it); }, findItem, vars };
+
+  /* ---------- the MyBTP sample collection: the requests of SAP's AI Core tutorials ---------- */
+  function AIC_SAMPLE_COL() {
+    window.APIC_SAMPLE = () => {
+      const B = { mode: 'bearer', bearer: { token: '{{access_token}}' } }; const RG = [{ name: 'AI-Resource-Group', value: '{{resource_group}}', enabled: true }];
+      const R = (name, method, url, o = {}) => ({ type: 'http', name, request: Object.assign({ url, method, headers: o.rg === false ? [] : RG.map(x => Object.assign({}, x)), params: [], body: o.json ? { mode: 'json', json: J2(o.json) } : { mode: 'none' }, script: o.script || {}, vars: {}, assertions: o.assert || [], tests: '', docs: o.docs || '', auth: o.auth || B }) });
+      const F = (name, items) => ({ type: 'folder', name, items });
+      return { name: 'sap-ai-core-mybtp', version: '1', items: [
+        { type: 'http', name: 'get_token', request: { url: '{{ai_auth_url}}/oauth/token', method: 'POST', headers: [{ name: 'Content-Type', value: 'application/x-www-form-urlencoded', enabled: true }], params: [], body: { mode: 'formUrlEncoded', formUrlEncoded: [{ name: 'grant_type', value: 'client_credentials', enabled: true }, { name: 'client_id', value: '{{client_id}}', enabled: true }, { name: 'client_secret', value: '{{client_secret}}', enabled: true }] },
+          script: { res: 'if (res.getStatus() == 200) {\n  bru.setEnvVar("access_token", res.body.access_token);\n}' }, vars: {}, assertions: [{ name: 'res.status', value: 'eq 200', enabled: true }], tests: '', docs: 'Client credentials grant against the token URL of the service key (url + /oauth/token). The script stores the token in access_token.', auth: { mode: 'none' } } },
+        R('health', 'GET', '{{ai_api_url}}/api/v1/healthz', { rg: false }),
+        F('01_resource_group', [R('create', 'POST', '{{ai_api_url}}/v2/admin/resourceGroups', { rg: false, json: { resourceGroupId: '{{resource_group}}', labels: [{ key: 'ext.ai.sap.com/document-grounding', value: 'true' }] } }), R('get', 'GET', '{{ai_api_url}}/v2/admin/resourceGroups', { rg: false }), R('get_by_id', 'GET', '{{ai_api_url}}/v2/admin/resourceGroups/{{resource_group}}', { rg: false }), R('delete_by_id', 'DELETE', '{{ai_api_url}}/v2/admin/resourceGroups/{{resource_group}}', { rg: false })]),
+        F('02_deployments', [R('get_scenario', 'GET', '{{ai_api_url}}/v2/lm/scenarios'), R('get_scenario_executable', 'GET', '{{ai_api_url}}/v2/lm/scenarios/orchestration/executables'),
+          R('create_configuration', 'POST', '{{ai_api_url}}/v2/lm/configurations', { json: { name: 'orchestration-config', executableId: 'orchestration', scenarioId: 'orchestration', parameterBindings: [] } }), R('get_configuration', 'GET', '{{ai_api_url}}/v2/lm/configurations'),
+          R('create_deployment', 'POST', '{{ai_api_url}}/v2/lm/deployments', { json: { configurationId: '<CONFIGURATION_ID>' } }), R('get_deployment', 'GET', '{{ai_api_url}}/v2/lm/deployments'), R('get_deployment_id', 'GET', '{{ai_api_url}}/v2/lm/deployments/<DEPLOYMENT_ID>'),
+          R('stop_deployment_id', 'PATCH', '{{ai_api_url}}/v2/lm/deployments/<DEPLOYMENT_ID>', { json: { targetStatus: 'STOPPED' } }), R('delete_deployment_id', 'DELETE', '{{ai_api_url}}/v2/lm/deployments/<DEPLOYMENT_ID>')]),
+        F('03_generic_secret', [R('create', 'POST', '{{ai_api_url}}/v2/admin/secrets', { json: { name: 'grounding-practice-docs', data: { type: 'SFRUUA==', description: 'U2hhcmVQb2ludCBkb2N1bWVudHM=', url: 'aHR0cHM6Ly9ncmFwaC5taWNyb3NvZnQuY29t', clientId: 'Y2xpZW50LWlk', clientSecret: 'c2VjcmV0', tokenServiceURL: 'aHR0cHM6Ly9sb2dpbi5taWNyb3NvZnRvbmxpbmUuY29t', authentication: 'T0F1dGgyQ2xpZW50Q3JlZGVudGlhbHM=' }, labels: [{ key: 'ext.ai.sap.com/document-grounding', value: 'true' }, { key: 'ext.ai.sap.com/documentRepositoryType', value: 'MSSharePoint' }] }, docs: 'Every value in data is base64 encoded.' }),
+          R('get_all', 'GET', '{{ai_api_url}}/v2/admin/secrets'), R('delete', 'DELETE', '{{ai_api_url}}/v2/admin/secrets/grounding-practice-docs')]),
+        F('04_pipeline', [R('create_pipeline', 'POST', '{{ai_api_url}}{{common_endpoint}}/pipelines', { json: { type: 'MSSharePoint', configuration: { destination: 'grounding-practice-docs', sharePoint: { site: { name: 'hr-site', includePaths: ['Shared Documents/Policies'] } } } } }),
+          R('get_all_pipelines', 'GET', '{{ai_api_url}}{{common_endpoint}}/pipelines'), R('get_pipeline_status_by_pipeline_id', 'GET', '{{ai_api_url}}{{common_endpoint}}/pipelines/<PIPELINE_ID>/status'), R('delete_pipeline_by_pipeline_id', 'DELETE', '{{ai_api_url}}{{common_endpoint}}/pipelines/<PIPELINE_ID>')]),
+        F('05_orchestration', [R('completion', 'POST', '{{orchestration_service_url}}/completion', { json: { orchestration_config: { module_configurations: { grounding_module_config: { type: 'document_grounding_service', config: { filters: [{ id: 'filter1', data_repositories: ['*'], search_config: { max_chunk_count: 5 }, data_repository_type: 'vector' }], input_params: ['groundingRequest'], output_param: 'groundingOutput' } }, llm_module_config: { model_name: 'gpt-4o', model_params: {}, model_version: 'latest' }, templating_module_config: { template: [{ role: 'user', content: 'Using only the provided context, answer the request. If the context has no answer, say so.\nRequest: {{ ?groundingRequest }}\nContext: {{ ?groundingOutput }}' }], defaults: {} } } }, input_params: { groundingRequest: 'How many days of annual leave do I get?' } } }),
+          R('completion_v2', 'POST', '{{orchestration_service_url}}/v2/completion', { json: { config: { modules: { prompt_templating: { prompt: { template: [{ role: 'system', content: 'You are a helpful assistant.' }, { role: 'user', content: 'Tell me about {{?city}}' }] }, model: { name: 'gpt-4o-mini', params: { max_tokens: 300 } } }, masking: { providers: [{ type: 'sap_data_privacy_integration', method: 'anonymization', entities: [{ type: 'profile-email' }, { type: 'profile-person' }] }] }, filtering: { input: { filters: [{ type: 'azure_content_safety', config: { hate: 2, self_harm: 2, sexual: 2, violence: 2 } }] } } } }, placeholder_values: { city: 'Paris' } } }),
+          R('get_foundation_models', 'GET', '{{ai_api_url}}/v2/lm/scenarios/foundation-models/models', { rg: false })]),
+        F('06_vector', [R('create_collections', 'POST', '{{ai_api_url}}{{common_endpoint}}/vector/collections', { json: { title: 'joule-facts', embeddingConfig: { modelName: 'text-embedding-3-small' }, metadata: [{ key: 'purpose', value: ['practice'] }] } }), R('get_all_collections', 'GET', '{{ai_api_url}}{{common_endpoint}}/vector/collections'),
+          R('create_documents', 'POST', '{{ai_api_url}}{{common_endpoint}}/vector/collections/<COLLECTION_ID>/documents', { json: { documents: [{ metadata: [{ key: 'url', value: ['https://example.com/joule'] }], chunks: [{ content: 'Joule is the AI copilot of SAP that understands your business data and processes.', metadata: [{ key: 'index', value: ['1'] }] }, { content: 'Joule works across SAP applications such as SAP S/4HANA Cloud and SAP SuccessFactors.', metadata: [{ key: 'index', value: ['2'] }] }] }] } }),
+          R('get_all_documents_by_collection_id', 'GET', '{{ai_api_url}}{{common_endpoint}}/vector/collections/<COLLECTION_ID>/documents'),
+          R('search', 'POST', '{{ai_api_url}}{{common_endpoint}}/vector/search', { json: { query: 'Is Joule an AI copilot?', filters: [{ id: 'f1', collectionIds: ['<COLLECTION_ID>'], configuration: { maxChunkCount: 3 }, collectionMetadata: [], documentMetadata: [], chunkMetadata: [] }] } }),
+          R('delete_collection_by_id', 'DELETE', '{{ai_api_url}}{{common_endpoint}}/vector/collections/<COLLECTION_ID>')]),
+        F('07_retrieval', [R('dataRepositories', 'GET', '{{ai_api_url}}{{common_endpoint}}/retrieval/dataRepositories'), R('retrieval_vector', 'POST', '{{ai_api_url}}{{common_endpoint}}/retrieval/search', { json: { query: 'Is Joule an AI copilot?', filters: [{ id: 'f1', searchConfiguration: { maxChunkCount: 2 }, dataRepositories: ['*'], dataRepositoryType: 'vector', dataRepositoryMetadata: [], documentMetadata: [], chunkMetadata: [] }] } })]),
+        F('08_prompt_registry', [R('create_template', 'POST', '{{ai_api_url}}/v2/lm/promptTemplates', { json: { name: 'travel-guide', version: '1.0.0', scenario: 'orchestration', spec: { template: [{ role: 'system', content: 'You are a travel guide.' }, { role: 'user', content: 'Plan {{?days}} days in {{?city}}.' }], defaults: { days: '3' } } } }), R('list_templates', 'GET', '{{ai_api_url}}/v2/lm/promptTemplates'),
+          R('substitution', 'POST', '{{ai_api_url}}/v2/lm/promptTemplates/<TEMPLATE_ID>/substitution', { json: { inputParams: { city: 'Lisbon' } } })]),
+      ], environments: [{ name: 'mybtp-practice', variables: [['ai_auth_url', ''], ['ai_api_url', ''], ['client_id', ''], ['client_secret', ''], ['resource_group', 'grounding-practice'], ['common_endpoint', '/v2/lm/document-grounding'], ['orchestration_service_url', '{{ai_api_url}}/v2/inference/deployments/<DEPLOYMENT_ID>'], ['access_token', '']].map(([name, value]) => ({ name, value, enabled: true, secret: /secret|token/.test(name) })) }] };
+    };
+  }
+})();

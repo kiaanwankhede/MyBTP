@@ -4025,3 +4025,62 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .pa-flink { max-width: 40rem; margin: 4rem auto; padding: 2rem; background: var(--sapGroup_ContentBackground, #fff); border-radius: .75rem; box-shadow: var(--sapContent_Shadow1); text-align: center; }
 .pr-mini { border-collapse: collapse; margin: .3rem 0; font-size: .8rem; }
 .pr-mini th, .pr-mini td { border: 1px solid var(--sapList_BorderColor, #e5e5e5); padding: .15rem .4rem; text-align: left; }
+/* API client (Bruno style) */
+.ap-page { padding: 0 !important; }
+.ap-wrap { display: flex; height: calc(100vh - 3.25rem); background: var(--sapBackgroundColor); font-size: .8125rem; }
+.ap-side { width: 17rem; flex: none; border-right: 1px solid var(--sapList_BorderColor, #e5e5e5); background: var(--sapGroup_ContentBackground, #fff); display: flex; flex-direction: column; }
+.ap-sh { display: flex; align-items: center; padding: .4rem .5rem .4rem .75rem; border-bottom: 1px solid var(--sapList_BorderColor, #e5e5e5); }
+.ap-tree { overflow: auto; flex: 1; padding: .25rem 0; }
+.ap-n { display: flex; align-items: center; gap: .35rem; padding: .28rem .5rem; cursor: pointer; white-space: nowrap; }
+.ap-n:hover { background: var(--sapList_Hover_Background, #f5f5f5); }
+.ap-n.on { background: var(--sapList_SelectionBackgroundColor, #ebf5fe); }
+.ap-n span:not(.ap-m) { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.ap-n ui5-icon { width: .8rem; height: .8rem; flex: none; color: var(--sapContent_IconColor); }
+.ap-c b { flex: 1; }
+.ap-more { opacity: 0; padding: 0 .3rem; color: var(--sapContent_LabelColor); }
+.ap-n:hover .ap-more { opacity: 1; }
+.ap-m { font: 600 .65rem/1 monospace; width: 2.4rem; flex: none; }
+.ap-m-g { color: #188918; } .ap-m-p { color: #c35500; } .ap-m-u { color: #0070f2; } .ap-m-d { color: #bb0000; } .ap-m-o { color: #6a6d70; }
+.ap-empty { padding: 1rem; display: flex; flex-direction: column; gap: .5rem; }
+.ap-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ap-home { align-items: center; justify-content: center; } .ap-home > div { max-width: 36rem; } .ap-logo { width: 3rem; height: 3rem; color: var(--sapBrandColor); }
+.ap-top { display: flex; align-items: center; gap: .5rem; padding: .4rem .75rem; border-bottom: 1px solid var(--sapList_BorderColor, #e5e5e5); background: var(--sapGroup_ContentBackground, #fff); }
+.ap-top select, .ap-row select { height: 1.9rem; border: 1px solid var(--sapField_BorderColor, #bfbfbf); border-radius: .25rem; padding: 0 .4rem; background: var(--sapField_Background, #fff); color: var(--sapTextColor); }
+.ap-crumb { color: var(--sapContent_LabelColor); }
+.ap-urlbar { display: flex; gap: .4rem; padding: .6rem .75rem; background: var(--sapGroup_ContentBackground, #fff); }
+.ap-urlbar select { font: 600 .8rem monospace; border: 1px solid var(--sapField_BorderColor, #bfbfbf); border-radius: .25rem; background: var(--sapField_Background); }
+.ap-urlbar input { flex: 1; border: 1px solid var(--sapField_BorderColor, #bfbfbf); border-radius: .25rem; padding: 0 .6rem; height: 2.25rem; background: var(--sapField_Background, #fff); color: var(--sapTextColor); }
+.ap-warn { margin: 0 .75rem .4rem; padding: .3rem .6rem; border-radius: .25rem; background: var(--sapWarningBackground, #fff3b8); font-size: .75rem; }
+.ap-split { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--sapList_BorderColor, #e5e5e5); }
+.ap-reqp, .ap-resp { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--sapGroup_ContentBackground, #fff); }
+.ap-resp { border-left: 1px solid var(--sapList_BorderColor, #e5e5e5); }
+.ap-tabs { display: flex; gap: .9rem; padding: 0 .75rem; border-bottom: 1px solid var(--sapList_BorderColor, #e5e5e5); }
+.ap-tabs a { padding: .5rem 0; cursor: pointer; color: var(--sapContent_LabelColor); border-bottom: 2px solid transparent; }
+.ap-tabs a.on { color: var(--sapTextColor); border-color: var(--sapBrandColor, #0070f2); }
+.ap-tabs sup { color: var(--sapBrandColor); margin-left: .15rem; }
+.ap-tabs.sm { border: 0; padding: 0; gap: .7rem; }
+.ap-tb, .ap-rb { flex: 1; overflow: auto; padding: .6rem .75rem; }
+.ap-rhead { display: flex; align-items: center; gap: .6rem; padding: .3rem .75rem; border-bottom: 1px solid var(--sapList_BorderColor, #e5e5e5); min-height: 2.2rem; }
+.ap-st { font-weight: 700; } .ap-st.ok { color: #188918; } .ap-st.no { color: #bb0000; }
+.ap-code { width: 100%; min-height: 16rem; box-sizing: border-box; font: .78rem/1.45 monospace; border: 1px solid var(--sapField_BorderColor, #bfbfbf); border-radius: .25rem; padding: .5rem; background: var(--sapField_Background, #fff); color: var(--sapTextColor); resize: vertical; }
+.ap-code.sm { min-height: 7rem; }
+.ap-pre { font: .76rem/1.45 monospace; white-space: pre-wrap; word-break: break-all; margin: 0; }
+.ap-kv { width: 100%; border-collapse: collapse; margin-bottom: .3rem; }
+.ap-kv th { text-align: left; font-weight: 400; color: var(--sapContent_LabelColor); padding: .2rem .3rem; }
+.ap-kv td { padding: .1rem .2rem; border-top: 1px solid var(--sapList_BorderColor, #eee); }
+.ap-kv input:not([type=checkbox]) { width: 100%; box-sizing: border-box; border: 0; background: transparent; padding: .3rem; color: var(--sapTextColor); }
+.ap-kv input:not([type=checkbox]):focus { outline: 1px solid var(--sapBrandColor); }
+.ap-x { cursor: pointer; color: var(--sapContent_LabelColor); }
+.ap-row { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; } .ap-row label { width: 6rem; color: var(--sapContent_LabelColor); }
+.ap-row input { flex: 1; border: 1px solid var(--sapField_BorderColor, #bfbfbf); border-radius: .25rem; padding: .35rem; background: var(--sapField_Background); color: var(--sapTextColor); }
+.ap-ph { text-align: center; margin-top: 4rem; color: var(--sapContent_LabelColor); } .ap-ph ui5-icon { width: 2.5rem; height: 2.5rem; }
+.ap-tl { margin-bottom: .8rem; } .ap-test.ok { color: #188918; } .ap-test.no { color: #bb0000; } .ap-test { padding: .2rem 0; }
+.ap-err { color: #bb0000; }
+.ap-envd { display: flex; gap: 1rem; min-height: 18rem; } .ap-envd aside { width: 11rem; display: flex; flex-direction: column; gap: .2rem; border-right: 1px solid var(--sapList_BorderColor, #eee); padding-right: .5rem; }
+.ap-envd aside a { padding: .35rem .5rem; border-radius: .25rem; cursor: pointer; } .ap-envd aside a.on { background: var(--sapList_SelectionBackgroundColor, #ebf5fe); }
+.ap-envd section { flex: 1; } .ap-envh { display: flex; gap: .5rem; align-items: center; margin-bottom: .5rem; }
+.ap-top select { width: auto; flex: none; max-width: 15rem; min-width: 9rem; }
+.ap-urlbar select { flex: none; width: 6.5rem; height: 2.25rem; padding: 0 .4rem; }
+.ap-urlbar input { width: auto; min-width: 0; flex: 1 1 auto; }
+.ap-urlbar ui5-button, .ap-top ui5-button, .ap-tb ui5-button { flex: none; min-width: max-content; }
+.ap-tb > .ap-row select { flex: 1; }

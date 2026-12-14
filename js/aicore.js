@@ -24,6 +24,10 @@
   function handle(method, path, rg, bodyText) {
     let body = {}; if (bodyText.trim()) { try { body = JSON.parse(bodyText); } catch (e) { return [400, { error: { code: '400', message: 'Request body is not valid JSON' } }]; } }
     if (!C.token) return [401, { error: 'Unauthorized. Get a token first (step 1).' }];
+    return window.AIC ? AIC.core(method, path, rg, body) : legacy(method, path, rg, body);
+  }
+  // AI API v2 paths the console had first; AIC.core (aic-api.js) answers the newer ones and falls back to these
+  function legacy(method, path, rg, body) {
     const p = path.split('?')[0]; const seg = p.split('/').filter(Boolean);
     const inRg = l => l.filter(x => x.rg === rg);
     if (!ai().rgs.some(r => r.id === rg) && !p.startsWith('/v2/admin')) return [404, { error: { code: '404', message: `Resource group ${rg} not found` } }];
@@ -86,6 +90,7 @@
     if (p === '/v2/lm/promptTemplates' && method === 'GET') { const l = ai().templates.filter(t => t.rg === rg || t.access === 'Tenant'); return [200, { count: l.length, resources: l.map(t => ({ id: t.id, name: t.name, version: t.version, scenario: t.scenario, spec: { template: t.messages } })) }]; }
     return [404, { error: { message: `No dummy handler for ${method} ${p}. Pick a preset to see what is supported.` } }];
   }
+  if (window.AIC) AIC.legacy = legacy;
   function page() {
     const c = S.ai.connections[0];
     const pre = PRESETS[C.preset];
