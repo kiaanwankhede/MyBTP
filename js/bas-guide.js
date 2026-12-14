@@ -152,6 +152,109 @@ module.exports = class RagService extends cds.ApplicationService {
   }
 };
 `;
+  const RAG_SRV2 = ns => RAG_SRV(ns).replace("  action   loadDocuments() returns Integer;", `  type Answer {
+    answer  : LargeString;
+    sources : array of String;
+  }
+
+  action   loadDocuments() returns Integer;
+  function ask(question : String) returns Answer;
+  function askGrounded(question : String) returns Answer;`);
+  const RAG_JS2 = ns => `const cds = require('@sap/cds');
+const fs = require('fs');
+const path = require('path');
+const { OrchestrationClient, OrchestrationEmbeddingClient, buildDocumentGroundingConfig } = require('@sap-ai-sdk/orchestration');
+
+const embedder = new OrchestrationEmbeddingClient(
+  { embeddings: { model: { name: 'text-embedding-3-small' } } },
+  { resourceGroup: 'default' }
+);
+
+// RAG with our own vectors: the chunks found in SAP HANA Cloud go into {{?context}}
+const chat = new OrchestrationClient({
+  promptTemplating: {
+    model: { name: 'gpt-4o-mini', params: { temperature: 0 } },
+    prompt: {
+      template: [
+        { role: 'system', content: 'You answer questions about company documents in two sentences. Use only the context. If the context does not contain the answer, say that you do not know.' },
+        { role: 'user', content: 'Context:\\n{{?context}}\\n\\nQuestion: {{?question}}' }
+      ]
+    }
+  }
+}, { resourceGroup: 'default' });
+
+// RAG with the grounding module: orchestration searches the data repositories of
+// resource group "grounding" (SAP AI Launchpad > Grounding Management) and fills {{?groundingOutput}}
+const groundedChat = new OrchestrationClient({
+  promptTemplating: {
+    model: { name: 'gpt-4o-mini' },
+    prompt: {
+      template: [
+        { role: 'system', content: 'Answer in two sentences using only the context. If you are not sure, say that you do not know.' },
+        { role: 'user', content: 'Question: {{?groundingRequest}}\\nContext: {{?groundingOutput}}' }
+      ]
+    }
+  },
+  grounding: buildDocumentGroundingConfig({
+    placeholders: { input: ['groundingRequest'], output: 'groundingOutput' },
+    filters: [{ id: 'all-repositories', data_repository_type: 'vector', data_repositories: ['*'] }]
+  })
+}, { resourceGroup: 'grounding' });
+
+module.exports = class RagService extends cds.ApplicationService {
+  init() {
+    const DocumentChunks = '${ns ? ns + '.' : ''}DocumentChunks';
+
+    const findChunks = async (question, top = 3) => {
+      const response = await embedder.embed({ input: question, type: 'query' });
+      const vector = JSON.stringify(response.getEmbeddings()[0].embedding);
+      return SELECT.from(DocumentChunks)
+        .columns('source', 'text', \`cosine_similarity(embedding, to_real_vector('\${vector}')) as score\`)
+        .orderBy('score desc')
+        .limit(top);
+    };
+
+    this.on('loadDocuments', async () => {
+      const dir = path.join(__dirname, '../db/docs');
+      const chunks = [];
+      for (const file of fs.readdirSync(dir)) {
+        const text = fs.readFileSync(path.join(dir, file), 'utf8');
+        text.split(/\\n\\s*\\n/).map(p => p.trim()).filter(p => p.length > 40 && !p.startsWith('#'))
+          .forEach(p => chunks.push({ source: file, text: p }));
+      }
+      const response = await embedder.embed({ input: chunks.map(c => c.text), type: 'document' });
+      response.getEmbeddings().forEach(e => { chunks[e.index].embedding = JSON.stringify(e.embedding); });
+      await DELETE.from(DocumentChunks);
+      await INSERT.into(DocumentChunks).entries(chunks);
+      return chunks.length;
+    });
+
+    this.on('search', async req => {
+      if (!req.data.question) return req.reject(400, 'Please pass a question.');
+      return findChunks(req.data.question);
+    });
+
+    this.on('ask', async req => {
+      const { question } = req.data;
+      if (!question) return req.reject(400, 'Please pass a question.');
+      const chunks = (await findChunks(question)).filter(c => c.score > 0.2);
+      const context = chunks.map(c => c.text).join('\\n');
+      const response = await chat.chatCompletion({ placeholderValues: { context, question } });
+      console.log('RAG', JSON.stringify({ question, chunks: chunks.length, tokens: response.getTokenUsage().total_tokens }));
+      return { answer: response.getContent(), sources: [...new Set(chunks.map(c => c.source))] };
+    });
+
+    this.on('askGrounded', async req => {
+      const { question } = req.data;
+      if (!question) return req.reject(400, 'Please pass a question.');
+      const response = await groundedChat.chatCompletion({ placeholderValues: { groundingRequest: question } });
+      return { answer: response.getContent(), sources: ['grounding module (resource group grounding)'] };
+    });
+
+    return super.init();
+  }
+};
+`;
   const nsOf = (sp, root) => (/^\s*namespace\s+([\w.]+)\s*;/m.exec(sp.fs[root + '/db/schema.cds'] || '') || [])[1] || '';
   BAS.ragSnippet = (sp, root, part) => {
     const ns = nsOf(sp, root);
@@ -160,6 +263,9 @@ module.exports = class RagService extends cds.ApplicationService {
       FS.write(sp, root + '/db/rag.cds', RAG_CDS(ns)); FS.write(sp, root + '/srv/rag-service.cds', RAG_SRV(ns)); save(); BAS.onSave(sp, root + '/srv/rag-service.cds'); BAS.openFile(sp, root + '/db/rag.cds'); return;
     }
     if (part === 'handler') { if (!FS.isFile(sp, root + '/srv/rag-service.cds')) { toast('Insert the data model first (step 2)'); return; } FS.write(sp, root + '/srv/rag-service.js', RAG_JS(ns)); save(); BAS.onSave(sp, root + '/srv/rag-service.js'); BAS.openFile(sp, root + '/srv/rag-service.js'); return; }
+    if (part === 'ask') { if (!FS.isFile(sp, root + '/srv/rag-service.js')) { toast('Do the guide "Store documents as vectors in SAP HANA Cloud and search them" first'); return; } FS.write(sp, root + '/srv/rag-service.cds', RAG_SRV2(ns)); FS.write(sp, root + '/srv/rag-service.js', RAG_JS2(ns)); save(); BAS.onSave(sp, root + '/srv/rag-service.js'); BAS.openFile(sp, root + '/srv/rag-service.js'); return; }
+    if (part === 'http2') { const p = root + '/test/ask.http'; FS.write(sp, p, `@server = http://localhost:4004\n\n### RAG with our own vectors in SAP HANA Cloud\nGET {{server}}/odata/v4/rag/ask(question='How many vacation days can I carry over')\n\n### A question the documents do not answer\nGET {{server}}/odata/v4/rag/ask(question='What is the price of a coffee in the canteen')\n\n### RAG with the grounding module (data repositories of resource group grounding)\nGET {{server}}/odata/v4/rag/askGrounded(question='How many vacation days do I get')\n`); save(); BAS.openFile(sp, p); return; }
+    if (part === 'mta') { const f = root + '/mta.yaml'; if (!FS.isFile(sp, f)) { toast('Run cds add xsuaa,mta first'); return; } let y = sp.fs[f]; if (!/service-name:\s*aicore/.test(y)) { y = y.replace(/(\n  - name: [\w-]+-srv[\s\S]*?\n    requires:\n)/, '$1      - name: aicore\n'); y = y.replace(/\nresources:\n/, '\nresources:\n  - name: aicore\n    type: org.cloudfoundry.existing-service\n    parameters:\n      service-name: aicore\n'); } FS.write(sp, f, y); save(); BAS.openFile(sp, f); return; }
     if (part === 'http') { const p = root + '/test/rag.http'; FS.write(sp, p, `@server = http://localhost:4004\n\n### 1. Embed the documents in db/docs and store them\nPOST {{server}}/odata/v4/rag/loadDocuments\nContent-Type: application/json\n\n{}\n\n### 2. The stored chunks (without the vectors)\nGET {{server}}/odata/v4/rag/DocumentChunks?$select=source,text\n\n### 3. Similarity search\nGET {{server}}/odata/v4/rag/search(question='How many vacation days can I carry over')\n\n### 4. Another question\nGET {{server}}/odata/v4/rag/search(question='What does the grounding module do')\n`); save(); BAS.openFile(sp, p); }
   };
   BAS.GUIDES = [
@@ -184,6 +290,14 @@ module.exports = class RagService extends cds.ApplicationService {
       { t: 'Deploy the tables to SAP HANA Cloud', d: 'Stop cds watch (Ctrl+C), then <code>cds add hana</code>, <code>npm install</code> and <code>cds deploy --to hana</code>. This creates the HDI container <i>&lt;project&gt;-db</i> on the running SAP HANA Cloud instance of the subaccount, deploys the tables (the Vector element becomes REAL_VECTOR(1536)) and adds the binding <b>db</b> to the hybrid profile.', a: [['cds add hana && npm install', sp => run(sp, 'cds add hana && npm install')], ['cds deploy --to hana', sp => run(sp, 'cds deploy --to hana')]] },
       { t: 'Run with SAP HANA Cloud and search', d: 'Run <code>cds watch --profile hybrid</code> again: the log shows <i>connect to db &gt; hana</i>, so the app reads and writes the HDI container. Send request 1 (load) and then request 3 (search): the best chunk comes first, with the highest score.', a: [['cds watch --profile hybrid', sp => run(sp, 'cds watch --profile hybrid')]] },
       { t: 'See the vectors in SAP HANA Database Explorer', d: 'Open the SAP HANA Cloud instance in Database Explorer, log in as DBADMIN and look at the schema of the HDI container (its name is shown in a message when Database Explorer opens; choose it with the schema filter of Catalog › Tables): the table <i>&lt;NAMESPACE&gt;_DOCUMENTCHUNKS</i> holds the text and the REAL_VECTOR column. You can run the same similarity search there with SQL.', a: [['Open Database Explorer', sp => { const insts = typeof HC !== 'undefined' ? HC.ensure().insts.filter(i => i.type === 'SAP HANA Database') : []; const hdi = S.subaccounts.flatMap(sa => sa.insts || []).find(x => x.svc === 'hana' && x.schema && /-db$/.test(x.name)); const i = (hdi && insts.find(x => x.id === hdi.hana)) || insts.find(x => x.state === 'Running') || insts[0]; if (!i) { go('#/hana-cloud/instances'); return; } if (hdi) toast(`Schema of the HDI container ${hdi.name}: ${hdi.schema}`); HC.openDbx(i); }]] },
+    ] },
+    { id: 'rag2', title: 'Answer questions from your documents (RAG) and deploy', desc: 'Part 2 of RAG: send the chunks found in SAP HANA Cloud with the question to the orchestration service, compare with the grounding module, then deploy the app to Cloud Foundry.', steps: [
+      { t: 'Start from part 1', d: 'You need the project from the guide <b>Store documents as vectors in SAP HANA Cloud and search them</b>, deployed to SAP HANA Cloud with <code>cds deploy --to hana</code> and loaded with <b>loadDocuments</b>.', a: [['Open part 1', sp => BAS.openTab(sp, { k: 'guide', g: 'rag' }, 'guide')]] },
+      { t: 'Add ask and askGrounded', d: 'Replaces <code>srv/rag-service.cds</code> and <code>.js</code>. <b>ask</b> finds the 3 closest chunks, keeps those with a score above 0.2 and passes them as <code>{{?context}}</code> to an <b>OrchestrationClient</b> whose system message says to answer only from the context. <b>askGrounded</b> lets orchestration do the retrieval: <code>buildDocumentGroundingConfig</code> searches the data repositories of resource group <b>grounding</b> (the ones in SAP AI Launchpad › Grounding Management).', a: [['Insert Snippet', sp => pickProject(sp, 'Insert Snippet', root => { BAS.ragSnippet(sp, root, 'ask'); toast('Snippet inserted'); })], ['Create test/ask.http', sp => pickProject(sp, 'Create test/ask.http', root => BAS.ragSnippet(sp, root, 'http2'))]] },
+      { t: 'Test with the hybrid profile', d: 'Run <code>cds watch --profile hybrid</code> and send the requests in test/ask.http. The first answer comes from the leave policy and lists it in <b>sources</b>. The second question is not in the documents, so the model says it does not know: that is the point of grounding. The log shows how many chunks went into the prompt.', a: [['cds watch --profile hybrid', sp => run(sp, 'cds watch --profile hybrid')]] },
+      { t: 'Add XSUAA and the MTA descriptor', d: '<code>cds add xsuaa,mta</code> and <code>npm install</code>. The generated mta.yaml has an HDI container resource named like the one <code>cds deploy</code> created, so the deployed app uses the same tables and data. Then add SAP AI Core as an existing service.', a: [['cds add xsuaa,mta && npm install', sp => run(sp, 'cds add xsuaa,mta && npm install')], ['Add aicore to mta.yaml', sp => pickProject(sp, 'Add aicore to mta.yaml', root => { BAS.ragSnippet(sp, root, 'mta'); toast('aicore added to mta.yaml'); })]] },
+      { t: 'Build and deploy', d: '<code>mbt build</code>, then <code>cf deploy</code> the archive. The HDI deployer keeps tables that did not change, so the document chunks stay.', a: [['mbt build', sp => run(sp, 'mbt build')], ['cf deploy', sp => pickProject(sp, 'Deploy', root => { const a = Object.keys(sp.mtar || {}).filter(p => p.startsWith(root + '/')).pop(); if (!a) { toast('Run mbt build first'); return; } BAS.termRun(sp, 'cf deploy ' + a.replace(root + '/', ''), root); })]] },
+      { t: 'Call the deployed app', d: 'Create a service key of the XSUAA instance, get a token (<code>curl -X POST &lt;url&gt;/oauth/token -u "&lt;clientid&gt;:&lt;clientsecret&gt;" -d grant_type=client_credentials</code>) and call <code>https://&lt;app route&gt;/odata/v4/rag/ask(question=\'...\')</code> with <code>-H "Authorization: Bearer &lt;token&gt;"</code>. The app route is shown by <code>cf apps</code>.', a: [['cf apps', sp => run(sp, 'cf apps')]] },
     ] },
     { id: 'deploy', title: 'Deploy a CAP project to Cloud Foundry', desc: 'Add SAP HANA Cloud, XSUAA and an MTA descriptor, build the archive and deploy it.', steps: [
       { t: 'Add deployment configuration', d: '<code>cds add hana,xsuaa,mta</code> adds @cap-js/hana and @sap/xssec, xs-security.json and mta.yaml with an HDI container and an XSUAA instance. Run <code>npm install</code> afterwards.', a: [['cds add hana,xsuaa,mta', sp => run(sp, 'cds add hana,xsuaa,mta && npm install')]] },

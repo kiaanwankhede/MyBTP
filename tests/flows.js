@@ -2288,6 +2288,35 @@ test('bas: rag part 1, vectors in SAP HANA Cloud, sqlite has no cosine_similarit
   await h.expect(await p.evaluate(() => { const hdi = S.subaccounts.flatMap(sa => sa.insts || []).find(x => x.name === 'rag-app-db'); const db = HC.db(HC.inst(hdi.hana)); return db.schemas[hdi.schema].tables.SAP_CAPIRE_BOOKSHOP_DOCUMENTCHUNKS.rows.length; }) === 13, '13 rows in the HDI table');
 });
 
+test('bas: rag part 2, ask with HANA context, I do not know, grounding module, deploy and call', async (h, p) => {
+  await basOpen(h, p);
+  await basGuide(h, p, 'rag', 'Create rag-app'); await h.wait(9000);
+  await basGuide(h, p, 'rag', 'Insert Snippet', 0); await basGuide(h, p, 'rag', 'Insert Snippet', 1);
+  await basTerm(p, 'cf login -a https://api.cf.eu10-004.hana.ondemand.com --sso', 800); await basTerm(p, await p.evaluate(() => S.build.devSpaces[0].passcode), 1200);
+  await basTerm(p, 'cds bind -2 aicore', 2000); await basTerm(p, 'cds add hana && npm install', 4500); await basTerm(p, 'cds deploy --to hana', 6000);
+  await basGuide(h, p, 'rag2', 'Insert Snippet', 0);
+  await basTerm(p, 'cds watch --profile hybrid', 3500); await p.click('#bxNewTerm'); await h.wait(500);
+  await basTerm(p, 'curl -X POST http://localhost:4004/odata/v4/rag/loadDocuments -H "Content-Type: application/json" -d "{}"', 3000);
+  await basTerm(p, `curl "http://localhost:4004/odata/v4/rag/ask(question='How many vacation days can I carry over')"`, 3000);
+  let o = await basOut(p); await h.expect(/"answer":"[^"]*5 unused days[^"]*","sources":\["leave-policy.md"\]/.test(o), 'answer from HANA chunks with sources');
+  await basTerm(p, `curl "http://localhost:4004/odata/v4/rag/ask(question='What is the price of a coffee in the canteen')"`, 3000);
+  o = await basOut(p); await h.expect(o.includes("I don't know"), 'no context, no answer');
+  await basTerm(p, `curl "http://localhost:4004/odata/v4/rag/askGrounded(question='How many vacation days do I get')"`, 3000);
+  o = await basOut(p); await h.expect(/askGrounded[\s\S]*"answer":"[^"]*leave/.test(o), 'grounding module answer');
+  await h.expect(await p.evaluate(() => BAS.servers(S.build.devSpaces[0]).some(s => s.logs.some(l => /grounding: \d+ chunk\(s\) retrieved/.test(l)))), 'grounding log');
+  await p.evaluate(() => { const sp = S.build.devSpaces[0]; sp.curTerm = sp.terms[0].id; save(); render(); }); await h.wait(300);
+  await p.focus('#bxTIn'); await p.keyboard.press('Control+C'); await h.wait(300);
+  await basTerm(p, 'cds add xsuaa,mta && npm install', 4500); await basGuide(h, p, 'rag2', 'Add aicore to mta.yaml');
+  await basTerm(p, 'mbt build', 5000); await basTerm(p, 'cf deploy mta_archives/rag-app_1.0.0.mtar', 10000);
+  o = await basOut(p); await h.expect(o.includes('DOCUMENTCHUNKS.hdbtable"... unchanged (data kept)') && o.includes('Process finished.'), 'deployed, chunks kept');
+  await basTerm(p, 'cf create-service-key rag-app-auth key', 1200); await basTerm(p, 'cf service-key rag-app-auth key', 1200);
+  const key = await p.evaluate(() => { const t = document.querySelector('#bxTerm').innerText; const m = t.lastIndexOf('"credentials"'); return JSON.parse('{' + t.slice(m).split('\nuser:')[0]).credentials; });
+  await basTerm(p, `curl -X POST ${key.url}/oauth/token -u "${key.clientid}:${key.clientsecret}" -d grant_type=client_credentials`, 2000);
+  const tok = /"access_token":"([^"]+)"/.exec(await basOut(p))[1];
+  await basTerm(p, `curl -H "Authorization: Bearer ${tok}" "https://acme-learning-ai-dev-dev-rag-app-srv.cfapps.eu10.hana.ondemand.com/odata/v4/rag/ask(question='How many vacation days can I carry over')"`, 3000);
+  o = await basOut(p); const last = o.slice(o.lastIndexOf('rag-app-srv.cfapps')); await h.expect(last.includes('"@odata.context":"$metadata#RagService.Answer","answer":') && last.includes('5 unused days'), 'deployed app answers from the same HDI data');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

@@ -11,7 +11,7 @@
    (AI_TEXT_COMPLETION, CREATE_VECTOR_EMBEDDINGS, GET_REMOTE_SOURCE_AI_MODELS), Data Access Guide ("Create a Generative
    AI Hub Remote Source"). Error numbers follow SAP HANA (257 syntax, 259 table, 260 column, 288 duplicate, 301 unique, ...). */
 'use strict';
-var HSQL_orchIn;
+var HSQL_orchIn, HSQL_ragAnswer;
 const HSQL = (() => {
   class HErr extends Error { constructor(code, text, pos) { super(text); this.code = code; this.pos = pos; } }
   const E = (code, text, pos) => { throw new HErr(code, text, pos); };
@@ -282,7 +282,7 @@ const HSQL = (() => {
     const ok = S.ai.deployments.filter(d => d.status === 'RUNNING' && (d.rg || 'default') === rg && (S.ai.configs || []).some(c => c.id === d.config && c.scenario === 'orchestration'));
     return ok.find(d => d.id === prefer) || ok[0] || null;
   }
-  HSQL_orchIn = orchIn;
+  HSQL_orchIn = orchIn; HSQL_ragAnswer = p => ragAnswer(p);
   // a prompt that carries context and a question (RAG): answer from the best matching context sentences only
   function ragAnswer(prompt) {
     const m = /context\s*[:\-]\s*([\s\S]+?)\s*(?:question|query)\s*:\s*([\s\S]+)$/i.exec(prompt); if (!m) return null;

@@ -271,6 +271,14 @@
       const sys = msgs.filter(m => m.role === 'system').map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n');
       const user = msgs.filter(m => m.role === 'user').map(m => typeof m.content === 'string' ? m.content : (m.content || []).map(c => c.text || '').join(' ')).pop() || '';
       const hist = msgs.slice(0, -1).filter(m => m.role !== 'system');
+      // prompts that carry retrieved context (RAG): answer only from that context
+      const cq = /(?:^|\n)\s*context\s*:\s*([\s\S]*?)\s*(?:user\s*)?question\s*:\s*([\s\S]+)$/i.exec(user) || ((m => m ? [m[0], m[2], m[1]] : null)(/(?:user\s*)?question\s*:\s*([\s\S]*?)\s*context\s*:\s*([\s\S]+)$/i.exec(user)));
+      if (cq && typeof HSQL_ragAnswer !== 'undefined' && HSQL_ragAnswer) {
+        const n = (/(\w+)\s+sentences?/i.exec(sys) || [])[0] || 'two sentences';
+        let text = HSQL_ragAnswer(`Answer in ${n}. context: ${cq[1].trim()} question: ${cq[2].trim()}`) || '';
+        if (/does not contain information|context is empty/.test(text)) text = /don.?t know|do not know|cannot answer/i.test(sys) ? "I don't know. The documents I was given don't contain information about this." : text;
+        return { text, pt: Math.ceil((sys + user).length / 4), rt: Math.ceil(text.length / 4) };
+      }
       const r = (typeof FakeLLM !== 'undefined') ? FakeLLM.reply(user, { model, system: sys, history: hist }) : { text: 'OK', promptTokens: 10, responseTokens: 1 };
       return { text: String(r.text || r), pt: r.promptTokens || Math.ceil((sys + user).length / 4), rt: r.responseTokens || Math.ceil(String(r.text || r).length / 4) };
     };
@@ -282,7 +290,22 @@
         const pt = cfg.promptTemplating || (cfg.llm ? { model: { name: cfg.llm.model_name || cfg.llm.name }, prompt: cfg.templating } : null);
         if (!pt || !pt.model || !pt.model.name) throw new Error('Request failed with status code 400.\nError message: 400 - The promptTemplating module needs a model: promptTemplating: { model: { name: "..." } }');
         const name = pt.model.name; modelOk(name, 'chat');
-        const vals = request.placeholderValues || request.inputParams || {};
+        const vals = Object.assign({}, request.placeholderValues || request.inputParams || {});
+        const gr = cfg.grounding && (cfg.grounding.config || cfg.grounding);
+        if (gr) {
+          const ph = gr.placeholders || gr.input_params && { input: gr.input_params, output: gr.output_param } || {}; const inp = [].concat(ph.input || []); const outName = ph.output;
+          if (!inp.length || !outName) throw new Error('Request failed with status code 400.\nError message: 400 - Grounding: placeholders.input and placeholders.output are required.');
+          inp.forEach(k => { if (vals[k] === undefined) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - Templating: Missing value for placeholder ${k}`), { status: 400 }); });
+          const query = inp.map(k => vals[k]).join(' ');
+          const filters = gr.filters && gr.filters.length ? gr.filters : [{ data_repository_type: 'vector' }];
+          let chunks = []; const repos = (S.ai && S.ai.repos || []).filter(r => (r.rg || 'default') === rg);
+          filters.forEach(fl => { const type = fl.data_repository_type || 'vector'; const ids = fl.data_repositories && !fl.data_repositories.includes('*') ? fl.data_repositories : null;
+            const sel = type === 'help.sap.com' ? [] : repos.filter(r => !ids || ids.includes(r.id) || ids.includes(r.name) || ids.includes(r.tag));
+            if (ids) ids.forEach(id => { if (!repos.some(r => r.id === id || r.name === id || r.tag === id)) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - Grounding: Data repository ${id} not found in resource group ${rg}.`), { status: 400 }); });
+            const O = window.LP && LP.orch; if (O && O.retrieve) chunks = chunks.concat(O.retrieve(query, sel, type === 'help.sap.com', +((fl.search_config || {}).max_chunk_count || 5))); });
+          srv.log(`[ai-sdk] grounding: ${chunks.length} chunk(s) retrieved for "${query.slice(0, 60)}" from ${[...new Set(chunks.map(c => c.doc))].join(', ') || 'no document'} (resource group ${rg})`);
+          vals[outName] = chunks.map(c => c.text).join('\n');
+        }
         const tmpl = (pt.prompt && (pt.prompt.template || (Array.isArray(pt.prompt) ? pt.prompt : null))) || [];
         const msgs = [...(request.messagesHistory || []), ...tmpl.map(m => ({ role: m.role, content: typeof m.content === 'string' ? fill(m.content, vals) : m.content })), ...(request.messages || [])];
         if (!msgs.some(m => m.role === 'user')) throw new Error('Request failed with status code 400.\nError message: 400 - Templating: The request contains no user message. Add a template or pass messages to chatCompletion().');
@@ -320,8 +343,9 @@
       }
     }
     const buildAzureContentSafetyFilter = (x) => ({ type: 'azure_content_safety', config: x || {} });
+    const buildDocumentGroundingConfig = (x = {}) => ({ type: 'document_grounding_service', config: { placeholders: x.placeholders, filters: (x.filters || [{ data_repository_type: 'vector' }]).map(f => Object.assign({ data_repository_type: 'vector' }, f)), metadata_params: x.metadata_params } });
     return {
-      '@sap-ai-sdk/orchestration': { OrchestrationClient, OrchestrationEmbeddingClient, buildAzureContentSafetyFilter },
+      '@sap-ai-sdk/orchestration': { OrchestrationClient, OrchestrationEmbeddingClient, buildAzureContentSafetyFilter, buildDocumentGroundingConfig },
       '@sap-ai-sdk/foundation-models': { AzureOpenAiChatClient, AzureOpenAiEmbeddingClient },
     };
   }
@@ -495,7 +519,7 @@ ${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
       const r = await runHandlers(srv, S2, name, null, data);
       if (r.body) return done(r);
       const v = r.result === undefined ? null : r.result;
-      return done({ status: v === null && op.kind === 'action' ? 204 : 200, body: v === null && op.kind === 'action' ? '' : (() => { const base = op.returns.replace(/^many /, ''); const prim = /^(cds\.)?(UUID|Boolean|Integer|Int16|Int32|Int64|UInt8|Decimal|Double|Date|Time|DateTime|Timestamp|String|LargeString|Binary|LargeBinary)\b/.test(base) || !base; const t = prim ? xmlType(base).split('"')[0] : (S2.entities[base] ? base : `${S2.short}.${base}`); return { '@odata.context': `$metadata#${/^many /.test(op.returns) ? `Collection(${t})` : t}`, value: v }; })() });
+      return done({ status: v === null && op.kind === 'action' ? 204 : 200, body: v === null && op.kind === 'action' ? '' : (() => { const base = op.returns.replace(/^many /, ''); const prim = /^(cds\.)?(UUID|Boolean|Integer|Int16|Int32|Int64|UInt8|Decimal|Double|Date|Time|DateTime|Timestamp|String|LargeString|Binary|LargeBinary)\b/.test(base) || !base; const t = prim ? xmlType(base).split('"')[0] : (S2.entities[base] ? base : `${S2.short}.${base}`); const ctx = { '@odata.context': `$metadata#${/^many /.test(op.returns) ? `Collection(${t})` : t}` }; return !prim && !/^many /.test(op.returns) && v && typeof v === 'object' && !Array.isArray(v) ? Object.assign(ctx, v) : Object.assign(ctx, { value: v }); })() });
     }
     const pe = S2.entities[name]; if (!pe) return done(err(404, `Invalid resource path "${name}"`));
     const ent = pe.ent; const key = CAP.keyOf(ent); const rows = srv.D[ent.name];

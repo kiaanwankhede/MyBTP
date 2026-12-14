@@ -135,11 +135,15 @@
     if (!db.schemas[schema]) run(`CREATE SCHEMA "${schema}"`);
     Object.values(M.entities).forEach(e => {
       const tn = e.name.replace(/\./g, '_').toUpperCase(); const cols = CAP.columns(e);
-      if (db.schemas[schema].tables[tn]) run(`DROP TABLE "${schema}"."${tn}"`);
-      run(`CREATE COLUMN TABLE "${schema}"."${tn}" (${cols.map(f => `"${f.name.toUpperCase()}" ${BAS.sqlType(f.type)}`).join(', ')}, PRIMARY KEY ("${CAP.keyOf(e).toUpperCase()}"))`);
-      log(`Deploying "src/gen/${tn}.hdbtable"... ok`);
+      const ex = db.schemas[schema].tables[tn]; const same = ex && ex.cols.length === cols.length && cols.every((f, k) => ex.cols[k] && ex.cols[k].name === f.name.toUpperCase());
+      if (same) log(`Deploying "src/gen/${tn}.hdbtable"... unchanged (data kept)`);
+      else {
+        if (ex) run(`DROP TABLE "${schema}"."${tn}"`);
+        run(`CREATE COLUMN TABLE "${schema}"."${tn}" (${cols.map(f => `"${f.name.toUpperCase()}" ${BAS.sqlType(f.type)}`).join(', ')}, PRIMARY KEY ("${CAP.keyOf(e).toUpperCase()}"))`);
+        log(`Deploying "src/gen/${tn}.hdbtable"... ok`);
+      }
       const csv = Object.keys(files).find(f => f.startsWith(root + '/') && /\/db\/data\//.test(f) && f.endsWith('/' + e.name.replace(/\.(?=[^.]*$)/, '-') + '.csv'));
-      if (csv) { const rows = CAP.csv(files[csv]); rows.forEach(r => { const vals = cols.map(f => { const v = r[f.name]; if (v === undefined || v === null || v === '') return 'NULL'; if (f.vec) return `TO_REAL_VECTOR('${v}')`; return /INTEGER|DECIMAL|DOUBLE|BIGINT|SMALLINT|TINYINT/.test(BAS.sqlType(f.type)) ? Number(v) : `'${String(v).replace(/'/g, "''")}'`; }); run(`INSERT INTO "${schema}"."${tn}" VALUES (${vals.join(', ')})`); }); log(`Deploying "src/gen/data/${e.name.replace(/\.(?=[^.]*$)/, '-')}.hdbtabledata"... ok (${rows.length} rows)`); }
+      if (csv) { if (same) run(`DELETE FROM "${schema}"."${tn}"`); const rows = CAP.csv(files[csv]); rows.forEach(r => { const vals = cols.map(f => { const v = r[f.name]; if (v === undefined || v === null || v === '') return 'NULL'; if (f.vec) return `TO_REAL_VECTOR('${v}')`; return /INTEGER|DECIMAL|DOUBLE|BIGINT|SMALLINT|TINYINT/.test(BAS.sqlType(f.type)) ? Number(v) : `'${String(v).replace(/'/g, "''")}'`; }); run(`INSERT INTO "${schema}"."${tn}" VALUES (${vals.join(', ')})`); }); log(`Deploying "src/gen/data/${e.name.replace(/\.(?=[^.]*$)/, '-')}.hdbtabledata"... ok (${rows.length} rows)`); }
     });
   }
   BAS.deployHana = (sp, t, root, instName, fin) => {
