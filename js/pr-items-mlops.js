@@ -19,7 +19,10 @@
   const api = (x, m, re, st) => x.did('aicore-api', e => e.m === m && re.test(e.p) && (st == null || (typeof st === 'function' ? st(e.st) : e.st === st)));
   const ok2 = c => c >= 200 && c < 300;
   const ws = () => !!(A().conn && A().rg);
-  const S_WS = { t: 'Open your SAP AI Core connection', d: 'In AI Launchpad open <b>Workspaces</b>, select the SAP AI Core connection and the resource group <b>default</b>. ML Operations and SAP AI Core Administration appear in the side navigation.', go: LPH('workspaces'), ok: ws };
+  const L = PR.L; const m = PR.m;
+  const gitOk = x => x.added('git').some(r => r.status === 'COMPLETED') || (A().gitRepos || []).some(r => r.status === 'COMPLETED' && String(r.url || '').endsWith('/' + L.gitRepo)) && x.visited(/^#\/launchpad\/git/);
+  const appOk = (x, more) => x.added('app').some(ap => ap.sync && ap.sync.status === 'Synced' && (!more || more(ap))) || (A().apps || []).some(ap => ap.name === L.gitApp && ap.sync && ap.sync.status === 'Synced' && (!more || more(ap)) && x.visited(/^#\/launchpad\/apps/));
+  const S_WS = { t: 'Open your SAP AI Core connection', d: `In AI Launchpad open <b>Workspaces</b>, select the connection ${m(L.conn)} (or ${m(L.connSeed)}) and the resource group ${m(L.rg)}. ML Operations and SAP AI Core Administration appear in the side navigation.`, go: LPH('workspaces'), ok: ws };
   const visitedEx = (x, f) => (A().executions || []).some(e => f(cfgOf(e.config), e) && x.visited(new RegExp(`^#/launchpad/executions/${e.id}`)));
 
   /* ===================== Prompt LLMs in the generative AI hub ===================== */
@@ -57,13 +60,13 @@
     steps: [
       { t: 'Create a GitHub repository and a personal access token', d: `On GitHub create the repository ${code('aicore-pipelines')} (private) and a personal access token with full control of private repositories. In MyBTP you only need the URL and some token text.`, manual: true },
       S_WS,
-      { t: 'Onboard the repository', d: 'SAP AI Core Administration › <b>Git Repositories › Add</b>: the URL of your repository, your GitHub user name and the token. Wait for the status <b>Completed</b>.', go: LPH('git'),
-        ok: x => x.added('git').some(r => r.status === 'COMPLETED') },
+      { t: 'Onboard the repository', d: `SAP AI Core Administration › <b>Git Repositories › Add</b>: URL ${m('https://github.com/<your GitHub user>/' + L.gitRepo)}, your GitHub user name and the token. Wait for the status <b>Completed</b>.`, note: `If ${L.gitRepo} is onboarded from an earlier exercise, keep it: open Git Repositories and check it is Completed.`, go: LPH('git'),
+        ok: gitOk },
       { t: 'Place the workflow in the repository', d: `In GitHub add ${code('LearningScenarios/hello_pipeline.yaml')} with the workflow from the tutorial: ${code('metadata.name: first-pipeline')} is the executable ID, the labels set scenario ${code('learning')}, and the container prints "hello world".`, note: 'The practice repository already contains this file.', manual: true },
-      { t: 'Create an application to sync the workflows', d: `SAP AI Core Administration › <b>Applications › Create</b>: an application name (the tutorial uses ${code('learning-scenarios-app')}; in MyBTP that one exists, so choose another), your repository URL, path ${code('LearningScenarios')} and revision HEAD.`, go: LPH('apps'),
-        ok: x => x.added('app').some(ap => ap.sync && ap.sync.status === 'Synced') },
+      { t: 'Create an application to sync the workflows', d: `SAP AI Core Administration › <b>Applications › Create</b>: application name ${code(L.gitApp)} (the tutorial uses learning-scenarios-app, which MyBTP already has), the URL of ${code(L.gitRepo)}, path ${code('LearningScenarios')} and revision HEAD.`, note: `If ${L.gitApp} exists from an earlier exercise, open it and choose Sync instead.`, go: LPH('apps'),
+        ok: x => appOk(x) },
       { t: 'Check the sync for errors', d: 'Open the application: <b>Sync Status</b> Synced and <b>Health</b> Healthy, and the synced resources list first-pipeline. A wrong path or a missing repository shows an error here.', go: LPH('apps'),
-        ok: x => x.added('app').some(ap => ap.sync && ap.sync.status === 'Synced' && x.visited(new RegExp('^#/launchpad/apps/' + encodeURIComponent(ap.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))) },
+        ok: x => x.added('app').some(ap => ap.sync && ap.sync.status === 'Synced' && x.visited(new RegExp('^#/launchpad/apps/' + encodeURIComponent(ap.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))) || appOk(x, ap => x.visited(new RegExp('^#/launchpad/apps/' + encodeURIComponent(ap.name)))) },
       { t: 'Check your scenario', d: 'ML Operations › <b>Scenarios</b>: the scenario <b>Tutorial</b> (ID learning) with the executable <b>first-pipeline</b>.', go: LPH('scenarios'), ok: x => x.visited(/^#\/launchpad\/scenarios\/learning/) },
       { t: 'Create a configuration for the workflow', d: 'In the scenario (or ML Operations › Configurations) choose <b>Create</b>: a name, scenario learning, version 1.0, executable first-pipeline. No parameters or artifacts are needed.', go: LPH('configs'),
         ok: x => addedCfg(x, hello).length > 0 },

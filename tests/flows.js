@@ -2580,10 +2580,11 @@ test('practice: Document AI tutorials, generative AI schema for delivery notes, 
   open = await auto('cp-aibus-dox-ui-template-custom'); await h.expect(!open, 'custom template steps done, open: ' + open);
   const ein = await p.evaluate(() => DAI.store().docs.find(d => d.name === 'sample-power-of-attorney-2.pdf').res.header.find(f => f.name === 'EIN').value);
   await h.expect(/^\d{2}-\d{7}$/.test(ein), 'EIN read through the template: ' + ein);
-  // free tier: entitlement, instance and key in Build-Dev (state), checked from the cockpit pages
+  // free tier: the subaccount DocAI-Practice, entitlement, instance and key (state), checked from the cockpit pages
   await p.evaluate(() => PR.start('cp-aibus-dox-free-service-instance'));
-  await h.go('#/cockpit/sa/sa-build/entitlements'); await h.wait(400);
-  await p.evaluate(() => { const sa = S.subaccounts.find(s => s.id === 'sa-build'); sa.ents.push({ svc: 'document-information-extraction', plan: 'free', qty: 1 }); sa.insts.push({ id: guid(), name: 'doc-ai-instance', svc: 'document-information-extraction', plan: 'free', env: 'Other', space: '', status: 'Created', created: now(), keys: [{ name: 'doc-ai-key', created: now() }] }); save(); });
+  const dsa = await p.evaluate(() => { const sa = Cockpit.newSa({ name: 'DocAI-Practice', desc: '', region: 'eu10', subdomain: 'acme-learning-docai-practice', parent: '', prod: false, beta: false, labels: [] }); save(); return sa.id; });
+  await h.go('#/cockpit/sa/' + dsa + '/entitlements'); await h.wait(400);
+  await p.evaluate(id => { const sa = S.subaccounts.find(s => s.id === id); sa.ents.push({ svc: 'document-information-extraction', plan: 'free', qty: 1 }); sa.insts.push({ id: guid(), name: 'doc-ai-instance', svc: 'document-information-extraction', plan: 'free', env: 'Other', space: '', status: 'Created', created: now(), keys: [{ name: 'doc-ai-key', created: now() }] }); save(); }, dsa);
   open = await auto('cp-aibus-dox-free-service-instance'); await h.expect(!open, 'free tier steps done, open: ' + open);
 });
 

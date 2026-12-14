@@ -86,6 +86,37 @@
   const stepsOf = (it, r) => { r = r || PR.P.items[it.id] || {}; if (it.paths) { const p = it.paths[r.path] || Object.values(it.paths)[0]; return p.steps; } return it.steps || []; };
   PR.stepsOf = stepsOf;
 
+  /* ---------- the practice landscape: one fixed set of names for every exercise, so later items find what earlier ones made ---------- */
+  const m = s => `<span class="mono">${esc(s)}</span>`;
+  const L = PR.L = {
+    ga: 'Acme Learning', region: 'Europe (Frankfurt) - AWS', genai: 'GenAI-Practice', genaiSub: 'acme-learning-genai-practice', aidev: 'AI-Dev', build: 'Build-Dev',
+    docai: 'DocAI-Practice', docaiSub: 'acme-learning-docai-practice', aicoreInst: 'default_aicore', aicoreKey: 'aicore-practice-key', space: 'dev',
+    conn: 'my-ai-core', connSeed: 'aicore-conn', rg: 'default', rgG: 'grounding-practice', gsec: 'grounding-practice-docs', os: 'default',
+    gitRepo: 'aicore-pipelines', gitApp: 'learning-scenarios-practice', daiInst: 'doc-ai-instance', daiKey: 'doc-ai-key',
+    env: 'Joule-Practice', jproj: 'Joule Practice', cjproj: 'Logistics Agent', spaproj: 'Invoice Approval',
+  };
+  PR.m = m;
+  const SA_NEW = (name, sub) => `${m(name)}: create it first in the <a href="#/cockpit/ga/explorer">Account Explorer</a> (Create › Subaccount): region ${esc(L.region)}, subdomain ${m(sub)}. If it exists from an earlier exercise, use it again.`;
+  const CONN = `${m(L.conn)}, made in the setup exercises from the key of ${m(L.genai)}. If you skipped them, use ${m(L.connSeed)} (subaccount ${esc(L.aidev)}); both reach the same practice SAP AI Core.`;
+  // rows per skill area; an item adds rows with its own "use" list (same label = replaced, value null = removed)
+  PR.USE_AREA = {
+    setup: [['Global account', esc(L.ga)], ['Subaccount', SA_NEW(L.genai, L.genaiSub)], ['SAP AI Core', `plan ${m('extended')} (it includes the generative AI hub). The booster names the instance ${m(L.aicoreInst)} and adds the key ${m(L.aicoreInst + '-key')}.`],
+      ['Service key you create', m(L.aicoreKey)], ['SAP AI Launchpad', `plan ${m('standard')} (subscription) in ${m(L.genai)}; Cloud Foundry space ${m(L.space)}`], ['AI Launchpad connection', `${m(L.conn)} (from the key ${m(L.aicoreKey)})`], ['Resource group', m(L.rg)]],
+    models: [['AI Launchpad connection', CONN], ['Resource group', `${m(L.rg)} (the orchestration and model deployments run there)`]],
+    orch: [['AI Launchpad connection', CONN], ['Resource group', `${m(L.rg)} (it has a running orchestration deployment)`]],
+    eval: [['AI Launchpad connection', CONN], ['Resource group', m(L.rg)], ['Object store secret', `${m(L.os)} in resource group ${m(L.rg)} (create it if it is not there)`]],
+    mlops: [['AI Launchpad connection', CONN], ['Resource group', m(L.rg)], ['Git repository', `${m('https://github.com/<your GitHub user>/' + L.gitRepo)} (private)`], ['Application', `${m(L.gitApp)} (path ${m('LearningScenarios')}, revision ${m('HEAD')})`], ['Object store secret', `${m(L.os)} in resource group ${m(L.rg)}`]],
+    docai: [['Global account', esc(L.ga)], ['Subaccount', SA_NEW(L.docai, L.docaiSub)], ['SAP Document AI instance', `${m(L.daiInst)}, plan ${m('free')} (free tier; generative AI extraction included)`], ['Service key', m(L.daiKey)],
+      ['Open the app', `${m(L.docai)} › Instances and Subscriptions › SAP Document AI › Go to Application. Without the setup exercises use ${m(L.aidev)} (instance ${m('doc-ai')}, premium_edition, already subscribed).`], ['Client', m('default')]],
+    jsc: [['Subaccount', `${m(L.build)} (SAP Build and its destinations)`], ['Shared environment', `${m(L.env)}: create it in Control Tower › Environments once (first Joule Studio exercise), then deploy every Joule project there`], ['Testing', 'your Private environment (already active)']],
+    jcodejam: [['Subaccount', m(L.build)], ['Joule project', m(L.cjproj)], ['Shared environment', `${m(L.env)} (create it in part 2 if it does not exist yet)`], ['Testing', 'your Private environment'], ['Destinations', `${m('gttGetService')} for the variable ${m('GetFromGTT')}, ${m('gttwriteservice')} for ${m('PostToGTT')}`]],
+    jwork: [['App', 'Joule Work (MyBTP home › Joule Work)']],
+    spadox: [['Subaccount', m(L.build)], ['Project', `${m(L.spaproj)} (Business Process)`], ['Process', m('Get Invoice Details')], ['Environment', `${m('Public')} for the deployment`], ['Invoice file', `${m('sample-invoice-abc.pdf')} (download it in the automation tutorial)`]],
+  };
+  PR.useOf = it => { const base = PR.USE_AREA[it.area] || []; const own = it.use || []; const has = l => own.find(o => o[0] === l);
+    return [...base.map(r => has(r[0]) || r), ...own.filter(o => !base.some(r => r[0] === o[0]))].filter(r => r[1] != null); };
+  PR.useBox = (it, open) => { const rows = PR.useOf(it); return rows.length ? `<details class="pr-use" ${open ? 'open' : ''}><summary><ui5-icon name="map-2"></ui5-icon>Use these names</summary><dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl></details>` : ''; };
+
   /* ---------- checking ---------- */
   function ctxOf(it, r) {
     const b = r.base || {};
@@ -214,6 +245,7 @@
         ${r.st === 'done' ? `<ui5-message-strip design="Positive" hide-close-button>Done on ${esc(fmtDate(r.fin))}. Well done.</ui5-message-strip>` : ''}
         ${it.goal ? `<div class="pr-goal"><b>Goal</b> ${it.goal}</div>` : ''}
         ${it.intro && r.st !== 'done' ? `<div class="pr-intro">${it.intro}</div>` : ''}
+        ${r.st !== 'done' ? PR.useBox(it, !nDone) : ''}
         ${hints}
         <ol class="pr-steps">${steps.map(step).join('')}</ol>
       </div>
@@ -259,6 +291,19 @@
       <span class="grow"></span><span class="small muted">${plural(list.length, 'item')}</span></div>
       ${list.length ? `<div class="pr-cards">${list.map(card).join('')}</div>` : illus('NoSearchResults', 'Nothing found', 'Try another search or filter.')}`;
   }
+  // one card on the catalog page: which subaccount, connection and environment each group of exercises uses
+  function landscape() {
+    const row = (what, where, made) => `<tr><td>${what}</td><td>${where}</td><td>${made}</td></tr>`;
+    return `<details class="card pr-land" open><summary><b>Your practice landscape</b> <span class="small muted">the same names in every exercise, so later exercises find what earlier ones made</span></summary>
+      <table class="pr-ltab"><thead><tr><th>Exercises</th><th>Work in</th><th>Made where</th></tr></thead><tbody>
+      ${row('Setup of AI Core, AI Launchpad and the generative AI hub', `Global account ${esc(L.ga)} › subaccount ${m(L.genai)} (${esc(L.region)}): SAP AI Core ${m('extended')} instance ${m(L.aicoreInst)}, key ${m(L.aicoreKey)}, SAP AI Launchpad ${m('standard')}`, `You create ${m(L.genai)} in the first setup exercise; the other setup exercises reuse it`)}
+      ${row('Prompting, orchestration, evaluation, classic ML Ops', `AI Launchpad connection ${m(L.conn)}, resource group ${m(L.rg)}; grounding exercises: resource group ${m(L.rgG)}`, `${m(L.conn)} comes from the setup exercises (or use the seeded ${m(L.connSeed)}); ${m(L.rgG)} in the first grounding exercise`)}
+      ${row('SAP HANA Cloud and Business Application Studio', `Subaccount ${m(L.aidev)}: HANA instance ${m('hana-genai')} (user ${m('DBADMIN')}), your BAS dev space`, 'Seeded in MyBTP')}
+      ${row('SAP Document AI', `Subaccount ${m(L.docai)}: instance ${m(L.daiInst)} (${m('free')}), key ${m(L.daiKey)}, basic UI subscription; the workspace exercise uses ${m(L.aidev)} (${m('premium_edition')})`, `You create ${m(L.docai)} in the first Document AI exercise`)}
+      ${row('Joule Studio, CodeJam, Joule challenges', `Subaccount ${m(L.build)}; deploy to the shared environment ${m(L.env)}, test in your Private environment; challenge skills and agents in the project ${m(L.jproj)}`, `${m(L.env)} in the first Joule Studio exercise (or CodeJam part 2)`)}
+      ${row('Process Automation with Document AI', `Subaccount ${m(L.build)}: project ${m(L.spaproj)}, environment ${m('Public')}`, 'You create the project in the first exercise of the series')}
+      </tbody></table><p class="small muted">Each exercise also shows its names in the panel under <b>Use these names</b>.</p></details>`;
+  }
   function home() {
     const all = PR.list(); const ready = all.filter(i => !i.planned); const done = ready.filter(i => PR.status(i.id) === 'done');
     const tuts = all.filter(i => i.kind === 'tutorial'); const nChal = all.length - tuts.length;
@@ -270,6 +315,7 @@
       <div class="pr-kpi"><div><b>${done.length}</b><span>done</span></div><div><b>${ready.length - done.length}</b><span>ready to do</span></div><div><b>${all.length - ready.length}</b><span>coming</span></div>
       <div class="pr-kpis">${window.PRS ? PRS.statusText() : ''} <a href="#/practice/sync">Sync and backup</a></div></div></div>
       ${act ? `<ui5-message-strip design="Information" hide-close-button>In progress: <b>${esc(act.title)}</b>. <a href="javascript:void 0" data-cb="${cb(() => PR.resume(act.id))}">Show the panel</a></ui5-message-strip>` : ''}
+      ${landscape()}
       <h2 class="sect">Skill Areas</h2><div class="pr-areas">${tiles}</div>
       <h2 class="sect">All Items</h2>${listView(null)}`;
   }
@@ -289,6 +335,7 @@
         ${it.kind === 'tutorial' ? `<p>${it.about || ''}</p><p><a href="${esc(it.url)}" target="_blank" rel="noopener">Open the tutorial on developers.sap.com</a> for the full text and pictures. The steps here are MyBTP's short form of it.</p>` : `<p><b>Goal.</b> ${it.goal}</p>${it.about ? `<p>${it.about}</p>` : ''}${it.book ? `<p>From your notes: <a href="${esc(it.book.url)}" target="_blank" rel="noopener">${esc(it.book.t)}</a>. Try it first; the panel has hints when you need them.</p>` : ''}`}
         ${it.learn ? `<h3>You will learn</h3><ul>${it.learn.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
         ${it.intro ? `<ui5-message-strip design="Information" hide-close-button>${it.intro}</ui5-message-strip>` : ''}
+        ${PR.useBox(it, true)}
         ${pathSel}</div>
       <div class="card"><h3 style="margin-top:0">Steps</h3><ol class="pr-list">${steps.map((s, i) => `<li class="${r && r.done[i] ? 'done' : ''}">${r && r.done[i] ? ICON_OK : ICON_TODO} ${esc(s.t)}</li>`).join('')}</ol></div></div>`;
   }

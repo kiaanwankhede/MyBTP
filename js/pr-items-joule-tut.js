@@ -28,7 +28,8 @@
   const good = e => !!(e.reply || '').trim() && !failed(e);
   const tested = (x, spec, f) => x.did('action-test', e => e.spec === spec && ok2(e.code) && (!f || f(e)));
   const destCheck = (x, re) => x.did('dest-check', e => e.ok && re.test(e.name));
-  const newEnv = x => x.added('benv').find(e => e.type === 'Shared');
+  // the shared environment Joule-Practice: made in this item, or made earlier and opened in Control Tower now
+  const newEnv = x => x.added('benv').find(e => e.type === 'Shared') || (B().envs || []).find(e => e.type === 'Shared' && e.name === PR.L.env && x.visited(/^#\/build\/control\/environments/));
   const priv = () => (B().envs || []).find(e => e.type === 'Private');
   const ctDest = (n, envs) => { const d = (B().dests || []).find(y => (y.name || y) === n); return !!d && (!envs || (d.envs || []).includes('All Environments') || envs.every(e => (d.envs || []).includes(e))); };
   const ENVS = 'Control Tower › <b>Environments</b>';
@@ -38,11 +39,11 @@
   PR.tut('joulestudio-skill-environment-setup', {
     about: `MyBTP's Build-Dev subaccount already has the practice destination ${code('S4HANA_MOCK')}; you add ${code('Badge_Service')} next to it. ${S_TESTQ}`,
     steps: [
-      { t: 'Create an environment for testing Joule skills', d: `In the SAP Build lobby open ${ENVS}, choose <b>Create</b>, enter a name and description. Open the new environment and look at its <b>Joule</b> tab: nothing is deployed yet.`, go: CT('environments'), ok: x => !!newEnv(x) },
+      { t: 'Create an environment for testing Joule skills', d: `In the SAP Build lobby open ${ENVS}, choose <b>Create</b>, name it <b>Joule-Practice</b> with a description (for example "Shared environment for my Joule practice"). If it exists already, open it. Open the environment and look at its <b>Joule</b> tab: nothing is deployed yet.`, go: CT('environments'), ok: x => !!newEnv(x) },
       { t: 'Create the destinations S4HANA_MOCK and Badge_Service', d: `In the BTP cockpit (subaccount Build-Dev) open <b>Connectivity › Destinations</b>. ${code('S4HANA_MOCK')} exists already: open it and choose <b>Check Connection</b>. Then choose <b>Duplicate</b>, name the copy ${code('Badge_Service')} with URL ${code('https://badges.cfapps.eu10.hana.ondemand.com/service/BadgeRequests')}, create it and check its connection too.`,
         note: 'The tutorial creates S4HANA_MOCK from scratch with three additional properties (sap.processautomation.enabled, sap.applicationdevelopment.actions.enabled, sap.build.usage = odata_gen).', go: '#/cockpit/sa/sa-build/destinations',
         ok: x => destCheck(x, /^S4HANA_MOCK$/) && x.added('sadest').some(o => o.d.name === 'Badge_Service') && destCheck(x, /^Badge_Service$/) },
-      { t: 'Make both destinations available in your environment and in Public', d: `Control Tower › <b>Destinations</b> › <b>Add</b>: pick ${code('Badge_Service')}, choose <b>Specific Environments</b>, select your environment and <b>Public</b>, then <b>Add Destination</b>. Do the same for ${code('S4HANA_MOCK')} (in MyBTP it is already shared with all environments).`,
+      { t: 'Make both destinations available in Joule-Practice and in Public', d: `Control Tower › <b>Destinations</b> › <b>Add</b>: pick ${code('Badge_Service')}, choose <b>Specific Environments</b>, select <b>Joule-Practice</b> and <b>Public</b>, then <b>Add Destination</b>. Do the same for ${code('S4HANA_MOCK')} (in MyBTP it is already shared with all environments).`,
         go: CT('destinations'), ok: x => { const e = newEnv(x); return !!e && ctDest('Badge_Service', [e.name, 'Public']) && ctDest('S4HANA_MOCK', [e.name, 'Public']); } },
     ],
   });
@@ -73,9 +74,9 @@
         ok: x => !!newArt(x, 'Joule Skill', a => insNamed(a, 'FirstName') && (a.outs || []).some(o => lc(o.name) === 'employees')) },
       { t: 'Call the filter action and map the end', d: `Add <b>Call Action</b> › Browse All Actions › <i>GET Retrieves business partner general data</i> of FilterBusinessPartners. Create the destination variable ${code('S4HANA_MOCK')}, map the FirstName input, and on <b>End</b> map Employees to the result list.`, go: BUILD,
         ok: x => !!newArt(x, 'Joule Skill', a => insNamed(a, 'FirstName') && calls(a, (ac, st, pj) => ac.spec === 'bp' && ac.input.params.some(q => q.key === 'FirstName') && !!st.cfg.dest) && Object.values(a.endMap || {}).some(v => String(v).trim())) },
-      { t: 'Release and deploy to your environment', d: 'Release, choose <b>Show project version</b>, Deploy to your environment and pick S4HANA_MOCK for the variable.', go: BUILD,
+      { t: 'Release and deploy to Joule-Practice', d: 'Release, choose <b>Show project version</b>, Deploy to <b>Joule-Practice</b> and pick S4HANA_MOCK for the variable.', go: BUILD,
         ok: x => deployed(newArt(x, 'Joule Skill', a => !!insNamed(a, 'FirstName'))) },
-      { t: 'Ask Joule for Jane, then John', d: `${ENVS} › your environment › <b>Joule</b> tab › <b>Launch</b>. Ask: "I am at the front desk... Can you check if Jane is in the system?", then "Thanks, I meant you to check if John is in the system."`, go: CT('environments'),
+      { t: 'Ask Joule for Jane, then John', d: `${ENVS} › <b>Joule-Practice</b> › <b>Joule</b> tab › <b>Launch</b>. Ask: "I am at the front desk... Can you check if Jane is in the system?", then "Thanks, I meant you to check if John is in the system."`, go: CT('environments'),
         ok: x => ran(x, e => api(e, 'bp', 200) && /john/i.test(e.text), 'joule') },
     ],
   });
@@ -93,8 +94,8 @@
         ok: x => !!newArt(x, 'Joule Skill', a => calls(a, ac => ac.path === '/createBadge') && stepsOf(a).some(s => s.type === 'Send Message' && /badge/i.test(JSON.stringify(s.cfg || {})))) },
       { t: 'Map the outputs on End', d: 'Choose End and map Badge, Employee ID and Employee Name.', go: BUILD,
         ok: x => !!newArt(x, 'Joule Skill', a => calls(a, ac => ac.path === '/createBadge') && (a.outs || []).length >= 3 && (a.outs || []).every(o => String((a.endMap || {})[o.ident] || '').trim())) },
-      { t: 'Release and deploy', d: 'Release, Show project version, Deploy to your environment and pick the destinations for both variables.', go: BUILD, ok: x => deployed(newArt(x, 'Joule Skill', a => calls(a, ac => ac.path === '/createBadge'))) },
-      { t: 'Create a badge from the standalone Joule', d: `${ENVS} › your environment › Joule › Launch. Ask: "Please create a badge for the employee with the ID 1003764. The badge status is NEW and his community ID is john.doe@bestrunsap.com".`, go: CT('environments'),
+      { t: 'Release and deploy', d: 'Release, Show project version, Deploy to <b>Joule-Practice</b> and pick the destinations for both variables.', go: BUILD, ok: x => deployed(newArt(x, 'Joule Skill', a => calls(a, ac => ac.path === '/createBadge'))) },
+      { t: 'Create a badge from the standalone Joule', d: `${ENVS} › <b>Joule-Practice</b> › Joule › Launch. Ask: "Please create a badge for the employee with the ID 1003764. The badge status is NEW and his community ID is john.doe@bestrunsap.com".`, go: CT('environments'),
         ok: x => ran(x, e => api(e, 'badge', ok2) && good(e), 'joule') },
     ],
   });
@@ -106,14 +107,14 @@
         ok: x => x.added('bart').some(o => o.p.type === 'Process' && o.a.kind === 'Process' && /badgestatus/i.test(JSON.stringify(o.a))) },
       { t: 'An email to security', d: 'Add an <b>Email</b> step before End: To any address, subject Lost Badge, a body built from the process inputs.', go: BUILD,
         ok: x => x.added('bart').some(o => o.p.type === 'Process' && o.a.kind === 'Process' && /"Mail"/.test(JSON.stringify(o.a)) && /lost badge/i.test(JSON.stringify(o.a))) },
-      { t: 'Release, deploy and publish the process', d: 'Release, Show project version, Deploy to your environment. In the lobby open the project\'s <b>Versions</b> tab and choose <b>… › Publish to Library</b> on the deployed version.', go: BUILD,
+      { t: 'Release, deploy and publish the process', d: 'Release, Show project version, Deploy to <b>Joule-Practice</b>. In the lobby open the project\'s <b>Versions</b> tab and choose <b>… › Publish to Library</b> on the deployed version.', go: BUILD,
         ok: x => x.added('bproj').some(p => p.type === 'Process' && (p.versions || []).some(v => v.pub)) },
       { t: 'Skill BadgeSecurity that runs the process', d: 'New Joule project BadgeSecurity and skill BadgeSecurity ("Contact security when a badge is lost or stolen"), generated response off, four inputs. Add <b>Run Process</b> › Browse All Processes › SendEmailToSecurity and map the four inputs.', go: BUILD,
         ok: x => !!newArt(x, 'Joule Skill', a => has(a, 'Run Process') && (a.ins || []).length >= 4) },
       { t: 'A message that security was informed', d: 'Add <b>Send Message</b>: title "Security has been Informed", text "Badge status … for employee … has been reported to security" with the inputs.', go: BUILD,
         ok: x => !!newArt(x, 'Joule Skill', a => has(a, 'Run Process') && has(a, 'Send Message')) },
       { t: 'Release and deploy the skill', d: 'Release, Show project version, Deploy.', go: BUILD, ok: x => deployed(newArt(x, 'Joule Skill', a => has(a, 'Run Process'))) },
-      { t: 'Report a lost badge in Joule', d: 'Launch Joule from your environment and ask: "Please report to security that the old badge of John Doe 1003764 has the status LOST". Then check <b>Monitoring › Process and Workflow Instances</b>.', go: CT('environments'),
+      { t: 'Report a lost badge in Joule', d: 'Launch Joule from <b>Joule-Practice</b> and ask: "Please report to security that the old badge of John Doe 1003764 has the status LOST". Then check <b>Monitoring › Process and Workflow Instances</b>.', go: CT('environments'),
         ok: x => ran(x, e => (e.steps || []).some(s => s.k === 'Run Process' && !s.err) && good(e), 'joule') },
     ],
   });
@@ -165,7 +166,7 @@
     about: 'Private environments are your sandbox; shared environments belong to a line of business, with their own destinations and permissions.',
     steps: [
       { t: 'Activate your private environment', d: `${ENVS}: <b>Activate Private Environment</b>. In MyBTP your private environment is already active (the button reads "Private Environment Active").`, go: CT('environments'), ok: x => !!priv() && x.visited(/^#\/build\/control\/environments/) },
-      { t: 'A shared environment for your team', d: 'In the CodeJam you only read about this. In MyBTP you can do it: <b>Create</b> an environment (for example "Joule Studio 003 ABC", a color, description "Shared environment for Sales team"). You deploy to it in part 9.', go: CT('environments'), ok: x => !!newEnv(x) },
+      { t: 'A shared environment for your team', d: 'In the CodeJam you only read about this. In MyBTP you can do it: <b>Create</b> the environment <b>Joule-Practice</b> (a color, description "Shared environment for Sales team"). If it exists from the Joule Studio exercises, just open it. You deploy to it in part 9.', go: CT('environments'), ok: x => !!newEnv(x) },
     ],
   });
   PR.tut('joule-studio-codejam-3-skill-track', {
@@ -187,7 +188,7 @@
   PR.tut('joule-studio-codejam-4-skill-delayed', {
     about: CJ,
     steps: [
-      { t: 'Skill "Get Delayed Shipments"', d: 'In your Logistics project: Create › Joule Skill "Get Delayed Shipments" ("A skill to get all delayed shipments from the GTT system").', go: BUILD, ok: x => !!cjSkill(x, a => /delay/i.test(a.name)) },
+      { t: 'Skill "Get Delayed Shipments"', d: 'In the project <b>Logistics Agent</b>: Create › Joule Skill "Get Delayed Shipments" ("A skill to get all delayed shipments from the GTT system").', go: BUILD, ok: x => !!cjSkill(x, a => /delay/i.test(a.name)) },
       { t: 'getReadquery with delayStatus eq true', d: `Add <b>Call Action</b> getReadquery (it is now in Available Actions), destination variable GetFromGTT, and the formula ${code('ConcatenateStrings(["delayStatus eq ", true, ""], "")')} for $filter.`, go: BUILD, ok: x => !!cjSkill(x, a => isDelayed(a)) },
       { t: 'Output json as a list', d: 'Skill Outputs: json, type Any, required, list. On End map it to the result list.', go: BUILD,
         ok: x => !!cjSkill(x, a => isDelayed(a) && (a.outs || []).some(o => lc(o.name) === 'json' && String((a.endMap || {})[o.ident] || '').trim())) },
@@ -238,9 +239,9 @@
     about: `${CJ} Part 8 (a currency subagent with an MCP server) is not in MyBTP yet, so the agent here has no subagent.`,
     steps: [
       { t: 'Release the project', d: 'Open your project, save, choose <b>Release</b> (version 1.0.0).', go: BUILD, ok: x => { const p = cjProj(x); return !!p && (p.versions || []).length > 0; } },
-      { t: 'Deploy to your shared environment', d: 'Show project version › <b>Deploy</b> › your shared environment, with GetFromGTT = gttGetService and PostToGTT = gttwriteservice.', go: BUILD,
+      { t: 'Deploy to Joule-Practice', d: 'Show project version › <b>Deploy</b> › <b>Joule-Practice</b>, with GetFromGTT = gttGetService and PostToGTT = gttwriteservice.', go: BUILD,
         ok: x => { const p = cjProj(x); const sh = (B().envs || []).filter(e => e.type === 'Shared').map(e => e.name); return !!p && (p.versions || []).some(v => v.state === 'Deployed' && (v.envs || [v.env]).some(n => sh.includes(n))); } },
-      { t: 'Test in the shared environment', d: `${ENVS} › your shared environment › <b>Joule</b> tab › <b>Launch</b>, and try the logistics prompts again. Leave the "send to production Joule" switch off.`, go: CT('environments'),
+      { t: 'Test in the shared environment', d: `${ENVS} › <b>Joule-Practice</b> › <b>Joule</b> tab › <b>Launch</b>, and try the logistics prompts again. Leave the "send to production Joule" switch off.`, go: CT('environments'),
         ok: x => ran(x, e => api(e, 'gttr', 200) || api(e, 'gttw', ok2), 'joule') },
     ],
   });
@@ -264,4 +265,17 @@
         ok: x => x.did('jw-msg', e => e.kind === 'intent' && (e.prio || []).length >= 4 && ['tiers', 'evidence', 'flag', 'missing', 'recOnly', 'next'].every(k => (e.anchors || []).includes(k))) },
     ],
   });
+  // names per tutorial, shown under "Use these names"
+  (() => {
+    const m = PR.m; const U = {
+      'joulestudio-skill-environment-setup': [['Destinations', `${m('S4HANA_MOCK')} (already in Build-Dev) and ${m('Badge_Service')} (you add it as a copy)`]],
+      'joulestudio-skill-action-create': [['Action projects', `${m('BusinessPartnerActions')} (from ${m('S4HANA_MOCK')}) and ${m('BadgeActions')} (from ${m('Badge_Service')})`]],
+      'joulestudio-skill-action-filter': [['Action project', `${m('FilterBusinessPartners')} (a copy of ${m('BusinessPartnerActions')})`], ['Joule project', m('SearchWithName')], ['Skill', m('SearchWithFirstName')], ['Destination variable', `${m('S4HANA_MOCK')} = destination ${m('S4HANA_MOCK')}`]],
+      'joulestudio-skill-create': [['Joule project and skill', `${m('MyCreateBadge')} (MyBTP already has a sample named CreateBadge)`], ['Destination variables', `${m('S4HANA_MOCK')} and ${m('Badge_Service')}, set to the destinations of the same names`]],
+      'joulestudio-skill-process': [['Process project', m('InitiateSecurityChecksViaEmail')], ['Process', m('SendEmailToSecurity')], ['Joule project and skill', m('BadgeSecurity')]],
+      'joulestudio-agent-create': [['Destination', `${m('maintenance-service')} (from the file sample-maintenance-service.json)`], ['Joule project', `${m('MaintenanceOrder_SKILLS')} (imported)`], ['Agent', m('Maintenance Fulfillment Validator')], ['Testing', 'your Private environment']],
+      'joule-studio-codejam-5-skill-create': [['Shipment ID', `${m('91001<number><initials>')}, for example 91001001HW`]],
+    };
+    Object.entries(U).forEach(([id, rows]) => { if (PR.items[id]) PR.items[id].use = rows; });
+  })();
 })();

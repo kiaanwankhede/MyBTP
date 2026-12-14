@@ -4002,3 +4002,16 @@ body.pr-open .joule-panel{right:21rem}
 /* Practice panel open: give wide editors room (the viewport media queries do not see the panel) */
 body.pr-open .oe-body{grid-template-columns:minmax(0,1fr) 1rem minmax(16rem,30%);padding-left:1rem}
 body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64fr)}
+/* practice: names to use */
+.pr-use { margin: .5rem 0 .75rem; border: 1px solid #c9dcf0; background: #f4f9ff; border-radius: .5rem; padding: .35rem .6rem; font-size: .8125rem; }
+.pr-use summary { cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: .35rem; color: #0a4b8c; }
+.pr-use summary ui5-icon { width: .9rem; height: .9rem; color: #0a6ed1; }
+.pr-use dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .6rem; margin: .4rem 0 .15rem; }
+.pr-use dt { font-weight: 600; color: #32363a; }
+.pr-use dd { margin: 0; color: #32363a; overflow-wrap: anywhere; }
+.pr-panel .pr-use dl { grid-template-columns: 1fr; gap: 0; }
+.pr-panel .pr-use dd { margin-bottom: .35rem; }
+.pr-land summary { cursor: pointer; }
+.pr-ltab { width: 100%; border-collapse: collapse; margin-top: .6rem; font-size: .8125rem; }
+.pr-ltab th, .pr-ltab td { text-align: left; vertical-align: top; padding: .35rem .5rem; border-bottom: 1px solid #e5e5e5; }
+.pr-ltab th { color: #556b82; font-weight: 600; }

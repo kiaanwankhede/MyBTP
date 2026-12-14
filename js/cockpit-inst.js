@@ -72,7 +72,7 @@
     d.onclick = e => { const t = e.target.closest('[data-v]'); if (t) { view = t.dataset.v; draw(); } };
     draw();
   }
-  C.goApp = (sa, s) => { const c = svc(s.svc); if (c.roleNeeded && !C.hasRc(sa, c.roleNeeded)) { go(C.saH(sa, 'noaccess/' + s.svc)); return; } if (c.app) { if (s.svc === 'ai-launchpad') S.ai.sa = sa.id; go(c.app); return; } go(H(sa, 'sub~' + s.svc)); };
+  C.goApp = (sa, s) => { const c = svc(s.svc); if (c.roleNeeded && !C.hasRc(sa, c.roleNeeded)) { go(C.saH(sa, 'noaccess/' + s.svc)); return; } if (c.app) { if (s.svc === 'ai-launchpad') S.ai.sa = sa.id; if (s.svc === 'document-information-extraction' && S.dai) S.dai.sa = sa.id; go(c.app); return; } go(H(sa, 'sub~' + s.svc)); };
   function colsDlg(k) {
     const { d, close } = dialogShell('Columns', 'sm'); const cur = [...U.cols[k]];
     d.innerHTML = `<p class="small">Select the columns to show.</p>${ALLCOLS[k].map(c => `<label class="wzs-chk"><input type="checkbox" value="${esc(c)}" ${cur.includes(c) ? 'checked' : ''} ${c === ALLCOLS[k][0] ? 'disabled' : ''}> ${esc(c)}</label>`).join('')}<ui5-button slot="footer" design="Emphasized" id="isColsOk" data-cb="${cb(() => { U.cols[k] = ALLCOLS[k].filter(c => c === ALLCOLS[k][0] || d.querySelector(`input[value="${c}"]`).checked); close(); render(); })}">OK</ui5-button><ui5-button slot="footer" design="Transparent" data-cb="${cb(close)}">Cancel</ui5-button>`;

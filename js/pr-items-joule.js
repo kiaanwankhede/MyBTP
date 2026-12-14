@@ -38,8 +38,8 @@
 
   /* shared steps */
   const S_ACT = (spec, dest, label, method) => ({ t: `Action project for ${label}, published`, d: `In <b>Connectors › Actions</b> create an action project from <b>OData Destinations › ${dest}</b> (or SAP Business Accelerator Hub). Add the ${method === 'POST' ? 'create (POST)' : 'read'} operation you need, test it, then <b>Release</b> and <b>Publish to Library</b>.`, go: ACT, ok: () => !!proj(spec, null, method) });
-  const S_DEPLOY = (find, what) => ({ t: `Release and deploy the ${what || 'skill'}`, d: 'In the project choose <b>Release</b>, then <b>Deploy</b> to a shared environment. Set the destination variable to the practice destination. The deployed version must contain this artifact.', go: BUILD, ok: () => deployedWith(find()) });
-  const S_PROJ = { t: 'A Joule project for your practice skills', d: `In the SAP Build lobby choose <b>Create › Joule Agent and Skill</b> (Joule Studio classic). Keep all S1 to S10 skills and A1 to A10 agents in this one project: agents and launched skills can only use artifacts of their own project.`, go: BUILD, ok: () => jps().length > 0 };
+  const S_DEPLOY = (find, what) => ({ t: `Release and deploy the ${what || 'skill'}`, d: 'In the project <b>Joule Practice</b> choose <b>Release</b>, then <b>Deploy</b> to the shared environment <b>Joule-Practice</b>. Set each destination variable to the destination listed under <b>Use these names</b>. The deployed version must contain this artifact.', go: BUILD, ok: () => deployedWith(find()) });
+  const S_PROJ = { t: 'A Joule project for your practice skills', d: `In the SAP Build lobby choose <b>Create › Joule Agent and Skill</b> (Joule Studio classic) and name the project <b>Joule Practice</b>. If it exists from an earlier challenge, open it. Keep all S1 to S10 skills and A1 to A10 agents in this one project: agents and launched skills can only use artifacts of their own project.`, go: BUILD, ok: () => jps().length > 0 };
 
   /* ===================== Chapter 17: skills ===================== */
   PR.chal('joule-s1', { area: 'jsc', title: 'S1 · Business partner lookup', level: 'Foundational', book: BOOK_S,
@@ -248,4 +248,13 @@
       { t: 'The request is split across both subagents', d: 'One message reaches both specialists.', go: BUILD, ok: x => ran(x, e => (e.steps || []).filter(s => s.tk === 'Joule Agent').length >= 2 && api(e, 'stock', null, 200)) },
       { t: 'A PR only after your confirmation', d: 'Confirm the proposed PR.', go: BUILD, ok: confirmThenCreate },
       S_DEPLOY(a10, 'agent')] });
+  // names per challenge: the practice destinations behind the action projects (see the "Use these names" box)
+  (() => {
+    const m = PR.m; const D = { s1: ['S4H_BUSINESS_PARTNER'], s2: ['S4H_SALES_ORDER'], s3: ['S4H_MATERIAL_STOCK'], s4: ['S4H_PURCHASE_REQUISITION'], s5: ['S4H_PRODUCTION_ORDER'], s6: ['SFSF_TIME_OFF'], s7: ['S4H_AP_OPEN_ITEMS'], s8: [], s9: ['S4H_MAINTENANCE_ORDER', 'S4H_MATERIAL_STOCK'], s10: [],
+      a1: ['S4H_BUSINESS_PARTNER', 'S4H_SALES_ORDER'], a2: ['S4H_MATERIAL_STOCK'], a3: ['S4H_PURCHASE_REQUISITION'], a4: ['S4H_MATERIAL_STOCK', 'S4H_PURCHASE_REQUISITION'], a5: ['SFSF_TIME_OFF'], a6: ['S4H_AP_OPEN_ITEMS'], a7: [], a8: ['S4H_MAINTENANCE_ORDER', 'S4H_MATERIAL_STOCK', 'S4H_PURCHASE_REQUISITION'], a9: ['S4H_MATERIAL_STOCK', 'SUPPLIER_LEAD_TIMES_MCP'], a10: ['S4H_MATERIAL_STOCK', 'S4H_PURCHASE_REQUISITION'] };
+    Object.entries(D).forEach(([k, l]) => { const it = PR.items['joule-' + k]; if (!it) return;
+      it.use = [['Joule project', `${m('Joule Practice')} (one project for all S1 to S10 and A1 to A10)`], ['Destinations', l.length ? l.map(m).join(', ') + ' (cockpit Build-Dev › Connectivity › Destinations; action projects start from OData Destinations › the same name)' : 'none for this one'],
+        ...(k === 's8' || k === 'a7' ? [['Process to run', `the deployed badge process ${m('SendEmailToSecurity')} from the tutorial "Consume an Automated Process in a Joule Skill", or a process of your own`]] : []),
+        ...(k === 's10' || k === 'a5' ? [['Document analysis', `${m('hr-policies')}: create it once in Control Tower › Document Grounding (it reads the practice policies: leave, travel, code of conduct) and wait for Ready; A5 reuses it`]] : [])]; });
+  })();
 })();

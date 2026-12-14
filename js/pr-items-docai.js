@@ -10,7 +10,8 @@
   const DOC = p => `#/document-ai/${p}`;
   const RC_ADMIN = 'Document_Information_Extraction_UI_Templates_Admin';
   const saOf = x => { const s = x.sas()[0]; return s || null; };
-  const goSa = p => x => { const sa = saOf(x) || S.subaccounts.find(s => s.id === 'sa-ai'); go(sa ? `#/cockpit/sa/${sa.id}/${p}` : '#/cockpit/ga/explorer'); };
+  const L = PR.L; const m = PR.m;
+  const goSa = p => x => { const sa = S.subaccounts.find(s => s.name === L.docai) || saOf(x) || S.subaccounts.find(s => s.id === 'sa-ai'); go(sa ? `#/cockpit/sa/${sa.id}/${p}` : '#/cockpit/ga/explorer'); };
   const hasEnt = (sa, svc, plans) => (sa.ents || []).some(e => e.svc === svc && (!plans || plans.includes(e.plan)));
   const entDone = (x, svc, plans) => x.added('ent').some(o => o.e.svc === svc && (!plans || plans.includes(o.e.plan))) || S.subaccounts.some(sa => hasEnt(sa, svc, plans) && x.visited(new RegExp(`^#/cockpit/sa/${sa.id}/entitlements`)));
   const inst = (x, plans) => x.added('inst').find(o => o.i.svc === TECH && (!plans || plans.includes(o.i.plan)));
@@ -28,27 +29,29 @@
   const S_SUB = (what) => ({ t: `Subscribe to the SAP Document AI ${what}`, d: 'Service Marketplace › <b>SAP Document AI</b> › <b>Create</b>, plan <b>default</b> (subscription). It needs a service instance in the same subaccount.', go: goSa('marketplace'), ok: x => subOrHas(x, TECH) });
   const S_USER = { t: 'Create your user and assign the role collection', d: `Security › <b>Users › Create</b>: your user with your Cloud Identity Services tenant as identity provider. Then <b>Assign Role Collection</b>: ${code(RC_ADMIN)} (in a trial ${code(RC_ADMIN + '_trial')}).`, go: goSa('users'), ok: x => userWith(x, RC_ADMIN) };
   const S_APP = { t: 'Go to the application', d: 'Instances and Subscriptions › the SAP Document AI row › <b>Go to Application</b>. The basic UI opens on Document.', go: DOC('documents'), ok: inApp };
-  const S_INST = (plans, label) => [
+  const S_INST = (plans, label, name = L.daiInst, kname = L.daiKey) => [
     { t: 'Check your entitlements', d: `Subaccount › <b>Entitlements</b>: is SAP Document AI there? If not, <b>Edit › Add Service Plans</b>, SAP Document AI, plans ${label} and <b>default (Application)</b>, then Save.`, go: goSa('entitlements'), ok: x => entDone(x, TECH) },
-    { t: 'Create the service instance', d: `Service Marketplace › <b>SAP Document AI › Create</b>: plan ${label}, name ${code('doc-ai-instance')}, Create, then View Instance.`, go: goSa('marketplace'), ok: x => !!inst(x, plans) },
-    { t: 'Create a service key', d: `In the instance row choose <b>…</b> › <b>Create Service Key</b>, name ${code('doc-ai-key')}. View it: the url, uaa clientid and clientsecret are what API clients use to get a token.`, go: goSa('instances'), ok: key },
+    { t: 'Create the service instance', d: `Service Marketplace › <b>SAP Document AI › Create</b>: plan ${label}, name ${code(name)}, Create, then View Instance.`, go: goSa('marketplace'), ok: x => !!inst(x, plans) },
+    { t: 'Create a service key', d: `In the instance row choose <b>…</b> › <b>Create Service Key</b>, name ${code(kname)}. View it: the url, uaa clientid and clientsecret are what API clients use to get a token.`, go: goSa('instances'), ok: key },
   ];
-  const TRIAL = 'MyBTP has no separate trial account: use any subaccount (or create one called "trial" in the Account Explorer). Plans and role collections are the same without the _trial suffix.';
+  const S_SA_NEW = { t: `Create and open ${L.docai}`, d: `In the <a href="#/cockpit/ga/explorer">Account Explorer</a> choose <b>Create › Subaccount</b>: display name ${m(L.docai)}, region ${esc(L.region)}, subdomain ${m(L.docaiSub)}. Open it. If it exists from an earlier exercise, just open it.`, go: '#/cockpit/ga/explorer', ok: x => S.subaccounts.some(sa => sa.name === L.docai && x.visited(new RegExp(`^#/cockpit/sa/${sa.id}`))) || x.added('sa').length > 0 && x.visited(/^#\/cockpit\/sa\//) };
+  const TRIAL = `MyBTP has no separate trial account: do the trial steps in ${L.docai} too. Plans and role collections are the same without the _trial suffix.`;
 
   /* ===================== setup ===================== */
   PR.tut('cp-aibus-dox-free-service-instance', {
-    about: 'Free tier: entitlements, a service instance with plan free and a service key. The AI-Dev subaccount already has a premium instance; do this in another subaccount (for example Build-Dev) so it counts.',
-    steps: [{ t: 'Open your subaccount', d: 'In the cockpit open the subaccount you want to use.', go: '#/cockpit/ga/explorer', ok: x => x.visited(/^#\/cockpit\/sa\//) }, ...S_INST(['free', 'blocks_of_100', 'premium_edition', 'embedded_edition'], `${code('free')} (Free Tier)`)],
+    about: `Free tier: entitlements, a service instance with plan free and a service key, in a new subaccount ${L.docai}. (AI-Dev already has a premium instance, so it is not used here.)`,
+    steps: [S_SA_NEW, ...S_INST(['free', 'blocks_of_100', 'premium_edition', 'embedded_edition'], `${code('free')} (Free Tier)`)],
   });
   PR.tut('cp-aibus-dox-service-instance', {
     about: `Trial: a service instance with plan blocks_of_100 and a service key. ${TRIAL}`,
-    steps: [{ t: 'Go to your (trial) subaccount', d: 'Open the subaccount you use for the trial steps.', go: '#/cockpit/ga/explorer', ok: x => x.visited(/^#\/cockpit\/sa\//) },
+    use: [['SAP Document AI instance', `${m('doc-ai-trial')}, plan ${m('blocks_of_100')} (a second instance next to ${m(L.daiInst)}; the app keeps using the first one)`], ['Service key', m('doc-ai-trial-key')]],
+    steps: [S_SA_NEW,
       { t: 'Find SAP Document AI in the Service Marketplace', d: 'Service Marketplace › search <b>SAP Document AI</b> and open the tile.', go: goSa('marketplace'), ok: x => x.visited(new RegExp(`^#/cockpit/sa/[^/]+/marketplace/${TECH}`)) },
-      ...S_INST(['blocks_of_100', 'free', 'premium_edition', 'embedded_edition'], code('blocks_of_100')).slice(1)],
+      ...S_INST(['blocks_of_100', 'free', 'premium_edition', 'embedded_edition'], code('blocks_of_100'), 'doc-ai-trial', 'doc-ai-trial-key').slice(1)],
   });
   PR.tut('cp-aibus-dox-free-ui-sub', {
     about: 'Subscribe to the basic UI (free tier): a Cloud Identity Services tenant, trust, the subscription, your user with the admin role collection.',
-    steps: [{ t: 'Open your subaccount', d: 'Use the subaccount with your SAP Document AI instance.', go: '#/cockpit/ga/explorer', ok: x => x.visited(/^#\/cockpit\/sa\//) },
+    steps: [{ t: `Open ${L.docai}`, d: `Open the subaccount ${m(L.docai)}, where the instance ${m(L.daiInst)} is.`, go: goSa('overview'), ok: x => x.visited(/^#\/cockpit\/sa\//) },
       { t: 'Check the Cloud Identity Services entitlement', d: 'Entitlements: Cloud Identity Services with plan default (Application). If it is missing, Edit › Add Service Plans.', go: goSa('entitlements'), ok: x => entDone(x, 'identity') },
       ...S_IDP, S_SUB('basic UI'), S_USER, S_APP],
   });
@@ -57,8 +60,9 @@
     steps: [S_IDP[0], S_IDP[1], S_IDP[2], S_SUB('application'), S_USER, S_APP],
   });
   PR.tut('cp-aibus-doc-ai-workspace', {
-    about: 'The workspace needs a service instance with premium_edition or embedded_edition. In MyBTP the AI-Dev subaccount already has one (doc-ai) and the subscription; you can follow the steps there or in another subaccount.',
-    steps: [{ t: 'Open your subaccount', d: 'Use a subaccount with a premium_edition or embedded_edition instance of SAP Document AI.', go: '#/cockpit/ga/explorer', ok: x => x.visited(/^#\/cockpit\/sa\//) },
+    about: 'The workspace needs a service instance with premium_edition or embedded_edition. Do this one in AI-Dev: it already has such an instance (doc-ai) and the subscription.',
+    use: [['Subaccount', `${m(L.aidev)}: it has the instance ${m('doc-ai')} with plan ${m('premium_edition')}, which the workspace needs (the free plan of ${L.docai} has no workspace)`], ['SAP Document AI instance', `${m('doc-ai')} (premium_edition, already there)`], ['Service key', null], ['Open the app', `${m(L.aidev)} › Instances and Subscriptions › SAP Document AI › Go to Application`]],
+    steps: [{ t: `Open ${L.aidev}`, d: `Open the subaccount ${m(L.aidev)}: its SAP Document AI instance ${m('doc-ai')} has the premium_edition plan.`, go: '#/cockpit/sa/sa-ai/overview', ok: x => x.visited(/^#\/cockpit\/sa\/sa-ai/) },
       { t: 'Check the Cloud Identity Services entitlement', d: 'Entitlements: Cloud Identity Services, plan default (Application) or additional-tenant.', go: goSa('entitlements'), ok: x => entDone(x, 'identity') },
       ...S_IDP, S_SUB('workspace'),
       { t: 'Assign authorization policies', d: 'The workspace uses authorization policies of SAP Cloud Identity Services (Applications › SAP Document AI › Authorization Policies, for example <b>Admin</b>). In MyBTP open the workspace, user menu › <b>Authorization Policies</b>, and apply the policies you want.', go: DOC('workspace/home'),
@@ -110,12 +114,12 @@
   PR.tut('cp-aibus-dox-ui-template', {
     about: `A template teaches Document AI the layout of one sender's purchase orders. Sample files: ${SM('sample-purchase-order-1.pdf', 'Sample Purchase Order 1')} and ${SM('sample-purchase-order-2.pdf', 'Sample Purchase Order 2')}.`,
     steps: [
-      { t: 'Create the template', d: `Template › <b>+</b>: name ${code('purchase_order_template')}, document type Purchase Order, your schema. OK: the template is DRAFT and has no documents yet.`, go: DOC('templates'), ok: x => tpls(x, poTpl).length > 0 },
-      { t: 'Upload a purchase order with your schema', d: 'Document › +: Purchase Order, your schema, <b>no template</b>; upload Sample Purchase Order 1 and wait for DONE.', go: DOC('documents'), ok: x => docs(x, d => d.type === 'purchaseOrder' && !d.tpl && done(d)).length > 0 },
+      { t: 'Create the template', d: `Template › <b>+</b>: name ${code('purchase_order_template')}, document type Purchase Order, schema ${code('purchase_order_schema')}. OK: the template is DRAFT and has no documents yet.`, go: DOC('templates'), ok: x => tpls(x, poTpl).length > 0 },
+      { t: 'Upload a purchase order with your schema', d: `Document › +: Purchase Order, schema ${code('purchase_order_schema')}, <b>no template</b>; upload Sample Purchase Order 1 and wait for DONE.`, go: DOC('documents'), ok: x => docs(x, d => d.type === 'purchaseOrder' && !d.tpl && done(d)).length > 0 },
       { t: 'Edit the extraction results', d: 'Open it, <b>Edit</b>, correct the header fields and at least two line items (type values or select them in the preview), <b>Save</b>.', go: DOC('documents'), ok: x => x.did('dai-edit', e => e.type === 'purchaseOrder') },
-      { t: 'Add the document to the template', d: 'Choose <b>Add to template</b>, select your template, Add, OK.', go: DOC('documents'), ok: x => tpls(x, t => poTpl(t) && (t.docs || []).length > 0).length > 0 },
-      { t: 'Activate the template', d: 'Template › your template › <b>Activate</b>: DRAFT becomes ACTIVE.', go: DOC('templates'), ok: x => tpls(x, t => poTpl(t) && t.status === 'ACTIVE').length > 0 },
-      { t: 'Use the template', d: 'Upload Sample Purchase Order 2 with your schema <b>and</b> your template. The fields come from the template layout.', go: DOC('documents'), ok: x => docs(x, d => d.type === 'purchaseOrder' && d.tpl && done(d) && filled(d)).length > 0 },
+      { t: 'Add the document to the template', d: `Choose <b>Add to template</b>, select ${code('purchase_order_template')}, Add, OK.`, go: DOC('documents'), ok: x => tpls(x, t => poTpl(t) && (t.docs || []).length > 0).length > 0 },
+      { t: 'Activate the template', d: `Template › ${code('purchase_order_template')} › <b>Activate</b>: DRAFT becomes ACTIVE.`, go: DOC('templates'), ok: x => tpls(x, t => poTpl(t) && t.status === 'ACTIVE').length > 0 },
+      { t: 'Use the template', d: `Upload Sample Purchase Order 2 with ${code('purchase_order_schema')} <b>and</b> ${code('purchase_order_template')}. The fields come from the template layout.`, go: DOC('documents'), ok: x => docs(x, d => d.type === 'purchaseOrder' && d.tpl && done(d) && filled(d)).length > 0 },
     ],
   });
   const poaSch = s => s.doc === 'custom' && !s.sap && lastV(s).header.some(f => /shipper|ein|fullname/i.test(f.name));
@@ -133,12 +137,12 @@
   PR.tut('cp-aibus-dox-ui-template-custom', {
     about: `Sample files: ${SM('sample-power-of-attorney-1.pdf', 'Power of Attorney 1')}, ${SM('sample-power-of-attorney-2.pdf', 'Power of Attorney 2')}, ${SM('sample-power-of-attorney-3.pdf', 'Power of Attorney 3')}.`,
     steps: [
-      { t: 'Create the template', d: `Template › +: ${code('power_of_attorney_template')}, Custom, your power of attorney schema.`, go: DOC('templates'), ok: x => tpls(x, cusTpl).length > 0 },
-      { t: 'Upload a power of attorney with your schema', d: 'Document › +: Custom, your schema, no template; upload Power of Attorney 1. It is DONE but empty: manual fields need a template.', go: DOC('documents'), ok: x => docs(x, d => d.type === 'custom' && /attorney/i.test(d.name) && done(d)).length > 0 },
+      { t: 'Create the template', d: `Template › +: ${code('power_of_attorney_template')}, Custom, schema ${code('power_of_attorney_schema')}.`, go: DOC('templates'), ok: x => tpls(x, cusTpl).length > 0 },
+      { t: 'Upload a power of attorney with your schema', d: `Document › +: Custom, ${code('power_of_attorney_schema')}, no template; upload Power of Attorney 1. It is DONE but empty: manual fields need a template.`, go: DOC('documents'), ok: x => docs(x, d => d.type === 'custom' && /attorney/i.test(d.name) && done(d)).length > 0 },
       { t: 'Enter the values', d: '<b>Edit</b> and fill every header field, typing or selecting the text in the preview (for example the EIN). <b>Save</b>.', go: DOC('documents'), ok: x => x.did('dai-edit', e => e.type === 'custom') },
-      { t: 'Add it to the template', d: '<b>Add to template</b> › your template › Add › OK.', go: DOC('documents'), ok: x => tpls(x, t => cusTpl(t) && (t.docs || []).length > 0).length > 0 },
-      { t: 'Activate the template', d: 'Template › your template › <b>Activate</b>.', go: DOC('templates'), ok: x => tpls(x, t => cusTpl(t) && t.status === 'ACTIVE').length > 0 },
-      { t: 'Use the template', d: 'Upload Power of Attorney 2 (and 3) with your schema and template: the values are found at the same places.', go: DOC('documents'), ok: x => docs(x, d => d.type === 'custom' && d.tpl && done(d) && filled(d)).length > 0 },
+      { t: 'Add it to the template', d: `<b>Add to template</b> › ${code('power_of_attorney_template')} › Add › OK.`, go: DOC('documents'), ok: x => tpls(x, t => cusTpl(t) && (t.docs || []).length > 0).length > 0 },
+      { t: 'Activate the template', d: `Template › ${code('power_of_attorney_template')} › <b>Activate</b>.`, go: DOC('templates'), ok: x => tpls(x, t => cusTpl(t) && t.status === 'ACTIVE').length > 0 },
+      { t: 'Use the template', d: `Upload Power of Attorney 2 (and 3) with ${code('power_of_attorney_schema')} and ${code('power_of_attorney_template')}: the values are found at the same places.`, go: DOC('documents'), ok: x => docs(x, d => d.type === 'custom' && d.tpl && done(d) && filled(d)).length > 0 },
     ],
   });
 
