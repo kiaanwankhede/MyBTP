@@ -597,8 +597,11 @@
 
   /* ===================================================== runtime ===================================================== */
   const words = t => String(t || '').toLowerCase().split(/[^a-z0-9äöüß]+/).filter(w => w.length > 2 && !['the', 'and', 'for', 'with', 'get', 'give', 'show', 'please', 'from', 'what', 'this', 'that', 'can', 'you', 'are', 'how', 'when', 'your', 'given'].includes(w));
-  const score = (text, name, desc) => { const w = words(text); const n = String(name || '').toLowerCase(); const dsc = String(desc || '').toLowerCase(); return (n && text.toLowerCase().includes(n) ? 6 : 0) + w.filter(x => n.includes(x)).length * 2 + w.filter(x => dsc.includes(x)).length; };
+  const stm = w => w.length > 4 ? w.replace(/(ies|es|s|ing|ed)$/, '') : w;
+  const score = (text, name, desc) => { const w = words(text).map(stm); const n = String(name || '').toLowerCase(); const dsc = String(desc || '').toLowerCase(); return (n && text.toLowerCase().includes(n) ? 6 : 0) + w.filter(x => n.includes(x)).length * 2 + w.filter(x => dsc.includes(x)).length; };
   /* fill skill inputs from the user's words */
+  const pad2 = n => String(n).padStart(2, '0');
+  const htmlText = h => String(h || '').replace(/(?:title|subtitle)-text="([^"]*)"/g, ' $1. ').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').replace(/\s+\./g, '.').trim();
   function extract(text, inp, already) {
     const t = String(text); const nm = (inp.name + ' ' + (inp.desc || '')).toLowerCase(); const used = Object.values(already || {}).map(String);
     const free = list => (list || []).find(x => !used.includes(String(x)));
@@ -610,15 +613,25 @@
     if (/date/.test(nm)) {
       const m = /\d{4}-\d{2}-\d{2}/.exec(t); if (m) return m[0]; const d = new Date(); d.setHours(12, 0, 0, 0); const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
       const nx = /\b(?:next|on|by)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.exec(t); if (nx) { const w = DAYS.indexOf(nx[1].toLowerCase()); let k = (w - d.getDay() + 7) % 7; if (k === 0) k = 7; d.setDate(d.getDate() + k); return d.toISOString().slice(0, 10); }
+      // "December 15, 2025 5:00:00 PM CET" or "15 December 2025": ISO 8601 (with the time when the input wants date and time)
+      const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+      const mm = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?:,?\s+(?:at\s+)?(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?\s*(cet|cest|utc|gmt|pst|pdt|est|edt|ist)?)?/i.exec(t) || (m2 => m2 && [m2[0], m2[2], m2[1], m2[3]])(/\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{4})/i.exec(t));
+      if (mm) { const mo = pad2(MON.indexOf(mm[1].slice(0, 3).toLowerCase()) + 1); const day = pad2(mm[2]); const dt = `${mm[3]}-${mo}-${day}`;
+        if (!/time|iso/.test(nm) || mm[4] == null) return dt; let h = +mm[4]; if (/pm/i.test(mm[6] || '') && h < 12) h += 12; if (/am/i.test(mm[6] || '') && h === 12) h = 0;
+        const tz = { cet: '+01:00', cest: '+02:00', utc: 'Z', gmt: 'Z', pst: '-08:00', pdt: '-07:00', est: '-05:00', edt: '-04:00', ist: '+05:30' }[(mm[7] || 'utc').toLowerCase()]; return `${dt}T${pad2(h)}:${mm[5]}:00${tz}`; }
       if (/\btomorrow\b/i.test(t)) { d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); } const inN = /\bin\s+(\d+)\s+(day|week)s?\b/i.exec(t); if (inN) { d.setDate(d.getDate() + +inN[1] * (/week/i.test(inN[2]) ? 7 : 1)); return d.toISOString().slice(0, 10); } }
     if (/time ?type|leave type|absence type/.test(nm)) { const m = /\b(vacation|holiday|annual|sick)\b/i.exec(t); if (m) return /sick/i.test(m[1]) ? 'SICK' : 'VACATION'; }
     const after = new RegExp(`(?:${[inp.name, inp.desc].filter(Boolean).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\s*(?:is|=|:|of)?\\s*["']?([\\w@.\\-]+)`, 'i').exec(t);
-    if (after && !/^(is|of|the|a|for|in|at)$/i.test(after[1])) return after[1];
+    if (after && !/^(is|of|the|a|for|in|at)$/i.test(after[1])) return after[1].replace(/[.,;:!?]+$/, '');
     if (/name/.test(nm)) { const re = /(?:[Mm]y name is|I am|I'm|[Nn]amed|[Nn]ame is|[Ff]or|[Gg]reet|[Hh]ello|[Hh]i)\s+([A-ZÄÖÜ][a-zäöüß]+)/g; let m; while ((m = re.exec(t))) { if (!/^(Me|My|The|Employee|Badge|Order|Status|Community|Customer|User|Joule)$/.test(m[1])) return m[1]; } }
     if (/mail/.test(nm)) { const m = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(t); if (m) return m[0]; }
     // an ID right after the words of the input ("sales order 12345", "business partner 10100001"), so two IDs in one message go to the right inputs
     const phr = [inp.name.replace(/([a-z])([A-Z])/g, '$1 $2'), inp.desc || ''].map(x => x.toLowerCase().replace(/\b(id|number|no|key|the|of|a)\b/g, ' ').replace(/[^a-z ]/g, ' ').trim().replace(/\s+/g, ' ')).filter(x => x.length > 2);
     for (const ph of phr) { const m = new RegExp(`${ph.replace(/ /g, '\\s*')}\\s*(?:id|number|no\\.?|#)?\\s*(\\d{5,10})\\b`, 'i').exec(t); if (m && !used.includes(m[1])) return m[1]; }
+    // an ID right after "ID", "number" or "#" (short IDs such as "Maintenance Order ID 1")
+    if (/\bid\b|number|\bno\b/.test(nm)) { const head = phr.find(ph => new RegExp(ph.replace(/ /g, '\\s*'), 'i').test(t)); if (head) { const m = new RegExp(`${head.replace(/ /g, '\\s*')}\\s*(?:id|number|no\\.?|#)\\s*:?\\s*([A-Za-z0-9-]+)`, 'i').exec(t); if (m && !used.includes(m[1])) return m[1]; } }
+    // alphanumeric IDs such as 91001DBW
+    if (/track|shipment|id\b|number/.test(nm)) { const v = free(t.match(/\b\d{3,}[A-Z]{1,6}\b|\b[A-Z]{1,4}\d{4,}\b/g)); if (v) return v; }
     if (/order|partner|supplier|vendor|customer|employee|document|requisition/.test(nm)) { const v = free(t.match(/\b\d{5,10}\b/g)); if (v) return v; }
     if (/id|number|no\b|key/.test(nm)) { const nums = t.match(/\b[A-Z]{3,6}\b|\b\d{3,}\b/g) || []; const v = free(nums); if (v) return v; }
     if (/status/.test(nm)) { const m = /\b(requested|approved|rejected|active|inactive|open|closed|created)\b/i.exec(t); if (m) return m[1].toUpperCase(); }
@@ -687,7 +700,7 @@
       return runSkill(env, pend.cap, pend.ctx, orch, out, conv, true);
     }
     if (conv.slot) {
-      const sl = conv.slot; delete conv.slot; sl.ins[sl.need[0].name] = text.trim().replace(/[.!]$/, '');
+      const sl = conv.slot; delete conv.slot; (sl.cap.a.ins || []).forEach(i => { if (!sl.ins[i.name]) { const v = extract(text, i, sl.ins); if (v) sl.ins[i.name] = v; } }); if (!sl.ins[sl.need[0].name]) sl.ins[sl.need[0].name] = text.trim().replace(/[.!]$/, '');
       ev(orch.kids, 'Resolving input slots', 'search', { inputs: Object.assign({}, sl.ins) });
       return fill(env, sl.cap, sl.ins, text, orch, out, conv);
     }
@@ -721,7 +734,7 @@
     if (st === 'done' && cap.a.genResp !== false) {
       ev(orch.kids, 'Response generation', 'ai');
       const vals = Object.entries(outs).filter(([, v]) => v !== '' && v != null);
-      if (!ctx.out.length || vals.length) out.push({ t: '', html: `<div class="js-bub">${vals.length ? `${esc(cap.a.name.replace(/([a-z])([A-Z])/g, '$1 $2'))}: ${vals.map(([k, v]) => `${esc(k)} <b>${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</b>`).join(', ')}.` : `Done. I ran "${esc(cap.a.name)}".`}</div>` });
+      if (!ctx.out.length || vals.length) out.push({ t: '', html: `<div class="js-bub">${vals.length ? `${esc(cap.a.name.replace(/([a-z])([A-Z])/g, '$1 $2'))}: ${vals.map(([k, v]) => typeof v === 'object' && v ? `${esc(k)}:${esc(valText(v)).replace(/\n/g, '<br>')}` : `${esc(k)} <b>${esc(v)}</b>`).join(', ')}${vals.some(([, v]) => typeof v === 'object' && v) ? '' : '.'}` : `Done. I ran "${esc(cap.a.name)}".`}</div>` });
     }
     return { out, root: [orch] };
   }
@@ -740,6 +753,13 @@
     const O = typeof LP !== 'undefined' && LP.orch; const hits = O && O.retrieve ? O.retrieve(text, [{ id: 'da', docs }], false, 3) : [];
     const best = hits.filter(h => h.score >= 2); return { hits: best, text: best.length ? `According to ${best[0].doc}: "${best[0].text}"${best[1] && best[1].doc !== best[0].doc ? ` Also, ${best[1].doc}: "${best[1].text}"` : ''}` : `This is not covered in the documents of "${t.da}".` };
   };
+  // a readable form of skill outputs and action results for agent answers (lists as lines, objects as field: value)
+  const scal = v => v != null && typeof v !== 'object' && v !== '';
+  const rowText = r => Object.entries(r).filter(([k, v]) => scal(v) && !/^(__|altKey|@)/.test(k)).slice(0, 6).map(([k, v]) => `${k}: ${v}`).join(', ');
+  const valText = v => Array.isArray(v) ? (v.length ? v.slice(0, 10).map(r => '\n- ' + (r && typeof r === 'object' ? rowText(r) : r)).join('') : ' none') : v && typeof v === 'object' ? (Array.isArray(v.results) ? valText(v.results) : Array.isArray(v.value) ? valText(v.value) : v.d ? valText(v.d) : rowText(v)) : String(v);
+  const outText = o => Object.entries(o || {}).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `${k}: ${valText(v)}`).join('\n');
+  const factText = ctx => { const g = {}; Object.entries(ctx.vals || {}).forEach(([k, v]) => { if (/^Skill (Inputs|Metadata|Variables) ›/.test(k) || !scal(v)) return; const [st, ...rest] = k.split(' › '); const f = rest.pop(); if (!f || /^(status ?code|status|headers|code|response|body)$/i.test(f)) return; (g[st] = g[st] || []).push(`${f}: ${v}`); }); return Object.entries(g).map(([st, l]) => `${st}: ${l.slice(0, 8).join(', ')}`).join('\n'); };
+  const askAll = x => /\b(table|list(ing)? (only )?the required|all (the )?(required|missing)|required fields)\b/i.test(`${x.instructions || ''}`);
   const gateOf = x => /confirm|approv|go-ahead|go ahead|explicit (yes|ok)|only after|wait for/.test(`${x.expertise || ''} ${x.instructions || ''} ${x.context || ''}`.toLowerCase());
   function runAgent(env, cap, text, orch, out, conv, share) {
     conv = conv || {}; share = share || { facts: [], depth: 0, said: new Set() };
@@ -749,13 +769,23 @@
     if (m.pre !== false) { ev(ag.kids, 'Direct prompt', 'document-text'); ev(ag.kids, 'Decomposition', 'split'); }
     const plan = ev(ag.kids, 'Agent planning', 'process', { outputs: { model: m.adv } }); const results = []; const steps = Math.max(5, m.steps || 20); let ask = null;
     const mcpTools = (a.mcp || []).flatMap(x => ((window.SB && SB.MCP && SB.MCP[x.dest]) || (x.tools || []).map(n => ({ name: n, desc: `${n.replace(/_/g, ' ')} on ${x.name}` }))).map(t => ({ id: `mcp:${x.name}:${t.name}`, kind: 'MCP', name: t.name, desc: t.desc, dest: x.dest, server: x.name })));
-    const tx = String(text).replace(/\bPRs?\b/g, 'purchase requisition');
-    const inInstr = t => { const n = String(t.name).toLowerCase(); if (!instr.includes(n)) return 0; const i = instr.indexOf(n); const near = instr.slice(Math.max(0, i - 120), i + n.length + 120); return words(tx).some(w => near.includes(w)) ? 2 : 0; };
+    const tx = String(text).replace(/\bPRs?\b/g, 'purchase requisition').replace(/\b(creat|updat|track|chang|delet|cancel|list|search)(ing|ed|es|e|s)?\b/gi, (m, st) => ({ creat: 'create', updat: 'update', chang: 'change', delet: 'delete' })[st.toLowerCase()] || st);
+    const inInstr = t => { const n = String(t.name).toLowerCase(); if (!instr.includes(n)) return 0; const i = instr.indexOf(n); const near = instr.slice(Math.max(0, i - 120), i + n.length + 120); return [...new Set(words(tx).filter(w => w.length > 3).map(stm))].filter(w => near.includes(w)).length >= 2 ? 2 : 0; };
     const toolWrites = (t, d = 0) => { const r = env.arts.find(x => x.id === t.ref); if (!r || d > 3) return false; if (t.kind === 'Joule Skill') return skillWrites(r); if (t.kind === 'Joule Agent') return (r.tools || []).some(u => toolWrites(u, d + 1)); return false; };
     const docsOnly = (a.tools || []).every(t => t.kind === 'Documents') && !mcpTools.length;
     const sk = [...(a.tools || []), ...mcpTools].map(t => ({ t, s: score(tx, t.name, t.desc) + inInstr(t) + (t.kind === 'Documents' && (docsOnly || docAnswer(t, text).hits.length) ? 2 : 0), w: toolWrites(t) ? 1 : 0 })).filter(x => x.s >= 2 || (x.t.kind === 'Calculator' && calc(text))).sort((x, y) => x.w - y.w || y.s - x.s).slice(0, Math.min(4, steps - 2));
+    /* which tools fit the message: a write tool runs only when the message asks for that change (or the agent proposes it);
+       a read tool without inputs, and reads next to a requested change, run only when the message names them by a word no other tool has */
+    const stem = w => w.replace(/(ings?|ed|es|s)$/, ''); const tw = new Set(words(tx).map(stem)); const nameW = t => words(String(t.name).replace(/_/g, ' ')).map(stem);
+    const cnt = {}; [...(a.tools || []), ...mcpTools].forEach(t => new Set(nameW(t)).forEach(w => { cnt[w] = (cnt[w] || 0) + 1; }));
+    const hit = x => nameW(x.t).some(w => cnt[w] === 1 && tw.has(w));
+    const verbs = (tx.toLowerCase().match(/\b(create|update|change|delete|cancel|raise|add|request|report|order|book|submit)\b/g) || []);
+    const writeIntent = verbs.length > 0 && sk.some(x => x.w && verbs.some(v => `${x.t.name} ${x.t.desc || ''}`.toLowerCase().includes(v)));
+    const strict = writeIntent && !/\b(if|when|unless|whether)\b/i.test(tx);
+    const noIns = x => { if (x.t.kind !== 'Joule Skill') return false; const r2 = env.arts.find(y => y.id === x.t.ref); return !!r2 && !(r2.ins || []).some(i => i.req); };
+    { const keep = sk.filter(x => x.w ? writeIntent || x.t.kind !== 'Joule Skill' : (x.t.kind === 'Documents' ? !strict && (hit(x) || !sk.some(y => y !== x && hit(y)) || ((docAnswer(x.t, text).hits[0] || {}).score || 0) >= 3) : (noIns(x) || strict) && x.t.kind !== 'Calculator' ? hit(x) : true)); sk.length = 0; keep.forEach(x => sk.push(x)); }
     plan.outputs.plan = sk.map(x => x.t.name);
-    const runOne = (t, s, ins, te) => { const ctx = startSkill(env, s, ins, te.kids); runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o; const f = factsOf(ctx, o); f._tool = t.name; f._ins = ins; share.facts.push(f); const txt = ctx.out.map(x => x.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' '); return { txt: txt || Object.entries(o).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ') || `${t.name} done.`, f }; };
+    const runOne = (t, s, ins, te) => { const ctx = startSkill(env, s, ins, te.kids); runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o; const f = factsOf(ctx, o); f._tool = t.name; f._ins = ins; share.facts.push(f); const txt = ctx.out.map(x => htmlText(x.html)).filter(Boolean).join(' '); if (skillWrites(s)) (conv.toolMem = conv.toolMem || {})[s.id] = Object.assign({}, ins); return { txt: txt || outText(o) || factText(ctx) || `${t.name}: no data found.`, f }; };
     const writes = []; let ranked = null;
     sk.forEach(({ t }) => {
       if (ask) return;
@@ -774,7 +804,8 @@
           if (/rank|highest|largest|most|first|priorit|order/.test(instr + ' ' + text.toLowerCase())) { const amt = f => pick(f, /amount|total|overdue|value/i) || 0; ranked = rs.slice().sort((x, y) => amt(y.f) - amt(x.f)); results.push(ranked.map((r, i) => `${i + 1}. ${r.txt}`).join('\n')); }
           else results.push(rs.map(r => r.txt).join('\n')); return; }
         const ins = {}; (s.ins || []).forEach(i => { const v = extract(text, i, ins); if (v) ins[i.name] = v; });
-        const miss = reqIns.filter(i => !ins[i.name]); if (miss.length) { te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: a.id, tool: t.id, ins, need: miss[0].name, q: `Which ${(miss[0].desc || miss[0].name).toLowerCase()} should I use for "${t.name}"?` }; return; }
+        const miss = reqIns.filter(i => !ins[i.name]); if (miss.length && sk.some(o => o.t !== t && (o.w || o.t.kind !== 'Joule Skill' || (() => { const r2 = env.arts.find(y => y.id === o.t.ref); return r2 && (r2.ins || []).filter(i => i.req).every(i => extract(text, i, {})); })()))) { te.err = `Skipped: no ${miss[0].name} in the request`; return; }
+        if (miss.length) { te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: a.id, tool: t.id, ins, need: miss[0].name, q: `Which ${(miss[0].desc || miss[0].name).toLowerCase()} should I use for "${t.name}"?` }; return; }
         results.push(runOne(t, s, ins, te).txt);
       }
       if (t.kind === 'Joule Agent') { const sub = env.arts.find(x => x.id === t.ref); te.outputs = { agent: t.name }; if (sub && share.depth < 3) { share.depth++; const r = runAgent(env, { p: cap.p, a: sub }, text, { kids: te.kids }, [], conv, share); share.depth--; if (r.text) results.push(`${t.name}: ${r.text}`); if (r.ask) ask = r.ask; } }
@@ -796,10 +827,12 @@
       const findW = (ag0, d) => { for (const t of (ag0.tools || [])) { const r = env.arts.find(x => x.id === t.ref); if (!r) continue; if (t.kind === 'Joule Skill' && skillWrites(r)) return { t, s: r, owner: ag0 }; if (t.kind === 'Joule Agent' && d < 3) { const w = findW(r, d + 1); if (w) return Object.assign(w, { via: t }); } } return null; };
       const w = findW(a, 0); if (w) { const pe = w.via ? ev(ag.kids, `Tool call: ${w.via.name}`, 'person-placeholder', { tkind: 'Joule Agent', ref: w.via.name }) : ag; const te = ev(pe.kids, `Tool call: ${w.t.name}`, 'da', { tkind: 'Joule Skill', ref: w.s.name }); writes.push({ t: w.t, s: w.s, te, owner: w.owner }); }
     }
-    if (!ask && writes.length && (propose != null || !(stock != null && propose == null && (reqQ != null || low.test(instr + ' ' + text.toLowerCase()))))) {
+    if (!ask && writes.length && (propose != null || writeIntent) && (propose != null || !(stock != null && propose == null && (reqQ != null || low.test(instr + ' ' + text.toLowerCase()))))) {
       const w = writes[0]; const ins = {}; (w.s.ins || []).forEach(i => { let v = ''; if (propose != null) { if (/quant|qty/i.test(i.name)) v = String(propose); else if (/material/i.test(i.name)) v = f.Material || ''; else if (/plant/i.test(i.name)) v = f.Plant || ''; } if (!v) v = extract(text, i, ins); if (!v && propose != null && /date/i.test(i.name)) { const d = new Date(Date.now() + 14 * 864e5); v = d.toISOString().slice(0, 10); } if (v) ins[i.name] = v; });
+      const mem = ((conv.toolMem || {})[w.s.id]) || null; const k0 = (w.s.ins || [])[0];
+      if (mem && k0 && ins[k0.name] && String(mem[k0.name]) === String(ins[k0.name])) (w.s.ins || []).forEach(i => { if (!ins[i.name] && mem[i.name]) ins[i.name] = mem[i.name]; });
       const miss = (w.s.ins || []).filter(i => i.req && !ins[i.name]);
-      if (miss.length) { w.te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: (w.owner || a).id, tool: w.t.id, ins, need: miss[0].name, q: `To ${w.t.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} I need the ${(miss[0].desc || miss[0].name).toLowerCase()}. What is it?` }; }
+      if (miss.length) { w.te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: (w.owner || a).id, tool: w.t.id, ins, need: miss[0].name, q: miss.length > 1 && askAll(w.owner || a) ? `To ${w.t.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} I need these details:\n${miss.map(i => `- ${i.desc || i.name}`).join('\n')}` : `To ${w.t.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} I need the ${(miss[0].desc || miss[0].name).toLowerCase()}. What is it?` }; }
       else if (gate || (w.owner && gateOf(w.owner))) { w.te.outputs = { waitingForApproval: true }; ask = { kind: 'confirm', agent: (w.owner || a).id, tool: w.t.id, ins, q: `I'm ready to run "${w.t.name}" with ${Object.entries(ins).map(([k, v]) => `${k} ${v}`).join(', ')}. Shall I go ahead? Answer yes or no.` }; }
       else results.push(runOne(w.t, w.s, ins, w.te).txt);
     }
@@ -822,21 +855,21 @@
     const say = msg => { ev(age.kids, 'Final answer', 'accept', { outputs: { answer: msg } }); out.push({ t: '', html: `<div class="js-bub">${esc(msg).replace(/\n/g, '<br>')}</div>` }); return { out, root: [orch], text: msg }; };
     if (!s) return say('That request is no longer available. Please ask again.');
     const ins = Object.assign({}, pd.ins);
-    if (pd.kind === 'slot') { const i = (s.ins || []).find(x => x.name === pd.need); ins[pd.need] = (i && extract(text, i, ins)) || text.trim().replace(/[.!]$/, ''); ev(age.kids, 'Resolving input slots', 'search', { inputs: Object.assign({}, ins) }); }
+    if (pd.kind === 'slot') { (s.ins || []).forEach(i => { if (!ins[i.name]) { const v = extract(text, i, ins); if (v) ins[i.name] = v; } }); if (!ins[pd.need]) ins[pd.need] = text.trim().replace(/[.!]$/, ''); ev(age.kids, 'Resolving input slots', 'search', { inputs: Object.assign({}, ins) }); }
     else { const yes = /^(confirm|yes|y|ok|okay|sure|go|go ahead|approve[d]?|do it|please do)\b/i.test(text.trim()); ev(age.kids, yes ? 'Request approved' : 'Request cancelled', yes ? 'accept' : 'decline'); if (!yes) return say(`Okay, I did not run "${t.name}".`); pd.ok = true; }
     const miss = (s.ins || []).filter(i => i.req && !ins[i.name]);
-    if (miss.length) { conv.agentPend = Object.assign({}, pd, { kind: 'slot', ins, need: miss[0].name }); return say(`Thanks. And the ${(miss[0].desc || miss[0].name).toLowerCase()}?`); }
+    if (miss.length) { conv.agentPend = Object.assign({}, pd, { kind: 'slot', ins, need: miss[0].name }); return say(miss.length > 1 && askAll(ag) ? `Thanks. I still need:\n${miss.map(i => `- ${i.desc || i.name}`).join('\n')}` : `Thanks. And the ${(miss[0].desc || miss[0].name).toLowerCase()}?`); }
     const gate = /confirm|approv|go-ahead|go ahead|explicit (yes|ok)|only after|wait for/.test(`${ag.expertise || ''} ${ag.instructions || ''} ${ag.context || ''}`.toLowerCase());
     if (skillWrites(s) && gate && !pd.ok) { conv.agentPend = Object.assign({}, pd, { kind: 'confirm', ins }); return say(`Please confirm: run "${t.name}" with ${Object.entries(ins).map(([k, v]) => `${k} ${v}`).join(', ')}? Answer yes or no.`); }
     const te = ev(age.kids, `Tool call: ${t.name}`, 'da', { tkind: 'Joule Skill', ref: s.name });
-    const ctx = startSkill(env, s, ins, te.kids); runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o;
-    const txt = ctx.out.map(x => x.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ') || Object.entries(o).map(([k, v]) => `${k}: ${v}`).join(', ') || `${t.name} done.`;
+    const ctx = startSkill(env, s, ins, te.kids); runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o; if (skillWrites(s)) (conv.toolMem = conv.toolMem || {})[s.id] = Object.assign({}, ins);
+    const txt = ctx.out.map(x => htmlText(x.html)).filter(Boolean).join(' ') || outText(o) || factText(ctx) || `${t.name} done.`;
     return say(txt);
   }
   J.respond = respond;
   /* what a run did, for Practice checks: skills, API calls, tools and the reply */
   J.summ = (root, out) => { const list = []; const w = (es, d) => (es || []).forEach(e => { list.push({ n: e.name, k: e.kind || '', tk: e.tkind || '', ref: e.ref || '', spec: e.spec || '', set: e.set || '', m: e.method || '', code: e.outputs && e.outputs.status, err: e.err || '', d }); w(e.kids, d + 1); }); w(root, 0);
-    return { steps: list.slice(0, 40), reply: (out || []).map(o => String(o.html || '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim()).join(' ').slice(0, 700) }; };
+    return { steps: list.slice(0, 40), reply: (out || []).map(o => htmlText(o.html)).join(' ').slice(0, 700) }; };
   J.emit = (where, p, text, r, conv) => { if (!window.PR) return; const sm = J.summ(r.root, r.out); const sel = ((r.root[0] && r.root[0].kids) || []).find(k => k.name === 'Scenario selection');
     PR.emit('joule', Object.assign({ where, pid: p && p.id, proj: p && p.name, text: String(text).slice(0, 300), sel: sel && sel.outputs ? sel.outputs.selected || '' : '', pend: conv.agentPend ? conv.agentPend.kind : conv.confirm ? 'confirm' : conv.slot ? 'slot' : '' }, sm)); };
 

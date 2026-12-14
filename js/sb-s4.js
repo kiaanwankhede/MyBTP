@@ -113,6 +113,7 @@
     if (spec === 'mo' && set === 'MaintenanceOrder') return D.mo.map(r => { const o = Object.assign({}, r); delete o.comps; return o; });
     if (spec === 'mo' && set === 'MaintenanceOrderComponent') return D.mo.flatMap(r => r.comps.map(([res, m, q, u]) => ({ MaintenanceOrder: r.MaintenanceOrder, Reservation: res, Material: m, Plant: r.MaintenancePlanningPlant, RequirementQuantityInBaseUnit: q, BaseUnit: u })));
     if (spec === 'ap') return D.ap.map(([s, n, d, a, due, days]) => ({ CompanyCode: '1010', AccountingDocument: d, Supplier: s, SupplierName: n, AmountInCompanyCodeCurrency: a, CompanyCodeCurrency: 'EUR', NetDueDate: iso(due), NetDueArrearsDays: days }));
+    if (SB.PB_ROWS && SB.PB_ROWS[spec]) return SB.PB_ROWS[spec](set);
     if (spec === 'sfto') return [[me, 'VACATION', 'Vacation', 17.5, 'DAYS'], [me, 'SICK', 'Sick leave', 12, 'DAYS'], ['cgrant', 'VACATION', 'Vacation', 21, 'DAYS']].map(([u, t, a, b2, unit]) => ({ userId: u, timeAccount: `${t}-2026-${u}`.slice(0, 40), timeAccountType: t, balance: b2, timeUnit: unit, asOfAccountingPeriodEnd: '2026-12-31', _label: a }));
     return null;
   };
@@ -148,6 +149,7 @@
       const skip = +vals.$skip || 0; const top = vals.$top ? +vals.$top : out.length; out = out.slice(skip, skip + top);
       return { code: 200, text: 'OK', json: wrap(sp, out.map(strip)) };
     }
+    if (a.method === 'POST' && SB.PB_POST && SB.PB_POST[a.spec]) return SB.PB_POST[a.spec](Object.assign({}, body), { sp, wrap, err, strip });
     if (a.method === 'POST' && a.spec === 'pr') {
       const b = Object.assign({}, body); const need = ['Material', 'RequestedQuantity', 'Plant', 'DeliveryDate'].filter(k => b[k] === undefined || b[k] === '');
       if (need.length) return err(400, 'Bad Request', `Purchase requisition item 00010: enter ${need.join(', ')}`);

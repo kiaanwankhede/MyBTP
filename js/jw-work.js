@@ -67,7 +67,33 @@
 
   /* ---------------- Conversations ---------------- */
   const ASSISTANTS = ['HR', 'Finance', 'Procurement', 'IT'];
+  /* drafting an agent intent with Joule Work (tutorial "Draft a Financial Close Recommendation Agent Intent"):
+     turn 1 names the gap, turn 2 gives a structured breakdown and a paste-ready intent paragraph built from the message */
+  const AREAS = [['accrual', 'accruals'], ['journal', 'journal entries'], ['reconcil', 'reconciliations'], ['intercompany', 'intercompany'], ['\\bfx\\b|foreign exchange|currency', 'FX'], ['sub-?ledger|tie-?out', 'sub-ledger-to-GL tie-outs']];
+  function intentAnswer(c, text) {
+    const t = text.toLowerCase(); const all = c.msgs.filter(m => m.r === 'u').map(m => m.t).join(' ').toLowerCase();
+    const areas = AREAS.filter(([re]) => new RegExp(re).test(all)).map(a => a[1]);
+    const wantsIntent = /\bintent\b/.test(t) && /(joule studio|paste|paragraph|shape)/.test(t);
+    const closeQ = /\bclose\b|closing|period-end|month-end|year-end/.test(t) && areas.length >= 2;
+    if (!wantsIntent && !closeQ) return false;
+    const steps = ['Understand request', 'Check available agents and data access', 'Compose answer'];
+    if (!wantsIntent) {
+      c.msgs.push({ r: 'a', t: '', md: `It sounds like you are in the middle of the close with a lot in flight: ${areas.join(', ')}. You have the task list and the mechanics under control; what you need is a read on where things actually stand.\n\nI should be clear about a limit: **I don't have direct access to your live ledger balances, open items or real-time close status**, so I can't rank what needs your attention this hour from the actual numbers.\n\nWhat I can do now:\n\n- Give you a best-practice sequence for the remaining close days (cut-off checks, accrual reviews, intercompany matching, FX revaluation, sub-ledger tie-outs)\n- Point you to the standard reports for each area\n- Help you describe a dedicated agent that reads this data and gives you prioritized recommendations, so you can build it in Joule Studio\n\nWhich would help most?`, src: { steps } });
+      if (window.PR) PR.emit('jw-msg', { kind: 'gap', areas, text: text.slice(0, 300) }); return true;
+    }
+    const nm = (/(?:agent|called|named)[,:]?\s+(?:a |an |the )?([A-Z][\w-]*(?:\s+[A-Z][\w-]*){1,5}\s+Agent)\b/.exec(text) || /\b([A-Z][\w-]*(?:\s+[A-Z][\w-]*){1,5}\s+Agent)\b/.exec(text) || [])[1] || 'Recommendation Agent';
+    const has = re => re.test(t);
+    const prio = [['material', 'materiality'], ['block', 'blocking dependencies'], ['deadline', 'deadline proximity'], ['risk', 'risk']].filter(([k]) => t.includes(k)).map(x => x[1]);
+    const ar = areas.length ? areas : ['the areas you named'];
+    const A = { name: nm, scope: ar, prio, tiers: has(/tier/), evidence: has(/evidence/), flag: has(/flag|overdue|off\b/), missing: has(/missing|guess/), recOnly: has(/only recommend|never post|recommend.{0,20}never|never (post|execute)/), next: has(/next thing|next action|single next/), short: has(/short|concise/) };
+    const para = `Build the ${nm}, a dedicated agent for the financial controller that reads live close data across ${ar.length > 1 ? ar.slice(0, -1).join(', ') + ' and ' + ar.at(-1) : ar[0]} and tells the controller what to work on next and why. It ranks open items by ${prio.length ? (prio.length > 1 ? prio.slice(0, -1).join(', ') + ' and ' + prio.at(-1) : prio[0]) : 'their importance for the close'}${A.tiers ? ' and presents them in clear tiers' : ''}${A.evidence ? ' with the rationale and the evidence it used for every item' : ''}. ${A.flag ? 'It flags anything that looks off or is overdue. ' : ''}${A.missing ? 'When data is missing it says so instead of guessing. ' : ''}${A.recOnly ? 'It only recommends and never posts, executes or changes anything in the system. ' : ''}${A.short ? 'Its answers are short and ' : 'Its answers '}${A.next ? 'always end with the single next action the controller should take.' : 'end with a clear recommendation.'}`;
+    const md0 = `Here is a structured breakdown of the agent you described, followed by a paste-ready intent paragraph.\n\n**Agent**\n\n- Name: ${nm}\n- Owner: you (financial controller)\n\n**Scope**\n\n${ar.map(x => `- ${x}`).join('\n')}\n\n**Prioritization**\n\n${(prio.length ? prio : ['not specified yet']).map(x => `- ${x}`).join('\n')}\n\n**Output format**\n\n- ${A.tiers ? 'Clear tiers' : 'Ranked list'}${A.evidence ? ', each item with rationale and cited evidence' : ''}\n- ${A.short ? 'Concise' : 'Plain'} answers${A.next ? ' that end with the single next action' : ''}\n\n**Guardrails**\n\n${[A.flag && 'Flags items that look off or are overdue', A.missing && 'Admits missing data instead of guessing', A.recOnly && 'Recommends only; never posts or executes'].filter(Boolean).map(x => `- ${x}`).join('\n') || '- none named yet'}\n\n**Intent statement (paste into Joule Studio)**\n\n> ${para}`;
+    c.msgs.push({ r: 'a', t: '', md: md0, src: { steps } });
+    if (window.PR) PR.emit('jw-msg', { kind: 'intent', name: nm, areas: ar, prio, anchors: Object.keys(A).filter(k => A[k] && (typeof A[k] !== 'object' || A[k].length)), para });
+    return true;
+  }
   function convAnswer(c, text) {
+    if (intentAnswer(c, text)) return;
     // deployed agents from the new Joule Studio first, then the general Joule rules (joule.js)
     const dep = st().solutions.filter(s => s.status === 'Deployed' && s.assets.some(a => a.kind === 'AI Agent'));
     const t = text.toLowerCase();

@@ -91,7 +91,7 @@
       `<div class="ct-card"><div class="ct-lh"><ui5-button design="Transparent" class="sb-var" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, [{ label: isA ? 'All Actions' : 'All Events', icon: 'accept', fn: () => {} }]))}">${isA ? 'All Actions' : 'All Events'}</ui5-button><ui5-input id="acQ" class="ct-search" placeholder="Search by Project name and description" value="${esc(U.q)}" show-clear-icon data-enter="${cb(el => { U.q = el.value; render(); })}" data-chg="${cb(el => { U.q = el.value; render(); })}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input><span class="grow"></span><ui5-button design="Transparent" icon="refresh" tooltip="Refresh" data-cb="${cb(() => render())}"></ui5-button></div>
       <div class="ct-lh"><h2>Items (${l.length})</h2><span class="grow"></span><ui5-button id="acCreate" design="Emphasized" data-cb="${cb(() => isA ? sourceDlg() : eventSourceDlg())}">Create</ui5-button><ui5-button design="Transparent" icon="sort" tooltip="Sort" data-cb="${cb(() => { all.reverse(); render(); })}"></ui5-button></div>` +
       table([{ h: '', w: '3.5rem', f: () => `<span class="sb-pic ${isA ? 'act' : 'evt'}"><ui5-icon name="${isA ? 'action' : 'activate'}"></ui5-icon></span>` }, { h: 'Name', f: x => `<ui5-link data-cb="${cb(() => go(H(kind + '/' + x.id)))}">${esc(x.name)}</ui5-link><div class="small">${esc(x.desc || '')}</div>` }, { h: 'Status', f: x => badge(x.status, x.status === 'Published' ? 'ok' : x.status === 'Released' ? 'info' : '') }, { h: 'Versions', f: vers }, { h: 'Members', f: x => x.members.length > 1 ? `${x.members.length} members` : 'Me' },
-        { h: 'Options', w: '5rem', f: x => `<ui5-button design="Transparent" icon="overflow" tooltip="Options" data-cb="${cb(el => showMenu(el, [{ label: 'Open', fn: () => go(H(kind + '/' + x.id)) }, { label: 'Export', icon: 'download', disabled: !x.versions.length, fn: () => dl(`${x.name}_${x.versions.at(-1).v}.mtar`, JSON.stringify({ format: 'mybtp-build-project', type: isA ? 'Actions' : 'Events', project: x }, null, 2)) }, null, { label: 'Delete', icon: 'delete', fn: () => delProj(x, kind) }]))}"></ui5-button>` }],
+        { h: 'Options', w: '5rem', f: x => `<ui5-button design="Transparent" icon="overflow" tooltip="Options" data-cb="${cb(el => showMenu(el, [{ label: 'Open', fn: () => go(H(kind + '/' + x.id)) }, { label: 'Save As New Project', icon: 'save', disabled: !x.versions.length || !isA, fn: () => saveAsNew(x) }, { label: 'Export', icon: 'download', disabled: !x.versions.length, fn: () => dl(`${x.name}_${x.versions.at(-1).v}.mtar`, JSON.stringify({ format: 'mybtp-build-project', type: isA ? 'Actions' : 'Events', project: x }, null, 2)) }, null, { label: 'Delete', icon: 'delete', fn: () => delProj(x, kind) }]))}"></ui5-button>` }],
         l, { onRow: x => go(H(kind + '/' + x.id)), empty: illus('NoEntries', isA ? 'No action projects yet' : 'No event projects yet', 'Choose Create to start.', '', 'Spot') }) + '</div>' };
   }
   function delProj(x, kind) {
@@ -316,7 +316,7 @@
   function wireTest(x, a) {
     if (!a || U.itab !== 'Test') return; const T = U.test[a.id];
     const au = $('#tAuth'); if (au) au.addEventListener('change', () => { readTest(T); T.auth = au.selectedOption.textContent; render(); });
-    const run = $('#tRun'); if (run) run.addEventListener('click', () => { readTest(T); T.res = runTest(x, a, T); U.prev = 'Response'; render(); });
+    const run = $('#tRun'); if (run) run.addEventListener('click', () => { readTest(T); T.res = runTest(x, a, T); U.prev = 'Response'; if (window.PR) PR.emit('action-test', { proj: x.id, name: x.name, spec: x.spec, set: a.set || '', method: a.method, path: a.path, code: T.res.code, dest: T.dest || '' }); render(); });
     const cl = $('#tClear'); if (cl) cl.addEventListener('click', () => { T.vals = {}; T.body = {}; T.variant = null; render(); });
   }
   function runTest(x, a, T) {
@@ -368,6 +368,13 @@
       submit: 'Release', onSubmit: v => { x.versions.push({ v: v.v, notes: v.notes, at: Date.now(), snap: JSON.stringify(x.acts || x.evs) }); x.status = 'Released'; x.updated = Date.now(); commit(`Version ${v.v} released`); } });
   }
   const cmp = (a, b) => { const p = a.split('.').map(Number), q = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (p[i] !== q[i]) return p[i] - q[i]; return 0; };
+  // Versions › Save As New Project: an editable copy of the latest released version
+  function saveAsNew(x) {
+    const v = x.versions.at(-1);
+    form({ title: 'Save As New Project', size: 'sm', intro: `Creates an editable action project from version <b>${esc(v.v)}</b> of ${esc(x.name)}.`, values: { name: x.name + '_copy', desc: x.desc || '' },
+      fields: [{ name: 'name', label: 'Project Name', req: true, validate: n => !/^[A-Za-z][\w-]*$/.test(n) ? 'Start with a letter; use letters, digits, - and _' : B().actions.some(y => y.name === n) ? 'A project with this name exists' : '' }, { name: 'desc', label: 'Description', type: 'textarea' }],
+      submit: 'Save As New', onSubmit: n => { const c = JSON.parse(JSON.stringify(x)); Object.assign(c, { id: uid('ap'), name: n.name, desc: n.desc, status: 'Editable', versions: [], pubV: '', created: Date.now(), updated: Date.now(), by: ME(), source: `${x.name} ${v.v}`, members: [{ email: ME(), auth: 'Administrator' }] }); c.acts.forEach(a => { a.id = uid('ac'); }); B().actions.unshift(c); commit(`Project ${c.name} created`); } });
+  }
   function publishDlg(x) {
     form({ title: 'Publish to Library', size: 'sm', intro: `Publish version <b>${esc(x.versions.at(-1).v)}</b> so that other users can add it to processes and Joule skills. You need the Developer or Administrator authorization.`, values: { lob: x.lob || '', prod: x.product || '' },
       fields: [{ name: 'lob', label: 'Line of Business', type: 'select', req: true, options: ['Asset Management', 'Commerce', 'Cross Line of Business', 'Finance', 'Human Resources', 'Manufacturing', 'R&D / Engineering', 'Sales', 'Service', 'Sourcing and Procurement', 'Supply Chain'] }, { name: 'prod', label: 'Product', type: 'select', req: true, options: ['SAP S/4HANA', 'SAP S/4HANA Cloud', 'SAP SuccessFactors', 'SAP Ariba', 'SAP Concur', 'SAP Business Technology Platform', 'Non-SAP'] }],

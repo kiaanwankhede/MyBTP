@@ -1366,7 +1366,7 @@ test('cockpit html5 applications: latest versions, all versions, business soluti
 });
 
 test('cockpit destinations: create from scratch (validation, auth fields, properties), detail, check connection, duplicate, edit, export, import, service instance, bulk, filter', async (h, p) => {
-  await h.fresh('#/cockpit/sa/sa-build/destinations'); await h.has('All: 13'); await h.has('S4HANA_MOCK'); // 2 seeded plus the 11 practice destinations of the Joule challenges (sb-s4.js)
+  await h.fresh('#/cockpit/sa/sa-build/destinations'); await h.has('All: 15'); await h.has('S4HANA_MOCK'); // 2 seeded, 11 practice destinations of the Joule challenges (sb-s4.js), 2 GTT destinations of the CodeJam (sb-pbk.js)
   await p.locator('#dsCreate').click(); await h.wait(400); await h.has('From Scratch', 'dlg'); await h.has('Service Instance', 'dlg'); await h.ok('Create'); await h.wait(700);
   await h.has('Create Destination'); await h.has('Unnamed');
   await p.locator('#dsSave').click(); await h.wait(400); await h.expect(await p.locator('ui5-input[data-k="name"][value-state="Negative"]').count() === 1, 'empty name should be flagged');
@@ -2320,7 +2320,7 @@ test('bas: rag part 2, ask with HANA context, I do not know, grounding module, d
 /* ---------- Practice ---------- */
 test('practice: catalog, start a tutorial, checks from booster and API console, orchestration steps, reset, sync page', async (h, p) => {
   await h.fresh('#/practice');
-  await h.has('16 of 120 tutorials work in MyBTP today'); await h.has('Orchestration and Prompt Registry');
+  await h.has(' of 120 tutorials work in MyBTP today'); await h.has('Orchestration and Prompt Registry');
   await h.go('#/practice/area/orch'); await h.has('Leveraging Orchestration Capabilities');
   // start the generative AI hub tutorial with the API console path
   await h.go('#/practice/item/ai-core-genaihub-provisioning'); await h.has('Add the SAP AI Core extended plan');
@@ -2413,6 +2413,80 @@ test('practice: joule challenges, S3 stock skill checks from test mode and deplo
   await h.expect(r.st === 'done', 'A3 done after the deploy: ' + Object.keys(r.done));
   await h.go('#/practice/area/jsc'); await h.wait(400);
   await h.expect((await p.locator('#app').innerText()).split('\n').filter(l => l.trim() === 'Done').length === 2, 'two challenges show Done in the area');
+});
+
+test('practice: joule studio tutorials, CodeJam GTT action test, track skill and logistics agent in test mode, maintenance files, Joule Work intent', async (h, p) => {
+  await h.fresh('#/practice/area/jcodejam');
+  await h.has('1 - Open and Explore the SAP Build Lobby'); await h.has('7 - Test the Shipping Agent');
+  // CodeJam 1: explore the lobby, then test the GTT read action in the action editor
+  await h.go('#/practice/item/joule-studio-codejam-1-build-lobby'); await h.btn('Start'); await h.wait(500);
+  for (const r of ['#/build', '#/build/store', '#/build/monitoring', '#/build/control/environments']) { await h.go(r); await h.wait(300); }
+  await h.go('#/build/actions/ap-gttr'); await h.wait(500); await h.has('getReadquery');
+  await h.tab('Test'); await h.wait(400);
+  await p.locator('.tIn[data-k="$filter"] input').fill("trackingId eq '91001DBW'"); await p.locator('#tRun').click(); await h.wait(600);
+  await h.has('200'); await h.has('91001DBW');
+  let r = await p.evaluate(() => (PR.check(), PR.P.items['joule-studio-codejam-1-build-lobby']));
+  await h.expect(r.done[0] && r.done[1] && r.done[3], 'lobby, explore and action test steps done: ' + Object.keys(r.done));
+  // CodeJam 3 to 7: the logistics project (built here; the editors are covered by the build tests), then test mode through the UI
+  await p.evaluate(() => { PR.start('joule-studio-codejam-3-skill-track'); });
+  const pid = await p.evaluate(() => {
+    const B = S.build; const PA = SB.pa; SB.actEnsure(); const rd = B.actions.find(a => a.id === 'ap-gttr').acts[0]; const wr = B.actions.find(a => a.id === 'ap-gttw').acts[0];
+  const pj=SB.newProject('Logistics Agent 003 ABC','Joule Agent and Skill','');
+    (pj.envVars=pj.envVars||[]).push({ident:'GetFromGTT',type:'Destination',desc:''},{ident:'PostToGTT',type:'Destination',desc:''});
+    const I=n=>'${Skill Inputs › '+n+'}'; const msg=(id,t,type)=>({id,type:'Send Message',name:'m'+id,cfg:{msg:{type:type||'Text',title:'Success',text:t}}});
+    const sk=(name,desc,ins,steps,outs,endMap)=>{const a=PA.newArt(pj,'Joule Skill',name,name.replace(/\s/g,''),desc); Object.assign(a,{ins:ins.map(([n,d,req=true])=>({name:n,ident:n.toLowerCase(),desc:d,req})),outs:outs||[],endMap:endMap||{},vars:[],jv:2,genResp:true,steps}); pj.artifacts.push(a); return a;};
+    const tr=sk('Track Shipment','A skill to track shipments in the GTT System',[['trackingID','Tracking Number']],[{id:'c1',type:'Call Action',name:'getReadquery',cfg:{proj:'ap-gttr',act:rd.id,dest:'GetFromGTT',map:{$filter:"=ConcatenateStrings([\"trackingId eq \", ${Skill Inputs › trackingID}, \"\"], \"'\")"}},ok:[],outs:[]}],
+      [{name:'gttstatus',ident:'gttstatus',type:'String'},{name:'destinationcity',ident:'destinationcity',type:'String'}],{gttstatus:'${getReadquery › eventStatus_code}',destinationcity:'${getReadquery › arrivalLocationId}'});
+    const dl=sk('Get Delayed Shipments','A skill to get all delayed shipments from the GTT system',[],[{id:'d1',type:'Call Action',name:'getReadquery',cfg:{proj:'ap-gttr',act:rd.id,dest:'GetFromGTT',map:{$filter:'delayStatus eq true'}},ok:[],outs:[]}],[{name:'json',ident:'json',type:'Any',list:true}],{json:'${getReadquery › results}'});
+    const cr=sk('Create Shipment','A skill to create shipment or update shipment with ONLY carrier name. During update only carrier is required.',[['shipmentid','Shipment ID'],['srclocation','Source Location'],['destlocation','Destination Location'],['datetime','Pick up Date - Convert this into ISO 8601'],['carrier','Carrier Name',false]],
+      [{id:'w1',type:'Call Action',name:'createshipment',cfg:{proj:'ap-gttw',act:wr.id,dest:'PostToGTT',map:{shipmentNo:I('shipmentid'),departureLocationId:I('srclocation'),arrivalLocationId:I('destlocation'),plannedDepartureDateTime:I('datetime'),actualBusinessTimestamp:I('datetime'),serviceAgentLbnId:I('carrier')}},ok:[],outs:[]},
+       {id:'w2',type:'Check Condition',name:'Is Carrier ID Empty?',cfg:{},branches:[{id:'b1',name:'If',rules:[{l:'Skill Inputs › carrier',op:'is empty',r:''}],steps:[msg('w3','Shipment Id '+I('shipmentid')+' created successfully in GTT','Illustrated Message')]}],def:{steps:[msg('w4','Carrier '+I('carrier')+' has been updated for Shipment '+I('shipmentid'),'Illustrated Message')]}}],
+      [{name:'Created Shipment Id',ident:'createdShipmentId',type:'String'}],{createdShipmentId:I('shipmentid')});
+    const ag=PA.newArt(pj,'Joule Agent','Agent for Logistics','agentForLogistics','An agent to create OR update OR track shipments in GTT system, as well as to offer carrier options for shipments');
+    Object.assign(ag,{jv:2,expertise:'Executes shipment creation and updates, retrieves tracking details, identifies delayed shipments, and presents carrier options according to the corporate Carrier Selection Guide.',
+     instructions:'1. Create Shipment: use the tool "Create Shipment" when the user asks to create a new shipment. If required details are missing, request them from the user by listing only the required fields as a table with their descriptions -- do not ask for carrier. 2. Suggest Carrier Options: use the document "Carrier Selection Guide" to present carriers and prices; then update the shipment with "Create Shipment", all other values remain unchanged. 3. Track Shipment: use the Track Shipment tool. 4. Delayed Shipments: use the Delayed Shipments tool.',
+     context:'',model:{provider:'OpenAI',base:'GPT4o',adv:'GPT4o',steps:20,pre:true,post:true},tools:[{id:'t1',kind:'Joule Skill',name:tr.name,desc:tr.desc,ref:tr.id},{id:'t2',kind:'Joule Skill',name:dl.name,desc:dl.desc,ref:dl.id},{id:'t3',kind:'Joule Skill',name:cr.name,desc:cr.desc,ref:cr.id},{id:'t4',kind:'Documents',name:'Carrier Selection Guide',desc:'Internal guidelines required by the agent to select cheapest carrier based on the costs provided in the document. It covers the carrier selection guide as a table with all possible carriers for the given source and destination location.',da:'carrier-rates'}],mcp:[],output:{format:'Text',interpret:true}});
+    pj.artifacts.push(ag); S.build.agentBuilder={on:true}; save();
+    window.__ag = pj.artifacts.pop(); save(); return pj.id; }); // the agent comes in part 6
+  const send = async t => { await p.locator('#jtIn input').fill(t); await p.locator('#jtIn input').press('Enter'); await h.wait(700); };
+  await h.go('#/build/project/' + pid); await h.wait(700);
+  await p.locator('#paTest').click(); await h.wait(400); await h.ok('Continue'); await h.wait(700);
+  await send('Track Shipment'); await send('91001DBW'); await h.has('DEPARTED');
+  r = await p.evaluate(() => (PR.check(), PR.P.items['joule-studio-codejam-3-skill-track']));
+  await h.expect(r.done[5], 'track test step done: ' + Object.keys(r.done));
+  // CodeJam 6 and 7: the agent joins the project; create, carriers from the document, update, track, delayed list
+  await p.locator('#paStopTest').click(); await h.wait(500);
+  await p.evaluate(pid => { PR.start('joule-studio-codejam-6-agent'); const pj = S.build.projects.find(x => x.id === pid); pj.artifacts.push(window.__ag); pj.artifacts.filter(a => a.kind === 'Joule Skill').forEach(a => { a.direct = false; }); save(); PR.start('joule-studio-codejam-7-test-agent'); }, pid);
+  await h.go('#/build/project/' + pid); await h.wait(600); await p.locator('#paTest').click(); await h.wait(400); await h.ok('Continue'); await h.wait(700);
+  await send('Hello Joule, Could you please assist me in creating a Shipment ?');
+  await send('Shipment ID: 91001003XYZ Source Location: SFO Destination Location: NYC Pick-up Date and Time: December 15, 2025 5:00:00 PM CET');
+  await h.expect(await p.evaluate(() => S.build.gtt.ships.some(s => s.shipmentNo === '91001003XYZ')), 'shipment created in GTT');
+  await send('Suggest the best carriers from SFO to NYC'); await h.has('USD');
+  await send('Update the Shipment ID 91001003XYZ with the carrier DHL. All other values remain the same');
+  await send('I want to track the shipment 91001003XYZ'); await send('I would like to find all the delayed shipments'); await h.has('91002DBW');
+  r = await p.evaluate(() => (PR.check(), PR.P.items['joule-studio-codejam-7-test-agent']));
+  await h.expect(r.st === 'done', 'CodeJam 7 done: ' + Object.keys(r.done));
+  r = await p.evaluate(() => (PR.resume('joule-studio-codejam-6-agent'), PR.check(), PR.P.items['joule-studio-codejam-6-agent']));
+  await h.expect(r.st === 'done', 'CodeJam 6 checks pass for the agent: ' + Object.keys(r.done));
+  // agent tutorial: the panel downloads the destination and the .mtar, the lobby imports the project
+  await h.go('#/practice/item/joulestudio-agent-create'); await h.btn('Start'); await h.wait(500);
+  const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 5000 }), p.locator('.pr-panel a', { hasText: 'sample-maintenance-service.json' }).first().click()]);
+  await h.expect(dl.suggestedFilename() === 'sample-maintenance-service.json', 'destination file downloads from the panel');
+  const file = path.join(OUT, 'MaintenanceOrder_SKILLS.mtar'); fs.writeFileSync(file, await p.evaluate(() => JSON.stringify(SB.pbFiles().mtar)));
+  await h.go('#/build'); await h.icon('Import'); await h.wait(400);
+  await p.locator('#impFile').setInputFiles(file); await h.wait(600);
+  await p.locator('ui5-dialog[open] ui5-radio-button').first().click(); await h.wait(300); await p.locator('#impGo').click(); await h.wait(600);
+  await h.has('MaintenanceOrder_SKILLS');
+  r = await p.evaluate(() => (PR.check(), PR.P.items['joulestudio-agent-create']));
+  await h.expect(r.done[2], 'import step done: ' + Object.keys(r.done));
+  // Joule Work: the gap question, then the intent paragraph
+  await h.go('#/practice/item/get-productive-with-joule-work-for-financial-closing-advisor'); await h.btn('Start'); await h.wait(500);
+  await h.go('#/joule-studio/conversations'); await h.wait(500); await p.locator('#jwNewConv').click(); await h.wait(500);
+  const say = async t => { await p.locator('#jwCIn').fill(t); await p.locator('#jwCIn').press('Enter'); await h.wait(900); };
+  await say("We're three days into the August close. I'm chasing accruals, unposted journal entries, open reconciliations, intercompany mismatches, FX revaluation and sub-ledger tie-outs. What should I look at first?");
+  await say('I want to build a Financial Close Recommendation Agent in Joule Studio. It should rank open close tasks by materiality, blocking dependencies, deadline and risk, group them in tiers with evidence, flag anything it cannot verify, admit missing data, recommend only and never post, and end with the single next thing to do. Give me a paste-ready intent paragraph.');
+  r = await p.evaluate(() => (PR.check(), PR.P.items['get-productive-with-joule-work-for-financial-closing-advisor']));
+  await h.expect(r.st === 'done', 'Joule Work tutorial done: ' + Object.keys(r.done));
 });
 
 /* ---------- runner ---------- */

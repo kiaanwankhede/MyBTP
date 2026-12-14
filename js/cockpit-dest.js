@@ -96,6 +96,7 @@
         if (!mp) { ok = false; msg = 'Backend is not available in the list of defined system mappings in Cloud connector'; }
         else if (mp.reachable === false) { ok = false; msg = 'Backend is not reachable from Cloud Connector.'; }
         else { ok = true; msg = `Connection to "${d.name}" established. Response returned: "200: OK"`; } } }
+    if (window.PR) PR.emit('dest-check', { sa: sa.id, name: d.name, ok });
     const o = infoDlg('Check Connection', `<div class="ds-chk ${ok ? 'ok' : 'err'}"><ui5-icon name="${ok ? 'sys-enter-2' : 'error'}"></ui5-icon><span>${esc(msg)}</span></div>${!ok && d.proxy === 'OnPremise' && d.type === 'HTTP' ? `<p class="small muted">Possible reasons: no Cloud Connector${d.loc ? ` with Location ID "${esc(d.loc)}"` : ''} is connected to the subaccount, the virtual host is not mapped, or the back end returns a server error. Check Connectivity &gt; Cloud Connectors.</p>` : ''}`, 'sm');
     o?.querySelector('ui5-dialog')?.setAttribute('state', ok ? 'Positive' : 'Negative');
   }

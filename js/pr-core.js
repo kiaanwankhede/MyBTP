@@ -50,6 +50,14 @@
     opart: () => ((A().op || {}).artifacts || []).map(r => [r.id, r]),
     opjob: () => ((A().op || {}).jobs || []).map(r => [r.id, r]),
     opmet: () => ((A().op || {}).metrics || []).map(r => [r.id, r]),
+    // SAP Build: projects, artifacts, versions, action projects, environments, Control Tower and cockpit destinations
+    bproj: () => ((S.build || {}).projects || []).map(p => [p.id, p]),
+    bart: () => ((S.build || {}).projects || []).flatMap(p => (p.artifacts || []).map(a => [`${p.id}|${a.id}`, { p, a }])),
+    bver: () => ((S.build || {}).projects || []).flatMap(p => (p.versions || []).map(v => [`${p.id}|${v.v}`, { p, v }])),
+    bact: () => ((S.build || {}).actions || []).map(x => [x.id, x]),
+    benv: () => ((S.build || {}).envs || []).map(e => [e.id, e]),
+    bdest: () => ((S.build || {}).dests || []).map(d => [d.name || d, d]),
+    sadest: () => S.subaccounts.flatMap(s => (s.dests || []).map(d => [`${s.id}|${d.name}`, { sa: s, d }])),
   };
   const safe = f => { try { return f() || []; } catch (e) { return []; } };
   PR.COL = COL;
