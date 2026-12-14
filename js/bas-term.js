@@ -14,6 +14,10 @@
 
   /* ---------- file system ---------- */
   const norm = p => { const st = []; p.split('/').forEach(x => { if (x === '..') st.pop(); else if (x && x !== '.') st.push(x); }); return '/' + st.join('/'); };
+  // binary files are kept in sp.fs as BAS.BIN + base64 (images, audio, video the Python apps read)
+  BAS.BIN = "\u0001b64:"; BAS.isBin = v => typeof v === "string" && v.startsWith(BAS.BIN);
+  BAS.binBytes = v => { const s = atob(v.slice(BAS.BIN.length)); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+  BAS.binOf = u => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return BAS.BIN + btoa(s); };
   const FS = BAS.fs = {
     resolve: (cwd, p) => norm(!p ? cwd : p.startsWith('/') ? p : p.startsWith('~') ? HOME + p.slice(1) : cwd + '/' + p),
     isFile: (sp, p) => Object.prototype.hasOwnProperty.call(sp.fs, p),
@@ -100,6 +104,7 @@
   const flag = (a, ...names) => { for (const n of names) { const i = a.indexOf(n); if (i >= 0) return a[i + 1] && !a[i + 1].startsWith('-') ? a[i + 1] : true; } return null; };
 
   T.run = (sp, t, line) => {
+    line = String(line).replace(/\\\r?\n/g, ' ').replace(/(^|\s)\\(?=\s|$)/g, '$1'); // continuation lines and stray backslashes of a pasted multi-line command
     print(sp, t, T.prompt(sp, t) + line, 'cmd'); const raw = line.trim(); if (!raw) return;
     t.hist.push(raw); if (t.hist.length > 100) t.hist.shift();
     // a && b
@@ -313,6 +318,15 @@
     sp.git = sp.git || {}; const g = sp.git[root];
     if (a[0] === '--version') { out('git version 2.47.1'); return fin(); }
     if (a[0] === 'init') { if (g) { out(`Reinitialized existing Git repository in ${root}/.git/`); return fin(); } sp.git[root] = { branch: 'main', commits: [], base: {}, staged: {} }; FS.mkdir(sp, root + '/.git'); out(`Initialized empty Git repository in ${root}/.git/`); BAS.refreshTree && BAS.refreshTree(sp); return fin(); }
+    if (a[0] === 'clone') { const pos = a.slice(1).filter(x => !x.startsWith('-')); const url = pos[0]; if (!url) { err('fatal: You must specify a repository to clone.\n\nusage: git clone [<options>] [--] <repo> [<dir>]'); return fin(false); }
+      const rem = BAS.remoteOf && BAS.remoteOf(url); const name = pos[1] || url.replace(/\.git$/, '').replace(/\/$/, '').split('/').pop(); const dest = FS.resolve(t.cwd, name);
+      if (FS.isDir(sp, dest) && Object.keys(FS.files(sp, dest)).length) { err(`fatal: destination path '${name}' already exists and is not an empty directory.`); return fin(false); }
+      out(`Cloning into '${name}'...`);
+      if (!rem) { err(/^https?:\/\//.test(url) ? `remote: Repository not found.\nfatal: repository '${url}' not found\n(This practice dev space can clone: ${Object.keys(BAS.REMOTES || {}).map(k => k + '.git').join(', ') || 'none'})` : `fatal: repository '${url}' does not exist`); return fin(false); }
+      const files = Object.entries(rem.files); const n = files.length; t.busy = { name: 'git' };
+      stream(sp, t, [`remote: Enumerating objects: ${n * 37 + 211}, done.`, `remote: Counting objects: 100% (${n * 12 + 64}/${n * 12 + 64}), done.`, `remote: Compressing objects: 100% (${n * 9 + 40}/${n * 9 + 40}), done.`, `Receiving objects: 100% (${n * 37 + 211}/${n * 37 + 211}), ${(files.reduce((x, [, v]) => x + v.length, 0) / 1024 / 1024 * 7.3).toFixed(2)} MiB | 8.42 MiB/s, done.`, `Resolving deltas: 100% (${n * 5 + 30}/${n * 5 + 30}), done.`,
+        () => { FS.mkdir(sp, dest); files.forEach(([f, v]) => FS.write(sp, dest + '/' + f, v)); FS.mkdir(sp, dest + '/.git'); sp.git[dest] = { branch: rem.branch, commits: [{ id: uid() + uid().slice(0, 4), msg: 'Initial commit (cloned)', at: now(), n }], base: Object.fromEntries(files), staged: {}, remote: url }; if (window.PR) PR.emit('git-clone', { url, dest }); return ''; }], () => { BAS.refreshTree && BAS.refreshTree(sp); save(); fin(); }, 120);
+      return; }
     if (!g) { err('fatal: not a git repository (or any of the parent directories): .git'); return fin(false); }
     const ch = BAS.gitChanges(sp, root);
     if (a[0] === 'status') { out(`On branch ${g.branch}\n${g.commits.length ? '' : '\nNo commits yet\n'}`); const st = ch.filter(x => g.staged[x.f]); const un = ch.filter(x => !g.staged[x.f]); if (st.length) out('Changes to be committed:\n' + st.map(x => `\t${x.k === 'A' ? 'new file' : x.k === 'D' ? 'deleted' : 'modified'}:   ${x.f}`).join('\n') + '\n'); if (un.length) out('Changes not staged for commit / untracked files:\n' + un.map(x => `\t${x.k === 'A' ? 'new file' : x.k === 'D' ? 'deleted' : 'modified'}:   ${x.f}`).join('\n')); if (!ch.length) out('nothing to commit, working tree clean'); return fin(); }
@@ -320,7 +334,10 @@
     if (a[0] === 'commit') { const msg = flag(a, '-m'); const st = ch.filter(x => g.staged[x.f] || a.includes('-a')); if (!st.length) { out(`On branch ${g.branch}\nnothing to commit, working tree clean`); return fin(false); } if (!msg || msg === true) { err('Aborting commit due to empty commit message.'); return fin(false); } const id = uid() + uid().slice(0, 4); st.forEach(x => { if (x.k === 'D') delete g.base[x.f]; else g.base[x.f] = sp.fs[root + '/' + x.f]; delete g.staged[x.f]; }); g.commits.unshift({ id, msg, at: now(), n: st.length }); out(`[${g.branch}${g.commits.length === 1 ? ' (root-commit)' : ''} ${id.slice(0, 7)}] ${msg}\n ${st.length} file${st.length === 1 ? '' : 's'} changed`); return fin(); }
     if (a[0] === 'log') { if (!g.commits.length) { err(`fatal: your current branch '${g.branch}' does not have any commits yet`); return fin(false); } out(g.commits.map(c => a.includes('--oneline') ? `${c.id.slice(0, 7)} ${c.msg}` : `commit ${c.id}\nAuthor: ${S.me.name || 'user'} <${S.me.email}>\nDate:   ${new Date(c.at).toString()}\n\n    ${c.msg}\n`).join('\n')); return fin(); }
     if (a[0] === 'branch') { out(`* ${g.branch}`); return fin(); }
-    if (a[0] === 'push' || a[0] === 'pull' || a[0] === 'clone' || a[0] === 'remote') { err('fatal: no remote repository is configured for this practice dev space. Your commits stay in the dev space.'); return fin(false); }
+    if (a[0] === 'remote' && g.remote) { out(a.includes('-v') ? `origin\t${g.remote} (fetch)\norigin\t${g.remote} (push)` : 'origin'); return fin(); }
+    if (a[0] === 'pull' && g.remote) { out('Already up to date.'); return fin(); }
+    if (a[0] === 'push' && g.remote) { err(`remote: Permission to ${g.remote.replace(/^https:\/\/github.com\//, '').replace(/\.git$/, '')}.git denied.\nfatal: unable to access '${g.remote}': The requested URL returned error: 403`); return fin(false); }
+    if (a[0] === 'push' || a[0] === 'pull' || a[0] === 'remote') { err('fatal: no remote repository is configured for this practice dev space. Your commits stay in the dev space.'); return fin(false); }
     err(`git: '${a[0]}' is not a git command. See 'git --help'.`); return fin(false);
   }
   BAS.gitChanges = (sp, root) => { const g = sp.git && sp.git[root]; if (!g) return []; const cur = {}; Object.entries(FS.files(sp, root)).forEach(([f, c]) => { const rel = f.slice(root.length + 1); if (/^(node_modules|gen|mta_archives|\.git)\//.test(rel) || /^\.cdsrc-private\.json$|^\.env$/.test(rel)) return; cur[rel] = c; });

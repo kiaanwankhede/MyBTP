@@ -106,6 +106,13 @@
   BAS.http = async (sp, method, url, body, headers = {}, user) => {
     const u = parseUrl(url); if (!u) throw new Error(`curl: (3) URL using bad/illegal format or missing URL`);
     let data = body; if (typeof data === 'string' && data.trim()) { try { data = JSON.parse(data); } catch (e) { if (!/x-www-form-urlencoded/.test(headers['content-type'] || '') && !/grant_type/.test(data)) throw new Error('400 Bad Request: the body is not valid JSON'); } }
+    // SAP AI Core: its token URL and AI_API_URL answer through the same REST layer as the API client and the notebooks
+    if (window.AIC && AIC.keys) { const hk = x => { try { return new URL(x).host.toLowerCase(); } catch (e) { return ''; } };
+      const ks = AIC.keys(); const isTok = ks.some(k => hk(k.j.url) === u.host) && /\/oauth\/token/.test(u.path); const isApi = ks.some(k => hk((k.j.serviceurls || {}).AI_API_URL) === u.host);
+      if (isTok || isApi) { const h = Object.assign({}, headers); if (user) h.authorization = 'Basic ' + btoa(String(user)); const full = /^https?:/.test(url) ? url : 'https://' + url;
+        const r = AIC.request({ method, url: full, headers: h, body: typeof body === 'string' && body.trim() ? (isTok ? body : data) : undefined, via: 'curl' });
+        if (!r.status) throw new Error(`curl: (6) Could not resolve host: ${u.host}`);
+        return { status: r.status, headers: r.headers || {}, body: r.body == null ? '' : r.body }; } }
     // xsuaa token endpoint
     if (/\.authentication\.(cert\.)?[\w-]+\.hana\.ondemand\.com$/.test(u.host) && /\/oauth\/token/.test(u.path)) {
       const [cid, sec] = String(user || '').split(':'); const keys = []; S.subaccounts.forEach(sa => (sa.insts || []).forEach(i => (i.keys || []).forEach(k => { if (k.json && k.json.clientid) keys.push({ sa, i, k: k.json }); })));
@@ -120,7 +127,7 @@
       const port = u.host.startsWith('port-') ? +u.host.split('-')[1] : u.port === 80 ? 4004 : u.port;
       const s = RT[rtKey(sp, port)]; if (!s || s.failed) throw new Error(`curl: (7) Failed to connect to localhost port ${port} after 0 ms: Couldn't connect to server`);
       const auth = headers.authorization || (user ? 'Basic ' + user : ''); s.user = auth ? (/Basic\s+(\w+)/.exec(auth) || [])[1] || 'alice' : 'anonymous';
-      return CAP.handle(s, method, u.path, data, headers);
+      return s.handle ? s.handle(method, u.path, data, headers) : CAP.handle(s, method, u.path, data, headers);
     }
     // deployed apps
     const app = BAS.findCfApp(u.host);

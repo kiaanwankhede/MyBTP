@@ -121,10 +121,10 @@
   }
   function termRun(sp, cmd, cwd) { let t = (sp.terms || []).find(x => x.id === sp.curTerm && !x.busy); if (!t) t = T.newTerm(sp, cwd || PROJ); if (cwd) t.cwd = cwd; sp.curTerm = t.id; sp.ui.panelOpen = true; sp.ui.panel = 'terminal'; save(); render(); setTimeout(() => T.run(sp, t, cmd), 50); }
   BAS.termRun = termRun;
-  // Explorer > Upload...: text files from the computer into the dev space (binary files are refused)
+  // Explorer > Upload...: files from the computer into the dev space (binary files up to 400 KB are kept as base64)
   BAS.upload = (sp, dir) => {
     const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.id = 'bxUpload'; inp.style.display = 'none'; document.body.appendChild(inp);
-    inp.addEventListener('change', async () => { const done = []; for (const f of inp.files) { const buf = new Uint8Array(await f.arrayBuffer()); if (buf.includes(0)) { toast(`${f.name}: binary files cannot be uploaded to this practice dev space`); continue; } FS.write(sp, dir + '/' + f.name, new TextDecoder().decode(buf)); done.push(f.name); }
+    inp.addEventListener('change', async () => { const done = []; for (const f of inp.files) { const buf = new Uint8Array(await f.arrayBuffer()); const bin = buf.includes(0) || /\.(png|jpe?g|gif|mp3|wav|mp4|mov|pdf|xlsx)$/i.test(f.name); if (bin && buf.length > 400000) { toast(`${f.name}: binary files over 400 KB cannot be stored in this practice dev space`); continue; } FS.write(sp, dir + '/' + f.name, bin ? BAS.binOf(buf) : new TextDecoder().decode(buf)); done.push(f.name); }
       inp.remove(); if (done.length) { sp.ui.open[dir] = true; save(); render(); toast(`Uploaded ${done.join(', ')} to ${dir.replace(HOME, '~')}`); if (window.PR) PR.emit('bas-upload', { dir, files: done }); } });
     inp.click();
   };
@@ -222,10 +222,18 @@
         if (w.gen === 'cap') setTimeout(() => T.run(sp, t, 'npm install'), 300);
       })}">${w.step < steps.length - 1 ? 'Next' : 'Finish'}</ui5-button></div></div>`;
   }
+  // a binary file (image, audio, video, other): a viewer instead of the text editor
+  function binView(sp, p) {
+    const b = sp.fs[p].slice(BAS.BIN.length); const ext = (/\.(\w+)$/.exec(p) || [])[1] || ''; const kb = Math.round(b.length * 3 / 4 / 1024);
+    const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', mov: 'video/quicktime' }[ext.toLowerCase()];
+    const body = !mime ? `<p class="muted">The file is not displayed in the editor because it is either binary or uses an unsupported text encoding.</p>` : mime.startsWith('image') ? `<img src="data:${mime};base64,${b}" style="max-width:100%;image-rendering:auto">` : mime.startsWith('audio') ? `<audio controls src="data:${mime};base64,${b}"></audio>` : `<video controls style="max-width:100%" src="data:${mime};base64,${b}"></video>`;
+    return `<div class="bx-edw"><div class="bx-crumb">${p.replace(PROJ + '/', '').split('/').map(esc).join(` ${I('slim-arrow-right')} `)}</div><div class="bx-pad bx-bin">${body}<p class="muted small">${esc(p.split('/').pop())} · ${kb} KB</p></div></div>`;
+  }
   // a file in the editor
   function editor(sp, tb) {
     const ui = sp.ui; const p = tb.path; if (/\.ipynb$/.test(p) && !tb.raw && BAS.nbView && FS.isFile(sp, p)) return BAS.nbView(sp, tb);
     if (!FS.isFile(sp, p)) return `<div class="bx-pad">${illus('NoData', 'File not found', `${esc(p)} was deleted or renamed.`)}</div>`;
+    if (BAS.isBin(sp.fs[p])) return binView(sp, p);
     const txt = ui.buf[p] !== undefined ? ui.buf[p] : sp.fs[p]; const n = txt.split('\n').length;
     const errs = (BAS.problems(sp).filter(e => e.path === p));
     const http = /\.http$/.test(p) ? CAP.parseHttp(txt) : null;
@@ -250,6 +258,7 @@
   // application preview: CAP index page or the response of a URL
   BAS.preview = (sp, url) => { openTab(sp, { k: 'preview', url, res: null }, 'preview:' + url.replace(/\/.*$/, '')); };
   function previewView(sp, tb) {
+    const own = BAS.serverByUrl(sp, tb.url); if (own && own.view) return `<div class="bx-prev"><div class="bx-url"><ui5-button design="Transparent" icon="refresh" tooltip="Reload" data-cb="${cb(() => { own.reload && own.reload(); render(); })}"></ui5-button><ui5-input id="bxUrl" value="${esc(tb.url)}"></ui5-input></div><div class="bx-pbody">${own.view(sp, tb)}</div></div>`;
     if (!tb.res && !tb.loading) { tb.loading = true; BAS.http(sp, 'GET', tb.url, null, tb.auth ? { authorization: tb.auth } : {}).then(r => { tb.res = r; tb.loading = false; render(); }).catch(e => { tb.res = { status: 0, body: e.message }; tb.loading = false; render(); }); }
     const r = tb.res; let page = '<div class="bx-pad muted">Loading…</div>';
     if (r) {
@@ -315,6 +324,8 @@
   function wireTerm(sp, t) {
     const inp = $('#bxTIn'); if (!inp) return;
     let hi = t.hist.length;
+    // a pasted multi-line command (curl with \ line ends, a JSON body over several lines) becomes one line
+    inp.addEventListener('paste', e => { const tx = (e.clipboardData || window.clipboardData).getData('text'); if (!/\n/.test(tx)) return; e.preventDefault(); const s0 = inp.selectionStart, s1 = inp.selectionEnd; inp.value = inp.value.slice(0, s0) + tx.replace(/\\\r?\n/g, ' ').replace(/\r?\n/g, ' ').trim() + inp.value.slice(s1); });
     inp.addEventListener('keydown', e => {
       if ((e.key === 'c' || e.key === 'C') && e.ctrlKey) { e.preventDefault(); if (t.busy && t.busy.stop) { t.busy.stop(); } else if (t.busy) { T.print(sp, t, '^C'); t.busy = null; } else if (t.ask) { t.ask = null; T.print(sp, t, '^C'); } else T.print(sp, t, T.prompt(sp, t) + inp.value + '^C'); BAS.refreshTerm(sp, t, true); return; }
       if ((e.key === 'l' || e.key === 'L') && e.ctrlKey) { e.preventDefault(); t.lines = []; BAS.refreshTerm(sp, t, true); return; }

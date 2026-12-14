@@ -16,7 +16,9 @@ const FakeLLM = {
     const knownName = hist.map(x => x.role === 'user' && (String(x.content).match(/\bmy name is ([A-Z][\w-]*)/i) || [])[1]).filter(Boolean).pop();
     // few-shot: an assistant message in the history is an example answer; "tell me about X" then copies its shape
     const example = [...hist].reverse().find(x => x.role === 'assistant' && String(x.content || '').trim());
-    if (files.length && !(scoped && !travel)) {
+    const seen = files.length && FakeLLM.media ? FakeLLM.media(files, raw, opt.model) : null;
+    if (seen) out = seen;
+    else if (files.length && !(scoped && !travel)) {
       const imgs = files.filter(f => /^image\//.test(f.type)), pdfs = files.filter(f => /pdf/.test(f.type));
       out = `I received ${[imgs.length ? `${imgs.length === 1 ? 'one image' : imgs.length + ' images'} (${imgs.map(f => `**${f.name}**`).join(', ')})` : '', pdfs.length ? `${pdfs.length === 1 ? 'one PDF' : pdfs.length + ' PDFs'} (${pdfs.map(f => `**${f.name}**`).join(', ')})` : ''].filter(Boolean).join(' and ')}.\n\n`
         + `*This practice model does not look inside files.* What was sent: ${imgs.length ? 'each image as a base64 data URL in an `image_url` content part' : ''}${imgs.length && pdfs.length ? ', and ' : ''}${pdfs.length ? 'each PDF as base64 `file_data`' : ''}, next to your text${raw ? ` ("${raw.slice(0, 80)}${raw.length > 80 ? '…' : ''}")` : ''}. Files count toward the 5.00 MB message size.`;
@@ -254,7 +256,12 @@ function md(text) {
   const lines = esc(text).split('\n'); let html = ''; let list = null; let code = null;
   const inline = s => s.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\*([^*]+)\*/g, '<i>$1</i>');
   const close = () => { if (list) { html += `</${list}>`; list = null; } };
-  lines.forEach(l => {
+  const cells = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+  let tbl = null; // GitHub-style table: header row, |---| row, body rows
+  lines.forEach((l, i) => {
+    if (tbl && tbl.skip) { tbl.skip = false; return; }
+    if (tbl) { if (/^\s*\|.*\|\s*$/.test(l)) { tbl.push(cells(l)); return; } html += tblHtml(tbl); tbl = null; }
+    if (code === null && /^\s*\|.*\|\s*$/.test(l) && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] || '')) { close(); tbl = [cells(l)]; tbl.skip = true; return; }
     if (code !== null) { if (/^```/.test(l)) { html += `<pre>${code}</pre>`; code = null; } else code += (code ? '\n' : '') + l; return; }
     if (/^```/.test(l)) { close(); code = ''; return; }
     let mm;
@@ -265,6 +272,7 @@ function md(text) {
     else if (!l.trim()) close();
     else { close(); html += `<p>${inline(l)}</p>`; }
   });
-  close(); if (code !== null) html += `<pre>${code}</pre>`;
+  close(); if (tbl) html += tblHtml(tbl); if (code !== null) html += `<pre>${code}</pre>`;
   return `<div class="md">${html}</div>`;
+  function tblHtml(t) { return `<table class="md-t"><thead><tr>${t[0].map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${t.slice(1).map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`; }
 }

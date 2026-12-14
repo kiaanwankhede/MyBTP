@@ -35,6 +35,8 @@
     tiktoken: { v: '0.12.0', mods: ['tiktoken'] },
     boto3: { v: '1.37.4', mods: ['boto3'], deps: ['botocore', 's3transfer', 'jmespath'] }, botocore: { v: '1.37.4', mods: ['botocore'] }, s3transfer: { v: '0.11.3', mods: [] }, jmespath: { v: '1.0.1', mods: [] },
     json2html: { v: '1.3.0', mods: ['json2html'] }, ipywidgets: { v: '8.1.0', mods: [] },
+    streamlit: { v: '1.52.0', mods: ['streamlit'], deps: ['pandas', 'numpy', 'pillow', 'altair', 'protobuf', 'tornado', 'pyarrow'] }, 'streamlit-mic-recorder': { v: '0.0.8', mods: ['streamlit_mic_recorder'], deps: ['streamlit'] },
+    pillow: { v: '11.3.0', real: ['pillow'] }, altair: { v: '5.5.0', mods: [] }, protobuf: { v: '6.33.0', mods: [] }, tornado: { v: '6.5.2', mods: [] }, pyarrow: { v: '21.0.0', mods: [] },
     // installed for real from Pyodide
     pandas: { v: '2.3.3', real: ['pandas'], deps: ['numpy'] }, numpy: { v: '2.2.5', real: ['numpy'] }, matplotlib: { v: '3.8.4', real: ['matplotlib'], deps: ['numpy'] },
     'scikit-learn': { v: '1.7.0', real: ['scikit-learn'], deps: ['numpy', 'scipy'] }, scipy: { v: '1.14.1', real: ['scipy'], deps: ['numpy'] },
@@ -84,6 +86,8 @@ sys.path.insert(0, '/mybtp/site')
 os.environ['HOME'] = '${HOME}'; os.environ['USER'] = 'user'; os.environ['SHELL'] = '/bin/bash'
 os.chdir('${HOME}')
 def _mybtp_sleep(s):
+    if getattr(_time, '_mybtp_fast', False):
+        return
     end = _time.time() + min(max(float(s), 0.0), 2.0)
     while _time.time() < end:
         pass
@@ -155,7 +159,7 @@ def _mybtp_new_ns():
   const SKIP = /\/(node_modules|\.git|__pycache__|\.ipynb_checkpoints|gen|mta_archives)(\/|$)/;
   function toPy(sp) {
     const py = K.py; const c = K.cache[sp.id] = K.cache[sp.id] || {};
-    Object.keys(sp.fs).forEach(p => { if (!p.startsWith(HOME + '/') || SKIP.test(p) || /\.ipynb$/.test(p)) return; const v = sp.fs[p]; if (c[p] === v) return; try { py.FS.mkdirTree(p.replace(/\/[^/]*$/, '')); py.FS.writeFile(p, v); c[p] = v; } catch (e) { /* skip */ } });
+    Object.keys(sp.fs).forEach(p => { if (!p.startsWith(HOME + '/') || SKIP.test(p) || /\.ipynb$/.test(p)) return; const v = sp.fs[p]; if (c[p] === v) return; try { py.FS.mkdirTree(p.replace(/\/[^/]*$/, '')); py.FS.writeFile(p, BAS.isBin(v) ? BAS.binBytes(v) : v); c[p] = v; } catch (e) { /* skip */ } });
     Object.keys(c).forEach(p => { if (!(p in sp.fs)) { try { py.FS.unlink(p); } catch (e) { /* gone */ } delete c[p]; } });
     Object.keys(sp.dirs || {}).forEach(d => { if (d.startsWith(HOME)) try { py.FS.mkdirTree(d); } catch (e) { /* ok */ } });
   }
@@ -165,7 +169,7 @@ def _mybtp_new_ns():
       names.forEach(n => { if (n === '.' || n === '..') return; const p = d + '/' + n; if (SKIP.test(p)) return; let st; try { st = py.FS.stat(p); } catch (e) { return; }
         if (py.FS.isDir(st.mode)) { if (!FS.isDir(sp, p)) { FS.mkdir(sp, p); ch = true; } walk(p); return; }
         if (st.size > 2e6 || /\.ipynb$/.test(p) || /\.pyc$/.test(p)) return;
-        const bytes = py.FS.readFile(p); if (bytes.includes(0)) return; const txt = new TextDecoder().decode(bytes);
+        const bytes = py.FS.readFile(p); let txt; if (bytes.includes(0) || /\.(png|jpe?g|gif|mp3|wav|mp4|mov|pdf|xlsx|parquet|db|pkl)$/i.test(p)) { if (bytes.length > 400000) return; txt = BAS.binOf(bytes); } else txt = new TextDecoder().decode(bytes);
         if (c[p] !== txt && sp.fs[p] !== txt) { FS.write(sp, p, txt); ch = true; } c[p] = txt; }); };
     walk(HOME);
     if (ch) { save(); BAS.refreshTree && BAS.refreshTree(sp); }
@@ -185,6 +189,12 @@ def _mybtp_new_ns():
     http(j) {
       const r = JSON.parse(j);
       if (/^(localhost|127\.0\.0\.1)$/.test(host(r.url))) return JSON.stringify({ status: 0, error: 'Connection refused (localhost): servers of the dev space are not reachable from the notebook kernel in MyBTP' });
+      // public files on GitHub (SAP's sample images and data): a real download, as from a dev space with internet access
+      if (/^(raw\.githubusercontent\.com|github\.com|objects\.githubusercontent\.com)$/.test(host(r.url)) && /^(GET|HEAD)$/i.test(r.method || 'GET')) {
+        try { const x = new XMLHttpRequest(); x.open('GET', r.url, false); x.overrideMimeType('text/plain; charset=x-user-defined'); x.send(); const raw = x.responseText; let bin = ''; for (let i = 0; i < raw.length; i += 8192) bin += String.fromCharCode(...Array.from(raw.slice(i, i + 8192), c => c.charCodeAt(0) & 0xff));
+          return JSON.stringify({ status: x.status, headers: { 'content-type': x.getResponseHeader('content-type') || 'application/octet-stream', 'content-length': String(bin.length) }, b64: btoa(bin) }); }
+        catch (e) { return JSON.stringify({ status: 0, error: 'download failed' }); }
+      }
       const res = AIC.request({ method: r.method, url: r.url, headers: r.headers || {}, body: r.body, via: r.via || 'python' });
       return JSON.stringify({ status: res.status, headers: res.headers || {}, text: res.body == null ? '' : typeof res.body === 'string' ? res.body : JSON.stringify(res.body), error: res.error || '' });
     },
@@ -345,6 +355,20 @@ def _mybtp_new_ns():
     })();
   };
   BAS.extCmd.python = termPy; BAS.extCmd.python3 = termPy;
+  // for app runners (streamlit): run a file in a fresh namespace; pre and post are Python snippets around it; returns { error?, post }
+  BAS.pyFile = async (sp, cwd, f, printer, pre, post) => {
+    await boot(sp); await syncPkgs(sp); toPy(sp);
+    cur = { term: printer };
+    try {
+      K.py.runPython(`import os, sys, time as _t; os.chdir(${JSON.stringify(cwd)}); sys.argv = [${JSON.stringify(f)}]; _t._mybtp_fast = True`);
+      if (pre) K.py.runPython(pre);
+      const ns = K.py.globals.get('_mybtp_new_ns')(); ns.set('__file__', f);
+      const res = JSON.parse(await K.py.globals.get('_mybtp_exec')(sp.fs[f] || '', ns, f));
+      if (post) res.post = K.py.runPython(post);
+      return res;
+    } finally { try { K.py.runPython('import time as _t; _t._mybtp_fast = False'); } catch (e) { /* ok */ } cur = null; fromPy(sp); }
+  };
+  BAS.pyNeeds = async (sp, names) => { await boot(sp); const need = names.filter(n => !(K.loaded || (K.loaded = {}))[n]); if (need.length) { await K.py.loadPackage(need, { messageCallback: () => {} }); need.forEach(n => { K.loaded[n] = true; }); } };
   BAS.extCmd.source = (sp, t, a, io) => io.fin();
   BAS.extCmd.jupyter = (sp, t, a, io) => { io.out('Open a .ipynb file in the editor to use Jupyter in this dev space (File > New Jupyter Notebook).'); io.fin(); };
 

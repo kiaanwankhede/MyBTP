@@ -396,7 +396,7 @@
     if (calls) r = { toolCalls: calls };
     else if (rf) r = { text: J(FakeLLM.fromSchema(rf.schema, prompt + '\n' + sys)), json: true };
     else {
-      const x = FakeLLM.reply(prompt, { model: m.key, system: sys, history: hist, files: last ? last.files : [] }); r = { text: x.text };
+      const x = FakeLLM.reply(prompt, { model: m.key, system: sys, history: hist, files: last ? (last.files || []).map(f => Object.assign({ url: FILES[f.id] }, f)) : [] }); r = { text: x.text };
       const vals = pvals(e, m); const capT = vals.max_tokens ?? vals.max_output_tokens ?? vals.max_completion_tokens;
       if (capT != null && capT < x.responseTokens) { let out = ''; for (const w of x.text.split(/(\s+)/)) { if (Math.round((out + w).length / 4) > Math.max(1, capT)) break; out += w; } r.text = out; r.cut = true; }
     }

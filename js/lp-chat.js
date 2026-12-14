@@ -169,7 +169,7 @@
     if (window.PR) PR.emit('chat-msg', { model: m.key, files: fl.length, images: fl.filter(f => /^image\//.test(f.type)).length, text: text.slice(0, 300), turn: c.log.filter(x => x.t === 'user').length });
     U.pending = []; U.chatDraft = ''; ta.value = ''; ta.style.height = 'auto'; drawPending();
     const sys = ctxMsgs(c).filter(x => x.role === 'system').map(x => x.content).join('\n');
-    const r = FakeLLM.reply(text, { model: m.key, system: sys, history: hist, files: fl, context: ctxMsgs(c) });
+    const r = FakeLLM.reply(text, { model: m.key, system: sys, history: hist, files: fl.map(f => Object.assign({ url: FILES[f.id] }, f)), context: ctxMsgs(c) });
     const a = { t: 'assistant', text: r.text, at: now(), model: m.key, usage: { prompt_tokens: r.promptTokens, completion_tokens: r.responseTokens } };
     const vals = paramVals(c.params, m); const cap = vals.max_tokens ?? vals.max_output_tokens ?? vals.max_completion_tokens;
     if (cap != null && cap < r.responseTokens) { const words = r.text.split(/(\s+)/); let out = ''; for (const w of words) { if (Math.round((out + w).length / 4) > Math.max(1, cap)) break; out += w; } a.text = out; a.cut = true; }

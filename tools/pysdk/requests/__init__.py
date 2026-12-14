@@ -1,5 +1,6 @@
 """requests 2.34.2 (MyBTP practice build): the same API, sent through the MyBTP page. Hosts of SAP AI Core service keys
-and AI_API_URL answer; any other host fails with a name resolution error, as from a dev space without access."""
+and AI_API_URL answer; GET from raw.githubusercontent.com / github.com downloads the real file; any other host fails with a
+name resolution error."""
 import base64
 import json as _json
 from urllib.parse import urlencode, urlparse, urlsplit, urlunsplit, parse_qsl
@@ -100,7 +101,11 @@ def request(method, url, params=None, data=None, json=None, headers=None, auth=N
         raise ConnectionError(f"HTTPSConnectionPool(host='{host}', port=443): Max retries exceeded with url: {urlparse(url).path or '/'} "
                               f"(Caused by NameResolutionError(\"<urllib3.connection.HTTPSConnection object>: Failed to resolve '{host}' "
                               f"([Errno -2] Name or service not known)\"))")
-    return Response(url, r["status"], r.get("headers") or {}, r.get("text") or "", method.upper())
+    resp = Response(url, r["status"], r.get("headers") or {}, r.get("text") or "", method.upper())
+    if r.get("b64") is not None:
+        resp.content = base64.b64decode(r["b64"])
+        resp.text = resp.content.decode("utf-8", "replace")
+    return resp
 
 
 def get(url, params=None, **kw):

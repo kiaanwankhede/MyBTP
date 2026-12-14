@@ -2882,6 +2882,53 @@ print([len(pd.read_sql_query(f"SELECT * FROM {t}", con)) for t in ['run', 'confi
   open = await prOpen(p, 'ai-core-genaihub-prompt-optimization'); await h.expect(!open.length, 'bruno optimization steps done, open: ' + open);
 });
 
+test('practice: multimodal input (gpt-4o images with curl in BAS, SAP Streamlit chatbot with Gemini: video, voice, image)', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  const D = '/home/user/projects/genai-practice'; const APP = D + '/aicore-genai-samples/genai-sample-apps/Multimodal Intelligent Response Assistant';
+  const SPX = "S.build.devSpaces.find(s => s.name === 'MyDevSpace')";
+  const term = async (cmd, cwd, w = 1500) => { await p.evaluate(([cmd, cwd]) => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), cmd, cwd), [cmd, cwd]); await h.wait(w); await p.waitForFunction(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return !t.busy; }, null, { timeout: 180000 }); };
+  const termOut = () => p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return t.lines.map(l => l.t).join('\n'); });
+  const deploy = model => p.evaluate(([K, model]) => { const t = AIC.request({ method: 'POST', url: K.url + '/oauth/token?grant_type=client_credentials', headers: { authorization: 'Basic ' + btoa(K.clientid + ':' + K.clientsecret) } }).body.access_token; const H = { authorization: 'Bearer ' + t, 'ai-resource-group': 'default' }; const A = K.serviceurls.AI_API_URL;
+    const c = AIC.request({ method: 'POST', url: A + '/v2/lm/configurations', headers: H, body: { name: model, scenarioId: 'foundation-models', executableId: /gemini/.test(model) ? 'gcp-vertexai' : 'azure-openai', parameterBindings: [{ key: 'modelName', value: model }, { key: 'modelVersion', value: 'latest' }] } }).body;
+    return AIC.request({ method: 'POST', url: A + '/v2/lm/deployments', headers: H, body: { configurationId: c.id } }).body.id; }, [K, model]);
+  // 1. GPT-4o with SAP's images, curl path
+  await p.evaluate(() => PR.start('ai-core-gpt4o-consumption', 'curl')); await h.go('#/cockpit/sa/sa-ai/instances');
+  const g4 = await deploy('gpt-4o'); await h.wait(6000);
+  await h.go('#/bas/manager'); await h.wait(500); const spId = await p.evaluate(SPX => eval(SPX).id, SPX); await h.go('#/bas/' + spId); await h.wait(2000);
+  await term(`curl -X POST '${K.url}/oauth/token?grant_type=client_credentials' -u '${K.clientid}:${K.clientsecret}'`, D);
+  const tok = (/"access_token":"([^"]+)"/.exec(await termOut()) || [])[1]; await h.expect(!!tok, 'curl token');
+  const IMG = f => 'https://raw.githubusercontent.com/SAP-samples/ai-core-samples/main/09_BusinessAIWeek/images/' + f;
+  const T = [['describe the scene', 'sceneDetection.jpg', /office desk/], ['give me the bottle color and its count', 'objectDetection.jpg', /1 bottle/], ['what is this graph about', 'graph.jpg', /stock market index/], ['find x', 'math.jpg', /x = −1|x = -1/], ['extract text', 'handwrittenText.png', /Handwrytten/]];
+  for (const [q, f, re] of T) { await term(`curl -L '${K.serviceurls.AI_API_URL}/v2/inference/deployments/${g4}/chat/completions?api-version=2023-05-15' \\\n--header 'AI-Resource-Group: default' \\\n--header 'Content-Type: application/json' \\\n--header 'Authorization: Bearer ${tok}' \\\n--data '{\n  "messages": [ { "role": "user", "content": [ { "type": "text", "text": "${q}" },\n    { "type": "image_url", "image_url": { "url": "${IMG(f)}" } } ] } ], "max_tokens": 4096 }'`, D);
+    const last = (await termOut()).split('\n').pop(); await h.expect(re.test(last), `${q}: ${last.slice(100, 260)}`); }
+  let open = await prOpen(p, 'ai-core-gpt4o-consumption'); await h.expect(!open.length, 'gpt-4o curl steps done, open: ' + open);
+  // 2. SAP's Streamlit chatbot
+  await p.evaluate(() => PR.start('ai-core-genaihub-multimodal-usage')); await h.go('#/cockpit/sa/sa-ai/instances'); await h.go('#/bas/' + spId); await h.wait(1500);
+  await term('git clone https://github.com/SAP-samples/aicore-genai-samples.git', D);
+  await h.expect(/Resolving deltas: 100%/.test(await termOut()), 'git clone output');
+  await term('pip install -r requirements.txt', APP);
+  await h.expect(/Successfully installed streamlit-1\.52\.0/.test(await termOut()), 'pip -r installs streamlit');
+  const gm = await deploy('gemini-2.5-flash'); await h.wait(6000);
+  await p.evaluate(([SPX, APP, gm, K]) => { const sp = eval(SPX); const f = APP + '/main.py'; sp.fs[f] = sp.fs[f].replace('Enter Your Model Deployement ID', gm).replace('gemini-2.0-flash', 'gemini-2.5-flash');
+    sp.fs[APP + '/.env'] = `AICORE_AUTH_URL="${K.url}"\nAICORE_CLIENT_ID="${K.clientid}"\nAICORE_CLIENT_SECRET="${K.clientsecret}"\nAICORE_BASE_URL="${K.serviceurls.AI_API_URL}/v2"\nAICORE_RESOURCE_GROUP="default"\n`; save(); }, [SPX, APP, gm, K]);
+  await p.evaluate(APP => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 'streamlit run main.py', APP), APP); await h.wait(4000);
+  await h.expect(/Local URL: http:\/\/localhost:8501/.test(await termOut()), 'streamlit prints its URL');
+  await p.evaluate(SPX => BAS.preview(eval(SPX), 'localhost:8501'), SPX); await h.wait(3000);
+  await h.has('Multimodal Intelligent Response Assistant');
+  const idle = () => p.waitForFunction(() => { const s = BAS.stApp(S.build.devSpaces.find(s => s.name === 'MyDevSpace')); return s && !s.busy; }, null, { timeout: 60000 });
+  const ask = async q => { const ci = p.locator('.stl-chatin input').first(); await ci.fill(q); await ci.press('Enter'); await h.wait(300); await idle(); await h.wait(300); return p.evaluate(() => [...document.querySelectorAll('.stl-chat.a')].map(x => x.textContent).pop() || ''); };
+  await p.locator('.stl-app input[type=file]').first().setInputFiles(path.join(__dirname, '..', 'img/practice/conveyor-dock3.mp4')); await h.wait(500); await idle();
+  await h.has('Video ready for analysis');
+  await h.expect(/0:05/.test(await ask('At what second does the warning light turn red?')), 'video answer');
+  await p.locator('.stl-btn', { hasText: 'Clear Conversation' }).click(); await h.wait(500); await idle();
+  await p.locator('.stl-app input[type=file]').first().setInputFiles(path.join(__dirname, '..', 'img/practice/sceneDetection.jpg')); await h.wait(500); await idle();
+  await h.expect(/Water bottle/.test(await ask('What objects do you see?')), 'image answer (Pillow mime type)');
+  await p.locator('.stl-btn', { hasText: 'Clear Conversation' }).click(); await h.wait(500); await idle();
+  await p.locator('.stl-app input[type=file][accept^="audio"]').first().setInputFiles(path.join(__dirname, '..', 'img/practice/support-call.mp3')); await h.wait(500); await idle(); await h.wait(300);
+  await h.expect(/Hi Maria/.test(await p.evaluate(() => [...document.querySelectorAll('.stl-chat.a')].map(x => x.textContent).pop() || '')), 'mic recording answered');
+  open = await prOpen(p, 'ai-core-genaihub-multimodal-usage'); await h.expect(!open.length, 'chatbot steps done, open: ' + open);
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
