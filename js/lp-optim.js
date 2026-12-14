@@ -113,6 +113,7 @@
     if (!f) return `FileNotFoundError: ${ds.url.replace(/\/$/, '')}/${c.file} does not exist in the object store.`;
     if (j.kind === 'evaluation' && f.type !== c.ftype) return `ValueError: ${c.file} is not a valid ${c.ftype.toUpperCase()} file.`;
     if (j.kind === 'optimization' && (f.rows < 25 || f.rows > 200)) return `ValueError: the dataset must contain between 25 and 200 examples; ${c.file} contains ${f.rows}.`;
+    if (j.kind === 'optimization' && c.testFile && !(ds.files || []).some(x => x.path === c.testFile)) return `FileNotFoundError: ${ds.url.replace(/\/$/, '')}/${c.testFile} does not exist in the object store.`;
     const need = (j.kind === 'evaluation' ? c.metrics : [c.metric]).map(n => metByName(n)).filter(m => m && m.ref);
     if (need.length && !f.cols.includes('reference') && !(j.kind === 'optimization' && f.cols.includes('answer'))) return `KeyError: 'reference'. ${need.map(m => m.name).join(', ')} need a reference column in the dataset.`;
     return '';
@@ -177,10 +178,12 @@
     o.artifacts.push(res); j.outIds.push(res.id);
     const parent = { id: guid(), name: c.tpl, task: 'optimization', jobId: j.id, rg: j.rg, created: t, changed: t, parent: null, model: c.origin || null, tpl: `${c.tpl}:${c.tplVersion || ''}`, num: {}, cat: {},
       tags: tagsFor(j, c.origin, [{ k: 'evaluation.ai.sap.com/promptTemplateId', v: (tplByName(c.tpl, c.tplVersion) || {}).id || guid() }]),
-      opt: { metric: `${met.name}:${met.version}`, baseScore: c.origin ? +base.toFixed(4) : null, out: res.id, scores: [] } };
+      opt: { metric: `${met.name}:${met.version}`, baseScore: c.origin ? +(toolsOf(c) ? .11 : base).toFixed(4) : null, out: res.id, scores: [] } };
     o.runs.push(parent); j.runIds.push(parent.id);
     c.targets.forEach((k, i) => {
-      const r = rng(j.id + k); const before = Math.min(.99, base - .05 + (qual(k) - .8) * .5 + (r() - .5) * .04); const after = Math.min(.995, before + r() * .09 + (c.fewshot ? .02 : 0));
+      const r = rng(j.id + k); const tc = !!toolsOf(c);
+      // tool calling: the base prompt ("You are a helpful assistant.") answers in prose, so it scores close to 0; the optimized one returns the JSON tool calls
+      const before = tc ? .06 + r() * .1 : Math.min(.99, base - .05 + (qual(k) - .8) * .5 + (r() - .5) * .04); const after = tc ? Math.min(.97, .74 + qual(k) * .12 + r() * .06) : Math.min(.995, before + r() * .09 + (c.fewshot ? .02 : 0));
       const mp = (c.maps || []).find(x => x.target === k) || { name: `${c.tpl}-${model(k).id.replace(/\./g, '_')}`, version: '0.0.1' };
       const ch = { id: guid(), name: `${model(k).id}:${model(k).version}`, task: 'optimization', jobId: j.id, rg: j.rg, created: new Date(new Date(t).getTime() + (i + 1) * 1000).toISOString(), changed: t, parent: parent.id, model: k, tpl: `${mp.name}:${mp.version}`, num: {}, cat: {},
         tags: tagsFor(j, k, [{ k: 'evaluation.ai.sap.com/parent-run', v: parent.id }]),
@@ -196,9 +199,21 @@
     const a = ai(); const b = tplByName(c.tpl, c.tplVersion); if (!b || !LP.mirrorTemplate || (a.templates || []).some(x => x.name === mp.name && x.version === mp.version)) return;
     const msgs = (b.messages || []).map(m => Object.assign({}, m)); const sys = msgs.find(m => m.role === 'system');
     const extra = `\n\nFollow these rules exactly:\n1. Read the whole input before you answer.\n2. Answer only in the format that the response format defines; add no text before or after it.\n3. If a value is unclear, choose the most likely value instead of leaving it empty.${c.fewshot ? '\n\nExamples:\nInput: The heating in room 2.14 has failed and it is 12 degrees.\nOutput: {"urgency": "high", "sentiment": "negative", "categories": {"emergency_repair_services": true, "routine_maintenance_requests": false}}' : ''}`;
-    if (sys) sys.content += extra; else msgs.unshift({ role: 'system', content: extra.trim() });
+    // a tool-calling dataset (a tools file next to the goldens, as in SAP's BFCL tutorials): the optimizer learns the JSON tool-call format
+    const tl = toolsOf(c); const custom = !!c.customId;
+    if (tl && window.BFCL) { const sysTxt = BFCL.optimizedSystem(sys ? sys.content : '', tl.tools, tl.golden, custom); if (sys) sys.content = sysTxt; else msgs.unshift({ role: 'system', content: sysTxt }); }
+    else if (sys) sys.content += extra; else msgs.unshift({ role: 'system', content: extra.trim() });
     const rev = { id: guid(), created: t, messages: msgs, defaults: Object.assign({}, b.defaults), model: model(k).key || k, params: Object.assign({}, b.params), stream: true, tools: (b.tools || []).slice(), rf: b.rf || '', tags: ['optimized'], notes: `Adapted by prompt optimization from ${b.name} ${b.version} for ${mLabel(k)}.` };
     a.templates.push(LP.mirrorTemplate({ tid: uid('t'), name: mp.name, version: mp.version, scenario: b.scenario, access: 'Resource Group', rg, managedBy: 'imperative', revs: [rev] }));
+  }
+  // the tools file and the first golden answer of the job's dataset folder (null when the folder has no tools file)
+  function toolsOf(c) {
+    const ds = artById(c.ds); if (!ds || !ds.os || !window.AIC || !AIC.os) return null;
+    const read = p => { const o = AIC.os.get(ds.os.bucket, [ds.os.prefix, p].filter(Boolean).join('/')); try { return o ? JSON.parse(o.text) : null; } catch (e) { return null; } };
+    const tf = (ds.files || []).find(f => /tools?\.json$/i.test(f.path)); if (!tf) return null;
+    const tools = read(tf.path); if (!Array.isArray(tools) || !tools.length) return null;
+    const train = read(c.file); const golden = Array.isArray(train) && train[0] ? train[0].answer : null;
+    return { tools, golden };
   }
   // advance jobs on a timer (and on reload, by their timestamps)
   function tick() {

@@ -35,6 +35,26 @@ class Execution(Resource):
         self.status = StatusFromStr.of(self._raw.get("status", "UNKNOWN"))
 
 
+class LogResult(Resource):
+    pass
+
+
+class LogResults(list):
+    """The log lines (data.result); iterating over data gives the lines too."""
+    @property
+    def result(self):
+        return list(self)
+
+
+class LogResponse:
+    def __init__(self, js):
+        res = ((js or {}).get("data") or {}).get("result") or []
+        self.data = LogResults(LogResult(x) for x in res)
+
+    def __repr__(self):
+        return f"LogResponse(data={len(self.data)} lines)"
+
+
 class _Client:
     def __init__(self, rest):
         self.rest = rest
@@ -138,6 +158,17 @@ class ExecutionClient(_Client):
     def query(self, scenario_id=None, resource_group=None, **kw):
         js = self.rest.request("GET", "/lm/executions", params={"scenarioId": scenario_id}, resource_group=resource_group)
         return QueryResponse(js, Execution)
+
+    def get_logs(self, execution_id, start=None, end=None, top=None, order=None, resource_group=None, **kw):
+        js = self.rest.request("GET", f"/lm/executions/{execution_id}/logs", params={"$top": top, "start": start, "end": end, "order": order}, resource_group=resource_group)
+        return LogResponse(js)
+
+    def modify(self, execution_id, target_status=None, resource_group=None):
+        ts = target_status.value if hasattr(target_status, "value") else (target_status or "STOPPED")
+        return Resource(self.rest.request("PATCH", f"/lm/executions/{execution_id}", {"targetStatus": ts}, resource_group=resource_group))
+
+    def delete(self, execution_id, resource_group=None):
+        return Resource(self.rest.request("DELETE", f"/lm/executions/{execution_id}", resource_group=resource_group))
 
 
 class ArtifactClient(_Client):

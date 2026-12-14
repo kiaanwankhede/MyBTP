@@ -108,7 +108,7 @@
     let data = body; if (typeof data === 'string' && data.trim()) { try { data = JSON.parse(data); } catch (e) { if (!/x-www-form-urlencoded/.test(headers['content-type'] || '') && !/grant_type/.test(data)) throw new Error('400 Bad Request: the body is not valid JSON'); } }
     // SAP AI Core: its token URL and AI_API_URL answer through the same REST layer as the API client and the notebooks
     if (window.AIC && AIC.keys) { const hk = x => { try { return new URL(x).host.toLowerCase(); } catch (e) { return ''; } };
-      const ks = AIC.keys(); const isTok = ks.some(k => hk(k.j.url) === u.host) && /\/oauth\/token/.test(u.path); const isApi = ks.some(k => hk((k.j.serviceurls || {}).AI_API_URL) === u.host);
+      const ks = AIC.keys(); const cid0 = user ? String(user).split(':')[0] : ((/client_id=([^&\s]+)/.exec(String(body || '')) || [])[1] || ''); const isTok = ks.some(k => hk(k.j.url) === u.host && (!cid0 || decodeURIComponent(cid0) === k.j.clientid)) && /\/oauth\/token/.test(u.path); /* the same XSUAA host also issues tokens for other service keys (app bindings): those go on below */ const isApi = ks.some(k => hk((k.j.serviceurls || {}).AI_API_URL) === u.host);
       if (isTok || isApi) { const h = Object.assign({}, headers); if (user) h.authorization = 'Basic ' + btoa(String(user)); const full = /^https?:/.test(url) ? url : 'https://' + url;
         const r = AIC.request({ method, url: full, headers: h, body: typeof body === 'string' && body.trim() ? (isTok ? body : data) : undefined, via: 'curl' });
         if (!r.status) throw new Error(`curl: (6) Could not resolve host: ${u.host}`);

@@ -17,7 +17,9 @@ const FakeLLM = {
     // few-shot: an assistant message in the history is an example answer; "tell me about X" then copies its shape
     const example = [...hist].reverse().find(x => x.role === 'assistant' && String(x.content || '').trim());
     const seen = files.length && FakeLLM.media ? FakeLLM.media(files, raw, opt.model) : null;
+    const tc = !files.length && typeof BFCL !== 'undefined' ? BFCL.reply(raw, sys) : null;
     if (seen) out = seen;
+    else if (tc) out = tc;
     else if (files.length && !(scoped && !travel)) {
       const imgs = files.filter(f => /^image\//.test(f.type)), pdfs = files.filter(f => /pdf/.test(f.type));
       out = `I received ${[imgs.length ? `${imgs.length === 1 ? 'one image' : imgs.length + ' images'} (${imgs.map(f => `**${f.name}**`).join(', ')})` : '', pdfs.length ? `${pdfs.length === 1 ? 'one PDF' : pdfs.length + ' PDFs'} (${pdfs.map(f => `**${f.name}**`).join(', ')})` : ''].filter(Boolean).join(' and ')}.\n\n`
@@ -220,6 +222,7 @@ const FakeLLM = {
   },
   // response format: build a JSON value that follows the schema, with values picked from the prompt
   fromSchema(schema, prompt) {
+    const tc = typeof BFCL !== 'undefined' && schema ? BFCL.fromSchema(schema, prompt) : null; if (tc) return tc;
     const p = String(prompt || '').toLowerCase();
     const urgent = /(urgent|asap|immediately|leak|fire|flood|broken|emergency|danger|outage|not working|down\b)/.test(p);
     const neg = /(angry|bad|leak|broken|not working|disappoint|complain|terrible|late|wrong|refund)/.test(p), pos = /(thank|great|love|happy|excellent|awesome)/.test(p);

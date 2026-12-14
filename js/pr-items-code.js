@@ -607,5 +607,6 @@ cc = dbapi.connect(
       { t: 'The agent answers with the tool results', d: 'The final message uses the stock and the pallet count.', go: goSpace, ok: x => pyOk(x, /create_react_agent\(|StateGraph\(/) && x.did('fm-chat', e => e.tools > 0 && !e.toolCalls) },
     ] });
   // shared with the later practice files (pr-items-p4.js)
-  PR.CK = { HOME, DIR, DIRT, reEsc, code, pre, LPH, APIC, SM, spaces, mySpace, goSpace, files, hasFile, inDir, fileText, pkg, pyOk, sdkApi, keyIds, jsonHasKey, cfgOk, runningDeps, cfgOf, sent, apiCl, S_KEY, S_SPACE, S_NB, S_PIP, S_CFG, S_UPLOAD };
+  PR.CK = { HOME, DIR, DIRT, reEsc, code, pre, LPH, APIC, SM, spaces, mySpace, goSpace, files, hasFile, inDir, fileText, pkg, pyOk, sdkApi, keyIds, jsonHasKey, cfgOk, runningDeps, cfgOf, sent, apiCl, S_KEY, S_SPACE, S_NB, S_PIP, S_CFG, S_UPLOAD,
+    viaPy, orchRunning, envText, envHas, jobDone, evalEx, opJobs, S_CONNECT, addSample: (name, f) => { FILES[name] = f; } };
 })();

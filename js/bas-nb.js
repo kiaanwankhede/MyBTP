@@ -303,13 +303,15 @@ def _mybtp_new_ns():
       K.status = 'busy'; let res = {};
       // sqlite3 is not in Pyodide's default standard library: load it when a cell (or boto3's results.db) needs it
       if (/\bsqlite3\b|\bboto3\b/.test(m.code) && !(K.loaded || (K.loaded = {})).sqlite3) { try { await K.py.loadPackage(['sqlite3'], { messageCallback: () => {} }); K.loaded.sqlite3 = true; } catch (e) { /* offline */ } }
+      // pydantic is real (Pyodide's build): it is loaded when a cell imports it and a package that brings it is installed
+      if (/^\s*(from|import)\s+pydantic\b/m.test(m.code) && pyState(sp).pkgs.pydantic && !(K.loaded || (K.loaded = {})).pydantic) { try { await K.py.loadPackage(['pydantic'], { messageCallback: () => {} }); K.loaded.pydantic = true; } catch (e) { /* offline */ } }
       if (m.code.trim()) res = JSON.parse(await K.py.globals.get('_mybtp_exec')(m.code, ns, `Cell In[${n}]`));
       cell._ms = Math.round(performance.now() - t0);
       K.status = 'idle'; cur = null;
       if (res.result) outs.push({ output_type: 'execute_result', execution_count: n, data: res.result, metadata: {} });
       if (res.error) outs.push({ output_type: 'error', ename: res.error.ename, evalue: res.error.evalue, traceback: res.error.traceback });
       fromPy(sp);
-      if (window.PR) PR.emit('py-run', { nb: path, code: src.slice(0, 3000), ok: !res.error, ename: res.error ? res.error.ename : '', evalue: res.error ? String(res.error.evalue).slice(0, 300) : '', out: outs.map(o => o.text || (o.data && o.data['text/plain']) || '').join('\n').slice(0, 1500) });
+      if (window.PR) PR.emit('py-run', { nb: path, code: src.slice(0, 8000), ok: !res.error, ename: res.error ? res.error.ename : '', evalue: res.error ? String(res.error.evalue).slice(0, 300) : '', out: outs.map(o => o.text || (o.data && o.data['text/plain']) || '').join('\n').slice(0, 1500) });
       return { outs, count: n, ok: !res.error };
     } catch (e) {
       cur = null; K.status = K.py ? 'idle' : 'off';

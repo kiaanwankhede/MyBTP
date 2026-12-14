@@ -385,7 +385,7 @@ test('launchpad chat: send, context history, model switch, settings, template, a
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
   await p.locator('#chatFile').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: png }); await h.wait(400);
   await h.expect(await p.locator('.lp-infiles .lp-fchip').count() === 1, 'the image waits in the input');
-  await send('plan a trip to the place in this picture'); await h.has('I received one image');
+  await send('plan a trip to the place in this picture'); await h.has('I received an image');
   const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('.lp-chatbar .dl').click()]);
   const json = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
   await h.expect(dl.suggestedFilename().endsWith('.json') && json.messages.length >= 8 && json.model.name === 'anthropic--claude-4.5-haiku', 'chat downloads as JSON');
@@ -2972,6 +2972,102 @@ test('practice: own LLM with Ollama (docker build and push in BAS, docker secret
   await send('openai_chat_completions');
   await p.evaluate(() => { const it = PR.items['ai-core-custom-llm']; const r = PR.P.items['ai-core-custom-llm']; PR.stepsOf(it, r).forEach((s, i) => { if (s.manual) r.done[i] = true; }); });
   const open = await prOpen(p, 'ai-core-custom-llm'); await h.expect(!open.length, 'ollama steps done, open: ' + open);
+});
+test('practice: tool-calling prompt optimization (BFCL files, custom metric, optimizer prompt, base vs optimized vs response_format in the API Client)', async (h, p) => {
+  await h.fresh('#/'); await PRAC_KEY(p);
+  await p.evaluate(() => { if (!S.ai.osSecrets.some(s => s.name === 'default' && (s.rg || 'default') === 'default')) S.ai.osSecrets.push({ name: 'default', rg: 'default', type: 'S3', bucket: 'genai-practice-bucket', endpoint: 's3.eu-central-1.amazonaws.com', region: 'eu-central-1', path: '', created: now() }); save(); PR.start('prompt-optimization-custom-metric', 'bruno'); });
+  await h.go('#/cockpit/sa/sa-ai/instances'); await h.go('#/api-client'); await h.wait(800);
+  // MyBTP's practice data in the BFCL shape: the extractor reproduces every golden answer
+  const bad = await p.evaluate(() => BFCL.samples().filter(s => { const want = {}; s.answer.forEach(a => Object.entries(a).forEach(([k, v]) => { want[BFCL.norm(k)] = Object.fromEntries(Object.entries(v).map(([q, x]) => [q, x[0]])); })); return JSON.stringify(BFCL.extract(s.question[0][0].content)) !== JSON.stringify(want); }).length);
+  await h.expect(bad === 0, 'practice dataset answers match the extractor: ' + bad + ' differ');
+  const files = {}; for (const f of ['bfcl_train.json', 'bfcl_test.json', 'bfcl_tools.json', 'bfcl_prompt_template.json']) { const [d] = await Promise.all([p.waitForEvent('download'), p.evaluate(f => PY_SAMPLE(f), f)]); files[f] = path.join(OUT, f); fs.copyFileSync(await d.path(), files[f]); }
+  await h.expect(JSON.parse(fs.readFileSync(files['bfcl_train.json'], 'utf8')).length === 25, '25 train goldens');
+  await p.locator('#apSample').click(); await h.wait(500); await p.locator('.ap-r[data-req="get_token"]').first().click(); await h.wait(300);
+  await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500);
+  await p.evaluate(() => { const d = S.ai.deployments.find(x => x.rg === 'default' && x.status === 'RUNNING' && (S.ai.configs.find(c => c.id === x.config) || {}).scenario === 'orchestration'); const c = S.apic.cols.find(x => x.name === 'sap-ai-core-mybtp'); const e = (c.envs || c.environments).find(x => x.name === 'mybtp-practice'); e.variables.find(x => x.name === 'deployment_url').value = '{{ai_api_url}}/v2/inference/deployments/' + d.id; save(); });
+  await p.locator('#apSend').click(); await h.wait(600); await p.locator('.ap-f', { hasText: '13_prompt_optimization_tools' }).first().click(); await h.wait(300);
+  const body = () => p.locator('.ap-rb').innerText();
+  const send = async (n, w = 700) => { await p.locator(`.ap-r[data-req="${n}"]`).last().click(); await h.wait(250); await p.locator('#apSend').click(); await h.wait(w); return body(); };
+  for (const [n, f] of [['upload_train', 'bfcl_train.json'], ['upload_test', 'bfcl_test.json'], ['upload_tools', 'bfcl_tools.json'], ['upload_prompt_template', 'bfcl_prompt_template.json']]) {
+    await p.locator(`.ap-r[data-req="${n}"]`).last().click(); await h.wait(250); await p.locator('#apBodyFile').setInputFiles(files[f]); await h.wait(300); await p.locator('#apSend').click(); await h.wait(600);
+    await h.expect(new RegExp('bfcl-optimizer/' + f.replace('.', '\\.')).test(await body()), n + ': ' + (await body()).slice(0, 120)); }
+  await send('register_artifact'); await send('create_prompt_template'); await send('get_metrics');
+  await h.expect(/"id"/.test(await send('create_custom_metric')), 'custom metric created');
+  // a custom metric id that does not exist is rejected when the execution starts
+  await p.evaluate(() => { const c = S.apic.cols.find(x => x.name === 'sap-ai-core-mybtp'); const e = (c.envs || c.environments).find(x => x.name === 'mybtp-practice'); const v = e.variables.find(x => x.name === 'custom_metric_id'); v.value_ok = v.value; v.value = 'no-such-metric'; save(); });
+  await send('create_configuration_custom'); await h.expect(/not found/.test(await send('create_execution')), 'unknown customMetricId rejected');
+  await p.evaluate(() => { const c = S.apic.cols.find(x => x.name === 'sap-ai-core-mybtp'); const e = (c.envs || c.environments).find(x => x.name === 'mybtp-practice'); const v = e.variables.find(x => x.name === 'custom_metric_id'); v.value = v.value_ok; save(); });
+  await send('create_configuration_custom'); await send('create_execution'); await h.wait(19000);
+  await h.expect(/"status":\s*"COMPLETED"/.test(await send('get_execution')), 'optimization COMPLETED');
+  const opt = await p.evaluate(() => { const t = S.ai.templates.find(x => x.name === 'bfcl-tool-optimized-custom'); return t && { id: t.id, sys: t.messages.find(m => m.role === 'system').content }; });
+  await h.expect(opt && /each key is the name of a tool/.test(opt.sys) && /weather_forecast\(location, days, units\)/.test(opt.sys), 'optimized prompt lists the tools');
+  await p.evaluate(id => { const c = S.apic.cols.find(x => x.name === 'sap-ai-core-mybtp'); const find = items => { for (const it of items) { if (it.type === 'folder') { const r = find(it.items); if (r) return r; } else if (it.name === 'get_prompt_template') return it; } }; find(c.items).request.url = '{{ai_api_url}}/v2/lm/promptTemplates/' + id; save(); }, opt.id);
+  await h.expect(/bfcl-tool-optimized-custom/.test(await send('get_prompt_template')), 'read the optimized template');
+  await h.expect(/real-time weather data/.test(await send('completion_base', 900)), 'base prompt answers in prose');
+  await p.evaluate(sys => { const c = S.apic.cols.find(x => x.name === 'sap-ai-core-mybtp'); const find = (items, n) => { for (const it of items) { if (it.type === 'folder') { const r = find(it.items, n); if (r) return r; } else if (it.name === n) return it; } };
+    ['completion_optimized', 'completion_response_format'].forEach(n => { const it = find(c.items, n); it.request.body.json = it.request.body.json.replace('<paste optimized system prompt here>', JSON.stringify(sys).slice(1, -1)); }); save(); render(); }, opt.sys);
+  const o = await send('completion_optimized', 900); await h.expect(/\\"weather_forecast\\": \{\\"location\\": \[\\"Tokyo, Japan\\"\]/.test(o), 'optimized (judge metric): JSON with city and country: ' + o.slice(0, 300));
+  const r = await send('completion_response_format', 900); await h.expect(/\\"location\\":\\"Tokyo\\",\\"days\\":3/.test(r), 'response_format: the schema shape: ' + r.slice(0, 300));
+  const open = await prOpen(p, 'prompt-optimization-custom-metric'); await h.expect(open.join() === 'Get the four files', 'custom metric Bruno steps done, open: ' + open);
+  // the optimizer wrote the scores: the base prompt (prose) is near 0, the optimized one high
+  const sc = await p.evaluate(() => LP.op.op().runs.filter(r => r.opt && r.opt.target).map(r => [r.opt.before, r.opt.after, r.opt.metric]).pop());
+  await h.expect(sc[0] < .2 && sc[1] > .7 && /tool-call-accuracy/.test(sc[2]), 'scores before/after with the custom metric: ' + sc);
+});
+test('practice: inference observability and batch consumption (SAP Bruno collections opened in the API Client)', async (h, p) => {
+  await h.fresh('#/'); await PRAC_KEY(p);
+  await h.go('#/cockpit/sa/sa-ai/instances'); await p.evaluate(() => PR.start('ai-core-genaihub-inference-observability', 'bruno')); await h.wait(300); await h.go('#/api-client'); await h.wait(800);
+  const body = () => p.locator('.ap-rb').innerText();
+  const col = () => p.evaluate(() => S.apic.cols.length - 1);
+  const setBody = (n, from, to) => p.evaluate(([n, from, to]) => { const c = S.apic.cols[S.apic.cols.length - 1]; const find = items => { for (const it of items) { if (it.type === 'folder') { const r = find(it.items); if (r) return r; } else if (it.name === n) return it; } }; const it = find(c.items); it.request.body.json = it.request.body.json.split(from).join(to); save(); render(); }, [n, from, to]);
+  const send = async (n, w = 700) => { await p.locator(`.ap-r[data-req="${n}"]`).last().click(); await h.wait(250); await p.locator('#apSend').click(); await h.wait(w); return body(); };
+  const env = async () => { await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500); };
+  // SAP's OpenCollection YAML collection, parsed into requests with scripts
+  await p.locator('.ap-more').first().click().catch(() => {}); await p.evaluate(() => APIC.openFiles(APIC_SAP_COLS.observability)); await h.wait(500);
+  await h.expect(await p.evaluate(() => { const c = S.apic.cols[S.apic.cols.length - 1]; return c.name === 'FeedbackService Test' && c.items.length === 19 && c.items.find(i => i.name === 'Call orchestration service').request.headers.length === 6; }), 'observability collection: 19 requests');
+  await p.locator('.ap-r[data-req="Get token"]').first().click(); await h.wait(300); await env();
+  const vars = await p.evaluate(() => Object.fromEntries(S.apic.cols[S.apic.cols.length - 1].envs[0].variables.map(v => [v.name, v.value])));
+  await h.expect(/\/v2$/.test(vars.ai_api_url) && vars.resource_group === 'default' && vars.AI_API === '{{ai_api_url}}' && vars['resource-group'] === '{{resource_group}}', 'fill: ai_api_url ends with /v2, quirk variables added');
+  await h.expect(/access_token/.test(await send('Get token')), 'token');
+  await h.expect(/placeholder/.test(await send('Create object store secret')), 'placeholder bucket rejected');
+  await setBody('Create object store secret', '<S3_BUCKET_NAME>', 'genai-practice-bucket'); await h.expect(/secret has been created/.test(await send('Create object store secret')), 'secret created');
+  await send('Create orchestration service configuration'); const cid = await p.evaluate(() => S.ai.configs.filter(c => c.name === 'orchestration-config').pop().id);
+  await setBody('Deploy orchestration service', '<CONFIGURATION_ID>', cid); await send('Deploy orchestration service'); await h.wait(9000); await send('Check deployment status'); await h.wait(5000);
+  await h.expect(/RUNNING/.test(await send('Check deployment status')), 'deployment running');
+  await h.expect(/speed of light|light/i.test(await send('Call orchestration service', 1000)), 'orchestration answered');
+  await h.expect(/"modelName": "gpt-5-mini"/.test(await send('Retrieve one inference')), 'inference recorded with its model');
+  await h.expect(/feedback stored/.test(await send('Post feedback to an inference')), 'feedback'); await h.expect(/"stars": 5/.test(await send('Get inference feedback')), 'feedback read');
+  await send('Post labels to an inference'); await h.expect(/"count": 1/.test(await send('Retrieve all inferences with label')), 'label filter');
+  await p.evaluate(() => { const c = S.apic.cols[S.apic.cols.length - 1]; c.items.find(i => i.name === 'Call orchestration service').request.headers.find(x => x.name === 'ai-inference-observability-persistence-mode').value = 'metadata'; save(); render(); });
+  await send('Call orchestration service', 1000); await h.expect(/full/.test(await send('Post feedback to an inference')), 'feedback refused in metadata mode');
+  await send('Post a delete request'); await h.wait(4500); await h.expect(/COMPLETED/.test(await send('Get a single delete Request')), 'delete request completed');
+  await h.expect(/"count": 1/.test(await send('Retrieve all inferences')), 'labelled inference deleted, metadata one kept');
+  let open = await prOpen(p, 'ai-core-genaihub-inference-observability'); await h.expect(open.length === 0, 'observability steps done, open: ' + open);
+  // batch consumption: SAP's classic .bru collection
+  await p.evaluate(() => PR.start('ai-core-genaihub-batch-consumption', 'bruno')); await h.wait(300); await h.go('#/cockpit/sa/sa-ai/instances'); await h.wait(300); await h.go('#/api-client'); await h.wait(600);
+  const files = {}; for (const f of ['input-batch-text.jsonl', 'input-batch-mixed.jsonl']) { const [d] = await Promise.all([p.waitForEvent('download'), p.evaluate(f => PY_SAMPLE(f), f)]); files[f] = path.join(OUT, f); fs.copyFileSync(await d.path(), files[f]); }
+  await p.locator('#apSample').click().catch(() => {}); await p.evaluate(() => { if (!S.apic.cols.some(c => c.name === 'sap-ai-core-mybtp')) APIC.importCol(APIC_SAMPLE(), 'x'); }); await h.wait(400);
+  await p.locator('.ap-r[data-req="get_token"]').first().click(); await h.wait(300); await env(); await send('get_token');
+  await p.locator('.ap-f', { hasText: '14_batch_consumption' }).first().click(); await h.wait(300);
+  await p.evaluate(() => APIC.openFiles(APIC_SAP_COLS.batch)); await h.wait(500);
+  for (const f of await p.locator('.ap-f').all()) { const t = await f.innerText(); if (/^\s*0\d - /.test(t)) { await f.click(); await h.wait(150); } }
+  await p.locator('.ap-r[data-req="Get Token"]').first().click(); await h.wait(300); await env();
+  await h.expect(/access_token/.test(await send('Get Token')), 'batch token (AI_AUTH_URL filled)');
+  await setBody('Create Object Store Secret', '"default"', '"batch-consumption"'); await setBody('Create Object Store Secret', '<bucket-name>', 'genai-practice-bucket'); await setBody('Create Object Store Secret', '<s3-endpoint-url>', 's3.eu-central-1.amazonaws.com'); await setBody('Create Object Store Secret', '<region>', 'eu-central-1');
+  await h.expect(/secret has been created/.test(await send('Create Object Store Secret')), 'batch secret created');
+  for (const [n, f] of [['upload_input_text', 'input-batch-text.jsonl'], ['upload_input_mixed', 'input-batch-mixed.jsonl']]) { await p.locator(`.ap-r[data-req="${n}"]`).last().click(); await h.wait(250); await p.locator('#apBodyFile').setInputFiles(files[f]); await h.wait(300); await p.locator('#apSend').click(); await h.wait(600); await h.expect(/batch_input/.test(await body()), n); }
+  await h.expect(/placeholders/.test(await send('Create Batch Job')), 'placeholder URIs rejected');
+  await setBody('Create Batch Job', 'ai://<object-store-secret-name>/<input-file-path>/<file-name>.jsonl', 'ai://batch-consumption/batch_input/input-batch-text.jsonl'); await setBody('Create Batch Job', 'ai://<object-store-secret-name>/<output-folder-path>/', 'ai://batch-consumption/batch_output/');
+  await h.expect(/PENDING/.test(await send('Create Batch Job')), 'batch job created'); await h.wait(15000);
+  await h.expect(/"current_status": "COMPLETED"/.test(await send('Check Batch Status')), 'batch completed');
+  const bid = await p.evaluate(() => S.ai.batches[0].id); await p.evaluate(id => { const c = S.apic.cols.find(x => x.name === 'sap-ai-core-mybtp'); c.envs.find(e => e.uid === c.env).variables.find(v => v.name === 'batch_id').value = id; save(); }, bid);
+  await h.expect(/request-3/.test(await send('get_output')), 'output.jsonl read');
+  await setBody('Create Batch Job', 'input-batch-text', 'input-batch-mixed'); await send('Create Batch Job'); await h.wait(15000); await send('Check Batch Status');
+  const mixed = await p.evaluate(() => { const o = S.ai.objs['genai-practice-bucket']; const id = S.ai.batches[1].id; return [(o[`batch_output/${id}/output.jsonl`] || {}).text || '', (o[`batch_output/${id}/error.jsonl`] || {}).text || '']; });
+  await h.expect(/\\"sentiment\\":\\"positive\\",\\"category\\":\\"product_quality\\"/.test(mixed[0]) && /\\"product_name\\":\\"UltraSound Pro Wireless Headphones\\".*\\"price\\":\\"\$149.99\\"/.test(mixed[0]), 'mixed: JSON answers: ' + mixed[0].slice(0, 300));
+  await h.expect(mixed[1].split('\n').filter(Boolean).length === 2, 'mixed: two placeholder lines in error.jsonl');
+  await send('Create Batch Job'); await send('Cancel Batch Job'); await h.wait(3000); await h.expect(/CANCELLED/.test(await send('Check Batch Status')), 'cancelled');
+  await send('Get Batch Details'); await send('List Batch Jobs'); await h.expect(/deleted/.test(await send('Delete Batch Job')), 'deleted');
+  open = await prOpen(p, 'ai-core-genaihub-batch-consumption'); await h.expect(open.join() === 'Get the input files', 'batch steps done, open: ' + open);
 });
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
