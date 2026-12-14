@@ -3950,11 +3950,11 @@ a.is-mtile:hover,a.is-mtile:hover *{text-decoration:none}
 .bx-ga{display:flex;gap:.5rem;align-items:center;margin-top:.5rem;flex-wrap:wrap}
 
 /* ---------- Practice (MyBTP's own learning layer, not an SAP screen) ---------- */
-body.pr-open #app{margin-right:22.5rem}
-body.pr-open .joule-panel{right:22.5rem}
+body.pr-open #app{margin-right:21rem}
+body.pr-open .joule-panel{right:21rem}
 .pr-launch{position:fixed;right:0;top:40%;z-index:42;display:flex;align-items:center;gap:.375rem;writing-mode:vertical-rl;padding:.75rem .375rem;border:0;border-radius:.5rem 0 0 .5rem;background:#5d36ff;color:#fff;font:inherit;font-weight:bold;font-size:.75rem;box-shadow:0 .25rem .75rem rgba(34,53,72,.3);cursor:pointer}
 .pr-launch:hover{background:#4b25e6}.pr-launch ui5-icon{color:#fff;width:1rem;height:1rem}.pr-launch[hidden]{display:none}
-.pr-panel{position:fixed;right:0;top:0;bottom:0;width:22.5rem;z-index:40;background:#fff;border-left:1px solid #d9d9d9;box-shadow:-.125rem 0 .75rem rgba(34,53,72,.12);display:flex;flex-direction:column;font-size:.875rem}
+.pr-panel{position:fixed;right:0;top:0;bottom:0;width:21rem;z-index:40;background:#fff;border-left:1px solid #d9d9d9;box-shadow:-.125rem 0 .75rem rgba(34,53,72,.12);display:flex;flex-direction:column;font-size:.875rem}
 .pr-panel[hidden]{display:none}
 .pr-ph{padding:.75rem 1rem .5rem;border-bottom:1px solid #e5e5e5;background:linear-gradient(180deg,#f3f0ff,#fff)}
 .pr-pt{display:flex;align-items:center;gap:.25rem}.pr-kind{flex:1;font-size:.75rem;color:#5d36ff;font-weight:bold;text-transform:uppercase;letter-spacing:.02em}
@@ -3999,3 +3999,6 @@ body.pr-open .joule-panel{right:22.5rem}
 .pr-ct{display:flex;align-items:center;gap:.375rem}.pr-ct ui5-icon{color:#5d36ff;width:1rem;height:1rem}.pr-ck{font-size:.75rem;color:#556b82}
 .pr-cn{font-weight:bold;line-height:1.35}
 .pr-list{padding-left:0;list-style:none;margin:0}.pr-list li{display:flex;gap:.5rem;align-items:flex-start;padding:.3rem 0;line-height:1.35}.pr-list li ui5-icon{flex:none;width:1rem;height:1rem;margin-top:.1rem}
+/* Practice panel open: give wide editors room (the viewport media queries do not see the panel) */
+body.pr-open .oe-body{grid-template-columns:minmax(0,1fr) 1rem minmax(16rem,30%);padding-left:1rem}
+body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64fr)}
