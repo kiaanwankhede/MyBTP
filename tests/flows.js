@@ -3125,6 +3125,86 @@ pd.DataFrame(results).to_csv('rpt1_predictions.csv', index=False)`);
   await h.expect(/^31/.test(pred.trim()) && /TXN AZT67X0T/.test(pred) && /\+-+\+/.test(pred), 'RPTClient predictions: ' + pred.slice(0, 200));
   open = await prOpen(p, ID); await h.expect(open.length === 0, 'python steps done, open: ' + open);
 });
+test('practice: tabular AI orchestration (data lake authorization, Context Registry, strategies) and the Prior Labs TabPFN agent', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  const ID = 'ai-core-tabular-ai-orchestration', PL = 'ai-core-prior-labs-langgraph';
+  await p.evaluate(id => PR.start(id, 'bruno'), ID); await h.wait(300);
+  await h.go('#/cockpit/sa/sa-ai/instances'); await h.wait(400);
+  // HANA Cloud Central: the practice data lake and its host
+  await h.go('#/hana-cloud/instances'); await h.wait(1200);
+  await p.locator('#hcTbl tr', { hasText: 'genai-practice-hdl' }).click(); await h.wait(800);
+  const host = (await p.locator('#hdlHost').innerText()).trim();
+  await h.expect(/files\.hdl\./.test(host) || host.length > 20, 'data lake host shown: ' + host);
+  await h.go('#/api-client'); await h.wait(800);
+  await p.evaluate(() => APIC.openFiles(APIC_SAP_COLS.tabular)); await h.wait(600);
+  const out = async () => (await p.locator('.ap-rb').innerText().catch(() => '?')).replace(/\s+/g, ' ');
+  const send = async (n, w = 700) => { const loc = p.locator(`.ap-r[data-req="${n}"]`); for (let k = 0; k < 6 && !(await loc.count()); k++) { const cl = p.locator('.ap-f:has(ui5-icon[name="slim-arrow-right"])'); if (!(await cl.count())) break; await cl.first().click(); await h.wait(150); } await loc.last().click(); await h.wait(250); await p.locator('#apSend').click(); await h.wait(w); return out(); };
+  const setVar = (n, v) => p.evaluate(([n, v]) => { const c = S.apic.cols[S.apic.cols.length - 1]; const e = c.envs.find(e => e.uid === c.env) || c.envs[0]; let x = e.variables.find(x => x.name === n); if (!x) e.variables.push(x = { name: n, value: '', enabled: true }); x.value = v; save(); render(); }, [n, v]);
+  const item = (n, f) => p.evaluate(([n, f]) => { const c = S.apic.cols[S.apic.cols.length - 1]; const find = l => { for (const it of l) { if (it.type === 'folder') { const r = find(it.items); if (r) return r; } else if (it.name === n) return it; } }; eval('(' + f + ')')(find(c.items)); save(); render(); }, [n, f]);
+  const setBody = (n, re, s) => item(n, `it => { it.request.body.json = it.request.body.json.replace(${re}, ${JSON.stringify(s)}); }`);
+  await p.locator('.ap-r[data-req="GET Bearer Token"]').first().click(); await h.wait(300);
+  await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500);
+  await setVar('test_prefix', 'genai-practice'); await setVar('modelName', 'sap-rpt-1.5-large');
+  await h.expect(/access_token/.test(await send('GET Bearer Token')), 'token (snake_case variables filled)');
+  await h.expect(/tabular-orchestration/.test(await send('1. GET Scenario - tabular-orchestration')), 'scenario found');
+  await send('3. POST Create Configuration'); const cid = await p.evaluate(() => S.ai.configs.slice(-1)[0].id);
+  await setBody('4. POST Create Virtual Deployment', '/"configurationId": "[^"]*"/', `"configurationId": "${cid}"`);
+  await send('4. POST Create Virtual Deployment'); await h.wait(12000);
+  await h.expect(/RUNNING/.test(await send('5. GET Virtual Deployment status')), 'virtual deployment running');
+  // Context Registry: data destination, then 401 until the data lake trusts AI Core's subject
+  await setBody('1. Register Data Destination', '/"host": "28de[^"]*"/', `"host": "${host}"`);
+  await send('1. Register Data Destination'); await h.wait(2500);
+  await h.expect(/READY/.test(await send('1b. Get Data Destination status')), 'data destination READY');
+  await send('2. Register Tabular Artifact'); await h.wait(2500);
+  const r401 = await send('2b. Get Tabular Artifact status');
+  await h.expect(/401|OU=SAP AI Core/.test(r401), 'artifact refused until authorized: ' + r401.slice(0, 200));
+  await h.go('#/hana-cloud/instances'); await h.wait(1000);
+  await p.locator('#hcTbl tr', { hasText: 'genai-practice-hdl' }).click(); await h.wait(800);
+  await p.locator('#hcManage').click(); await h.wait(600); await p.locator('#hdlAddAuth').click(); await h.wait(300);
+  await p.locator('.hdl-pat').last().fill('CN=default, OU=*, OU=SAP AI Core, O=SAP SE, L=Walldorf, C=DE'); await h.wait(200);
+  await p.locator('#hdlSave').click(); await h.wait(3500);
+  await h.expect(await p.evaluate(() => !!HDL.allowed(HDL.ensure()[0], 'default')), 'data lake authorization saved');
+  await h.go('#/api-client'); await h.wait(800);
+  const r400 = await send('2b. Get Tabular Artifact status');
+  await h.expect(/400|not exist|not found/i.test(r400), 'SAP sample path does not exist: ' + r400.slice(0, 200));
+  await item('Delete Tabular Artifact', `it => { it.request.url = it.request.url.replace('preprodeu20-platform-test-2607a-ta', '{{test_prefix}}-platform-test-ta'); }`);
+  await send('Delete Tabular Artifact');
+  await setBody('2. Register Tabular Artifact', "'/used-cars/used-cars-1m.csv'", '/github-pipeline/used-cars-1m.csv');
+  await send('2. Register Tabular Artifact'); await h.wait(2500);
+  await h.expect(/REGISTERED/.test(await send('2b. Get Tabular Artifact status')), 'artifact REGISTERED');
+  await send('3. Register Scenario Configurations'); await h.wait(2500);
+  await h.expect(/READY/.test(await send('3b. Get Scenario Configuration status')), 'scenario configuration READY');
+  // Predictions with the context selection strategies
+  const pj = async n => { const t = await send(n, 900); try { return JSON.parse(t); } catch (e) { return { raw: t }; } };
+  const r1 = await pj('1. Get predictions');
+  await h.expect(r1.predictions && r1.metadata && r1.metadata.context_selection, 'predictions with context_selection: ' + JSON.stringify(r1).slice(0, 200));
+  const above = await pj('3. Get predictions - numRows (above model limit)');
+  await h.expect(!above.predictions, 'numRows above the model limit refused');
+  const tk = await pj('4. Get predictions - topK');
+  await h.expect(tk.predictions && JSON.stringify(tk.predictions).length > 0, 'topK predictions');
+  for (const n of ['5. Get predictions - random', '6. Get predictions - heuristic', '7. Get predictions - auto', '8. Get predictions - none (with context)']) { const r = await pj(n); await h.expect(!!r.predictions, n + ': ' + JSON.stringify(r).slice(0, 160)); }
+  const nc = await pj('9. Get predictions - none (with no context)');
+  await h.expect(!nc.predictions, 'strategy none without context refused');
+  let open = await prOpen(p, ID); await h.expect(open.length === 0, 'tabular bruno steps done, open: ' + open);
+  // Prior Labs: TabPFN deployment, then SAP's LangChain agent in BAS
+  await p.evaluate(id => PR.start(id, 'py'), PL); await h.wait(300); await h.go('#/cockpit/sa/sa-ai/instances'); await h.wait(400);
+  const did = await p.evaluate(k => { const tok = AIC.request({ method: 'POST', url: k.url + '/oauth/token', body: `grant_type=client_credentials&client_id=${encodeURIComponent(k.clientid)}&client_secret=${encodeURIComponent(k.clientsecret)}` }).body.access_token; const H = { Authorization: 'Bearer ' + tok, 'AI-Resource-Group': 'default' }; const base = k.serviceurls.AI_API_URL + '/v2';
+    const c = AIC.request({ method: 'POST', url: base + '/lm/configurations', headers: H, body: { name: 'tabpfn-3.5-plus-config', scenarioId: 'foundation-models', executableId: 'prior-labs', parameterBindings: [{ key: 'modelName', value: 'tabpfn-3.5-plus' }] } }); return AIC.request({ method: 'POST', url: base + '/lm/deployments', headers: H, body: { configurationId: c.body.id } }).body.id; }, K);
+  await h.go('#/launchpad/models'); await h.wait(12000);
+  await h.go('#/bas/manager'); await h.wait(800); const spId = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id); await h.go('#/bas/' + spId); await h.wait(2500);
+  const D = '/home/user/projects/prior-labs-agent';
+  await p.evaluate(([D, did, k, pd, ag]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace');
+    BAS.fs.write(sp, D + '/.env', `AICORE_AUTH_URL=${k.url}/oauth/token\nAICORE_CLIENT_ID=${k.clientid}\nAICORE_CLIENT_SECRET=${k.clientsecret}\nAICORE_BASE_URL=${k.serviceurls.AI_API_URL}\nAICORE_RESOURCE_GROUP=default\nTABPFN_DEPLOYMENT_ID=${did}\nLLM_MODEL=sap/amazon--nova-lite\n`);
+    BAS.fs.write(sp, D + '/payload_data.py', pd); BAS.fs.write(sp, D + '/agent-prior-labs.py', ag); save(); render(); },
+    [D, did, K, fs.readFileSync(path.join(__dirname, '..', 'practice', 'prior-labs', 'payload_data.py'), 'utf8'), fs.readFileSync(path.join(__dirname, 'fixtures', 'agent-prior-labs.py'), 'utf8')]);
+  const term = async (cmd, w) => { await p.evaluate(([cmd, D]) => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), cmd, D), [cmd, D]); await h.wait(w); await p.waitForFunction(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return !t || !t.busy; }, null, { timeout: 180000 }); };
+  await term('python3 -m venv .venv && source .venv/bin/activate', 1500);
+  await term('pip install --isolated langchain langchain-litellm requests pandas python-dotenv mcp', 3000);
+  await term('python agent-prior-labs.py', 5000);
+  const log = await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm) || sp.terms[sp.terms.length - 1]; return t.lines.map(l => l.t).join('\n'); });
+  await h.expect(/MAE \(DELAY_DAYS\)/.test(log) && /Accuracy \(LATE\)/.test(log) && /ORD-000172/.test(log), 'agent report: ' + log.slice(-400));
+  open = await prOpen(p, PL); await h.expect(open.length === 0, 'prior labs steps done, open: ' + open);
+});
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

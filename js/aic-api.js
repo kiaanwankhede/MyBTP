@@ -81,6 +81,8 @@
     /* inference observability and batch consumption (aic-obs.js) */
     if (seg[1] === 'observability' && AIC.obs) return AIC.obs.api(method, seg.slice(2), rg, body, q);
     if (seg[1] === 'llm-batch-service' && AIC.batch) return AIC.batch.api(method, seg.slice(2), rg, body, q);
+    /* Context Registry of Tabular AI (tab-ai.js) */
+    if (window.TABAI && ((seg[1] === 'admin' && seg[2] === 'tcr') || seg[1] === 'tcr')) return TABAI.tcr(method, seg.slice(seg[1] === 'tcr' ? 2 : 3), rg || 'default', body); // SAP's Bruno collection: /v2/admin/tcr, its Python code: /v2/tcr
     /* resource groups */
     if (p === '/v2/admin/resourceGroups' || seg[2] === 'resourceGroups') {
       const rgOut = r => ({ resourceGroupId: r.id, tenantId: (ai().connections[0] || {}).tenantId || '', zoneId: 'acme-learning', createdAt: r.created || '2026-11-02T08:15:00Z', labels: (r.labels || []).map(l => ({ key: l.k, value: l.v })), status: r.status || 'PROVISIONED', statusMessage: '' });
@@ -174,6 +176,9 @@
     /* your own Ollama server (serving template ollama): SAP's nginx routes in front of Ollama */
     if (seg[1] === 'inference' && seg[2] === 'deployments' && window.OLLAMA) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
       if (c && (c.executable === 'ollama' || c.scenario === 'ollama')) { if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`); return OLLAMA.route(d, method, '/' + seg.slice(4).join('/'), body); } }
+    /* Tabular AI: tabular-orchestration deployments and Prior Labs TabPFN (tab-ai.js) */
+    if (seg[1] === 'inference' && seg[2] === 'deployments' && window.TABAI) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
+      if (TABAI.isTab(c)) { if (d.status !== 'RUNNING') return err(404, `Deployment ${d.id} is ${d.status}, not RUNNING`); return TABAI.route(d, c, method, '/' + seg.slice(4).join('/'), body); } }
     /* SAP RPT-1 (executable aicore-sap): /predict and /predict_parquet (rpt.js) */
     if (seg[1] === 'inference' && seg[2] === 'deployments' && window.RPT) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
       if (c && /^sap-rpt/.test((c.params || {}).modelName || '')) { if (d.status !== 'RUNNING') return err(404, `Deployment ${d.id} is ${d.status}, not RUNNING`); return RPT.route(d, c, method, '/' + seg.slice(4).join('/'), body); } }
@@ -203,7 +208,7 @@
         const left = tools.filter(t => !done.some(d => d.n === (t.function || {}).name));
         const next = left.length && FakeLLM.toolCalls ? FakeLLM.toolCalls(done.map(d => d.r).join(' ') + ' ' + userQ, left) : null;
         if (next) { message = { role: 'assistant', content: null, tool_calls: next }; finish = 'tool_calls'; }
-        else message = { role: 'assistant', content: `Here is what I found for "${userQ.slice(0, 120)}":\n\n${done.map(d => `- ${d.n}: ${d.r.slice(0, 600)}`).join('\n')}` };
+        else message = { role: 'assistant', content: (window.TABAI && TABAI.report && TABAI.report(done, userQ, sys)) || `Here is what I found for "${userQ.slice(0, 120)}":\n\n${done.map(d => `- ${d.n}: ${d.r.slice(0, 600)}`).join('\n')}` };
       }
       const lastU = [...msgs].reverse().find(m => m.role === 'user'); const media = lastU && FakeLLM.mediaParts ? FakeLLM.mediaParts(lastU.content) : [];
       if (!message && media.length) { const seen = FakeLLM.media(media, userQ, mname); if (seen) message = { role: 'assistant', content: seen }; }
@@ -641,8 +646,15 @@
     // the model
     const sys = msgs.filter(m => m.role === 'system').map(m => m.content).join('\n'); let li = -1; msgs.forEach((m, i) => { if (m.role === 'user') li = i; });
     const prompt = li >= 0 ? msgs[li].content : ''; const history = msgs.filter((m, i) => i !== li && m.role !== 'system');
-    let text; const calls = n.tools.length && prompt && FakeLLM.toolCalls ? FakeLLM.toolCalls(prompt, n.tools) : null;
-    if (!calls) {
+    let text; let calls = null; const rawAll = (n.hist || []).concat(n.tmpl || []); const lastRaw = rawAll[rawAll.length - 1] || {};
+    if (lastRaw.role === 'tool') { // an agent loop: the tool results are in; call a tool that is still missing, or answer from the results
+      const names = {}; rawAll.forEach(m => (m.tool_calls || []).forEach(c => { names[c.id] = (c.function || {}).name; }));
+      const done = rawAll.filter(m => m.role === 'tool').map(m => ({ n: names[m.tool_call_id] || m.name || 'tool', r: content(m.content) }));
+      const left = n.tools.filter(t => !done.some(d => d.n === (t.function || {}).name));
+      calls = left.length && FakeLLM.toolCalls ? FakeLLM.toolCalls(done.map(d => d.r).join(' ') + ' ' + prompt, left) : null;
+      if (!calls) text = (window.TABAI && TABAI.report && TABAI.report(done, prompt, sys)) || `Here is what I found for "${String(prompt).slice(0, 120)}":\n\n${done.map(d => `- ${d.n}: ${String(d.r).slice(0, 600)}`).join('\n')}`;
+    } else calls = n.tools.length && prompt && FakeLLM.toolCalls ? FakeLLM.toolCalls(prompt, n.tools) : null;
+    if (!calls && text == null) {
       if (n.rf && n.rf.type === 'json_schema' && FakeLLM.fromSchema) text = J(FakeLLM.fromSchema(n.rf.json_schema.schema, prompt + '\n' + sys));
       else if (n.g && chunks.length && o.vars(J(n.tmpl)).includes(n.g.output)) { const c = chunks[0]; text = `According to the provided context, ${c.text.replace(/^Section [\d.]+(?: [A-Za-z ]+)?:\s*/, '')}${chunks.length > 1 ? `\n\nRelated: ${chunks[1].text}` : ''}`; }
       else if (n.g && !chunks.length) text = 'The provided context does not contain information about this request.';

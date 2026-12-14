@@ -57,7 +57,16 @@
       skip(); if (i >= L.length || L[i].ind < ind) return null;
       return L[i].t.startsWith('- ') || L[i].t === '-' ? list(L[i].ind) : map(L[i].ind);
     }
+    // a double-quoted scalar over several lines: line breaks fold into spaces, empty lines into \n, "\" at a line end joins
+    function dq(first) { const lines = [first]; i++; const closed = x => /(^|[^\\])(\\\\)*"\s*$/.test(x);
+      while (!closed(lines[lines.length - 1]) && i < L.length) { lines.push(L[i].raw.trim()); i++; }
+      lines[lines.length - 1] = lines[lines.length - 1].replace(/"\s*$/, ''); let o = ''; let br = 0;
+      lines.forEach((ln, k) => { if (k === 0) { o = ln.replace(/(?<!\\)\s+$/, ''); return; } if (ln === '') { br++; return; }
+        if (/(^|[^\\])(\\\\)*\\$/.test(o)) o = o.slice(0, -1); else o += br ? '\n'.repeat(br) : ' '; br = 0; o += ln.replace(/(?<!\\)\s+$/, ''); });
+      if (br) o += '\n'.repeat(br);
+      return o.replace(/\\(.)/g, (m0, c) => ({ n: '\n', t: '\t', '"': '"', '\\': '\\', ' ': ' ', '/': '/' }[c] ?? c)); }
     function after(rest, ind) { // the value after "key:" or "- key:"
+      if (/^"/.test(rest) && !/^"(?:[^"\\]|\\.)*"\s*(#.*)?$/.test(rest)) return dq(rest.slice(1));
       if (/^\|[-+]?$/.test(rest) || /^>[-+]?$/.test(rest)) { i++; return block(ind + 1, rest); }
       if (rest !== '') { i++; return scalar(rest); }
       i++; skip(); if (i < L.length && L[i].ind > ind) return value(L[i].ind); if (i < L.length && L[i].ind === ind && L[i].t.startsWith('- ')) return list(ind); return null;
@@ -78,7 +87,7 @@
   const kv = list => (Array.isArray(list) ? list : []).map(x => ({ name: String(x.name ?? ''), value: x.value == null ? '' : String(x.value), enabled: !x.disabled }));
   function parseYml(text) {
     const d = yaml(text) || {}; const info = d.info || {}; const h = d.http || d.request || null;
-    if (!h) return { meta: { name: info.name }, folder: true };
+    if (!h || info.type === 'folder' || !(h.method || h.url)) return { meta: { name: info.name, seq: info.seq }, folder: true };
     const b = h.body || {}; const body = { mode: 'none', json: '', formUrlEncoded: [], text: '' };
     if (b.type === 'json') { body.mode = 'json'; body.json = String(b.data || ''); }
     else if (/form/.test(b.type || '')) { body.mode = 'formUrlEncoded'; body.formUrlEncoded = kv(b.data); }

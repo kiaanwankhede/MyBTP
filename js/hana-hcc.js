@@ -57,7 +57,7 @@
     }
     return H0;
   };
-  window.AFTER_LOAD = window.AFTER_LOAD || []; window.AFTER_LOAD.push(HC.ensure);
+  window.AFTER_LOAD = window.AFTER_LOAD || []; window.AFTER_LOAD.push(HC.ensure); window.AFTER_LOAD.push(() => window.HDL && HDL.ensure());
   const st = () => HC.ensure();
   HC.inst = id => st().insts.find(i => i.id === id || i.name === id);
   HC.db = inst => { const s = st(); if (!s.dbs[inst.id]) s.dbs[inst.id] = HSQL.newDb(inst.admin || 'DBADMIN'); return s.dbs[inst.id]; };
@@ -77,15 +77,16 @@
     const s = st(); const u = U(); const [view, id, tab] = ctx.parts;
     if (view === 'create') return createPage();
     const q = u.q.toLowerCase();
-    const list = s.insts.filter(i => (!q || (i.name + i.id).toLowerCase().includes(q)) && (!u.state || i.state === u.state) && (!u.type || i.type === u.type));
-    const sel = id ? HC.inst(id) : null; if (sel) u.tab = tab || u.tab || 'overview';
+    const all = s.insts.concat(window.HDL ? HDL.ensure() : []);
+    const list = all.filter(i => (!q || (i.name + i.id).toLowerCase().includes(q)) && (!u.state || i.state === u.state) && (!u.type || i.type === u.type));
+    const sel = id ? (HC.inst(id) || (window.HDL && HDL.inst(id))) : null; if (sel) u.tab = tab || u.tab || 'overview';
     const left = `<div class="hc-left ${sel ? '' : 'wide'}"><div class="hc-lh"><h2>All Instances ${I('slim-arrow-down')}</h2><span class="grow"></span>${B('Create Instance', () => go(H('create')), 'Emphasized', 'id="hcCreate"')}</div>
       <div class="hc-filters"><div><ui5-label>Search:</ui5-label><ui5-input id="hcQ" placeholder="Instance ID or name" value="${esc(u.q)}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>
         <div><ui5-label>State:</ui5-label><ui5-select id="hcState">${['', 'Running', 'Stopped', 'Creating'].map(x => `<ui5-option value="${x}" ${u.state === x ? 'selected' : ''}>${x || ' '}</ui5-option>`).join('')}</ui5-select></div>
-        <div><ui5-label>Type:</ui5-label><ui5-select id="hcType">${['', 'SAP HANA Database', 'Data Lake Relational Engine'].map(x => `<ui5-option value="${x}" ${u.type === x ? 'selected' : ''}>${x || ' '}</ui5-option>`).join('')}</ui5-select></div></div>
+        <div><ui5-label>Type:</ui5-label><ui5-select id="hcType">${['', 'SAP HANA Database', 'Data Lake Relational Engine', 'Data Lake, Files'].map(x => `<ui5-option value="${x}" ${u.type === x ? 'selected' : ''}>${x || ' '}</ui5-option>`).join('')}</ui5-select></div></div>
       <div class="hc-card"><div class="hc-lt"><b>Instances (${list.length})</b><span class="grow"></span></div>
-      <table class="is-tbl hc-tbl" id="hcTbl"><tr><th>State</th><th>Name</th><th>Type</th><th>Subaccount</th><th>Version</th><th></th></tr>${list.map(i => `<tr class="is-row ${sel === i ? 'on' : ''}" data-href="${H('instances', i.id)}"><td>${stHtml(i)}</td><td><b>${esc(i.name)}</b><div class="muted small">${esc(i.desc || '')}</div></td><td>${esc(i.type)}</td><td>${esc(saName(i.sa))}</td><td class="small">${esc(i.ver)}</td><td class="is-act"><ui5-button design="Transparent" icon="overflow" data-cb="${cb(el => instMenu(el, i))}"></ui5-button></td></tr>`).join('') || `<tr><td colspan="6" class="is-empty">${s.insts.length ? 'No instances match the filters.' : 'No instances yet. Choose Create Instance.'}</td></tr>`}</table></div></div>`;
-    const right = sel ? details(sel, u.tab) : '';
+      <table class="is-tbl hc-tbl" id="hcTbl"><tr><th>State</th><th>Name</th><th>Type</th><th>Subaccount</th><th>Version</th><th></th></tr>${list.map(i => `<tr class="is-row ${sel === i ? 'on' : ''}" data-href="${H('instances', i.id)}"><td>${stHtml(i)}</td><td><b>${esc(i.name)}</b><div class="muted small">${esc(i.desc || '')}</div></td><td>${esc(i.type)}</td><td>${esc(saName(i.sa))}</td><td class="small">${esc(i.ver)}</td><td class="is-act"><ui5-button design="Transparent" icon="overflow" data-cb="${cb(el => i.kind === 'hdlf' ? HDL.menu(el, i, H) : instMenu(el, i))}"></ui5-button></td></tr>`).join('') || `<tr><td colspan="6" class="is-empty">${s.insts.length ? 'No instances match the filters.' : 'No instances yet. Choose Create Instance.'}</td></tr>`}</table></div></div>`;
+    const right = sel ? (sel.kind === 'hdlf' ? HDL.details(sel, u.tab, H, stHtml, IS.tabBar) : details(sel, u.tab)) : '';
     return { full: true, cls: 'hc-page', title: sel ? sel.name : 'All Instances', html: `<div class="hc-crumb"><a href="${H('instances')}">Instances</a>${sel ? ` / <b>${esc(sel.name)}</b>` : ''}<span class="grow"></span><span class="muted small">Last refreshed at ${new Date().toLocaleTimeString()}</span></div>
       <div class="hc-wrap">${left}${right}</div>`, after: () => {
         IS.wireRows ? IS.wireRows() : $$('tr.is-row[data-href]').forEach(r => r.addEventListener('click', () => go(r.dataset.href)));

@@ -9,7 +9,7 @@
   const J = o => JSON.stringify(o);
   const err = (code, message) => [code, { error: { code: String(code), message } }];
   const fnv = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
-  const LIMITS = { 'sap-rpt-1-small': { ctx: 2048, cols: 100, classes: 256 }, 'sap-rpt-1-large': { ctx: 8192, cols: 500, classes: 1023 } };
+  const LIMITS = { 'sap-rpt-1-small': { ctx: 2048, cols: 100, classes: 256 }, 'sap-rpt-1-large': { ctx: 8192, cols: 500, classes: 1023 }, 'sap-rpt-1.5-small': { ctx: 10000, cols: 200, classes: 512 }, 'sap-rpt-1.5-large': { ctx: 50000, cols: 500, classes: 1023 } };
   const num = v => { if (typeof v === 'number') return isFinite(v) ? v : null; if (typeof v === 'boolean' || v == null) return null; const s = String(v).trim(); if (!s || !/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s.replace(/,/g, ''))) return null; return parseFloat(s.replace(/,/g, '')); };
   const empty = v => v == null || v === '' || (typeof v === 'number' && isNaN(v)) || String(v).toLowerCase() === 'nan';
 
@@ -20,7 +20,7 @@
     // generate_parquet.py turned Days Late and Risk Score into strings
     return sapRows(false).map(r => Object.assign(r, { 'Days Late': String(r['Days Late']), 'Risk Score': String(r['Risk Score']) })); }
 
-  function predict(body, model) {
+  function predict(body, model, opt = {}) {
     const b = body || {}; const pc = b.prediction_config || {}; const tc = pc.target_columns;
     if (!Array.isArray(tc) || !tc.length) return err(422, 'prediction_config.target_columns: at least one target column is required');
     if (tc.length > 10) return err(422, 'At most 10 target columns can be predicted in one call');
@@ -54,7 +54,7 @@
     }).filter(Boolean);
     const val = (f, v) => empty(v) ? null : f.numeric ? (typeof v === 'number' ? v : parse ? num(v) : null) : String(v);
     const dist = (a, b2) => feats.reduce((s, f) => { const x = val(f, a[f.c]); const y = val(f, b2[f.c]); if (x == null || y == null) return s + 0.5; return s + (f.numeric ? Math.min(3, Math.abs(x - y) / f.sd) : (x === y ? 0 : 1)); }, 0) / Math.max(1, feats.length);
-    const K = Math.min(model === 'sap-rpt-1-large' ? 30 : 20, ctx.length);
+    const K = Math.min(opt.k || (/large/.test(model) ? 30 : 20), ctx.length);
     const q = (xs, p) => { const s = xs.slice().sort((a, c) => a - c); const i = (s.length - 1) * p; const lo = Math.floor(i); return s[lo] + (s[Math.ceil(i)] - s[lo]) * (i - lo); };
     const predictions = query.map(r => {
       const nb = ctx.map(c => ({ c, d: dist(r, c) })).sort((x, y) => x.d - y.d).slice(0, K).map(x => Object.assign(x, { w: 1 / (x.d + 0.05) }));
@@ -62,14 +62,14 @@
       tc.forEach((t, i) => {
         if (tasks[i] === 'regression') { const ys = nb.map(x => num(x.c[t.name])); const mean = nb.reduce((a, x, j) => a + x.w * ys[j], 0) / W;
           out[t.name] = [{ confidence: null, confidence_interval: [+q(ys, 0.05).toFixed(2), +q(ys, 0.95).toFixed(2)], prediction: mean }]; }
-        else { const votes = {}; nb.forEach(x => { const k = String(x.c[t.name]); votes[k] = (votes[k] || 0) + x.w; }); const best = Object.entries(votes).sort((a, c) => c[1] - a[1])[0];
-          out[t.name] = [{ confidence: +(best[1] / W).toFixed(2), confidence_interval: null, prediction: best[0] }]; }
+        else { const votes = {}; nb.forEach(x => { const k = String(x.c[t.name]); votes[k] = (votes[k] || 0) + x.w; }); const ranked = Object.entries(votes).sort((a, c) => c[1] - a[1]);
+          out[t.name] = ranked.slice(0, Math.max(1, Number(t.top_k || t.topK) || 1)).map(([v, w]) => ({ confidence: +(w / W).toFixed(2), confidence_interval: null, prediction: v })); }
       });
       if (idx) out[idx] = r[idx];
       return out;
     });
     const id = guid();
-    if (window.PR) PR.emit('rpt-predict', { model, rows: rows.length, query: query.length, ctx: ctx.length, targets: tc.map((t, i) => `${t.name}:${tasks[i]}`), index: idx || '', via: (window.AIC && AIC._via) || 'api', parquet: !!b._parquet });
+    if (window.PR && !opt.silent) PR.emit('rpt-predict', { model, rows: rows.length, query: query.length, ctx: ctx.length, targets: tc.map((t, i) => `${t.name}:${tasks[i]}`), index: idx || '', via: (window.AIC && AIC._via) || 'api', parquet: !!b._parquet });
     return [200, { id, metadata: { num_columns: cols.length, num_predictions: query.length * tc.length, num_query_rows: query.length, num_rows: rows.length }, predictions, status: { code: 0, message: 'ok' } }];
   }
 

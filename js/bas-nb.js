@@ -32,6 +32,7 @@
     'langchain-text-splitters': { v: '1.2.0', mods: ['langchain_text_splitters'], deps: ['langchain-core'] },
     'langchain-hana': { v: '1.2.0', mods: ['langchain_hana'], deps: ['langchain-core', 'hdbcli'] },
     langgraph: { v: '1.3.3', mods: ['langgraph'], deps: ['langchain-core'] },
+    'langchain-litellm': { v: '0.3.5', mods: ['langchain_litellm'], deps: ['langchain-core', 'litellm'] }, litellm: { v: '1.80.0', mods: ['litellm'], deps: ['requests', 'python-dotenv', 'openai', 'httpx', 'pydantic'] },
     tiktoken: { v: '0.12.0', mods: ['tiktoken'] },
     boto3: { v: '1.37.4', mods: ['boto3'], deps: ['botocore', 's3transfer', 'jmespath'] }, botocore: { v: '1.37.4', mods: ['botocore'] }, s3transfer: { v: '0.11.3', mods: [] }, jmespath: { v: '1.0.1', mods: [] },
     json2html: { v: '1.3.0', mods: ['json2html'] }, ipywidgets: { v: '8.1.0', mods: [] },

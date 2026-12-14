@@ -184,6 +184,7 @@ const MODELS = [
   MX('perplexity--sonar', 'Sonar', 'Perplexity', 'perplexity-ai', [TG], ['Text'], 128000, { c: 2, d: 'Answers with live web search and citations.' }),
   MX('perplexity--sonar-pro', 'Sonar Pro', 'Perplexity', 'perplexity-ai', [TG], ['Text'], 200000, { c: 3, d: 'Answers with live web search and citations.' }),
   // Prior Labs and SAP: tabular foundation models (no chat)
+  MX('tabpfn-3.5-plus', 'TabPFN-3.5 Plus', 'Prior Labs', 'prior-labs', [], ['Text'], 0, { c: 2, orch: false, d: 'Tabular foundation model: classification and regression from training rows sent with the request (x_train, y_train, x_test).' }),
   MX('prior-labs--tabpfn-2.5', 'TabPFN-2.5', 'Prior Labs', 'prior-labs', [], ['Text'], 0, { c: 2, orch: false, d: 'Tabular foundation model for classification and regression.' }),
   MX('sap-rpt-1-small', 'SAP-RPT-1 Small', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 1, orch: false, d: 'Relational pretrained transformer: predicts missing values in tables without training.' }),
   MX('sap-rpt-1-large', 'SAP-RPT-1 Large', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 2, orch: false, d: 'Larger SAP-RPT-1 model for tabular prediction.' }),
@@ -206,6 +207,7 @@ const AI_SCENARIOS = [
     { id: 'perplexity-ai', name: 'perplexity-ai', params: ['modelName', 'modelVersion'] },
     { id: 'prior-labs', name: 'prior-labs', params: ['modelName', 'modelVersion'] }] },
   { id: 'orchestration', name: 'orchestration', desc: 'One endpoint for templating, filtering, masking, grounding and the model call.', executables: [{ id: 'orchestration', name: 'orchestration', params: [] }] },
+  { id: 'tabular-orchestration', name: 'tabular-orchestration', desc: 'Tabular AI: predictions on tables with context retrieved from data registered in the Context Registry.', executables: [{ id: 'tabular-orchestration', name: 'tabular-orchestration', params: ['modelName'] }] },
 ];
 
 const BOOSTERS = [

@@ -530,4 +530,85 @@ headers = {"AI-Resource-Group": "${L.rg}", "Content-Type": "application/json", "
       ['Notebooks', `${m('rpt1_python_sdk.ipynb')} or ${m('rpt1_javascript_sdk.ipynb')} in ${m(DIRT)} of ${m(L.devSpace)}`], ['API Client', `SAP's collection ${m(L.rptCol)}, environment ${m('sap-rpt-1-payment-transactions')}`], ['Output', m(L.rptCsv)]],
     paths: { py: { label: 'Python SDK (notebook)', steps: RPT_PY }, js: { label: 'JavaScript SDK (Deno notebook)', steps: RPT_JS }, bruno: { label: "Bruno (SAP's collection)", steps: RPT_BRUNO } },
   });
+
+  /* ===================== Batch 5b: Tabular AI orchestration, Prior Labs TabPFN agent ===================== */
+  Object.assign(L, { tabPrefix: 'genai-practice', tabModel: 'sap-rpt-1.5-large', tabCol: 'TabularAI', tabEnv: 'test-env1', hdl: 'genai-practice-hdl', hdlPath: '/github-pipeline/used-cars-1m.csv',
+    tabNb: 'Tabular_AI_Predictions_With_Context_Registry.ipynb', plDir: 'prior-labs-agent', plModel: 'tabpfn-3.5-plus', plLlm: 'sap/amazon--nova-lite', plScript: 'agent-prior-labs.py' });
+  const { hasFile, fileText } = K;
+  const TP = L.tabPrefix; const DD = `${TP}-platform-test-dd`, TA = `${TP}-platform-test-ta`, SCM = `${TP}-platform-test-scm`;
+  const goHdl = () => { const i = window.HDL && HDL.inst(L.hdl); go('#/hana-cloud/instances' + (i ? '/' + i.id : '')); };
+  const hdlOk = () => { const i = window.HDL && HDL.inst(L.hdl); return !!(i && HDL.allowed(i, L.rg)); };
+  const tabDep = () => runningDeps(d => d.rg === L.rg && cfgOf(d).scenario === 'tabular-orchestration').length > 0;
+  const tcrOk = (x, kind, st) => x.did('tcr-put', e => e.kind === kind && e.rg === L.rg) && TABAI.states(kind, L.rg).includes(st);
+  const tabRun = (x, f) => x.did('tab-predict', e => e.st === 200 && e.rg === L.rg && (!f || f(e)));
+  const tabSent = (x, n, f) => K.sent(x, e => e.col === L.tabCol && e.name === n && (!f || f(e)));
+  const S_HDL_LOOK = { t: 'Find the data lake and the dataset', d: `Open <b>SAP HANA Cloud Central</b> (MyBTP home › SAP HANA Cloud) and the instance ${m(L.hdl)} (type Data Lake, Files, subaccount ${m('AI-Dev')}). On <b>Overview</b> copy the <b>Files REST API Endpoint</b>; on <b>Files</b> you find ${code(L.hdlPath)} (1,000,000 used cars, 11 columns).`,
+    note: 'This data lake is part of the practice landscape (MyBTP cannot create data lake instances). SAP\'s tutorial uses its own HDL host; yours is this endpoint.', go: goHdl, ok: x => x.visited(/^#\/hana-cloud\/instances\/5c1f7a2e/) };
+  const S_HDL_AUTH = { t: 'Authorize the resource group in the data lake', d: `Copy the <b>Subject DN</b> from the 401 error of the artifact (CN=${L.rg}, OU=..., OU=SAP AI Core, ...). In SAP HANA Cloud Central open ${m(L.hdl)} › <b>Manage Configuration</b> › <b>Authorizations</b> › <b>Add Authorization</b>, paste it as <b>Pattern</b> (a ${code('*')} may replace parts), role <b>user</b>, and <b>Save</b>. Then check the artifact again.`,
+    note: 'This is SAP\'s step "Subject Pattern Configuration in HANA Data Lake": HDL Files authorizes clients by certificate, and SAP AI Core reads with the certificate of the resource group.', go: goHdl, ok: () => hdlOk() };
+  const TAB_BRUNO = [S_KEY,
+    { t: 'Open SAP\'s TabularAI collection', d: `In the <b>API Client</b> choose <b>Collections ⋯ › Open SAP's sample: Tabular AI</b> (or <b>Open Collection (Bruno folder)</b> with SAP's ${code('tab-ai-bruno-collection')}). In <b>⋯ › Environments…</b> pick ${code(L.tabEnv)}, <b>Fill from a service key</b> with ${m(L.aicoreKey)} (clientid, clientsecret, auth_url, ai_api_url), set ${code('test_prefix')} = ${code(TP)}, add the variable ${code('modelName')} = ${code(L.tabModel)} (the prediction requests use it, the environment lacks it), <b>Save and Activate</b>. Send ${code('GET Bearer Token')}: its script stores ${code('bearer_token')}.`,
+      go: APIC, ok: x => x.did('apic-import', e => e.name === L.tabCol) && tabSent(x, 'GET Bearer Token') },
+    { t: 'Create the configuration and the virtual deployment', d: `In ${code('1. AI Core')} send ${code('1. GET Scenario - tabular-orchestration')}, ${code('2. GET Executables')} and ${code('3. POST Create Configuration')}. Copy the configuration id into the body of ${code('4. POST Create Virtual Deployment')} (SAP's body holds a fixed id) and send it; its script stores ${code('deployment_id')}. Send ${code('5. GET Virtual Deployment status')} until <b>RUNNING</b>.`,
+      note: `SAP's configuration has no parameter bindings: the model comes with each request (${code('modelName')}). The Python code binds ${code('modelName = ' + L.tabModel)} instead; both work.`, go: APIC, ok: () => tabDep() },
+    { t: 'Register the data destination', d: `In ${code('2. Context Registry (Pre-step)')} open ${code('1. Register Data Destination')} and replace the active ${code('"host"')} with your data lake's <b>Files REST API Endpoint</b> (the commented hosts are SAP's; Bruno removes ${code('//')} comments before sending). Send it (202), then ${code('1b. Get Data Destination status')} until ${code('"status": "READY"')}.`,
+      go: APIC, ok: x => tcrOk(x, 'dd', 'READY') },
+    S_HDL_LOOK,
+    { t: 'Register the tabular artifact and read its errors', d: `Send ${code('2. Register Tabular Artifact')} and ${code('2b. Get Tabular Artifact status')}. The first answer is <b>401</b> (subject pattern not registered); after the next step it is <b>400</b>: SAP's body points to ${code('/used-cars/used-cars-1m.csv')}, the file is at ${code(L.hdlPath)}.`,
+      note: 'Both errors are the two the tutorial explains. Only the second can be fixed in the collection.', go: APIC, ok: x => x.did('tcr-get', e => e.kind === 'ta') && x.did('tcr-put', e => e.kind === 'ta') },
+    S_HDL_AUTH,
+    { t: 'Fix the path and register again', d: `In ${code('Others')} open ${code('Delete Tabular Artifact')}, replace the name in its URL with ${code('{{test_prefix}}-platform-test-ta')} and send it. Correct ${code('"path"')} in ${code('2. Register Tabular Artifact')} to ${code(L.hdlPath)}, send it again and check ${code('2b')} until ${code('"status": "REGISTERED"')}.`,
+      go: APIC, ok: x => tcrOk(x, 'ta', 'REGISTERED') },
+    { t: 'Register the scenario configuration', d: `Send ${code('3. Register Scenario Configurations')} (it lists ${code(TA)}) and ${code('3b. Get Scenario Configuration status')} until ${code('"status": "READY"')}.`, go: APIC, ok: x => tcrOk(x, 'scm', 'READY') },
+    { t: 'Predict the Location with context', d: `In ${code('3. Tabular Orchestration')} send ${code('1. Get predictions')}: three cars with ${code('"Location": "[PREDICT]"')}, strategy random. Read ${code('predictions[].Location[0].prediction')} and ${code('confidence')}, and ${code('metadata.context_selection')} (how many rows were retrieved).`,
+      note: `A ${code('[PREDICT]')} in a column that is not in ${code('targetColumns')} (Fuel in ${code('1. Get predictions - Test')}) is not predicted.`, go: APIC, ok: x => tabRun(x, e => e.strategy === 'random') },
+    { t: 'Compare the context strategies', d: `Send ${code('2. numRows (below model limit)')} (100 rows), ${code('3. numRows (above model limit)')} (100,000: a 400), ${code('4. topK')} (three candidates per cell), ${code('6. heuristic')}, ${code('7. auto')}, ${code('8. none (with context)')} and ${code('9. none (with no context)')} (a 400). Compare predictions and confidence: weak retrieval tends to the most common city with low confidence.`,
+      go: APIC, ok: x => tabRun(x, e => e.strategy === 'heuristic') && tabRun(x, e => e.strategy === 'auto') && tabRun(x, e => e.topK) && tabRun(x, e => e.strategy === 'none') && x.did('tab-predict', e => e.st >= 400) },
+  ];
+  const TAB_PY = [S_KEY, S_SPACE, S_NB(L.tabNb),
+    { t: 'Connect to SAP AI Core', d: `Save ${m(L.aicoreKey)} as ${code(DIRT + '/aicore-config.json')} (SAP's code reads that name). Run SAP's first cell (${code('%pip install --quiet requests pandas python-dotenv generative-ai-hub-sdk')}, then the one with ${code('get_token()')}, ${code('HEADERS')}, ${code('LM')}, ${code('TCR')}, ${code('call')} and ${code('show')}) with ${code('PREFIX = "' + TP + '"')}.`,
+      go: goSpace, ok: x => pyOk(x, /get_token\(\)/) && pyOk(x, /TCR\s*=/) },
+    { t: 'Create the configuration and the deployment', d: `Run SAP's cell that checks the scenario ${code('tabular-orchestration')}, creates the configuration (${code('modelName = ' + L.tabModel)}) and the deployment and waits for RUNNING (${code('deployment_id')}).`,
+      note: `SAP's page breaks three strings over two lines (${code('"Configuration creation failed:')} / ${code('" + str(...)')}): Python stops with <i>SyntaxError: unterminated string literal</i>. Join each into one line with ${code('\\n')}. The data destination cell has the same problem in ${code('print("')} / ${code('PUT status:", status)')}.`, go: goSpace, ok: () => tabDep() },
+    S_HDL_LOOK,
+    { t: 'Register the data destination', d: `Run SAP's ${code('TCR_HEADERS')} / ${code('tcr_call')} cell with ${code('DEST_NAME = "' + DD + '"')} and ${code('"host"')} = your data lake's Files REST API Endpoint. Check it with ${code('tcr_call("GET", dest_url)')} until READY.`,
+      note: `SAP's Python code uses ${code('{BASE_URL}/v2/tcr')}, the Bruno collection ${code('/v2/admin/tcr')}; MyBTP answers both.`, go: goSpace, ok: x => tcrOk(x, 'dd', 'READY') },
+    S_HDL_AUTH,
+    { t: 'Register the tabular artifact and the scenario configuration', d: `Run SAP's ${code('CSN_ELEMENTS')} / ${code('artifact_body')} cell (${code('DATA_PATH = "' + L.hdlPath + '"')}, entity ${code('CarEntity')}) until the GET shows REGISTERED, then the ${code('scm_body')} cell (${code('SCENARIO_CONFIG_NAME')}).`,
+      go: goSpace, ok: x => tcrOk(x, 'ta', 'REGISTERED') && x.did('tcr-put', e => e.kind === 'scm') },
+    { t: 'Predict and compare strategies', d: `Run the ${code('build_payload')} / ${code('PREDICT_URL')} cell (strategy random), ${code('summarize(result)')}, the ${code('STRATEGIES')} sweep, the topK cell, the ${code('INLINE_COLUMNS')} cell (strategy none) and the side-by-side ${code('comparison')} table.`,
+      note: `SAP's ${code('summarize')} function lost its indentation and has curly quotes on the page: indent its body and use straight quotes. ${code('display(...)')} shows the DataFrame as a table.`,
+      go: goSpace, ok: x => tabRun(x, e => /python/.test(e.via) && e.strategy === 'heuristic') && tabRun(x, e => /python/.test(e.via) && e.topK) && tabRun(x, e => /python/.test(e.via) && e.strategy === 'none') },
+  ];
+  PR.tut('ai-core-tabular-ai-orchestration', {
+    about: 'Predict missing cells of a table with SAP RPT-1.5 through the tabular-orchestration scenario: register a dataset in SAP HANA Cloud data lake Files in the Context Registry, then compare how the context rows are retrieved (random, heuristic, auto, none).',
+    learn: ['The three Context Registry objects (data destination, tabular artifact with CSN, scenario configuration) and their order', 'How SAP AI Core reads the data lake: resource group certificate and subject pattern', 'Context selection strategies, numRows limits and topK'],
+    intro: 'Tabular AI does not send your whole dataset to the model. You register it once; at prediction time the service retrieves a subset of rows as context and sends it with your query rows to the tabular model.',
+    use: [['Resource group', m(L.rg)], ['Data lake', `${m(L.hdl)} (SAP HANA Cloud Central), file ${m(L.hdlPath)}`], ['Names', `${m(DD)}, ${m(TA)}, ${m(SCM)} (test_prefix ${m(TP)})`], ['Model', m(L.tabModel)], ['API Client', `SAP's collection ${m(L.tabCol)}, environment ${m(L.tabEnv)}`], ['Notebook (Python path)', `${m(L.tabNb)} in ${m(DIRT)}, key file ${m('aicore-config.json')}`]],
+    paths: { bruno: { label: "Bruno (SAP's TabularAI collection)", steps: TAB_BRUNO }, py: { label: 'Python (notebook with requests)', steps: TAB_PY } },
+  });
+
+  const PLDIR = `~/projects/${L.plDir}`; const plDep = () => runningDeps(d => d.rg === L.rg && (cfgOf(d).params || {}).modelName === L.plModel).length > 0;
+  const plFile = f => hasFile(new RegExp(`/projects/${L.plDir}/${f.replace(/[.]/g, '\\.')}$`));
+  const PL_PY = [S_KEY,
+    { t: `Deploy ${L.plModel}`, d: `In AI Launchpad (connection ${m(L.conn)}, resource group ${m(L.rg)}) open <b>Generative AI Hub › Model Library</b>, search ${code('TabPFN')}, open <b>TabPFN-3.5 Plus</b> and <b>Deploy</b> (scenario foundation-models, executable ${code('prior-labs')}, model name ${code(L.plModel)}). Copy the deployment id when it is Running.`,
+      note: 'Step 1 of SAP\'s tutorial (temporary keys and a shared deployment at the TechEd Developer Garage) does not apply: use your own key and deployment.', go: () => go(LPH('models')), ok: () => plDep() },
+    { t: 'Check the orchestration deployment', d: `The agent's LLM (${code(L.plLlm)} through LiteLLM's SAP provider) runs through the orchestration service, so ${m(L.rg)} needs a <b>Running</b> orchestration deployment (from the setup exercises; otherwise create one in ML Operations › Deployments).`, go: () => go(LPH('deployments')), ok: () => K.orchRunning(L.rg) },
+    S_SPACE,
+    { t: 'Create the project folder and .env', d: `In the Explorer create ${code(PLDIR)} and in it ${code('.env')} with ${code('AICORE_AUTH_URL')} (url + /oauth/token), ${code('AICORE_CLIENT_ID')}, ${code('AICORE_CLIENT_SECRET')}, ${code('AICORE_BASE_URL')} (serviceurls.AI_API_URL), ${code('AICORE_RESOURCE_GROUP=' + L.rg)}, ${code('TABPFN_DEPLOYMENT_ID=<your deployment id>')} and ${code('LLM_MODEL=' + L.plLlm)}.`,
+      go: goSpace, ok: () => { const t = fileText(new RegExp(`/projects/${L.plDir}/\\.env$`)) || ''; return /TABPFN_DEPLOYMENT_ID\s*=\s*\S/.test(t) && /AICORE_CLIENT_ID\s*=\s*\S/.test(t); } },
+    { t: 'Install the packages', d: `Open a terminal in ${code(PLDIR)} (<b>Terminal › New Terminal</b>, ${code('cd ' + PLDIR)}), run ${code('python3 -m venv .venv')} and ${code('source .venv/bin/activate')}, then ${code('pip install --isolated langchain langchain-litellm requests pandas python-dotenv mcp')}.`, go: goSpace, ok: () => pkg('langchain-litellm') && pkg('langchain') },
+    { t: 'Add payload_data.py', d: `Download <a href="practice/prior-labs/payload_data.py" download="payload_data.py">payload_data.py</a> (SAP's 50 training rows and 10 test rows of the shipping dataset) and upload it into ${code(PLDIR)}.`, go: goSpace, ok: () => plFile('payload_data.py') },
+    { t: `Write ${L.plScript}`, d: `Create ${code(PLDIR + '/' + L.plScript)} step by step as SAP describes: imports and ${code('ChatLiteLLM')}, ${code('_get_auth_token')}, ${code('FEATURE_COLS')} and ${code('call_tabpfn')} (one /predict per target: ${code('x_train')}, ${code('y_train')}, ${code('x_test')}), the ${code('@tool run_tabpfn_predictions')}, ${code('system_prompt')}, ${code('create_agent')}, ${code('evaluate_predictions')} and ${code('main()')}.`,
+      note: 'For regression y_train is a list of numbers; for classification a dict keyed by the column name. The response is always {"prediction": [...]} in the order of x_test.', go: goSpace, ok: () => { const t = fileText(new RegExp(`/projects/${L.plDir}/${L.plScript.replace('.', '\\.')}$`)) || ''; return /def call_tabpfn/.test(t) && /create_agent\(/.test(t) && /@tool/.test(t); } },
+    { t: 'Run the agent', d: `In the terminal run ${code('python ' + L.plScript)}. It prints each TabPFN request (HTTP 200 for DELAY_DAYS and LATE), the agent's logistics report, then ${code('MAE (DELAY_DAYS)')} and ${code('Accuracy (LATE)')}.`,
+      go: goSpace, ok: x => x.did('tabpfn-predict', e => e.task === 'regression') && x.did('tabpfn-predict', e => e.task === 'classification') && x.did('py-run', e => e.ok && /agent-prior-labs/.test(e.file || '')) },
+  ];
+  PR.tut('ai-core-prior-labs-langgraph', {
+    about: 'Deploy Prior Labs TabPFN-3.5 Plus in the generative AI hub and build a LangChain agent whose tool predicts shipment delays (regression) and late deliveries (classification), then writes an operations report with an LLM.',
+    learn: ['The TabPFN /predict format: task_config, x_train, y_train, x_test', 'Why the target columns are left out of the features (leakage)', 'How an agent combines a tabular model tool with an LLM report, and how to evaluate it (MAE, accuracy)'],
+    intro: 'TabPFN learns in context like SAP RPT-1: the rows with known values are sent with each request, there is no training step. The agent calls it once per target and lets the LLM summarise the predictions.',
+    use: [['Model deployment', `${m(L.plModel)} (foundation-models, executable prior-labs) in ${m(L.rg)}`], ['LLM', `${m(L.plLlm)} through the orchestration deployment of ${m(L.rg)}`], ['Project folder', `${m(PLDIR)} in ${m(L.devSpace)}`], ['Files', `${m('.env')}, ${m('payload_data.py')}, ${m(L.plScript)}`]],
+    paths: { py: { label: 'Python script in the BAS terminal', steps: PL_PY } },
+  });
 })();

@@ -40,6 +40,9 @@
   };
   const GLOBAL = () => [
     { id: 'foundation-models', name: 'foundation-models', desc: 'AI Core Global Scenario for LLM Access', created: '2023-11-03T19:32:46Z', global: true, execs: FM.map(fmExec) },
+    { id: 'tabular-orchestration', name: 'tabular-orchestration', desc: 'AI Core Global Scenario for Tabular AI', created: '2026-09-30T08:12:44Z', global: true,
+      execs: [{ id: 'tabular-orchestration', name: 'tabular-orchestration', desc: 'AI Core executable for Tabular AI predictions with context from the Context Registry', ver: '0.0.1', kind: 'serving', created: '2026-09-30T08:12:44Z', global: true,
+        params: [{ n: 'modelName', type: 'string', def: 'sap-rpt-1.5-large', desc: 'supportedModels: sap-rpt-1.5-large, sap-rpt-1.5-small. A request can name another one in modelName.' }], inA: [], outA: [], labels: [['ai.sap.com/resourcePlan', 'infer.s']] }] },
     { id: 'orchestration', name: 'orchestration', desc: 'AI Core Global Scenario for the Orchestration Service', created: '2024-05-21T11:43:39Z', global: true,
       execs: [{ id: 'orchestration', name: 'orchestration', desc: 'AI Core executable for the Orchestration Service', ver: '0.0.1', kind: 'serving', created: '2024-05-21T11:43:39Z', global: true, params: [], inA: [], outA: [], labels: [['ai.sap.com/resourcePlan', 'starter']] }] }];
   // templates in the practice Git repository (annotations from the SAP tutorials); the id is the template's metadata.name
