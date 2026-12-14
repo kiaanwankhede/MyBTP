@@ -1,0 +1,293 @@
+/* Practice items, phase 1: SAP tutorials for setting up SAP AI Core and AI Launchpad, orchestration in AI Launchpad,
+   and evaluation and prompt optimization. Each item follows the SAP tutorial of the same slug on developers.sap.com;
+   the steps are short summaries in MyBTP's words, with checks against the dummy data.
+   Step shape: { t: title, d: html, note?: html, go: '#/hash' | fn(x), ok: fn(x) => bool, manual?: true }. */
+'use strict';
+(function () {
+  if (!window.PR) return;
+  const LPH = p => `#/launchpad/${p}`;
+  const reEsc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // the subaccount the learner works in, or the Account Explorer when none is known yet
+  const saHash = (x, p) => { const sa = x.sas()[0]; return sa ? `#/cockpit/sa/${sa.id}/${p}` : '#/cockpit/ga/explorer'; };
+  const goSa = p => x => go(saHash(x, p));
+  const sawSaPage = (x, p, f) => x.sas().some(sa => x.visited(new RegExp(`^#/cockpit/sa/${reEsc(sa.id)}/${p}`)) && (!f || f(sa)));
+  const hasEnt = (sa, svc, plan) => (sa.ents || []).some(e => e.svc === svc && (!plan || e.plan === plan));
+  const entDone = (x, svc, plan) => x.added('ent').some(o => o.e.svc === svc && (!plan || o.e.plan === plan)) || sawSaPage(x, 'entitlements', sa => hasEnt(sa, svc, plan));
+  const boosted = (x, id) => x.did('booster', e => e.id === id);
+  const instDone = (x, svc, plan) => x.added('inst').some(o => o.i.svc === svc && (!plan || o.i.plan === plan)) || boosted(x, svc === 'aicore' ? 'aicore' : svc);
+  const keyDone = x => x.added('key').some(o => o.i.svc === 'aicore');
+  const subDone = x => x.added('sub').some(o => o.x.svc === 'ai-launchpad') || boosted(x, 'ai');
+  const connAdded = x => x.added('conn').length > 0;
+  const wsReady = x => { const a = S.ai || {}; return !!(a.conn && a.rg); };
+  const runs = (x, f) => x.did('orch-run', e => e.ok && (!f || f(e)));
+  const hasVar = (e, v) => (e.vars || []).includes(v) || new RegExp(`\\{\\{\\s*\\?${reEsc(v)}\\s*\\}\\}`).test(e.text || '');
+  const draftHas = (x, f) => { const d = x.draft(); try { return !!(d && f(d)); } catch (err) { return false; } };
+  const userHas = (d, re) => d.blocks.some(b => b.role === 'user' && re.test(b.content || ''));
+  const sysHas = d => d.blocks.some(b => b.role === 'system' && (b.content || '').trim());
+  const gsGround = s => !!s.grounding || /document-grounding/.test(JSON.stringify(s.labels || ''));
+  const code = s => `<span class="mono">${esc(s)}</span>`;
+  const CODE_LATER = 'coming in phase 3';
+
+  /* ---------- shared steps ---------- */
+  const S_WS = {
+    t: 'Open your workspace and the resource group',
+    d: 'In AI Launchpad open <b>Workspaces</b>, select your SAP AI Core connection, then the resource group (here <b>default</b>, where the orchestration deployment runs). The connection and group show in the header.',
+    go: LPH('workspaces'), ok: wsReady,
+  };
+  const S_WS_ADD = {
+    t: 'Add a workspace (connection to SAP AI Core)',
+    d: `In <b>Workspaces</b> choose <b>Add</b>. Give the connection a name (the tutorial uses ${code('my-ai-core')}) and fill the fields from your SAP AI Core service key: client ID, client secret, the authentication URL (add ${code('/oauth/token')}) and the AI API URL (add ${code('/v2')}).`,
+    go: LPH('workspaces'), ok: connAdded,
+  };
+  const S_WS_SEL = {
+    t: 'Select the connection and a resource group',
+    d: 'Click your new connection, then pick a resource group. New apps appear in the side navigation: SAP AI Core Administration, ML Operations and Generative AI Hub.',
+    go: LPH('workspaces'), ok: x => { const a = S.ai || {}; return !!a.rg && x.added('conn').some(c => c.id === a.conn); },
+  };
+  const S_OS = {
+    t: 'Register an object store secret',
+    d: `Under <b>SAP AI Core Administration › Object Store Secrets</b> choose <b>Add</b> and enter the bucket, endpoint, region, path prefix and the access keys. AI Core reads datasets and writes results through this secret. If a secret named ${code('default')} already exists in your resource group you may use it.`,
+    note: 'MyBTP keeps no real keys. Type any values; the secret is only stored in your browser.',
+    go: LPH('os'), ok: x => x.added('os').length > 0 || x.all('os').some(s => s.name === 'default' && s.rg === (S.ai || {}).rg) && x.visited(/^#\/launchpad\/os/),
+  };
+  const S_ORCH = {
+    t: 'Open Orchestration in Generative AI Hub',
+    d: 'In the side navigation expand <b>Generative AI Hub</b> and choose <b>Orchestration</b>, then <b>Create</b> (or open a saved configuration and edit it). The editor shows the modules as a flow: Grounding, Templating, Data Masking, Input Filtering, Model Configuration, Output Filtering and Translation.',
+    go: LPH('orchestration'), ok: x => x.visited(/^#\/launchpad\/orchestration/),
+  };
+  const S_RUN = (t, d, f) => ({ t, d, go: LPH('orchestration'), ok: x => runs(x, f) });
+  const S_SAVE_CFG = {
+    t: 'Save the orchestration configuration',
+    d: 'Choose <b>Save</b>, give the configuration a name, version and scenario. It is stored in the orchestration registry and can be opened again later.',
+    go: LPH('orchestration'), ok: x => x.added('ocfg').length > 0,
+  };
+
+  /* ===================== Setup ===================== */
+  PR.tut('ai-core-launchpad-provisioning', {
+    about: 'Add the entitlements for SAP AI Core and SAP AI Launchpad, run the two boosters that create the instance and the subscription, and create the service key that tools use to reach SAP AI Core.',
+    learn: ['How entitlements and quota work for SAP AI Core', 'How boosters set up a subaccount', 'Where the service key of SAP AI Core comes from'],
+    intro: 'Use a subaccount of your own that has no SAP AI Core yet. Create one in the <a href="#/cockpit/ga/explorer">Account Explorer</a> (or let the booster create it). The seeded AI-Dev subaccount already has everything.',
+    steps: [
+      { t: 'Add the SAP AI Core entitlement', d: 'In your subaccount open <b>Entitlements</b>, choose <b>Edit › Add Service Plans</b>, select <b>SAP AI Core</b> with a plan (the tutorial uses <b>standard</b>; <b>extended</b> gives the generative AI hub) and save.', go: goSa('entitlements'), ok: x => entDone(x, 'aicore') },
+      { t: 'Run the booster for SAP AI Core', d: 'In the global account choose <b>Boosters</b>, open <b>Set Up Account for SAP AI Core</b> and choose <b>Start</b>. Pick <b>Select Subaccount</b>, then your subaccount and the plan, review and <b>Finish</b>.', go: '#/cockpit/ga/boosters', ok: x => boosted(x, 'aicore') || instDone(x, 'aicore') },
+      { t: 'Find the instance and create a service key', d: 'In the subaccount open <b>Services › Instances and Subscriptions</b>. On the SAP AI Core instance choose <b>… › Create Service Key</b>, enter a key name and <b>Create</b>. You can view or download the key later from the same menu.', note: 'The booster already creates one key; a key of your own counts too.', go: goSa('instances'), ok: keyDone },
+      { t: 'Add the SAP AI Launchpad entitlement', d: 'Back in <b>Entitlements</b>, add <b>SAP AI Launchpad</b> with the <b>standard</b> plan and save.', go: goSa('entitlements'), ok: x => entDone(x, 'ai-launchpad') },
+      { t: 'Run the booster for SAP AI Launchpad', d: 'In <b>Boosters</b> start <b>Set Up Account for SAP AI Launchpad</b>, choose <b>Select Subaccount</b>, then your subaccount, plan and space, and <b>Finish</b>.', go: '#/cockpit/ga/boosters', ok: subDone },
+      { t: 'Check the subscription', d: 'Open <b>Instances and Subscriptions</b> again. SAP AI Launchpad is listed under <b>Subscriptions</b>; its link opens the application.', go: goSa('instances'), ok: x => subDone(x) && sawSaPage(x, 'instances', sa => (sa.subs || []).some(s => s.svc === 'ai-launchpad')) },
+    ],
+  });
+
+  PR.tut('ai-core-genaihub-provisioning', {
+    about: 'Set up SAP AI Core with the extended plan, which unlocks the generative AI hub, using the booster, then create a service key and check the orchestration deployment that onboarding creates for you.',
+    learn: ['Why the generative AI hub needs the extended plan', 'How the SAP AI Core booster works', 'That an orchestration deployment is created in the default resource group'],
+    intro: 'Use a subaccount of your own without SAP AI Core. The booster can also create a new one for you.',
+    paths: {
+      lp: { label: 'SAP BTP cockpit and AI Launchpad', steps: null },
+      api: { label: 'SAP BTP cockpit and the AI Core API console (like Postman)', steps: null },
+    },
+  });
+  (() => {
+    const base = [
+      { t: 'Add the SAP AI Core extended plan', d: 'In your subaccount open <b>Entitlements</b>, search for SAP AI Core, then <b>Edit › Add Service Plans</b>: select <b>SAP AI Core</b> and the <b>extended</b> plan, and save. The standard plan has no generative AI hub.', go: goSa('entitlements'), ok: x => entDone(x, 'aicore', 'extended') },
+      { t: 'Run the booster for SAP AI Core', d: 'In <b>Boosters</b> open <b>Set Up Account for SAP AI Core</b> and <b>Start</b>. Choose <b>Select Subaccount</b>; under <b>Configure Subaccount</b> pick the <b>extended</b> plan and your subaccount; review and <b>Finish</b>.', go: '#/cockpit/ga/boosters', ok: x => boosted(x, 'aicore') || instDone(x, 'aicore', 'extended') },
+      { t: 'View the instance and create a service key', d: 'Open <b>Services › Instances and Subscriptions</b>, open the SAP AI Core instance (chevron) and choose <b>… › Create Service Key</b>. The key holds the client ID and secret, the token URL and the AI API URL.', go: goSa('instances'), ok: keyDone },
+    ];
+    const it = PR.items['ai-core-genaihub-provisioning'];
+    it.paths.lp.steps = base.concat([
+      S_WS_ADD,
+      { t: 'Find the orchestration deployment', d: 'Select the <b>default</b> resource group and open <b>ML Operations › Deployments</b>. Onboarding created a deployment for the scenario <b>orchestration</b>; it is <b>Running</b>.', go: LPH('deployments'), ok: x => x.visited(/^#\/launchpad\/deployments/) && (S.ai || {}).rg === 'default' },
+    ]);
+    it.paths.api.steps = base.concat([
+      { t: 'Get an access token', d: 'Open the AI Core API console. It uses the service key: the client credentials go to the token URL (with <span class="mono">/oauth/token</span>). Choose <b>Get token</b>.', go: '#/aicore', ok: x => x.did('aicore-token') },
+      { t: 'List the deployments in the default group', d: `Send ${code('GET /v2/lm/deployments')} with the header ${code('AI-Resource-Group: default')}. The answer lists the orchestration deployment with its deployment URL.`, go: '#/aicore', ok: x => x.did('aicore-api', e => e.m === 'GET' && e.p === '/v2/lm/deployments' && e.rg === 'default' && e.st === 200) },
+    ]);
+  })();
+
+  PR.tut('ai-launchpad-provisioning', {
+    about: 'Subscribe to SAP AI Launchpad with its booster and connect it to your SAP AI Core instance, so that you can use the generative AI hub from the browser.',
+    learn: ['How to subscribe to SAP AI Launchpad', 'How to add a connection (workspace) to SAP AI Core', 'How to select a resource group'],
+    intro: 'Do this in the subaccount where you set up SAP AI Core, so that you can use its service key.',
+    steps: [
+      { t: 'Add the SAP AI Launchpad entitlement', d: 'In your subaccount open <b>Entitlements</b>, choose <b>Edit › Add Service Plans</b>, select <b>SAP AI Launchpad</b> with the <b>standard</b> plan and save.', go: goSa('entitlements'), ok: x => entDone(x, 'ai-launchpad') },
+      { t: 'Run the booster for SAP AI Launchpad', d: 'In <b>Boosters</b> start <b>Set Up Account for SAP AI Launchpad</b>. Choose <b>Select Subaccount</b>, then plan, subaccount and space; review and <b>Finish</b>. Wait until the setup completes.', go: '#/cockpit/ga/boosters', ok: subDone },
+      { t: 'View the subscription', d: 'In <b>Instances and Subscriptions</b> find SAP AI Launchpad under <b>Subscriptions</b> and open it with <b>Go to Application</b>.', go: goSa('instances'), ok: x => subDone(x) && (x.visited(/^#\/launchpad/) || sawSaPage(x, 'instances')) },
+      Object.assign({}, S_WS_ADD, { t: 'Add the connection my-ai-core' }),
+      S_WS_SEL,
+      { t: 'Open the generative AI hub', d: 'With the resource group selected, open <b>Generative AI Hub › Orchestration</b>, the place where you build and test prompts.', go: LPH('orchestration'), ok: x => x.visited(/^#\/launchpad\/orchestration/) && wsReady(x) },
+    ],
+  });
+
+  PR.tut('ai-core-setup', {
+    about: 'Connect a tool to your SAP AI Core instance with its service key: AI Launchpad through a workspace, or an API client such as Postman with an OAuth token.',
+    learn: ['What is inside the SAP AI Core service key', 'How AI Launchpad connects to SAP AI Core', 'How an API client gets a token and calls the AI API'],
+    paths: {
+      lp: { label: 'SAP AI Launchpad', steps: [
+        { t: 'Get your SAP AI Core keys', d: `Open the SAP AI Core instance in <b>Instances and Subscriptions</b> and view its service key (or create one). You need ${code('clientid')}, ${code('clientsecret')}, ${code('url')} (the token server) and ${code('serviceurls.AI_API_URL')}.`, go: goSa('instances'), ok: x => keyDone(x) || x.visited(/^#\/cockpit\/sa\/[^/]+\/instances/) },
+        { t: 'Open SAP AI Launchpad', d: 'Open the application from its subscription in <b>Instances and Subscriptions</b>, or from the MyBTP home page.', go: LPH('workspaces'), ok: x => x.visited(/^#\/launchpad/) },
+        S_WS_ADD,
+        Object.assign({}, S_WS_SEL, { t: 'Connect and select the default resource group', ok: x => { const a = S.ai || {}; return a.rg === 'default' && x.added('conn').some(c => c.id === a.conn); } }),
+        { t: 'Look at the scenarios', d: 'Open <b>ML Operations › Scenarios</b>. A scenario groups the executables (templates) of one use case; the orchestration scenario is there from onboarding.', go: LPH('scenarios'), ok: x => x.visited(/^#\/launchpad\/scenarios/) },
+        { t: 'Know the roles you need', d: 'AI Launchpad shows only the apps your role collections allow, for example <b>ailaunchpad_genai_administrator</b> or <b>ailaunchpad_aicore_admin_editor</b>. In the cockpit they are under <b>Security › Users</b>.', go: goSa('users'), manual: true },
+      ] },
+      api: { label: 'API client (MyBTP AI Core API console, like Postman)', steps: [
+        { t: 'Get your SAP AI Core keys', d: `View the service key of your SAP AI Core instance. An API client needs ${code('clientid')}, ${code('clientsecret')}, ${code('url')} + ${code('/oauth/token')} and ${code('AI_API_URL')} + ${code('/v2')}.`, go: goSa('instances'), ok: x => keyDone(x) || x.visited(/^#\/cockpit\/sa\/[^/]+\/instances/) },
+        { t: 'Get a new access token', d: 'Open the API console and choose <b>Get token</b>. Like Postman’s <b>Get New Access Token</b>, it uses the client credentials grant.', go: '#/aicore', ok: x => x.did('aicore-token') },
+        { t: 'List the resource groups', d: `Send ${code('GET /v2/admin/resourceGroups')}. Check that a resource group named ${code('default')} is in the answer.`, go: '#/aicore', ok: x => x.did('aicore-api', e => e.m === 'GET' && e.p === '/v2/admin/resourceGroups' && e.st === 200) },
+        { t: 'Call an AI API endpoint with the resource group header', d: `Send ${code('GET /v2/lm/scenarios')} with the header ${code('AI-Resource-Group')}. Most AI API calls need this header; admin calls such as resource groups do not.`, go: '#/aicore', ok: x => x.did('aicore-api', e => e.m === 'GET' && e.p === '/v2/lm/scenarios' && e.st === 200) },
+      ] },
+      py: { label: 'SAP AI Core SDK (Python)', disabled: CODE_LATER, steps: [] },
+    },
+  });
+
+  /* ===================== Orchestration ===================== */
+  const RESUME_NOTE = `Any résumé text works; MyBTP's tutorial text is in SAP's page. Keep a name, an email and a phone number in it to see masking later.`;
+  const consumption = (slug, extra) => PR.tut(slug, Object.assign({
+    about: 'Use the orchestration service in AI Launchpad to send a templated prompt to a model: write a prompt with a variable, pick the model and run it.',
+    learn: ['How the templating module uses variables like {{?candidate_resume}}', 'How to choose a model in Model Configuration', 'How to test an orchestration workflow'],
+    intro: 'You need a running orchestration deployment in your resource group. The default group has one.',
+    paths: {
+      lp: { label: 'SAP AI Launchpad', steps: [
+        S_WS, S_ORCH,
+        { t: 'Write the user message with a variable', d: `In <b>Templating</b> on the <b>User</b> tab enter ${code("Here is a candidate's resume: {{?candidate_resume}}")}. The variable <b>candidate_resume</b> is created; give it a default value (the résumé text).`, note: RESUME_NOTE, go: LPH('orchestration'), ok: x => draftHas(x, d => userHas(d, /\{\{\s*\?candidate_resume\s*\}\}/)) || runs(x, e => hasVar(e, 'candidate_resume')) },
+        { t: 'Add the system message', d: 'Add a <b>System</b> message: you are an HR assistant; summarize the CV in 10 sentences, with qualifications, experience and achievements.', go: LPH('orchestration'), ok: x => draftHas(x, sysHas) || runs(x, e => (e.roles || []).includes('system')) },
+        { t: 'Pick the model', d: 'In <b>Model Configuration</b> choose a model that the orchestration deployment offers, for example GPT-4o mini or Claude.', go: LPH('orchestration'), ok: x => draftHas(x, d => !!d.model) && x.visited(/^#\/launchpad\/orchestration/) },
+        S_RUN('Run the workflow and read the result', 'Choose <b>Test</b> (the run icon), check the variable value and run. The <b>Result</b> shows the summary; the response may contain personal data, which the next tutorial masks.', e => hasVar(e, 'candidate_resume') && (e.roles || []).includes('system')),
+        Object.assign({}, S_SAVE_CFG, { t: 'Save the configuration (optional in SAP\'s tutorial)', manual: false }),
+      ] },
+      py: { label: 'Python SDK', disabled: CODE_LATER, steps: [] },
+      js: { label: 'JavaScript SDK', disabled: CODE_LATER, steps: [] },
+    },
+  }, extra || {}));
+  consumption('ai-core-orchestration-consumption');
+  consumption('ai-core-orchestration-consumption-v2', { about: 'The orchestration consumption tutorial for the v2 orchestration API: build a templated prompt in AI Launchpad, pick a model and run it.' });
+
+  const MASK5 = ['profile-email', 'profile-org', 'profile-person', 'profile-phone', 'profile-username-password'];
+  const optional = (slug, extra) => PR.tut(slug, Object.assign({
+    about: 'Add the optional orchestration modules to a sentiment analysis prompt: data masking, translation, and input and output content filtering, then compare what the model gets and returns.',
+    learn: ['Anonymization versus pseudonymization in data masking', 'How input and output translation work', 'How content filter levels for hate, self-harm, sexual content and violence work'],
+    intro: 'You need a running orchestration deployment in your resource group. The default group has one.',
+    paths: {
+      lp: { label: 'SAP AI Launchpad', steps: [
+        S_WS, S_ORCH,
+        { t: 'Template: the support request', d: `On the <b>User</b> tab enter ${code('Please analyze the sentiment of the following support request: {{?support_text}}')} and give <b>support_text</b> a default value (the German support e-mail from SAP's tutorial, with a name, an order number and a phone number).`, go: LPH('orchestration'), ok: x => draftHas(x, d => userHas(d, /\{\{\s*\?support_text\s*\}\}/)) || runs(x, e => hasVar(e, 'support_text')) },
+        { t: 'Template: the system message', d: 'Add a <b>System</b> message: you are a customer support assistant; return whether the sentiment is positive, neutral or negative, with a one-line reason.', go: LPH('orchestration'), ok: x => draftHas(x, sysHas) },
+        { t: 'Data masking: anonymize five kinds of data', d: 'Switch on <b>Data Masking</b>, choose <b>Anonymization</b> and check <b>Email Address</b>, <b>Organization Name</b>, <b>Person’s Name</b>, <b>Person’s Phone Number</b> and <b>Username & Password</b>.', go: LPH('orchestration'), ok: x => draftHas(x, d => d.on.mask && d.mask.method === 'anonymization' && MASK5.every(k => d.mask.types.includes(k))) || runs(x, e => e.on.mask && e.mask && e.mask.method === 'anonymization' && MASK5.every(k => e.mask.types.includes(k))) },
+        { t: 'Translation: German in, German out', d: 'Switch on <b>Input Translation</b> (source German or automatic, target English) and <b>Output Translation</b> (source English, target German).', go: LPH('orchestration'), ok: x => draftHas(x, d => d.on.tin && d.on.tout && /^en/.test(d.tin.tgt) && /^de/.test(d.tout.tgt)) || runs(x, e => e.on.tin && e.on.tout && /^de/.test((e.tout || {}).tgt || '')) },
+        { t: 'Input filtering', d: 'Switch on <b>Input Filtering</b> and set the levels for <b>Hate</b>, <b>Self-Harm</b>, <b>Sexual</b> and <b>Violence</b>.', go: LPH('orchestration'), ok: x => draftHas(x, d => d.on.fin) || runs(x, e => e.on.fin) },
+        { t: 'Model and output filtering', d: 'In <b>Model Configuration</b> pick a model for classification. Switch on <b>Output Filtering</b> with the same four categories.', go: LPH('orchestration'), ok: x => draftHas(x, d => d.on.fout) || runs(x, e => e.on.fout) },
+        S_RUN('Run and look at the masked, filtered result', 'Choose <b>Test</b> and run. In the result and the trace, names, e-mail and phone are masked before the model saw them, and the answer comes back in German.', e => e.on.mask && e.on.fin && e.on.fout && e.on.tin && e.on.tout),
+      ] },
+      py: { label: 'Python SDK', disabled: CODE_LATER, steps: [] },
+      js: { label: 'JavaScript SDK', disabled: CODE_LATER, steps: [] },
+    },
+  }, extra || {}));
+  optional('ai-core-orchestration-consumption-opt');
+  optional('ai-core-orchestration-consumption-opt-v2', { about: 'The optional orchestration modules with the v2 orchestration API: data masking, translation and content filtering around a sentiment analysis prompt.' });
+
+  PR.tut('ai-core-genaihub-prompt-registry', {
+    about: 'Manage prompt templates declaratively: a YAML file in a Git repository, synced by an SAP AI Core application into the prompt registry, then used in an orchestration workflow.',
+    learn: ['The *.prompttemplate.ai.sap.yaml file format', 'How Git repositories and applications sync content to SAP AI Core', 'How to use a registry template in orchestration'],
+    intro: `MyBTP has no real Git. The practice repository already holds ${code('LearningScenarios/multi_task.prompttemplate.ai.sap.yaml')} (name multi_task, version 1.1.1, scenario multi-task-processing). Use any GitHub URL; MyBTP treats it as that repository.`,
+    steps: [
+      S_WS,
+      { t: 'Know the template file', d: `The file is named ${code('<name>.prompttemplate.ai.sap.yaml')} and holds ${code('name')}, ${code('version')}, ${code('scenario')} and ${code('spec')} with the ${code('template')} messages, optional ${code('defaults')} and ${code('additionalFields')}. Pushing it to Git is enough; the sync does the rest.`, manual: true },
+      { t: 'Add your Git repository', d: 'Open <b>SAP AI Core Administration › Git Repositories</b> and choose <b>Add</b>: the repository URL, your GitHub user name and a personal access token as password. Onboarding takes a few seconds.', go: LPH('git'), ok: x => x.added('git').some(r => r.status === 'COMPLETED') },
+      { t: 'Create an application for the folder', d: `In <b>Applications</b> choose <b>Create</b>: a name, the repository URL, the path ${code('LearningScenarios')} and the revision ${code('HEAD')}.`, go: LPH('apps'), ok: x => x.added('app').some(a => /learningscenarios/i.test(a.path || '')) },
+      { t: 'Sync the application', d: 'Open the application and choose <b>Sync</b>. The status turns <b>Synced</b> and <b>Healthy</b>.', go: LPH('apps'), ok: x => x.added('app').some(a => a.sync && a.sync.status === 'Synced') },
+      { t: 'Find the template in Prompt Management', d: 'Open <b>Generative AI Hub › Prompt Management</b> and the <b>Templates</b> list. <b>multi_task</b> 1.1.1 is marked <b>declarative</b>: it can only be changed in Git.', go: LPH('prompts'), ok: x => x.visited(/^#\/launchpad\/prompts\/t\//) || x.visited(/^#\/launchpad\/prompts/) && x.added('app').some(a => a.sync && a.sync.status === 'Synced') },
+      { t: 'Use the template in orchestration', d: `In <b>Orchestration</b> switch off Grounding, open <b>Templating</b>, choose <b>Select</b> and pick <b>multi_task</b>. Add data masking (name, organization), input and output filtering, pick a model and run with an instruction and a user input of your own.`, go: LPH('orchestration'), ok: x => runs(x, e => hasVar(e, 'user_input') || /multi_task/i.test(e.name || '') || /Take .* from here/.test(e.text || '')) },
+    ],
+  });
+
+  const groundingSteps = (opts) => [
+    S_WS,
+    { t: 'Create a resource group for grounding', d: `Open <b>SAP AI Core Administration › Resource Groups</b> and choose <b>Create</b>. Enter an ID and add the label ${code('document-grounding')} = ${code('true')} (the labels subaccount_id, zone_id and instance_id are optional).`, note: 'You can also switch the label on for an existing group by editing it.', go: LPH('rgs'), ok: x => x.added('rg').some(r => r.grounding) || x.all('rg').some(r => r.grounding && x.visited(new RegExp(`^#/launchpad/rgs/${reEsc(r.id)}`)) && r.id !== 'grounding') },
+    { t: 'Select the grounding resource group', d: 'In the header (or in Workspaces) switch to the resource group with document grounding.', go: LPH('workspaces'), ok: x => { const a = S.ai || {}; const r = (a.rgs || []).find(g => g.id === a.rg); return !!(r && r.grounding); } },
+    { t: 'Create a generic secret for the document store', d: `In <b>Generic Secrets</b> choose <b>Add</b> at resource group level. Name it (lowercase, digits, hyphens), enter the credentials as JSON with base64 values (${opts.store === 'sp' ? 'SharePoint: url, clientId, clientSecret, tokenServiceURL, user, password' : 'SharePoint, or S3: url, access key, secret key, bucket, region'}) and the label ${code('ext.ai.sap.com/document-grounding')} = ${code('true')}.`, go: LPH('generic'), ok: x => x.added('gs').some(gsGround) },
+    { t: 'Create the data repository (pipeline)', d: `Open <b>Generative AI Hub › Grounding Management</b> and choose <b>Create</b>. Keep the embedding model, pick the document store type (${opts.store === 'sp' ? 'MSSharePoint' : 'MSSharePoint or S3'}), your generic secret, a name and the include paths. The pipeline reads and embeds the documents.`, go: LPH('grounding'), ok: x => x.added('repo').length > 0 },
+    { t: 'Wait for the pipeline to finish', d: 'Open the data repository. Its status turns <b>Completed</b> when all documents are indexed; you can search it under <b>Grounding Management › Search</b>.', go: LPH('grounding'), ok: x => x.added('repo').some(r => r.status === 'Completed') },
+    S_ORCH,
+    { t: 'Switch on grounding in the workflow', d: `Switch on the <b>Grounding</b> module. Keep the input variable ${code('grounding_input_variable_1')} and output ${code('grounding_output_variable')}, and pick your data repository. In the user message use both: the question and ${code('{{?grounding_output_variable}}')} as context.`, go: LPH('orchestration'), ok: x => draftHas(x, d => d.on.grounding && userHas(d, /grounding_output_variable/)) || runs(x, e => e.on.grounding) },
+  ].concat(opts.compare ? [S_RUN('Run without grounding', 'Switch Grounding off and run a question about your documents. The model answers from general knowledge, often wrongly.', e => !e.on.grounding)] : [])
+    .concat([S_RUN(opts.compare ? 'Run with grounding and compare' : 'Run with grounding', `Run with a question about your documents${opts.q ? ` (${opts.q})` : ''}. The answer now uses the retrieved chunks; the trace shows the grounding result.`, e => e.on.grounding)]);
+
+  PR.tut('ai-core-orchestration-grounding', {
+    about: 'Ground the answers of an orchestration workflow on your own documents: a resource group with the grounding label, a generic secret for the document store, a data repository, and the grounding module.',
+    learn: ['Why grounding needs its own resource group label', 'How generic secrets hold document store credentials', 'How the grounding module feeds retrieved chunks into the prompt'],
+    paths: { lp: { label: 'SAP AI Launchpad', steps: groundingSteps({ store: 'any' }) }, py: { label: 'Python SDK', disabled: CODE_LATER, steps: [] }, bruno: { label: 'Bruno', disabled: CODE_LATER, steps: [] } },
+  });
+  PR.tut('ai-core-orchestration-grounding-v2', {
+    about: 'Grounding with the v2 orchestration API: set up the grounding resource group, generic secret and pipeline, then add the grounding module to the workflow and get context-aware answers.',
+    learn: ['Pipeline API versus Vector API for data ingestion', 'How to find the data repository ID', 'How to configure the grounding module in a v2 workflow'],
+    paths: { lp: { label: 'SAP AI Launchpad', steps: groundingSteps({ store: 'any' }) }, js: { label: 'JavaScript SDK', disabled: CODE_LATER, steps: [] }, py: { label: 'Python SDK', disabled: CODE_LATER, steps: [] } },
+  });
+  PR.tut('ai-core-orchestration-grounding-jd', {
+    about: 'Generate interview questions from a job description kept in SharePoint: a generic secret, a grounding pipeline, then orchestration with and without grounding.',
+    learn: ['How a SharePoint document store is connected', 'How grounding changes the answer for the same prompt'],
+    intro: 'SAP\'s tutorial sends these as Bruno requests. MyBTP has no Bruno yet, so you do the same calls on the AI Launchpad screens.',
+    paths: { lp: { label: 'SAP AI Launchpad (instead of Bruno)', steps: groundingSteps({ store: 'sp', compare: true, q: 'for example: generate five interview questions for this job description' }) }, bruno: { label: 'Bruno', disabled: CODE_LATER, steps: [] } },
+  });
+
+  /* ===================== Evaluation and prompt optimization ===================== */
+  const EVS = 'genai-evaluations';
+  const opJob = (x, kind, st) => x.added('opjob').some(j => j.kind === kind && (!st || j.status === st));
+  const S_ART = (scen, label) => ({
+    t: 'Register the dataset as an artifact',
+    d: `Upload the dataset to your bucket, then in <b>Generative AI Hub › Optimizations</b> open the <b>Artifacts</b> tab and choose <b>Add</b>: scenario ${code(scen)}, a name, the object store and sub-folder path${label ? `, and the label ${code(label)} = ${code('true')}` : ''}.`,
+    note: 'In MyBTP you can upload the file in the wizard instead of a real bucket.',
+    go: LPH('optimizations?tab=artifacts'), ok: x => x.added('opart').some(a => a.kind === 'dataset' && a.scenario === scen),
+  });
+  const S_TPL = (scen, what) => ({
+    t: 'Create the prompt template',
+    d: `Open <b>Generative AI Hub › Prompt Editor</b>${what ? `, ${what}` : ''}. Use variables for the dataset columns (for example ${code('{{?question}}')}), then <b>Save Template</b> with the scenario ${code(scen)}, a name and a version.`,
+    go: LPH('prompt-editor'), ok: x => x.added('tpl').some(o => o.t.scenario === scen),
+  });
+  const S_EVAL_JOB = {
+    t: 'Create and run the evaluation',
+    d: 'In <b>Optimizations</b> choose <b>Create › Evaluation</b>. Pick the dataset artifact, the prompt template (or an orchestration configuration), one or more models, and the metrics (for example Pointwise Answer Relevance, BERT Score, Content Filter). Review and create; the job starts.',
+    go: LPH('optimizations/new/evaluation'), ok: x => opJob(x, 'evaluation'),
+  };
+  const S_EVAL_DONE = { t: 'Wait until the job is completed', d: 'In the <b>Jobs</b> tab the status goes from Pending to Running to <b>Completed</b>.', go: LPH('optimizations?tab=jobs'), ok: x => opJob(x, 'evaluation', 'COMPLETED') };
+  const S_EVAL_VIEW = { t: 'Analyze the results', d: 'Open the <b>Runs</b> tab: one run per model. Open a run for its metric scores, or select several and choose <b>Compare</b> to see the models side by side.', go: LPH('optimizations'), ok: x => opJob(x, 'evaluation', 'COMPLETED') && (x.visited(/^#\/launchpad\/optimizations\/(run|compare)/)) };
+  const S_CLEAN = { t: 'Delete what you no longer need', d: 'Delete the evaluation job and, if you want, the artifacts and the template you created. Deleting a job also removes its runs.', go: LPH('optimizations?tab=jobs'), manual: true };
+
+  const evalItem = (slug, about, learn, extra) => PR.tut(slug, Object.assign({
+    about, learn,
+    paths: { lp: { label: 'SAP AI Launchpad', steps: [S_WS, S_OS, S_ART(EVS, 'prompt-evaluation'), S_TPL(EVS, 'add a System message and a User message'), S_EVAL_JOB, S_EVAL_DONE, S_EVAL_VIEW, S_CLEAN] }, py: { label: 'Python', disabled: CODE_LATER, steps: [] }, bruno: { label: 'Bruno', disabled: CODE_LATER, steps: [] } },
+  }, extra || {}));
+  evalItem('ai-core-genaihub-evaluation', 'Evaluate a prompt across models with your own test data: register the dataset, create a prompt template, choose models and metrics, run the evaluation and compare the scores.',
+    ['How evaluation uses datasets, templates, models and metrics', 'How to read the scores of a run', 'How to compare models']);
+  evalItem('ai-core-genaihub-evaluation-comprehensive', 'The full evaluation flow with every option: prompts from the registry or inline, computed and LLM-as-a-judge metrics, custom metrics, and the analysis of the results.',
+    ['The ways to provide prompts to an evaluation', 'Computed metrics versus LLM-as-a-judge metrics', 'How to create a custom metric evaluator'], {
+      paths: { lp: { label: 'SAP AI Launchpad', steps: [S_WS, S_OS, S_ART(EVS, 'prompt-evaluation'), S_TPL(EVS),
+        { t: 'Look at the metric evaluators', d: 'Open the <b>Metric Evaluators</b> tab. System metrics are either <b>Computed</b> (BLEU, ROUGE, BERT Score, JSON schema match ...) or <b>LLM-as-a-judge</b> (answer relevance, correctness ...). Open one to see what it needs, for example a reference column.', go: LPH('optimizations?tab=metrics'), ok: x => x.visited(/^#\/launchpad\/optimizations\/metric\//) },
+        { t: 'Create a custom metric (optional)', d: 'Choose <b>Create › Metric</b> to write your own LLM-as-a-judge: task, definition, criteria and a rating rubric.', go: LPH('optimizations/new/metric'), manual: true },
+        S_EVAL_JOB, S_EVAL_DONE, S_EVAL_VIEW, S_CLEAN] }, py: { label: 'Python', disabled: CODE_LATER, steps: [] }, bruno: { label: 'Bruno', disabled: CODE_LATER, steps: [] } },
+    });
+  PR.tut('ai-core-genaihub-evaluation-with-grounding', {
+    about: 'Evaluate a RAG workflow: a grounding pipeline over your documents, test questions with reference answers, and an evaluation of the orchestration configuration that uses grounding.',
+    learn: ['How to evaluate an orchestration configuration with grounding', 'Which metrics fit RAG (groundedness, context relevance)'],
+    paths: { lp: { label: 'SAP AI Launchpad', steps: [
+      Object.assign({}, S_WS, { t: 'Open your workspace and the grounding resource group', ok: x => { const a = S.ai || {}; const r = (a.rgs || []).find(g => g.id === a.rg); return !!(a.conn && r && r.grounding); } }),
+      S_OS,
+      { t: 'Create a generic secret', d: `In <b>Generic Secrets</b> add a secret for your document store with the label ${code('ext.ai.sap.com/document-grounding')} = ${code('true')}.`, go: LPH('generic'), ok: x => x.added('gs').some(gsGround) || x.all('gs').some(s => gsGround(s) && s.rg === (S.ai || {}).rg) && x.visited(/^#\/launchpad\/generic/) },
+      { t: 'Create a grounding pipeline', d: 'In <b>Grounding Management</b> choose <b>Create</b> with that secret and the folder with your documents.', go: LPH('grounding'), ok: x => x.added('repo').length > 0 },
+      { t: 'Save an orchestration configuration with grounding', d: 'In <b>Orchestration</b> switch on <b>Grounding</b> with your repository, use the question and the grounding output in the prompt, and <b>Save</b> the configuration.', go: LPH('orchestration'), ok: x => x.added('ocfg').some(o => /grounding/.test(JSON.stringify(o.r.spec || o.c || {}))) || x.added('ocfg').length > 0 && runs(x, e => e.on.grounding) },
+      S_ART(EVS, 'prompt-evaluation'),
+      Object.assign({}, S_EVAL_JOB, { d: 'Choose <b>Create › Evaluation</b>, pick the dataset and your <b>orchestration configuration</b> (the one with grounding) and metrics such as Groundedness and Context Relevance. Create the job.' }),
+      S_EVAL_DONE, S_EVAL_VIEW,
+    ] }, py: { label: 'Python', disabled: CODE_LATER, steps: [] } },
+  });
+  PR.tut('ai-core-genaihub-prompt-optimization', {
+    about: 'Let prompt optimization rewrite a prompt template for a target model: a dataset of inputs with expected JSON outputs, a template, a metric, and an optimization job that returns the improved prompt.',
+    learn: ['How prompt optimization connects the prompt registry, the object store and ML tracking', 'How to prepare a dataset with expected outputs', 'How to review and keep the optimized prompt'],
+    paths: { lp: { label: 'SAP AI Launchpad', steps: [
+      S_WS, S_OS,
+      S_ART('genai-optimizations'),
+      S_TPL('genai-optimizations', 'write the facility request prompt that answers in JSON (urgency, sentiment, categories)'),
+      { t: 'Create the optimization job', d: 'In <b>Optimizations</b> choose <b>Create › Prompt Optimization</b>. Pick the template, the dataset, the metric (for example JSON_Match) and the target model(s). Create; the job starts.', go: LPH('optimizations/new/optimization'), ok: x => opJob(x, 'optimization') },
+      { t: 'Monitor the job', d: 'In the <b>Jobs</b> tab follow the status until <b>Completed</b>. The optimization tries several prompt variants and tracks their scores.', go: LPH('optimizations?tab=jobs'), ok: x => opJob(x, 'optimization', 'COMPLETED') },
+      { t: 'Review the optimized prompt', d: 'Open the result: the optimized template per target model, its score against the original, and the template saved in Prompt Management.', go: LPH('optimizations'), ok: x => opJob(x, 'optimization', 'COMPLETED') && x.visited(/^#\/launchpad\/(optimizations\/(job|run)|prompts)/) },
+    ] }, py: { label: 'Python SDK', disabled: CODE_LATER, steps: [] }, bruno: { label: 'Bruno', disabled: CODE_LATER, steps: [] } },
+  });
+})();

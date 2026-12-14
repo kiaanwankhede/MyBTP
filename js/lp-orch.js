@@ -712,7 +712,8 @@
     const e = ed(); if (busy || runDis(e)) return;
     const m = cur(e); const od = LP.orchDeployment(); const rid = guid(); const inter = {}; const created = Math.floor(Date.now() / 1000);
     e.t.resp = null; e.t.err = null; e.t.trace = null;
-    const fail = (code, loc, msg) => { e.t.err = { code, loc, msg }; e.t.trace = { request_id: rid, code, message: `${code} - ${loc}: ${msg}`, location: loc, intermediate_results: inter }; e.t.nodes = 'error'; return show(e); };
+    const evt = ok => { if (window.PR) PR.emit('orch-run', { ok, rg: ai().rg, model: e.model, on: Object.assign({}, e.on), roles: e.blocks.filter(b => b.content.trim()).map(b => b.role), text: tplText(e).slice(0, 4000), vars: Object.keys(e.defaults || {}), mask: e.mask, fin: e.fin, fout: e.fout, tin: e.tin, tout: e.tout, repos: e.g.repos.length, name: e.name, code: ok ? 200 : (e.t.err || {}).code }); };
+    const fail = (code, loc, msg) => { e.t.err = { code, loc, msg }; setTimeout(() => evt(false), 0); e.t.trace = { request_id: rid, code, message: `${code} - ${loc}: ${msg}`, location: loc, intermediate_results: inter }; e.t.nodes = 'error'; return show(e); };
     if (!od) return fail(404, 'Orchestration', `No running deployment for the scenario orchestration in resource group ${ai().rg}.`);
     if (sizeOf(e) > LIMIT) return fail(413, 'Templating', 'The request is larger than 5.00 MB across all inputs.');
     const vals = {}; inputs(e).forEach(n => { vals[n] = String(valOf(e, n)); });
@@ -771,7 +772,7 @@
     const final = { id: llm.id, object: 'chat.completion', created, model: llm.model, system_fingerprint: '', choices: choices.map((c, i) => ({ index: i, message: msgOf(c), finish_reason: c.finish })), usage: llm.usage };
     e.t.trace = { request_id: rid, intermediate_results: inter, final_result: final };
     e.t.resp = { choices: choices.map(c => ({ text: c.text, tool: c.tool, json: c.json })), pt, rt, cut }; e.t.nodes = 'done';
-    show(e);
+    show(e); evt(true);
   }
   // the pipeline icons light up one after the other, then the response appears
   function show(e) {

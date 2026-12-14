@@ -7,6 +7,7 @@ Products.home = {
     return `<div class="home-hero"><h1>MyBTP · SAP BTP dummy interface</h1><p>A clickable imitation of the SAP BTP screens for learning when you have no real access. Menus, fields and dropdowns follow your SAP notes and public SAP tutorials. Nothing is real: there is no server, the data is made up, and everything you create is kept only in this browser.</p></div>
       <h2>Where to start</h2>
       <div class="cards">
+        ${tile('#/practice', 'education', 'Practice', 'Every SAP tutorial for AI and Joule, done on these screens with checks for each step. Your work and progress sync to your private GitHub repo.')}
         ${tile('#/cockpit', 'cloud', 'BTP Cockpit', 'Global account, directories, subaccounts, entitlements, Service Marketplace, instances and subscriptions, Cloud Foundry, destinations, users, role collections, trust.')}
         ${tile('#/launchpad', 'lab', 'SAP AI Launchpad', 'Workspaces and resource groups, model library, chat, prompt editor, orchestration, prompt management, grounding, AI Core administration, ML operations.')}
         ${tile('#/aicore', 'source-code', 'SAP AI Core API console', 'AI Core has no UI. Get a token and call the REST API (scenarios, configurations, deployments, inference) against the same dummy data.')}
@@ -40,3 +41,4 @@ Products.home = {
 loadState(); (window.AFTER_LOAD || []).forEach(f => { try { f(); } catch (e) { console.error(e); } }); save();
 if (localStorage.getItem('btp-dummy-nolearn')) document.body.classList.add('nolearn');
 render();
+if (window.PRS) PRS.init();

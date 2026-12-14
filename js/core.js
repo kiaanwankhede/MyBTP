@@ -44,7 +44,7 @@ function loadState() {
   try { const raw = localStorage.getItem(STORE_KEY); if (raw) { S = JSON.parse(raw); if (S && S.version === SEED_VERSION) return; } } catch (e) { /* ignore */ }
   S = seedState();
 }
-function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* private mode */ } }
+function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* private mode */ } if (window.PRS) PRS.changed(); }
 function resetState() { localStorage.removeItem(STORE_KEY); S = seedState(); (window.AFTER_LOAD || []).forEach(f => { try { f(); } catch (e) { console.error(e); } }); save(); }
 function commit(msg) { save(); render(); if (msg) toast(msg); }
 
@@ -101,6 +101,7 @@ function render() {
   fioriAfterRender(main, P, ctx);
   if (page.after) page.after();
   if (jctx) Joule.fab(jctx); else Joule.hide();
+  if (window.PR) PR.onRender(ctx);
 }
 function navSig(items) { return items.map(i => [i.sect, i.label, i.href, !!i.disabled, i.children && navSig(i.children)]); }
 function activeNav(items, ctx) {
@@ -196,6 +197,7 @@ const SWITCH = [
   { t: 'Integration Suite', s: 'Cloud Integration, APIs', i: 'combine', h: '#/integration-suite' },
   { t: 'Joule Studio', s: 'New edition', i: 'da', h: '#/joule-studio' },
   { t: 'Joule', s: 'Chat', i: 'discussion', h: '#/joule' },
+  { t: 'Practice', s: 'SAP tutorials with checks', i: 'learning-assistant', h: '#/practice' },
   { t: 'MyBTP start', s: 'Learning paths', i: 'education', h: '#/' },
 ];
 function openSwitcher(opener) {

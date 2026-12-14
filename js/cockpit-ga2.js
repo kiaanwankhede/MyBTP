@@ -159,6 +159,13 @@
       feats: ['Ready-made command catalogs for SAP BTP', 'Schedule and trigger commands', 'Inputs for credentials'],
       comps: [['automation-pilot', 'standard', 'subscription']], admin: ['AutomationPilot_Admin'], dev: ['AutomationPilot_User'],
       res: [['SAP Automation Pilot documentation', DOC('automation-pilot')]] },
+    { id: 'aicore', cat: 'Artificial Intelligence', icon: 'ai', name: 'Set Up Account for SAP AI Core',
+      ov: 'Creates an SAP AI Core service instance with the plan you choose, and a service key. With the key, SAP AI Launchpad, Postman, the SAP AI Core SDK or the SAP Cloud SDK for AI connect to the instance. With plan extended, an orchestration deployment is ready in the default resource group.',
+      feats: ['Generative AI hub with plan extended: partner and SAP models, orchestration, grounding', 'Training and serving of your own models (standard and extended)', 'Service key with the AI API URL and OAuth client'],
+      comps: [['aicore', 'extended', 'instance', 1]], compsFor: v => [['aicore', v.aiPlan || 'extended', 'instance', 1]],
+      extra: { title: 'Configure Service', fields: [{ name: 'aiPlan', label: 'Plan', type: 'select', req: true, placeholder: false, value: 'extended', options: [{ v: 'extended', l: 'extended' }, { v: 'standard', l: 'standard' }, { v: 'free', l: 'free' }], hint: 'extended includes the generative AI hub. standard is for your own models only. free is limited and has no generative AI hub.' }] },
+      admin: [], dev: [],
+      res: [['SAP AI Core documentation', DOC('sap-ai-core')], ['Tutorial: Set up generative AI hub in SAP AI Core', 'https://developers.sap.com/tutorials/ai-core-genaihub-provisioning.html']] },
     { id: 'ai', cat: 'Artificial Intelligence', icon: 'ai', name: 'Set Up Account for SAP AI Launchpad',
       ov: 'Creates an SAP AI Core instance (plan extended, with the generative AI hub) and a service key, subscribes to SAP AI Launchpad and assigns the generative AI hub role collections.',
       feats: ['Generative AI hub: model library, chat, prompt editor, orchestration', 'Connection from SAP AI Launchpad to SAP AI Core', 'ML operations'],
@@ -271,13 +278,14 @@
     let sa = v.scn === 'existing' ? SA(v.sa) : null;
     if (!sa) work.push([`Create subaccount ${v.saName}`, () => { sa = C.newSa({ name: v.saName, desc: `Created by booster ${b.name}`, region: v.region, subdomain: v.subdomain, parent: '', prod: false, beta: false, labels: [] }); }]);
     const spaceName = () => v.spacePick || v.space;
-    b.comps.forEach(([t, p, k, q]) => work.push([`Assign entitlement ${svc(t).name} (${p})`, () => { if (!sa.ents.some(e => e.svc === t && e.plan === p && C.entKind(e) === k)) sa.ents.push({ svc: t, plan: p, kind: k, qty: k === 'subscription' ? null : (q || 1) }); else { const e = sa.ents.find(e => e.svc === t && e.plan === p); if (k !== 'subscription' && (e.qty || 0) < (q || 1)) e.qty = q || 1; } }]));
+    const comps = b.compsFor ? b.compsFor(v) : b.comps;
+    comps.forEach(([t, p, k, q]) => work.push([`Assign entitlement ${svc(t).name} (${p})`, () => { if (!sa.ents.some(e => e.svc === t && e.plan === p && C.entKind(e) === k)) sa.ents.push({ svc: t, plan: p, kind: k, qty: k === 'subscription' ? null : (q || 1) }); else { const e = sa.ents.find(e => e.svc === t && e.plan === p); if (k !== 'subscription' && (e.qty || 0) < (q || 1)) e.qty = q || 1; } }]));
     if (b.cf) {
       work.push(['Enable Cloud Foundry environment', () => { if (!sa.cf) { sa.cf = { org: v.org, orgId: guid(), api: `https://api.cf.${sa.region}.hana.ondemand.com`, memory: 1024, spaces: [] }; if (!sa.ents.some(e => e.svc === 'cloudfoundry' && e.plan === 'standard')) sa.ents.push({ svc: 'cloudfoundry', plan: 'standard', kind: 'environment', qty: 1 }); } }]);
       work.push([`Create space ${v.spacePick || v.space}`, () => { if (!sa.cf.spaces.some(s => s.name === spaceName())) sa.cf.spaces.push({ name: spaceName(), apps: [], members: [{ email: S.me.email, roles: ['Space Manager', 'Space Developer'] }] }); }]);
     }
-    b.comps.filter(c => c[2] === 'subscription').forEach(([t, p]) => work.push([`Subscribe to ${svc(t).name}`, () => { if (!sa.subs.some(x => x.svc === t)) { sa.subs.push({ svc: t, plan: p, status: 'Subscribed', created: now(), url: `https://${sa.subdomain}.${t}.cfapps.${sa.region}.hana.ondemand.com` }); C.addAppRcs(sa, t); } }]));
-    b.comps.filter(c => c[2] === 'instance').forEach(([t, p]) => {
+    comps.filter(c => c[2] === 'subscription').forEach(([t, p]) => work.push([`Subscribe to ${svc(t).name}`, () => { if (!sa.subs.some(x => x.svc === t)) { sa.subs.push({ svc: t, plan: p, status: 'Subscribed', created: now(), url: `https://${sa.subdomain}.${t}.cfapps.${sa.region}.hana.ondemand.com` }); C.addAppRcs(sa, t); } }]));
+    comps.filter(c => c[2] === 'instance').forEach(([t, p]) => {
       const name = t === 'abap' ? `abap-${(v.sid || 'h01').toLowerCase()}` : t === 'aicore' ? 'default_aicore' : `${t}-instance`;
       work.push([`Create service instance ${name}`, () => { if (!sa.insts.some(i => i.svc === t && i.plan === p)) sa.insts.push({ id: guid(), name, svc: t, plan: p, env: b.cf ? 'Cloud Foundry' : 'Other', space: b.cf ? spaceName() : '', status: 'Created', created: now(), keys: [], bindings: [], params: t === 'abap' ? { sap_system_name: v.sid, admin_email: v.abapAdmin, size_of_runtime: +v.acu, size_of_persistence: +v.hcu } : undefined }); }]);
       work.push([`Create service key for ${name}`, () => { const i = sa.insts.find(x => x.svc === t && x.plan === p); if (i && !i.keys.length) i.keys.push({ name: `${name}-key`, created: now(), json: C.keyJson(t, sa) }); }]);
@@ -296,7 +304,7 @@
         ${i === work.length ? `<ui5-message-strip design="Positive" hide-close-button style="margin-top:1rem">The booster finished. Subaccount <b>${esc(sa.name)}</b> is set up.</ui5-message-strip>` : ''}</div>
         <div slot="footer" class="dlg-foot">${i === work.length ? btn('Navigate to Subaccount', () => { close(); go(C.saH(sa)); }, 'primary') + btn('Close', close, 'ghost') : btn('Close', close, 'ghost', 'disabled')}</div>`;
     };
-    const tick = () => { if (i >= work.length) { save(); C.notify(`Booster finished: ${b.name}`, `Subaccount ${sa.name} is set up.`, 'Low'); draw(); render(); return; } work[i][1](); i++; draw(); setTimeout(tick, 450); };
+    const tick = () => { if (i >= work.length) { save(); C.notify(`Booster finished: ${b.name}`, `Subaccount ${sa.name} is set up.`, 'Low'); render(); draw(); if (window.PR) PR.emit('booster', { id: b.id, sa: sa.id }); return; } work[i][1](); i++; draw(); setTimeout(tick, 450); };
     draw(); setTimeout(tick, 450);
   }
 

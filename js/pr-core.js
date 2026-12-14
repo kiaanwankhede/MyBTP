@@ -1,0 +1,288 @@
+/* Practice: SAP tutorials and challenges that run on the MyBTP screens.
+   - A catalog page (#/practice) lists every SAP tutorial for AI and Joule by skill area, with your progress.
+   - Starting an item opens a side panel that stays open on the real screens. It shows the steps (in short form,
+     with a link to SAP's own page) and turns each step green when MyBTP sees it done in its data.
+   - Progress is kept apart from the MyBTP data (localStorage key mybtp-practice), so "Reset dummy data" keeps it.
+   How checks work: when an item starts, PR.snap() records what exists (subaccounts, instances, keys, deployments,
+   templates ...). A step's ok(x) then looks for things added since (x.added('key')), for screens visited
+   (x.visited(/regex/)) or for events the screens report (x.did('orch-run', e => ...)). A step that was seen done
+   stays done. */
+'use strict';
+(function () {
+  const PR = window.PR = { items: {}, steps: {} };
+  const LS = 'mybtp-practice';
+  const AREA = id => PR_AREAS.find(a => a.id === id) || { id, t: id, icon: 'course-book' };
+  const CAT = slug => PR_CAT.find(c => c[0] === slug);
+  PR.AREA = AREA;
+  PR.url = slug => `https://developers.sap.com/tutorials/${slug}.html`;
+
+  /* ---------- progress store ---------- */
+  function loadP() { try { const p = JSON.parse(localStorage.getItem(LS)); if (p && p.items) return p; } catch (e) { /* ignore */ } return { v: 1, items: {}, active: null, open: false, u: 0 }; }
+  PR.P = loadP();
+  PR.saveP = quiet => { PR.P.u = Date.now(); try { localStorage.setItem(LS, JSON.stringify(PR.P)); } catch (e) { /* full */ } if (!quiet && window.PRS) PRS.changed(); };
+  PR.setP = p => { PR.P = p && p.items ? p : loadP(); PR.saveP(true); };
+  const rec = id => PR.P.items[id] || (PR.P.items[id] = { st: 'new', done: {}, u: Date.now() });
+  PR.rec = rec;
+  PR.status = id => { const r = PR.P.items[id]; return !r ? 'new' : r.st; };
+
+  /* ---------- what exists in the dummy data, for "added since the start" checks ---------- */
+  const A = () => S.ai || {};
+  const COL = {
+    sa: () => S.subaccounts.map(s => [s.id, s]),
+    ent: () => S.subaccounts.flatMap(s => (s.ents || []).map(e => [`${s.id}|${e.svc}|${e.plan}`, { sa: s, e }])),
+    inst: () => S.subaccounts.flatMap(s => (s.insts || []).map(i => [i.id, { sa: s, i }])),
+    key: () => S.subaccounts.flatMap(s => (s.insts || []).flatMap(i => (i.keys || []).map(k => [`${i.id}|${k.name}`, { sa: s, i, k }]))),
+    sub: () => S.subaccounts.flatMap(s => (s.subs || []).map(x => [`${s.id}|${x.svc}`, { sa: s, x }])),
+    conn: () => (A().connections || []).map(c => [c.id, c]),
+    rg: () => (A().rgs || []).map(r => [r.id, r]),
+    cfg: () => (A().configs || []).map(c => [c.id, c]),
+    dep: () => (A().deployments || []).map(d => [d.id, d]),
+    tpl: () => (A().templates || []).flatMap(t => (t.revs && t.revs.length ? t.revs : [{ id: 'r0' }]).map((r, i) => [`${t.tid || t.name}|${t.version}|${t.scenario}|${r.id || i}`, { t, r }])),
+    ocfg: () => (A().orchCfgs || []).flatMap(c => (c.revs || []).map(r => [`${c.cid}|${r.id}`, { c, r }])),
+    repo: () => (A().repos || []).map(r => [r.id, r]),
+    job: () => (A().optJobs || []).map(j => [j.id, j]),
+    ds: () => (A().datasets || []).map(d => [d.id, d]),
+    exe: () => (A().executions || []).map(e => [e.id, e]),
+    os: () => (A().osSecrets || []).map(s => [`${s.name}|${s.rg}`, s]),
+    gs: () => (A().genericSecrets || []).map(s => [`${s.name}|${s.rg}`, s]),
+    git: () => (A().gitRepos || []).map(r => [r.url || r.name, r]),
+    app: () => (A().apps || []).map(r => [r.name, r]),
+    opart: () => ((A().op || {}).artifacts || []).map(r => [r.id, r]),
+    opjob: () => ((A().op || {}).jobs || []).map(r => [r.id, r]),
+    opmet: () => ((A().op || {}).metrics || []).map(r => [r.id, r]),
+  };
+  const safe = f => { try { return f() || []; } catch (e) { return []; } };
+  PR.COL = COL;
+  PR.snap = () => Object.fromEntries(Object.entries(COL).map(([k, f]) => [k, safe(f).map(x => x[0])]));
+  PR.all = k => safe(COL[k]).map(x => x[1]);
+
+  /* ---------- items ---------- */
+  // a tutorial item: title, area, minutes and link come from the catalog; steps are MyBTP's short form of SAP's steps
+  PR.tut = (slug, def) => {
+    const c = CAT(slug) || [slug, def.area || 'setup', def.title || slug, 0, 0];
+    PR.items[slug] = Object.assign({ id: slug, kind: 'tutorial', area: c[1], title: c[2], mins: c[3], url: PR.url(slug) }, def);
+  };
+  PR.chal = (id, def) => { PR.items[id] = Object.assign({ id, kind: 'challenge' }, def); };
+  PR.item = id => PR.items[id];
+  PR.list = () => PR_CAT.map(c => PR.items[c[0]] || { id: c[0], kind: 'tutorial', area: c[1], title: c[2], mins: c[3], url: PR.url(c[0]), planned: true, nsteps: c[4] })
+    .concat(Object.values(PR.items).filter(i => i.kind === 'challenge'));
+  const stepsOf = (it, r) => { r = r || PR.P.items[it.id] || {}; if (it.paths) { const p = it.paths[r.path] || Object.values(it.paths)[0]; return p.steps; } return it.steps || []; };
+  PR.stepsOf = stepsOf;
+
+  /* ---------- checking ---------- */
+  function ctxOf(it, r) {
+    const b = r.base || {};
+    return {
+      b, r, it,
+      added: k => safe(COL[k]).filter(([id]) => !(b[k] || []).includes(id)).map(x => x[1]),
+      all: PR.all,
+      visited: re => (r.vis || []).some(h => re.test(h)),
+      did: (t, f) => (r.ev || []).some(e => e.t === t && (!f || f(e))),
+      evs: t => (r.ev || []).filter(e => e.t === t),
+      since: iso => iso && r.started && iso >= r.started,
+      // subaccounts the learner works in: added since the start, then the ones whose pages were visited (latest first)
+      sas: () => { const ids = safe(COL.sa).filter(([id]) => !(b.sa || []).includes(id)).map(x => x[0]);
+        (r.ev || []).filter(e => e.t === 'booster' && e.sa).reverse().forEach(e => { if (!ids.includes(e.sa)) ids.push(e.sa); });
+        (r.vis || []).slice().reverse().forEach(h => { const m = /^#\/cockpit\/sa\/([^/?]+)/.exec(h); if (m && !ids.includes(m[1])) ids.push(m[1]); });
+        return ids.map(id => S.subaccounts.find(s => s.id === id)).filter(Boolean); },
+      // the orchestration draft of the selected workspace (connection and resource group) in AI Launchpad
+      draft: () => { const a = A(); return (a.oe || {})[`${a.conn}/${a.rg}`] || null; },
+    };
+  }
+  PR.ctx = id => { const it = PR.items[id]; return ctxOf(it, rec(id)); };
+  // evaluate the active item; steps seen done stay done
+  PR.check = (manual) => {
+    const id = PR.P.active; const it = id && PR.items[id]; if (!it) return;
+    const r = rec(id); if (r.st !== 'active') return;
+    const x = ctxOf(it, r); const steps = stepsOf(it, r); let changed = false;
+    steps.forEach((s, i) => {
+      if (r.done[i] || s.manual || !s.ok) return;
+      let ok = false; try { ok = !!s.ok(x); } catch (e) { ok = false; }
+      if (ok) { r.done[i] = new Date().toISOString(); changed = true; if (!manual) toast(`Step done: ${s.t}`); }
+    });
+    if (steps.length && steps.every((s, i) => r.done[i])) { r.st = 'done'; r.fin = new Date().toISOString(); changed = true; setTimeout(() => toast(`${it.kind === 'tutorial' ? 'Tutorial' : 'Challenge'} complete: ${it.title}`), 400); }
+    if (changed) { r.u = Date.now(); PR.saveP(); }
+    if (changed || manual) PR.draw();
+    if (manual) { const left = steps.filter((s, i) => !r.done[i]); if (left.length && r.st === 'active') toast(`Not done yet: ${left[0].t}`); }
+  };
+  PR.emit = (t, data) => {
+    const id = PR.P.active; if (!id || !PR.items[id]) return; const r = rec(id); if (r.st !== 'active') return;
+    r.ev = (r.ev || []).concat([Object.assign({ t, at: new Date().toISOString() }, data || {})]).slice(-60); PR.saveP(true);
+    setTimeout(() => PR.check(), 50);
+  };
+  PR.onRender = ctx => {
+    const id = PR.P.active; if (id && PR.items[id]) { const r = rec(id); if (r.st === 'active' && ctx && ctx.hash && !(r.vis || []).includes(ctx.hash)) { r.vis = (r.vis || []).concat([ctx.hash]).slice(-150); PR.saveP(true); } }
+    PR.check(); PR.draw();
+  };
+
+  /* ---------- start, reset, leave ---------- */
+  PR.start = (id, path) => {
+    const it = PR.items[id]; if (!it) return;
+    const go1 = () => {
+      const r = PR.P.items[id] = { st: 'active', done: {}, started: new Date().toISOString(), base: PR.snap(), path: path || (it.paths ? Object.keys(it.paths)[0] : null), vis: [], ev: [], hints: 0, u: Date.now() };
+      PR.P.active = id; PR.P.open = true; PR.saveP();
+      if (it.onStart) try { it.onStart(ctxOf(it, r)); } catch (e) { console.error(e); }
+      const first = stepsOf(it, r)[0]; PR.draw();
+      if (first && first.go && typeof first.go === 'string') go(first.go); else if (it.go) go(it.go); else render();
+    };
+    const r0 = PR.P.items[id];
+    if (r0 && r0.st === 'active' && Object.keys(r0.done || {}).length) return confirmDlg('Start Again', `Start <b>${esc(it.title)}</b> again? The steps you finished are cleared. What you built in MyBTP stays.`, go1, 'Start Again');
+    go1();
+  };
+  PR.resume = id => { PR.P.active = id; PR.P.open = true; PR.saveP(); PR.draw(); PR.check(); };
+  PR.reset = id => confirmDlg('Reset This Item', 'Clear the progress of this item? What you built in MyBTP stays; delete it on the screens if you want a clean start.', () => { delete PR.P.items[id]; if (PR.P.active === id) PR.P.active = null; PR.saveP(); PR.draw(); render(); toast('Progress cleared'); }, 'Reset', true);
+  PR.markDone = (id, i) => { const r = rec(id); r.done[i] = new Date().toISOString(); r.u = Date.now(); PR.saveP(); PR.check(true); };
+  PR.close = () => { PR.P.open = false; PR.saveP(true); PR.draw(); };
+
+  /* ---------- side panel and launcher (outside #app, so page renders keep them) ---------- */
+  let panel = null; let launcher = null; let lastHtml = '';
+  function ensureDom() {
+    if (!launcher) {
+      launcher = document.createElement('button'); launcher.className = 'pr-launch'; launcher.type = 'button';
+      launcher.addEventListener('click', () => { if (PR.P.active && PR.items[PR.P.active]) { PR.P.open = true; PR.saveP(true); PR.draw(); } else go('#/practice'); });
+      document.body.appendChild(launcher);
+    }
+    if (!panel) {
+      panel = document.createElement('aside'); panel.className = 'pr-panel'; panel.setAttribute('aria-label', 'Practice');
+      panel.addEventListener('click', onPanelClick); document.body.appendChild(panel);
+    }
+  }
+  function onPanelClick(e) {
+    const el = e.target.closest('[data-pr]'); if (!el) return;
+    const [act, arg] = el.dataset.pr.split(':'); const id = PR.P.active;
+    if (act === 'min') PR.close();
+    else if (act === 'go') { const s = stepsOf(PR.items[id])[+arg]; if (s && s.go) { if (typeof s.go === 'function') s.go(PR.ctx(id)); else go(s.go); } }
+    else if (act === 'check') PR.check(true);
+    else if (act === 'mark') PR.markDone(id, +arg);
+    else if (act === 'open') { const r = rec(id); r.openStep = +arg; PR.saveP(true); PR.draw(); }
+    else if (act === 'hint') { const r = rec(id); r.hints = Math.max(r.hints || 0, +arg); r.u = Date.now(); PR.saveP(); PR.draw(); }
+    else if (act === 'reset') PR.reset(id);
+    else if (act === 'cat') go('#/practice');
+    else if (act === 'item') go(`#/practice/item/${id}`);
+    else if (act === 'leave') { PR.P.active = null; PR.saveP(true); PR.draw(); }
+  }
+  const ICON_OK = '<ui5-icon name="sys-enter-2" class="pr-ok"></ui5-icon>'; const ICON_TODO = '<ui5-icon name="circle-task" class="pr-todo"></ui5-icon>';
+  PR.draw = () => {
+    ensureDom();
+    const id = PR.P.active; const it = id && PR.items[id];
+    const r = it ? rec(id) : null;
+    const open = !!(it && PR.P.open);
+    document.body.classList.toggle('pr-open', open);
+    const steps = it ? stepsOf(it, r) : []; const nDone = steps.filter((s, i) => r.done[i]).length;
+    launcher.innerHTML = `<ui5-icon name="education"></ui5-icon><span>${it ? `Practice · ${nDone}/${steps.length}` : 'Practice'}</span>`;
+    launcher.hidden = open || /^#\/practice/.test(location.hash) && !it;
+    if (!open) { if (lastHtml) { panel.innerHTML = ''; lastHtml = ''; } panel.hidden = true; return; }
+    panel.hidden = false;
+    const cur = r.openStep != null && !r.done[r.openStep] ? r.openStep : steps.findIndex((s, i) => !r.done[i]);
+    const pct = steps.length ? Math.round(nDone / steps.length * 100) : 0;
+    const step = (s, i) => {
+      const done = !!r.done[i]; const isCur = i === cur;
+      return `<li class="pr-step ${done ? 'done' : ''} ${isCur ? 'cur' : ''}">
+        <div class="pr-sh" data-pr="open:${i}">${done ? ICON_OK : ICON_TODO}<span class="pr-n">${i + 1}</span><span class="pr-st">${esc(s.t)}</span></div>
+        ${isCur ? `<div class="pr-sd">${s.d || ''}${s.note ? `<div class="pr-note">${s.note}</div>` : ''}
+          <div class="pr-sa">${s.go ? `<ui5-button design="Emphasized" icon="navigation-right-arrow" icon-end data-pr="go:${i}">Take Me There</ui5-button>` : ''}
+          ${s.manual || !s.ok ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">Mark as Done</ui5-button>` : ''}</div></div>` : ''}</li>`;
+    };
+    const hints = it.kind === 'challenge' ? (() => {
+      const hs = it.hints || []; const n = Math.min(r.hints || 0, hs.length);
+      return `<div class="pr-hints">${hs.slice(0, n).map((h, i) => `<div class="pr-hint"><b>Hint ${i + 1}</b> ${h}</div>`).join('')}
+        ${n < hs.length ? `<ui5-button design="Transparent" icon="lightbulb" data-pr="hint:${n + 1}">${n === hs.length - 1 ? 'Show Full Steps' : `Show Hint ${n + 1}`}</ui5-button>` : ''}</div>`;
+    })() : '';
+    const html = `<div class="pr-ph"><div class="pr-pt"><span class="pr-kind">${it.kind === 'tutorial' ? 'SAP tutorial' : 'Challenge'} · ${esc(AREA(it.area).t)}</span>
+        <ui5-button design="Transparent" icon="minimize" tooltip="Hide the panel (your progress stays)" data-pr="min"></ui5-button></div>
+        <h2 data-pr="item">${esc(it.title)}</h2>
+        ${it.url ? `<a class="pr-src" href="${esc(it.url)}" target="_blank" rel="noopener">Open SAP's tutorial <ui5-icon name="action"></ui5-icon></a>` : ''}
+        <div class="pr-prog"><ui5-progress-indicator value="${pct}" display-value="${nDone} of ${steps.length} steps" ${r.st === 'done' ? 'value-state="Positive"' : ''}></ui5-progress-indicator></div></div>
+      <div class="pr-pb">
+        ${r.st === 'done' ? `<ui5-message-strip design="Positive" hide-close-button>Done on ${esc(fmtDate(r.fin))}. Well done.</ui5-message-strip>` : ''}
+        ${it.goal ? `<div class="pr-goal"><b>Goal</b> ${it.goal}</div>` : ''}
+        ${it.intro && r.st !== 'done' ? `<div class="pr-intro">${it.intro}</div>` : ''}
+        ${hints}
+        <ol class="pr-steps">${steps.map(step).join('')}</ol>
+      </div>
+      <div class="pr-pf"><ui5-button design="Emphasized" icon="refresh" data-pr="check" ${r.st === 'done' ? 'disabled' : ''}>Check</ui5-button>
+        <ui5-button design="Transparent" icon="list" data-pr="cat">All Practice</ui5-button><span class="grow"></span>
+        <ui5-button design="Transparent" icon="reset" tooltip="Reset this item" data-pr="reset"></ui5-button>
+        ${r.st === 'done' ? '<ui5-button design="Transparent" icon="decline" tooltip="Close this item" data-pr="leave"></ui5-button>' : ''}</div>
+      <div class="pr-sync small muted">${window.PRS ? PRS.statusText() : ''}</div>`;
+    if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; }
+  };
+  setInterval(() => { if (PR.P.active && !document.hidden) PR.check(); }, 2000);
+
+  /* ---------- catalog pages ---------- */
+  const U = PR.ui = { q: '', kind: 'all', st: 'all' };
+  const stLabel = it => { if (it.planned) return ['Coming to MyBTP', 'None']; const s = PR.status(it.id); return s === 'done' ? ['Done', 'Positive'] : s === 'active' ? ['In progress', 'Information'] : ['Not started', 'None']; };
+  const areaStats = a => { const l = PR.list().filter(i => i.area === a.id); const ready = l.filter(i => !i.planned); return { n: l.length, ready: ready.length, done: ready.filter(i => PR.status(i.id) === 'done').length }; };
+  function nav(ctx) {
+    const items = [{ label: 'All Practice', icon: 'education', href: '#/practice', match: '#/practice' }];
+    items.push({ sect: 'Skill Areas' });
+    PR_AREAS.forEach(a => items.push({ label: a.t, icon: a.icon, href: `#/practice/area/${a.id}` }));
+    items.push({ label: 'Sync and Backup', icon: 'synchronize', href: '#/practice/sync', fixed: true });
+    return items;
+  }
+  function card(it) {
+    const [st, sd] = stLabel(it); const r = PR.P.items[it.id]; const steps = it.planned ? it.nsteps : stepsOf(it, r).length;
+    const nd = r ? Object.keys(r.done || {}).length : 0;
+    return `<div class="pr-card ${it.planned ? 'planned' : ''}" ${it.planned ? '' : `data-cb="${cb(() => go(`#/practice/item/${it.id}`))}"`}>
+      <div class="pr-ct"><ui5-icon name="${AREA(it.area).icon}"></ui5-icon><span class="pr-ck">${it.kind === 'tutorial' ? 'SAP tutorial' : 'Challenge'}</span><span class="grow"></span><ui5-tag design="${sd === 'None' ? 'Neutral' : sd}" hide-state-icon>${st}</ui5-tag></div>
+      <div class="pr-cn">${esc(it.title)}</div>
+      <div class="pr-cm small muted">${steps ? plural(steps, 'step') : ''}${it.mins ? ` · about ${it.mins} min` : ''}${r && r.st === 'active' ? ` · ${nd} done` : ''}</div>
+      ${it.planned ? `<a class="small" href="${esc(it.url)}" target="_blank" rel="noopener">Read on SAP's site</a>` : ''}</div>`;
+  }
+  function listView(area) {
+    let list = PR.list().filter(i => !area || i.area === area.id);
+    const q = U.q.toLowerCase();
+    if (q) list = list.filter(i => i.title.toLowerCase().includes(q));
+    if (U.kind !== 'all') list = list.filter(i => i.kind === U.kind);
+    if (U.st === 'ready') list = list.filter(i => !i.planned); else if (U.st === 'active') list = list.filter(i => PR.status(i.id) === 'active'); else if (U.st === 'done') list = list.filter(i => PR.status(i.id) === 'done');
+    list.sort((a, b) => (!!a.planned - !!b.planned));
+    return `<div class="toolbar pr-tb">${searchBox(U.q, v => { U.q = v; render(); }, 'Search practice')}
+      <ui5-segmented-button data-chg="${cb(el => { U.kind = el.selectedItems[0].dataset.v; render(); })}">${[['all', 'All'], ['tutorial', 'SAP Tutorials'], ['challenge', 'Challenges']].map(([v, l]) => `<ui5-segmented-button-item data-v="${v}" ${U.kind === v ? 'selected' : ''}>${l}</ui5-segmented-button-item>`).join('')}</ui5-segmented-button>
+      <ui5-select class="pr-stsel" data-chg="${cb(el => { U.st = el.selectedOption.dataset.v; render(); })}">${[['all', 'Any status'], ['ready', 'Ready in MyBTP'], ['active', 'In progress'], ['done', 'Done']].map(([v, l]) => `<ui5-option data-v="${v}" ${U.st === v ? 'selected' : ''}>${l}</ui5-option>`).join('')}</ui5-select>
+      <span class="grow"></span><span class="small muted">${plural(list.length, 'item')}</span></div>
+      ${list.length ? `<div class="pr-cards">${list.map(card).join('')}</div>` : illus('NoSearchResults', 'Nothing found', 'Try another search or filter.')}`;
+  }
+  function home() {
+    const all = PR.list(); const ready = all.filter(i => !i.planned); const done = ready.filter(i => PR.status(i.id) === 'done');
+    const act = PR.P.active && PR.items[PR.P.active];
+    const tiles = PR_AREAS.map(a => { const s = areaStats(a); return `<div class="pr-at" data-cb="${cb(() => go(`#/practice/area/${a.id}`))}"><ui5-icon name="${a.icon}"></ui5-icon><div class="pr-atn">${esc(a.t)}</div>
+      <div class="small muted">${s.ready ? `${s.done} of ${s.ready} done` : 'Coming to MyBTP'} · ${plural(s.n, 'tutorial')}</div>
+      <ui5-progress-indicator value="${s.ready ? Math.round(s.done / s.ready * 100) : 0}" hide-value></ui5-progress-indicator></div>`; }).join('');
+    return `<div class="pr-hero"><h1>Practice</h1><p>Every SAP tutorial for AI and Joule, done on the MyBTP screens. Start one and a panel on the right shows the steps; each step turns green when MyBTP sees it done. ${ready.length} of ${all.length} tutorials work in MyBTP today; the others are listed with a link to SAP's page until their screens are built.</p>
+      <div class="pr-kpi"><div><b>${done.length}</b><span>done</span></div><div><b>${ready.length - done.length}</b><span>ready to do</span></div><div><b>${all.length - ready.length}</b><span>coming</span></div>
+      <div class="pr-kpis">${window.PRS ? PRS.statusText() : ''} <a href="#/practice/sync">Sync and backup</a></div></div></div>
+      ${act ? `<ui5-message-strip design="Information" hide-close-button>In progress: <b>${esc(act.title)}</b>. <a href="javascript:void 0" data-cb="${cb(() => PR.resume(act.id))}">Show the panel</a></ui5-message-strip>` : ''}
+      <h2 class="sect">Skill Areas</h2><div class="pr-areas">${tiles}</div>
+      <h2 class="sect">All Items</h2>${listView(null)}`;
+  }
+  function areaPage(a) {
+    const s = areaStats(a);
+    return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: a.t }])}${head(esc(a.t), '', `${esc(a.s)} · ${s.ready} of ${s.n} ready in MyBTP`)}${listView(a)}`;
+  }
+  function itemPage(it) {
+    const r = PR.P.items[it.id]; const st = PR.status(it.id);
+    const pathSel = it.paths ? `<div class="field"><ui5-label>Way to do it</ui5-label><ui5-select id="prPath">${Object.entries(it.paths).map(([k, p]) => `<ui5-option value="${k}" ${p.disabled ? 'disabled' : ''} ${(r && r.path === k) ? 'selected' : ''}>${esc(p.label)}${p.disabled ? ` (${esc(p.disabled)})` : ''}</ui5-option>`).join('')}</ui5-select></div>` : '';
+    const steps = stepsOf(it, r);
+    const startBtn = st === 'active' ? btn('Continue', () => { PR.resume(it.id); const i = steps.findIndex((s, n) => !r.done[n]); const s = steps[i]; if (s && typeof s.go === 'string') go(s.go); }, 'primary') + btn('Start Again', () => PR.start(it.id, ($('#prPath') || {}).value), 'ghost')
+      : btn(st === 'done' ? 'Do It Again' : 'Start', () => PR.start(it.id, ($('#prPath') || {}).value), 'primary');
+    return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: AREA(it.area).t, href: `#/practice/area/${it.area}` }, { label: it.title }])}
+      ${head(esc(it.title), startBtn + (r ? btn('Reset', () => PR.reset(it.id), 'ghost') : ''), `${it.kind === 'tutorial' ? 'SAP tutorial' : 'Challenge'} · ${esc(AREA(it.area).t)}${it.mins ? ` · about ${it.mins} min` : ''}`)}
+      <div class="grid2"><div class="card">
+        ${it.kind === 'tutorial' ? `<p>${it.about || ''}</p><p><a href="${esc(it.url)}" target="_blank" rel="noopener">Open the tutorial on developers.sap.com</a> for the full text and pictures. The steps here are MyBTP's short form of it.</p>` : `<p><b>Goal.</b> ${it.goal}</p>`}
+        ${it.learn ? `<h3>You will learn</h3><ul>${it.learn.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+        ${it.intro ? `<ui5-message-strip design="Information" hide-close-button>${it.intro}</ui5-message-strip>` : ''}
+        ${pathSel}</div>
+      <div class="card"><h3 style="margin-top:0">Steps</h3><ol class="pr-list">${steps.map((s, i) => `<li class="${r && r.done[i] ? 'done' : ''}">${r && r.done[i] ? ICON_OK : ICON_TODO} ${esc(s.t)}</li>`).join('')}</ol></div></div>`;
+  }
+  Products.practice = {
+    title: 'Practice', shell: 'classic', homeHash: '#/practice',
+    nav,
+    page: ctx => {
+      const [kind, id] = ctx.parts;
+      if (kind === 'area') { const a = PR_AREAS.find(x => x.id === id); if (a) return areaPage(a); }
+      if (kind === 'item') { const it = PR.items[id]; if (it) return itemPage(it); return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: id }])}${illus('NoData', 'Not in MyBTP yet', 'This tutorial is planned. Read it on SAP\'s site meanwhile.', `<ui5-button data-cb="${cb(() => window.open(PR.url(id), '_blank', 'noopener'))}">Open SAP's Tutorial</ui5-button>`)}`; }
+      if (kind === 'sync' && window.PRS) return PRS.page();
+      return home();
+    },
+  };
+})();

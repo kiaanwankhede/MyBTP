@@ -9,7 +9,7 @@ Every screen of MyBTP, how closely it follows the real SAP screen, where its det
 
 **Sources used throughout:** SAP Help Portal deliverables (read through help.sap.com/http.svc), SAP tutorials (developers.sap.com), SAP Learning, and the real screenshots in the MyNotes books `sap-btp`, `sap-ai` and `sap-joule`.
 
-Tests: `node tests/flows.js [filter]` (78 tests). The filter is any part of a test name below.
+Tests: `node tests/flows.js [filter]` (79 tests). The filter is any part of a test name below.
 
 ## BTP Cockpit: global account and directories
 
@@ -176,4 +176,11 @@ Tests: `node tests/flows.js [filter]` (78 tests). The filter is any part of a te
 - Business Application Studio: Java runtime, Fiori generator, debugger, Storyboard and graphical CDS modeler, SQL console tab.
 - Database Explorer: the statement help side panel (Statement/Syntax, Tables and Views), groups, SQL debugger, graph viewer; HANA Cloud Central: alerts, plugins, data products, usage monitoring pages.
 - The on-premise Cloud Connector administration UI (to connect a new Cloud Connector yourself).
-- Practice exercises: to be discussed with Hitesh first.
+- Practice: phases 2 to 8 of the plan (the other 104 SAP tutorials, about 62 challenges, code paths for the Python and JavaScript SDKs).
+
+## Practice (js/pr-*.js)
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Practice catalog (skill areas, all 120 SAP tutorials for AI and Joule, status filters), item pages, side panel with step checks, Sync and Backup (GitHub mybtp.json, export, import) | #/practice, #/practice/area/<id>, #/practice/item/<slug>, #/practice/sync | pr-cat.js, pr-core.js, pr-sync.js | MyBTP's own (no SAP screen) | developers.sap.com tutorials (sitemap) | 156 | practice: |
+| Phase 1 tutorials: 4 setup, 8 orchestration and prompt registry, 4 evaluation and prompt optimization | side panel on the real screens | pr-items-ai.js | MyBTP's own | the 16 tutorials of the same slug (AI Launchpad tabs) | 157 | practice: |

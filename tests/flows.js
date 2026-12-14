@@ -2317,6 +2317,45 @@ test('bas: rag part 2, ask with HANA context, I do not know, grounding module, d
   o = await basOut(p); const last = o.slice(o.lastIndexOf('rag-app-srv.cfapps')); await h.expect(last.includes('"@odata.context":"$metadata#RagService.Answer","answer":') && last.includes('5 unused days'), 'deployed app answers from the same HDI data');
 });
 
+/* ---------- Practice ---------- */
+test('practice: catalog, start a tutorial, checks from booster and API console, orchestration steps, reset, sync page', async (h, p) => {
+  await h.fresh('#/practice');
+  await h.has('16 of 120 tutorials work in MyBTP today'); await h.has('Orchestration and Prompt Registry');
+  await h.go('#/practice/area/orch'); await h.has('Leveraging Orchestration Capabilities');
+  // start the generative AI hub tutorial with the API console path
+  await h.go('#/practice/item/ai-core-genaihub-provisioning'); await h.has('Add the SAP AI Core extended plan');
+  await p.locator('#prPath').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'AI Core API console' }).filter({ visible: true }).first().click(); await h.wait(300);
+  await h.btn('Start'); await h.wait(800);
+  await h.expect(await p.locator('.pr-panel .pr-step').count() === 5, 'panel shows the 5 steps of the API path');
+  // the booster adds the entitlement, the instance and a key to a new subaccount
+  await h.go('#/cockpit/ga/boosters/aicore'); await h.btn('Start'); await h.ok('Next Step'); await h.ok('Next Step');
+  await h.fill('saName', 'AI Practice'); await h.select('region', 'Europe (Frankfurt) - AWS'); await h.ok('Next Step');
+  await h.has('Configure Service', 'dlg'); await h.ok('Next Step'); await h.ok('Next Step'); await h.ok('Finish');
+  await h.wait(7500); await h.has('The booster finished', 'dlg'); await h.ok('Navigate to Subaccount'); await h.wait(2500);
+  let r = await p.evaluate(() => PR.P.items['ai-core-genaihub-provisioning']);
+  await h.expect(r.done[0] && r.done[1] && r.done[2] && !r.done[3], 'entitlement, booster and key steps done: ' + JSON.stringify(Object.keys(r.done)));
+  // token and the deployments call in the AI Core API console
+  await h.go('#/aicore'); await h.btn('Get token'); await h.wait(2500);
+  await p.locator('#apiPath').fill('/v2/lm/deployments'); await h.wait(200); await h.btn('Send'); await h.wait(2500);
+  r = await p.evaluate(() => PR.P.items['ai-core-genaihub-provisioning']);
+  await h.expect(r.st === 'done', 'tutorial complete');
+  await h.expect((await p.locator('.pr-panel').innerText()).includes('Well done'), 'panel says done');
+  await h.go('#/practice'); await h.has('1\ndone');
+  // orchestration with the optional modules: template step turns green from the draft
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  await h.go('#/practice/item/ai-core-orchestration-consumption-opt'); await h.btn('Start'); await h.wait(600);
+  await h.go('#/launchpad/orchestration'); await h.btn('Create'); await h.wait(700);
+  await p.locator('.oe-blk[data-i="0"] .oe-text textarea').fill('Please analyze the sentiment of the following support request: {{?support_text}}'); await h.wait(2600);
+  r = await p.evaluate(() => PR.P.items['ai-core-orchestration-consumption-opt']);
+  await h.expect(r.done[0] && r.done[1] && r.done[2], 'workspace, editor and template steps done');
+  // minimize and reopen from the launcher, then reset
+  await p.locator('.pr-panel ui5-button[data-pr="min"]').click(); await h.wait(300);
+  await h.expect(await p.locator('.pr-launch').isVisible(), 'launcher visible'); await p.locator('.pr-launch').click(); await h.wait(300);
+  await p.locator('.pr-panel ui5-button[data-pr="reset"]').click(); await h.wait(400); await h.ok('Reset'); await h.wait(400);
+  await h.expect(await p.evaluate(() => !PR.P.items['ai-core-orchestration-consumption-opt'] && !PR.P.active), 'item reset');
+  await h.go('#/practice/sync'); await h.has('GitHub'); await h.has('Export');
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
