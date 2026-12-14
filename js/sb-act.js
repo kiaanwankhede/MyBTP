@@ -48,11 +48,11 @@
     (sp.extra || []).forEach(x => out.push(Object.assign({ set: 'Badges', body: true, desc: x.name }, x)));
     return out;
   }
-  const specForUrl = u => /BUSINESS_PARTNER/i.test(u) ? 'bp' : /SALES_ORDER/i.test(u) ? 'so' : /northwind/i.test(u) ? 'nw' : /badge/i.test(u) ? 'badge' : null;
+  const specForUrl = u => (SB.s4Spec && SB.s4Spec(u)) || (/BUSINESS_PARTNER/i.test(u) ? 'bp' : /SALES_ORDER/i.test(u) ? 'so' : /northwind/i.test(u) ? 'nw' : /badge/i.test(u) ? 'badge' : null);
   function mkAction(op, specId) {
     const sp = SPECS[specId]; const set = sp && op.set && sp.sets[op.set];
     const params = []; (op.path.match(/\{(\w+)\}/g) || []).forEach(m => { const k = m.slice(1, -1); params.push({ key: k, in: 'path', type: set && set.keyType === 'integer' ? 'integer' : 'string', label: k, req: true, static: false, value: '', tags: [] }); });
-    if (op.method === 'GET' && op.list) ['$top', '$skip', '$filter', '$orderby', '$search', '$count'].forEach(k => params.push({ key: k, in: 'query', type: k === '$top' || k === '$skip' ? 'integer' : k === '$count' ? 'boolean' : 'string', label: k, req: false, static: false, value: '', tags: k === '$top' ? ['$top'] : k === '$skip' ? ['$skip'] : k === '$search' ? ['$search'] : [] }));
+    if (op.method === 'GET' && op.list) ['$top', '$skip', '$filter', '$select', '$orderby', '$search', '$count'].forEach(k => params.push({ key: k, in: 'query', type: k === '$top' || k === '$skip' ? 'integer' : k === '$count' ? 'boolean' : 'string', label: k, req: false, static: false, value: '', tags: k === '$top' ? ['$top'] : k === '$skip' ? ['$skip'] : k === '$search' ? ['$search'] : [] }));
     const flds = set ? set.fields.map(f => Object.assign({}, f)) : [];
     const body = op.body ? (op.path === '/createBadge' ? ['status', 'lastname', 'firstname', 'communityId', 'businesspartnerId', 'processInstanceId'].map(k => F(k)) : flds.map(f => Object.assign({}, f))) : [];
     const wrapD = !(sp && (sp.v4 || sp.cap));
@@ -334,6 +334,8 @@
     const body = Object.fromEntries(Object.entries(T.body).filter(([, v]) => v !== ''));
     const req = `${a.method} ${url}\n${hdrs.join('\n')}${['POST', 'PUT', 'PATCH'].includes(a.method) ? '\n\n' + JSON.stringify(body, null, 2) : ''}`;
     const sp = SPECS[a.spec]; const set = sp && a.set && sp.sets[a.set];
+    // the practice S/4HANA and SuccessFactors systems answer from their own data (js/sb-s4.js)
+    if (SB.s4Run) { const r = SB.s4Run(x, a, set, vals, body, T); if (r) return Object.assign({ req, warn: '' }, r, { body: r.body !== undefined ? r.body : JSON.stringify(r.json, null, 2) }); }
     if (!set) { if (a.method === 'DELETE') return { code: 204, text: 'No Content', req, body: '' }; const j = { status: 'ok', received: body, path }; return { code: a.method === 'POST' ? 201 : 200, text: a.method === 'POST' ? 'Created' : 'OK', req, body: JSON.stringify(j, null, 2), json: j }; }
     const rec = o => Object.fromEntries(set.fields.map(f => [f.key, o[f.key] !== undefined && o[f.key] !== '' ? (['number', 'integer'].includes(f.type) ? +o[f.key] : o[f.key]) : sample[f.key] !== undefined ? sample[f.key] : '']));
     const keyV = vals[set.key] || vals[a.input.params.find(p => p.in === 'path') ? a.input.params.find(p => p.in === 'path').key : ''];
@@ -434,8 +436,8 @@
 
   SB.ACT_SPECS = SPECS;
   /* used by Joule skills to call an action at runtime: a fake call through the action's own test logic */
-  SB.actSim = (x, a, vals) => { const c = U.conn; U.conn = 'Manual'; try { return runTest(x, a, { vals: Object.assign({}, vals), body: Object.fromEntries(Object.entries(vals || {}).filter(([k]) => !a.input.params.some(p => p.key === k))), url: 'https://' + String(x.dest || 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.example.com' }); } finally { U.conn = c; } };
-  SB.actMk = mkAction; SB.actOps = opsOf; SB.actEnsure = () => { SB.ensure(); ensure(); };
+  SB.actSim = (x, a, vals, destName) => { const c = U.conn; U.conn = 'Manual'; try { return runTest(x, a, { destName, vals: Object.assign({}, vals), body: Object.fromEntries(Object.entries(vals || {}).filter(([k]) => !a.input.params.some(p => p.key === k))), url: 'https://' + String(x.dest || 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.example.com' }); } finally { U.conn = c; } };
+  SB.actMk = mkAction; SB.ACT_HUB = HUB; SB.ACT_UCL = UCL; SB.actOps = opsOf; SB.actEnsure = () => { SB.ensure(); ensure(); };
   SB.pages.actions = ctx => { SB.ensure(); ensure(); const id = ctx.parts[1]; return id ? editor(id) : listPage('actions'); };
   SB.pages.action = ctx => { go(H('actions/' + (ctx.parts[1] || ''))); return { full: true, html: '' }; };
   SB.pages.events = ctx => { SB.ensure(); ensure(); const id = ctx.parts[1]; return id ? eventEditor(id) : listPage('events'); };

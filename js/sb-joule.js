@@ -600,13 +600,27 @@
   const score = (text, name, desc) => { const w = words(text); const n = String(name || '').toLowerCase(); const dsc = String(desc || '').toLowerCase(); return (n && text.toLowerCase().includes(n) ? 6 : 0) + w.filter(x => n.includes(x)).length * 2 + w.filter(x => dsc.includes(x)).length; };
   /* fill skill inputs from the user's words */
   function extract(text, inp, already) {
-    const t = String(text); const nm = (inp.name + ' ' + (inp.desc || '')).toLowerCase();
+    const t = String(text); const nm = (inp.name + ' ' + (inp.desc || '')).toLowerCase(); const used = Object.values(already || {}).map(String);
+    const free = list => (list || []).find(x => !used.includes(String(x)));
+    // typed values first: materials, plants, quantities, dates, thresholds and IDs
+    if (/material|product/.test(nm)) { const v = free(t.match(/\b[A-Z]{1,3}-\d{3,5}\b/gi)); if (v) return v.toUpperCase(); }
+    if (/plant/.test(nm)) { const m = /plant\s*(?:is|=|:)?\s*(\d{4})\b/i.exec(t); if (m) return m[1]; }
+    if (/threshold|minimum/.test(nm)) { const m = /(?:threshold|minimum)\D{0,12}(\d+(?:\.\d+)?)/i.exec(t); if (m) return m[1]; }
+    if (/quant|qty|amount of units/.test(nm)) { const m = /\b(\d+(?:\.\d+)?)\s*(?:units?|pieces?|pcs?|ea|x)\b/i.exec(t) || /(?:quantity|qty)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)/i.exec(t); if (m) return m[1]; }
+    if (/date/.test(nm)) {
+      const m = /\d{4}-\d{2}-\d{2}/.exec(t); if (m) return m[0]; const d = new Date(); d.setHours(12, 0, 0, 0); const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+      const nx = /\b(?:next|on|by)\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.exec(t); if (nx) { const w = DAYS.indexOf(nx[1].toLowerCase()); let k = (w - d.getDay() + 7) % 7; if (k === 0) k = 7; d.setDate(d.getDate() + k); return d.toISOString().slice(0, 10); }
+      if (/\btomorrow\b/i.test(t)) { d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); } const inN = /\bin\s+(\d+)\s+(day|week)s?\b/i.exec(t); if (inN) { d.setDate(d.getDate() + +inN[1] * (/week/i.test(inN[2]) ? 7 : 1)); return d.toISOString().slice(0, 10); } }
+    if (/time ?type|leave type|absence type/.test(nm)) { const m = /\b(vacation|holiday|annual|sick)\b/i.exec(t); if (m) return /sick/i.test(m[1]) ? 'SICK' : 'VACATION'; }
     const after = new RegExp(`(?:${[inp.name, inp.desc].filter(Boolean).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\s*(?:is|=|:|of)?\\s*["']?([\\w@.\\-]+)`, 'i').exec(t);
-    if (after && !/^(is|of|the|a)$/i.test(after[1])) return after[1];
+    if (after && !/^(is|of|the|a|for|in|at)$/i.test(after[1])) return after[1];
     if (/name/.test(nm)) { const re = /(?:[Mm]y name is|I am|I'm|[Nn]amed|[Nn]ame is|[Ff]or|[Gg]reet|[Hh]ello|[Hh]i)\s+([A-ZÄÖÜ][a-zäöüß]+)/g; let m; while ((m = re.exec(t))) { if (!/^(Me|My|The|Employee|Badge|Order|Status|Community|Customer|User|Joule)$/.test(m[1])) return m[1]; } }
     if (/mail/.test(nm)) { const m = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(t); if (m) return m[0]; }
-    if (/date/.test(nm)) { const m = /\d{4}-\d{2}-\d{2}/.exec(t); if (m) return m[0]; }
-    if (/id|number|no\b|key|order|partner|employee/.test(nm)) { const nums = t.match(/\b[A-Z]{3,6}\b|\b\d{3,}\b/g) || []; const free = nums.filter(x => !Object.values(already || {}).includes(x)); if (free.length) return free[0]; }
+    // an ID right after the words of the input ("sales order 12345", "business partner 10100001"), so two IDs in one message go to the right inputs
+    const phr = [inp.name.replace(/([a-z])([A-Z])/g, '$1 $2'), inp.desc || ''].map(x => x.toLowerCase().replace(/\b(id|number|no|key|the|of|a)\b/g, ' ').replace(/[^a-z ]/g, ' ').trim().replace(/\s+/g, ' ')).filter(x => x.length > 2);
+    for (const ph of phr) { const m = new RegExp(`${ph.replace(/ /g, '\\s*')}\\s*(?:id|number|no\\.?|#)?\\s*(\\d{5,10})\\b`, 'i').exec(t); if (m && !used.includes(m[1])) return m[1]; }
+    if (/order|partner|supplier|vendor|customer|employee|document|requisition/.test(nm)) { const v = free(t.match(/\b\d{5,10}\b/g)); if (v) return v; }
+    if (/id|number|no\b|key/.test(nm)) { const nums = t.match(/\b[A-Z]{3,6}\b|\b\d{3,}\b/g) || []; const v = free(nums); if (v) return v; }
     if (/status/.test(nm)) { const m = /\b(requested|approved|rejected|active|inactive|open|closed|created)\b/i.exec(t); if (m) return m[1].toUpperCase(); }
     return '';
   }
@@ -629,10 +643,10 @@
       const s = f.list[f.i++]; const c = s.cfg || {}; const mapIn = () => Object.fromEntries(Object.entries(c.map || {}).map(([k, v]) => [k, resolve(v, get)]));
       if (s.type === 'Call Action') {
         const ac = actOf(s); const x = actProj(c.proj); const vals = mapIn();
-        const e = ev(ctx.ev, s.name, 'connected', { kind: 'API call', inputs: vals });
+        const e = ev(ctx.ev, s.name, 'connected', { kind: 'API call', inputs: vals, spec: ac && ac.spec, set: ac && ac.set, method: ac && ac.method });
         if (!ac) { e.err = 'The action was not found'; ctx.out.push({ t: '', html: renderMsg({ type: 'Illustrated Message', illus: 'Unable To Load', title: 'Request Failed', text: 'The action is not available.' }) }); return 'stop'; }
         const destName = (env.vars || {})[c.dest]; if (env.mode === 'runtime' && c.dest && !destName && env.needDest) { e.err = `Destination variable ${c.dest} is not set`; }
-        const res = SB.actSim ? SB.actSim(x, ac, vals) : { code: 200, json: {} };
+        const res = SB.actSim ? SB.actSim(x, ac, vals, destName) : { code: 200, json: {} };
         let data = res.json; if (data && data.d) data = data.d.results || data.d; if (data && Array.isArray(data.value)) data = data.value; e.outputs = { status: res.code, result: data }; e.ms = 300 + Math.round(Math.random() * 900);
         ctx.vals[`${s.name} › Status Code`] = res.code;
         const rec = Array.isArray(data) ? data[0] || {} : data || {}; Object.entries(rec).forEach(([k, v]) => { ctx.vals[`${s.name} › ${k}`] = v; });
@@ -648,7 +662,7 @@
         else e.err = 'Not found';
         continue;
       }
-      if (s.type === 'Launch Joule Skill') { const r = refOf(p, s); const e = ev(ctx.ev, s.name, 'da', { kind: 'Skill', inputs: mapIn() }); if (r) { const sub = startSkill(env, r.a, mapIn(), e.kids); runFrames(env, sub); const outs = finish(env, sub); Object.entries(outs).forEach(([k, v]) => { ctx.vals[`${s.name} › ${k}`] = v; }); e.outputs = outs; sub.out.forEach(o => ctx.out.push(o)); } continue; }
+      if (s.type === 'Launch Joule Skill') { const r = refOf(p, s); const e = ev(ctx.ev, s.name, 'da', { kind: 'Skill', inputs: mapIn(), ref: r ? r.a.name : '' }); if (r) { const sub = startSkill(env, r.a, mapIn(), e.kids); runFrames(env, sub); const outs = finish(env, sub); Object.entries(sub.vals).forEach(([k, v]) => { if (!/^Skill (Inputs|Metadata|Variables) ›/.test(k) && v != null && typeof v !== 'object') ctx.vals[`${s.name} › ${k.split(' › ').pop()}`] = v; }); Object.entries(outs).forEach(([k, v]) => { ctx.vals[`${s.name} › ${k}`] = v; }); e.outputs = outs; sub.out.forEach(o => ctx.out.push(o)); } continue; }
       if (s.type === 'Check Condition') {
         const e = ev(ctx.ev, 'Check condition', 'split'); const test = r => { const l = get(r.l); const L = String(l ?? '').toLowerCase(); const R = String(resolve(r.r, get) ?? '').toLowerCase(); return { 'is equal to': L === R, 'is not equal to': L !== R, contains: L.includes(R), 'does not contain': !L.includes(R), 'is greater than': +l > +R, 'is less than': +l < +R, 'is empty': L === '', 'is not empty': L !== '' }[r.op]; };
         const b = s.branches.find(b => b.mode === 'Any' ? b.rules.some(test) : b.rules.every(test)); e.outputs = { branch: b ? b.name : 'Default' }; ctx.frames.push({ list: b ? b.steps : s.def.steps, i: 0 }); continue;
@@ -665,6 +679,7 @@
   function respond(env, caps, text, conv) {
     const root = []; const orch = ev(root, 'Scenario orchestration', 'chev'); const out = [];
     const reply = (t, html) => out.push({ t, html });
+    if (conv.agentPend) return agentReply(env, caps, text, conv, orch, out);
     if (conv.confirm) {
       const pend = conv.confirm; delete conv.confirm; const yes = /^(confirm|yes|ok|y|sure|go)/i.test(text.trim()) || text === (pend.ctx.sk && '__ok');
       ev(orch.kids, yes ? 'Request approved' : 'Request cancelled', yes ? 'accept' : 'decline');
@@ -677,11 +692,16 @@
       return fill(env, sl.cap, sl.ins, text, orch, out, conv);
     }
     const sel = ev(orch.kids, 'Scenario selection', 'split');
-    const ranked = caps.filter(c => c.a.kind !== 'Joule Skill' || c.a.direct !== false).map(c => ({ c, s: score(text, c.a.name, c.a.desc + ' ' + (c.a.ins || []).map(i => i.desc).join(' ')) })).sort((x, y) => y.s - x.s);
+    const sc0 = c => score(text, c.a.name, c.a.desc + ' ' + (c.a.ins || []).map(i => i.desc).join(' '));
+    // An agent that has a skill as a tool wraps it: the agent competes with the skill's score and wins a tie, so its instructions (confirmation, reasoning) apply.
+    const capScore = (c, d) => { let s = sc0(c); if (c.a.kind === 'Joule Agent' && d < 3) (c.a.tools || []).forEach(t => { const k = caps.find(x => x.a.id === t.ref); if (k && (t.kind === 'Joule Skill' || t.kind === 'Joule Agent')) s = Math.max(s, capScore(k, d + 1) + 0.5); else if (t.kind !== 'Calculator') s = Math.max(s, score(text, t.name, t.desc || '') + (t.kind === 'Documents' && docAnswer(t, text).hits.length ? 2 : 0)); }); return s; };
+    const ranked = caps.filter(c => c.a.kind !== 'Joule Skill' || c.a.direct !== false).map(c => ({ c, s: capScore(c, 0) })).sort((x, y) => y.s - x.s);
+    // nothing fits: a question goes to an agent grounded in documents, which can say that the documents do not cover it
+    if ((!ranked.length || ranked[0].s < 2) && /\?\s*$|^(what|how|when|where|who|which|is|are|can|do|does)\b/i.test(text.trim())) { const g = ranked.find(x => x.c.a.kind === 'Joule Agent' && (x.c.a.tools || []).some(t => t.kind === 'Documents')); if (g) g.s = 2; ranked.sort((x, y) => y.s - x.s); }
     sel.outputs = { candidates: ranked.slice(0, 3).map(x => `${x.c.a.name} (${x.s})`) };
     if (!ranked.length || ranked[0].s < 2) { sel.outputs.selected = 'none'; reply('', '<div class="js-bub">Sorry, I cannot help you with that.</div>'); return { out, root, none: true }; }
     const cap = ranked[0].c; sel.outputs.selected = cap.a.name;
-    if (cap.a.kind === 'Joule Agent') return runAgent(env, cap, text, orch, out);
+    if (cap.a.kind === 'Joule Agent') return runAgent(env, cap, text, orch, out, conv);
     const ins = {}; (cap.a.ins || []).forEach(i => { const v = extract(text, i, ins); if (v) ins[i.name] = v; });
     ev(orch.kids, 'Resolving input slots', 'search', { inputs: Object.assign({}, ins) });
     return fill(env, cap, ins, text, orch, out, conv);
@@ -706,19 +726,84 @@
     return { out, root: [orch] };
   }
   const calc = t => { const m = /(-?[\d.]+\s*(?:[-+*/%^]\s*-?[\d.]+\s*)+)/.exec(String(t).replace(/(\d),(\d)/g, '$1$2')); if (!m) return null; try { const v = Function(`"use strict";return (${m[1].replace(/\^/g, '**')})`)(); return { expr: m[1].trim(), v: Math.round(v * 1e6) / 1e6 }; } catch (e) { return null; } };
-  function runAgent(env, cap, text, orch, out) {
+  /* ---------- agents: tool planning, slot filling, a confirmation gate before writes, reasoning on results ---------- */
+  const skillWrites = s => { let w = false; walk(s.steps, st => { if (st.type === 'Call Action') { const ac = actOf(st); if (ac && ac.method !== 'GET') w = true; } if (st.type === 'Run Process' || st.type === 'Run Automation') w = true; }); return w; };
+  const allIds = (text, re) => [...new Set(String(text).match(re) || [])];
+  const numOf = v => typeof v === 'number' ? v : (v !== '' && v != null && !isNaN(+v) ? +v : null);
+  // facts: the field values a skill run produced (its action results, launched skills and outputs)
+  function factsOf(ctx, outs) { const f = {}; Object.entries(ctx.vals).forEach(([k, v]) => { if (/^Skill (Metadata|Variables) ›/.test(k)) return; if (v != null && typeof v !== 'object') f[k.split(' › ').pop()] = v; }); Object.entries(outs || {}).forEach(([k, v]) => { if (v != null && typeof v !== 'object') f[k] = v; }); return f; }
+  const pick = (f, re) => { const k = Object.keys(f).find(x => re.test(x) && numOf(f[x]) != null); return k ? numOf(f[k]) : null; };
+  const stockOf = f => { const x = pick(f, /StkQty/i); if (x != null) return x; const k = Object.keys(f).find(y => /stock|avail|on.?hand/i.test(y) && !/type|unit|status|code/i.test(y) && numOf(f[y]) != null); return k ? numOf(f[k]) : null; };
+  const fmtN = n => Number(n).toLocaleString('en-US');
+  const docAnswer = (t, text) => {
+    const da = (B().docAnalyses || []).find(d => d.name === t.da); const docs = (da && da.docs) || ['leave-policy.pdf', 'travel-policy.pdf', 'code-of-conduct.pdf'];
+    const O = typeof LP !== 'undefined' && LP.orch; const hits = O && O.retrieve ? O.retrieve(text, [{ id: 'da', docs }], false, 3) : [];
+    const best = hits.filter(h => h.score >= 2); return { hits: best, text: best.length ? `According to ${best[0].doc}: "${best[0].text}"${best[1] && best[1].doc !== best[0].doc ? ` Also, ${best[1].doc}: "${best[1].text}"` : ''}` : `This is not covered in the documents of "${t.da}".` };
+  };
+  const gateOf = x => /confirm|approv|go-ahead|go ahead|explicit (yes|ok)|only after|wait for/.test(`${x.expertise || ''} ${x.instructions || ''} ${x.context || ''}`.toLowerCase());
+  function runAgent(env, cap, text, orch, out, conv, share) {
+    conv = conv || {}; share = share || { facts: [], depth: 0, said: new Set() };
     const a = cap.a; const m = a.model || {}; const inv = ev(orch.kids, 'Agent invoked', 'person-placeholder'); const ag = ev(inv.kids, a.name, 'person-placeholder', { kind: 'Agent', inputs: { task: a.instructions, additionalTaskData: text } });
+    const instr = `${a.expertise || ''} ${a.instructions || ''} ${a.context || ''}`.toLowerCase();
+    const gate = /confirm|approv|go-ahead|go ahead|explicit (yes|ok)|only after|wait for/.test(instr);
     if (m.pre !== false) { ev(ag.kids, 'Direct prompt', 'document-text'); ev(ag.kids, 'Decomposition', 'split'); }
-    const plan = ev(ag.kids, 'Agent planning', 'process', { outputs: { model: m.adv } }); const results = []; const steps = Math.max(5, m.steps || 20);
-    const sk = (a.tools || []).map(t => ({ t, s: score(text, t.name, t.desc) + (String(a.instructions || '').toLowerCase().includes(String(t.name).toLowerCase()) && words(text).some(w => String(a.instructions).toLowerCase().includes(w)) ? 1 : 0) })).filter(x => x.s >= 2 || (x.t.kind === 'Calculator' && calc(text))).sort((x, y) => y.s - x.s).slice(0, Math.min(3, steps - 2));
+    const plan = ev(ag.kids, 'Agent planning', 'process', { outputs: { model: m.adv } }); const results = []; const steps = Math.max(5, m.steps || 20); let ask = null;
+    const mcpTools = (a.mcp || []).flatMap(x => ((window.SB && SB.MCP && SB.MCP[x.dest]) || (x.tools || []).map(n => ({ name: n, desc: `${n.replace(/_/g, ' ')} on ${x.name}` }))).map(t => ({ id: `mcp:${x.name}:${t.name}`, kind: 'MCP', name: t.name, desc: t.desc, dest: x.dest, server: x.name })));
+    const tx = String(text).replace(/\bPRs?\b/g, 'purchase requisition');
+    const inInstr = t => { const n = String(t.name).toLowerCase(); if (!instr.includes(n)) return 0; const i = instr.indexOf(n); const near = instr.slice(Math.max(0, i - 120), i + n.length + 120); return words(tx).some(w => near.includes(w)) ? 2 : 0; };
+    const toolWrites = (t, d = 0) => { const r = env.arts.find(x => x.id === t.ref); if (!r || d > 3) return false; if (t.kind === 'Joule Skill') return skillWrites(r); if (t.kind === 'Joule Agent') return (r.tools || []).some(u => toolWrites(u, d + 1)); return false; };
+    const docsOnly = (a.tools || []).every(t => t.kind === 'Documents') && !mcpTools.length;
+    const sk = [...(a.tools || []), ...mcpTools].map(t => ({ t, s: score(tx, t.name, t.desc) + inInstr(t) + (t.kind === 'Documents' && (docsOnly || docAnswer(t, text).hits.length) ? 2 : 0), w: toolWrites(t) ? 1 : 0 })).filter(x => x.s >= 2 || (x.t.kind === 'Calculator' && calc(text))).sort((x, y) => x.w - y.w || y.s - x.s).slice(0, Math.min(4, steps - 2));
     plan.outputs.plan = sk.map(x => x.t.name);
+    const runOne = (t, s, ins, te) => { const ctx = startSkill(env, s, ins, te.kids); runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o; const f = factsOf(ctx, o); f._tool = t.name; f._ins = ins; share.facts.push(f); const txt = ctx.out.map(x => x.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' '); return { txt: txt || Object.entries(o).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ') || `${t.name} done.`, f }; };
+    const writes = []; let ranked = null;
     sk.forEach(({ t }) => {
-      const te = ev(ag.kids, `Tool call: ${t.name}`, { Calculator: 'simulate', Documents: 'documents', 'Joule Skill': 'da', 'Joule Agent': 'person-placeholder' }[t.kind] || 'action');
+      if (ask) return;
+      const te = ev(ag.kids, `Tool call: ${t.name}`, { Calculator: 'simulate', Documents: 'documents', 'Joule Skill': 'da', 'Joule Agent': 'person-placeholder', MCP: 'chain-link' }[t.kind] || 'action', { tkind: t.kind, ref: t.name });
       if (t.kind === 'Calculator') { const c = calc(text); te.outputs = c || { error: 'No expression found' }; if (c) results.push(`${c.expr} = ${c.v}`); }
-      if (t.kind === 'Documents') { te.outputs = { documents: [t.da], chunks: 3 }; results.push(`According to the documents in "${t.da}", the relevant policy section applies to your question (dummy grounding).`); }
-      if (t.kind === 'Joule Skill') { const s = env.arts.find(x => x.id === t.ref); if (s) { const ins = {}; (s.ins || []).forEach(i => { const v = extract(text, i, ins); if (v) ins[i.name] = v; }); const miss = (s.ins || []).filter(i => i.req && !ins[i.name]); if (miss.length) { te.err = `Missing input ${miss[0].name}`; results.push(`I need the ${miss[0].desc || miss[0].name} to use "${t.name}".`); } else { const ctx = startSkill(env, s, ins, te.kids); runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o; const txt = ctx.out.map(x => x.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' '); results.push(txt || Object.entries(o).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ') || `${t.name} done.`); } } }
-      if (t.kind === 'Joule Agent') { const sub = env.arts.find(x => x.id === t.ref); te.outputs = { agent: t.name }; if (sub) { const r = runAgent(env, { p: cap.p, a: sub }, text, { kids: te.kids }, []); results.push(r.text || ''); } }
+      if (t.kind === 'Documents') { const r = docAnswer(t, text); te.outputs = { documents: [t.da], chunks: r.hits.length }; results.push(r.text); }
+      if (t.kind === 'MCP') { const r = SB.mcpCall ? SB.mcpCall(t.dest, t.name, text) : { error: 'MCP server not reachable' }; te.outputs = r; te.ref = `${t.server}/${t.name}`;
+        results.push(r.error ? `${t.server}: ${r.error}` : r.suppliers ? `From outside SAP (MCP server ${t.server}): ${r.suppliers.map(x => `${x.supplier} ${x.leadTimeDays} days`).join(', ')} for ${r.material}.` : `From outside SAP (MCP server ${t.server}): ${r.material} comes from ${r.supplier} in ${r.leadTimeDays} days at ${r.unitPrice} ${r.currency} per unit.`); }
+      if (t.kind === 'Joule Skill') {
+        const s = env.arts.find(x => x.id === t.ref); if (!s) { te.err = 'Skill not found'; return; }
+        te.ref = s.name; const reqIns = (s.ins || []).filter(i => i.req);
+        if (skillWrites(s)) { writes.push({ t, s, te }); return; }
+        // the same tool once per ID when the user names several (for example several suppliers)
+        const first = reqIns[0]; const many = first && reqIns.length === 1 ? allIds(text, /\b\d{6,10}\b|\bM-\d{4}\b/gi).filter(v => /material/i.test(first.name + first.desc) ? /^M-/i.test(v) : !/^M-/i.test(v)) : [];
+        if (many.length > 1) { const rs = many.slice(0, 6).map(v => { const k = ev(te.kids, `${s.name} (${v})`, 'da', { kind: 'Skill', ref: s.name }); return runOne(t, s, { [first.name]: v }, k); }); te.outputs = { runs: rs.length };
+          if (/rank|highest|largest|most|first|priorit|order/.test(instr + ' ' + text.toLowerCase())) { const amt = f => pick(f, /amount|total|overdue|value/i) || 0; ranked = rs.slice().sort((x, y) => amt(y.f) - amt(x.f)); results.push(ranked.map((r, i) => `${i + 1}. ${r.txt}`).join('\n')); }
+          else results.push(rs.map(r => r.txt).join('\n')); return; }
+        const ins = {}; (s.ins || []).forEach(i => { const v = extract(text, i, ins); if (v) ins[i.name] = v; });
+        const miss = reqIns.filter(i => !ins[i.name]); if (miss.length) { te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: a.id, tool: t.id, ins, need: miss[0].name, q: `Which ${(miss[0].desc || miss[0].name).toLowerCase()} should I use for "${t.name}"?` }; return; }
+        results.push(runOne(t, s, ins, te).txt);
+      }
+      if (t.kind === 'Joule Agent') { const sub = env.arts.find(x => x.id === t.ref); te.outputs = { agent: t.name }; if (sub && share.depth < 3) { share.depth++; const r = runAgent(env, { p: cap.p, a: sub }, text, { kids: te.kids }, [], conv, share); share.depth--; if (r.text) results.push(`${t.name}: ${r.text}`); if (r.ask) ask = r.ask; } }
     });
+    /* reasoning on the results: enough or short, threshold, shortfall of a maintenance order (said once, also across subagents) */
+    const say1 = line => { if (share.said.has(line)) return; share.said.add(line); results.push(line); };
+    const f = Object.assign({}, ...share.facts); const stock = stockOf(f); const low = /\b(threshold|below|low|restock|reorder)\b/;
+    const need = (() => { const mm = /\b(?:need|needs|needed|require[sd]?|for|of)\s+(\d+(?:\.\d+)?)\s*(?:units?|pieces?|pcs?|ea)?\b/i.exec(text) || /\b(\d+(?:\.\d+)?)\s*(?:units?|pieces?|pcs)\b/i.exec(text); return mm ? +mm[1] : null; })();
+    const reqQ = pick(f, /RequirementQuantity/i);
+    let propose = null;
+    if (stock != null && !ask) {
+      if (reqQ != null) { if (stock < reqQ) { const short = reqQ - stock; say1(`Short by ${fmtN(short)}: ${fmtN(reqQ)} needed, ${fmtN(stock)} available.`); propose = short; } else say1(`Enough stock: ${fmtN(reqQ)} needed, ${fmtN(stock)} available.`); }
+      else if (low.test(instr + ' ' + text.toLowerCase())) { const th = (/threshold\D{0,12}(\d+)/i.exec(text) || /default\D{0,20}(\d+)/i.exec(instr) || [0, 50])[1] * 1; if (stock < th) { propose = Math.max(th * 2 - stock, 1); say1(`Stock ${fmtN(stock)} is below the threshold of ${fmtN(th)}. I recommend ordering ${fmtN(propose)}.`); } else say1(`Stock ${fmtN(stock)} is above the threshold of ${fmtN(th)}: no action is needed.`); }
+      else if (need != null) say1(stock >= need ? `Enough: ${fmtN(stock)} available, ${fmtN(need)} needed${stock > need ? ` (${fmtN(stock - need)} to spare)` : ''}.` : `Not enough: short by ${fmtN(need - stock)} (${fmtN(stock)} available, ${fmtN(need)} needed).`);
+    }
+    if (ranked && ranked.length) { const top = ranked[0].f; results.push(`Recommendation: pay ${top.SupplierName || top._ins[Object.keys(top._ins)[0]]} first.`); }
+    /* write tools: ask for missing details one at a time, then confirm before calling */
+    if (!ask && !writes.length && propose != null) {
+      const findW = (ag0, d) => { for (const t of (ag0.tools || [])) { const r = env.arts.find(x => x.id === t.ref); if (!r) continue; if (t.kind === 'Joule Skill' && skillWrites(r)) return { t, s: r, owner: ag0 }; if (t.kind === 'Joule Agent' && d < 3) { const w = findW(r, d + 1); if (w) return Object.assign(w, { via: t }); } } return null; };
+      const w = findW(a, 0); if (w) { const pe = w.via ? ev(ag.kids, `Tool call: ${w.via.name}`, 'person-placeholder', { tkind: 'Joule Agent', ref: w.via.name }) : ag; const te = ev(pe.kids, `Tool call: ${w.t.name}`, 'da', { tkind: 'Joule Skill', ref: w.s.name }); writes.push({ t: w.t, s: w.s, te, owner: w.owner }); }
+    }
+    if (!ask && writes.length && (propose != null || !(stock != null && propose == null && (reqQ != null || low.test(instr + ' ' + text.toLowerCase()))))) {
+      const w = writes[0]; const ins = {}; (w.s.ins || []).forEach(i => { let v = ''; if (propose != null) { if (/quant|qty/i.test(i.name)) v = String(propose); else if (/material/i.test(i.name)) v = f.Material || ''; else if (/plant/i.test(i.name)) v = f.Plant || ''; } if (!v) v = extract(text, i, ins); if (!v && propose != null && /date/i.test(i.name)) { const d = new Date(Date.now() + 14 * 864e5); v = d.toISOString().slice(0, 10); } if (v) ins[i.name] = v; });
+      const miss = (w.s.ins || []).filter(i => i.req && !ins[i.name]);
+      if (miss.length) { w.te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: (w.owner || a).id, tool: w.t.id, ins, need: miss[0].name, q: `To ${w.t.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} I need the ${(miss[0].desc || miss[0].name).toLowerCase()}. What is it?` }; }
+      else if (gate || (w.owner && gateOf(w.owner))) { w.te.outputs = { waitingForApproval: true }; ask = { kind: 'confirm', agent: (w.owner || a).id, tool: w.t.id, ins, q: `I'm ready to run "${w.t.name}" with ${Object.entries(ins).map(([k, v]) => `${k} ${v}`).join(', ')}. Shall I go ahead? Answer yes or no.` }; }
+      else results.push(runOne(w.t, w.s, ins, w.te).txt);
+    }
+    if (ask) { conv.agentPend = Object.assign({ cap: a.id, prior: results.slice() }, ask); if (!ask._said) { results.push(ask.q); ask._said = true; } }
     let ans = results.filter(Boolean).join('\n');
     if (!ans) ans = typeof FakeLLM !== 'undefined' ? FakeLLM.reply(text, { model: m.base }).text : 'I could not find a tool for this request.';
     const fin = ev(ag.kids, 'Final answer', 'accept', { outputs: { model: m.base } }); if (m.post !== false) ev(ag.kids, 'Refinement', 'edit');
@@ -726,17 +811,42 @@
     if (fmt === 'JSON' || fmt === 'Data Type') html = `<pre class="js-json">${esc(JSON.stringify({ answer: ans.split('\n'), agent: a.name }, null, 2))}</pre>`;
     else html = `<div class="js-bub">${fmt === 'Markdown' ? md(ans) : esc(ans).replace(/\n/g, '<br>')}</div>`;
     fin.outputs.answer = ans; out.push({ t: '', html }); ag.outputs = { 'gen_ai.output.messages': [{ task: a.instructions, additionalTaskData: text }] };
-    return { out, root: [orch], text: ans };
+    return { out, root: [orch], text: ans, ask };
+  }
+  /* the user's answer to an agent's question (a missing detail or a confirmation) */
+  function agentReply(env, caps, text, conv, orch, out) {
+    const pd = conv.agentPend; delete conv.agentPend;
+    const ag = env.arts.find(x => x.id === pd.agent); const t = ag && (ag.tools || []).find(x => x.id === pd.tool); const s = t && env.arts.find(x => x.id === t.ref);
+    const owner = caps.find(c => c.a.id === pd.cap) || caps.find(c => c.a.id === pd.agent) || { p: env.p, a: ag };
+    const inv = ev(orch.kids, 'Agent invoked', 'person-placeholder'); const age = ev(inv.kids, (owner.a || ag || {}).name || 'Agent', 'person-placeholder', { kind: 'Agent', inputs: { additionalTaskData: text } });
+    const say = msg => { ev(age.kids, 'Final answer', 'accept', { outputs: { answer: msg } }); out.push({ t: '', html: `<div class="js-bub">${esc(msg).replace(/\n/g, '<br>')}</div>` }); return { out, root: [orch], text: msg }; };
+    if (!s) return say('That request is no longer available. Please ask again.');
+    const ins = Object.assign({}, pd.ins);
+    if (pd.kind === 'slot') { const i = (s.ins || []).find(x => x.name === pd.need); ins[pd.need] = (i && extract(text, i, ins)) || text.trim().replace(/[.!]$/, ''); ev(age.kids, 'Resolving input slots', 'search', { inputs: Object.assign({}, ins) }); }
+    else { const yes = /^(confirm|yes|y|ok|okay|sure|go|go ahead|approve[d]?|do it|please do)\b/i.test(text.trim()); ev(age.kids, yes ? 'Request approved' : 'Request cancelled', yes ? 'accept' : 'decline'); if (!yes) return say(`Okay, I did not run "${t.name}".`); pd.ok = true; }
+    const miss = (s.ins || []).filter(i => i.req && !ins[i.name]);
+    if (miss.length) { conv.agentPend = Object.assign({}, pd, { kind: 'slot', ins, need: miss[0].name }); return say(`Thanks. And the ${(miss[0].desc || miss[0].name).toLowerCase()}?`); }
+    const gate = /confirm|approv|go-ahead|go ahead|explicit (yes|ok)|only after|wait for/.test(`${ag.expertise || ''} ${ag.instructions || ''} ${ag.context || ''}`.toLowerCase());
+    if (skillWrites(s) && gate && !pd.ok) { conv.agentPend = Object.assign({}, pd, { kind: 'confirm', ins }); return say(`Please confirm: run "${t.name}" with ${Object.entries(ins).map(([k, v]) => `${k} ${v}`).join(', ')}? Answer yes or no.`); }
+    const te = ev(age.kids, `Tool call: ${t.name}`, 'da', { tkind: 'Joule Skill', ref: s.name });
+    const ctx = startSkill(env, s, ins, te.kids); runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o;
+    const txt = ctx.out.map(x => x.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ') || Object.entries(o).map(([k, v]) => `${k}: ${v}`).join(', ') || `${t.name} done.`;
+    return say(txt);
   }
   J.respond = respond;
+  /* what a run did, for Practice checks: skills, API calls, tools and the reply */
+  J.summ = (root, out) => { const list = []; const w = (es, d) => (es || []).forEach(e => { list.push({ n: e.name, k: e.kind || '', tk: e.tkind || '', ref: e.ref || '', spec: e.spec || '', set: e.set || '', m: e.method || '', code: e.outputs && e.outputs.status, err: e.err || '', d }); w(e.kids, d + 1); }); w(root, 0);
+    return { steps: list.slice(0, 40), reply: (out || []).map(o => String(o.html || '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim()).join(' ').slice(0, 700) }; };
+  J.emit = (where, p, text, r, conv) => { if (!window.PR) return; const sm = J.summ(r.root, r.out); const sel = ((r.root[0] && r.root[0].kids) || []).find(k => k.name === 'Scenario selection');
+    PR.emit('joule', Object.assign({ where, pid: p && p.id, proj: p && p.name, text: String(text).slice(0, 300), sel: sel && sel.outputs ? sel.outputs.selected || '' : '', pend: conv.agentPend ? conv.agentPend.kind : conv.confirm ? 'confirm' : conv.slot ? 'slot' : '' }, sm)); };
 
   /* ---------- deployed capabilities for the Joule assistant ---------- */
   J.deployed = () => B().projects.filter(p => isJ(p) && (p.versions || []).some(v => v.state === 'Deployed')).flatMap(p => { PA.norm(p); const v = p.versions.filter(x => x.state === 'Deployed').at(-1); const arts = v.snap || p.artifacts; arts.forEach(a => { if (a.kind === 'Joule Skill') normSkill(p, a); if (a.kind === 'Joule Agent') normAgent(p, a); }); return arts.filter(a => a.kind === 'Joule Skill' || a.kind === 'Joule Agent').map(a => ({ p, a, arts, v })); });
   J.answer = (text, conv) => {
     const caps = J.deployed(); if (!caps.length && !conv.slot && !conv.confirm) return null;
     const cap0 = (conv.slot || conv.confirm || {}).cap || caps[0];
-    const env = { p: cap0.p, arts: cap0.arts, envName: ((cap0.v || {}).envs || [])[0] || 'Shared', vars: ((cap0.v || {}).vars || {}), mode: 'runtime' };
-    const r = respond(env, caps, text, conv); if (r.none) return null; return r.out;
+    const env = { p: cap0.p, arts: cap0.arts, envName: ((cap0.v || {}).envs || [])[0] || 'Shared', vars: (() => { const vv = (cap0.v || {}).vars || {}; const en = ((cap0.v || {}).envs || [])[0] || 'Shared'; return vv[en] && typeof vv[en] === 'object' ? vv[en] : vv; })(), mode: 'runtime' };
+    const r = respond(env, caps, text, conv); try { J.emit('joule', cap0.p, text, r, conv); } catch (e) { console.error(e); } if (r.none) return null; return r.out;
   };
   J.starters = () => J.deployed().filter(c => c.a.kind === 'Joule Skill' && c.a.starter).map(c => c.a.starter);
 
@@ -773,7 +883,7 @@
     const caps = T.snap.filter(a => a.kind === 'Joule Skill' || a.kind === 'Joule Agent').map(a => ({ p, a }));
     const env = { p, arts: T.snap, envName: T.env, vars: {}, mode: 'test' };
     let r; try { r = respond(env, caps, text, T.conv); } catch (e) { r = { out: [{ html: `<div class="js-bub">Something went wrong: ${esc(e.message)}</div>` }], root: [] }; }
-    r.out.forEach(o => T.msgs.push({ r: 'a', html: o.html, confirm: o.confirm }));
+    r.out.forEach(o => T.msgs.push({ r: 'a', html: o.html, confirm: o.confirm })); try { J.emit('test', p, text, r, T.conv); } catch (e) { console.error(e); }
     T.runs.push({ text, root: r.root }); const kids = (r.root[0] && r.root[0].kids) || []; const lastSkill = kids.find(k => k.kind === 'Skill' || k.name === 'Agent invoked') || kids.slice(-1)[0];
     T.sel = lastSkill ? lastSkill.id : null;
     T.log.push({ at: new Date().toLocaleTimeString(), t: `"${text}": ${r.root.length ? (r.root[0].kids.find(k => k.name === 'Scenario selection') || { outputs: {} }).outputs.selected || 'continued' : 'no scenario'}`, err: r.none });

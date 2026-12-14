@@ -1366,7 +1366,7 @@ test('cockpit html5 applications: latest versions, all versions, business soluti
 });
 
 test('cockpit destinations: create from scratch (validation, auth fields, properties), detail, check connection, duplicate, edit, export, import, service instance, bulk, filter', async (h, p) => {
-  await h.fresh('#/cockpit/sa/sa-build/destinations'); await h.has('All: 2'); await h.has('S4HANA_MOCK');
+  await h.fresh('#/cockpit/sa/sa-build/destinations'); await h.has('All: 13'); await h.has('S4HANA_MOCK'); // 2 seeded plus the 11 practice destinations of the Joule challenges (sb-s4.js)
   await p.locator('#dsCreate').click(); await h.wait(400); await h.has('From Scratch', 'dlg'); await h.has('Service Instance', 'dlg'); await h.ok('Create'); await h.wait(700);
   await h.has('Create Destination'); await h.has('Unnamed');
   await p.locator('#dsSave').click(); await h.wait(400); await h.expect(await p.locator('ui5-input[data-k="name"][value-state="Negative"]').count() === 1, 'empty name should be flagged');
@@ -2354,6 +2354,65 @@ test('practice: catalog, start a tutorial, checks from booster and API console, 
   await p.locator('.pr-panel ui5-button[data-pr="reset"]').click(); await h.wait(400); await h.ok('Reset'); await h.wait(400);
   await h.expect(await p.evaluate(() => !PR.P.items['ai-core-orchestration-consumption-opt'] && !PR.P.active), 'item reset');
   await h.go('#/practice/sync'); await h.has('GitHub'); await h.has('Export');
+});
+
+test('practice: joule challenges, S3 stock skill checks from test mode and deploy, A3 agent asks, confirms, then creates the PR', async (h, p) => {
+  await h.fresh('#/practice/area/jsc');
+  await h.has('S3 · Material stock availability'); await h.has('A10 · Multi-agent orchestrator');
+  await h.go('#/practice/item/joule-s3'); await h.has('How much of M-1001 is in plant 1010?'); await h.has('From your notes');
+  await h.btn('Start'); await h.wait(700);
+  await h.expect((await p.locator('.pr-panel').innerText()).includes('Chapter 17'), 'panel links the MyNotes chapter');
+  // practice action projects, the S3 and S4 skills and the A3 agent (the editors themselves are covered by the build tests)
+  const pid = await p.evaluate(() => {
+    SB.actEnsure(); const B = S.build; const PA = SB.pa; const mk = (spec, m, re) => SB.actMk(SB.actOps(spec).find(o => o.method === m && re.test(o.path)), spec);
+    const st = mk('stock', 'GET', /^\/A_MatlStkInAcctMod$/); const pr = mk('pr', 'POST', /^\/A_PurchaseRequisitionHeader$/);
+    B.actions.push({ id: 'apS', name: 'Material stock', dest: 'S4H_MATERIAL_STOCK', spec: 'stock', status: 'Published', acts: [st], settings: { csrf: false, resPath: '' }, versions: [{ v: '1.0.0' }], members: [] });
+    B.actions.push({ id: 'apP', name: 'Purchase requisitions', dest: 'S4H_PURCHASE_REQUISITION', spec: 'pr', status: 'Published', acts: [pr], settings: { csrf: false, resPath: '' }, versions: [{ v: '1.0.0' }], members: [] });
+    const pj = SB.newProject('Practice Joule', 'Joule Agent and Skill', ''); const I = n => '${Skill Inputs › ' + n + '}';
+    const msg = (id, t) => ({ id, type: 'Send Message', name: 'm' + id, cfg: { msg: { type: 'Text', text: t } } });
+    const sk = PA.newArt(pj, 'Joule Skill', 'Material stock availability', 'materialStock', 'Shows how much stock of a material is available in a plant');
+    Object.assign(sk, { ins: [{ name: 'Material', ident: 'material', desc: 'material number', req: true }, { name: 'Plant', ident: 'plant', desc: 'plant', req: true }], outs: [], vars: [], endMap: {}, jv: 2, genResp: false,
+      steps: [{ id: 's1', type: 'Call Action', name: 'Get stock', cfg: { proj: 'apS', act: st.id, dest: 'S4H_MATERIAL_STOCK', map: { $filter: "Material eq '" + I('Material') + "' and Plant eq '" + I('Plant') + "'" } }, ok: [], outs: [] },
+        { id: 's2', type: 'Check Condition', name: 'c', cfg: {}, branches: [{ id: 'b1', name: 'In stock', rules: [{ l: 'Get stock › MatlWrhsStkQtyInMatlBaseUnit', op: 'is greater than', r: '0' }], steps: [msg('s3', '${Get stock › MatlWrhsStkQtyInMatlBaseUnit} ${Get stock › MaterialBaseUnit} of ' + I('Material') + ' available in plant ' + I('Plant') + '.')] }], def: { steps: [msg('s4', I('Material') + ' is currently out of stock in plant ' + I('Plant') + '.')] } }] });
+    const s4 = PA.newArt(pj, 'Joule Skill', 'Create purchase requisition', 'createPR', 'Creates a purchase requisition for a material, quantity, plant and delivery date');
+    Object.assign(s4, { ins: ['Material', 'Quantity', 'Plant', 'DeliveryDate'].map(n => ({ name: n, ident: n.toLowerCase(), desc: n.replace('DeliveryDate', 'delivery date').toLowerCase(), req: true })), outs: [], vars: [], endMap: {}, jv: 2, genResp: false,
+      steps: [{ id: 'p1', type: 'Call Action', name: 'Create PR', cfg: { proj: 'apP', act: pr.id, dest: 'S4H_PURCHASE_REQUISITION', map: { Material: I('Material'), RequestedQuantity: I('Quantity'), Plant: I('Plant'), DeliveryDate: I('DeliveryDate') } }, ok: [msg('p2', 'Created purchase requisition ${Create PR › PurchaseRequisition} for ' + I('Quantity') + ' × ' + I('Material') + '.')], outs: [] }] });
+    const a3 = PA.newArt(pj, 'Joule Agent', 'Procurement requester', 'procurementRequester', 'Raises purchase requisitions for materials');
+    Object.assign(a3, { jv: 2, expertise: 'You help employees request materials.', instructions: 'A purchase requisition needs material, quantity, plant and delivery date. Ask for anything missing, one question at a time. Then summarise and ask the user to confirm. Only after a yes, call "Create purchase requisition".', context: '', model: { provider: 'Google', base: 'Google Gemini 25 Flash', adv: 'Google Gemini 25 Pro', steps: 20, pre: true, post: true }, tools: [{ id: 't1', kind: 'Joule Skill', name: s4.name, desc: s4.desc, ref: s4.id }], mcp: [], output: { format: 'Text' } });
+    (pj.envVars = pj.envVars || []).push({ ident: 'S4H_MATERIAL_STOCK', desc: '', type: 'Destination' }, { ident: 'S4H_PURCHASE_REQUISITION', desc: '', type: 'Destination' }); pj.artifacts.push(sk, s4, a3); B.agentBuilder = { on: true }; save(); return pj.id;
+  });
+  const send = async t => { await p.locator('#jtIn input').fill(t); await p.locator('#jtIn input').press('Enter'); await h.wait(600); };
+  await h.go('#/build/project/' + pid); await h.wait(700);
+  await p.locator('#paTest').click(); await h.wait(400); await h.ok('Continue'); await h.wait(700);
+  await send('How much of M-1001 is in plant 1010?'); await h.has('340 PC of M-1001 available in plant 1010');
+  await send('How much of M-2002 is in plant 1010?'); await h.has('M-2002 is currently out of stock in plant 1010');
+  let r = await p.evaluate(() => (PR.check(), PR.P.items['joule-s3']));
+  await h.expect([0, 1, 2, 3, 4].every(i => r.done[i]) && r.st !== 'done', 'S3 steps up to the zero-stock reply done, deploy still open: ' + Object.keys(r.done));
+  // A3: a missing detail, a summary to confirm, and the PR only after yes
+  await p.evaluate(() => PR.start('joule-a3')); await h.wait(500);
+  await h.go('#/build/project/' + pid); await h.wait(500);
+  await p.locator('text=Practice Joule Test').first().click(); await h.wait(500);
+  await send('Please create a purchase requisition for 50 units of M-2002'); await h.has('I need the plant');
+  await send('plant 1010'); await h.has('And the delivery date?');
+  await h.expect(await p.evaluate(() => S.build.s4.prs.length === 0), 'nothing created before the confirmation');
+  await send('next Friday'); await h.has('Please confirm');
+  await send('yes'); await h.has('Created purchase requisition 0010000001 for 50 × M-2002');
+  r = await p.evaluate(() => (PR.check(), PR.P.items['joule-a3']));
+  await h.expect([0, 1, 2, 3, 4].every(i => r.done[i]) && r.st !== 'done', 'A3 steps up to the created PR done: ' + Object.keys(r.done));
+  // back to S3: release and deploy finish it
+  await p.evaluate(() => PR.resume('joule-s3'));
+  await p.locator('#paStopTest').click(); await h.wait(500);
+  await p.locator('#paRelease').click(); await h.wait(400); await h.ok('Release'); await h.wait(700);
+  await p.locator('#paDeploy').click(); await h.wait(400); await p.locator('.pa-env').filter({ hasNotText: 'Public' }).first().click(); await h.wait(200); await p.locator('#depGo').click(); await h.wait(400);
+  const nv = await p.locator('ui5-dialog[open] .depVar').count();
+  for (let k = 0; k < nv; k++) { await p.locator('ui5-dialog[open] .depVar').nth(k).click(); await h.wait(300); await p.locator('ui5-option', { hasText: k ? 'S4H_PURCHASE_REQUISITION' : 'S4H_MATERIAL_STOCK' }).filter({ visible: true }).first().click(); await h.wait(200); }
+  if (nv) { await p.locator('#depGo').click(); await h.wait(500); }
+  r = await p.evaluate(() => (PR.check(), PR.P.items['joule-s3']));
+  await h.expect(r.st === 'done', 'S3 done after the deploy: ' + Object.keys(r.done));
+  r = await p.evaluate(() => (PR.resume('joule-a3'), PR.check(), PR.P.items['joule-a3']));
+  await h.expect(r.st === 'done', 'A3 done after the deploy: ' + Object.keys(r.done));
+  await h.go('#/practice/area/jsc'); await h.wait(400);
+  await h.expect((await p.locator('#app').innerText()).split('\n').filter(l => l.trim() === 'Done').length === 2, 'two challenges show Done in the area');
 });
 
 /* ---------- runner ---------- */

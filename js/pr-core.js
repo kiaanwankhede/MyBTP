@@ -191,7 +191,7 @@
     const html = `<div class="pr-ph"><div class="pr-pt"><span class="pr-kind">${it.kind === 'tutorial' ? 'SAP tutorial' : 'Challenge'} · ${esc(AREA(it.area).t)}</span>
         <ui5-button design="Transparent" icon="minimize" tooltip="Hide the panel (your progress stays)" data-pr="min"></ui5-button></div>
         <h2 data-pr="item">${esc(it.title)}</h2>
-        ${it.url ? `<a class="pr-src" href="${esc(it.url)}" target="_blank" rel="noopener">Open SAP's tutorial <ui5-icon name="action"></ui5-icon></a>` : ''}
+        ${it.url ? `<a class="pr-src" href="${esc(it.url)}" target="_blank" rel="noopener">Open SAP's tutorial <ui5-icon name="action"></ui5-icon></a>` : ''}${it.book ? `<a class="pr-src" href="${esc(it.book.url)}" target="_blank" rel="noopener">Read in MyNotes: ${esc(it.book.t)} <ui5-icon name="action"></ui5-icon></a>` : ''}
         <div class="pr-prog"><ui5-progress-indicator value="${pct}" display-value="${nDone} of ${steps.length} steps" ${r.st === 'done' ? 'value-state="Positive"' : ''}></ui5-progress-indicator></div></div>
       <div class="pr-pb">
         ${r.st === 'done' ? `<ui5-message-strip design="Positive" hide-close-button>Done on ${esc(fmtDate(r.fin))}. Well done.</ui5-message-strip>` : ''}
@@ -244,11 +244,12 @@
   }
   function home() {
     const all = PR.list(); const ready = all.filter(i => !i.planned); const done = ready.filter(i => PR.status(i.id) === 'done');
+    const tuts = all.filter(i => i.kind === 'tutorial'); const nChal = all.length - tuts.length;
     const act = PR.P.active && PR.items[PR.P.active];
     const tiles = PR_AREAS.map(a => { const s = areaStats(a); return `<div class="pr-at" data-cb="${cb(() => go(`#/practice/area/${a.id}`))}"><ui5-icon name="${a.icon}"></ui5-icon><div class="pr-atn">${esc(a.t)}</div>
-      <div class="small muted">${s.ready ? `${s.done} of ${s.ready} done` : 'Coming to MyBTP'} · ${plural(s.n, 'tutorial')}</div>
+      <div class="small muted">${s.ready ? `${s.done} of ${s.ready} done` : 'Coming to MyBTP'} · ${plural(s.n, 'item')}</div>
       <ui5-progress-indicator value="${s.ready ? Math.round(s.done / s.ready * 100) : 0}" hide-value></ui5-progress-indicator></div>`; }).join('');
-    return `<div class="pr-hero"><h1>Practice</h1><p>Every SAP tutorial for AI and Joule, done on the MyBTP screens. Start one and a panel on the right shows the steps; each step turns green when MyBTP sees it done. ${ready.length} of ${all.length} tutorials work in MyBTP today; the others are listed with a link to SAP's page until their screens are built.</p>
+    return `<div class="pr-hero"><h1>Practice</h1><p>Every SAP tutorial for AI and Joule, done on the MyBTP screens. Start one and a panel on the right shows the steps; each step turns green when MyBTP sees it done. ${tuts.filter(i => !i.planned).length} of ${tuts.length} tutorials work in MyBTP today; the others are listed with a link to SAP's page until their screens are built.${nChal ? ` There are also ${nChal} challenges: a goal and a "done when" test, with hints when you need them.` : ''}</p>
       <div class="pr-kpi"><div><b>${done.length}</b><span>done</span></div><div><b>${ready.length - done.length}</b><span>ready to do</span></div><div><b>${all.length - ready.length}</b><span>coming</span></div>
       <div class="pr-kpis">${window.PRS ? PRS.statusText() : ''} <a href="#/practice/sync">Sync and backup</a></div></div></div>
       ${act ? `<ui5-message-strip design="Information" hide-close-button>In progress: <b>${esc(act.title)}</b>. <a href="javascript:void 0" data-cb="${cb(() => PR.resume(act.id))}">Show the panel</a></ui5-message-strip>` : ''}
@@ -268,7 +269,7 @@
     return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: AREA(it.area).t, href: `#/practice/area/${it.area}` }, { label: it.title }])}
       ${head(esc(it.title), startBtn + (r ? btn('Reset', () => PR.reset(it.id), 'ghost') : ''), `${it.kind === 'tutorial' ? 'SAP tutorial' : 'Challenge'} · ${esc(AREA(it.area).t)}${it.mins ? ` · about ${it.mins} min` : ''}`)}
       <div class="grid2"><div class="card">
-        ${it.kind === 'tutorial' ? `<p>${it.about || ''}</p><p><a href="${esc(it.url)}" target="_blank" rel="noopener">Open the tutorial on developers.sap.com</a> for the full text and pictures. The steps here are MyBTP's short form of it.</p>` : `<p><b>Goal.</b> ${it.goal}</p>`}
+        ${it.kind === 'tutorial' ? `<p>${it.about || ''}</p><p><a href="${esc(it.url)}" target="_blank" rel="noopener">Open the tutorial on developers.sap.com</a> for the full text and pictures. The steps here are MyBTP's short form of it.</p>` : `<p><b>Goal.</b> ${it.goal}</p>${it.about ? `<p>${it.about}</p>` : ''}${it.book ? `<p>From your notes: <a href="${esc(it.book.url)}" target="_blank" rel="noopener">${esc(it.book.t)}</a>. Try it first; the panel has hints when you need them.</p>` : ''}`}
         ${it.learn ? `<h3>You will learn</h3><ul>${it.learn.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
         ${it.intro ? `<ui5-message-strip design="Information" hide-close-button>${it.intro}</ui5-message-strip>` : ''}
         ${pathSel}</div>
