@@ -54,6 +54,8 @@
     'text-clf-train': W('text-clf-tutorial', 'text-clf-tutorial-scenario', 'Classify airline feedback as complaint or compliment', 'text-clf-train-tutorial-exec', 'Text classification Scikit training executable', '2.1.0', [], [A('text-data', 'dataset')], [A('text-model-tutorial', 'model')]),
     'text-clf-infer': SV('text-clf-tutorial', 'text-clf-tutorial-scenario', 'Classify airline feedback as complaint or compliment', 'text-clf-infer-tutorial-exec', 'Text classification Scikit serving executable', '2.1.0', [], [A('text-model-tutorial', 'model')], [], [['ai.sap.com/resourcePlan', 'starter']]),
   };
+  // tutorials ai-core-custom-llm / ai-core-custom-slm: an Ollama server from your own Docker image (folder ollama of the practice repository)
+  TPL.ollama = Object.assign(SV('ollama', 'ollama', 'Run a ollama server on SAP AI Core', 'ollama', 'ollama service', '0.0.1', [], [], [], [['ai.sap.com/resourcePlan', 'infer.s']]), { image: 'docker.io/<YOUR_DOCKER_USER>/ollama:ai-core', pullSecret: 'docker-registry-secret', needs: 'ollama' });
   ML.TPL = TPL;
   // all scenarios: global ones plus those synced from the applications of SAP AI Core Administration
   function scenarios() {
@@ -222,6 +224,7 @@
       if (!m.length) return { code: '05010002', msg: `(400) Model ${name} is not supported by executable ${c.executable}. Check the parameter modelName of configuration ${c.name}.` };
       if (ver !== 'latest' && !m.some(y => y.version === ver)) return { code: '05010002', msg: `(400) Version ${ver} of model ${name} is not available. Use latest or one of: ${m.map(y => y.version).join(', ')}.` };
     }
+    if (window.OLLAMA && TPL[c.executable] && TPL[c.executable].image) { const bad = OLLAMA.depCheck(TPL[c.executable], c); if (bad) return bad; }
     for (const i of x.inA) { const art = artById((c.artifacts || {})[i.n]); if (!art) return { code: '05010002', msg: `(500) Internal Server Error. Storage initializer failed: input artifact ${i.n} not found.` };
       if (!osOk(c.rg, art.url)) return { code: '05010002', msg: `(500) Internal Server Error. Storage initializer failed: object store secret for ${art.url} not found in resource group ${c.rg}.` }; }
     return null;
@@ -246,7 +249,7 @@
     return ch;
   }
   function settleDep(d) { advDep(d, d._r + 1); advDep(d, d._r + 1); advDep(d, Date.parse(d.created) + 7000); }
-  ML.stopDep = list => { const t = Date.now(); list.forEach(d => { d.target = 'STOPPED'; d.status = 'STOPPING'; d.changed = new Date(t).toISOString(); d._s = t + 2500; }); };
+  ML.stopDep = list => { const t = Date.now(); list.forEach(d => { delete d.ollama; d.target = 'STOPPED'; d.status = 'STOPPING'; d.changed = new Date(t).toISOString(); d._s = t + 2500; }); };
   ML.updateDep = (d, c) => { const t = Date.now(); d.config = c.id; d.status = 'PENDING'; d.target = 'RUNNING'; d.changed = new Date(t).toISOString(); d._r = t + 5000; d._upd = true; d.err = null; d.updErr = null; d.finished = null; };
   ML.CAN_DSTOP = ['PENDING', 'RUNNING']; ML.CAN_DDEL = ['STOPPED', 'DEAD', 'UNKNOWN']; ML.CAN_UPD = ['PENDING', 'RUNNING', 'DEAD'];
   ML.depUrl = d => `${(LP.conn() || { url: 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com' }).url}/v2/inference/deployments/${d.id}`;

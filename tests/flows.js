@@ -2930,6 +2930,49 @@ test('practice: multimodal input (gpt-4o images with curl in BAS, SAP Streamlit 
 });
 
 /* ---------- runner ---------- */
+test('practice: own LLM with Ollama (docker build and push in BAS, docker secret, application, deployment, pull and generate in the API Client)', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  await p.evaluate(() => PR.start('ai-core-custom-llm', 'client')); await h.go('#/cockpit/sa/sa-ai/instances'); await h.go('#/launchpad/workspaces');
+  await h.go('#/bas/manager'); await h.wait(500); const spId = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id); await h.go('#/bas/' + spId); await h.wait(2000);
+  const D = '/home/user/projects/custom-llm';
+  const term = async cmd => { await p.evaluate(([cmd, D]) => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), cmd, D), [cmd, D]); await h.wait(1200); await p.waitForFunction(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return !t.busy; }, null, { timeout: 60000 }); };
+  const termOut = () => p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return t.lines.map(l => l.t).join('\n'); });
+  const src = fs.readFileSync(path.join(__dirname, '..', 'js/pr-items-p4.js'), 'utf8'); const DF = /const DOCKERFILE = `([\s\S]*?)`;/.exec(src)[1].replace(/\\\\/g, '\\').replace(/\\\$/g, '$');
+  await p.evaluate(([D, DF]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, D + '/Dockerfile', DF); save(); }, [D, DF]);
+  await term('docker push docker.io/learner01/ollama:ai-core'); await h.expect(/does not exist locally/.test(await termOut()), 'push before build fails');
+  await term('docker login -u learner01 -p dckr_pat_practice'); await term('docker build --platform=linux/amd64 -t docker.io/learner01/ollama:ai-core .');
+  await term('docker push docker.io/learner01/ollama:ai-core'); await h.expect(/ai-core: digest: sha256:/.test(await termOut()), 'docker push');
+  // application for the folder ollama, configuration over the API; without the docker secret the deployment dies
+  await h.go('#/launchpad/apps'); await h.wait(800); await p.locator('ui5-button', { hasText: 'Create' }).first().click(); await h.wait(500);
+  const fillIn = async (f, v) => { const l = p.locator(`ui5-dialog[open] ui5-input[data-f="${f}"] input`); await l.fill(v); await l.dispatchEvent('input'); await h.wait(150); };
+  await fillIn('name', 'ollama-app'); await fillIn('path', 'ollama'); await p.locator('ui5-dialog[open] ui5-button', { hasText: /^\s*Create\s*$/ }).last().click(); await h.wait(2500);
+  const tok = await p.evaluate(K => AIC.request({ method: 'POST', url: K.url + '/oauth/token?grant_type=client_credentials', headers: { authorization: 'Basic ' + btoa(K.clientid + ':' + K.clientsecret) } }).body.access_token, K);
+  const R = (m, u, b) => p.evaluate(([m, u, b, t]) => { const r = AIC.request({ method: m, url: u, headers: { authorization: 'Bearer ' + t, 'ai-resource-group': 'default' }, body: b }); return { st: r.status, b: r.body }; }, [m, K.serviceurls.AI_API_URL + u, b, tok]);
+  const c = await R('POST', '/v2/lm/configurations', { name: 'ollama', scenarioId: 'ollama', executableId: 'ollama' }); await h.expect(c.st === 201, 'ollama configuration (scenario synced from the app): ' + JSON.stringify(c.b));
+  const d1 = await R('POST', '/v2/lm/deployments', { configurationId: c.b.id }); await h.wait(6000);
+  const s1 = await R('GET', '/v2/lm/deployments/' + d1.b.id); await h.expect(s1.b.status === 'DEAD', 'no docker credentials: DEAD, got ' + s1.b.status);
+  await h.go('#/launchpad/docker'); await h.wait(800); await p.getByText('Edit', { exact: true }).first().click(); await h.wait(500);
+  const ta = p.locator('ui5-dialog[open] ui5-textarea[data-f="sec"] textarea'); await ta.fill(JSON.stringify({ '.dockerconfigjson': JSON.stringify({ auths: { 'https://index.docker.io': { username: 'learner01', password: 'dckr_pat_practice' } } }) })); await ta.dispatchEvent('input'); await h.wait(200);
+  await p.locator('ui5-dialog[open] ui5-button', { hasText: /^\s*Edit\s*$/ }).last().click(); await h.wait(500);
+  const d2 = await R('POST', '/v2/lm/deployments', { configurationId: c.b.id }); await h.wait(6000);
+  const s2 = await R('GET', '/v2/lm/deployments/' + d2.b.id); await h.expect(s2.b.status === 'RUNNING', 'with the secret: RUNNING, got ' + s2.b.status);
+  // API Client, folder 12_ollama
+  await h.go('#/api-client'); await h.wait(800); await p.locator('#apSample').click(); await h.wait(500);
+  await p.locator('.ap-r[data-req="get_token"]').first().click(); await h.wait(300);
+  await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400);
+  await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500);
+  await p.locator('#apSend').click(); await h.wait(700);
+  await p.locator('.ap-f', { hasText: '12_ollama' }).first().click(); await h.wait(300);
+  const send = async n => { await p.locator(`.ap-r[data-req="${n}"]`).first().click(); await h.wait(250); await p.locator('#apSend').click(); await h.wait(800); return p.locator('.ap-rb').innerText(); };
+  await h.expect(/not found, try pulling it first/.test(await send('generate_json')), 'generate before pull');
+  await h.expect(/"status":"success"/.test(await send('pull_model')), 'pull gemma:2b');
+  await h.expect(/gemma:2b/.test(await send('list_models')), 'tags');
+  await h.expect(/morning/.test(await send('generate_json')), 'JSON answer');
+  await h.expect(/Rayleigh/.test(await send('chat')), 'chat answer');
+  await send('openai_chat_completions');
+  await p.evaluate(() => { const it = PR.items['ai-core-custom-llm']; const r = PR.P.items['ai-core-custom-llm']; PR.stepsOf(it, r).forEach((s, i) => { if (s.manual) r.done[i] = true; }); });
+  const open = await prOpen(p, 'ai-core-custom-llm'); await h.expect(!open.length, 'ollama steps done, open: ' + open);
+});
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

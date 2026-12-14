@@ -4199,3 +4199,4 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .md-t{border-collapse:collapse;margin:.4rem 0;font-size:.95em}
 .md-t th,.md-t td{border:1px solid rgba(0,0,0,.15);padding:.25rem .6rem;text-align:left}
 .md-t th{background:rgba(0,0,0,.04);font-weight:600}
+.pr-panel .mono{overflow-wrap:anywhere}

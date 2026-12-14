@@ -166,6 +166,9 @@
       return [200, { candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP', avgLogprobs: -0.21 }], usageMetadata: { promptTokenCount: pt, candidatesTokenCount: ct, totalTokenCount: pt + ct }, modelVersion: mname }];
     }
     /* foundation-model deployments: chat completions (with tool calling) and embeddings */
+    /* your own Ollama server (serving template ollama): SAP's nginx routes in front of Ollama */
+    if (seg[1] === 'inference' && seg[2] === 'deployments' && window.OLLAMA) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
+      if (c && (c.executable === 'ollama' || c.scenario === 'ollama')) { if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`); return OLLAMA.route(d, method, '/' + seg.slice(4).join('/'), body); } }
     if (seg[1] === 'inference' && seg[2] === 'deployments' && /\/(chat\/completions|embeddings)$/.test(p)) {
       const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return err(404, 'No deployment with this ID in this resource group. Check the AI-Resource-Group header.');
       if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);

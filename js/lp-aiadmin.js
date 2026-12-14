@@ -22,6 +22,7 @@
     learningscenarios: [['first-pipeline', 'WorkflowTemplate'], ['code-pipeline', 'WorkflowTemplate'], ['data-pipeline', 'WorkflowTemplate'], ['server-pipeline', 'ServingTemplate']],
     'hello-pipelines': [['first-pipeline', 'WorkflowTemplate']],
     workflows: [['text-clf-train', 'WorkflowTemplate'], ['text-clf-infer', 'ServingTemplate']],
+    ollama: [['ollama', 'ServingTemplate']],
   };
   const resMsg = (id, kind, first) => `${kind === 'ServingTemplate' ? 'servingtemplate.ai.sap.com' : 'workflowtemplate.argoproj.io'}/${id} ${first ? 'configured' : 'unchanged'}`;
 
@@ -230,7 +231,8 @@
         if (j && (typeof j !== 'object' || !j['.dockerconfigjson'])) e.sec = 'The JSON needs the key .dockerconfigjson';
         else if (j) { try { const c = JSON.parse(j['.dockerconfigjson']); if (!c.auths) e.sec = '.dockerconfigjson needs an "auths" object'; } catch (err) { e.sec = '.dockerconfigjson must be a JSON string with an "auths" object'; } }
         return e; },
-      save: v => { if (x) { x.modified = now(); commit('Docker registry secret updated'); } else { a.dockerSecrets.push({ name: v.name.trim(), created: now(), modified: now() }); commit('Docker registry secret added'); } } });
+      save: v => { let auths = []; try { auths = Object.entries(JSON.parse(JSON.parse(v.sec)['.dockerconfigjson']).auths || {}).map(([reg, y]) => ({ reg, user: (y || {}).username || (() => { try { return atob((y || {}).auth || '').split(':')[0]; } catch (e) { return ''; } })(), pw: !!((y || {}).password || (y || {}).auth) })); } catch (e) { /* checked above */ }
+        if (x) { x.modified = now(); x.auths = auths; commit('Docker registry secret updated'); } else { a.dockerSecrets.push({ name: v.name.trim(), created: now(), modified: now(), auths }); commit('Docker registry secret added'); } if (window.PR) PR.emit('docker-secret', { name: v.name.trim(), users: auths.map(z => z.user) }); } });
   }
 
   /* ================= Resource Groups ================= */

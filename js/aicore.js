@@ -45,7 +45,7 @@
     if (seg[2] === 'deployments' && seg[3] && seg[1] === 'lm') {
       const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return [404, { error: { message: `Deployment ${seg[3]} not found in resource group ${rg}` } }];
       if (method === 'GET') return [200, depOut(d)];
-      if (method === 'PATCH') { d.target = body.targetStatus || 'STOPPED'; d.status = 'STOPPING'; save(); later(1500, () => { d.status = 'STOPPED'; }); return [202, { id: d.id, message: 'Deployment modification scheduled', targetStatus: d.target }]; }
+      if (method === 'PATCH') { delete d.ollama; d.target = body.targetStatus || 'STOPPED'; d.status = 'STOPPING'; save(); later(1500, () => { d.status = 'STOPPED'; }); return [202, { id: d.id, message: 'Deployment modification scheduled', targetStatus: d.target }]; }
       if (method === 'DELETE') { if (d.status !== 'STOPPED') return [412, { error: { message: 'Stop the deployment before deleting it' } }]; ai().deployments = ai().deployments.filter(x => x !== d); save(); return [202, { id: d.id, message: 'Deletion scheduled' }]; }
     }
     if (seg[1] === 'inference' && seg[2] === 'deployments') {

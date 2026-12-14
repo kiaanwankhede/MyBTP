@@ -139,4 +139,155 @@ def get_response_from_model(model_name, messages):
         note: `For an image the app asks Pillow for the MIME type (${code('Image.open(...).get_format_mimetype()')}).`, go: goSpace, ok: x => gem(x, null) },
     ],
   });
+
+  /* ===================== Batch 2: your own LLM / SLM with Ollama ===================== */
+  Object.assign(L, { dockerSec: 'docker-registry-secret', olApp: 'ollama-app', olPath: 'ollama', olCfg: 'ollama', olDir: 'custom-llm', gitRepoUrlSeed: 'https://github.com/learner-org/aicore-pipelines' });
+  const OLD = `~/projects/${L.olDir}`;
+  const A = () => (S.ai || {});
+  const dk = () => (window.OLLAMA ? OLLAMA.docker() : { images: {}, hub: {} });
+  const olImg = o => Object.entries(dk()[o] || {}).some(([r, x]) => x.ollama && /\/ollama:ai-core$/.test(r));
+  const hubUsers = () => Object.keys(dk().hub || {}).filter(r => /\/ollama:ai-core$/.test(r)).map(r => (/^docker\.io\/([^/]+)\//.exec(r) || [])[1]);
+  const secOk = () => { const sx = (A().dockerSecrets || []).find(z => z.name === L.dockerSec); return !!sx && (sx.auths || []).some(z => hubUsers().includes(z.user)); };
+  const appOk = () => (A().apps || []).some(x => String(x.path || '').toLowerCase() === L.olPath);
+  const olCfgOk = () => (A().configs || []).some(c => c.executable === 'ollama' && c.rg === L.rg);
+  const olDep = () => runningDeps(d => d.rg === L.rg && cfgOf(d).executable === 'ollama')[0];
+  const ol = (x, f) => x.did('ollama', e => e.ok && f(e));
+  const viaOf = path => e => path === 'client' ? e.via === 'api-client' : /python/.test(e.via || '');
+  const DOCKERFILE = `# Specify the base layers (default dependencies) to use
+ARG BASE_IMAGE=ubuntu:22.04
+FROM \${BASE_IMAGE}
+# Update and install dependencies
+RUN apt-get update && \\
+    apt-get install -y \\
+    ca-certificates \\
+    nginx \\
+    curl && \\
+    apt-get clean && \\
+    rm -rf /var/lib/apt/lists/*
+# Install ollama
+RUN curl -fsSL https://ollama.com/install.sh | sh
+# Expose port and set environment variables for ollama
+ENV ollama_HOST=0.0.0.0
+# Configure nginx for reverse proxy
+RUN echo "events { use epoll; worker_connections 128; } \\
+    http { \\
+        server { \\
+                    listen 8080; \\
+                        location ^~ /v1/api/ { \\
+                            proxy_pass http://localhost:11434/api/; \\
+                        } \\
+                        location ^~ /v1/chat/ { \\
+                            proxy_pass http://localhost:11434/v1/chat/; \\
+                        } \\
+                } \\
+        }" > /etc/nginx/nginx.conf && \\
+    chmod -R 777 /var/log/nginx /var/lib/nginx /run
+EXPOSE 8080
+# Create directory for user nobody SAP AI Core run-time
+RUN mkdir -p /nonexistent/.ollama && \\
+    chown -R nobody:nogroup /nonexistent && \\
+    chmod -R 770 /nonexistent
+# Start nginx and ollama service
+CMD service nginx start && /usr/local/bin/ollama serve`;
+  const YAML = `apiVersion: ai.sap.com/v1alpha1
+kind: ServingTemplate
+metadata:
+  name: ollama
+  annotations:
+    scenarios.ai.sap.com/description: "Run a ollama server on SAP AI Core"
+    scenarios.ai.sap.com/name: "ollama"
+    executables.ai.sap.com/description: "ollama service"
+    executables.ai.sap.com/name: "ollama"
+  labels:
+    scenarios.ai.sap.com/id: "ollama"
+    ai.sap.com/version: "0.0.1"
+spec:
+  template:
+    apiVersion: "serving.kserve.io/v1beta1"
+    metadata:
+      annotations: |
+        autoscaling.knative.dev/metric: concurrency
+        autoscaling.knative.dev/target: 1
+        autoscaling.knative.dev/targetBurstCapacity: 0
+      labels: |
+        ai.sap.com/resourcePlan: infer.s
+    spec: |
+      predictor:
+        imagePullSecrets:
+        - name: ${L.dockerSec}
+        minReplicas: 1
+        maxReplicas: 1
+        containers:
+        - name: kserve-container
+          image: docker.io/<YOUR_DOCKER_USER>/ollama:ai-core
+          ports:
+            - containerPort: 8080
+              protocol: TCP`;
+  const PY_SETUP = `import json, os, requests
+cfg = json.load(open(os.path.expanduser("~/.aicore/config.json")))
+token = requests.post(cfg["AICORE_AUTH_URL"] + "/oauth/token", data={"grant_type": "client_credentials"},
+                      auth=(cfg["AICORE_CLIENT_ID"], cfg["AICORE_CLIENT_SECRET"])).json()["access_token"]
+deployment_url = cfg["AICORE_BASE_URL"] + "/inference/deployments/<OLLAMA_DEPLOYMENT_ID>"
+inference_base_url = f"{deployment_url}/v1"
+headers = {"AI-Resource-Group": "${L.rg}", "Content-Type": "application/json", "Authorization": f"Bearer {token}"}`;
+  const S_WS2 = { t: 'Open your SAP AI Core connection', d: `In AI Launchpad open <b>Workspaces</b> and select the connection ${m(L.conn)} (or ${m(L.connSeed)}) with resource group ${m(L.rg)}. <b>SAP AI Core Administration</b> and <b>ML Operations</b> appear in the navigation.`, go: () => go(LPH('workspaces')), ok: x => x.visited(/^#\/launchpad\/workspaces/) };
+  const buildSteps = () => [
+    { t: 'Write the Dockerfile', d: `In ${m(L.devSpace)} create the folder ${m(OLD)} and in it a file ${code('Dockerfile')} with SAP's content (Ubuntu 22.04, nginx on port 8080 in front of Ollama on 11434, Ollama installed with its install script):${pre(DOCKERFILE)}`,
+      note: `SAP's file also sets PATH, LD_LIBRARY_PATH and NVIDIA_DRIVER_CAPABILITIES and passes the Host and X-Forwarded headers in nginx; keep them if you copy from the tutorial. SAP's tutorial builds on your laptop with Docker Desktop; a real BAS dev space has no Docker, MyBTP's terminal has a practice docker command for it.`,
+      go: goSpace, ok: () => files().some(([sp, p]) => new RegExp(`/projects/${L.olDir}/Dockerfile$`).test(p) && /ollama\.com\/install\.sh/.test(sp.fs[p])) },
+    { t: 'Log in to Docker Hub', d: `Sign up on Docker Hub (Account Settings › Personal access tokens › Generate new token, read and write). Then in a terminal in ${code(OLD)}:${pre('docker login -u <YOUR_DOCKER_USER> -p <YOUR_DOCKER_ACCESS_TOKEN>')}`,
+      note: 'In MyBTP any lower-case user name (4 to 30 letters or digits) and any token work; use the same user name in all following steps.', go: goSpace, ok: () => !!(dk().login) },
+    { t: 'Build the image', d: `${pre('docker build --platform=linux/amd64 -t docker.io/<YOUR_DOCKER_USER>/ollama:ai-core .')}The image must be linux/amd64: SAP AI Core runs on amd64 nodes, so an image built on an Apple silicon Mac without --platform fails to start.`, go: goSpace, ok: () => olImg('images') },
+    { t: 'Push it to Docker Hub', d: `${pre('docker push docker.io/<YOUR_DOCKER_USER>/ollama:ai-core')}`, note: '"denied: requested access to the resource is denied" means the user in the tag is not the one you logged in with.', go: goSpace, ok: () => olImg('hub') },
+    { t: `Store the Docker secret ${L.dockerSec}`, d: `AI Launchpad › <b>SAP AI Core Administration › Docker Registry Secrets</b>. ${m(L.dockerSec)} exists already: choose <b>Edit</b> on its card (or <b>Add</b> it if it is missing), and enter:${pre(`{\n    ".dockerconfigjson": "{\\"auths\\":{\\"https://index.docker.io\\":{\\"username\\":\\"<YOUR_DOCKER_USER>\\",\\"password\\":\\"<YOUR_DOCKER_ACCESS_TOKEN>\\"}}}"\n}`)}`,
+      note: 'This is needed once per SAP AI Core instance: every resource group uses the same Docker secrets. YOUR_DOCKER_REGISTRY_URL is https://index.docker.io for Docker Hub.', go: () => go(LPH('docker')), ok: () => secOk() },
+    { t: 'The workflow file in your repository', d: `SAP adds ${code('ollama.yaml')} to the GitHub repository. In MyBTP the practice repository ${m(L.gitRepo)} already has it in the folder ${m(L.olPath)}, with ${code('imagePullSecrets')} = ${code(L.dockerSec)}; the pod pulls ${code('docker.io/<YOUR_DOCKER_USER>/ollama:ai-core')} with the user of that secret:${pre(YAML)}`, manual: true },
+    { t: `Create the application ${L.olApp}`, d: `SAP AI Core Administration › <b>Applications › Create</b>: name ${m(L.olApp)}, the URL of ${m(L.gitRepo)} (onboarded under Git Repositories; ${code(L.gitRepoUrlSeed)} if you did not onboard your own), path ${m(L.olPath)}, revision ${m('HEAD')}. After the sync the scenario ${code('ollama')} appears in ML Operations › Scenarios.`,
+      note: 'If the sync fails, check that the names in the YAML (name, scenario id, executable name) are not used by another template.', go: () => go(LPH('apps')), ok: () => appOk() },
+    { t: `Create the configuration ${L.olCfg}`, d: `ML Operations › <b>Configurations › Create</b> in ${m(L.rg)}: name ${m(L.olCfg)}, scenario ${m('ollama')}, version 0.0.1, executable ${m('ollama')}. Next, Review, Create.`, go: () => go(LPH('configs')), ok: () => olCfgOk() },
+    { t: 'Deploy Ollama', d: 'In the configuration choose <b>Create Deployment</b>, duration Standard, Review, Create. The status goes Unknown, Pending, <b>Running</b>; copy the <b>Deployment URL</b>.',
+      note: 'DEAD with ImagePullBackOff or ErrImagePull: the Docker secret, its user or the pushed image does not match (the deployment details show the message). Fix it and create a new deployment.', go: () => go(LPH('deployments')), ok: () => !!olDep() },
+  ];
+  const useRows = model => [['Docker image', `${m('docker.io/<YOUR_DOCKER_USER>/ollama:ai-core')} built in ${m(OLD)} of ${m(L.devSpace)}`], ['Docker registry secret', m(L.dockerSec)], ['Git repository and folder', `${m(L.gitRepo)} › ${m(L.olPath)}/ollama.yaml`], ['Application', `${m(L.olApp)} (path ${m(L.olPath)}, revision HEAD)`],
+    ['Configuration and deployment', `${m(L.olCfg)} (scenario and executable ollama) in resource group ${m(L.rg)}`], ['Model inside Ollama', m(model)], ['API Client', `collection ${m('sap-ai-core-mybtp')}, folder ${m('12_ollama')}, environment ${m('mybtp-practice')} (variables deployment_url_ollama, ollama_model)`], ['Notebook (Python path)', `${m(DIRT + '/ollama.ipynb')}, key in ${m('~/.aicore/config.json')}`]];
+  const useSteps = (path, model, slm) => {
+    const v = viaOf(path); const cl = path === 'client';
+    const send = (r, extra) => cl ? `In the API Client send ${code('12_ollama / ' + r)}${extra || ''}.` : '';
+    const pre0 = cl ? [
+      { t: 'Prepare the API Client', d: `Add the MyBTP sample collection (<b>Collections ⋯ › Add the MyBTP sample: SAP AI Core</b>) if you do not have it. In <b>⋯ › Environments…</b> choose ${code('mybtp-practice')}, <b>Fill from a service key</b> with ${m(L.aicoreKey)} (it also fills ${code('deployment_url_ollama')} with your running ollama deployment), set ${code('ollama_model')} = ${m(model)}, <b>Save and Activate</b>, then send ${code('get_token')}.`,
+        note: 'SAP shows the same requests in Postman: an environment with the deployment URL and token, and the header AI-Resource-Group.', go: APIC, ok: x => K.sent(x, e => /oauth\/token/.test(e.url)) && x.did('apic-env', e => /\/deployments\/\w+$/.test((e.vars || {}).deployment_url_ollama || '')) }] : [
+      S_NB('ollama.ipynb'), S_PIP(['requests']), S_CFG,
+      { t: 'Token and URLs', d: `Get a token and build the URLs (put in your deployment ID):${pre(PY_SETUP)}`, go: goSpace, ok: x => pyOk(x, /inference_base_url/) }];
+    return [...pre0,
+      { t: `Pull ${model} into the pod`, d: cl ? send('pull_model', ` (body ${code(`{"name": "${model}"}`)})`) + ' The answer lists the layers and ends with "success".' : `${pre(`payload = json.dumps({"model": "${model}"})\nresponse = requests.request("POST", f"{inference_base_url}/api/pull", headers=headers, data=payload)\nprint(response.text)`)}`,
+        note: 'Ollama downloads the model into the running pod. It is gone when the deployment stops or restarts; pull it again then.', go: cl ? APIC : goSpace, ok: x => ol(x, e => e.op === 'pull' && e.model === tagOf(model) && v(e)) },
+      { t: 'List the models', d: cl ? send('list_models') + ` The list has ${code(tagOf(model))} with its size and family.` : `${pre(`endpoint = f"{inference_base_url}/api/tags"\nprint(endpoint)\nresponse = requests.get(endpoint, headers=headers)\nprint('Result:', response.text)`)}`,
+        go: cl ? APIC : goSpace, ok: x => x.did('aicore-api', e => /\/v1\/api\/tags$/.test(e.p) && e.st === 200 && v(e)) },
+      { t: `Ask ${model} for JSON`, d: cl ? send('generate_json') + ` with ${code(`"model": "${tagOf(model)}"`)}: ${code('format: json')} makes Ollama return valid JSON in ${code('response')}, ${code('stream: false')} one answer instead of a stream of lines.` : `${pre(`model = "${tagOf(model)}"\ncompletion_api_endpoint = f"{inference_base_url}/api/generate"\njson_data = {\n    "model": model,\n    "prompt": "What color is the sky at different times of the day? Respond in JSON",\n    "format": "json",\n    "stream": False\n}\nresponse = requests.post(url=completion_api_endpoint, headers=headers, json=json_data)\nprint('Result:', response.text)`)}`,
+        go: cl ? APIC : goSpace, ok: x => ol(x, e => e.op === 'generate' && e.json && e.model === tagOf(model) && v(e)) },
+      ...(slm ? [] : [{ t: 'Try the chat endpoints', d: cl ? `Send ${code('12_ollama / chat')} (Ollama's ${code('/api/chat')}) or ${code('openai_chat_completions')}: SAP's nginx also forwards ${code('/v1/chat/')}, so OpenAI-style clients work with the deployment URL + ${code('/v1')}.` : `SAP's notebook defines ${code('chat_api_endpoint = f"{inference_base_url}/api/chat"')} and ${code('openai_chat_api_endpoint = f"{deployment_url}/v1/chat/completions"')}. Post ${code('{"model": model, "messages": [{"role": "user", "content": "..."}], "stream": False}')} to one of them.`,
+        go: cl ? APIC : goSpace, ok: x => ol(x, e => (e.op === 'chat' || e.op === 'openai') && v(e)) }]),
+    ];
+  };
+  const tagOf = n => (String(n).includes(':') ? n : n + ':latest');
+  PR.tut('ai-core-custom-llm', {
+    about: 'Bring your own open model to SAP AI Core: build a Docker image with Ollama behind nginx, serve it with your own serving template, pull Gemma into the running pod and call it through the deployment URL.',
+    learn: ['How a serving template, a Docker image and a Docker registry secret fit together', 'How SAP AI Core syncs your template from Git through an application', 'How to call Ollama\'s pull, tags, generate and chat APIs through the deployment URL'],
+    intro: `The deployment URL ends at nginx on port 8080: ${code('/v1/api/...')} goes to Ollama's ${code('/api/...')} and ${code('/v1/chat/...')} to its OpenAI-compatible API.`,
+    use: useRows('gemma:2b'),
+    paths: {
+      client: { label: 'API Client (SAP: Postman)', steps: [S_KEY, S_WS2, S_SPACE, ...buildSteps(), ...useSteps('client', 'gemma:2b')] },
+      py: { label: 'Jupyter notebook (Python)', steps: [S_KEY, S_WS2, S_SPACE, ...buildSteps(), ...useSteps('py', 'gemma:2b')] },
+    },
+  });
+  PR.tut('ai-core-custom-slm', {
+    about: 'The same Ollama server as the custom LLM tutorial, now with a small vision-language model: pull llava-phi3 and let it answer in JSON.',
+    learn: ['How to load another model into a running Ollama deployment', 'What a small language model (SLM) can do compared to an LLM'],
+    intro: `If you did ${code('ai-core-custom-llm')}, the image, the secret, the application and the deployment are already there: those steps are ticked off and you start at the pull. llava-phi3 also reads images: add ${code('"images": ["<base64>"]')} to the generate body to try it.`,
+    use: useRows('llava-phi3'),
+    paths: {
+      client: { label: 'API Client (SAP: Postman)', steps: [S_KEY, S_WS2, S_SPACE, ...buildSteps(), ...useSteps('client', 'llava-phi3', true)] },
+      py: { label: 'Jupyter notebook (Python)', steps: [S_KEY, S_WS2, S_SPACE, ...buildSteps(), ...useSteps('py', 'llava-phi3', true)] },
+    },
+  });
 })();

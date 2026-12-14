@@ -209,3 +209,5 @@ Source: SAP Integration Suite and Cloud Integration help (capabilities, packages
 - Multimodal answers come from MyBTP's own descriptions of known files (SAP's five sample images, the practice video and voice recording), matched by content; other files get an answer from their header only (type, size, dimensions). MyBTP has no microphone: Record picks an audio file.
 - The Streamlit stand-in renders the elements SAP's app uses (and the common widgets) in a Streamlit-like style; its layout is approximate, and one rerun happens per interaction as in real Streamlit.
 - git clone in a dev space only knows SAP-samples/aicore-genai-samples, with the folders the practice exercises need; the sample's logo is replaced by a neutral one.
+- Docker in BAS: real dev spaces have no Docker (SAP builds on a laptop); MyBTP's docker command and its Docker Hub are a practice stand-in. Any lower-case user name and token log in. Build output follows BuildKit's format; timings are made up.
+- Ollama answers come from MyBTP's practice model (FakeLLM) whatever model is pulled; sizes and details of the models are taken from ollama.com/library.
