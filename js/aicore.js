@@ -15,6 +15,7 @@
     { l: 'Delete a deployment', m: 'DELETE', p: '/v2/lm/deployments/<id>' },
     { l: 'Chat completion on a foundation-models deployment', m: 'POST', p: '/v2/inference/deployments/<id>/chat/completions?api-version=2024-10-21', b: { messages: [{ role: 'user', content: 'Hello, who are you?' }], max_tokens: 200 } },
     { l: 'Orchestration v2 completion', m: 'POST', p: '/v2/inference/deployments/<orchestration id>/v2/completion', b: { config: { modules: { prompt_templating: { prompt: { template: [{ role: 'system', content: 'You are a tour guide.' }, { role: 'user', content: 'Plan {{?days}} days in {{?dest}}' }] }, model: { name: 'anthropic--claude-4.5-haiku', params: { max_tokens: 500 } } } } }, placeholder_values: { days: '3', dest: 'Kyoto' } } },
+    { l: 'House price prediction (server-pipeline deployment)', m: 'POST', p: '/v2/inference/deployments/<id>/v2/predict', b: { MedInc: 8.3252, HouseAge: 41, AveRooms: 6.984126984, AveBedrms: 1.023809524, Population: 322, AveOccup: 2.555555556, Latitude: 37.88, Longitude: -122.23 } },
     { l: 'List resource groups', m: 'GET', p: '/v2/admin/resourceGroups' },
     { l: 'Create resource group', m: 'POST', p: '/v2/admin/resourceGroups', b: { resourceGroupId: 'sandbox', labels: [{ key: 'ext.ai.sap.com/document-grounding', value: 'true' }] } },
     { l: 'List prompt templates', m: 'GET', p: '/v2/lm/promptTemplates' },
@@ -57,6 +58,22 @@
         const mname = mods.prompt_templating?.model?.name || 'gpt-4o-mini'; const r = FakeLLM.reply(user, { model: mname, system: sys });
         return [200, { request_id: guid(), intermediate_results: { templating: tmpl.map(m => ({ role: m.role, content: f(m.content) })), llm: { model: mname, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: 'stop' }] } }, final_result: { id: 'chatcmpl-' + uid(), object: 'chat.completion', model: mname, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: 'stop' }], usage: { prompt_tokens: r.promptTokens, completion_tokens: r.responseTokens, total_tokens: r.promptTokens + r.responseTokens } } }];
       }
+      // a serving deployment of the house price tutorials (server-pipeline): the routes of its Flask serving code
+      const ex = ((window.LP && LP.ml && LP.ml.TPL) || {})[c.executable];
+      if (ex && !/^(foundation-models|orchestration)$/.test(c.scenario)) {
+        if (/\/v\d+\/greet$/.test(p) && method === 'GET') return [200, 'Model is loaded.'];
+        if (/\/v\d+\/predict$/.test(p) && method === 'POST') {
+          const K = ['MedInc', 'HouseAge', 'AveRooms', 'AveBedrms', 'Population', 'AveOccup', 'Latitude', 'Longitude']; const miss = K.filter(k => body[k] === undefined);
+          if (miss.length) return [500, `<!doctype html><title>500 Internal Server Error</title><h1>Internal Server Error</h1><p>KeyError: '${miss[0]}'</p>`];
+          const v = K.map(k => +body[k]); if (v.some(isNaN)) return [500, `ValueError: could not convert string to float`];
+          // practice model: a linear fit of the California housing data, nudged by the model artifact the deployment serves
+          const W = [0.4367, 0.0094, -0.1073, 0.6451, -0.000004, -0.0038, -0.4213, -0.4345];
+          const art = (c.artifacts || {}).housepricemodel || ''; const nudge = 1 + ([...String(art)].reduce((n, ch) => n + ch.charCodeAt(0), 0) % 17 - 8) / 100;
+          const y = Math.max(0.15, (-36.94 + v.reduce((n, x, i) => n + x * W[i], 0)) * nudge);
+          return [200, `[${y.toFixed(8)}]`];
+        }
+        return [404, `<!doctype html><title>404 Not Found</title><h1>Not Found</h1><p>The requested URL was not found on the server. The serving code has /v2/greet (GET) and /v2/predict (POST).</p>`];
+      }
       if (p.endsWith('/chat/completions')) {
         if (c.scenario !== 'foundation-models') return [404, { error: { message: 'Use /v2/completion on an orchestration deployment' } }];
         const msgs = body.messages || []; const user = msgs.filter(m => m.role === 'user').map(m => m.content).join('\n'); const sys = msgs.filter(m => m.role === 'system').map(m => m.content).join('\n');
@@ -84,7 +101,7 @@
         <div class="grid2" style="margin-top:10px"><div class="field"><label class="l">Header AI-Resource-Group</label><select data-chg="${cb(el => { C.rg = el.value; })}">${S.ai.rgs.map(r => `<option ${r.id === C.rg ? 'selected' : ''}>${esc(r.id)}</option>`).join('')}</select></div><div class="field"><label class="l">Header Authorization</label><input readonly value="Bearer ${esc(C.token ? C.token.slice(0, 24) + '…' : '(no token yet)')}"></div></div>
         <div class="field"><label class="l">Body (JSON)</label><textarea class="mono" rows="8" style="min-height:140px" data-inp="${cb(el => { C.body = el.value; })}">${esc(C.body)}</textarea></div>
         ${btn('Send', () => { const [st, js] = handle(C.method, C.path, C.rg, C.body); C.resp = { st, js }; render(); if (window.PR) PR.emit('aicore-api', { m: C.method, p: C.path.split('?')[0], rg: C.rg, st, body: C.body.slice(0, 2000) }); }, 'primary')}
-        ${C.resp ? `<h3>Response <span class="badge ${C.resp.st < 300 ? 'ok' : 'err'}">${C.resp.st}</span></h3>${json(C.resp.js)}` : ''}</div>
+        ${C.resp ? `<h3>Response <span class="badge ${C.resp.st < 300 ? 'ok' : 'err'}">${C.resp.st}</span></h3>${typeof C.resp.js === 'string' ? `<pre>${esc(C.resp.js)}</pre>` : json(C.resp.js)}` : ''}</div>
       <div class="grid2"><div class="card"><h3 style="margin-top:0">Same call with curl</h3><pre>${esc(curl)}</pre></div><div class="card"><h3 style="margin-top:0">Python (generative AI hub SDK)</h3><pre>${esc(py)}</pre></div></div>`;
   }
   Products.aicore = { title: 'AI Core API console', homeHash: '#/aicore', page };

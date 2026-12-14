@@ -250,18 +250,41 @@
       const sy = ly + 40 + inv.length * 18; rule(48, sy - 12, 564, sy - 12); add(420, sy, 'Payment Amount:', { fs: 10, b: true, k: 'lab.total' }); add(564, sy, total.toFixed(2), { fs: 10, b: true, al: 'r', f: ['grossAmount'], k: 'total', lbl: 'Payment Amount' });
       Object.assign(T.h, { documentNumber: ref, documentDate: iso(base), taxId: buy.tax, currencyCode: sup.cur, grossAmount: String(total), senderName: buy.name }); addrTruth(T.h, 'sender', buy); T.h.senderAddress = buy.name + ' ' + T.h.senderAddress;
     } else {
-      // custom documents: a delivery note or a service report with labelled values
-      const kind = /report|service/i.test(name) ? 'report' : pick(r, ['delivery', 'delivery', 'report']);
+      // custom documents, by the file name: the tutorials' power of attorney, delivery note, résumé, birth certificate (Chinese) and
+      // work contract (German), or a service report; other names get a delivery note or a service report
+      const kind = /attorney|\bpoa\b/i.test(name) ? 'poa' : /r[eé]sum[eé]|\bcv\b/i.test(name) ? 'resume' : /birth/i.test(name) ? 'birth' : /contract|vertrag/i.test(name) ? 'contract'
+        : /delivery|lieferschein/i.test(name) ? 'delivery' : /report|service/i.test(name) ? 'report' : pick(r, ['delivery', 'delivery', 'report']);
+      const person = pick(r, [['Maria', 'Gonzalez'], ['James', 'Whitfield'], ['Aiko', 'Tanaka'], ['Lukas', 'Becker'], ['Priya', 'Nair']]);
+      const cn = pick(r, [['王小明', '李丽', '王建国'], ['陈静', '刘芳', '陈伟'], ['张伟', '赵敏', '张强']]);
+      const TITLE = { delivery: 'DELIVERY NOTE', report: 'SERVICE REPORT', poa: 'POWER OF ATTORNEY', resume: 'RÉSUMÉ', birth: '出生医学证明 Birth Certificate', contract: 'ARBEITSVERTRAG' };
+      const dmy = d => `${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.${d.getUTCFullYear()}`;
       const kv = kind === 'delivery'
-        ? [['Delivery Note No.', 'DN-' + (20000 + Math.floor(r() * 9999))], ['Delivery Date', longDate(base)], ['Customer', buy.name], ['Customer No.', buy.id], ['Order Reference', 'SO-' + (70000 + Math.floor(r() * 9999))], ['Carrier', pick(r, ['DHL Freight', 'UPS Ground', 'Local courier'])], ['Tracking Number', '1Z' + Math.floor(r() * 1e9)], ['Packages', String(1 + Math.floor(r() * 6))], ['Total Weight', (2 + r() * 40).toFixed(1) + ' kg']]
+        ? [['Delivery Note No.', 'DN-' + (20000 + Math.floor(r() * 9999))], ['Delivery Date', longDate(base)], ['Purchase Order No.', '45' + (10000000 + Math.floor(r() * 8999999))], ['Customer', buy.name], ['Customer No.', buy.id], ['Carrier', pick(r, ['DHL Freight', 'UPS Ground', 'Local courier'])], ['Packages', String(1 + Math.floor(r() * 6))]]
+        : kind === 'poa' ? [['Shipper Number', 'SHP-' + (100000 + Math.floor(r() * 899999))], ['Full Name', buy.name], ['EIN', `${10 + Math.floor(r() * 89)}-${1000000 + Math.floor(r() * 8999999)}`], ['State', pick(r, ['California', 'Texas', 'New York', 'Illinois'])],
+          ['Full Address', `${buy.house} ${buy.street}, ${buy.city}${buy.state ? ', ' + buy.state : ''} ${buy.zip}`], ['Name of Signer', person.join(' ')], ['Capacity', pick(r, ['President', 'Secretary', 'Authorized Agent'])], ['Date', longDate(base)]]
+        : kind === 'resume' ? [['First Name', person[0]], ['Last Name', person[1]], ['Highest Degree', pick(r, ['Master of Science in Computer Science', 'Bachelor of Business Administration', 'Bachelor of Engineering, Mechanical'])],
+          ['Current Employer', pick(r, ['Northwind Traders', 'Contoso Logistics', 'Fabrikam Health'])], ['Job Title', pick(r, ['Senior Software Engineer', 'Procurement Specialist', 'Project Manager'])], ['Email', `${person[0].toLowerCase()}.${person[1].toLowerCase()}@example.com`], ['Languages', 'English, Spanish']]
+        : kind === 'birth' ? [['姓名 Name', cn[0]], ['出生日期 Date of Birth', `${base.getUTCFullYear()}年${base.getUTCMonth() + 1}月${base.getUTCDate()}日`], ['出生地点 Place of Birth', pick(r, ['北京市', '上海市', '广州市'])], ['母亲姓名 Mother Name', cn[1]], ['父亲姓名 Father Name', cn[2]], ['出生证编号 Registration Number', 'O' + (310000000 + Math.floor(r() * 89999999))]]
+        : kind === 'contract' ? [['Arbeitgeber (Company Name)', sup.name], ['Arbeitnehmer (Employee Name)', person.join(' ')], ['Befristung (Limited Contract)', pick(r, ['nein', 'ja, bis 31.12.2027'])],
+          ['Monatsgehalt (Salary)', `${(3200 + Math.floor(r() * 30) * 100).toLocaleString('de-DE')},00 EUR`], ['Beginn (Start Date)', dmy(new Date(base.getTime() + 30 * 864e5))], ['Wochenarbeitszeit', '40 Stunden']]
         : [['Report Number', 'SR-' + (1000 + Math.floor(r() * 8999))], ['Service Date', longDate(base)], ['Customer', buy.name], ['Technician', pick(r, ['M. Okafor', 'J. Novak', 'R. Gupta'])], ['Machine Serial No.', 'SN' + Math.floor(1e6 + r() * 8e6)], ['Hours Worked', (1 + r() * 7).toFixed(1)], ['Result', pick(r, ['Repaired', 'Parts ordered', 'Inspection passed'])], ['Next Visit', longDate(new Date(base.getTime() + 90 * 864e5))]];
       add(48, 50, sup.name, { fs: 14, b: true, k: 'logo', lbl: 'Company' }); addrRows(row, 48, 68, sup, 'co', {});
-      add(564, 50, kind === 'delivery' ? 'DELIVERY NOTE' : 'SERVICE REPORT', { fs: 16, b: true, al: 'r', k: 'title' });
-      kv.forEach(([l, v], i) => { add(48, 140 + i * 16, l + ':', { fs: 9, b: true, k: 'lab.kv' + i }); add(170, 140 + i * 16, v, { fs: 9, k: 'kv.' + slug(l), lbl: l }); });
-      const ly = 160 + kv.length * 16; const cols = [['Pos.', 48], ['Description', 90], ['Quantity', 470]];
-      rule(48, ly - 6, 564, ly - 6); cols.forEach(([c, x], i) => add(x + 2, ly + 8, c, { fs: 9, b: true, k: 'th.' + i })); rule(48, ly + 16, 564, ly + 16);
-      lines.forEach((l, i) => { const yy = ly + 30 + i * 16; add(50, yy, String(i + 1), { fs: 9, li: i, k: 'li.pos', lbl: 'Position' }); add(92, yy, l.it[0], { fs: 9, li: i, k: 'li.desc', lbl: 'Description' }); add(472, yy, String(l.q), { fs: 9, li: i, k: 'li.qty', lbl: 'Quantity' }); T.l.push({}); });
-      add(48, ly + 50 + lines.length * 16, 'Received in good condition: ____________________', { fs: 9, k: 'sign' });
+      add(564, 50, TITLE[kind], { fs: 16, b: true, al: 'r', k: 'title' });
+      kv.forEach(([l, v], i) => { add(48, 140 + i * 16, l + ':', { fs: 9, b: true, k: 'lab.kv' + i }); add(kind === 'contract' || kind === 'birth' ? 230 : 170, 140 + i * 16, v, { fs: 9, k: 'kv.' + slug(l), lbl: l }); });
+      const ly = 160 + kv.length * 16;
+      if (kind === 'delivery' || kind === 'report') {
+        const cols = kind === 'delivery' ? [['Pos.', 48], ['Material No.', 80], ['Description', 170], ['Quantity', 430], ['Unit', 500]] : [['Pos.', 48], ['Description', 90], ['Quantity', 470]];
+        rule(48, ly - 6, 564, ly - 6); cols.forEach(([c, x], i) => add(x + 2, ly + 8, c, { fs: 9, b: true, k: 'th.' + i })); rule(48, ly + 16, 564, ly + 16);
+        lines.forEach((l, i) => { const yy = ly + 30 + i * 16; add(50, yy, String(i + 1), { fs: 9, li: i, k: 'li.pos', lbl: 'Position' });
+          if (kind === 'delivery') { add(82, yy, l.it[2], { fs: 9, li: i, k: 'li.mat', lbl: 'Material Number' }); add(172, yy, l.it[0], { fs: 9, li: i, k: 'li.desc', lbl: 'Description' }); add(432, yy, String(l.q), { fs: 9, li: i, k: 'li.qty', lbl: 'Quantity' }); add(502, yy, l.it[3] === 'h' ? 'H' : l.it[3], { fs: 9, li: i, k: 'li.uom', lbl: 'Unit of Measure' }); }
+          else { add(92, yy, l.it[0], { fs: 9, li: i, k: 'li.desc', lbl: 'Description' }); add(472, yy, String(l.q), { fs: 9, li: i, k: 'li.qty', lbl: 'Quantity' }); }
+          T.l.push({}); });
+        add(48, ly + 50 + lines.length * 16, 'Received in good condition: ____________________', { fs: 9, k: 'sign' });
+      } else {
+        const body = { poa: 'The undersigned hereby authorizes the named agent to act on its behalf in all customs and export matters, including signing shipper declarations.', resume: 'Professional summary: experienced professional with a record of delivering projects on time and on budget.',
+          birth: '兹证明上述婴儿于上述日期出生。This certifies that the child named above was born on the date stated.', contract: 'Zwischen den Parteien wird folgender Arbeitsvertrag geschlossen. Es gelten die gesetzlichen Kündigungsfristen.' }[kind];
+        add(48, ly + 10, body, { fs: 9, k: 'body' }); add(48, ly + 60, kind === 'contract' ? 'Unterschrift: ____________________' : 'Signature: ____________________', { fs: 9, k: 'sign' });
+      }
     }
     return { style: type + '.' + style + (type === 'custom' ? '' : ''), sender: type === 'purchaseOrder' || type === 'paymentAdvice' ? buy.name : sup.name, blocks: L.blocks, rules: L.rules, fmap: L.fmap, lmap: L.lmap, truth: T };
   };
@@ -279,7 +302,7 @@
   const COUNTRY = { 'United States': 'US', Germany: 'DE', Canada: 'CA', Australia: 'AU', 'United Kingdom': 'GB', France: 'FR', India: 'IN', Japan: 'JP' };
   DAI.norm = (v, type) => {
     v = String(v ?? '').trim(); if (!v) return '';
-    if (type === 'date') { const m = v.match(/^(\d{2})\.(\d{2})\.(\d{4})$/); if (m) return `${m[3]}-${m[2]}-${m[1]}`; const t = Date.parse(v + (/\d{4}-\d{2}-\d{2}/.test(v) ? '' : ' UTC')); return isNaN(t) ? v : new Date(t).toISOString().slice(0, 10); }
+    if (type === 'date') { const m = v.match(/^(\d{2})\.(\d{2})\.(\d{4})$/); if (m) return `${m[3]}-${m[2]}-${m[1]}`; const zh = v.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日$/); if (zh) return `${zh[1]}-${zh[2].padStart(2, '0')}-${zh[3].padStart(2, '0')}`; const t = Date.parse(v + (/\d{4}-\d{2}-\d{2}/.test(v) ? '' : ' UTC')); return isNaN(t) ? v : new Date(t).toISOString().slice(0, 10); }
     if (type === 'number') { let s = v.replace(/[^\d,.\-]/g, ''); if (/,\d{2}$/.test(s) && !/\.\d{2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); const n = parseFloat(s); return isNaN(n) ? '' : String(n); }
     if (type === 'currency') { const m = v.match(/\b[A-Z]{3}\b/); if (m) return m[0]; const k = Object.keys(CUR).sort((a, b) => b.length - a.length).find(s => v.includes(s)); return k ? CUR[k] : v.slice(0, 3).toUpperCase(); }
     if (type === 'country/region') return COUNTRY[v] || (/^[A-Z]{2}$/.test(v) ? v : v.slice(0, 2).toUpperCase());

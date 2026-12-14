@@ -2489,6 +2489,104 @@ test('practice: joule studio tutorials, CodeJam GTT action test, track skill and
   await h.expect(r.st === 'done', 'Joule Work tutorial done: ' + Object.keys(r.done));
 });
 
+test('practice: ML Ops tutorials, Hello World repository and app, house price training, prediction in the API console, metrics compare, prompt LLMs chat', async (h, p) => {
+  await h.fresh('#/practice/area/mlops'); await h.has('Quick Start for Your First AI Project Using SAP AI Core');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  const D = () => h.dlg(); const fillIn = async (sel, val) => { await D().locator(sel).locator('input').first().fill(val); await h.wait(120); };
+  const item = id => p.evaluate(id => (PR.check(), PR.P.items[id]), id);
+  const auto = id => p.evaluate(id => { PR.check(); const r = PR.P.items[id]; return PR.stepsOf(PR.item(id), r).map((st, i) => st.manual || r.done[i] ? '' : i).filter(x => x !== '').join(','); }, id);
+  // Hello World: onboard a repository and an application through the UI, then configuration, execution and its logs
+  await h.go('#/practice/item/ai-core-helloworld'); await h.btn('Start'); await h.wait(500);
+  await h.go('#/launchpad/git'); await h.wait(400); await h.btn('Add'); await h.wait(300);
+  await fillIn('[data-f="url"]', 'https://github.com/me/aicore-pipelines'); await fillIn('[data-f="name"]', 'my-pipelines'); await fillIn('[data-f="user"]', 'me'); await fillIn('[data-f="tok"]', 'ghp_longtoken123');
+  await D().locator('ui5-button.ok').click(); await h.wait(400);
+  await p.evaluate(() => { const r = S.ai.gitRepos.find(x => x.name === 'my-pipelines'); r.created = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500);
+  await h.go('#/launchpad/apps'); await h.wait(400); await h.btn('Create'); await h.wait(300);
+  await fillIn('[data-f="name"]', 'my-scenarios-app'); await D().locator('ui5-select[data-f="repo"]').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'me/aicore-pipelines' }).filter({ visible: true }).click(); await h.wait(300);
+  await fillIn('[data-f="path"]', 'LearningScenarios'); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  await p.evaluate(() => { const ap = S.ai.apps.find(x => x.name === 'my-scenarios-app'); ap.syncing = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500);
+  await p.locator('.aa-tile', { hasText: 'my-scenarios-app' }).click(); await h.wait(500); await h.has('Synced');
+  await h.go('#/launchpad/scenarios/learning'); await h.wait(400);
+  const exId = await p.evaluate(() => { const c = { id: guid(), name: 'hello-config', rg: 'default', scenario: 'learning', executable: 'first-pipeline', version: '1.0', params: {}, artifacts: {}, created: now() }; S.ai.configs.push(c); const e = LP.ml.newExec(c); return e.id; });
+  await h.wait(17500); await h.go('#/launchpad/executions/' + exId); await h.wait(500);
+  let open = await auto('ai-core-helloworld'); await h.expect(!open, 'Hello World checks done, open: ' + open); let r;
+  // house price with live data, then serving: dataset, two trainings, model deployment, prediction, update, stop
+  await p.evaluate(() => { PR.start('ai-core-data'); }); await h.go('#/launchpad/scenarios/learning-datalines'); await h.wait(300); await h.go('#/launchpad/os'); await h.wait(300);
+  const ids = await p.evaluate(() => { const a = S.ai; if (!a.osSecrets.some(s => s.rg === 'default' && s.name === 'default')) a.osSecrets.push({ name: 'default', type: 'S3', bucket: 'b', endpoint: 's3-eu-central-1.amazonaws.com', region: 'eu-central-1', path: 'p', rg: 'default', created: now() });
+    const mk = (n, m) => { const d = { id: guid(), name: n, kind: 'dataset', url: 'ai://default/data/' + m, scenario: 'learning-datalines', desc: '', labels: [{ k: 'ext.ai.sap.com/month', v: m }], exec: '', rg: 'default', created: now(), changed: now() }; a.artifacts.push(d); return d; };
+    const dj = mk('My Jan data', 'jan'); const df = mk('My Feb data', 'feb');
+    const cfg = (n, d, depth) => { const c = { id: guid(), name: n, rg: 'default', scenario: 'learning-datalines', executable: 'data-pipeline', version: '2.0', params: { DT_MAX_DEPTH: depth }, artifacts: { housedataset: d.id }, created: now() }; a.configs.push(c); return LP.ml.newExec(c).id; };
+    const e1 = cfg('my-jan', dj, '3'); const e2 = cfg('my-feb', df, '6'); save(); return [e1, e2]; });
+  await h.wait(17500); await h.go('#/launchpad/aimodels'); await h.wait(400);
+  r = await item('ai-core-data'); await h.expect([2, 3, 4, 5, 6, 7].every(i => r.done[i]), 'data steps done: ' + Object.keys(r.done));
+  // metrics: open an execution, compare both
+  await p.evaluate(() => { PR.start('ai-core-metrics'); }); await h.go('#/launchpad/executions/' + ids[0]); await h.wait(400); await h.go('#/launchpad/executions/metrics?ids=' + ids.join(',')); await h.wait(600);
+  r = await item('ai-core-metrics'); await h.expect([1, 3, 4].every(i => r.done[i]), 'metrics steps done: ' + Object.keys(r.done));
+  await p.evaluate(() => { PR.start('ai-core-deploy'); }); await h.go('#/launchpad/scenarios/learning-datalines'); await h.wait(300);
+  const dep = await p.evaluate(() => { const a = S.ai; const models = a.artifacts.filter(x => x.kind === 'model' && x.name === 'housepricemodel');
+    const c = { id: guid(), name: 'House Price Predictor Jan', rg: 'default', scenario: 'learning-datalines', executable: 'server-pipeline', version: '1.0', params: { greetmessage: 'Hi AI Core Server' }, artifacts: { housepricemodel: models.at(-1).id }, created: now() }; a.configs.push(c);
+    const c2 = Object.assign({}, c, { id: guid(), name: 'House Price Predictor Feb', artifacts: { housepricemodel: models.at(-2).id } }); a.configs.push(c2); save(); return [Launchpad.startDeployment(c, 'Standard').id, c2.id]; });
+  await h.wait(5500);
+  await h.go('#/aicore'); await h.btn('Get token'); await h.wait(300);
+  await p.locator('select').first().selectOption({ label: 'House price prediction (server-pipeline deployment)' }).catch(() => {});
+  await p.evaluate(() => { document.querySelectorAll('select').forEach(s => { const o = [...s.options].find(x => /House price prediction/.test(x.textContent)); if (o) { s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); } }); }); await h.wait(400);
+  await p.locator('#apiPath').fill('/v2/inference/deployments/' + dep[0] + '/v2/predict'); await h.wait(200); await h.btn('Send'); await h.wait(800);
+  await h.has('200'); await h.expect(/\[\d+\.\d+\]/.test(await h.text()), 'prediction answer like [4.1]');
+  await p.evaluate(dep => { const d = S.ai.deployments.find(x => x.id === dep[0]); LP.ml.updateDep(d, S.ai.configs.find(c => c.id === dep[1])); save(); }, dep); await h.wait(300);
+  await p.evaluate(dep => { const d = S.ai.deployments.find(x => x.id === dep[0]); d.status = 'STOPPED'; d.target = 'STOPPED'; save(); }, dep);
+  r = await item('ai-core-deploy'); await h.expect([1, 2, 3, 4, 5, 6, 7].every(i => r.done[i]), 'deploy steps done: ' + Object.keys(r.done));
+  // prompt LLMs: chat with an image, then a follow-up
+  await p.evaluate(() => { PR.start('ai-core-generative-ai'); PR.emit('chat-msg', { model: 'gpt-4o', files: 1, images: 1, text: 'What products do you see?', turn: 1 }); });
+  await h.go('#/launchpad/chat'); await h.wait(500);
+  for (const q of ['What products do you see on the shelf?', 'Group the cereals by their primary ingredients']) { await p.locator('#chatIn').fill(q); await p.locator('#chatIn').press('Enter'); await h.wait(2500); }
+  r = await item('ai-core-generative-ai'); await h.expect(r.done[8], 'follow-up chat step done: ' + Object.keys(r.done));
+});
+
+test('practice: Document AI tutorials, generative AI schema for delivery notes, power of attorney template, free tier instance', async (h, p) => {
+  await h.fresh('#/practice/area/docai'); await h.has('Create Schema for Custom Documents');
+  const auto = id => p.evaluate(id => { PR.check(); const r = PR.P.items[id]; return PR.stepsOf(PR.item(id), r).map((st, i) => st.manual || r.done[i] ? '' : i).filter(x => x !== '').join(','); }, id);
+  const field = async (kind, name, type, setup) => { await p.locator('#daiAdd-' + kind).click(); await h.wait(500); await p.locator('#daiF-name input').fill(name); if (type) await daiSelect(p, 'daiF-type', type); if (setup) await daiSelect(p, 'daiF-setup', setup); await p.locator('#daiFSave').click(); await h.wait(500); };
+  // generative AI: delivery note schema with auto fields, then an upload of the sample
+  await h.go('#/practice/item/cp-aibus-dox-ui-gen-ai'); await h.btn('Start'); await h.wait(500);
+  await h.go('#/document-ai/schemas'); await h.wait(600); await p.locator('#daiSchCreate').click(); await h.wait(400); await h.fill('name', 'delivery_note_schema'); await h.select('doc', 'Custom'); await h.ok('Create'); await h.wait(600);
+  await field('h', 'deliveryNoteNumber'); await field('h', 'purchaseOrderNumber'); await field('h', 'deliveryDate', 'date');
+  await field('l', 'materialNumber'); await field('l', 'quantity', 'number'); await field('l', 'unitOfMeasure');
+  await p.locator('#daiSchAct').click(); await h.wait(500); await h.has('ACTIVE');
+  await h.go('#/document-ai/documents/upload'); await h.wait(600); await daiSelect(p, 'daiUpType', 'Custom'); await daiSelect(p, 'daiUpSchema', 'delivery_note_schema');
+  await daiUpload(h, p, ['sample-delivery-note.pdf']); await p.locator('#daiUpConfirm').click(); await h.wait(6000);
+  let open = await auto('cp-aibus-dox-ui-gen-ai'); await h.expect(open === '4', 'delivery note steps done, only "other documents" open: ' + open);
+  const dn = await p.evaluate(() => DAI.store().docs.find(d => d.name === 'sample-delivery-note.pdf').res);
+  await h.expect(/^DN-/.test(dn.header.find(f => f.name === 'deliveryNoteNumber').value) && dn.lines.length > 0, 'LLM fields extracted from the delivery note');
+  // custom schema and template for powers of attorney
+  await p.evaluate(() => PR.start('cp-aibus-dox-ui-schema-custom'));
+  await h.go('#/document-ai/schemas'); await h.wait(600); await p.locator('#daiSchCreate').click(); await h.wait(400); await h.fill('name', 'power_of_attorney_schema'); await h.select('doc', 'Custom'); await h.ok('Create'); await h.wait(600);
+  for (const n of ['shipperNumber', 'fullName', 'EIN', 'state', 'fullAddress']) await field('h', n, null, 'manual');
+  await p.locator('#daiSchAct').click(); await h.wait(500);
+  open = await auto('cp-aibus-dox-ui-schema-custom'); await h.expect(!open, 'custom schema steps done, open: ' + open);
+  await p.evaluate(() => PR.start('cp-aibus-dox-ui-template-custom'));
+  await h.go('#/document-ai/templates'); await h.wait(500); await p.locator('#daiTplAdd').click(); await h.wait(500);
+  await h.fill('name', 'power_of_attorney_template'); await h.select('doc', 'Custom').catch(() => {}); await h.select('schema', 'power_of_attorney_schema'); await h.ok('Create'); await h.wait(700); await p.locator('#daiTplOk').click(); await h.wait(600);
+  await h.go('#/document-ai/documents/upload'); await h.wait(600); await daiSelect(p, 'daiUpType', 'Custom'); await daiSelect(p, 'daiUpSchema', 'power_of_attorney_schema');
+  await daiUpload(h, p, ['sample-power-of-attorney-1.pdf']); await p.locator('#daiUpConfirm').click(); await h.wait(6000);
+  await h.go('#/document-ai'); await h.wait(400); await p.locator('.dai-row', { hasText: 'sample-power-of-attorney-1.pdf' }).click(); await h.wait(1200);
+  await p.locator('#daiEdit').click(); await h.wait(500);
+  const vi = await p.evaluate(() => { const d = DAI.store().docs.find(x => x.name === 'sample-power-of-attorney-1.pdf'); return d.blocks.findIndex(b => b.k === 'kv.ein'); }); await p.locator('.dai-w').nth(vi).scrollIntoViewIfNeeded(); await h.wait(300); const nb = await p.locator('.dai-w').nth(vi).boundingBox();
+  await p.mouse.move(nb.x - 2, nb.y - 2); await p.mouse.down(); await p.mouse.move(nb.x + nb.width + 2, nb.y + nb.height + 2, { steps: 5 }); await p.mouse.up(); await h.wait(500);
+  await daiSelect(p, 'daiAfField', 'EIN'); await p.locator('#daiAfApply').click(); await h.wait(400); await p.locator('#daiSave').click(); await h.wait(500);
+  await p.locator('#daiAddTpl').click(); await h.wait(400); await h.ok('Add'); await h.wait(500);
+  await h.go('#/document-ai/templates'); await h.wait(400); await p.locator('.dai-row', { hasText: 'power_of_attorney_template' }).click(); await h.wait(3700); await h.go((await p.evaluate(() => location.hash))); await h.wait(500); await p.locator('#daiTplAct').click(); await h.wait(400);
+  await h.go('#/document-ai/documents/upload'); await h.wait(600); await daiSelect(p, 'daiUpType', 'Custom'); await daiSelect(p, 'daiUpSchema', 'power_of_attorney_schema'); await daiSelect(p, 'daiUpTpl', 'power_of_attorney_template');
+  await daiUpload(h, p, ['sample-power-of-attorney-2.pdf']); await p.locator('#daiUpConfirm').click(); await h.wait(6000);
+  open = await auto('cp-aibus-dox-ui-template-custom'); await h.expect(!open, 'custom template steps done, open: ' + open);
+  const ein = await p.evaluate(() => DAI.store().docs.find(d => d.name === 'sample-power-of-attorney-2.pdf').res.header.find(f => f.name === 'EIN').value);
+  await h.expect(/^\d{2}-\d{7}$/.test(ein), 'EIN read through the template: ' + ein);
+  // free tier: entitlement, instance and key in Build-Dev (state), checked from the cockpit pages
+  await p.evaluate(() => PR.start('cp-aibus-dox-free-service-instance'));
+  await h.go('#/cockpit/sa/sa-build/entitlements'); await h.wait(400);
+  await p.evaluate(() => { const sa = S.subaccounts.find(s => s.id === 'sa-build'); sa.ents.push({ svc: 'document-information-extraction', plan: 'free', qty: 1 }); sa.insts.push({ id: guid(), name: 'doc-ai-instance', svc: 'document-information-extraction', plan: 'free', env: 'Other', space: '', status: 'Created', created: now(), keys: [{ name: 'doc-ai-key', created: now() }] }); save(); });
+  open = await auto('cp-aibus-dox-free-service-instance'); await h.expect(!open, 'free tier steps done, open: ' + open);
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

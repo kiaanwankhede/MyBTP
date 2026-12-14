@@ -166,6 +166,7 @@
     const m = cur();
     const hist = historyFor(c, c.history - 1).map(x => ({ role: x.t, content: x.text }));
     c.log.push({ t: 'user', text, files: fl.map(f => ({ id: f.id, name: f.name, type: f.type, size: f.size })), at: now() });
+    if (window.PR) PR.emit('chat-msg', { model: m.key, files: fl.length, images: fl.filter(f => /^image\//.test(f.type)).length, text: text.slice(0, 300), turn: c.log.filter(x => x.t === 'user').length });
     U.pending = []; U.chatDraft = ''; ta.value = ''; ta.style.height = 'auto'; drawPending();
     const sys = ctxMsgs(c).filter(x => x.role === 'system').map(x => x.content).join('\n');
     const r = FakeLLM.reply(text, { model: m.key, system: sys, history: hist, files: fl, context: ctxMsgs(c) });

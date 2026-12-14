@@ -400,7 +400,7 @@
       const vals = pvals(e, m); const capT = vals.max_tokens ?? vals.max_output_tokens ?? vals.max_completion_tokens;
       if (capT != null && capT < x.responseTokens) { let out = ''; for (const w of x.text.split(/(\s+)/)) { if (Math.round((out + w).length / 4) > Math.max(1, capT)) break; out += w; } r.text = out; r.cut = true; }
     }
-    e.resp = Object.assign(r, { at: now(), model: m.key }); save();
+    e.resp = Object.assign(r, { at: now(), model: m.key }); save(); if (window.PR) PR.emit('pe-run', { model: m.key, name: e.name || '', text: JSON.stringify(e.blocks || e.msgs || '').slice(0, 500) });
     const card = $('#peRespCard'); if (!card) return;
     busy = true; const btnRun = $('.pe-run'); if (btnRun) btnRun.disabled = true;
     card.innerHTML = respHtml(e); const box = $('#peResp');

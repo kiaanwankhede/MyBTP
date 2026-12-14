@@ -56,7 +56,7 @@
   function delDocs(list) {
     if (!list.length) return;
     form({ title: 'Delete', size: 'sm', html: `<p style="margin:0">Delete ${list.length === 1 ? `the document <b>${esc(list[0].name)}</b>` : `${list.length} documents`}? Documents associated with a template stay associated with it until you remove them there.</p>`, submit: 'OK',
-      onSubmit: () => { const st = DAI.store(); const ids = new Set(list.map(d => d.id)); st.docs.forEach(d => { if (ids.has(d.id)) { st.templates.forEach(tp => (tp.docs || []).forEach(a => { if (a.id === d.id && !a.snap) a.snap = clone(d); })); } }); st.docs = st.docs.filter(d => !ids.has(d.id)); ids.forEach(id => delete U.sel.docs[id]); if (ids.has(CTX.parts[1])) go(H('documents')); commit(list.length === 1 ? 'Document deleted' : `${list.length} documents deleted`); } });
+      onSubmit: () => { const st = DAI.store(); const ids = new Set(list.map(d => d.id)); if (window.PR) PR.emit('dai-del', { n: list.length, types: list.map(d => d.type) }); st.docs.forEach(d => { if (ids.has(d.id)) { st.templates.forEach(tp => (tp.docs || []).forEach(a => { if (a.id === d.id && !a.snap) a.snap = clone(d); })); } }); st.docs = st.docs.filter(d => !ids.has(d.id)); ids.forEach(id => delete U.sel.docs[id]); if (ids.has(CTX.parts[1])) go(H('documents')); commit(list.length === 1 ? 'Document deleted' : `${list.length} documents deleted`); } });
   }
   function sortDlg() {
     const so = U.sort.docs || { by: 'created', desc: true };
@@ -214,7 +214,7 @@
   function addLine(d, st) { const v = DAI.ver(DAI.schema(d.schema), d.ver); st.draft.lines.push(v.line.filter(f => !d.fields || d.fields.includes(f.id)).map(f => ({ fid: f.id, name: f.name, label: f.label, type: f.type, value: '', conf: 0, box: null, cat: f.cat || '' }))); autosave(d); render(); }
   function startEdit(d) { const st = detState(d); st.edit = true; st.draft = clone(d.res); st.dirty = false; DAI.ui.editing = true; render(); }
   function autosave(d) { const st = detState(d); st.dirty = true; if (S.dai.ui.autosave) { d.res = clone(st.draft); save(); } }
-  function saveEdit(d, quiet) { const st = detState(d); d.res = clone(st.draft); st.dirty = false; if (!quiet) { st.edit = false; DAI.ui.editing = false; } save(); if (!quiet) commit('Changes saved'); }
+  function saveEdit(d, quiet) { const st = detState(d); d.res = clone(st.draft); d.edited = now(); if (window.PR) PR.emit('dai-edit', { doc: d.id, type: d.type, schema: d.schema }); st.dirty = false; if (!quiet) { st.edit = false; DAI.ui.editing = false; } save(); if (!quiet) commit('Changes saved'); }
   function cancelEdit(d, then) {
     const st = detState(d); const done = () => { st.edit = false; st.draft = null; DAI.ui.editing = false; if (then) then(); else render(); };
     if (st.dirty && !S.dai.ui.autosave) confirmDlg('Discard Changes', 'You have unsaved changes. Discard them?', done, 'Discard'); else done();
