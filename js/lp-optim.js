@@ -68,6 +68,7 @@
   /* ---------- seed data: datasets, one completed evaluation job with three runs, a grounding evaluation, a prompt optimization and a failed job ---------- */
   function seed(a) {
     if ((a._opv || 0) >= 1) return;
+    const prev = a.op; /* things made through the API before the first visit stay */
     a.op = { artifacts: [], metrics: SYS.map(sysMetric), jobs: [], runs: [] };
     const o = a.op; const at = (d, h, m, s) => { const x = new Date(); x.setDate(x.getDate() - d); x.setHours(h, m, s || 0, 0); return x.toISOString(); };
     o.metrics.push(Object.assign(sysMetric(['politeness_judge', '0.0.1', SC_E, 'LLM-as-a-judge', false, [], 'Custom judge: rates whether a customer email reply is polite, empathetic and professional.', 'cat', false,
@@ -92,6 +93,7 @@
     finishJob(oj, at(1, 10, 52, 9));
     const dj = mkJob('evaluation', { mode: 'pm', tpl: 'email-reply', tplVersion: '1.1.0', models: ['gpt-4o-mini@2024-07-18'], ds: evalData.id, ftype: 'json', file: 'testdata/tickets.json', samples: 10, reps: 1, metrics: ['politeness_judge'], maps: [], tags: [] }, at(0, 8, 3, 55), 'grounding');
     failJob(dj, at(0, 8, 4, 31));
+    if (prev) ['artifacts', 'metrics', 'jobs', 'runs'].forEach(k => { (prev[k] || []).forEach(x => { if (!a.op[k].some(y => y.id === x.id)) a.op[k].push(x); }); });
     a._opv = 1;
   }
   LP.hooks.push(seed);
@@ -112,7 +114,7 @@
     if (j.kind === 'evaluation' && f.type !== c.ftype) return `ValueError: ${c.file} is not a valid ${c.ftype.toUpperCase()} file.`;
     if (j.kind === 'optimization' && (f.rows < 25 || f.rows > 200)) return `ValueError: the dataset must contain between 25 and 200 examples; ${c.file} contains ${f.rows}.`;
     const need = (j.kind === 'evaluation' ? c.metrics : [c.metric]).map(n => metByName(n)).filter(m => m && m.ref);
-    if (need.length && !f.cols.includes('reference')) return `KeyError: 'reference'. ${need.map(m => m.name).join(', ')} need a reference column in the dataset.`;
+    if (need.length && !f.cols.includes('reference') && !(j.kind === 'optimization' && f.cols.includes('answer'))) return `KeyError: 'reference'. ${need.map(m => m.name).join(', ')} need a reference column in the dataset.`;
     return '';
   }
   function log(j, t, line) { j.logs.push({ t, line }); }
@@ -208,6 +210,7 @@
     if (ch) { save(); if (/\/optimizations(\?|\/job|$)/.test(location.hash) && !document.querySelector('.overlay') && !document.querySelector('ui5-popover[open]')) render(); }
   }
   setInterval(tick, 1000);
+  LP.opTick = tick; LP.opFinish = finishJob;
   // value help inputs: the value comes from the value help dialog only (F4 or Enter opens it)
   document.addEventListener('keydown', e => { const t = e.target && e.target.closest && e.target.closest('.op-vh'); if (t && !['Tab', 'Enter', 'F4', 'Escape'].includes(e.key) && !e.ctrlKey && !e.metaKey) e.preventDefault(); }, true);
   document.addEventListener('paste', e => { if (e.target && e.target.closest && e.target.closest('.op-vh')) e.preventDefault(); }, true);

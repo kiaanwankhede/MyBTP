@@ -2799,6 +2799,89 @@ test('bas: deno notebook and npx tsx with the SAP Cloud SDK for AI (practice jav
   const open = await prOpen(p, 'ai-core-orchestration-consumption-opt-v2'); await h.expect(!open.length, 'javascript path steps done, open: ' + open);
 });
 
+test('practice: evaluation in Python with SAP code (requests, boto3, results.db), prompt optimization in Bruno with a file upload', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  await p.evaluate(() => PR.start('ai-core-genaihub-evaluation', 'py'));
+  await nbOpen(h, p, 'Untitled.ipynb', {});
+  const ds = await sample(p, 'medicalqna_dataset.csv'); await h.expect(/^question,reference/.test(ds), 'dataset header');
+  const req = await sample(p, 'requirements.txt');
+  const dep = await p.evaluate(() => (S.ai.deployments.find(x => x.rg === 'default' && x.status === 'RUNNING' && (S.ai.configs.find(c => c.id === x.config) || {}).scenario === 'orchestration') || {}).id);
+  const env = `AICORE_CLIENT_ID=${K.clientid}\nAICORE_CLIENT_SECRET=${K.clientsecret}\nAICORE_AUTH_URL=${K.url}\nAICORE_BASE_URL=${K.serviceurls.AI_API_URL}\nAICORE_RESOURCE_GROUP=default\nAWS_ACCESS_KEY=AKIAMYBTPPRACTICE01\nAWS_BUCKET_ID=genai-practice-bucket\nAWS_REGION=eu-central-1\nAWS_SECRET_ACCESS_KEY=practice-secret-key\nDEPLOYMENT_URL=${K.serviceurls.AI_API_URL}/v2/inference/deployments/${dep}\n`;
+  await nbOpen(h, p, 'evaluation.ipynb', { '.env': env, 'requirements.txt': req, 'DATASET/medicalqna_dataset.csv': ds });
+  await h.expect(/Successfully installed/.test(await nbRun(h, p, 'pip install -r requirements.txt')), 'pip -r');
+  await nbRun(h, p, `from gen_ai_hub.proxy.gen_ai_hub_proxy import GenAIHubProxyClient
+from dotenv import load_dotenv
+import os, json, logging, requests, time
+load_dotenv(override=True)
+AICORE_BASE_URL = os.getenv("AICORE_BASE_URL"); AICORE_RESOURCE_GROUP = os.getenv("AICORE_RESOURCE_GROUP")
+AWS_ACCESS_KEY = os.getenv("AWS_ACCESS_KEY"); AWS_BUCKET_ID = os.getenv("AWS_BUCKET_ID"); AWS_REGION = os.getenv("AWS_REGION"); AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY"); DEPLOYMENT_URL = os.getenv("DEPLOYMENT_URL")
+client = GenAIHubProxyClient(base_url=AICORE_BASE_URL, auth_url=os.getenv("AICORE_AUTH_URL"), client_id=os.getenv("AICORE_CLIENT_ID"), client_secret=os.getenv("AICORE_CLIENT_SECRET"), resource_group=AICORE_RESOURCE_GROUP)
+def _get_headers():
+    return {"Authorization": client.get_ai_core_token(), "AI-Resource-Group": AICORE_RESOURCE_GROUP, "Content-Type": "application/json"}`);
+  const sec = await nbRun(h, p, `for n in ["default", "genai-quick-data-notebook"]:
+    requests.delete(f"{AICORE_BASE_URL}/v2/admin/objectStoreSecrets/{n}", headers=_get_headers())
+    body = {"name": n, "data": {"AWS_ACCESS_KEY_ID": AWS_ACCESS_KEY, "AWS_SECRET_ACCESS_KEY": AWS_SECRET_ACCESS_KEY}, "type": "S3", "bucket": AWS_BUCKET_ID, "endpoint": "s3-eu-central-1.amazonaws.com", "region": AWS_REGION, "pathPrefix": ""}
+    print(requests.post(f"{AICORE_BASE_URL}/v2/admin/objectStoreSecrets", headers=_get_headers(), data=json.dumps(body)).json())`);
+  await h.expect(/genai-quick-data-notebook/.test(sec), 'object store secrets: ' + sec.slice(0, 160));
+  await nbRun(h, p, `import boto3
+s3 = boto3.client('s3', aws_access_key_id=AWS_ACCESS_KEY, aws_secret_access_key=AWS_SECRET_ACCESS_KEY, region_name=AWS_REGION)
+for f in os.listdir("./DATASET"):
+    s3.upload_file(os.path.join("./DATASET", f), AWS_BUCKET_ID, f"genaiEvaluation/demo/testdata/{f}")
+input_artifact_path = "ai://genai-quick-data-notebook/genaiEvaluation/demo"
+artifact_id = requests.post(f"{AICORE_BASE_URL}/v2/lm/artifacts", headers=_get_headers(), data=json.dumps({"labels": [{"key": "ext.ai.sap.com/prompt-evaluation", "value": "true"}], "name": "genai-eval-simplified-test-data", "kind": "other", "url": input_artifact_path, "scenarioId": "genai-evaluations"})).json()["id"]
+spec = {"template": [{"role": "user", "content": "List the benefits and side effects of the drug in the following consumer health question: {{?question}}."}], "defaults": {}}
+prompt_template_id = requests.post(f"{AICORE_BASE_URL}/v2/lm/promptTemplates", headers=_get_headers(), data=json.dumps({"name": "prompt-registry-eval-demo", "version": "1.0.0", "scenario": "genai-evaluations", "spec": spec})).json()["id"]
+print(artifact_id, prompt_template_id)`);
+  const ex = await nbRun(h, p, `selected_models_str = "gemini-2.5-pro:001,gpt-4o:2024-08-06"
+selected_metrics_str = "Pointwise Correctness,BLEU,ROUGE,Exact Match"
+test_datasets = json.dumps({"path": "testdata/medicalqna_dataset.csv", "type": "csv"})
+pb = [{"key": "repetitions", "value": "1"}, {"key": "orchestrationDeploymentURL", "value": DEPLOYMENT_URL}, {"key": "metrics", "value": selected_metrics_str}, {"key": "testDataset", "value": test_datasets}, {"key": "promptTemplate", "value": prompt_template_id}, {"key": "models", "value": selected_models_str}]
+r = requests.post(f"{AICORE_BASE_URL}/v2/lm/configurations", headers=_get_headers(), data=json.dumps({"name": "genai-eval-conf", "scenarioId": "genai-evaluations", "executableId": "genai-evaluations-simplified", "inputArtifactBindings": [{"key": "datasetFolder", "artifactId": artifact_id}], "parameterBindings": pb}))
+configuration_id = r.json()["id"]
+execution_id = requests.post(f"{AICORE_BASE_URL}/v2/lm/executions", headers=_get_headers(), data=json.dumps({"configurationId": configuration_id})).json()["id"]
+for _ in range(30):
+    st = requests.get(f"{AICORE_BASE_URL}/v2/lm/executions/{execution_id}", headers=_get_headers()).json()["status"]
+    if st in ("COMPLETED", "DEAD"): break
+    time.sleep(2)
+print(st)`, 200000);
+  await h.expect(/COMPLETED/.test(ex), 'execution completed: ' + ex.slice(0, 200));
+  const agg = await nbRun(h, p, `runs = requests.get(f"{AICORE_BASE_URL}/v2/lm/metrics?tagFilters=evaluation.ai.sap.com/child-of={execution_id}", headers=_get_headers()).json()["resources"]
+print(len(runs), sorted({m["name"].split("/")[0] for r in runs for m in r["metrics"]}))`);
+  await h.expect(/^2 /.test(agg) && /BLEU/.test(agg) && /Pointwise Correctness/.test(agg), 'two runs with metrics: ' + agg.slice(0, 200));
+  const db = await nbRun(h, p, `import sqlite3
+import pandas as pd
+os.makedirs("results-new", exist_ok=True)
+pages = s3.get_paginator('list_objects_v2').paginate(Bucket=AWS_BUCKET_ID, Prefix=f"{execution_id}/tmp/")
+for page in pages:
+    for obj in page.get('Contents', []):
+        s3.download_file(AWS_BUCKET_ID, obj['Key'], os.path.join("results-new", os.path.relpath(obj['Key'], f"{execution_id}/tmp/")))
+con = sqlite3.connect('results-new/results.db')
+print([len(pd.read_sql_query(f"SELECT * FROM {t}", con)) for t in ['run', 'configuration', 'submission', 'submission_result', 'evaluation_result']])`);
+  await h.expect(/^\[2, /.test(db), 'results.db tables: ' + db.slice(0, 200));
+  await h.go('#/launchpad/optimizations?tab=jobs'); await h.wait(800);
+  let open = await prOpen(p, 'ai-core-genaihub-evaluation'); await h.expect(open.join('|') === 'Delete the execution and the configuration', 'python evaluation steps done, open: ' + open);
+  // prompt optimization in the API Client: dataset upload with Body › File / Binary
+  await p.evaluate(() => PR.start('ai-core-genaihub-prompt-optimization', 'bruno'));
+  const [d] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => PY_SAMPLE('facility-train.json'))]); const fpath = await d.path();
+  await h.go('#/cockpit/sa/sa-ai/instances'); await h.go('#/api-client'); await h.wait(500);
+  await p.locator('#apSample').click(); await h.wait(500);
+  await p.locator('.ap-r[data-req="get_token"]').first().click(); await h.wait(300);
+  await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400);
+  await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500);
+  await p.locator('#apSend').click(); await h.wait(600);
+  await p.locator('.ap-f', { hasText: '10_prompt_optimization' }).first().click(); await h.wait(300);
+  await p.locator('.ap-r[data-req="upload_dataset"]').last().click(); await h.wait(300);
+  await h.expect(await p.locator('#apBodyMode').inputValue() === 'file', 'file body mode');
+  await p.locator('#apBodyFile').setInputFiles(fpath); await h.wait(500);
+  const send = async (n, w = 600) => { await p.locator(`.ap-r[data-req="${n}"]`).last().click(); await h.wait(250); await p.locator('#apSend').click(); await h.wait(w); return p.locator('.ap-rb').innerText(); };
+  await h.expect(/ai:\/\/default\/prompt-optimization\/facility-train\.json/.test(await send('upload_dataset')), 'dataset uploaded');
+  for (const n of ['register_artifact', 'create_prompt_template', 'create_configuration', 'create_execution']) await send(n);
+  await h.wait(20000); await h.expect(/COMPLETED/.test(await send('get_execution')), 'optimization completed');
+  await h.expect(/JSON_Match/.test(await send('get_metrics')), 'JSON_Match before and after');
+  await h.expect(await p.evaluate(() => S.ai.templates.some(t => t.name === 'facility-json-template-gemini')), 'optimized prompt saved');
+  open = await prOpen(p, 'ai-core-genaihub-prompt-optimization'); await h.expect(!open.length, 'bruno optimization steps done, open: ' + open);
+});
+
 /* ---------- runner ---------- */
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

@@ -86,7 +86,9 @@ def request(method, url, params=None, data=None, json=None, headers=None, auth=N
         if not any(k.lower() == "content-type" for k in h):
             h["Content-Type"] = "application/x-www-form-urlencoded"
     elif data is not None:
-        body = data.decode() if isinstance(data, bytes) else str(data)
+        if hasattr(data, "read"):
+            data = data.read()
+        body = data.decode("utf-8", "replace") if isinstance(data, (bytes, bytearray)) else str(data)
     if files:
         body = _json.dumps({"files": [str(k) for k in files]})
     if auth:

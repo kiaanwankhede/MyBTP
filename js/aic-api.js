@@ -37,6 +37,7 @@
   AIC.request = (req) => {
     const t0 = performance.now(); const method = String(req.method || 'GET').toUpperCase(); const headers = req.headers || {};
     const done = (status, body, extraH) => ({ status, body, headers: Object.assign({ 'content-type': typeof body === 'string' ? 'text/plain; charset=utf-8' : 'application/json', 'x-request-id': uid() + uid() }, extraH || {}), ms: Math.round(performance.now() - t0 + 40 + Math.random() * 120) });
+    if (window.LP && LP.ensure && S.ai) { try { LP.ensure(); } catch (e) { /* launchpad state not ready */ } }
     if (window.LP && LP.gr && LP.gr.flush) LP.gr.flush();
     let u; try { u = new URL(req.url); } catch (e) { return { status: 0, error: `Invalid URL: ${req.url}`, headers: {}, ms: 1 }; }
     const h = u.host.toLowerCase(); const path = u.pathname.replace(/\/+$/, '') || '/';
@@ -60,7 +61,7 @@
     if (!auth) return done(401, { error: { code: '401', message: 'Unauthorized: the Authorization header with a bearer token is missing' } });
     if (!AIC.validToken(auth[1])) return done(401, { error: { code: '401', message: 'Unauthorized: the token is invalid or expired. Get a new token.' } });
     const rg = hget(headers, 'ai-resource-group');
-    let body = req.body; if (typeof body === 'string' && body.trim()) { try { body = JSON.parse(body); } catch (e) { return done(400, { error: { code: '400', message: 'Request body is not valid JSON' } }); } }
+    let body = req.body; if (typeof body === 'string' && body.trim() && !/\/lm\/dataset\/files\//.test(path)) { try { body = JSON.parse(body); } catch (e) { return done(400, { error: { code: '400', message: 'Request body is not valid JSON' } }); } }
     AIC._via = req.via || 'api';
     const [st, js, xh] = AIC.core(method, path + (u.search || ''), rg, body || {});
     if (window.PR) PR.emit('aicore-api', { m: method, p: path, rg, st, body: (typeof req.body === 'string' ? req.body : J(req.body || '')).slice(0, 2000), via: req.via || 'api' });
@@ -186,14 +187,32 @@
       if (method === 'GET') return [200, { count: ai().gitRepos.length, resources: ai().gitRepos.map(r => ({ name: r.name, url: r.url, status: r.status || 'COMPLETED' })) }];
       if (method === 'POST') { if (!body.name || !body.url) return err(400, 'name, url, username and password are required'); if (ai().gitRepos.some(r => r.name === body.name)) return err(409, `Repository ${body.name} already exists`); ai().gitRepos.push({ name: body.name, url: body.url, user: body.username || '', status: 'COMPLETED', created: nowIso() }); save(); return [200, { id: body.name, message: 'Repository has been on-boarded.' }]; }
     }
+    if (seg[1] === 'admin' && seg[2] === 'objectStoreSecrets' && seg[3]) {
+      const r0 = rg || 'default'; const x = ai().osSecrets.find(y => y.name === seg[3] && (y.rg || 'default') === r0); if (!x) return err(404, `Object store secret ${seg[3]} not found in resource group ${r0}`);
+      if (method === 'GET') return [200, { name: x.name, metadata: { 'serving.kubeflow.org/s3-endpoint': x.endpoint || 's3-eu-central-1.amazonaws.com', 'serving.kubeflow.org/s3-region': x.region || '', 'storage.ai.sap.com/bucket': x.bucket || '', 'storage.ai.sap.com/pathPrefix': x.path || '' } }];
+      if (method === 'DELETE') { ai().osSecrets = ai().osSecrets.filter(y => y !== x); save(); return [202, { id: x.name, message: 'Secret has been deleted' }]; }
+      if (method === 'PATCH') { Object.assign(x, { bucket: body.bucket ?? x.bucket, region: body.region ?? x.region, endpoint: body.endpoint ?? x.endpoint, path: body.pathPrefix ?? x.path }); save(); return [202, { id: x.name, message: 'Secret has been modified' }]; }
+    }
     if (p === '/v2/admin/objectStoreSecrets') {
       if (method === 'GET') { const l = ai().osSecrets.filter(x => !x.rg || x.rg === (rg || 'default')); return [200, { count: l.length, resources: l.map(x => ({ name: x.name, metadata: { 'serving.kubeflow.org/s3-endpoint': x.endpoint || 's3-eu-central-1.amazonaws.com', 'serving.kubeflow.org/s3-region': x.region || '', 'storage.ai.sap.com/bucket': x.bucket || '', 'storage.ai.sap.com/pathPrefix': x.path || '' } })) }]; }
       if (method === 'POST') { if (!body.name || !body.type) return err(400, 'name, type and data are required'); const r0 = rg || 'default'; if (ai().osSecrets.some(x => x.name === body.name && (x.rg || 'default') === r0)) return err(409, `Secret ${body.name} already exists`); ai().osSecrets.push({ name: body.name, type: body.type, bucket: body.bucket || '', region: body.region || '', endpoint: body.endpoint || '', path: body.pathPrefix || '', rg: r0, created: nowIso() }); save(); return [200, { id: body.name, message: 'secret has been created' }]; }
     }
+    /* object store, dataset files, artifacts, executions (evaluations, prompt optimization, ML), tracking metrics, evaluation metrics, orchestration config registry */
+    if (seg[1] === 'lm' && seg[2] === 'dataset' && seg[3] === 'files') return datasetFiles(method, p, rg, body, q);
+    if (seg[1] === 'lm' && seg[2] === 'artifacts') return artifacts(method, seg, rg, body, q);
+    if (seg[1] === 'lm' && seg[2] === 'executions') return executions(method, seg, rg, body, q);
+    if (seg[1] === 'lm' && seg[2] === 'metrics' && method === 'GET') return trackMetrics(rg, q);
+    if (seg[1] === 'lm' && seg[2] === 'evaluationMetrics') return evalMetrics(method, seg, rg, body);
+    if (seg[1] === 'registry' && seg[3] === 'orchestrationConfigs') return orchRegistry(method, seg.slice(4), rg, body, q);
+    if (seg[1] === 'lm' && seg[2] === 'configurations' && seg[3] && method === 'DELETE') {
+      const c = ai().configs.find(x => x.id === seg[3] && x.rg === rg); if (!c) return err(404, `Configuration ${seg[3]} not found in resource group ${rg}`);
+      if (ai().deployments.some(d => d.config === c.id && d.status !== 'STOPPED') || (LP.op ? LP.op.op().jobs : []).some(j => j.configId === c.id && ['PENDING', 'RUNNING'].includes(j.status))) return err(400, `Configuration ${c.id} is used by a running deployment or execution`);
+      ai().configs = ai().configs.filter(x => x !== c); save(); return [202, { id: c.id, message: 'Configuration deleted' }];
+    }
     /* configurations by id, deployments with their model (details.resources.backendDetails) */
     if (seg[1] === 'lm' && seg[2] === 'configurations' && seg[3] && method === 'GET') {
       const c = ai().configs.find(x => x.id === seg[3] && x.rg === rg); if (!c) return err(404, `Configuration ${seg[3]} not found in resource group ${rg}`);
-      return [200, { id: c.id, name: c.name, scenarioId: c.scenario, executableId: c.executable, parameterBindings: Object.entries(c.params || {}).map(([key, value]) => ({ key, value })), inputArtifactBindings: [], createdAt: c.created }];
+      return [200, { id: c.id, name: c.name, scenarioId: c.scenario, executableId: c.executable, parameterBindings: Object.entries(c.params || {}).map(([key, value]) => ({ key, value })), inputArtifactBindings: Object.entries(c.artifacts || {}).map(([key, artifactId]) => ({ key, artifactId })), createdAt: c.created }];
     }
     if (seg[1] === 'lm' && seg[2] === 'deployments') {
       if (window.LP && LP.ml && LP.ml.tick) { try { LP.ml.tick(); } catch (e) { /* screens not loaded */ } } else if (window.ML && ML.tick) { try { ML.tick(); } catch (e) { /* none */ } }
@@ -205,6 +224,221 @@
     // the rest: AI API v2 of the console (scenarios, configurations, deployments, chat completions, serving)
     return AIC.legacy ? AIC.legacy(method, full, rg || 'default', body) : err(404, `No handler for ${method} ${p}`);
   };
+
+  /* ---------- object store: the S3 buckets behind the object store secrets (S.ai.objs[bucket][key]) ---------- */
+  const OS = AIC.os = {
+    all: () => (ai().objs = ai().objs || {}),
+    key: k => String(k || '').replace(/\/+/g, '/').replace(/^\//, ''),
+    known: b => ai().osSecrets.some(s => s.bucket === b) || !!OS.all()[b],
+    put(b, k, text, extra) { const all = OS.all(); all[b] = all[b] || {}; all[b][OS.key(k)] = Object.assign({ text: String(text ?? ''), size: (extra && extra.size) || String(text ?? '').length, t: nowIso() }, extra || {}); save(); },
+    get: (b, k) => (OS.all()[b] || {})[OS.key(k)],
+    del(b, k) { if (OS.all()[b]) { delete OS.all()[b][OS.key(k)]; save(); } },
+    list(b, prefix) { OS.sync(); const px = OS.key(prefix); return Object.entries(OS.all()[b] || {}).filter(([k]) => k.startsWith(px)).sort(([x], [y]) => x < y ? -1 : 1).map(([k, o]) => Object.assign({ key: k }, o)); },
+    secret: (name, rg) => ai().osSecrets.find(s => s.name === name && (s.rg || 'default') === (rg || 'default')),
+    // ai://<secret>/<path> -> { bucket, prefix, path }
+    resolve(url, rg) { const m = /^ai:\/\/([^/]+)\/?(.*)$/.exec(String(url || '')); if (!m) return null; const s = OS.secret(m[1], rg); if (!s) return { err: `Object store secret ${m[1]} not found in resource group ${rg}` }; return { bucket: s.bucket, prefix: OS.key([s.path, m[2]].filter(Boolean).join('/')).replace(/\/$/, ''), path: OS.key(m[2]).replace(/\/$/, ''), secret: m[1] }; },
+    // the files of an artifact: path (relative to the artifact URL), type, rows, columns
+    files(url, rg) { const r = OS.resolve(url, rg); if (!r || r.err || !r.bucket) return [];
+      const objs = OS.list(r.bucket, r.prefix); const exact = objs.find(o => o.key === r.prefix);
+      return (exact ? [exact] : objs.filter(o => o.key.startsWith(r.prefix ? r.prefix + '/' : ''))).map(o => Object.assign({ path: exact ? r.path : o.key.slice(r.prefix ? r.prefix.length + 1 : 0) }, OS.info(o.key, o.text))); },
+    info(k, text) { const ext = (/\.(\w+)$/.exec(k) || [])[1] || ''; const rows = OS.rows(k, text); const first = rows[0] || {};
+      return { type: ext === 'jsonl' ? 'jsonl' : ext === 'json' ? 'json' : ext === 'csv' ? 'csv' : ext, rows: rows.length, cols: Object.keys(first.fields && typeof first.fields === 'object' ? Object.assign({}, first.fields, { answer: first.answer }) : first) }; },
+    rows(k, text) { const t = String(text || '');
+      if (/\.csv$/i.test(k)) { const r = OS.csv(t); const h = r.shift() || []; return r.filter(x => x.some(v => v !== '')).map(x => Object.fromEntries(h.map((c, i) => [c.trim(), x[i] ?? '']))); }
+      if (/\.jsonl$/i.test(k)) return t.split('\n').filter(x => x.trim()).map(x => { try { return JSON.parse(x); } catch (e) { return {}; } });
+      if (/\.json$/i.test(k)) { try { const v = JSON.parse(t); return Array.isArray(v) ? v : (v.data || v.rows || []); } catch (e) { return []; } }
+      return []; },
+    csv(t) { const out = []; let row = [], f = '', q = false; for (let i = 0; i < t.length; i++) { const c = t[i];
+      if (q) { if (c === '"' && t[i + 1] === '"') { f += '"'; i++; } else if (c === '"') q = false; else f += c; continue; }
+      if (c === '"') q = true; else if (c === ',') { row.push(f); f = ''; } else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(f); out.push(row); row = []; f = ''; } else f += c; }
+      if (f !== '' || row.length) { row.push(f); out.push(row); } return out; },
+    // results of finished evaluation jobs go to the bucket of the "default" secret: <id>/tmp/results.db and <id>/evaluation_result/results.db
+    sync() { if (!(window.LP && LP.op)) return; try { LP.opTick && LP.opTick(); } catch (e) { /* screens not loaded */ }
+      LP.op.op().jobs.filter(j => j.api && j.status === 'COMPLETED' && !j._osOut).forEach(j => { const ds = LP.op.artById(j.cfg.ds); const s = OS.secret('default', j.rg) || (ds && ds.os && ds.os.bucket ? { bucket: ds.os.bucket, path: '' } : null); j._osOut = true; if (!s || !s.bucket) return;
+        const base = [s.path, j.id].filter(Boolean).join('/');
+        if (j.kind === 'evaluation') { ['tmp', 'evaluation_result'].forEach(d => OS.put(s.bucket, `${base}/${d}/results.db`, '', { gen: 'evaldb', job: j.id, size: 49152, ct: 'application/vnd.sqlite3' })); OS.put(s.bucket, `${base}/evaluation_result/aggregate_results.json`, J(OS.aggregate(j)), { ct: 'application/json' }); }
+        else OS.put(s.bucket, `${base}/optimization_result.json`, J(OS.optResult(j)), { ct: 'application/json' }); }); },
+    runsOf: j => j.runIds.map(id => LP.op.runById(id)).filter(Boolean),
+    aggregate: j => OS.runsOf(j).map(r => ({ run: r.name, model: r.model ? LP.op.mTag(r.model) : null, metrics: r.num, aggregates: r.agg || {} })),
+    optResult: j => OS.runsOf(j).filter(r => r.opt && r.opt.target).map(r => ({ target_model: LP.op.mTag(r.model), optimized_prompt: `${r.opt.adapted}:${r.opt.adaptedVersion}`, metric: r.opt.metric, score_before: r.opt.before, score_after: r.opt.after })),
+    // the tables of results.db (built into SQLite by the notebook's boto3)
+    evalDb(jobId) {
+      const j = LP.op.jobById(jobId); if (!j) return null; const c = j.cfg; const ds = LP.op.artById(c.ds);
+      const f = ds && ds.os ? OS.get(ds.os.bucket, [ds.os.prefix, c.file].filter(Boolean).join('/')) || OS.get(ds.os.bucket, ds.os.prefix) : null;
+      let rows = f ? OS.rows(c.file, f.text) : []; const n = Math.max(1, Math.min(+c.samples || rows.length || 5, 25)); rows = rows.length ? rows.slice(0, n) : Array.from({ length: n }, (_, i) => ({ question: `Test question ${i + 1}` }));
+      const T = { run: [], configuration: [], submission: [], submission_result: [], evaluation_result: [] }; let sid = 0;
+      OS.runsOf(j).forEach((r, ri) => {
+        const mname = r.model ? String(r.model).split('@')[0] : 'gpt-4o'; let tpl = [];
+        if (r.tpl) { const [tn, tv] = r.tpl.split(':'); const t = (ai().templates || []).find(x => x.name === tn && (!tv || x.version === tv)); tpl = (t && t.messages) || []; }
+        if (r.oc) { const [on, ov] = r.oc.split('@'); const oc = (ai().orchCfgs || []).find(x => x.name === on && x.version === ov); const sp = oc && oc.revs[oc.revs.length - 1].spec; tpl = (((((sp || {}).spec || {}).modules || {}).prompt_templating || {}).prompt || {}).template || []; }
+        const config = { modules: { prompt_templating: { model: { name: mname, version: r.model ? String(r.model).split('@')[1] : 'latest' }, prompt: { template: tpl } } } };
+        T.run.push({ id: r.id, name: r.name, tags: J(Object.fromEntries(r.tags.map(x => [x.k, x.v]))), config: J(config), created_at: r.created });
+        T.configuration.push({ id: guid(), run_id: r.id, model: mname, prompt_template: r.tpl || r.oc || '', metrics: c.metrics.join(','), repetitions: +c.reps || 1 });
+        const fill = s => String(typeof s === 'string' ? s : J(s)).replace(/\{\{\s*\?\s*([\w-]+)\s*\}\}/g, (m, k) => row[k] ?? m); let row = {};
+        rows.forEach((x, i) => { row = x.fields && typeof x.fields === 'object' ? x.fields : x; const id = ++sid;
+          const sys = tpl.filter(m => m.role === 'system').map(m => fill(m.content)).join('\n'); const user = tpl.filter(m => m.role !== 'system').map(m => fill(m.content)).join('\n') || Object.values(row).join('\n');
+          const ans = FakeLLM.reply(user, { model: mname, system: sys });
+          T.submission.push({ id, run_id: r.id, row_index: i, prompt: user, reference: String(row.reference ?? x.answer ?? row.answer ?? '') });
+          T.submission_result.push({ id, submission_id: id, response: ans.text, latency_ms: 600 + (hid(r.id + i) % 2400), prompt_tokens: ans.promptTokens || 0, completion_tokens: ans.completionTokens || 0 });
+          c.metrics.forEach(nm => { const v = OS.rowValue(r, nm, i, n); T.evaluation_result.push({ id: guid(), submission_id: id, run_id: r.id, metric_name: nm, metric_value: v, explanation: typeof v === 'number' && v >= 1 && Number.isInteger(v) && /Pointwise/.test(nm) ? `Rated ${v} of 5 by the judge model.` : '' }); }); });
+      });
+      return T;
+    },
+    // one row's value consistent with the run's aggregates (counts of ratings, true counts, means)
+    rowValue(r, nm, i, n) { const cat = (r.cat || {})[nm]; if (cat) { const list = cat.flatMap((k, x) => Array(k).fill(x + 1)); return list[i % Math.max(1, list.length)] || 3; }
+      const t = (r.num || {})[`${nm}/true_count`]; if (t != null) return i < t ? 1 : 0;
+      const mean = (r.num || {})[`${nm}/mean`]; if (mean != null) return +(mean * (0.85 + (hid(r.id + nm + i) % 300) / 1000)).toFixed(4);
+      return null; },
+  };
+  const hid = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+
+  /* PUT /v2/lm/dataset/files/{secret}/{path}: upload a file into the object store of the secret (AI Core's dataset API) */
+  function datasetFiles(method, p, rg, body, q) {
+    const rest = decodeURIComponent(p.replace(/^\/v2\/lm\/dataset\/files\/?/, '')); const i = rest.indexOf('/'); const name = i < 0 ? rest : rest.slice(0, i); const path = OS.key(i < 0 ? '' : rest.slice(i + 1));
+    const s = OS.secret(name, rg); if (!s) return err(404, `Object store secret ${name} not found in resource group ${rg}`);
+    if (!path) return err(400, 'The path of the file is missing: /v2/lm/dataset/files/{secretName}/{path}');
+    const key = [s.path, path].filter(Boolean).join('/'); const url = `ai://${name}/${path}`;
+    if (method === 'PUT') { const ex = OS.get(s.bucket, key); if (ex && q.get('overwrite') === 'false') return err(409, `File ${url} already exists. Set overwrite=true to replace it.`);
+      const text = typeof body === 'string' ? body : J(body); if (!text) return err(400, 'The request body is empty: send the file content');
+      if (text.length > 100 * 1024 * 1024) return err(413, 'File too large: at most 100 MB'); OS.put(s.bucket, key, text);
+      if (window.PR) PR.emit('os-put', { via: AIC._via, url, rows: OS.info(path, text).rows }); return [201, { message: 'File creation response', url }]; }
+    if (method === 'GET') { const o = OS.get(s.bucket, key); if (!o) return err(404, `File ${url} not found`); return [200, o.text]; }
+    if (method === 'DELETE') { if (!OS.get(s.bucket, key)) return err(404, `File ${url} not found`); OS.del(s.bucket, key); return [204, '']; }
+    return err(405, 'Method not allowed');
+  }
+
+  /* artifacts (AI API): datasets, models, result sets and other files in the object store */
+  const artOut = a => ({ id: a.id, name: a.name, kind: a.kind, url: a.url, description: a.desc || '', scenarioId: a.scenario, labels: (a.labels || []).map(l => ({ key: l.k, value: l.v })), createdAt: a.created, modifiedAt: a.modified || a.created });
+  function artifacts(method, seg, rg, body, q) {
+    if (!(window.LP && LP.op)) return err(503, 'The artifact service is not available');
+    const o = LP.op.op(); const mine = () => o.artifacts.filter(a => a.rg === rg);
+    if (!seg[3] && method === 'GET') { const l = mine().filter(a => (!q.get('scenarioId') || a.scenario === q.get('scenarioId')) && (!q.get('kind') || a.kind === q.get('kind')) && (!q.get('name') || a.name === q.get('name')));
+      return [200, { count: l.length, resources: l.map(artOut) }]; }
+    if (!seg[3] && method === 'POST') {
+      const kinds = ['model', 'dataset', 'resultset', 'other']; if (!body.name || !body.url || !body.scenarioId || !body.kind) return err(400, 'name, kind, url and scenarioId are required');
+      if (!kinds.includes(body.kind)) return err(400, `kind must be one of ${kinds.join(', ')}`);
+      const r = OS.resolve(body.url, rg); if (!r) return err(400, `url must start with ai://<object store secret name>/, for example ai://default/${body.name}`); if (r.err) return err(400, r.err);
+      const a = { id: guid(), name: body.name, desc: body.description || '', kind: body.kind, scenario: body.scenarioId, url: body.url, labels: (body.labels || []).map(l => ({ k: l.key, v: String(l.value) })), created: nowIso(), modified: nowIso(), rg, os: { bucket: r.bucket, prefix: r.prefix }, files: OS.files(body.url, rg), api: true };
+      o.artifacts.push(a); save(); return [201, { id: a.id, message: 'Artifact acknowledged', url: a.url }];
+    }
+    const a = mine().find(x => x.id === seg[3]); if (!a) return err(404, `Artifact ${seg[3]} not found in resource group ${rg}`);
+    if (method === 'GET') return [200, artOut(a)];
+    if (method === 'DELETE') { o.artifacts = o.artifacts.filter(x => x !== a); save(); return [202, { id: a.id, message: 'Artifact deleted' }]; }
+    return err(405, 'Method not allowed');
+  }
+
+  /* executions: genai-evaluations and genai-optimizations become jobs of AI Launchpad's Optimizations; other scenarios are ML executions */
+  const SC_JOB = { 'genai-evaluations': 'evaluation', 'genai-optimizations': 'optimization' };
+  const mAt = s => String(s || '').trim().replace(/^openai\//, '').replace(/--(?=[^-]+$)/, '@').replace(/:/, '@').replace(/-(\d{4}-\d{2}-\d{2})$/, '@$1');
+  function jobCfg(kind, c, rg) {
+    const P = c.params || {}; const art = (c.artifacts || {})[kind === 'evaluation' ? 'datasetFolder' : 'prompt-data'] || Object.values(c.artifacts || {})[0];
+    if (kind === 'evaluation') {
+      let td = {}; try { td = JSON.parse(P.testDataset || '{}'); } catch (e) { return { e: `testDataset must be JSON like {"path": "testdata/data.csv", "type": "csv"}: ${e.message}` }; }
+      const regIds = String(P.orchestrationRegistryIds || '').split(',').map(x => x.trim()).filter(Boolean);
+      const ocs = regIds.map(id => { const x = (ai().orchCfgs || []).find(y => y.cid === id || y.revs.some(r => r.id === id)); return x ? `${x.name}@${x.version}` : null; });
+      if (ocs.includes(null)) return { e: `Orchestration registry ID ${regIds[ocs.indexOf(null)]} not found` };
+      const t = P.promptTemplate ? (ai().templates || []).find(x => x.id === P.promptTemplate || `${x.scenario}/${x.name}:${x.version}` === P.promptTemplate || `${x.name}:${x.version}` === P.promptTemplate) : null;
+      if (P.promptTemplate && !t) return { e: `Prompt template ${P.promptTemplate} not found in the prompt registry` };
+      if (!t && !ocs.length) return { e: 'Set the parameter promptTemplate (with models) or orchestrationRegistryIds' };
+      const ms = LP.op.metrics(); const metrics = String(P.metrics || '').split(',').map(x => x.trim()).filter(Boolean).map(x => (ms.find(m => m.id === x) || {}).name || x);
+      if (!metrics.length) return { e: 'Set the parameter metrics: a comma-separated list such as "BLEU,Pointwise Correctness"' };
+      const models = String(P.models || '').split(',').map(mAt).filter(Boolean);
+      if (t && !models.length) return { e: 'Set the parameter models, for example "gpt-4o:2024-08-06"' };
+      return { cfg: { mode: ocs.length ? 'oc' : 'pm', tpl: t ? t.name : '', tplVersion: t ? t.version : '', models: ocs.length ? [] : models, ocs, ds: art, ftype: td.type || 'csv', file: td.path || '', samples: P.testRowCount || '', reps: +P.repetitions || 1, metrics, maps: [], tags: [] } };
+    }
+    const bp = /^(?:([^/]+)\/)?([^:]+):?(.*)$/.exec(String(P.basePrompt || '')); if (!bp) return { e: 'Set the parameter basePrompt: <scenario>/<name>:<version>' };
+    const t = (ai().templates || []).find(x => x.name === bp[2] && (!bp[3] || x.version === bp[3])); if (!t) return { e: `Base prompt ${P.basePrompt} not found in the prompt registry` };
+    const targets = String(P.targetModels || '').split(',').map(mAt).filter(Boolean); if (!targets.length) return { e: 'Set the parameter targetModels' };
+    const maps = String(P.targetPromptMapping || '').split(',').filter(x => x.includes('=')).map(x => { const [k, v] = x.split('='); const [name, version] = v.split(':'); return { target: mAt(k), name: name.trim(), version: (version || '0.0.1').trim() }; });
+    return { cfg: { tpl: t.name, tplVersion: t.version, origin: mAt(P.baseModel) || null, targets, ds: art, file: P.dataset || '', metric: P.optimizationMetric || 'JSON_Match', maps, fewshot: false } };
+  }
+  const exOut = j => { const c = ai().configs.find(x => x.id === j.configId) || {}; const outs = (j.outIds || []).map(id => LP.op.artById(id)).filter(Boolean);
+    return { id: j.id, configurationId: j.configId || '', configurationName: c.name || j.conf, scenarioId: c.scenario || (j.kind === 'evaluation' ? 'genai-evaluations' : 'genai-optimizations'), executableId: c.executable || '', targetStatus: j.target || 'COMPLETED', status: j.status,
+      statusMessage: (j.msgs[j.msgs.length - 1] || {}).msg || '', createdAt: j.created, modifiedAt: j.changed, submissionTime: j.submitted, startTime: j.started, completionTime: j.finished, outputArtifacts: outs.map(artOut) }; };
+  const mlOut = e => { const c = ai().configs.find(x => x.id === e.config) || {}; return { id: e.id, configurationId: e.config, configurationName: c.name, scenarioId: c.scenario, executableId: c.executable, targetStatus: e.target, status: e.status, createdAt: e.created, modifiedAt: e.changed, submissionTime: e.submitted, startTime: e.started, completionTime: e.finished, outputArtifacts: [] }; };
+  function executions(method, seg, rg, body, q) {
+    if (!(window.LP && LP.op)) return err(503, 'The execution service is not available');
+    OS.sync(); const o = LP.op.op(); const jobs = () => o.jobs.filter(j => j.rg === rg);
+    const ml = () => (ai().executions || []).filter(e => e.rg === rg);
+    if (!seg[3] && method === 'GET') { const sc = q.get('scenarioId'); const st = q.get('executionStatus') || q.get('status');
+      const l = jobs().map(exOut).concat(ml().map(mlOut)).filter(x => (!sc || x.scenarioId === sc) && (!st || x.status === st) && (!q.get('configurationId') || x.configurationId === q.get('configurationId')));
+      return [200, { count: l.length, resources: l }]; }
+    if (!seg[3] && method === 'POST') {
+      const c = ai().configs.find(x => x.id === body.configurationId && x.rg === rg); if (!c) return err(404, `Configuration ${body.configurationId} not found in resource group ${rg}`);
+      const kind = SC_JOB[c.scenario];
+      if (!kind) { if (!(window.ML && ML.newExec)) return err(400, `Scenario ${c.scenario} has no executions`); const e = ML.newExec(c); return [202, { id: e.id, message: 'Execution scheduled', status: 'UNKNOWN', targetStatus: 'COMPLETED' }]; }
+      const r = jobCfg(kind, c, rg); if (r.e) return err(400, r.e);
+      const ds = LP.op.artById(r.cfg.ds); if (!ds) return err(400, `Input artifact ${r.cfg.ds || '(none)'} not found: bind it with inputArtifactBindings (key ${kind === 'evaluation' ? 'datasetFolder' : 'prompt-data'})`);
+      if (ds.os) ds.files = OS.files(ds.url, ds.rg);
+      const url = String((c.params || {}).orchestrationDeploymentURL || '').trim();
+      const j = LP.opMkJob(kind, r.cfg); j.rg = rg; j.api = true; j.configId = c.id; j.conf = c.name;
+      if (url && !ai().deployments.some(d => d.rg === rg && d.status === 'RUNNING' && url.replace(/\/$/, '').endsWith('/' + d.id))) j.err = j.err || `orchestrationDeploymentURL ${url} is not a running orchestration deployment in resource group ${rg}`;
+      save(); if (window.PR) PR.emit('eval-exec', { via: AIC._via, kind, mode: r.cfg.mode || '', rg, metrics: r.cfg.metrics || [r.cfg.metric], models: r.cfg.models || r.cfg.targets, id: j.id });
+      return [202, { id: j.id, message: 'Execution scheduled', status: 'UNKNOWN', targetStatus: 'COMPLETED' }];
+    }
+    const j = jobs().find(x => x.id === seg[3]); const e = !j && ml().find(x => x.id === seg[3]);
+    if (!j && !e) return err(404, `Execution ${seg[3]} not found in resource group ${rg}`);
+    if (method === 'GET' && !seg[4]) return [200, j ? exOut(j) : mlOut(e)];
+    if (method === 'GET' && seg[4] === 'logs') return [200, { data: { result: ((j || e).logs || []).map(l => ({ timestamp: l.t, msg: l.line || l.msg })) } }];
+    if (method === 'PATCH') { if (j && ['PENDING', 'RUNNING'].includes(j.status)) { const t = nowIso(); Object.assign(j, { status: 'STOPPED', target: 'STOPPED', finished: t, changed: t, _doneAt: null, _runAt: null }); j.msgs.push({ t, status: 'STOPPED', sev: 'Warning', msg: 'Execution stopped by user.' }); save(); }
+      return [202, { id: seg[3], message: 'Execution modification scheduled', targetStatus: 'STOPPED' }]; }
+    if (method === 'DELETE') { if (j) { if (['PENDING', 'RUNNING'].includes(j.status)) return err(400, 'Stop the execution before deleting it'); o.jobs = o.jobs.filter(x => x !== j); o.runs = o.runs.filter(x => x.jobId !== j.id); } else ai().executions = ai().executions.filter(x => x !== e); save(); return [202, { id: seg[3], message: 'Deletion scheduled', targetStatus: 'DELETED' }]; }
+    return err(405, 'Method not allowed');
+  }
+
+  /* GET /v2/lm/metrics?tagFilters=evaluation.ai.sap.com/child-of=<execution id> (ML tracking: one resource per run) */
+  function trackMetrics(rg, q) {
+    if (!(window.LP && LP.op)) return [200, { count: 0, resources: [] }]; OS.sync();
+    const tf = (q.get('tagFilters') || '').split(/\s+and\s+|,(?=[\w./-]+=)/).map(x => x.split('=')).filter(x => x.length === 2);
+    const ex = (q.get('executionIds') || '').split(',').filter(Boolean);
+    const runs = LP.op.op().runs.filter(r => r.rg === rg && (!ex.length || ex.includes(r.jobId)) && tf.every(([k, v]) => k === 'evaluation.ai.sap.com/run-name' ? r.name === v : r.tags.some(t => t.k === k && t.v === v)));
+    if (!tf.length && !ex.length) return err(400, 'Set tagFilters (for example evaluation.ai.sap.com/child-of=<execution id>) or executionIds');
+    const ts = r => r.changed || r.created;
+    return [200, { count: runs.length, resources: runs.map(r => ({ executionId: r.jobId,
+      metrics: Object.entries(r.num || {}).map(([name, value]) => ({ name, value, timestamp: ts(r), step: 0, labels: [] }))
+        .concat(...Object.entries(r.cat || {}).map(([nm, c]) => c.map((k, i) => ({ name: `${nm}/${i + 1}/count`, value: k, timestamp: ts(r), step: 0, labels: [] })).concat([{ name: `${nm}/mode`, value: Math.max(...c), timestamp: ts(r), step: 0, labels: [{ name: 'evaluation.ai.sap.com/mode_category', value: String(c.indexOf(Math.max(...c)) + 1) }] }])))
+        .concat(Object.entries(r.agg || {}).map(([name, value]) => ({ name, value, timestamp: ts(r), step: 0, labels: [] })))
+        .concat(r.opt && r.opt.target ? [{ name: `${r.opt.metric}/before`, value: r.opt.before, timestamp: ts(r), step: 0, labels: [] }, { name: `${r.opt.metric}/after`, value: r.opt.after, timestamp: ts(r), step: 1, labels: [] }] : []),
+      tags: r.tags.map(t => ({ name: t.k, value: t.v })).concat([{ name: 'evaluation.ai.sap.com/run-name', value: r.name }]), customInfo: [] })) }];
+  }
+
+  /* evaluation metrics (system and custom metric evaluators) */
+  function evalMetrics(method, seg, rg, body) {
+    if (!(window.LP && LP.op)) return err(503, 'The evaluation service is not available');
+    const out = m => ({ id: m.id, scenario: m.scenario, name: m.name, version: m.version, evaluationMethod: m.method === 'Computed' ? 'computed' : 'llm-as-a-judge', metricType: m.kind === 'cat' ? 'categorical' : m.kind === 'bool' ? 'boolean' : 'numerical', description: m.desc || '', managedBy: m.system ? 'system' : 'imperative', createdAt: m.created, ...(m.def ? { spec: { promptType: m.def.type || 'free-form', configuration: { modelConfiguration: m.model || {}, promptConfiguration: { evaluationTask: m.def.task, definition: m.def.definition, criteria: m.def.criteria, ratingRubric: (m.def.rubric || []).map(x => ({ rating: x.rating, rule: x.rule })) } } } } : {}) });
+    const all = LP.op.metrics();
+    if (!seg[3] && method === 'GET') return [200, { count: all.length, resources: all.map(out) }];
+    if (!seg[3] && method === 'POST') {
+      for (const f of ['scenario', 'name', 'version', 'evaluationMethod', 'metricType']) if (!body[f]) return err(400, `${f} is required`);
+      if (all.some(m => m.scenario === body.scenario && m.name === body.name && m.version === body.version)) return err(409, `Metric ${body.scenario}/${body.name} version ${body.version} already exists`);
+      const pc = ((body.spec || {}).configuration || {}).promptConfiguration || body.promptConfiguration || {};
+      const m = { id: guid(), name: body.name, version: body.version, scenario: body.scenario, method: /computed/i.test(body.evaluationMethod) ? 'Computed' : 'LLM-as-a-judge', ref: false, vars: [], desc: body.description || '', kind: (k => /categ/i.test(k) ? 'cat' : /bool/i.test(k) ? 'bool' : 'num')(((body.spec || {}).outputType) || body.metricType), exp: false, system: false, managedBy: 'imperative', rg, created: nowIso(),
+        def: { task: pc.evaluationTask || '', definition: pc.definition || '', criteria: pc.criteria || '', rubric: (pc.ratingRubric || []).map(x => ({ rating: x.rating, rule: x.rule })), steps: pc.evaluationSteps || [], examples: [], type: 'structured', outType: 'numeric' }, model: ((body.spec || {}).configuration || {}).modelConfiguration || null };
+      LP.op.op().metrics.push(m); save(); if (window.PR) PR.emit('eval-metric', { via: AIC._via, name: m.name }); return [201, { id: m.id, message: 'Metric created' }];
+    }
+    const m = all.find(x => x.id === seg[3]); if (!m) return err(404, `Metric ${seg[3]} not found`);
+    if (method === 'GET') return [200, out(m)];
+    if (method === 'DELETE') { if (m.system) return err(400, 'System metrics cannot be deleted'); LP.op.op().metrics = LP.op.op().metrics.filter(x => x !== m); save(); return [204, '']; }
+    return err(405, 'Method not allowed');
+  }
+
+  /* orchestration configurations in the prompt registry (/v2/registry/v2/orchestrationConfigs): the configurations of AI Launchpad's Orchestration */
+  function orchRegistry(method, s, rg, body, q) {
+    const a = ai(); a.orchCfgs = a.orchCfgs || [];
+    const out = c => { const r = c.revs[c.revs.length - 1]; return { id: c.cid, name: c.name, version: c.version, scenario: c.scenario, creationTimestamp: r.created, managedBy: 'imperative', isVersionHead: true, spec: (r.spec || {}).spec || r.spec }; };
+    if (!s[0] && method === 'GET') { const l = a.orchCfgs.filter(c => (!q.get('name') || c.name === q.get('name')) && (!q.get('scenario') || c.scenario === q.get('scenario'))); return [200, { count: l.length, resources: l.map(out) }]; }
+    if (!s[0] && method === 'POST') {
+      const { name, version, scenario, spec } = body; if (!name || !version || !scenario || !spec) return err(400, 'name, version, scenario and spec are required');
+      if (!(spec.modules && spec.modules.prompt_templating)) return err(400, 'spec.modules.prompt_templating is required');
+      const rev = { id: guid(), created: nowIso(), spec: { spec } }; let c = a.orchCfgs.find(x => x.name === name && x.version === version && x.scenario === scenario);
+      if (c) c.revs.push(rev); else { c = { cid: guid(), name, scenario, version, revs: [rev] }; a.orchCfgs.push(c); }
+      save(); if (window.PR) PR.emit('orch-registry', { via: AIC._via, name, scenario, grounding: !!spec.modules.grounding }); return [200, { message: 'Orchestration config updated successfully.', id: c.cid, scenario, name, version }];
+    }
+    const c = a.orchCfgs.find(x => x.cid === s[0] || x.revs.some(r => r.id === s[0])); if (!c) return err(404, `Orchestration config ${s[0]} not found`);
+    if (method === 'GET') return [200, out(c)];
+    if (method === 'DELETE') { a.orchCfgs = a.orchCfgs.filter(x => x !== c); save(); return [200, { message: 'Orchestration config deleted successfully.' }]; }
+    return err(405, 'Method not allowed');
+  }
 
   /* ---------- document grounding: pipelines, vector API, retrieval ---------- */
   const gOk = rg => (ai().rgs.find(r => r.id === rg) || {}).grounding;

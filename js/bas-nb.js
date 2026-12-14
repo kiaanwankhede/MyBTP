@@ -33,6 +33,8 @@
     'langchain-hana': { v: '1.2.0', mods: ['langchain_hana'], deps: ['langchain-core', 'hdbcli'] },
     langgraph: { v: '1.3.3', mods: ['langgraph'], deps: ['langchain-core'] },
     tiktoken: { v: '0.12.0', mods: ['tiktoken'] },
+    boto3: { v: '1.37.4', mods: ['boto3'], deps: ['botocore', 's3transfer', 'jmespath'] }, botocore: { v: '1.37.4', mods: ['botocore'] }, s3transfer: { v: '0.11.3', mods: [] }, jmespath: { v: '1.0.1', mods: [] },
+    json2html: { v: '1.3.0', mods: ['json2html'] }, ipywidgets: { v: '8.1.0', mods: [] },
     // installed for real from Pyodide
     pandas: { v: '2.3.3', real: ['pandas'], deps: ['numpy'] }, numpy: { v: '2.2.5', real: ['numpy'] }, matplotlib: { v: '3.8.4', real: ['matplotlib'], deps: ['numpy'] },
     'scikit-learn': { v: '1.7.0', real: ['scikit-learn'], deps: ['numpy', 'scipy'] }, scipy: { v: '1.14.1', real: ['scipy'], deps: ['numpy'] },
@@ -192,6 +194,17 @@ def _mybtp_new_ns():
     display(j) { if (!cur) return; const d = JSON.parse(j); if (cur.term) { cur.term(d['text/plain'] || ''); return; } if (cur.wait) { cur.outs.length = 0; cur.wait = false; } cur.outs.push({ output_type: 'display_data', data: d, metadata: {} }); },
     clear_output(wait) { if (!cur || cur.term) return; if (wait) cur.wait = true; else cur.outs.length = 0; },
     hana(j) { return JSON.stringify(hana(JSON.parse(j))); },
+    // boto3's S3 client: the buckets of the SAP AI Core object store secrets (aic-api.js AIC.os)
+    s3(j) { const r = JSON.parse(j); const OS = AIC.os; const b = String(r.bucket || '');
+      const no = (code, message, status) => JSON.stringify({ ok: false, code, message, status });
+      if (!b || !OS.known(b)) return no('NoSuchBucket', 'The specified bucket does not exist', 404);
+      if (r.op === 'put') { OS.put(b, r.key, r.text); if (window.PR) PR.emit('s3-put', { bucket: b, key: OS.key(r.key) }); return JSON.stringify({ ok: true }); }
+      if (r.op === 'list') return JSON.stringify({ ok: true, objects: OS.list(b, r.prefix).map(o => ({ key: o.key, size: o.size, t: o.t })) });
+      if (r.op === 'del') { OS.del(b, r.key); return JSON.stringify({ ok: true }); }
+      if (r.op === 'get') { OS.sync(); const o = OS.get(b, r.key); if (!o) return no('404', 'Not Found', 404);
+        if (o.gen === 'evaldb') { if (window.PR) PR.emit('s3-get', { bucket: b, key: OS.key(r.key), db: true }); return JSON.stringify({ ok: true, gen: 'evaldb', tables: OS.evalDb(o.job) }); }
+        return JSON.stringify({ ok: true, text: o.text, ct: o.ct || '' }); }
+      return no('InvalidRequest', 'Unknown operation', 400); },
   };
   function hana(r) {
     if (!window.HC) return { ok: false, code: -10709, text: 'SAP HANA Cloud is not available' };
@@ -233,7 +246,7 @@ def _mybtp_new_ns():
     });
     return { pre, code: keep.join('\n') };
   }
-  async function pip(sp, args, print) {
+  async function pip(sp, args, print, dir) {
     const a = String(args).split(/\s+/).filter(Boolean); const cmd = a.shift(); const st = pyState(sp);
     if (cmd === 'list' || cmd === 'freeze') {
       const all = Object.assign({}, PRE, Object.fromEntries(Object.entries(st.pkgs).map(([n, v]) => [n, v])));
@@ -243,22 +256,22 @@ def _mybtp_new_ns():
     if (cmd === 'show') { const n = normName(a[0] || ''); const v = st.pkgs[n] || PRE[n]; if (!v) { print(`WARNING: Package(s) not found: ${a[0]}`, true); return false; } print(`Name: ${n}\nVersion: ${v}\nLocation: /home/user/.local/lib/python3.14/site-packages\nRequires: ${((DISTS[n] || {}).deps || []).join(', ')}`); return true; }
     if (cmd === 'uninstall') { a.filter(x => !x.startsWith('-')).forEach(x => { const n = normName(x); if (st.pkgs[n]) { print(`Found existing installation: ${n} ${st.pkgs[n]}\nUninstalling ${n}-${st.pkgs[n]}:\n  Successfully uninstalled ${n}-${st.pkgs[n]}`); delete st.pkgs[n]; } else print(`WARNING: Skipping ${x} as it is not installed.`, true); }); save(); return true; }
     if (cmd !== 'install') { print(`ERROR: unknown command "${cmd || ''}"`, true); return false; }
-    const reqs = []; for (let i = 0; i < a.length; i++) { if (a[i] === '-r') { const f = FS.resolve(HOME, a[++i]); const txt = sp.fs[f] || sp.fs[FS.resolve(PROJ, a[i])]; if (txt == null) { print(`ERROR: Could not open requirements file: [Errno 2] No such file or directory: '${a[i]}'`, true); return false; } reqs.push(...txt.split('\n').map(x => x.replace(/#.*/, '').trim()).filter(Boolean)); } else if (!a[i].startsWith('-')) reqs.push(a[i].replace(/^["']|["']$/g, '')); }
+    const reqs = []; for (let i = 0; i < a.length; i++) { if (a[i] === '-r') { const f = FS.resolve(dir || HOME, a[++i]); const txt = sp.fs[f] ?? sp.fs[FS.resolve(HOME, a[i])] ?? sp.fs[FS.resolve(PROJ, a[i])]; if (txt == null) { print(`ERROR: Could not open requirements file: [Errno 2] No such file or directory: '${a[i]}'`, true); return false; } reqs.push(...txt.split('\n').map(x => x.replace(/#.*/, '').trim()).filter(Boolean)); } else if (!a[i].startsWith('-')) reqs.push(a[i].replace(/^["']|["']$/g, '')); }
     if (!reqs.length) { print('ERROR: You must give at least one requirement to install (see "pip help install")', true); return false; }
     const todo = []; const seen = new Set();
-    const add = (raw, top) => { const n = normName(raw); if (seen.has(n)) return; seen.add(n); const d = DISTS[n]; if (!d) { todo.push({ n, raw, unknown: true, top }); return; } todo.push({ n, d, top, raw });
+    const add = (raw, top) => { const n = normName(raw); if (seen.has(n)) return; seen.add(n); const d = DISTS[n]; if (!d) { todo.push({ n, raw, unknown: true, top }); return; } todo.push({ n, d, top, raw, v: (/==\s*([\w.]+)/.exec(raw) || [])[1] });
       (d.deps || []).forEach(x => add(x)); const ex = (/\[([^\]]+)\]/.exec(raw) || [])[1]; if (ex && d.extras) ex.split(',').forEach(e => (d.extras[e.trim()] || []).forEach(x => add(x))); };
     reqs.forEach(r => add(r, true));
     const bad = todo.find(x => x.unknown && x.top);
     if (bad) { print(`ERROR: Could not find a version that satisfies the requirement ${bad.raw} (from versions: none)\nERROR: No matching distribution found for ${bad.raw}`, true); return false; }
-    todo.filter(x => x.top).forEach(x => { print(st.pkgs[x.n] ? `Requirement already satisfied: ${x.raw} in /home/user/.local/lib/python3.14/site-packages (${st.pkgs[x.n]})` : `Collecting ${x.raw}`); if (!st.pkgs[x.n]) print(`  Downloading ${x.n.replace(/-/g, '_')}-${x.d.v}-py3-none-any.whl.metadata (${(2 + (x.n.length % 7)).toFixed(1)} kB)`); });
+    todo.filter(x => x.top).forEach(x => { print(st.pkgs[x.n] ? `Requirement already satisfied: ${x.raw} in /home/user/.local/lib/python3.14/site-packages (${st.pkgs[x.n]})` : `Collecting ${x.raw}`); if (!st.pkgs[x.n]) print(`  Downloading ${x.n.replace(/-/g, '_')}-${(x.v || x.d.v)}-py3-none-any.whl.metadata (${(2 + (x.n.length % 7)).toFixed(1)} kB)`); });
     const fresh = todo.filter(x => !x.unknown && !st.pkgs[x.n]);
     todo.filter(x => !x.top && !x.unknown).forEach(x => print(st.pkgs[x.n] ? `Requirement already satisfied: ${x.n} in /home/user/.local/lib/python3.14/site-packages (from ${reqs[0].replace(/[<>=\[].*$/, '')}) (${st.pkgs[x.n]})` : `Collecting ${x.n} (from ${normName(reqs[0])})`));
     if (!fresh.length) return true;
     if (fresh.some(x => x.d.real) && K.py) { try { await K.py.loadPackage(fresh.filter(x => x.d.real).flatMap(x => x.d.real), { messageCallback: () => {} }); fresh.filter(x => x.d.real).forEach(x => x.d.real.forEach(r => { (K.loaded = K.loaded || {})[r] = true; })); } catch (e) { print('ERROR: ' + e.message, true); return false; } }
     print(`Installing collected packages: ${fresh.map(x => x.n).join(', ')}`);
-    fresh.forEach(x => { st.pkgs[x.n] = x.d.v; }); save();
-    print(`Successfully installed ${fresh.map(x => `${x.n}-${x.d.v}`).join(' ')}`);
+    fresh.forEach(x => { st.pkgs[x.n] = (x.v || x.d.v); }); save();
+    print(`Successfully installed ${fresh.map(x => `${x.n}-${(x.v || x.d.v)}`).join(' ')}`);
     if (K.py) await syncPkgs(sp);
     if (window.PR) PR.emit('py-pip', { pkgs: fresh.map(x => x.n), req: reqs });
     return true;
@@ -276,8 +289,10 @@ def _mybtp_new_ns():
       const m = magics(src);
       const termPrint = (s, err) => out(err ? 'stderr' : 'stdout', s);
       const t0 = performance.now();
-      for (const p of m.pre) { if (p.k === 'pip') await pip(sp, p.args, termPrint); else shell(sp, p.cmd, path, termPrint); }
+      for (const p of m.pre) { if (p.k === 'pip') await pip(sp, p.args, termPrint, path.replace(/\/[^/]*$/, '')); else shell(sp, p.cmd, path, termPrint); }
       K.status = 'busy'; let res = {};
+      // sqlite3 is not in Pyodide's default standard library: load it when a cell (or boto3's results.db) needs it
+      if (/\bsqlite3\b|\bboto3\b/.test(m.code) && !(K.loaded || (K.loaded = {})).sqlite3) { try { await K.py.loadPackage(['sqlite3'], { messageCallback: () => {} }); K.loaded.sqlite3 = true; } catch (e) { /* offline */ } }
       if (m.code.trim()) res = JSON.parse(await K.py.globals.get('_mybtp_exec')(m.code, ns, `Cell In[${n}]`));
       cell._ms = Math.round(performance.now() - t0);
       K.status = 'idle'; cur = null;
@@ -304,7 +319,7 @@ def _mybtp_new_ns():
 
   /* ---------- terminal: python, pip ---------- */
   BAS.extCmd = BAS.extCmd || {};
-  const termPip = (sp, t, a, io) => { t.busy = { name: 'pip' }; const pr = (s, err) => (err ? io.errOut : io.out)(s); (async () => { let ok = false; try { if (a.some(x => /^(pandas|numpy|matplotlib|scikit-learn|scipy|pydantic|hana[-_]ml)$/i.test(normName(x)))) { pr('Starting the Python runtime…'); await boot(sp); } ok = await pip(sp, a.join(' '), pr); } catch (e) { pr(e.message, true); } t.busy = null; io.fin(ok); })(); };
+  const termPip = (sp, t, a, io) => { t.busy = { name: 'pip' }; const pr = (s, err) => (err ? io.errOut : io.out)(s); (async () => { let ok = false; try { if (a.some(x => /^(pandas|numpy|matplotlib|scikit-learn|scipy|pydantic|hana[-_]ml)$/i.test(normName(x)))) { pr('Starting the Python runtime…'); await boot(sp); } ok = await pip(sp, a.join(' '), pr, t.cwd); } catch (e) { pr(e.message, true); } t.busy = null; io.fin(ok); })(); };
   BAS.extCmd.pip = termPip; BAS.extCmd.pip3 = termPip;
   const termPy = (sp, t, a, io) => {
     if (a[0] === '--version' || a[0] === '-V') { io.out(`Python ${PYVER}`); return io.fin(); }

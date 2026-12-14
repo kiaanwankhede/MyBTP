@@ -31,6 +31,7 @@ class RestClient:
         self.client_id, self.client_secret = client_id, client_secret
         self.token_creator = token_creator
         self.resource_group = resource_group
+        self.resource_group_header = "AI-Resource-Group"
         self._token = None
 
     def get_token(self):

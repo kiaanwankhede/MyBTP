@@ -4114,7 +4114,7 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .bx-oclr{position:absolute;left:-1.5rem;top:4px;cursor:pointer;visibility:hidden}.bx-cell:hover .bx-oclr{visibility:visible}.bx-oclr ui5-icon{width:.6rem;height:.6rem;color:#888}
 .bx-o{margin:0;font:12px/17px Menlo,Consolas,"Courier New",monospace;white-space:pre-wrap;word-break:break-word;color:#1f1f1f;padding:0 .25rem}
 .bx-o.err{background:#fdecea}.bx-oerr{color:#a1260d;background:#fff5f5;border-left:3px solid #e51400;padding:4px 8px}
-.bx-ohtml{white-space:normal;overflow:auto}.bx-ohtml table{border-collapse:collapse;font-size:12px}.bx-ohtml th,.bx-ohtml td{padding:3px 8px;border-bottom:1px solid #eee;text-align:right}.bx-ohtml thead th{border-bottom:1px solid #bbb}
+.bx-ohtml{white-space:normal;word-break:normal;overflow-wrap:normal;overflow:auto;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}.bx-ohtml table{border-collapse:collapse;font-size:12px}.bx-ohtml th,.bx-ohtml td{padding:3px 8px;border-bottom:1px solid #eee;text-align:right}.bx-ohtml thead th{border-bottom:1px solid #bbb}
 .bx-oimg{max-width:100%}
 .bx-md{padding:4px 8px;font-size:13px;line-height:1.5;min-height:20px}.bx-md h1{font-size:1.4rem;margin:.3rem 0}.bx-md h2{font-size:1.2rem;margin:.3rem 0}.bx-md h3{font-size:1.05rem}.bx-md code{background:#f0f0f0;padding:0 3px;border-radius:3px}
 .bx-nbvars{flex:none;max-height:35%;overflow:auto;border-top:1px solid #e5e5e5;font-size:12px}

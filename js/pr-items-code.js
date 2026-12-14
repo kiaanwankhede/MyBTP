@@ -4,7 +4,7 @@
    - Bruno paths run in MyBTP's API Client (apic.js) with SAP's own Bruno collection.
    - JavaScript paths run SAP's TypeScript cells in a Deno notebook, or files with npx tsx, in BAS (bas-js.js).
    Also the tutorial "RAG with HANA vector search" (Python only) and a LangGraph agent challenge.
-   The evaluation / prompt optimization code paths stay off until the next batch. */
+   Evaluation and prompt optimization: Python (SAP's requests, boto3 and SQLite code) and Bruno paths. */
 'use strict';
 (function () {
   if (!window.PR) return;
@@ -73,7 +73,80 @@ Becker Haustechnik GmbH, Berlin
     return rows.map(r => r.map(csvQ).join(',')).join('\n') + '\n';
   }
   const FILES = { 'cv.txt': () => CV, 'support-request.txt': () => SUPPORT, [`${'GRAPH_DOCU_2503'}.csv`]: graphCsv };
-  window.PY_SAMPLE = name => { const f = FILES[name]; if (!f) return; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([f()], { type: /\.csv$/.test(name) ? 'text/csv' : 'text/plain' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); if (typeof toast === 'function') toast(`Downloaded ${name}`); };
+  /* ---------- evaluation and prompt optimization samples (written for MyBTP, same columns as SAP's files) ---------- */
+  const MEDQ = [
+    ['What are the benefits and side effects of ibuprofen for back pain?', 'Ibuprofen reduces pain and inflammation. Common side effects are stomach upset and heartburn; long use can cause stomach bleeding and kidney problems.'],
+    ['What is paracetamol used for and what are its side effects?', 'Paracetamol relieves mild pain and lowers fever. Side effects are rare at normal doses; too much can damage the liver.'],
+    ['What does amoxicillin treat and what side effects can it have?', 'Amoxicillin treats bacterial infections such as ear, throat and urinary infections. Side effects include diarrhoea, nausea and rash; an allergic reaction needs urgent care.'],
+    ['What are the benefits of metformin and its side effects?', 'Metformin lowers blood sugar in type 2 diabetes. Side effects are nausea, diarrhoea and a metallic taste; rarely lactic acidosis.'],
+    ['Why is atorvastatin prescribed and what are the side effects?', 'Atorvastatin lowers LDL cholesterol and the risk of heart attack and stroke. Side effects include muscle pain, headache and raised liver enzymes.'],
+    ['What are the benefits and side effects of cetirizine for hay fever?', 'Cetirizine relieves sneezing, itching and runny nose from allergies. Side effects are drowsiness, dry mouth and headache.'],
+    ['What is omeprazole for and what side effects does it have?', 'Omeprazole reduces stomach acid for heartburn, reflux and ulcers. Side effects include headache, diarrhoea and, with long use, low magnesium.'],
+    ['What are the benefits and risks of aspirin in low dose?', 'Low-dose aspirin helps prevent blood clots after a heart attack or stroke. Risks are stomach bleeding and bruising.'],
+    ['What does salbutamol do and what are its side effects?', 'Salbutamol opens the airways quickly in asthma attacks. Side effects are shaking, a fast heartbeat and headache.'],
+    ['What is lisinopril used for and what side effects can occur?', 'Lisinopril treats high blood pressure and heart failure. Side effects include a dry cough, dizziness and high potassium.'],
+    ['What are the benefits and side effects of sertraline?', 'Sertraline treats depression and anxiety. Side effects are nausea, sleep problems and sexual problems, mostly in the first weeks.'],
+    ['What is levothyroxine for and what are the side effects?', 'Levothyroxine replaces thyroid hormone in hypothyroidism. Too high a dose causes palpitations, weight loss and trouble sleeping.'],
+    ['What are the benefits and side effects of loratadine?', 'Loratadine relieves allergy symptoms with little drowsiness. Side effects are headache and dry mouth.'],
+    ['What does prednisone treat and what side effects does it have?', 'Prednisone reduces inflammation in asthma, arthritis and allergies. Side effects include raised blood sugar, weight gain and mood changes.'],
+    ['What is amlodipine used for and its side effects?', 'Amlodipine lowers blood pressure and prevents angina. Side effects are swollen ankles, flushing and headache.'],
+    ['What are the benefits and side effects of vitamin D supplements?', 'Vitamin D supports bones and muscles. Too much can raise calcium levels and cause nausea and kidney stones.'],
+    ['What is doxycycline for and what side effects can it have?', 'Doxycycline treats infections and acne and prevents malaria. Side effects include sun sensitivity and stomach upset.'],
+    ['What are the benefits and side effects of melatonin for sleep?', 'Melatonin can help with jet lag and falling asleep. Side effects are daytime sleepiness, headache and dizziness.'],
+    ['What does fluticasone nasal spray do and what are the side effects?', 'Fluticasone spray reduces nasal swelling from allergies. Side effects are nosebleeds and a dry nose.'],
+    ['What is warfarin used for and what are its risks?', 'Warfarin prevents blood clots. The main risk is bleeding, so the dose is checked with regular blood tests.'],
+  ];
+  const EMANUAL = [
+    ['How do I reset the TV to factory settings?', 'Open Settings > General > Reset, enter the PIN (default 0000) and confirm.', 'To restore factory settings, go to Settings > General > Reset. Enter your PIN; the default PIN is 0000. All settings except network settings are reset.'],
+    ['How do I connect the TV to Wi-Fi?', 'Go to Settings > General > Network > Open Network Settings, choose Wireless and select your network.', 'Network setup: Settings > General > Network > Open Network Settings. Select Wireless, choose your network from the list and enter the password.'],
+    ['How can I turn on subtitles?', 'Press the Settings button, open Accessibility > Caption Settings and switch Caption on.', 'Captions are set under Settings > General > Accessibility > Caption Settings. Turn on Caption to show subtitles when the broadcast provides them.'],
+    ['Why is there no sound from the TV speakers?', 'Check that Sound Output is set to TV Speaker and that the TV is not muted.', 'If there is no sound, check Settings > Sound > Sound Output. When an external device such as a soundbar is selected, the TV speakers are turned off.'],
+    ['How do I update the TV software?', 'Open Settings > Support > Software Update > Update Now, or turn on Auto Update.', 'Software updates: Settings > Support > Software Update. Select Update Now to check for updates, or turn on Auto Update to update automatically.'],
+    ['How do I use the sleep timer?', 'Go to Settings > General > System Manager > Time > Sleep Timer and choose a time.', 'The Sleep Timer turns the TV off after a set time. Set it in Settings > General > System Manager > Time > Sleep Timer (30 to 180 minutes).'],
+    ['How can I mirror my phone screen?', 'Open Screen Mirroring on the phone and select the TV; both must be on the same network.', 'Screen mirroring: connect the phone and the TV to the same Wi-Fi network, then select the TV in the phone\'s Screen Mirroring or Smart View menu.'],
+    ['How do I change the picture mode?', 'Open Settings > Picture > Picture Mode and choose Standard, Dynamic, Movie or Natural.', 'Picture Mode is under Settings > Picture. The modes are Dynamic, Standard, Natural and Movie; Movie is best for a dark room.'],
+    ['What do I do if the remote does not work?', 'Replace the batteries and point the remote at the sensor; pair it again by holding Back and Play.', 'If the remote does not respond, replace the batteries. To pair the remote again, point it at the TV and hold the Back and Play/Pause buttons for 3 seconds.'],
+    ['How do I set up parental controls?', 'Go to Settings > Broadcasting > Program Rating Lock Settings and set the rating limit.', 'Program Rating Lock blocks programmes above a rating. Set it in Settings > Broadcasting > Program Rating Lock Settings; the PIN is needed to watch blocked programmes.'],
+  ];
+  const CATS = ['emergency_repair_services', 'routine_maintenance_requests', 'quality_and_safety_concerns', 'specialized_cleaning_services', 'general_inquiries', 'sustainability_and_environmental_practices', 'training_and_support_requests', 'cleaning_services_scheduling', 'customer_feedback_and_complaints', 'facility_management_issues'];
+  const FAC = [
+    ['Water leaking from the ceiling', 'There is water coming through the ceiling of our office kitchen right now and it is getting worse. Please send someone immediately.', 'high', 'negative', ['emergency_repair_services']],
+    ['Quarterly HVAC check', 'Could you schedule the regular quarterly check of our air conditioning units for next month? Any weekday works for us.', 'low', 'neutral', ['routine_maintenance_requests']],
+    ['Broken handrail on stairs', 'The handrail on the main staircase is loose and someone almost fell yesterday. This is a safety risk and needs to be fixed soon.', 'high', 'negative', ['quality_and_safety_concerns']],
+    ['Carpet deep cleaning', 'We would like a deep cleaning of the carpets in our conference rooms before our client event in two weeks.', 'medium', 'neutral', ['specialized_cleaning_services', 'cleaning_services_scheduling']],
+    ['Question about your services', 'Do you also offer window cleaning for buildings with more than ten floors? Please send me some information.', 'low', 'neutral', ['general_inquiries']],
+    ['Green cleaning products', 'Which cleaning products do your teams use? We want to make sure they are environmentally friendly and certified.', 'low', 'neutral', ['sustainability_and_environmental_practices']],
+    ['Training for new staff', 'Our new facility staff need training on the building management system. Can your team run a session for them?', 'medium', 'positive', ['training_and_support_requests']],
+    ['Change of cleaning schedule', 'Please move our weekly office cleaning from Monday to Friday evenings starting next week.', 'low', 'neutral', ['cleaning_services_scheduling']],
+    ['Great job last week', 'I just wanted to say thank you to the team that cleaned our lobby last week. It looks wonderful.', 'low', 'positive', ['customer_feedback_and_complaints']],
+    ['Lights not working in parking garage', 'Several lights in the underground parking garage are out and it is very dark in the evenings. Please repair them.', 'medium', 'negative', ['facility_management_issues', 'quality_and_safety_concerns']],
+    ['Power outage on floor 3', 'The whole third floor has no power since this morning. Our servers are on battery and will shut down soon. Urgent!', 'high', 'negative', ['emergency_repair_services', 'facility_management_issues']],
+    ['Annual fire extinguisher inspection', 'Please plan the annual inspection of all fire extinguishers in our building for March.', 'low', 'neutral', ['routine_maintenance_requests', 'quality_and_safety_concerns']],
+    ['Complaint about missed cleaning', 'Our offices were not cleaned on Tuesday or Wednesday and nobody told us. This is the second time this month.', 'medium', 'negative', ['customer_feedback_and_complaints', 'cleaning_services_scheduling']],
+    ['Mold in the basement', 'We found mold on the walls of the basement storage room. It needs a specialist cleaning and a check of the cause.', 'high', 'negative', ['specialized_cleaning_services', 'quality_and_safety_concerns']],
+    ['Recycling bins', 'Can you add separate recycling bins for paper and plastic on each floor? We want to improve our recycling rate.', 'low', 'positive', ['sustainability_and_environmental_practices']],
+    ['Elevator stuck', 'The elevator in building B is stuck between floors with two people inside. Please come immediately.', 'high', 'negative', ['emergency_repair_services']],
+    ['Access card system help', 'Our reception team does not know how to add new access cards in the system. Could someone show them?', 'medium', 'neutral', ['training_and_support_requests', 'facility_management_issues']],
+    ['Window cleaning date', 'When is the next window cleaning planned for our building? We have a photo shoot on the 15th.', 'low', 'neutral', ['cleaning_services_scheduling', 'general_inquiries']],
+    ['Noisy ventilation', 'The ventilation in meeting room 4 makes a loud rattling noise. It is disturbing our meetings.', 'medium', 'negative', ['facility_management_issues', 'routine_maintenance_requests']],
+    ['Thank you for the quick repair', 'The broken door lock was fixed within an hour of our call. Very professional service, thank you.', 'low', 'positive', ['customer_feedback_and_complaints']],
+    ['Gas smell in kitchen', 'There is a strong smell of gas in the staff kitchen. We have opened the windows and left the room.', 'high', 'negative', ['emergency_repair_services', 'quality_and_safety_concerns']],
+    ['Floor polishing', 'Please quote for polishing the marble floors in our entrance hall once a month.', 'low', 'neutral', ['specialized_cleaning_services', 'general_inquiries']],
+    ['Energy saving options', 'We want to reduce the energy use of our building. Can you suggest measures for lighting and heating?', 'low', 'positive', ['sustainability_and_environmental_practices', 'facility_management_issues']],
+    ['Blocked toilets', 'Two toilets on the ground floor are blocked and overflowing. Please send a plumber today.', 'high', 'negative', ['emergency_repair_services']],
+    ['Safety training for cleaners', 'Do your cleaning staff get training for handling chemicals safely? Our safety officer asked about it.', 'low', 'neutral', ['training_and_support_requests', 'quality_and_safety_concerns']],
+    ['Extra cleaning after renovation', 'After the renovation of the second floor there is a lot of dust. We need a one-time extra cleaning this week.', 'medium', 'neutral', ['specialized_cleaning_services', 'cleaning_services_scheduling']],
+    ['Heating not working', 'The heating in the east wing is off and the offices are at 15 degrees. Staff are working in coats.', 'high', 'negative', ['facility_management_issues', 'emergency_repair_services']],
+    ['Contract question', 'Is the gutter cleaning included in our maintenance contract or is it charged separately?', 'low', 'neutral', ['general_inquiries']],
+    ['Unfriendly staff', 'One of the cleaners was rude to our receptionist this morning. We expect better behaviour.', 'medium', 'negative', ['customer_feedback_and_complaints']],
+    ['Lawn and garden care', 'Please add regular lawn mowing and hedge trimming to our services for the summer months.', 'low', 'neutral', ['routine_maintenance_requests', 'cleaning_services_scheduling']],
+  ];
+  const facilityJson = () => JSON.stringify(FAC.map(([s, b, u, se, cs]) => ({ fields: { input: `Subject: ${s}\n\nDear ProCare Facility Solutions Support Team,\n\n${b}\n\nBest regards,\n[Sender]` },
+    answer: JSON.stringify({ categories: Object.fromEntries(CATS.map(c => [c, cs.includes(c)])), sentiment: se, urgency: u }) })), null, 2) + '\n';
+  const REQS = 'generative-ai-hub-sdk==4.4.3\npython-dotenv==1.0.1\nboto3==1.37.4\npandas==2.2.3\njson2html==1.3.0\nnumpy==1.26.4\nipywidgets==8.1.0\n';
+  Object.assign(FILES, { 'medicalqna_dataset.csv': () => [['question', 'reference']].concat(MEDQ).map(r => r.map(csvQ).join(',')).join('\n') + '\n',
+    'emanual.csv': () => [['topic', 'answer', 'context']].concat(EMANUAL).map(r => r.map(csvQ).join(',')).join('\n') + '\n', 'facility-train.json': facilityJson, 'requirements.txt': () => REQS });
+  window.PY_SAMPLE = name => { const f = FILES[name]; if (!f) return; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([f()], { type: /\.csv$/.test(name) ? 'text/csv' : /\.json$/.test(name) ? 'application/json' : 'text/plain' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); if (typeof toast === 'function') toast(`Downloaded ${name}`); };
   const SM = f => `<a href="#" onclick="PY_SAMPLE('${f}');return false">${f}</a>`;
 
   /* ---------- state helpers ---------- */
@@ -357,10 +430,127 @@ print(pipelines_api_client.get_pipeline_status(response.pipelineId))`;
     const it = PR.items[slug]; it.paths.js = { label: 'JavaScript SDK (TypeScript in a Deno notebook)', steps }; it.use = (it.use || []).concat(JS_USE(nb));
   });
 
-  /* ===================== Evaluation and prompt optimization code paths: next batch ===================== */
-  ['ai-core-genaihub-evaluation', 'ai-core-genaihub-evaluation-comprehensive', 'ai-core-genaihub-evaluation-with-grounding', 'ai-core-genaihub-prompt-optimization'].forEach(slug => {
-    const it = PR.items[slug]; if (!it || !it.paths) return; Object.values(it.paths).forEach(p => { if (p.disabled) p.disabled = NEXT; });
-  });
+  /* ===================== Evaluation and prompt optimization: Python (SAP's requests + boto3 code) and Bruno ===================== */
+  Object.assign(L, { bucket: 'genai-practice-bucket', awsKey: 'AKIAMYBTPPRACTICE01', awsSecret: 'practice-secret-key', evalOs: 'genai-quick-data-notebook', evalOs2: 'genai-simplified-notebook', evalOsG: 'genai-data' });
+  const opJobs = () => (window.LP && LP.op ? LP.op.op().jobs : []);
+  const jobDone = (kind, f) => opJobs().some(j => j.api && j.kind === kind && j.status === 'COMPLETED' && (!f || f(j)));
+  const evalEx = (x, f) => x.did('eval-exec', e => (!f || f(e)));
+  const envText = () => fileText(new RegExp(`^${reEsc(DIR)}/\\.env$`)) || '';
+  const envHas = k => new RegExp(`^\\s*${k}\\s*=\\s*['"]?\\S`, 'm').test(envText());
+  const evEnvOk = () => ['AICORE_CLIENT_ID', 'AICORE_CLIENT_SECRET', 'AICORE_AUTH_URL', 'AICORE_BASE_URL', 'AICORE_RESOURCE_GROUP', 'AWS_ACCESS_KEY', 'AWS_SECRET_ACCESS_KEY', 'AWS_BUCKET_ID', 'AWS_REGION'].every(envHas)
+    && AIC.keys().some(k => envText().includes(k.j.clientid));
+  const ENV_TXT = `AICORE_CLIENT_ID=<clientid>\nAICORE_CLIENT_SECRET=<clientsecret>\nAICORE_AUTH_URL=<url>\nAICORE_BASE_URL=<serviceurls.AI_API_URL>\nAICORE_RESOURCE_GROUP=${L.rg}\nAWS_ACCESS_KEY=${L.awsKey}\nAWS_BUCKET_ID=${L.bucket}\nAWS_REGION=eu-central-1\nAWS_SECRET_ACCESS_KEY=${L.awsSecret}\nDEPLOYMENT_URL=<deploymentUrl of the orchestration deployment in ${L.rg}>`;
+  const S_EVENV = { t: 'Create the .env file', d: `In ${code(DIRT)} create ${code('.env')} with: <pre class="pr-pre">${esc(ENV_TXT)}</pre>The AICORE values come from ${m(L.aicoreKey)}; ${code('AICORE_BASE_URL')} is the AI_API_URL <b>without</b> /v2 (SAP's code adds the paths). The AWS values are the practice object store of MyBTP: any key and secret work, the bucket ${m(L.bucket)} exists once an object store secret points to it.`,
+    note: `The ${code('DEPLOYMENT_URL')} is in AI Launchpad › ML Operations › Deployments (resource group ${L.rg}, scenario orchestration), or in ${code('GET /v2/lm/deployments')}. Leave it empty and the evaluation uses any running orchestration deployment.`, go: goSpace, ok: evEnvOk };
+  const S_REQ = { t: 'Install the requirements', d: `Download ${SM('requirements.txt')} (SAP's list: generative-ai-hub-sdk, python-dotenv, boto3, pandas, json2html, numpy, ipywidgets), upload it into ${code(L.pyDir)} and run ${code('pip install -r requirements.txt')} in the first cell.`, go: goSpace, ok: () => inDir('requirements.txt') && pkg('boto3') && pkg('pandas') };
+  const S_CONNECT = { t: 'Connect with GenAIHubProxyClient', d: `Run SAP's cell that calls ${code('load_dotenv(override=True)')}, reads the variables and creates ${code('client = GenAIHubProxyClient(base_url=..., auth_url=..., client_id=..., client_secret=..., resource_group=...)')}, then the ${code('_get_headers()')} cell (Bearer token and ${code('AI-Resource-Group')}).`,
+    go: goSpace, ok: x => pyOk(x, /GenAIHubProxyClient\(/) && pyOk(x, /def _get_headers/) };
+  const S_OSS = sec => ({ t: 'Register the object store secrets', d: `Run SAP's ${code('register_oss_secret')} cell: it deletes and creates ${sec.map(s => m(s)).join(' and ')} with ${code('POST /v2/admin/objectStoreSecrets')} (type S3, bucket ${code('AWS_BUCKET_ID')}, ${code('pathPrefix')} empty).`,
+    note: `SAP's cell uses ${code('json')} and ${code('logging')}: add ${code('import json, logging')} at the top if an earlier cell did not import them.`, go: goSpace, ok: x => sdkApi(x, e => /^\/v2\/admin\/objectStoreSecrets/.test(e.p)) && ai().osSecrets.some(s => s.bucket === L.bucket) });
+  const ai = () => S.ai || {};
+  const S_ART_PY = (what, scen) => ({ t: 'Register the dataset as an artifact', d: `Run SAP's ${code('register_artifact')} cell: ${code('POST /v2/lm/artifacts')} with ${code(`scenarioId: "${scen}"`)}, the URL of the folder (${code(what)}) and the label ${code('ext.ai.sap.com/prompt-evaluation')}. Keep the returned ${code('artifact_id')}.`,
+    go: goSpace, ok: x => sdkApi(x, e => e.m === 'POST' && e.p === '/v2/lm/artifacts') });
+  const S_POLL = kind => ({ t: 'Wait until the execution is COMPLETED', d: `Run ${code('get_execution_status(execution_id)')} and SAP's ${code('poll_execution_status')} (call it: ${code('poll_execution_status(execution_id, poll_interval=5)')}). The status goes PENDING › RUNNING › COMPLETED in about 15 seconds in MyBTP.`,
+    note: `SAP's polling cell uses ${code('time')} without importing it: add ${code('import time')}. The same job shows in AI Launchpad › Generative AI Hub › Optimizations › Jobs.`, go: goSpace, ok: () => jobDone(kind) });
+  const S_AGG = { t: 'Read the aggregate metrics', d: `Run ${code('retrieve_aggregate_metrics(execution_id)')}: ${code('GET /v2/lm/metrics?tagFilters=evaluation.ai.sap.com/child-of=<execution id>')} returns one run per model with its metrics. SAP's next cell pivots them into a table (models × metrics).`,
+    note: `The pivot cell ends with ${code('HTML(...)')}, but ${code('HTML')} is imported only in a later cell: add ${code('from IPython.display import HTML')}.`, go: goSpace, ok: x => sdkApi(x, e => e.p === '/v2/lm/metrics') };
+  const S_DB = prefix => ({ t: 'Download results.db and look at the rows', d: `Run SAP's ${code('download_all_objects')} cell (boto3, prefix ${code(prefix)}, folder ${code('results-new')}), then the SQLite cell: ${code("sqlite3.connect('results-new/results.db')")} and ${code('pd.read_sql_query')} on the tables run, configuration, submission, submission_result and evaluation_result.`,
+    note: 'results.db is a binary file: it stays in the kernel and is not shown in the Explorer.', go: goSpace, ok: x => x.did('s3-get', e => e.db) && pyOk(x, /sqlite3\.connect|read_sql_query/) });
+  const S_CLEAN_PY = { t: 'Delete the execution and the configuration', d: `Run SAP's ${code('delete_execution')} and ${code('delete_configuration')} cells (${code('DELETE /v2/lm/executions/<id>')}, then ${code('DELETE /v2/lm/configurations/<id>')}).`, go: goSpace, manual: true };
+  const EV_USE = (nb, ds, folder, os = L.evalOs) => [['Folder', `${m(DIRT)} with ${m('.env')}, ${m('requirements.txt')} and ${m(folder + '/' + ds)}`], ['Notebook', m(nb)], ['Object store', `bucket ${m(L.bucket)} behind the secrets ${m('default')} and ${m(os)} in resource group ${m(L.rg)}`], ['Resource group', m(L.rg)]];
+  const evalPy = mode => { const OS = mode === 'oc' ? L.evalOs2 : L.evalOs; return [
+    S_SPACE, S_NB('evaluation.ipynb'), S_REQ, S_EVENV,
+    Object.assign(S_UPLOAD('DATASET/medicalqna_dataset.csv', ''), { t: 'Put the dataset into DATASET', d: `Create the folder ${code(DIRT + '/DATASET')} and upload ${SM('medicalqna_dataset.csv')} into it: consumer health questions (column ${code('question')}) with reference answers (${code('reference')}). SAP's ${code('get_dataset_file_name("./DATASET")')} cell reads its name.`, ok: () => inDir('DATASET/medicalqna_dataset.csv') }),
+    S_CONNECT, S_OSS(['default', OS]),
+    { t: 'Upload the dataset to the object store', d: `Run SAP's ${code('upload_folder_to_s3')} cell: boto3 uploads the files to ${code('genaiEvaluation/<prefix>/testdata/')} in ${code('AWS_BUCKET_ID')}, and ${code('input_artifact_path')} becomes ${code(`ai://${OS}/genaiEvaluation/<prefix>`)}.`,
+      note: `SAP's cell uploads ${code('"../DATASET"')} while the earlier cell reads ${code('"./DATASET"')}: use ${code('folder_to_upload_testdata = "./DATASET"')}.`, go: goSpace, ok: x => x.did('s3-put', e => /medicalqna_dataset\.csv$/.test(e.key)) },
+    S_ART_PY(`ai://${OS}/genaiEvaluation/<prefix>`, 'genai-evaluations'),
+    ...(mode === 'oc' ? [
+      { t: 'Save the prompt as an orchestration configuration', d: `Run SAP's ${code('create_orchestration_registry_config')} cell: ${code('POST /v2/registry/v2/orchestrationConfigs')} with the user message ${code('... consumer health question: {{?question}}.')} and the model of ${code('selected_models_str')} (for example ${code('gpt-4o:2024-08-06')}). It appears in AI Launchpad › Orchestration.`, note: `The cell reads ${code('selected_models_str')}, which SAP sets in the next cell: run that cell first (${code('selected_models_str = "gpt-4o:2024-08-06"')}).`, go: goSpace, ok: x => x.did('orch-registry', e => /python/.test(e.via || '')) },
+      { t: 'Create a custom metric', d: `Define ${code('custom_metric_list')} (SAP's example ${code('test-metric')}: llm-as-a-judge, numerical) and ${code('user_metric_ids = ""')}, then run SAP's ${code('create_or_get_metric')} cell: ${code('GET')} and ${code('POST /v2/lm/evaluationMetrics')}.`,
+        note: `SAP's example has the scenario ${code('genai-evaluations-test')}; it works, but metrics of the scenario ${code('genai-evaluations')} are the ones AI Launchpad lists for evaluations.`, go: goSpace, ok: x => x.did('eval-metric', e => /python/.test(e.via || '')) || sdkApi(x, e => e.p === '/v2/lm/evaluationMetrics') }]
+      : [{ t: 'Create the prompt template', d: `Run SAP's ${code('create_prompt_template')} cell: ${code('POST /v2/lm/promptTemplates')} with the name ${code('prompt-registry-eval-demo')}, scenario ${code('genai-evaluations')} and the user message with ${code('{{?question}}')}. Keep ${code('prompt_template_id')}.`, go: goSpace, ok: x => sdkApi(x, e => e.m === 'POST' && e.p === '/v2/lm/promptTemplates') }]),
+    { t: 'Choose models and metrics', d: `Set ${code('selected_models_str')} (for example ${code(mode === 'oc' ? 'gpt-4o:2024-08-06' : 'gemini-2.5-pro:001,gpt-4o:2024-08-06,gpt-5:2025-08-07')}) and ${code('selected_metrics_str')} (for example ${code('Pointwise Correctness,Pointwise Answer Relevance,BLEU,ROUGE,Exact Match')}${mode === 'oc' ? ` plus the ID of your custom metric` : ''}), then the cell with ${code('test_datasets')}, ${code('metrics_list')}, ${code('models_list')} and ${code('repetitions')}.`,
+      note: `That cell sets ${code('orchestration_deployment_url = deployment_url')}, but no cell defines ${code('deployment_url')}: use ${code('DEPLOYMENT_URL')} from the .env file.`, go: goSpace, ok: x => pyOk(x, /test_datasets\s*=/) },
+    { t: 'Create the configuration and run the execution', d: `Run ${code('create_aicore_configuration')} (scenario ${code('genai-evaluations')}, executable ${code('genai-evaluations-simplified')}, ${code('datasetFolder')} = your artifact, ${mode === 'oc' ? code('orchestrationRegistryIds') : code('promptTemplate') + ' and ' + code('models')}, ${code('metrics')}, ${code('testDataset')}), then ${code('create_execution')}.`,
+      note: mode === 'oc' ? `SAP's configuration cell has a fixed ${code('artifactId')} (${code('e30ef8d7-...')}): replace it with ${code('artifact_id')}, or the execution fails with "Input artifact not found".` : 'A metric that needs a reference (Pointwise Correctness, BLEU, ROUGE, Exact Match) needs the column reference in the dataset; medicalqna_dataset.csv has it.',
+      go: goSpace, ok: x => evalEx(x, e => /python/.test(e.via || '') && e.kind === 'evaluation' && e.mode === mode) },
+    S_POLL('evaluation'), S_AGG, S_DB('<execution id>/tmp/'),
+    { t: 'Look at the job in AI Launchpad', d: `Open <b>Generative AI Hub › Optimizations</b> in resource group ${m(L.rg)}: the <b>Jobs</b> tab has your execution, the <b>Runs</b> tab one run per ${mode === 'oc' ? 'configuration' : 'model'}. Select runs and choose <b>Compare</b>.`, go: LPH('optimizations?tab=jobs'), ok: x => jobDone('evaluation') && x.visited(/^#\/launchpad\/optimizations/) },
+    S_CLEAN_PY,
+  ]; };
+  const evalBruno = () => [
+    S_KEY,
+    { t: 'Add the evaluation requests', d: `Open the <b>API Client</b> and choose <b>Collections ⋯ › Add the MyBTP sample: SAP AI Core</b>. Its folder ${code('09_evaluation')} has SAP's Bruno requests of this tutorial: upload, artifact, prompt template, configuration, execution, metrics.`, go: APIC, ok: x => x.did('apic-import', e => e.requests > 10) },
+    { t: 'Fill the environment', d: `In <b>⋯ › Environments…</b> choose ${code('mybtp-practice')}, <b>Fill from a service key</b> with ${m(L.aicoreKey)}, check ${code('eval_resource_group')} = ${m(L.rg)}, ${code('secret_name')} = ${code('default')}, ${code('dataset_path')} = ${code('testdata/medicalqna_dataset.csv')}, and <b>Save and Activate</b>. Then send ${code('get_token')}.`, go: APIC, ok: x => sent(x, e => /oauth\/token/.test(e.url)) },
+    { t: 'Upload the dataset file', d: `Download ${SM('medicalqna_dataset.csv')}. In ${code('09_evaluation/upload_dataset')} open <b>Body › File / Binary</b>, <b>Choose File</b>, and send: ${code('PUT /v2/lm/dataset/files/{{secret_name}}/{{dataset_path}}')} stores it in the object store of the secret and returns its ${code('ai://')} URL.`, go: APIC, ok: x => x.did('os-put', e => e.via === 'api-client') },
+    { t: 'Register the artifact and the prompt template', d: `Send ${code('register_artifact')} (URL ${code('ai://default/testdata')}, scenario ${code('genai-evaluations')}) and ${code('create_prompt_template')}. Their post-response scripts store ${code('artifact_id')} and ${code('prompt_template_id')} in the environment.`, go: APIC, ok: x => apiCl(x, e => e.m === 'POST' && e.p === '/v2/lm/artifacts') && apiCl(x, e => e.m === 'POST' && e.p === '/v2/lm/promptTemplates') },
+    { t: 'Look at the metrics', d: `Send ${code('get_metrics')}: ${code('GET /v2/lm/evaluationMetrics')} lists the system metrics (computed and LLM-as-a-judge) and your custom ones.`, go: APIC, ok: x => apiCl(x, e => e.p === '/v2/lm/evaluationMetrics') },
+    { t: 'Create the configuration and the execution', d: `Send ${code('create_configuration')} (the body binds ${code('datasetFolder')} to ${code('{{artifact_id}}')} and sets promptTemplate, models, metrics and testDataset ${code('{"path": "medicalqna_dataset.csv", "type": "csv"}')}), then ${code('create_execution')}.`,
+      note: `Set ${code('deployment_url')} in the environment to the deploymentUrl of the orchestration deployment in ${L.rg}, or leave it empty.`, go: APIC, ok: x => evalEx(x, e => e.via === 'api-client' && e.kind === 'evaluation') },
+    { t: 'Follow the execution', d: `Send ${code('get_execution')} until the status is COMPLETED; ${code('outputArtifacts')} lists the result sets.`, go: APIC, ok: x => jobDone('evaluation') && apiCl(x, e => /^\/v2\/lm\/executions\/[^/]+$/.test(e.p)) },
+    { t: 'Read the aggregate metrics', d: `Send ${code('get_aggregate_metrics')}: one resource per run (model), with metrics such as ${code('BLEU/mean')} and ${code('Pointwise Correctness/5/count')} and the tag ${code('evaluation.ai.sap.com/model')}.`, go: APIC, ok: x => apiCl(x, e => e.p === '/v2/lm/metrics') },
+    { t: 'Clean up', d: `Send ${code('delete_execution')} and ${code('delete_configuration')}.`, go: APIC, manual: true },
+  ];
+  const groundEvalPy = () => [
+    S_SPACE, S_NB('grounding-evaluation.ipynb'), S_REQ, Object.assign({}, S_EVENV, { d: S_EVENV.d.replace(`AICORE_RESOURCE_GROUP=${L.rg}`, `AICORE_RESOURCE_GROUP=${L.rgG}`) + `<br>For this tutorial set ${code('AICORE_RESOURCE_GROUP=' + L.rgG)} and add ${code('AWS_HOST=s3.eu-central-1.amazonaws.com')} and ${code('AWS_USERNAME=practice')}.`,
+      ok: () => evEnvOk() && new RegExp(`^\\s*AICORE_RESOURCE_GROUP\\s*=\\s*['"]?${reEsc(L.rgG)}`, 'm').test(envText()) }),
+    Object.assign(S_UPLOAD('DATASET_RAG/testdata/emanual.csv', ''), { t: 'Put the dataset into DATASET_RAG/testdata', d: `Create the folders ${code(DIRT + '/DATASET_RAG/testdata')} and upload ${SM('emanual.csv')} into ${code('testdata')}: questions about a TV manual (${code('topic')}), the expected ${code('answer')} and the retrieved ${code('context')}. SAP's cells read ${code('./DATASET_RAG/testdata')} and upload the whole ${code('DATASET_RAG')} folder, so the file ends up under ${code('testdata/testdata/')} in the bucket.`, ok: () => inDir('DATASET_RAG/testdata/emanual.csv') }),
+    Object.assign({}, S_CONNECT, { note: `SAP's connect cell does not read ${code('AWS_HOST')}, ${code('AWS_USERNAME')} and ${code('DEPLOYMENT_URL')}, which later cells use: add ${code('AWS_HOST = os.getenv("AWS_HOST")')}, ${code('AWS_USERNAME = os.getenv("AWS_USERNAME")')} and ${code('DEPLOYMENT_URL = os.getenv("DEPLOYMENT_URL")')} to it.` }), Object.assign(S_OSS([L.evalOsG]), { d: `Run SAP's ${code('register_oss_secret')} cell: ${code('POST /v2/admin/objectStoreSecrets')} creates ${m(L.evalOsG)} (type S3, bucket ${code('AWS_BUCKET_ID')}) in ${m(L.rgG)}.` }),
+    { t: 'Create the grounding secret and pipeline', d: `Run SAP's ${code('create_generic_secret')} cell (generic secret ${code('groundingsecret')} with the document-grounding label) and ${code('create_s3_grounding_pipeline')} (${code('POST /v2/lm/document-grounding/pipelines')}), in resource group ${m(L.rgG)}.`,
+      note: `The secret cell starts with ${code('time.sleep(60)')}; in MyBTP it waits 2 seconds. The resource group must have the label document-grounding (the grounding exercises created ${L.rgG} with it).`, go: goSpace, ok: x => sdkApi(x, e => e.m === 'POST' && /\/document-grounding\/pipelines$/.test(e.p)) },
+    { t: 'Upload the dataset and register the artifact', d: `Run SAP's ${code('upload_folder_to_s3')} cell with ${code('"./DATASET_RAG"')} and the ${code('register_artifact')} cell.`,
+      note: `SAP's cell sets ${code('input_artifact_path = f"ai://genai-simplified-notebook/..."')}, but this tutorial registered only ${code(L.evalOsG)}: use ${code(`ai://${L.evalOsG}/genaiEvaluation/{prefix_guid}`)}, or the execution cannot find the dataset.`, go: goSpace, ok: x => x.did('s3-put', e => /emanual\.csv$/.test(e.key)) && sdkApi(x, e => e.m === 'POST' && e.p === '/v2/lm/artifacts') },
+    { t: 'Deploy orchestration', d: `Run SAP's ${code('create_orchestration_configuration')}, ${code('execute_orchestration_deployment')} and ${code('get_deployment_status')} cells; keep the deploymentUrl as ${code('deployment_url')}.`, note: `If an orchestration deployment already runs in ${L.rgG}, use its URL.`, go: goSpace, ok: () => orchRunning(L.rgG) },
+    { t: 'Save the grounded orchestration configuration', d: `Set ${code('selected_models_str = "gpt-4o:2024-05-13"')} and ${code('selected_metrics_str = "Pointwise RAG Context Precision,Pointwise RAG Completeness"')}, then run ${code('create_orchestration_registry_config')}: the configuration has the grounding module (placeholders ${code('topic')} › ${code('groundingOutput')}).`,
+      go: goSpace, ok: x => x.did('orch-registry', e => /python/.test(e.via || '') && e.grounding) },
+    { t: 'Create the configuration and run the evaluation', d: `Run the cell with ${code('test_datasets')} and ${code('orchestration_deployment_url')}, ${code('create_aicore_configuration')} (with ${code('orchestrationRegistryIds')} and ${code('testRowCount')} = 2) and ${code('create_execution')}.`,
+      note: `SAP's ${code('test_data_path')} is ${code('testdata/testdata/<file>')}: it must match where the upload cell put the file below the artifact folder (it does when the file is in ${code('DATASET_RAG/testdata')}). If the execution dies with FileNotFoundError, compare the two paths.`, go: goSpace, ok: x => evalEx(x, e => /python/.test(e.via || '') && e.kind === 'evaluation' && e.mode === 'oc' && e.rg === L.rgG) },
+    Object.assign(S_POLL('evaluation'), { d: `Run SAP's ${code('get_execution_status(execution_id)')} cell again until ${code('status')} is COMPLETED (about 15 seconds in MyBTP). This tutorial has no polling loop: the next cells need the finished execution.`, note: `The same job shows in AI Launchpad › Generative AI Hub › Optimizations › Jobs (resource group ${L.rgG}).` }),
+    S_AGG, S_DB('<execution id>/evaluation_result/'),
+  ];
+  const promptOptPy = () => [
+    S_SPACE, S_NB('prompt-optimization.ipynb'), S_REQ, S_EVENV,
+    Object.assign(S_UPLOAD('facility-train.json', ''), { d: `Download ${SM('facility-train.json')} (30 facility support e-mails, each with ${code('fields.input')} and the expected JSON ${code('answer')}) and upload it into ${code(L.pyDir)}. Prompt optimization needs 25 to 200 records.` }),
+    S_CONNECT, Object.assign(S_OSS(['default']), { d: `Run SAP's ${code('register_oss_secret')} cell (${code('POST /v2/admin/objectStoreSecrets')}, name ${code('default')}). If ${code('default')} exists in ${L.rg}, the call answers 409 and the dataset goes to its bucket: that works too.`, note: `SAP's cell calls ${code('logging')} and ${code('json')} without importing them, so a 409 ends in NameError. Put ${code('import json, logging')} at the top of the cell.`, ok: x => sdkApi(x, e => /^\/v2\/admin\/objectStoreSecrets/.test(e.p)) || x.did('aicore-api', e => /python/.test(e.via || '') && /objectStoreSecrets/.test(e.p) && e.st === 409) }),
+    { t: 'Define the names SAP\'s cells expect', d: `SAP's upload and configuration cells use names that the tutorial never defines. Add a cell: <pre class="pr-pre">${esc(`from ai_core_sdk.models import Artifact, ParameterBinding, InputArtifactBinding
+resource_group = "${L.rg}"
+scenario = "genai-optimizations"
+dataset_secret = "default"
+dataset_local_path = "facility-train.json"
+dataset_remote_path = "prompt-optimization/facility-train.json"
+class _Base:
+    placeholders = ["input"]
+base_template = _Base()
+metric = "JSON_Match"
+reference_model = "gpt-4o:2024-08-06"
+targets = {"gemini-2.5-pro:001": "facility-json-template-gemini:1.0.0"}
+prompt = {"name": "facility-json-template", "version": "1.0.0"}
+SUPPORTED_METRICS = ["JSON_Match", "Semantic Similarity"]
+SUPPORTED_MODELS = ["gpt-4o:2024-08-06", "gemini-2.5-pro:001"]`)}</pre>`, go: goSpace, ok: x => pyOk(x, /SUPPORTED_METRICS\s*=/) },
+    { t: 'Upload the dataset and register the artifact', d: `Run SAP's ${code('upload_dataset')} cell: ${code('PUT /v2/lm/dataset/files/default/prompt-optimization/facility-train.json')} (AI Core's dataset API), then ${code('artifact.create')} with the folder URL ${code('ai://default/prompt-optimization')}.`, go: goSpace, ok: x => x.did('os-put', e => /facility-train\.json$/.test(e.url)) && sdkApi(x, e => e.m === 'POST' && e.p === '/v2/lm/artifacts') },
+    { t: 'Create the base prompt template', d: `Run SAP's ${code('PromptTemplateClient')} cell: ${code('create_prompt_template(scenario="genai-optimizations", name="facility-json-template", version="1.0.0", ...)')}.`, go: goSpace, ok: x => sdkApi(x, e => e.m === 'POST' && e.p === '/v2/lm/promptTemplates' && /genai-optimizations/.test(e.body || '')) },
+    { t: 'Create the configuration and run the optimization', d: `Run SAP's ${code('create_config')} cell (parameters dataset, optimizationMetric, basePrompt ${code('genai-optimizations/facility-json-template:1.0.0')}, baseModel, targetModels and targetPromptMapping; input artifact ${code('prompt-data')}) and ${code('client.ai_core_client.execution.create(...)')}.`, go: goSpace, ok: x => evalEx(x, e => /python/.test(e.via || '') && e.kind === 'optimization') },
+    { t: 'Wait until the execution is COMPLETED', d: `Query it with ${code('client.ai_core_client.execution.get(execution_id)')} until ${code('status')} is COMPLETED (about 20 seconds in MyBTP).`, go: goSpace, ok: () => jobDone('optimization') },
+    { t: 'Find the optimized prompt', d: `The optimizer saved ${code('facility-json-template-gemini:1.0.0')} in the prompt registry: list it with ${code('prompt_registry_client.get_prompt_templates(scenario="genai-optimizations")')}, or open AI Launchpad › Prompt Management. ${code('GET /v2/lm/metrics?tagFilters=evaluation.ai.sap.com/child-of=<id>')} has the JSON_Match score before and after.`,
+      go: goSpace, ok: x => jobDone('optimization') && (sdkApi(x, e => e.m === 'GET' && /\/v2\/lm\/(promptTemplates|metrics)/.test(e.p)) || x.visited(/^#\/launchpad\/(prompts|optimizations)/)) },
+  ];
+  const optBruno = () => [
+    S_KEY,
+    { t: 'Add the prompt optimization requests', d: `In the <b>API Client</b> choose <b>Collections ⋯ › Add the MyBTP sample: SAP AI Core</b> (folder ${code('10_prompt_optimization')}), fill ${code('mybtp-practice')} from ${m(L.aicoreKey)} and send ${code('get_token')}.`, go: APIC, ok: x => x.did('apic-import', e => e.requests > 10) && sent(x, e => /oauth\/token/.test(e.url)) },
+    { t: 'Upload the dataset', d: `Download ${SM('facility-train.json')}; in ${code('10_prompt_optimization/upload_dataset')} choose it under <b>Body › File / Binary</b> and send.`, go: APIC, ok: x => x.did('os-put', e => e.via === 'api-client' && /facility-train/.test(e.url)) },
+    { t: 'Artifact and base prompt', d: `Send ${code('register_artifact')} (stores ${code('opt_artifact_id')}) and ${code('create_prompt_template')} (${code('facility-json-template')} 1.0.0 in ${code('genai-optimizations')}).`, go: APIC, ok: x => apiCl(x, e => e.m === 'POST' && e.p === '/v2/lm/artifacts') && apiCl(x, e => e.m === 'POST' && e.p === '/v2/lm/promptTemplates') },
+    { t: 'Configuration and execution', d: `Send ${code('create_configuration')} and ${code('create_execution')}; then ${code('get_execution')} until COMPLETED.`, go: APIC, ok: x => evalEx(x, e => e.via === 'api-client' && e.kind === 'optimization') && jobDone('optimization') },
+    { t: 'Scores and the optimized prompt', d: `Send ${code('get_metrics')} for the JSON_Match score before and after, and find ${code('facility-json-template-gemini')} in AI Launchpad › Prompt Management.`, go: APIC, ok: x => apiCl(x, e => e.p === '/v2/lm/metrics') },
+  ];
+  const setPath = (slug, key, label, steps, use) => { const it = PR.items[slug]; if (!it) return; it.paths[key] = { label, steps }; if (use) it.use = (it.use || []).concat(use); };
+  setPath('ai-core-genaihub-evaluation', 'py', 'Python (SAP\'s notebook code)', evalPy('pm'), EV_USE('evaluation.ipynb', 'medicalqna_dataset.csv', 'DATASET'));
+  setPath('ai-core-genaihub-evaluation', 'bruno', 'Bruno (MyBTP API Client)', evalBruno());
+  setPath('ai-core-genaihub-evaluation-comprehensive', 'py', 'Python (SAP\'s notebook code)', evalPy('oc'), EV_USE('evaluation.ipynb', 'medicalqna_dataset.csv', 'DATASET', L.evalOs2));
+  setPath('ai-core-genaihub-evaluation-comprehensive', 'bruno', 'Bruno (MyBTP API Client)', evalBruno());
+  setPath('ai-core-genaihub-evaluation-with-grounding', 'py', 'Python (SAP\'s notebook code)', groundEvalPy(), [['Folder', `${m(DIRT)} with ${m('.env')} (resource group ${m(L.rgG)}) and ${m('DATASET_RAG/testdata/emanual.csv')}`], ['Notebook', m('grounding-evaluation.ipynb')], ['Resource group', m(L.rgG)]]);
+  setPath('ai-core-genaihub-prompt-optimization', 'py', 'Python SDK (SAP\'s notebook code)', promptOptPy(), [['Folder', `${m(DIRT)} with ${m('.env')} and ${m('facility-train.json')}`], ['Notebook', m('prompt-optimization.ipynb')], ['Prompt templates', `${m('facility-json-template')} 1.0.0 › optimized ${m('facility-json-template-gemini')} 1.0.0`]]);
+  setPath('ai-core-genaihub-prompt-optimization', 'bruno', 'Bruno (MyBTP API Client)', optBruno());
 
   /* ===================== RAG with the HANA Cloud vector engine (Python) ===================== */
   const T = L.hanaTable;
