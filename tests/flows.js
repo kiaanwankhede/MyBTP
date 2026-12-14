@@ -2675,12 +2675,12 @@ async function nbOpen(h, p, nb, files) {
   await p.evaluate(([nb, files]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const D = '/home/user/projects/genai-practice/';
     Object.entries(files || {}).forEach(([f, t]) => BAS.fs.write(sp, f.startsWith('/') ? f : D + f, t)); BAS.fs.write(sp, D + nb, ''); save(); BAS.openFile(sp, D + nb); }, [nb, files]); await h.wait(700);
 }
-async function nbRun(h, p, code, t = 150000) {
+async function nbRun(h, p, code, t = 150000, kernel = null) {
   const i = await p.evaluate(code => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); const nb = tb._nb;
     let i = nb.cells.findIndex(c => c.cell_type === 'code' && !c.source.join('') && c.execution_count == null); if (i < 0) { nb.cells.push({ cell_type: 'code', id: 'c' + nb.cells.length, metadata: {}, outputs: [], execution_count: null, source: [] }); i = nb.cells.length - 1; }
     nb.cells[i].source = code.split(/(?<=\n)/); render(); return i; }, code);
   await p.locator(`.bx-cell[data-i="${i}"]`).hover(); await p.locator(`.bx-crun[data-i="${i}"]`).click(); await h.wait(300);
-  if (await p.locator('ui5-menu[open]').count()) await p.locator('ui5-menu[open] ui5-menu-item').nth(1).click();
+  if (await p.locator('ui5-menu[open]').count()) await (kernel ? p.locator('ui5-menu[open] ui5-menu-item', { hasText: kernel }) : p.locator('ui5-menu[open] ui5-menu-item').nth(1)).click();
   await p.waitForFunction(i => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); const c = tb._nb.cells[i]; return c.execution_count != null || (c.outputs || []).some(o => o.output_type === 'error'); }, i, { timeout: t }); await h.wait(300);
   return p.evaluate(i => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); return tb._nb.cells[i].outputs.map(o => o.output_type === 'error' ? 'ERROR ' + o.ename + ': ' + o.evalue : o.text || (o.data && o.data['text/plain']) || '').join(''); }, i);
 }
@@ -2770,6 +2770,33 @@ test('practice: HANA RAG tutorial in Python with SAP code, LangGraph agent chall
   const ag = await nbRun(h, p, `from gen_ai_hub.proxy.langchain.openai import ChatOpenAI\nfrom langchain_core.tools import tool\nfrom langgraph.prebuilt import create_react_agent\n@tool\ndef get_stock(material: str) -> int:\n    """Get the stock quantity of a material."""\n    return {"TG11": 1240}.get(material, 0)\n@tool\ndef to_pallets(quantity: int) -> int:\n    """Convert a quantity of pieces to pallets (40 pieces each)."""\n    return -(-quantity // 40)\nagent = create_react_agent(ChatOpenAI(proxy_model_name="gpt-4o-mini"), [get_stock, to_pallets])\nres = agent.invoke({"messages": [{"role": "user", "content": "How many pallets do I need for the stock of material TG11?"}]})\nprint(res["messages"][-1].content)`);
   await h.expect(/1240/.test(ag) && /31/.test(ag), 'agent used both tools: ' + ag.slice(0, 200));
   open = await prOpen(p, 'py-langgraph-agent'); await h.expect(!open.length, 'langgraph steps done, open: ' + open);
+});
+
+test('bas: deno notebook and npx tsx with the SAP Cloud SDK for AI (practice javascript path)', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  await p.evaluate(() => PR.start('ai-core-orchestration-consumption-opt-v2', 'js'));
+  const sup = await sample(p, 'support-request.txt');
+  await nbOpen(h, p, 'sentiment-js.ipynb', { 'support-request.txt': sup, '.env': `AICORE_SERVICE_KEY='${JSON.stringify(K)}'\n` });
+  const term = async (cmd, w = 2500) => { await p.evaluate(cmd => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), cmd, '/home/user/projects/genai-practice'), cmd); await h.wait(w); };
+  const termOut = () => p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return t.lines.map(l => l.t).join('\n'); });
+  await term('npm init -y', 800); await term('npm install @sap-ai-sdk/ai-api @sap-ai-sdk/orchestration dotenv');
+  // a TypeScript file in the terminal
+  await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, '/home/user/projects/genai-practice/hello.ts', "import 'dotenv/config';\nimport { DeploymentApi } from '@sap-ai-sdk/ai-api';\nimport { OrchestrationClient } from '@sap-ai-sdk/orchestration';\nconst ds = await DeploymentApi.deploymentQuery({}, { 'AI-Resource-Group': 'default' }).execute();\nconsole.log('deployments:', ds.count > 0);\nconst client = new OrchestrationClient({ promptTemplating: { model: { name: 'gpt-4o-mini' }, prompt: { template: [{ role: 'user', content: 'What is SAP BTP? {{?x}}' }] } } }, { resourceGroup: 'default' });\nconst r = await client.chatCompletion({ placeholderValues: { x: 'In one line.' } });\nconsole.log('answer:', r.getContent().length > 10);"); save(); });
+  await term('npx tsx hello.ts', 3000); await term('node hello.ts', 1200);
+  const to = await termOut();
+  await h.expect(/deployments: true/.test(to) && /answer: true/.test(to), 'npx tsx ran the SDK: ' + to.slice(-400));
+  await h.expect(/ERR_UNKNOWN_FILE_EXTENSION/.test(to), 'node refuses .ts: ' + to.slice(-200));
+  // SAP's cells in a Deno notebook: masking, translation, filters, one client with all modules
+  await h.expect(/Bestellung/.test(await nbRun(h, p, "const txtContent = await Deno.readTextFile('./support-request.txt');\nconsole.log(txtContent);", 150000, 'Deno')), 'Deno.readTextFile');
+  await h.expect(await p.evaluate(() => /Deno/.test(document.querySelector('.bx-nbk').textContent)), 'kernel label Deno');
+  await nbRun(h, p, "import { buildDpiMaskingProvider } from '@sap-ai-sdk/orchestration';\nconst maskingProvider = buildDpiMaskingProvider({ method: 'anonymization', entities: ['profile-person', 'profile-email', 'profile-phone'] });");
+  await nbRun(h, p, "import { buildTranslationConfig } from '@sap-ai-sdk/orchestration';\nconst translationConfig = { input: buildTranslationConfig('input', { sourceLanguage: 'de-DE', targetLanguage: 'en-US' }), output: buildTranslationConfig('output', { sourceLanguage: 'en-US', targetLanguage: 'de-DE' }) };");
+  await nbRun(h, p, "import { buildAzureContentSafetyFilter } from '@sap-ai-sdk/orchestration';\nconst inputFilter = buildAzureContentSafetyFilter('input', { hate: 'ALLOW_SAFE_LOW', violence: 'ALLOW_SAFE_LOW' });\nconst outputFilter = buildAzureContentSafetyFilter('output', { hate: 'ALLOW_SAFE', violence: 'ALLOW_SAFE' });");
+  const ans = await nbRun(h, p, "import { OrchestrationClient } from '@sap-ai-sdk/orchestration';\nconst orchestrationClient = new OrchestrationClient({\n  promptTemplating: { model: { name: 'gpt-4o', params: { temperature: 0 } }, prompt: { template: [\n    { role: 'system', content: 'You are a customer support assistant. Analyze the sentiment of the user request provided and return whether the sentiment is positive, neutral, or negative.' },\n    { role: 'user', content: 'Please analyze the sentiment of the following support request: {{ ?support_text }}' }] } },\n  translation: translationConfig, masking: { masking_providers: [maskingProvider] }, filtering: { input: { filters: [inputFilter] }, output: { filters: [outputFilter] } }\n}, { resourceGroup: 'default' });\nconst response = await orchestrationClient.chatCompletion({ placeholderValues: { support_text: txtContent } });\nconsole.log(response.getContent());");
+  await h.expect(/negativ\b/.test(ans), 'German sentiment answer: ' + ans.slice(0, 160));
+  const err = await nbRun(h, p, "import { Nope } from '@sap-ai-sdk/foundation-models';");
+  await h.expect(/Cannot find module|not found|Could not find a matching package/i.test(err), 'missing package error: ' + err.slice(0, 160));
+  const open = await prOpen(p, 'ai-core-orchestration-consumption-opt-v2'); await h.expect(!open.length, 'javascript path steps done, open: ' + open);
 });
 
 /* ---------- runner ---------- */

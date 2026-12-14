@@ -2,8 +2,9 @@
    - Python paths run in a Jupyter notebook of MyBTP's SAP Business Application Studio (bas-nb.js): real Python in the browser
      (Pyodide) with simulated SAP SDKs that call MyBTP's SAP AI Core (aic-api.js) and HANA Cloud (hana-sql.js).
    - Bruno paths run in MyBTP's API Client (apic.js) with SAP's own Bruno collection.
+   - JavaScript paths run SAP's TypeScript cells in a Deno notebook, or files with npx tsx, in BAS (bas-js.js).
    Also the tutorial "RAG with HANA vector search" (Python only) and a LangGraph agent challenge.
-   The JavaScript SDK paths and the evaluation / prompt optimization code paths stay off until the next batch. */
+   The evaluation / prompt optimization code paths stay off until the next batch. */
 'use strict';
 (function () {
   if (!window.PR) return;
@@ -301,6 +302,60 @@ print(pipelines_api_client.get_pipeline_status(response.pipelineId))`;
   jd.paths.bruno = { label: 'Bruno (MyBTP API Client)', steps: brunoSteps({ store: 'sp', compare: true, q: 'for example: generate five interview questions for this job description' }) };
   jd.intro = 'SAP\'s tutorial sends these as Bruno requests: use the Bruno path in MyBTP\'s API Client, or do the same on the AI Launchpad screens.';
   jd.use = G_USE.filter(r => !/Notebook/.test(r[0]));
+
+  /* ===================== JavaScript SDK paths: a Deno (TypeScript) notebook, as in SAP's tutorials ===================== */
+  const viaJs = e => e.via === 'js-sdk';
+  const jsOk = (x, re) => x.did('js-run', e => e.ok && re.test(e.code || ''));
+  const jsApi = (x, f) => x.did('aicore-api', e => viaJs(e) && e.st < 300 && (!f || f(e)));
+  const orchJs = (x, f) => x.did('orch-api', e => viaJs(e) && e.ok !== false && (!f || f(e)));
+  const installed = pk => spaces().some(sp => pk.every(n => (BAS.installedOf(sp, DIR) || {})[n]));
+  const envOk = () => files().some(([sp, p]) => p === DIR + '/.env' && (() => { const m = /^\s*AICORE_SERVICE_KEY\s*=\s*['"]?(\{.*\})['"]?\s*$/m.exec(sp.fs[p]); return !!m && jsonHasKey(m[1]); })());
+  const denoNb = nb => files().some(([sp, p]) => p === `${DIR}/${nb}` && (() => { try { return JSON.parse(sp.fs[p]).metadata.kernelspec.name === 'deno'; } catch (e) { return false; } })());
+  const S_NPM = pk => ({ t: 'Install the SAP Cloud SDK for AI', d: `In a terminal (<b>Terminal › New Terminal</b>) run ${code('cd ~/projects/' + L.pyDir)}, ${code('npm init -y')} and ${code('npm install ' + pk.join(' '))}. The packages go to ${code('node_modules')} of the folder.`, go: goSpace, ok: () => installed(pk.filter(n => n !== 'dotenv')) });
+  const S_ENV = { t: 'Put the service key into .env', d: `Create ${code(DIRT + '/.env')} with one line: ${code("AICORE_SERVICE_KEY='{\"clientid\": \"...\", \"clientsecret\": \"...\", \"url\": \"...\", \"serviceurls\": {\"AI_API_URL\": \"...\"}}'")} with the values of ${m(L.aicoreKey)}. The value must be a single line: remove the line breaks of the key JSON. The SDK reads it from the working directory.`,
+    note: 'Files that start with a dot are shown in the Explorer of MyBTP. In the terminal, cat .env shows the file.', go: goSpace, ok: envOk };
+  const S_NB_DENO = nb => ({ t: `Create the notebook ${nb} with the Deno kernel`, d: `Right-click ${code(L.pyDir)} › <b>New File...</b> ${code(nb)}. In the kernel picker (top right of the notebook) choose <b>Deno 2.5.6 (TypeScript)</b>: SAP's JavaScript snippets are TypeScript cells with top-level await, written for Deno's Jupyter kernel. Names from one cell stay available in the next ones.`,
+    note: `Outside the notebook, the same code runs as a file: ${code('npx tsx file.ts')} in the terminal. Real BAS needs ${code('deno jupyter --install')} once; MyBTP's dev space has it.`, go: goSpace, ok: () => denoNb(nb) });
+  const consumptionJs = v => [
+    S_SPACE, S_NPM(['@sap-ai-sdk/ai-api', '@sap-ai-sdk/orchestration', 'dotenv']), S_ENV, S_NB_DENO('orchestration-js.ipynb'),
+    { t: 'Create the configuration and the deployment', d: `With ${code('ConfigurationApi.configurationCreate({ name: "orchestration-config", executableId: "orchestration", scenarioId: "orchestration" }, { "AI-Resource-Group": "' + L.rg + '" }).execute()')}, then ${code('DeploymentApi.deploymentCreate({ configurationId }, { "AI-Resource-Group": "' + L.rg + '" }).execute()')}. Set ${code("RESOURCE_GROUP = '" + L.rg + "'")}.`,
+      note: 'Skip it if you made the deployment in the Python path: the orchestration client finds any running orchestration deployment of the resource group.', go: goSpace,
+      ok: x => (jsApi(x, e => e.m === 'POST' && e.p === '/v2/lm/configurations') && jsApi(x, e => e.m === 'POST' && e.p === '/v2/lm/deployments')) || orchJs(x) },
+    Object.assign(S_UPLOAD('cv.txt', 'a résumé with a name, an e-mail and a phone number'), { ok: x => inDir('cv.txt') && jsOk(x, /readFile|readTextFile/), d: `Download ${SM('cv.txt')} and upload it into ${code(L.pyDir)}. Read it with ${code("const cvContent = await readFile('cv.txt', 'utf-8')")} (${code("import { readFile } from 'node:fs/promises'")}).` }),
+    { t: v === 2 ? 'Summarize the résumé' : 'Summarize it with three models', d: v === 2
+      ? `Create an ${code('OrchestrationClient')} with ${code('promptTemplating: { model: { name: "gpt-4o" }, prompt: { template: [...] } }')} and run ${code('chatCompletion({ placeholderValues: { candidate_resume: cvContent } })')}; print ${code('response.getContent()')}.`
+      : `Define ${code('models')} and ${code('promptTemplate')} (user message ${code('Candidate Resume:\\n{{ ?candidate_resume }}')}), then SAP's ${code('generateResponsesForModels(cvContent)')}: one ${code('OrchestrationClient')} per model with ${code('{ resourceGroup: RESOURCE_GROUP }')}.`,
+      note: `SAP's list has ${code('anthropic--claude-3.5-sonnet')}, which is retired: use ${code('anthropic--claude-4-sonnet')}, or the failed model's response is undefined and the last line fails.`,
+      go: goSpace, ok: x => new Set(x.evs('orch-api').filter(e => viaJs(e) && (e.vars || []).includes('candidate_resume')).map(e => e.model)).size >= (v === 2 ? 1 : 3) },
+    ...(v === 1 ? [{ t: 'Compare the answers in model_responses_js.txt', d: `${code('writeFile')} stores the answers in ${code('model_responses_js.txt')}; open it in the Explorer.`, go: goSpace, ok: () => inDir('model_responses_js.txt') }] : []),
+  ];
+  const optJs = v => [
+    S_SPACE, S_NPM(['@sap-ai-sdk/orchestration', 'dotenv']), S_ENV, S_NB_DENO('sentiment-js.ipynb'),
+    Object.assign(S_UPLOAD('support-request.txt', 'a German support e-mail with a name, an order number and a phone number'), { ok: x => inDir('support-request.txt') && jsOk(x, /support-request\.txt/), d: `Download ${SM('support-request.txt')} and upload it into ${code(L.pyDir)}. Read it with ${code("await Deno.readTextFile('./support-request.txt')")} or ${code("await readFile('support-request.txt', 'utf-8')")}.` }),
+    { t: 'Data masking provider', d: `${code("buildDpiMaskingProvider({ method: 'anonymization', entities: ['profile-person', 'profile-email', 'profile-phone', ...] })")} from ${code('@sap-ai-sdk/orchestration')}; custom entities with a regex work too.`, go: goSpace, ok: x => jsOk(x, /buildDpiMaskingProvider\(/) },
+    { t: 'Translation German in, German out', d: `${code("buildTranslationConfig('input', { sourceLanguage: 'de-DE', targetLanguage: 'en-US' })")} and the output config from en-US to de-DE.`, go: goSpace, ok: x => jsOk(x, /buildTranslationConfig\(/) },
+    { t: 'Content filters', d: `${code("buildAzureContentSafetyFilter('input', { hate: 'ALLOW_SAFE_LOW', ... })")}, the same for output, and optionally ${code("buildLlamaGuard38BFilter('input', ['hate'])")}.`, go: goSpace, ok: x => jsOk(x, /buildAzureContentSafetyFilter\(/) },
+    { t: 'Run with all modules', d: `An ${code('OrchestrationClient')} with ${code('promptTemplating')}, ${code('masking: { masking_providers: [maskingProvider] }')}, ${code('filtering: { input: { filters: [...] }, output: { filters: [...] } }')}${v === 2 ? ` and ${code('translation')}` : ''}; run ${code('chatCompletion({ placeholderValues: { support_text: txtContent } })')} and print ${code('getContent()')}.`,
+      note: v === 2 ? `SAP's last snippet puts ${code("resourceGroup: 'grounding'")} inside the module configuration, where the SDK ignores it: the resource group goes in the second argument, ${code(`{ resourceGroup: '${L.rg}' }`)}.` : `SAP's template uses ${code('{{?support_text}}')}, but the last snippet sends ${code('input_text')}: use one name in both places. That snippet also calls ${code('models')}, ${code('deploymentConfig')} and ${code('createModelConfig(modelName)')}, which the tutorial never defines. Add a cell before it: ${code(`const models = ['gpt-4o', 'mistralai--mistral-large-instruct']; const deploymentConfig = { resourceGroup: '${L.rg}' }; const createModelConfig = (name: string) => ({ promptTemplating: { model: { name }, prompt: templating }, masking, translation: translationModuleConfig, filtering: filteringModuleConfig }); const support_request = cvContent;`)}`,
+      go: goSpace, ok: x => orchJs(x, e => e.masking && e.filtering && (v === 1 || e.translation) && ((e.vars || []).includes('support_text') || (e.vars || []).includes('input_text'))) },
+  ];
+  const groundJs = () => [
+    S_SPACE, S_NPM(['@sap-ai-sdk/ai-api', '@sap-ai-sdk/orchestration', '@sap-ai-sdk/document-grounding', 'dotenv']), S_ENV, S_NB_DENO('grounding-js.ipynb'),
+    { t: 'Create the grounding resource group', d: `${code(`ResourceGroupApi.kubesubmitV4ResourcegroupsCreate({ resourceGroupId: '${L.rgG}', labels: [{ key: 'ext.ai.sap.com/document-grounding', value: 'true' }] }).execute()`)}.`, note: `If ${L.rgG} exists, the call fails with 409 "already exists": keep it.`,
+      go: goSpace, ok: x => rgOk() && (jsApi(x, e => e.p.startsWith('/v2/admin/resourceGroups')) || x.did('aicore-api', e => viaJs(e) && e.p === '/v2/admin/resourceGroups' && e.st === 409)) },
+    { t: 'Deploy orchestration in the grounding resource group', d: `${code('ConfigurationApi.configurationCreate')} (name ${code('orchestration-grounding')}, scenario and executable ${code('orchestration')}) and ${code('DeploymentApi.deploymentCreate')} with ${code(`{ 'AI-Resource-Group': '${L.rgG}' }`)}; wait for RUNNING.`, note: 'If one runs there from an earlier exercise, use it.', go: goSpace, ok: () => orchRunning(L.rgG) },
+    { t: 'Create the generic secret', d: `${code('SecretApi.kubesubmitV4GenericSecretsCreate({ name: "' + L.gsec + '", data: {...}, labels: [...] }, { "AI-Resource-Group": "' + L.rgG + '" }).execute()')}, with base64 values and the label ${code('ext.ai.sap.com/document-grounding')} = ${code('true')}.`,
+      note: `SAP's first snippet has no resource group header, so the secret lands at tenant level and the pipeline cannot find it; use the second form (with the header).`, go: goSpace, ok: x => gsOk() && jsApi(x, e => /^\/v2\/admin\/secrets/.test(e.p)) },
+    { t: 'Create the pipeline', d: `${code("import { PipelinesApi } from '@sap-ai-sdk/document-grounding'")} (SAP's snippet leaves the import out), then ${code('PipelinesApi.createPipeline({ type: "S3", configuration: { destination: "' + L.gsec + '" } }, { "AI-Resource-Group": "' + L.rgG + '" }).execute()')} and ${code('getPipelineStatus(pipelineId, ...)')} until FINISHED.`,
+      go: goSpace, ok: x => jsApi(x, e => e.m === 'POST' && /\/document-grounding\/pipelines$/.test(e.p)) },
+    { t: 'Ask with grounding', d: `An ${code('OrchestrationClient')} with ${code("grounding: buildDocumentGroundingConfig({ placeholders: { input: ['groundingRequest'], output: 'groundingOutput' }, filters: [{ id: 'filter1', data_repositories: ['*'], data_repository_type: 'vector' }] })")} and ${code(`{ resourceGroup: '${L.rgG}' }`)}; ask ${code('How long is the warranty on a device?')} with ${code('Context: {{ ?groundingOutput }}')} in the user message.`,
+      go: goSpace, ok: x => repoG() && orchJs(x, e => e.grounding && e.rg === L.rgG) },
+  ];
+  const JS_USE = nb => [['Folder (JavaScript path)', `${m(DIRT)} with ${m('package.json')}, ${m('node_modules')} and ${m('.env')} (AICORE_SERVICE_KEY from ${m(L.aicoreKey)})`], ['Notebook (JavaScript path)', `${m(nb)}, kernel Deno (TypeScript)`]];
+  [['ai-core-orchestration-consumption', 1, consumptionJs(1), 'orchestration-js.ipynb'], ['ai-core-orchestration-consumption-v2', 2, consumptionJs(2), 'orchestration-js.ipynb'],
+   ['ai-core-orchestration-consumption-opt', 1, optJs(1), 'sentiment-js.ipynb'], ['ai-core-orchestration-consumption-opt-v2', 2, optJs(2), 'sentiment-js.ipynb'], ['ai-core-orchestration-grounding-v2', 2, groundJs(), 'grounding-js.ipynb']].forEach(([slug, v, steps, nb]) => {
+    const it = PR.items[slug]; it.paths.js = { label: 'JavaScript SDK (TypeScript in a Deno notebook)', steps }; it.use = (it.use || []).concat(JS_USE(nb));
+  });
 
   /* ===================== Evaluation and prompt optimization code paths: next batch ===================== */
   ['ai-core-genaihub-evaluation', 'ai-core-genaihub-evaluation-comprehensive', 'ai-core-genaihub-evaluation-with-grounding', 'ai-core-genaihub-prompt-optimization'].forEach(slug => {

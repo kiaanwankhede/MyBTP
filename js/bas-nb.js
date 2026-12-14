@@ -338,11 +338,13 @@ def _mybtp_new_ns():
   const blank = () => ({ cells: [{ cell_type: 'code', execution_count: null, id: cid(), metadata: {}, outputs: [], source: [] }], metadata: { kernelspec: { display_name: 'Python 3 (ipykernel)', language: 'python', name: 'python3' }, language_info: { name: 'python', version: PYVER } }, nbformat: 4, nbformat_minor: 5 });
   const srcOf = c => Array.isArray(c.source) ? c.source.join('') : String(c.source || '');
   const splitSrc = s => s ? s.split(/(?<=\n)/) : [];
+  // notebooks made in this session from an empty file: the first run asks for the kernel, as VS Code does
+  const NEWNB = new Set();
   function nbOf(sp, tb) {
     const raw = sp.fs[tb.path];
     if (tb._nb && tb._raw === raw) return tb._nb;
     let nb;
-    if (!raw || !raw.trim()) nb = blank();
+    if (!raw || !raw.trim()) { nb = blank(); NEWNB.add(sp.id + ':' + tb.path); }
     else { try { nb = JSON.parse(raw); if (!Array.isArray(nb.cells)) throw new Error('The notebook has no "cells" array'); } catch (e) { return { err: e.message }; } }
     nb.cells.forEach(c => { if (!c.id) c.id = cid(); if (c.cell_type === 'code' && !c.outputs) c.outputs = []; });
     Object.defineProperty(tb, '_nb', { value: nb, writable: true, configurable: true, enumerable: false });
@@ -353,7 +355,7 @@ def _mybtp_new_ns():
   function persist(sp, tb) { const txt = JSON.stringify(tb._nb, null, 1) + '\n'; FS.write(sp, tb.path, txt); tb._raw = txt; save(); }
   BAS.nbNew = sp => {
     let i = 1; while (FS.isFile(sp, `${PROJ}/Untitled-${i}.ipynb`)) i++;
-    const p = `${PROJ}/Untitled-${i}.ipynb`; FS.write(sp, p, JSON.stringify(blank(), null, 1) + '\n'); save(); BAS.openFile(sp, p);
+    const p = `${PROJ}/Untitled-${i}.ipynb`; FS.write(sp, p, JSON.stringify(blank(), null, 1) + '\n'); NEWNB.add(sp.id + ':' + p); save(); BAS.openFile(sp, p);
   };
 
   /* ---------- rendering ---------- */
@@ -372,19 +374,22 @@ def _mybtp_new_ns():
   }
   // HTML from Python output (pandas tables): keep markup, drop scripts and handlers
   function sanitize(h) { const t = document.createElement('template'); t.innerHTML = h; t.content.querySelectorAll('script,iframe,object,embed,link,meta').forEach(x => x.remove()); t.content.querySelectorAll('*').forEach(el => [...el.attributes].forEach(a => { if (/^on/i.test(a.name) || /javascript:/i.test(a.value)) el.removeAttribute(a.name); })); return t.innerHTML; }
-  const kernelLabel = () => `Python ${PYVER} (Pyodide)`;
+  // the notebook's kernel comes from its kernelspec: python3 (Pyodide) or deno (TypeScript, bas-js.js)
+  const kOf = nb => (((nb || {}).metadata || {}).kernelspec || {}).name === 'deno' ? 'deno' : 'python3';
+  const DENO_LABEL = 'Deno 2.5.6 (TypeScript)';
+  const kernelLabel = nb => kOf(nb) === 'deno' ? DENO_LABEL : `Python ${PYVER} (Pyodide)`;
   BAS.nbView = (sp, tb) => {
     const nb = nbOf(sp, tb); const u = ui(tb);
     if (nb.err) return `<div class="bx-pad"><ui5-message-strip design="Negative" hide-close-button>Unable to open '${esc(tb.path.split('/').pop())}': ${esc(nb.err)}</ui5-message-strip><p><ui5-button data-cb="${cb(() => { tb.raw = true; save(); render(); })}">Open With Text Editor</ui5-button></p></div>`;
     const kOn = !!(sp.py && sp.py.kernel); const busy = Object.keys(u.running).length;
     const crumbs = tb.path.replace(PROJ + '/', '').split('/').map(esc).join(` ${I('slim-arrow-right')} `);
-    const st = K.status === 'starting' ? `${I('process', 'bx-spin')} Connecting to kernel: ${kernelLabel()}…` : busy ? `${I('process', 'bx-spin')} Running` : '';
+    const st = K.status === 'starting' ? `${I('process', 'bx-spin')} Connecting to kernel: ${kernelLabel(nb)}…` : busy ? `${I('process', 'bx-spin')} Running` : '';
     const cells = nb.cells.map((c, i) => cellHtml(sp, tb, c, i)).join('');
     return `<div class="bx-nbw"><div class="bx-crumb">${crumbs}</div>
       <div class="bx-nbbar"><a class="bx-nbb" data-nb="addcode">${I('add')} Code</a><a class="bx-nbb" data-nb="addmd">${I('add')} Markdown</a><span class="bx-sep"></span>
         <a class="bx-nbb" data-nb="runall">${I('media-play')} Run All</a><a class="bx-nbb" data-nb="restart">${I('refresh')} Restart</a><a class="bx-nbb" data-nb="clear">${I('clear-all')} Clear All Outputs</a><span class="bx-sep"></span>
         <a class="bx-nbb ${u.vars ? 'on' : ''}" data-nb="vars">${I('table-view')} Variables</a><span class="grow"></span><span class="bx-nbst">${st}</span>
-        <a class="bx-nbk" data-nb="kernel" title="${kOn ? 'Change kernel' : 'Select a kernel to run the cells'}">${kOn ? `${I('syntax')} ${esc(kernelLabel())}` : `${I('syntax')} Select Kernel`}</a></div>
+        <a class="bx-nbk" data-nb="kernel" title="${kOn ? 'Change kernel' : 'Select a kernel to run the cells'}">${kOn ? `${I('syntax')} ${esc(kernelLabel(nb))}` : `${I('syntax')} Select Kernel`}</a></div>
       <div class="bx-nbc" id="bxNb">${cells}<div class="bx-ins last"><a data-ins="${nb.cells.length}" data-k="code">${I('add')} Code</a><a data-ins="${nb.cells.length}" data-k="markdown">${I('add')} Markdown</a></div></div>
       ${u.vars ? varsHtml(sp, tb) : ''}</div>`;
   };
@@ -402,27 +407,45 @@ def _mybtp_new_ns():
     const ok = c.metadata && c.metadata.mybtp; const status = run ? '' : ok ? `<span class="bx-cst ${ok.ok ? 'ok' : 'no'}">${ok.ok ? I('accept') : I('decline')} ${(ok.ms / 1000).toFixed(1)}s</span>` : '';
     return `${ins}<div class="bx-cell code ${sel ? 'sel' : ''} ${run ? 'run' : ''}" data-i="${i}">${tools}
       <div class="bx-cg"><a class="bx-crun" data-cell="run" data-i="${i}" title="Execute Cell (Ctrl+Enter)">${run ? I('process', 'bx-spin') : I('media-play')}</a><span class="bx-cnum">[${run ? '*' : c.execution_count == null ? ' ' : c.execution_count}]</span>${status}</div>
-      <div class="bx-cb"><textarea class="bx-ci mono" data-i="${i}" rows="${rows}" spellcheck="false" wrap="off">${esc(src)}</textarea><div class="bx-clang">Python</div>
+      <div class="bx-cb"><textarea class="bx-ci mono" data-i="${i}" rows="${rows}" spellcheck="false" wrap="off">${esc(src)}</textarea><div class="bx-clang">${kOf(tb._nb) === 'deno' ? 'TypeScript' : 'Python'}</div>
       ${(c.outputs || []).length ? `<div class="bx-outs"><a class="bx-oclr" data-cell="clr" data-i="${i}" title="Clear Cell Outputs">${I('decline')}</a>${c.outputs.map(outHtml).join('')}</div>` : ''}</div></div>`;
   }
   function varsHtml(sp, tb) {
     const key = sp.id + ':' + tb.path; let rows = [];
-    if (K.py && K.ns[key]) { try { rows = JSON.parse(K.py.globals.get('_mybtp_vars')(K.ns[key])); } catch (e) { rows = []; } }
+    if (kOf(tb._nb) === 'deno') rows = BAS.jsKernel ? BAS.jsKernel.vars(key) : [];
+    else if (K.py && K.ns[key]) { try { rows = JSON.parse(K.py.globals.get('_mybtp_vars')(K.ns[key])); } catch (e) { rows = []; } }
     return `<div class="bx-nbvars"><div class="bx-nbvh">JUPYTER: VARIABLES <a data-nb="vars">${I('decline')}</a></div><table><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Value</th></tr></thead><tbody>${rows.map(r => `<tr><td class="mono">${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td class="mono">${esc(r[3])}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No variables defined in the active kernel yet.</td></tr>'}</tbody></table></div>`;
   }
 
   /* ---------- actions ---------- */
+  function setK(sp, k) {
+    pyState(sp).kernel = pyState(sp).kernel || 'python3'; const tb = tbOf(sp); if (tb) NEWNB.delete(sp.id + ':' + tb.path);
+    if (tb && tb._nb) { tb._nb.metadata = Object.assign({}, tb._nb.metadata, k === 'deno' ? { kernelspec: { display_name: 'Deno', language: 'typescript', name: 'deno' }, language_info: { name: 'typescript', version: '5.9.2', file_extension: '.ts', mimetype: 'text/x.typescript', codemirror_mode: 'typescript' } } : { kernelspec: { display_name: 'Python 3 (ipykernel)', language: 'python', name: 'python3' }, language_info: { name: 'python', version: PYVER } }); persist(sp, tb); }
+    save(); render();
+  }
+  // a Deno cell: TypeScript through bas-js.js; console output becomes stream outputs
+  async function runJsCell(sp, path, cell) {
+    const outs = []; const put = (name, text) => { const l = outs[outs.length - 1]; if (l && l.output_type === 'stream' && l.name === name) l.text += text + '\n'; else outs.push({ output_type: 'stream', name, text: text + '\n' }); };
+    const src = Array.isArray(cell.source) ? cell.source.join('') : String(cell.source || ''); const t0 = performance.now();
+    let r; try { r = await BAS.jsKernel.run(sp, path, src, put); } catch (e) { r = { n: null, error: { ename: 'KernelError', evalue: e.message, traceback: [e.message] } }; }
+    cell._ms = Math.round(performance.now() - t0);
+    if (r.error) outs.push({ output_type: 'error', ename: r.error.ename, evalue: r.error.evalue, traceback: r.error.traceback });
+    if (window.PR) PR.emit('js-run', { nb: path, how: 'deno', code: src.slice(0, 3000), ok: !r.error, ename: r.error ? r.error.ename : '', evalue: r.error ? String(r.error.evalue).slice(0, 300) : '', out: outs.map(o => o.text || '').join('\n').slice(0, 1500) });
+    return { outs, count: r.n, ok: !r.error };
+  }
   function pickKernel(sp, el, then) {
     const items = [{ label: 'Python Environments…', icon: 'syntax', disabled: true },
-      { label: `★ Python ${PYVER} (Pyodide)   /usr/bin/python3`, icon: 'accept', fn: () => { pyState(sp).kernel = 'python3'; save(); render(); if (then) then(); } },
+      { label: `★ Python ${PYVER} (Pyodide)   /usr/bin/python3`, icon: 'accept', fn: () => { setK(sp, 'python3'); if (then) then(); } },
+      { label: 'Jupyter Kernel…', icon: 'syntax', disabled: true },
+      { label: `${DENO_LABEL}   ~/.deno/bin/deno`, icon: 'source-code', fn: () => { setK(sp, 'deno'); if (then) then(); } },
       { label: 'Existing Jupyter Server…', icon: 'connected', fn: () => infoDlg('Existing Jupyter Server', '<p>Remote Jupyter servers cannot be reached from this practice dev space. Use the Python environment of the dev space.</p>', 'sm') }];
     showMenu(el || document.querySelector('.bx-nbk'), items);
   }
   async function run(sp, tb, i, opt = {}) {
     const nb = tb._nb; const c = nb.cells[i]; if (!c || c.cell_type !== 'code') return;
-    if (!(sp.py && sp.py.kernel)) { pickKernel(sp, null, () => run(sp, tb, i, opt)); return; }
+    if (!(sp.py && sp.py.kernel) || NEWNB.has(sp.id + ':' + tb.path)) { pickKernel(sp, null, () => run(sp, tb, i, opt)); return; }
     const u = ui(tb); u.running[c.id] = true; c.outputs = []; render();
-    const r = await runCell(sp, tb.path, c);
+    const r = kOf(nb) === 'deno' && BAS.jsKernel ? await runJsCell(sp, tb.path, c) : await runCell(sp, tb.path, c);
     delete u.running[c.id]; c.outputs = r.outs; c.execution_count = r.count;
     c.metadata = Object.assign({}, c.metadata, { mybtp: { ok: r.ok, ms: c._ms || 0 } }); delete c._ms;
     persist(sp, tb); render();
@@ -432,7 +455,7 @@ def _mybtp_new_ns():
     if (!(sp.py && sp.py.kernel)) { pickKernel(sp, null, () => runAll(sp, tb, from)); return; }
     for (let i = from; i < tb._nb.cells.length; i++) { if (tb._nb.cells[i].cell_type !== 'code') continue; const ok = await run(sp, tb, i); if (ok === false) break; }
   }
-  function restart(sp, tb) { const key = sp.id + ':' + tb.path; delete K.ns[key]; K.counts[key] = 0; if (K.py) { try { K.py.runPython("import sys\nfor _m in [m for m in list(sys.modules) if m.split('.')[0] in ('gen_ai_hub','ai_core_sdk','ai_api_client_sdk','langchain','langchain_core','langgraph','langchain_hana','langchain_community','hdbcli','hana_ml','requests','dotenv')]:\n    del sys.modules[_m]"); } catch (e) { /* ok */ } } toast('Kernel restarted'); render(); }
+  function restart(sp, tb) { const key = sp.id + ':' + tb.path; if (BAS.jsKernel) BAS.jsKernel.reset(key); delete K.ns[key]; K.counts[key] = 0; if (K.py) { try { K.py.runPython("import sys\nfor _m in [m for m in list(sys.modules) if m.split('.')[0] in ('gen_ai_hub','ai_core_sdk','ai_api_client_sdk','langchain','langchain_core','langgraph','langchain_hana','langchain_community','hdbcli','hana_ml','requests','dotenv')]:\n    del sys.modules[_m]"); } catch (e) { /* ok */ } } toast('Kernel restarted'); render(); }
   BAS.nbRun = run; BAS.nbRunAll = runAll;
   const tbOf = sp => sp.ui.tabs.find(x => x.id === sp.ui.cur);
   BAS.nbWire = sp => {

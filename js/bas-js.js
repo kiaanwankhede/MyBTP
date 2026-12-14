@@ -1,0 +1,318 @@
+/* JavaScript and TypeScript in Business Application Studio: `node <file>`, `npx tsx <file>.ts` and `npx ts-node` in the terminal,
+   and a Deno (TypeScript) kernel for Jupyter notebooks, as SAP's AI Core tutorials use for their "JavaScript SDK" tabs.
+   Code is compiled in the browser with Sucrase (vendor/sucrase.js: TypeScript types removed, ES modules to CommonJS) and run
+   with a small Node.js / Deno surface: console, process, fs, path, dotenv, Deno.readTextFile and friends.
+   The SAP Cloud SDK for AI packages (@sap-ai-sdk/ai-api, orchestration, document-grounding, foundation-models) are MyBTP
+   stand-ins: they read AICORE_SERVICE_KEY (from .env in the working directory, as the real SDK does with dotenv), get an
+   OAuth token and call MyBTP's SAP AI Core through AIC.request, so the same deployments, resource groups and modules
+   (masking, filtering, translation, grounding) apply as in AI Launchpad, the API Client and the Python notebooks. */
+'use strict';
+(function () {
+  const BAS = window.BAS; if (!BAS) return; const FS = BAS.fs; const HOME = BAS.HOME;
+  const NODEV = 'v22.17.0'; const DENOV = '2.5.6';
+  const J = (o, n) => JSON.stringify(o, null, n);
+
+  /* ---------- Sucrase, loaded on first use ---------- */
+  let sucP = null;
+  const sucrase = () => sucP || (sucP = window.SUCRASE ? Promise.resolve(window.SUCRASE) : new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'vendor/sucrase.js'; s.onload = () => res(window.SUCRASE); s.onerror = () => { sucP = null; rej(new Error('Could not load the TypeScript compiler (vendor/sucrase.js)')); }; document.head.appendChild(s); }));
+  // imports of a notebook cell become const bindings, so later cells see them (as in Deno's notebook kernel)
+  function importsToConst(src) {
+    return src.replace(/^[ \t]*import\s+type\s[^;'"]*?from\s*['"][^'"]+['"];?/gm, '')
+      .replace(/^[ \t]*import\s+([^;'"]+?)\s+from\s*(['"][^'"]+['"])\s*;?/gm, (all, what, mod) => {
+        const req = `require(${mod})`; const out = []; let w = what.trim();
+        const ns = /\*\s+as\s+([\w$]+)/.exec(w); if (ns) { out.push(`const ${ns[1]} = ${req};`); w = w.replace(ns[0], ''); }
+        const br = /\{([\s\S]*)\}/.exec(w); if (br) { const items = br[1].split(',').map(x => x.trim()).filter(x => x && !/^type\s/.test(x)).map(x => x.replace(/\s+as\s+/, ': ')); if (items.length) out.push(`const { ${items.join(', ')} } = ${req};`); w = w.replace(br[0], ''); }
+        const def = /^([\w$]+)/.exec(w.replace(/^[\s,]+/, '')); if (def) out.push(`const ${def[1]} = ((m) => m && m.__esModule && 'default' in m ? m.default : m)(${req});`);
+        return out.join(' ');
+      })
+      .replace(/^[ \t]*import\s*(['"][^'"]+['"])\s*;?/gm, 'require($1);')
+      .replace(/^([ \t]*)export\s+(default\s+)?(?=const|let|var|function|class|async)/gm, '$1');
+  }
+  function compile(src, file, cell) {
+    try { if (cell) return window.SUCRASE.transform(importsToConst(src), { transforms: ['typescript'], filePath: file + '.ts', production: true }).code;
+      return window.SUCRASE.transform(src, { transforms: ['typescript', 'imports'], filePath: file, production: true, keepUnusedImports: true }).code; }
+    catch (e) { const m = /\((\d+):(\d+)\)/.exec(e.message); const err = new SyntaxError(e.message.replace(/\s*\(\d+:\d+\)$/, '')); err.loc = m ? { line: +m[1], col: +m[2] } : null; err.file = file; throw err; }
+  }
+
+  /* ---------- printing like Node's util.inspect (short form) ---------- */
+  function inspect(v, depth = 0, seen = new Set()) {
+    if (v === null) return 'null'; if (v === undefined) return 'undefined';
+    const t = typeof v;
+    if (t === 'string') return depth ? `'${v.replace(/'/g, "\\'").replace(/\n/g, '\\n')}'` : v;
+    if (t === 'number' || t === 'boolean' || t === 'bigint') return String(v) + (t === 'bigint' ? 'n' : '');
+    if (t === 'function') return `[${/^class /.test(Function.prototype.toString.call(v)) ? 'class' : 'Function'}: ${v.name || '(anonymous)'}]`;
+    if (t === 'symbol') return v.toString();
+    if (v instanceof Error) return (v.stack || `${v.name}: ${v.message}`) + (v.cause ? `\n  [cause]: ${inspect(v.cause, depth + 1, seen)}` : '');
+    if (v instanceof Date) return v.toISOString();
+    if (v instanceof Promise) return 'Promise { <pending> }';
+    if (seen.has(v)) return '[Circular *1]'; seen.add(v);
+    const ind = '  '.repeat(depth + 1); const end = '  '.repeat(depth);
+    if (Array.isArray(v)) { if (depth > 2) return '[Array]'; if (!v.length) return '[]'; const parts = v.slice(0, 100).map(x => inspect(x, depth + 1, seen)); if (v.length > 100) parts.push(`... ${v.length - 100} more items`);
+      const one = `[ ${parts.join(', ')} ]`; return one.length < 72 && !one.includes('\n') ? one : `[\n${ind}${parts.join(`,\n${ind}`)}\n${end}]`; }
+    if (depth > 2) return '[Object]';
+    const name = v.constructor && v.constructor.name && v.constructor.name !== 'Object' ? v.constructor.name + ' ' : '';
+    const keys = Object.keys(v); if (!keys.length) return name + '{}';
+    const parts = keys.map(k => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : `'${k}'`}: ${inspect(v[k], depth + 1, seen)}`);
+    const one = `${name}{ ${parts.join(', ')} }`; return one.length < 72 && !one.includes('\n') ? one : `${name}{\n${ind}${parts.join(`,\n${ind}`)}\n${end}}`;
+  }
+  const fmt = args => { if (typeof args[0] === 'string' && /%[sdifjoO]/.test(args[0])) { let i = 1; const s = args[0].replace(/%[sdifjoO]/g, m => i < args.length ? (m === '%d' || m === '%i' ? String(parseInt(args[i++], 10)) : m === '%f' ? String(+args[i++]) : m === '%j' ? JSON.stringify(args[i++]) : m === '%s' ? String(args[i++]) : inspect(args[i++], 1)) : m); return [s, ...args.slice(i).map(a => inspect(a))].join(' '); } return args.map(a => inspect(a)).join(' '); };
+
+  /* ---------- .env files ---------- */
+  function parseEnv(txt) {
+    const o = {}; String(txt || '').split('\n').forEach(l => { const m = /^\s*(?:export\s+)?([\w.-]+)\s*=\s*(.*)?\s*$/.exec(l); if (!m) return; let v = (m[2] || '').trim();
+      if (/^(['"`])/.test(v)) { const q = v[0]; const e = v.lastIndexOf(q); v = e > 0 ? v.slice(1, e) : v.slice(1); if (q === '"') v = v.replace(/\\n/g, '\n'); } else v = v.replace(/\s+#.*$/, ''); o[m[1]] = v; }); return o;
+  }
+
+  /* ---------- the SAP Cloud SDK for AI (stand-ins over MyBTP's SAP AI Core) ---------- */
+  class ErrorWithCause extends Error { constructor(message, cause) { super(message); this.name = 'ErrorWithCause'; this.cause = cause; this.stack = `ErrorWithCause: ${message}\n    at OpenApiRequestBuilder.executeRaw (node_modules/@sap-cloud-sdk/openapi/dist/openapi-request-builder.js:85:19)` + (cause ? `\nCaused by:\nAxiosError: Request failed with status code ${cause.status}` : ''); } }
+  function sdkOf(cx) {
+    const keyOf = () => { const raw = cx.env.AICORE_SERVICE_KEY; if (!raw) throw new Error('Could not find service binding for "aicore". The environment variable AICORE_SERVICE_KEY is not set: add it to .env in the working directory (one line of service key JSON), or bind an SAP AI Core instance.');
+      try { const k = JSON.parse(raw); if (!k.clientid || !k.serviceurls) throw new Error('missing fields'); return k; } catch (e) { throw new Error(`Error in parsing service key from the "AICORE_SERVICE_KEY" environment variable: ${e.message}. The value must be the service key JSON on a single line.`); } };
+    let tok = null;
+    const token = k => { if (tok && tok.k === k.clientid && tok.exp > Date.now()) return tok.t;
+      const r = AIC.request({ method: 'POST', url: k.url.replace(/\/$/, '') + '/oauth/token', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=client_credentials&client_id=${encodeURIComponent(k.clientid)}&client_secret=${encodeURIComponent(k.clientsecret)}`, via: 'js-sdk' });
+      if (r.status !== 200) throw new ErrorWithCause(r.status ? `Failed to fetch client credentials token for service "aicore": ${r.status} ${J(r.body)}` : `Failed to fetch client credentials token: ${r.error}`, { status: r.status, response: { status: r.status, data: r.body } });
+      tok = { k: k.clientid, t: r.body.access_token, exp: Date.now() + 3600e3 }; return tok.t; };
+    const call = (method, path, body, headers, base) => {
+      const k = keyOf(); const url = (base || k.serviceurls.AI_API_URL.replace(/\/$/, '') + '/v2') + path;
+      const h = Object.assign({ Authorization: 'Bearer ' + token(k), 'Content-Type': 'application/json' }, headers || {});
+      const r = AIC.request({ method, url, headers: h, body: body == null ? undefined : J(body), via: 'js-sdk' });
+      if (!r.status) throw new ErrorWithCause(`Request failed: ${r.error}`, { status: 0, response: { status: 0, data: r.error } });
+      if (r.status >= 400) { const data = r.body; throw new ErrorWithCause(`Request failed with status code ${r.status}.`, { status: r.status, message: `Request failed with status code ${r.status}`, response: { status: r.status, data } }); }
+      return r.body;
+    };
+    // the request builder of the SAP Cloud SDK: .execute() resolves with the body, .executeRaw() with the HTTP response
+    const RB = (method, path, body, headers, base, map) => ({ execute: async () => { const b = call(method, path, body, headers, base); return map ? map(b) : b; }, executeRaw: async () => { const b = call(method, path, body, headers, base); return { status: 200, data: b, headers: {} }; }, addCustomHeaders(h) { headers = Object.assign({}, headers, h); return this; }, skipCsrfTokenFetching() { return this; } });
+    const qs = q => { const e = Object.entries(q || {}).filter(([, v]) => v != null); return e.length ? '?' + e.map(([k, v]) => `${k}=${encodeURIComponent(Array.isArray(v) ? v.join(',') : v)}`).join('&') : ''; };
+    const ai = {
+      ScenarioApi: { scenarioQuery: (h) => RB('GET', '/lm/scenarios', null, h), scenarioGet: (id, h) => RB('GET', `/lm/scenarios/${id}`, null, h), scenarioQueryModels: (id, h) => RB('GET', `/lm/scenarios/${id}/models`, null, h) },
+      ExecutableApi: { executableQuery: (sid, q, h) => RB('GET', `/lm/scenarios/${sid}/executables${qs(q)}`, null, h) },
+      ConfigurationApi: { configurationQuery: (q, h) => RB('GET', '/lm/configurations' + qs(q), null, h), configurationCreate: (b, h) => RB('POST', '/lm/configurations', b, h), configurationGet: (id, q, h) => RB('GET', `/lm/configurations/${id}`, null, h || q) },
+      DeploymentApi: { deploymentQuery: (q, h) => RB('GET', '/lm/deployments' + qs(q), null, h), deploymentCreate: (b, h) => RB('POST', '/lm/deployments', b, h), deploymentGet: (id, q, h) => RB('GET', `/lm/deployments/${id}`, null, h || q),
+        deploymentModify: (id, b, h) => RB('PATCH', `/lm/deployments/${id}`, b, h), deploymentDelete: (id, h) => RB('DELETE', `/lm/deployments/${id}`, null, h) },
+      ResourceGroupApi: { kubesubmitV4ResourcegroupsCreate: (b, h) => RB('POST', '/admin/resourceGroups', b, h), kubesubmitV4ResourcegroupsGetAll: (q, h) => RB('GET', '/admin/resourceGroups' + qs(q), null, h),
+        kubesubmitV4ResourcegroupsGet: (id, h) => RB('GET', `/admin/resourceGroups/${id}`, null, h), kubesubmitV4ResourcegroupsDelete: (id, h) => RB('DELETE', `/admin/resourceGroups/${id}`, null, h) },
+      SecretApi: { kubesubmitV4GenericSecretsCreate: (b, h) => RB('POST', '/admin/secrets', b, h), kubesubmitV4GenericSecretsGet: (q, h) => RB('GET', '/admin/secrets' + qs(q), null, h), kubesubmitV4GenericSecretsDelete: (n, h) => RB('DELETE', `/admin/secrets/${n}`, null, h) },
+      ObjectStoreSecretApi: { kubesubmitV4ObjectStoreSecretsCreate: (b, h) => RB('POST', '/admin/objectStoreSecrets', b, h), kubesubmitV4ObjectStoreSecretsQuery: (q, h) => RB('GET', '/admin/objectStoreSecrets', null, h) },
+      RepositoryApi: { kubesubmitV4RepositoriesGetAll: (q, h) => RB('GET', '/admin/repositories', null, h) },
+      ExecutionApi: { executionQuery: (q, h) => RB('GET', '/lm/executions' + qs(q), null, h), executionCreate: (b, h) => RB('POST', '/lm/executions', b, h), executionGet: (id, q, h) => RB('GET', `/lm/executions/${id}`, null, h || q) },
+      DeploymentApiDefault: null,
+    };
+    const DG = '/lm/document-grounding';
+    const dg = {
+      PipelinesApi: { createPipeline: (b, h) => RB('POST', DG + '/pipelines', b, h), getAllPipelines: (q, h) => RB('GET', DG + '/pipelines' + qs(q), null, h), getPipelineById: (id, h) => RB('GET', `${DG}/pipelines/${id}`, null, h),
+        getPipelineStatus: (id, h) => RB('GET', `${DG}/pipelines/${id}/status`, null, h), deletePipelineById: (id, h) => RB('DELETE', `${DG}/pipelines/${id}`, null, h) },
+      VectorApi: { createCollection: (b, h) => RB('POST', DG + '/vector/collections', b, h), getAllCollections: (q, h) => RB('GET', DG + '/vector/collections', null, h), getCollectionById: (id, h) => RB('GET', `${DG}/vector/collections/${id}`, null, h),
+        createDocuments: (id, b, h) => RB('POST', `${DG}/vector/collections/${id}/documents`, b, h), getAllDocuments: (id, q, h) => RB('GET', `${DG}/vector/collections/${id}/documents`, null, h), search: (b, h) => RB('POST', DG + '/vector/search', b, h),
+        deleteCollectionById: (id, h) => RB('DELETE', `${DG}/vector/collections/${id}`, null, h) },
+      RetrievalApi: { getDataRepositories: (q, h) => RB('GET', DG + '/retrieval/dataRepositories', null, h), getDataRepositoryById: (id, h) => RB('GET', `${DG}/retrieval/dataRepositories/${id}`, null, h), search: (b, h) => RB('POST', DG + '/retrieval/search', b, h) },
+    };
+    // a RUNNING deployment of a scenario (and model) in the resource group, as the SDK's deployment cache finds it
+    const findDep = (rg, scenario, model, id) => {
+      const q = call('GET', `/lm/deployments?scenarioId=${scenario}&status=RUNNING`, null, { 'AI-Resource-Group': rg });
+      const ds = (q.resources || []).filter(d => (!id || d.id === id) && (!model || (((d.details || {}).resources || {}).backendDetails || {}).model && d.details.resources.backendDetails.model.name === model));
+      if (!ds.length) throw new Error(id ? `No deployment found with ID ${id} in resource group ${rg}.` : `No deployment matched the given criteria: {"scenarioId":"${scenario}"${model ? `,"executableIds":["azure-openai"],"model":{"name":"${model}"}` : ''}}. Make sure the deployment is successful and it is the only deployment with the given criteria.`);
+      return ds[0];
+    };
+    const respObj = data => { const fr = data.final_result || data.orchestration_result || {}; const ch = (fr.choices || [])[0] || {};
+      return { data, rawResponse: { status: 200, data }, getContent: (i = 0) => (((fr.choices || [])[i] || {}).message || {}).content, getFinishReason: (i = 0) => ((fr.choices || [])[i] || {}).finish_reason, getTokenUsage: () => fr.usage,
+        getAllMessages: () => [...(data.intermediate_results && data.intermediate_results.templating || []), ch.message].filter(Boolean), getAssistantMessage: () => ch.message, getToolCalls: () => (ch.message || {}).tool_calls, getRefusal: () => (ch.message || {}).refusal,
+        getIntermediateResults: () => data.intermediate_results || data.module_results, getResponse: () => data }; };
+    const ent = e => typeof e === 'string' ? { type: e } : e;
+    const az = (cfg = {}) => { const o = {}; Object.entries(cfg).forEach(([k, v]) => { const n = k.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase(); const lv = { ALLOW_SAFE: 0, ALLOW_SAFE_LOW: 2, ALLOW_SAFE_LOW_MEDIUM: 4, ALLOW_ALL: 6 }; o[n] = typeof v === 'string' && v in lv ? lv[v] : v; }); return { type: 'azure_content_safety', config: o }; };
+    const orch = {
+      OrchestrationClient: class OrchestrationClient {
+        constructor(config, deploymentConfig, destination) { if (!config) throw new Error('The orchestration module configuration is required.'); this.config = config; this.dep = deploymentConfig || {}; this.dest = destination; }
+        body(req = {}) {
+          const c = typeof this.config === 'string' ? JSON.parse(this.config) : this.config; const pt = c.promptTemplating || {};
+          if (!pt.model || !pt.model.name) throw new Error("The 'promptTemplating.model.name' property is required, for example { promptTemplating: { model: { name: 'gpt-4o' } } }.");
+          const prompt = Object.assign({}, pt.prompt || {}); if (Array.isArray(pt.prompt)) prompt.template = pt.prompt; if (typeof pt.prompt === 'string') { prompt.template = [{ role: 'user', content: pt.prompt }]; }
+          prompt.template = prompt.template || [];
+          const mods = { prompt_templating: { prompt, model: { name: pt.model.name, params: pt.model.params || {}, version: pt.model.version || 'latest' } } };
+          if (c.masking) mods.masking = { masking_providers: (c.masking.masking_providers || c.masking.providers || []).map(p => Object.assign({}, p, { entities: (p.entities || []).map(ent) })) };
+          if (c.filtering) mods.filtering = c.filtering;
+          if (c.grounding) mods.grounding = c.grounding;
+          if (c.translation) mods.translation = c.translation;
+          return { config: { modules: mods }, placeholder_values: req.placeholderValues || req.inputParams || {}, messages_history: req.messagesHistory || [], ...(req.messages ? { messages: req.messages } : {}) };
+        }
+        async chatCompletion(req = {}, requestConfig) {
+          const b = this.body(req); if (b.messages) { b.config.modules.prompt_templating.prompt.template = [...b.config.modules.prompt_templating.prompt.template, ...b.messages]; delete b.messages; }
+          const rg = this.dep.resourceGroup || 'default'; const d = findDep(rg, 'orchestration', null, this.dep.deploymentId);
+          const k = keyOf(); const data = call('POST', '/completion', b, { 'AI-Resource-Group': rg }, `${k.serviceurls.AI_API_URL.replace(/\/$/, '')}/v2/inference/deployments/${d.id}/v2`);
+          return respObj(data);
+        }
+        async stream(req = {}) { const r = await this.chatCompletion(req); const text = r.getContent() || ''; return { stream: { async *toContentStream() { for (const w of text.split(/(?<=\s)/)) yield w; }, [Symbol.asyncIterator]: async function* () { yield { getDeltaContent: () => text }; } }, getFinishReason: () => 'stop', getTokenUsage: () => r.getTokenUsage() }; }
+      },
+      buildDpiMaskingProvider: (o = {}) => ({ type: 'sap_data_privacy_integration', method: o.method || 'anonymization', entities: (o.entities || []).map(ent), ...(o.allowlist ? { allowlist: o.allowlist } : {}), ...(o.mask_grounding_input ? { mask_grounding_input: o.mask_grounding_input } : {}) }),
+      buildAzureContentSafetyFilter: (a, b) => az(typeof a === 'string' ? b : a),
+      buildLlamaGuard38BFilter: (a, b) => { const cats = typeof a === 'string' ? b : a; const o = {}; (Array.isArray(cats) ? cats : Object.keys(cats || {})).forEach(c => { o[c] = true; }); return { type: 'llama_guard_3_8b', config: o }; },
+      buildTranslationConfig: (a, b) => { const o = typeof a === 'string' ? b : a; return { type: 'sap_document_translation', config: { ...(o.sourceLanguage ? { source_language: o.sourceLanguage } : {}), target_language: o.targetLanguage } }; },
+      buildDocumentGroundingConfig: (o = {}) => ({ type: 'document_grounding_service', config: { placeholders: o.placeholders || (o.input_params ? { input: o.input_params, output: o.output_param } : undefined), filters: (o.filters || [{ data_repository_type: 'vector' }]).map(f => Object.assign({ data_repository_type: 'vector' }, f)), ...(o.metadata_params ? { metadata_params: o.metadata_params } : {}) } }),
+      buildAzureContentFilter: (o) => az(o),
+    };
+    const fm = {
+      AzureOpenAiChatClient: class AzureOpenAiChatClient {
+        constructor(m) { this.m = typeof m === 'string' ? { modelName: m } : m || {}; }
+        async run(body) { const rg = this.m.resourceGroup || 'default'; const d = findDep(rg, 'foundation-models', this.m.modelName, this.m.deploymentId); const k = keyOf();
+          const data = call('POST', `/chat/completions?api-version=2024-10-21`, body, { 'AI-Resource-Group': rg }, `${k.serviceurls.AI_API_URL.replace(/\/$/, '')}/v2/inference/deployments/${d.id}`);
+          return { data, getContent: (i = 0) => ((data.choices[i] || {}).message || {}).content, getFinishReason: (i = 0) => (data.choices[i] || {}).finish_reason, getTokenUsage: () => data.usage, getToolCalls: (i = 0) => ((data.choices[i] || {}).message || {}).tool_calls }; }
+      },
+      AzureOpenAiEmbeddingClient: class AzureOpenAiEmbeddingClient {
+        constructor(m) { this.m = typeof m === 'string' ? { modelName: m } : m || {}; }
+        async run(body) { const rg = this.m.resourceGroup || 'default'; const d = findDep(rg, 'foundation-models', this.m.modelName, this.m.deploymentId); const k = keyOf();
+          const data = call('POST', `/embeddings?api-version=2024-10-21`, body, { 'AI-Resource-Group': rg }, `${k.serviceurls.AI_API_URL.replace(/\/$/, '')}/v2/inference/deployments/${d.id}`);
+          return { data, getEmbedding: (i = 0) => (data.data[i] || {}).embedding, getEmbeddings: () => data.data.map(x => x.embedding) }; }
+      },
+    };
+    return { '@sap-ai-sdk/ai-api': ai, '@sap-ai-sdk/document-grounding': dg, '@sap-ai-sdk/orchestration': orch, '@sap-ai-sdk/foundation-models': fm };
+  }
+
+  /* ---------- the runtime: one per program run or notebook ---------- */
+  // cx = { sp, cwd, env, out(text), err(text), deno: bool, timers: Set }
+  function builtins(cx) {
+    const P = p => FS.resolve(cx.cwd, String(p).replace(/^file:\/\//, ''));
+    const enoent = (p, op) => Object.assign(new Error(`ENOENT: no such file or directory, ${op} '${p}'`), { code: 'ENOENT', errno: -2, syscall: op, path: p });
+    const rd = (p, enc) => { const f = P(p); if (!FS.isFile(cx.sp, f)) throw enoent(p, 'open'); return cx.sp.fs[f]; };
+    const wr = (p, d) => { const f = P(p); FS.write(cx.sp, f, typeof d === 'string' ? d : J(d)); cx.wrote = true; };
+    const fsp = { readFile: async (p, e) => rd(p, e), writeFile: async (p, d) => wr(p, d), appendFile: async (p, d) => wr(p, (cx.sp.fs[P(p)] || '') + d), mkdir: async p => { FS.mkdir(cx.sp, P(p)); }, readdir: async p => FS.list(cx.sp, P(p)).map(([n]) => n),
+      access: async p => { if (!FS.isFile(cx.sp, P(p)) && !FS.isDir(cx.sp, P(p))) throw enoent(p, 'access'); }, stat: async p => { const f = P(p); if (!FS.isFile(cx.sp, f) && !FS.isDir(cx.sp, f)) throw enoent(p, 'stat'); return { isFile: () => FS.isFile(cx.sp, f), isDirectory: () => !FS.isFile(cx.sp, f), size: (cx.sp.fs[f] || '').length }; }, unlink: async p => { delete cx.sp.fs[P(p)]; } };
+    const fs = { readFileSync: rd, writeFileSync: wr, appendFileSync: (p, d) => wr(p, (cx.sp.fs[P(p)] || '') + d), existsSync: p => FS.isFile(cx.sp, P(p)) || FS.isDir(cx.sp, P(p)), mkdirSync: p => FS.mkdir(cx.sp, P(p)), readdirSync: p => FS.list(cx.sp, P(p)).map(([n]) => n), promises: fsp };
+    const path = { join: (...a) => a.join('/').replace(/\/+/g, '/').split('/').reduce((o, x, i) => { if (x === '..') o.pop(); else if (x !== '.' || i === 0) o.push(x); return o; }, []).join('/') || '.', resolve: (...a) => a.reduce((b, x) => FS.resolve(b, x), cx.cwd), dirname: p => String(p).replace(/\/[^/]*$/, '') || '/',
+      basename: (p, e) => { const b = String(p).split('/').pop(); return e && b.endsWith(e) ? b.slice(0, -e.length) : b; }, extname: p => (/\.[^./]+$/.exec(String(p)) || [''])[0], sep: '/', delimiter: ':' };
+    const dotenv = { config: (o = {}) => { const f = P(o.path || '.env'); if (!FS.isFile(cx.sp, f)) return { error: enoent(f, 'open') }; const parsed = parseEnv(cx.sp.fs[f]); Object.entries(parsed).forEach(([k, v]) => { if (o.override || cx.env[k] === undefined) cx.env[k] = v; }); if (!o.quiet) cx.out(`[dotenv@17.2.3] injecting env (${Object.keys(parsed).length}) from ${o.path || '.env'} -- tip: ⚙️  write to custom object with { processEnv: myObject }`); return { parsed }; }, parse: parseEnv };
+    const util = { inspect: (v, o) => inspect(v), format: (...a) => fmt(a), promisify: f => (...a) => new Promise((res, rej) => f(...a, (e, r) => e ? rej(e) : res(r))) };
+    return { 'fs/promises': fsp, fs, path, dotenv, 'dotenv/config': (dotenv.config({ quiet: true }), dotenv), util, process: cx.process, os: { EOL: '\n', platform: () => 'linux', homedir: () => HOME, tmpdir: () => '/tmp' }, events: { EventEmitter: class EventEmitter { on() { return this; } emit() { return false; } } } };
+  }
+  function makeCx(sp, cwd, io, deno) {
+    const cx = { sp, cwd, out: io.out, err: io.err, deno, timers: new Map(), cache: {}, env: { HOME, USER: 'user', PATH: '/usr/local/bin:/usr/bin:/bin', SHELL: '/bin/bash', NODE_ENV: undefined } };
+    // the SAP Cloud SDK for AI loads .env from the working directory with dotenv
+    const envf = FS.resolve(cwd, '.env'); if (FS.isFile(sp, envf)) Object.assign(cx.env, Object.fromEntries(Object.entries(parseEnv(sp.fs[envf])).filter(([k]) => cx.env[k] === undefined)));
+    cx.process = { env: cx.env, argv: ['/usr/local/bin/node'], cwd: () => cx.cwd, chdir: d => { cx.cwd = FS.resolve(cx.cwd, d); }, platform: 'linux', version: NODEV, versions: { node: NODEV.slice(1) }, exit: c => { throw Object.assign(new Error('process.exit'), { exitCode: c || 0 }); }, exitCode: 0,
+      stdout: { write: s => { cx.out(String(s).replace(/\n$/, '')); return true; } }, stderr: { write: s => { cx.err(String(s).replace(/\n$/, '')); return true; } }, on: () => cx.process, nextTick: (f, ...a) => Promise.resolve().then(() => f(...a)), hrtime: Object.assign(() => [0, 0], { bigint: () => BigInt(Math.round(performance.now() * 1e6)) }) };
+    cx.console = { log: (...a) => cx.out(fmt(a)), info: (...a) => cx.out(fmt(a)), debug: (...a) => cx.out(fmt(a)), warn: (...a) => cx.err(fmt(a)), error: (...a) => cx.err(fmt(a)), dir: v => cx.out(inspect(v)), table: v => cx.out(inspect(v)), time: () => {}, timeEnd: () => {}, group: () => {}, groupEnd: () => {}, assert: (c, ...a) => { if (!c) cx.err('Assertion failed' + (a.length ? ': ' + fmt(a) : '')); } };
+    // timers the program starts keep it alive, as in Node.js
+    cx.setTimeout = (f, ms, ...a) => { const id = setTimeout(() => { cx.timers.delete(id); try { f(...a); } catch (e) { cx.fail(e); } }, ms); cx.timers.set(id, 't'); return id; };
+    cx.clearTimeout = id => { clearTimeout(id); cx.timers.delete(id); };
+    cx.setInterval = (f, ms, ...a) => { const id = setInterval(() => { try { f(...a); } catch (e) { cx.fail(e); } }, Math.max(ms || 0, 10)); cx.timers.set(id, 'i'); return id; };
+    cx.clearInterval = id => { clearInterval(id); cx.timers.delete(id); };
+    cx.fail = e => { cx.uncaught = cx.uncaught || e; };
+    cx.builtins = builtins(cx); cx.sdk = null;
+    if (deno) cx.Deno = { version: { deno: DENOV, v8: '14.0.365.4', typescript: '5.9.2' }, cwd: () => cx.cwd, env: { get: k => cx.env[k], set: (k, v) => { cx.env[k] = v; }, toObject: () => Object.assign({}, cx.env) },
+      readTextFile: async p => cx.builtins.fs.readFileSync(p), readTextFileSync: p => cx.builtins.fs.readFileSync(p), writeTextFile: async (p, d, o) => { const f = FS.resolve(cx.cwd, p); FS.write(sp, f, (o && o.append ? sp.fs[f] || '' : '') + d); }, writeTextFileSync: (p, d) => cx.builtins.fs.writeFileSync(p, d),
+      readDir: async function* (p) { for (const [n, k] of FS.list(sp, FS.resolve(cx.cwd, p))) yield { name: n, isFile: k !== 'dir', isDirectory: k === 'dir' }; }, mkdir: async p => FS.mkdir(sp, FS.resolve(cx.cwd, p)), remove: async p => { delete sp.fs[FS.resolve(cx.cwd, p)]; }, exit: c => cx.process.exit(c), args: [] };
+    return cx;
+  }
+  const NODE_BUILTIN = /^(node:)?(fs|fs\/promises|path|util|process|os|events)$/;
+  function requireFrom(cx, fromFile) {
+    return name => {
+      const n = String(name).replace(/^npm:/, '').replace(/^(@[^/]+\/[^@/]+|[^@/]+)@[^/]+/, '$1'); // npm:@sap-ai-sdk/orchestration@2 -> @sap-ai-sdk/orchestration
+      if (NODE_BUILTIN.test(n)) return cx.builtins[n.replace(/^node:/, '')];
+      if (/^jsr:|^https?:/.test(n)) throw new Error(`Module not found "${name}". MyBTP's dev space has no internet access for modules; use the npm packages of the SAP Cloud SDK for AI.`);
+      if (/^\.{0,2}\//.test(n)) return loadFile(cx, FS.resolve(fromFile.replace(/\/[^/]*$/, ''), n));
+      const pkg = n.startsWith('@') ? n.split('/').slice(0, 2).join('/') : n.split('/')[0];
+      const known = ['dotenv', '@sap-ai-sdk/ai-api', '@sap-ai-sdk/orchestration', '@sap-ai-sdk/document-grounding', '@sap-ai-sdk/foundation-models'];
+      // an installed package: in node_modules of the nearest package.json (npm install), or any npm: import in the Deno kernel
+      const root = FS.projectOf(cx.sp, fromFile) || FS.projectOf(cx.sp, cx.cwd + '/x');
+      const inst = root && BAS.installedOf(cx.sp, root)[pkg];
+      if (!inst && !(cx.deno && /^npm:/.test(name))) { const e = new Error(cx.deno ? `Could not find a matching package for 'npm:${pkg}' in the node_modules directory. Ensure you have all your JSR and npm dependencies listed in your deno.json or package.json, then run \`deno install\`. Alternatively, turn on auto-install by specifying \`"nodeModulesDir": "auto"\` in your deno.json file, or import it with the npm: prefix.` : `Cannot find module '${name}'\nRequire stack:\n- ${fromFile}`); e.code = 'MODULE_NOT_FOUND'; throw e; }
+      if (pkg === 'dotenv') return n === 'dotenv/config' ? cx.builtins['dotenv/config'] : cx.builtins.dotenv;
+      if (known.includes(pkg)) { cx.sdk = cx.sdk || sdkOf(cx); return cx.sdk[pkg]; }
+      if (pkg === '@sap-ai-sdk/langchain') throw new Error('@sap-ai-sdk/langchain is not available in MyBTP yet: use @sap-ai-sdk/orchestration or the Python LangChain classes in a notebook.');
+      return {};
+    };
+  }
+  function loadFile(cx, f0) {
+    const f = [f0, f0 + '.ts', f0 + '.js', f0 + '.mjs', f0 + '/index.ts', f0 + '/index.js'].find(x => FS.isFile(cx.sp, x));
+    if (!f) { const e = new Error(`Cannot find module '${f0}'`); e.code = 'MODULE_NOT_FOUND'; throw e; }
+    if (cx.cache[f]) return cx.cache[f].exports;
+    if (/\.json$/.test(f)) return JSON.parse(cx.sp.fs[f]);
+    const module = { exports: {} }; cx.cache[f] = module;
+    const code = compile(cx.sp.fs[f], f);
+    const fn = new AsyncFunctionCtor('require', 'module', 'exports', '__filename', '__dirname', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', code);
+    module.p = fn(requireFrom(cx, f), module, module.exports, f, f.replace(/\/[^/]*$/, ''), cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno);
+    return module.exports;
+  }
+  const AsyncFunctionCtor = Object.getPrototypeOf(async function () {}).constructor;
+  const relLine = (e, f) => { const m = /<anonymous>:(\d+):(\d+)/.exec(e.stack || ''); return m ? `${f}:${Math.max(1, +m[1] - 2)}` : f; };
+  const errText = (e, f) => {
+    if (e instanceof SyntaxError && e.file) return `${e.file}:${e.loc ? e.loc.line : 1}\n\nSyntaxError: ${e.message}`;
+    const head = e.code === 'MODULE_NOT_FOUND' ? `node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: ${e.message}` : `${relLine(e, f)}\n\n${e.name || 'Error'}: ${e.message}\n    at ${f}`;
+    return head + (e.cause ? `\n  [cause]: ${inspect(e.cause, 1)}` : '') + `\n\nNode.js ${NODEV}`;
+  };
+
+  /* ---------- terminal: node, npx tsx, npx ts-node ---------- */
+  function runFile(kind) {
+    return (sp, t, a, io) => {
+      const args = a.filter(x => !/^--/.test(x)); const file = args[0];
+      if (!file) { io.out(kind === 'node' ? `Welcome to Node.js ${NODEV}.\nThe interactive REPL is not available in this practice dev space: run a file with node <file>.js.` : `tsx: run a TypeScript file: npx tsx <file>.ts`); return io.fin(); }
+      const f = FS.resolve(t.cwd, file); const t0 = performance.now();
+      if (!FS.isFile(sp, f)) { io.errOut(kind === 'node' ? `node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '${f}'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js ${NODEV}` : `Error: Cannot find module '${f}'`); return io.fin(false); }
+      if (kind === 'node' && /\.(ts|mts|cts)$/.test(f) && !a.includes('--experimental-strip-types')) { io.errOut(`node:internal/modules/esm/get_format:218\n  throw new ERR_UNKNOWN_FILE_EXTENSION(ext, filepath);\n        ^\n\nTypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension ".ts" for ${f}\n\nNode.js ${NODEV}\n\nRun TypeScript with npx tsx ${file}`); return io.fin(false); }
+      if (kind !== 'node') { const root = FS.projectOf(sp, f); if (!(root && BAS.installedOf(sp, root)[kind])) io.out(`Need to install the following packages:\n${kind}@${kind === 'tsx' ? '4.20.6' : '10.9.2'}\nOk to proceed? (y) y\n`); }
+      const lines = []; let ok = true;
+      const cx = makeCx(sp, t.cwd, { out: s => { lines.push(s); io.out(s); }, err: s => { lines.push(s); io.errOut(s); } }, false);
+      let stopped = false; t.busy = { name: kind, stop: () => { stopped = true; cx.timers.forEach((k, id) => { clearTimeout(id); clearInterval(id); }); cx.timers.clear(); t.busy = null; io.out('^C'); io.fin(false); } };
+      const finish = () => { if (stopped) return; t.busy = null; if (cx.wrote && BAS.refreshTree) BAS.refreshTree(sp); save(); emit(); io.fin(ok); };
+      const emit = () => { if (window.PR) PR.emit('js-run', { file: f, how: kind, code: (sp.fs[f] || '').slice(0, 3000), ok, out: lines.join('\n').slice(0, 1500) }); };
+      sucrase().then(() => {
+        try { loadFile(cx, f); } catch (e) { ok = false; io.errOut(errText(e, f)); return finish(); }
+        Promise.resolve(cx.cache[f] && cx.cache[f].p).then(() => wait(), e => { if (e && e.exitCode != null) { ok = !e.exitCode; return finish(); } ok = false; io.errOut(errText(e, f)); finish(); });
+      }, e => { ok = false; io.errOut(e.message); finish(); });
+      // the program ends when its main code is done and no timer is left (a cap of two minutes keeps the terminal usable)
+      const wait = () => { if (cx.uncaught) { ok = false; io.errOut(errText(cx.uncaught, f)); return finish(); } if (!cx.timers.size || performance.now() - t0 > 120000) return finish(); setTimeout(wait, 100); };
+    };
+  }
+  BAS.extCmd = BAS.extCmd || {};
+  BAS.extCmd.node = runFile('node'); BAS.extCmd.tsx = runFile('tsx'); BAS.extCmd['ts-node'] = runFile('ts-node');
+  BAS.extCmd.deno = (sp, t, a, io) => { if (a[0] === '--version' || a[0] === '-v') { io.out(`deno ${DENOV} (stable, release, x86_64-unknown-linux-gnu)\nv8 14.0.365.4\ntypescript 5.9.2`); return io.fin(); } if (a[0] === 'jupyter') { io.out(a.includes('--install') ? '✅ Deno kernelspec installed successfully at /home/user/.local/share/jupyter/kernels/deno.' : 'Deno kernel: deno jupyter --install'); return io.fin(); } if (a[0] === 'run') return runFile('deno')(sp, t, a.slice(1), io); io.out('Usage: deno run <file>.ts | deno jupyter --install'); return io.fin(); };
+
+  /* ---------- the Deno kernel for notebooks ---------- */
+  // top-level names a cell declares, so the next cells see them (like Deno's REPL)
+  function topNames(code) {
+    const names = new Set(); let d = 0; let i = 0; const n = code.length;
+    while (i < n) {
+      const c = code[i];
+      if (c === '/' && code[i + 1] === '/') { while (i < n && code[i] !== '\n') i++; continue; }
+      if (c === '/' && code[i + 1] === '*') { i = code.indexOf('*/', i + 2); if (i < 0) break; i += 2; continue; }
+      if (c === '"' || c === "'" || c === '`') { const q = c; i++; while (i < n && code[i] !== q) { if (code[i] === '\\') i++; i++; } i++; continue; }
+      if (c === '{' || c === '(' || c === '[') { d++; i++; continue; } if (c === '}' || c === ')' || c === ']') { d--; i++; continue; }
+      if (d === 0 && /[A-Za-z_$]/.test(c) && !/[\w$]/.test(code[i - 1] || '')) {
+        const m = /^(?:export\s+)?(?:(const|let|var)\s+([\s\S]*?)(?==|;|\n|$)|(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)|class\s+([A-Za-z_$][\w$]*))/.exec(code.slice(i, i + 400));
+        if (m) { if (m[2]) { const decl = m[2].replace(/:[^=,{}]*$/, ''); (decl.match(/[A-Za-z_$][\w$]*/g) || []).forEach(x => { if (!/^(as|of|in)$/.test(x)) names.add(x); }); } if (m[3]) names.add(m[3]); if (m[4]) names.add(m[4]); i += m[0].length; continue; }
+        const w = /^[\w$]+/.exec(code.slice(i)); i += w[0].length; continue;
+      }
+      i++;
+    }
+    return [...names];
+  }
+  const NB = BAS.jsKernel = { ctx: {} };
+  NB.reset = key => { delete NB.ctx[key]; };
+  NB.vars = key => { const k = NB.ctx[key]; if (!k) return []; return Object.entries(k.G).filter(([n]) => !/^_/.test(n)).map(([n, v]) => [n, Array.isArray(v) ? 'Array' : v === null ? 'null' : typeof v === 'object' ? (v.constructor && v.constructor.name) || 'Object' : typeof v, Array.isArray(v) ? String(v.length) : typeof v === 'string' ? String(v.length) : '', inspect(v, 1).slice(0, 80)]); };
+  NB.run = async (sp, path, src, out) => {
+    await sucrase();
+    const key = sp.id + ':' + path; const dir = path.replace(/\/[^/]*$/, '');
+    const k = NB.ctx[key] = NB.ctx[key] || { G: {}, n: 0, cx: makeCx(sp, dir, { out: s => k.out('stdout', s), err: s => k.out('stderr', s) }, true) };
+    k.out = out; k.cx.cwd = dir; const n = ++k.n;
+    const prev = Object.keys(k.G);
+    let code;
+    try { code = compile(src, `Cell In[${n}]`, true); } catch (e) { return { n, error: { ename: 'SyntaxError', evalue: e.message, traceback: [`Cell In[${n}]${e.loc ? ':' + e.loc.line : ''}`] } }; }
+    // names of earlier cells come in through G and go back after the run; the cell's own top-level names are added
+    const own = topNames(code);
+    const inNames = prev.filter(x => !own.includes(x));
+    const outNames = own;
+    const body = `let {${inNames.join(', ')}} = __G;\ntry {\n${code}\n;${outNames.map(x => `try { __G[${J(x)}] = ${x}; } catch (__e) {}`).join(' ')}\n} finally { ${inNames.map(x => `__G[${J(x)}] = ${x};`).join(' ')} }`;
+    const cx = k.cx;
+    try {
+      const fn = new AsyncFunctionCtor('__G', 'require', 'module', 'exports', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', '__filename', '__dirname', body);
+      await fn(k.G, requireFrom(cx, path), { exports: {} }, {}, cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, path, dir);
+      // let timers of the cell finish (polling loops), at most two minutes
+      const t0 = performance.now(); while (cx.timers.size && performance.now() - t0 < 120000) await new Promise(r => setTimeout(r, 100));
+      if (cx.uncaught) { const e = cx.uncaught; cx.uncaught = null; throw e; }
+      if (cx.wrote && BAS.refreshTree) { BAS.refreshTree(sp); cx.wrote = false; }
+      return { n };
+    } catch (e) {
+      const name = e && e.name || 'Error';
+      return { n, error: { ename: name === 'ErrorWithCause' ? 'ErrorWithCause' : name, evalue: e && e.message || String(e), traceback: [`Uncaught ${name}: ${e && e.message || e}`, ...(e && e.cause ? [`  [cause]: ${inspect(e.cause, 1)}`] : []), `    at Cell In[${n}]`] } };
+    }
+  };
+})();
