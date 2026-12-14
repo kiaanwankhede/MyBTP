@@ -174,6 +174,9 @@
     /* your own Ollama server (serving template ollama): SAP's nginx routes in front of Ollama */
     if (seg[1] === 'inference' && seg[2] === 'deployments' && window.OLLAMA) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
       if (c && (c.executable === 'ollama' || c.scenario === 'ollama')) { if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`); return OLLAMA.route(d, method, '/' + seg.slice(4).join('/'), body); } }
+    /* SAP RPT-1 (executable aicore-sap): /predict and /predict_parquet (rpt.js) */
+    if (seg[1] === 'inference' && seg[2] === 'deployments' && window.RPT) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
+      if (c && /^sap-rpt/.test((c.params || {}).modelName || '')) { if (d.status !== 'RUNNING') return err(404, `Deployment ${d.id} is ${d.status}, not RUNNING`); return RPT.route(d, c, method, '/' + seg.slice(4).join('/'), body); } }
     if (seg[1] === 'inference' && seg[2] === 'deployments' && /\/(chat\/completions|embeddings)$/.test(p)) {
       const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return err(404, 'No deployment with this ID in this resource group. Check the AI-Resource-Group header.');
       if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);

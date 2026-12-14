@@ -164,7 +164,23 @@
           return { data, getEmbedding: (i = 0) => (data.data[i] || {}).embedding, getEmbeddings: () => data.data.map(x => x.embedding) }; }
       },
     };
-    return { '@sap-ai-sdk/ai-api': ai, '@sap-ai-sdk/document-grounding': dg, '@sap-ai-sdk/orchestration': orch, '@sap-ai-sdk/foundation-models': fm };
+    // SAP RPT-1 (@sap-ai-sdk/rpt, beta): predict on a deployment of sap-rpt-1-small / -large
+    const b64of = async blob => { const u = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+    const rpt = {
+      RptClient: class RptClient {
+        constructor(o = {}) { this.o = typeof o === 'string' ? { modelName: o } : o; }
+        dep() { return findDep(this.o.resourceGroup || 'default', 'foundation-models', this.o.modelName || 'sap-rpt-1-small', this.o.deploymentId); }
+        base() { const k = keyOf(); return `${k.serviceurls.AI_API_URL.replace(/\/$/, '')}/v2/inference/deployments/${this.dep().id}`; }
+        async predictWithoutSchema(data) { return call('POST', '/predict', data, { 'AI-Resource-Group': this.o.resourceGroup || 'default' }, this.base()); }
+        async predictWithSchema(schema, data) { const ds = {}; (schema || []).forEach(c => { ds[c.name] = { dtype: c.dtype }; }); return call('POST', '/predict', Object.assign({}, data, { data_schema: ds }), { 'AI-Resource-Group': this.o.resourceGroup || 'default' }, this.base()); }
+        async predictParquet(o = {}) { if (!o.file || typeof o.file.arrayBuffer !== 'function') throw new TypeError('predictParquet: file must be a Blob or File with the parquet content');
+          const k = keyOf(); const url = this.base() + '/predict_parquet'; const b64 = await b64of(o.file);
+          const body = { __multipart: [{ name: 'file', file: { name: o.file.name || 'data.parquet', type: o.file.type || 'application/vnd.apache.parquet', b64 } }, { name: 'prediction_config', value: J(o.prediction_config || {}) }].concat(o.index_column ? [{ name: 'index_column', value: o.index_column }] : []).concat(o.parse_data_types != null ? [{ name: 'parse_data_types', value: String(o.parse_data_types) }] : []) };
+          const r = AIC.request({ method: 'POST', url, headers: { Authorization: 'Bearer ' + token(k), 'AI-Resource-Group': this.o.resourceGroup || 'default' }, body, via: 'js-sdk' });
+          if (r.status >= 400 || !r.status) throw new ErrorWithCause(`Request failed with status code ${r.status}.`, { status: r.status, response: { status: r.status, data: r.body } }); return r.body; }
+      },
+    };
+    return { '@sap-ai-sdk/ai-api': ai, '@sap-ai-sdk/document-grounding': dg, '@sap-ai-sdk/orchestration': orch, '@sap-ai-sdk/foundation-models': fm, '@sap-ai-sdk/rpt': rpt };
   }
 
   /* ---------- the runtime: one per program run or notebook ---------- */
@@ -199,6 +215,8 @@
     cx.builtins = builtins(cx); cx.sdk = null;
     if (deno) cx.Deno = { version: { deno: DENOV, v8: '14.0.365.4', typescript: '5.9.2' }, cwd: () => cx.cwd, env: { get: k => cx.env[k], set: (k, v) => { cx.env[k] = v; }, toObject: () => Object.assign({}, cx.env) },
       readTextFile: async p => cx.builtins.fs.readFileSync(p), readTextFileSync: p => cx.builtins.fs.readFileSync(p), writeTextFile: async (p, d, o) => { const f = FS.resolve(cx.cwd, p); FS.write(sp, f, (o && o.append ? sp.fs[f] || '' : '') + d); }, writeTextFileSync: (p, d) => cx.builtins.fs.writeFileSync(p, d),
+      readFile: async p => { const f = FS.resolve(cx.cwd, String(p)); if (!FS.isFile(sp, f)) throw Object.assign(new Error(`No such file or directory (os error 2): readfile '${p}'`), { name: 'NotFound' }); const v = sp.fs[f]; return BAS.isBin(v) ? BAS.binBytes(v) : new TextEncoder().encode(v); },
+      stat: async p => { const f = FS.resolve(cx.cwd, String(p)); if (!FS.isFile(sp, f) && !FS.isDir(sp, f)) throw Object.assign(new Error(`No such file or directory (os error 2): stat '${p}'`), { name: 'NotFound' }); const v = sp.fs[f] || ''; return { isFile: FS.isFile(sp, f), isDirectory: !FS.isFile(sp, f), size: BAS.isBin(v) ? Math.floor((v.length - BAS.BIN.length) * 3 / 4) - ((v.match(/=+$/) || [''])[0].length) : new TextEncoder().encode(v).length, mtime: new Date() }; },
       readDir: async function* (p) { for (const [n, k] of FS.list(sp, FS.resolve(cx.cwd, p))) yield { name: n, isFile: k !== 'dir', isDirectory: k === 'dir' }; }, mkdir: async p => FS.mkdir(sp, FS.resolve(cx.cwd, p)), remove: async p => { delete sp.fs[FS.resolve(cx.cwd, p)]; }, exit: c => cx.process.exit(c), args: [] };
     return cx;
   }
@@ -210,16 +228,39 @@
       if (/^jsr:|^https?:/.test(n)) throw new Error(`Module not found "${name}". MyBTP's dev space has no internet access for modules; use the npm packages of the SAP Cloud SDK for AI.`);
       if (/^\.{0,2}\//.test(n)) return loadFile(cx, FS.resolve(fromFile.replace(/\/[^/]*$/, ''), n));
       const pkg = n.startsWith('@') ? n.split('/').slice(0, 2).join('/') : n.split('/')[0];
-      const known = ['dotenv', '@sap-ai-sdk/ai-api', '@sap-ai-sdk/orchestration', '@sap-ai-sdk/document-grounding', '@sap-ai-sdk/foundation-models'];
+      const known = ['dotenv', '@sap-ai-sdk/ai-api', '@sap-ai-sdk/orchestration', '@sap-ai-sdk/document-grounding', '@sap-ai-sdk/foundation-models', '@sap-ai-sdk/rpt'];
       // an installed package: in node_modules of the nearest package.json (npm install), or any npm: import in the Deno kernel
       const root = FS.projectOf(cx.sp, fromFile) || FS.projectOf(cx.sp, cx.cwd + '/x');
       const inst = root && BAS.installedOf(cx.sp, root)[pkg];
-      if (!inst && !(cx.deno && /^npm:/.test(name))) { const e = new Error(cx.deno ? `Could not find a matching package for 'npm:${pkg}' in the node_modules directory. Ensure you have all your JSR and npm dependencies listed in your deno.json or package.json, then run \`deno install\`. Alternatively, turn on auto-install by specifying \`"nodeModulesDir": "auto"\` in your deno.json file, or import it with the npm: prefix.` : `Cannot find module '${name}'\nRequire stack:\n- ${fromFile}`); e.code = 'MODULE_NOT_FOUND'; throw e; }
+      if (!inst && !(cx.deno && (/^npm:/.test(name) || known.includes(pkg) || pkg === '@sap-cloud-sdk/resilience'))) { const e = new Error(cx.deno ? `Could not find a matching package for 'npm:${pkg}' in the node_modules directory. Ensure you have all your JSR and npm dependencies listed in your deno.json or package.json, then run \`deno install\`. Alternatively, turn on auto-install by specifying \`"nodeModulesDir": "auto"\` in your deno.json file, or import it with the npm: prefix.` : `Cannot find module '${name}'\nRequire stack:\n- ${fromFile}`); e.code = 'MODULE_NOT_FOUND'; throw e; }
       if (pkg === 'dotenv') return n === 'dotenv/config' ? cx.builtins['dotenv/config'] : cx.builtins.dotenv;
       if (known.includes(pkg)) { cx.sdk = cx.sdk || sdkOf(cx); return cx.sdk[pkg]; }
+      if (pkg === 'xlsx') return xlsxOf();
+      // @sap-cloud-sdk/resilience: the middleware options are accepted; MyBTP calls never time out or retry
+      if (pkg === '@sap-cloud-sdk/resilience') return { resilience: (o = {}) => Object.assign(fn => fn, { options: o }) };
       if (pkg === '@sap-ai-sdk/langchain') throw new Error('@sap-ai-sdk/langchain is not available in MyBTP yet: use @sap-ai-sdk/orchestration or the Python LangChain classes in a notebook.');
       return {};
     };
+  }
+  // npm xlsx (SheetJS), the parts SAP's RPT-1 notebook uses: read, utils.sheet_to_json / json_to_sheet / sheet_to_csv.
+  // MyBTP has no Excel parser: read() knows SAP's payment-delay-data.xlsx (by its content) and CSV text.
+  function xlsxOf() {
+    const fnv = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+    const toB64 = u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+    const fmtCell = v => v == null ? '' : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : String(v);
+    const csvRows = t => { const r = (window.AIC && AIC.os && AIC.os.csv) ? AIC.os.csv(t) : t.split('\n').map(l => l.split(',')); const h = r.shift() || []; return { cols: h, rows: r.filter(x => x.some(v => v !== '')) }; };
+    const read = (data, o = {}) => { const u = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : typeof data === 'string' && o.type === 'base64' ? Uint8Array.from(atob(data), c => c.charCodeAt(0)) : null;
+      const D = window.RPT_DATA;
+      if (u && D && fnv(toB64(u)) === D.xlsxHash) return { SheetNames: [D.sheet], Sheets: { [D.sheet]: { __cols: D.cols, __rows: D.rows } } };
+      const text = typeof data === 'string' && o.type !== 'base64' ? data : u ? new TextDecoder().decode(u) : '';
+      if (u && u[0] === 0x50 && u[1] === 0x4b) throw new Error("MyBTP's xlsx stand-in reads only SAP's payment-delay-data.xlsx of the RPT-1 tutorial (and CSV text); a real Excel parser runs in Node.js or Deno on your machine.");
+      const c = csvRows(text); return { SheetNames: ['Sheet1'], Sheets: { Sheet1: { __cols: c.cols, __rows: c.rows } } }; };
+    const utils = {
+      sheet_to_json: (ws, o = {}) => { if (ws.__json) return ws.__json.map(r => Object.assign({}, r)); return ws.__rows.map(r => Object.fromEntries(ws.__cols.map((c, i) => { const v = r[i]; return [c, v == null || v === '' ? (o.defval !== undefined ? o.defval : undefined) : o.raw === false ? fmtCell(v) : v]; }).filter(([, v]) => v !== undefined))); },
+      json_to_sheet: arr => ({ __json: arr }),
+      sheet_to_csv: ws => { const rows = ws.__json || utils.sheet_to_json(ws, { raw: false, defval: '' }); const cols = [...new Set(rows.flatMap(r => Object.keys(r)))]; const q = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }; return [cols.map(q).join(','), ...rows.map(r => cols.map(c => q(r[c])).join(','))].join('\n'); },
+    };
+    return { read, readFile: () => { throw new Error('XLSX.readFile: use Deno.readFile and XLSX.read in MyBTP'); }, utils, __esModule: false };
   }
   function loadFile(cx, f0) {
     const f = [f0, f0 + '.ts', f0 + '.js', f0 + '.mjs', f0 + '/index.ts', f0 + '/index.js'].find(x => FS.isFile(cx.sp, x));

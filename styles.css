@@ -4070,6 +4070,11 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .ap-kv td { padding: .1rem .2rem; border-top: 1px solid var(--sapList_BorderColor, #eee); }
 .ap-kv input:not([type=checkbox]) { width: 100%; box-sizing: border-box; border: 0; background: transparent; padding: .3rem; color: var(--sapTextColor); }
 .ap-kv input:not([type=checkbox]):focus { outline: 1px solid var(--sapBrandColor); }
+.ap-mp { table-layout: fixed; }
+.ap-mp th:nth-child(1) { width: 1.8rem; } .ap-mp th:nth-child(2) { width: 30%; } .ap-mp th:nth-child(3) { width: 5.2rem; } .ap-mp th:nth-child(5) { width: 1.8rem; }
+.ap-mp select { width: 100%; min-width: 4.6rem; padding: .25rem; }
+.ap-mp td:nth-child(4) { overflow: hidden; }
+.ap-mp .ap-mpf { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; word-break: break-all; }
 .ap-x { cursor: pointer; color: var(--sapContent_LabelColor); }
 .ap-row { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; } .ap-row label { width: 6rem; color: var(--sapContent_LabelColor); }
 .ap-row input { flex: 1; border: 1px solid var(--sapField_BorderColor, #bfbfbf); border-radius: .25rem; padding: .35rem; background: var(--sapField_Background); color: var(--sapTextColor); }

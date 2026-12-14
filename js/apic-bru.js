@@ -28,6 +28,7 @@
     if (bm === 'json') { body.mode = 'json'; body.json = raw('body:json'); }
     else if (bm === 'formUrlEncoded' || bm === 'form-urlencoded') { body.mode = 'formUrlEncoded'; body.formUrlEncoded = dict((get('body:form-urlencoded') || { body: [] }).body); }
     else if (bm === 'text') { body.mode = 'text'; body.text = raw('body:text'); }
+    else if (bm === 'multipartForm' || bm === 'multipart-form') { body.mode = 'multipartForm'; body.multipartForm = dict((get('body:multipart-form') || { body: [] }).body).map(x => { const f = /^@file\((.*)\)$/.exec(x.value.trim()); return f ? Object.assign(x, { type: 'file', path: f[1], fileName: f[1].split('/').pop() }) : Object.assign(x, { type: 'text' }); }); }
     const am = mi.auth || 'none'; let auth = { mode: am === 'inherit' ? 'inherit' : 'none' };
     if (am === 'bearer') auth = { mode: 'bearer', bearer: { token: (dict((get('auth:bearer') || { body: [] }).body).find(x => x.name === 'token') || {}).value || '' } };
     if (am === 'basic') { const d = Object.fromEntries(dict((get('auth:basic') || { body: [] }).body).map(x => [x.name, x.value])); auth = { mode: 'basic', basic: { username: d.username || '', password: d.password || '' } }; }
@@ -95,7 +96,8 @@
   /* ---------- a folder of files -> collection ---------- */
   // files: [{ path: 'Collection/sub/req.bru', text }]
   function fromFiles(files) {
-    const fs = files.filter(f => /\.(bru|ya?ml|json)$/i.test(f.path)).map(f => ({ path: f.path.replace(/\\/g, '/'), text: f.text }));
+    const bins = {}; files.filter(f => f.b64).forEach(f => { bins[f.path.replace(/\\/g, '/')] = f; }); // data files next to the requests (@file(...) parts)
+    const fs = files.filter(f => !f.b64 && /\.(bru|ya?ml|json)$/i.test(f.path)).map(f => ({ path: f.path.replace(/\\/g, '/'), text: f.text }));
     if (!fs.some(f => /\.(bru|ya?ml)$/i.test(f.path))) throw new Error('No .bru or .yml files in this folder: choose the folder of a Bruno collection');
     const rootFile = fs.find(f => /(^|\/)bruno\.json$/.test(f.path)) || fs.find(f => /(^|\/)opencollection\.ya?ml$/.test(f.path));
     const prefix = rootFile ? rootFile.path.replace(/[^/]*$/, '') : (fs[0].path.match(/^[^/]*\//) || [''])[0];
@@ -107,14 +109,17 @@
       parts.forEach(pt => { key += (key ? '/' : '') + pt; if (!folders[key]) { const f = { type: 'folder', name: pt, items: [], seq: 999 }; cur.items.push(f); folders[key] = f; } cur = folders[key]; }); return cur; };
     fs.forEach(f => {
       if (!f.path.startsWith(prefix) || f === rootFile) return; const rel = f.path.slice(prefix.length);
-      if (/^environments\//.test(rel)) { const n = rel.replace(/^environments\//, '').replace(/\.(bru|ya?ml)$/, ''); envs.push(/\.bru$/.test(rel) ? parseBruEnv(f.text, n) : parseYmlEnv(f.text, n)); return; }
+      if (/^environments\//.test(rel)) { const n = rel.replace(/^environments\//, '').replace(/\.(bru|ya?ml|json)$/, ''); envs.push(/\.(bru|json)$/.test(rel) ? parseBruEnv(f.text, n.replace(/\.json$/, '')) : parseYmlEnv(f.text, n)); return; }
       if (!/\.(bru|ya?ml)$/i.test(rel) || /(^|\/)collection\.bru$/.test(rel)) return;
       const it = /\.bru$/.test(rel) ? parseBru(f.text) : parseYml(f.text);
       if (it.folder) { if (/(^|\/)folder\.(bru|ya?ml)$/.test(rel)) { const fo = folderOf(rel.replace(/[^/]*$/, 'x')); if (fo !== root && it.meta.name) fo.name = it.meta.name; if (fo !== root && it.meta.seq) fo.seq = +it.meta.seq; } return; }
+      ((it.request.body || {}).multipartForm || []).filter(x => x.type === 'file' && x.path).forEach(x => { const dir = f.path.replace(/[^/]*$/, ''); const want = (dir + x.path).split('/').reduce((o, pt) => { if (pt === '..') o.pop(); else if (pt !== '.' && pt !== '') o.push(pt); return o; }, []).join('/'); const b = bins[want] || bins[want.replace(/^\//, '')];
+        if (b) Object.assign(x, { b64: b.b64, size: b.size, contentType: b.type || '' }); });
       folderOf(rel).items.push(it);
     });
     const sort = items => { items.sort((x, y) => (x.type === 'folder') - (y.type === 'folder') || (x.seq || 0) - (y.seq || 0) || String(x.name).localeCompare(y.name)); items.forEach(x => { if (x.items) sort(x.items); }); };
-    sort(root.items); return { name, version: '1', items: root.items, environments: envs };
+    const envOut = []; envs.forEach(e => { const i = envOut.findIndex(x => x.name === e.name); if (i < 0) envOut.push(e); else if (e.variables.length > envOut[i].variables.length) envOut[i] = e; }); // SAP's RPT collection has the same environment as .bru and .json
+    sort(root.items); return { name, version: '1', items: root.items, environments: envOut };
   }
   window.APIC_BRU = { fromFiles, parseBru, parseYml, yaml };
 })();

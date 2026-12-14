@@ -38,6 +38,8 @@
     streamlit: { v: '1.52.0', mods: ['streamlit'], deps: ['pandas', 'numpy', 'pillow', 'altair', 'protobuf', 'tornado', 'pyarrow'] }, 'streamlit-mic-recorder': { v: '0.0.8', mods: ['streamlit_mic_recorder'], deps: ['streamlit'] },
     pillow: { v: '11.3.0', real: ['pillow'] }, altair: { v: '5.5.0', mods: [] }, protobuf: { v: '6.33.0', mods: [] }, tornado: { v: '6.5.2', mods: [] }, pyarrow: { v: '21.0.0', mods: [] },
     // installed for real from Pyodide
+    // pure-Python wheels that Pyodide does not ship: installed for real from PyPI with micropip
+    openpyxl: { v: '3.1.5', pypi: ['openpyxl==3.1.5'], deps: ['et-xmlfile'] }, 'et-xmlfile': { v: '2.0.0', pypi: ['et_xmlfile==2.0.0'] }, tabulate: { v: '0.9.0', pypi: ['tabulate==0.9.0'] },
     pandas: { v: '2.3.3', real: ['pandas'], deps: ['numpy'] }, numpy: { v: '2.2.5', real: ['numpy'] }, matplotlib: { v: '3.8.4', real: ['matplotlib'], deps: ['numpy'] },
     'scikit-learn': { v: '1.7.0', real: ['scikit-learn'], deps: ['numpy', 'scipy'] }, scipy: { v: '1.14.1', real: ['scipy'], deps: ['numpy'] },
     pydantic: { v: '2.12.5', mods: [] }, openai: { v: '1.99.9', mods: [] }, httpx: { v: '0.28.1', mods: [] },
@@ -73,11 +75,17 @@
   function writePkg(py, mod) {
     Object.entries(window.PY_SDK.files).forEach(([p, src]) => { if (p === mod + '.py' || p.startsWith(mod + '/')) { const f = '/mybtp/site/' + p; py.FS.mkdirTree(f.replace(/\/[^/]*$/, '')); py.FS.writeFile(f, src); } });
   }
+  async function pypiInstall(list) { const need = list.filter(x => !(K.loaded || (K.loaded = {}))['pypi:' + x]); if (!need.length || !K.py) return;
+    if (!K.loaded.micropip) { await K.py.loadPackage(['micropip'], { messageCallback: () => {} }); K.loaded.micropip = true; }
+    if (!window.PY_WHEELS) await loadScript('js/py-wheels.js');
+    const urls = need.map(x => { const w = window.PY_WHEELS[x]; if (!w) return x; const f = '/tmp/wheels/' + w.file; K.py.FS.mkdirTree('/tmp/wheels'); K.py.FS.writeFile(f, Uint8Array.from(atob(w.b64), c => c.charCodeAt(0))); return 'emfs:' + f; });
+    await K.py.runPythonAsync(`import micropip\nawait micropip.install(${JSON.stringify(urls)}, deps=False)`); need.forEach(x => { K.loaded['pypi:' + x] = true; }); }
   async function syncPkgs(sp) {
     const py = K.py; const st = pyState(sp); K.written = K.written || {};
     const want = []; Object.keys(st.pkgs).forEach(n => { const d = DISTS[n]; if (d && d.real) want.push(...d.real); if (d && d.mods) d.mods.forEach(m => { if (!K.written[m]) { writePkg(py, m); K.written[m] = true; } }); });
     const need = want.filter(x => !(K.loaded || (K.loaded = {}))[x]);
     if (need.length) { await py.loadPackage(need, { messageCallback: () => {} }); need.forEach(x => { K.loaded[x] = true; }); }
+    await pypiInstall(Object.keys(st.pkgs).flatMap(n => (DISTS[n] && DISTS[n].pypi) || []));
     py.runPython('import importlib; importlib.invalidate_caches()');
   }
   const BOOT = `
@@ -279,6 +287,7 @@ def _mybtp_new_ns():
     todo.filter(x => !x.top && !x.unknown).forEach(x => print(st.pkgs[x.n] ? `Requirement already satisfied: ${x.n} in /home/user/.local/lib/python3.14/site-packages (from ${reqs[0].replace(/[<>=\[].*$/, '')}) (${st.pkgs[x.n]})` : `Collecting ${x.n} (from ${normName(reqs[0])})`));
     if (!fresh.length) return true;
     if (fresh.some(x => x.d.real) && K.py) { try { await K.py.loadPackage(fresh.filter(x => x.d.real).flatMap(x => x.d.real), { messageCallback: () => {} }); fresh.filter(x => x.d.real).forEach(x => x.d.real.forEach(r => { (K.loaded = K.loaded || {})[r] = true; })); } catch (e) { print('ERROR: ' + e.message, true); return false; } }
+    if (fresh.some(x => x.d.pypi) && K.py) { try { await pypiInstall(fresh.filter(x => x.d.pypi).flatMap(x => x.d.pypi)); } catch (e) { print('ERROR: ' + e.message, true); return false; } }
     print(`Installing collected packages: ${fresh.map(x => x.n).join(', ')}`);
     fresh.forEach(x => { st.pkgs[x.n] = (x.v || x.d.v); }); save();
     print(`Successfully installed ${fresh.map(x => `${x.n}-${(x.v || x.d.v)}`).join(' ')}`);

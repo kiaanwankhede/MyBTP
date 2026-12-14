@@ -3069,6 +3069,62 @@ test('practice: inference observability and batch consumption (SAP Bruno collect
   await send('Get Batch Details'); await send('List Batch Jobs'); await h.expect(/deleted/.test(await send('Delete Batch Job')), 'deleted');
   open = await prOpen(p, 'ai-core-genaihub-batch-consumption'); await h.expect(open.join() === 'Get the input files', 'batch steps done, open: ' + open);
 });
+test('practice: SAP RPT-1 (Bruno collection with a parquet file, Python notebook with the Excel file)', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  const ID = 'ai-core-genaihub-sap-rpt-model-usage';
+  await h.go('#/cockpit/sa/sa-ai/instances'); await p.evaluate(id => PR.start(id, 'bruno'), ID); await h.wait(300); await h.go('#/api-client'); await h.wait(800);
+  const send = async (n, w = 700) => { await p.locator(`.ap-r[data-req="${n}"]`).last().click(); await h.wait(250); await p.locator('#apSend').click(); await h.wait(w); return p.locator('.ap-rb').innerText(); };
+  const setVar = (n, v) => p.evaluate(([n, v]) => { const c = S.apic.cols[S.apic.cols.length - 1]; const e = c.envs.find(e => e.uid === c.env) || c.envs[0]; let x = e.variables.find(x => x.name === n); if (!x) e.variables.push(x = { name: n, value: '', enabled: true }); x.value = v; save(); render(); }, [n, v]);
+  await p.evaluate(() => APIC.openFiles(APIC_SAP_COLS.rpt)); await h.wait(500);
+  await h.expect(await p.evaluate(() => { const c = S.apic.cols[S.apic.cols.length - 1]; const it = c.items.find(i => i.name === 'predict_parquet'); return it && it.request.body.mode === 'multipartForm' && it.request.body.multipartForm.some(f => f.type === 'file' && f.b64); }), 'collection: predict_parquet is multipart with the parquet file');
+  await p.locator('.ap-r[data-req="get_token"]').first().click(); await h.wait(300);
+  await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500);
+  await h.expect(/access_token/.test(await send('get_token')), 'token (camelCase variables filled)');
+  await send('create_configuration'); const cid = await p.evaluate(() => S.ai.configs.filter(c => /sap-rpt-1-small/.test(JSON.stringify(c))).pop().id);
+  await setVar('configurationId', cid); await send('create_deployment'); const did = await p.evaluate(() => S.ai.deployments.slice(-1)[0].id); await setVar('deploymentId', did);
+  await h.expect(/404|not running|RUNNING/i.test(await send('predict_parquet')), 'predict before the deployment runs is refused');
+  await h.wait(12000);
+  const r = JSON.parse(await send('predict_parquet', 1200));
+  await h.expect(r.metadata.num_query_rows === 31 && r.metadata.num_predictions === 62 && r.predictions[0]['Transaction ID'] === 'TXN AZT67X0T' && r.predictions[0]['Risk Score'][0].prediction === 'High' && Math.abs(r.predictions[0]['Days Late'][0].prediction - 21.3) < 1, 'parquet predictions: ' + JSON.stringify(r.predictions[0]).slice(0, 200));
+  let open = await prOpen(p, ID); await h.expect(open.length === 0, 'bruno steps done, open: ' + open);
+  // Python path: SAP's notebook cells with the Excel file (openpyxl and tabulate come from the bundled wheels)
+  await p.evaluate(id => PR.start(id, 'py'), ID); await h.wait(300); await h.go('#/cockpit/sa/sa-ai/instances'); await h.wait(300);
+  const xlsx = fs.readFileSync(path.join(__dirname, '..', 'practice', 'sap-rpt', 'payment-delay-data.xlsx')).toString('base64');
+  await nbOpen(h, p, 'rpt1_python_sdk.ipynb', { 'creds.json': JSON.stringify(K, null, 2) });
+  await p.evaluate(b64 => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, '/home/user/projects/genai-practice/payment-delay-data.xlsx', BAS.BIN + b64); save(); render(); }, xlsx);
+  await h.expect(/Successfully installed/.test(await nbRun(h, p, 'pip install ai-core-sdk sap-ai-sdk-gen pandas tabulate openpyxl')), 'pip install');
+  await nbRun(h, p, `import json, os
+from ai_core_sdk.ai_core_v2_client import AICoreV2Client
+with open('creds.json') as f:
+    credCF = json.load(f)
+os.environ['AICORE_AUTH_URL'] = credCF['url'] + '/oauth/token'
+os.environ['AICORE_CLIENT_ID'] = credCF['clientid']
+os.environ['AICORE_CLIENT_SECRET'] = credCF['clientsecret']
+os.environ['AICORE_BASE_URL'] = credCF["serviceurls"]["AI_API_URL"] + "/v2"
+os.environ['AICORE_RESOURCE_GROUP'] = "default"
+ai_core_client = AICoreV2Client(base_url=os.environ['AICORE_BASE_URL'], auth_url=os.environ['AICORE_AUTH_URL'], client_id=os.environ['AICORE_CLIENT_ID'], client_secret=os.environ['AICORE_CLIENT_SECRET'])`);
+  const shape = await nbRun(h, p, `import pandas as pd
+df = pd.read_excel('payment-delay-data.xlsx', dtype=str).fillna('')
+INDEX_COLUMN, TARGET_REG, TARGET_CLS, PREDICT_TOKEN = 'Transaction ID', 'Days Late', 'Risk Score', '[PREDICT]'
+context_mask = (df[TARGET_REG] != PREDICT_TOKEN) & (df[TARGET_REG] != '') & (df[TARGET_CLS] != PREDICT_TOKEN) & (df[TARGET_CLS] != '')
+predict_mask = (df[TARGET_REG] == PREDICT_TOKEN) | (df[TARGET_CLS] == PREDICT_TOKEN)
+context_df = df[context_mask].copy().reset_index(drop=True)
+predict_df = df[predict_mask].copy().reset_index(drop=True)
+print(df.shape, len(context_df), len(predict_df))`);
+  await h.expect(/\(500, 22\) 469 31/.test(shape), 'read_excel and split: ' + shape);
+  const pred = await nbRun(h, p, `from gen_ai_hub.proxy.native.sap.models import RPTRequest, PredictionConfig, TargetColumn
+from gen_ai_hub.proxy.native.sap.client import RPTClient
+from tabulate import tabulate
+all_rows = context_df.to_dict(orient='records') + predict_df.to_dict(orient='records')
+body = RPTRequest(prediction_config=PredictionConfig(target_columns=[TargetColumn(name=TARGET_REG, task_type='regression', prediction_placeholder=PREDICT_TOKEN), TargetColumn(name=TARGET_CLS, task_type='classification', prediction_placeholder=PREDICT_TOKEN)]), index_column=INDEX_COLUMN, rows=all_rows)
+response = RPTClient().predict(body=body, model_name='sap-rpt-1-small')
+results = [{INDEX_COLUMN: r[INDEX_COLUMN], 'Predicted Days Late': r[TARGET_REG][0].prediction, 'Predicted Risk Score': r[TARGET_CLS][0].prediction, 'Risk Score Confidence': round(r[TARGET_CLS][0].confidence, 4)} for r in response.predictions]
+print(len(results))
+print(tabulate(results[:2], headers='keys', tablefmt='grid'))
+pd.DataFrame(results).to_csv('rpt1_predictions.csv', index=False)`);
+  await h.expect(/^31/.test(pred.trim()) && /TXN AZT67X0T/.test(pred) && /\+-+\+/.test(pred), 'RPTClient predictions: ' + pred.slice(0, 200));
+  open = await prOpen(p, ID); await h.expect(open.length === 0, 'python steps done, open: ' + open);
+});
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });
