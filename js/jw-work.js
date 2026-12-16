@@ -204,5 +204,17 @@
   }
   function learnBox() { return `<div style="padding:1rem 1.5rem 0">${learn('<b>Joule Work</b> has three areas: <b>Conversations</b> (chat with Joule and @assistants), <b>Spaces</b> (dashboards Joule builds from your intent, made of sections and cards) and <b>Develop</b> (the new Joule Studio). Layout from SAP\'s design-system pages; the cards use this browser\'s dummy data.', 'guess')}</div>`; }
 
-  Products['joule-studio'] = { title: 'Joule Work', shell: 'jw', homeHash: `${base}/develop`, page };
+  // user › Settings: General and Develop (CLI Authorization with the personal Sign-in URL for jl login)
+  function settingsDlg() {
+    const { d, close } = dialogShell('Settings', 'wide'); let tab = 'Develop';
+    const draw = () => {
+      d.innerHTML = `<div class="jw-set"><div class="jw-setn">${['General', 'Develop'].map(x => `<a class="${x === tab ? 'on' : ''}" data-t="${x}">${x}</a>`).join('')}</div><div class="jw-setb">${tab === 'General' ? '<h3>General</h3><p><b>Language:</b> English</p><p><b>Theme:</b> SAP Horizon Morning</p><p><b>Time zone:</b> browser default</p>' : `<h3>CLI Authorization</h3><p class="jw-small">Use this Sign-in URL to log in with the Joule Studio CLI: <code>jl login '&lt;Sign-in URL&gt;'</code>. Keep it private: it identifies you.</p><div style="display:flex;gap:.5rem;align-items:center"><ui5-input id="jwCliUrl" readonly value="${esc(JLCLI.signUrl())}" style="flex:1"></ui5-input><ui5-button id="jwCliCopy" icon="copy">Copy</ui5-button></div>`}</div></div><div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="jwSetX">Close</ui5-button></div>`;
+      $$('.jw-setn a', d).forEach(a => { a.onclick = () => { tab = a.dataset.t; draw(); }; }); $('#jwSetX', d).onclick = close;
+      if ($('#jwCliCopy', d)) $('#jwCliCopy', d).onclick = () => { copy(JLCLI.signUrl()); if (window.PR) PR.emit('jw-settings', { what: 'cli-url' }); };
+      if (tab === 'Develop' && window.PR) PR.emit('jw-settings', { what: 'develop' });
+    };
+    draw();
+  }
+  JW.settingsDlg = settingsDlg;
+  Products['joule-studio'] = { title: 'Joule Work', shell: 'jw', homeHash: `${base}/develop`, page, profileMenu: () => window.JLCLI ? [{ label: 'Settings', icon: 'action-settings', fn: settingsDlg }] : [] };
 })();

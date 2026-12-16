@@ -2794,7 +2794,7 @@ test('bas: deno notebook and npx tsx with the SAP Cloud SDK for AI (practice jav
   await nbRun(h, p, "import { buildAzureContentSafetyFilter } from '@sap-ai-sdk/orchestration';\nconst inputFilter = buildAzureContentSafetyFilter('input', { hate: 'ALLOW_SAFE_LOW', violence: 'ALLOW_SAFE_LOW' });\nconst outputFilter = buildAzureContentSafetyFilter('output', { hate: 'ALLOW_SAFE', violence: 'ALLOW_SAFE' });");
   const ans = await nbRun(h, p, "import { OrchestrationClient } from '@sap-ai-sdk/orchestration';\nconst orchestrationClient = new OrchestrationClient({\n  promptTemplating: { model: { name: 'gpt-4o', params: { temperature: 0 } }, prompt: { template: [\n    { role: 'system', content: 'You are a customer support assistant. Analyze the sentiment of the user request provided and return whether the sentiment is positive, neutral, or negative.' },\n    { role: 'user', content: 'Please analyze the sentiment of the following support request: {{ ?support_text }}' }] } },\n  translation: translationConfig, masking: { masking_providers: [maskingProvider] }, filtering: { input: { filters: [inputFilter] }, output: { filters: [outputFilter] } }\n}, { resourceGroup: 'default' });\nconst response = await orchestrationClient.chatCompletion({ placeholderValues: { support_text: txtContent } });\nconsole.log(response.getContent());");
   await h.expect(/negativ\b/.test(ans), 'German sentiment answer: ' + ans.slice(0, 160));
-  const err = await nbRun(h, p, "import { Nope } from '@sap-ai-sdk/foundation-models';");
+  const err = await nbRun(h, p, "import { Nope } from '@sap-ai-sdk/langchain-nope';");
   await h.expect(/Cannot find module|not found|Could not find a matching package/i.test(err), 'missing package error: ' + err.slice(0, 160));
   const open = await prOpen(p, 'ai-core-orchestration-consumption-opt-v2'); await h.expect(!open.length, 'javascript path steps done, open: ' + open);
 });
@@ -3489,6 +3489,60 @@ test('practice: joule studio intent batch 4 (balance confirmations, budget varia
     ['Product TG11 has only 500 pieces in stock. Prioritize the deliveries.', 'Approve the plan'], ['Delivery batch plan for TG11', 'Backorder', 'Plan approved']);
   await run('build-a-supplier-performance-assistant-agent', 'Supplier Performance Assistant', 'Create an AI agent that monitors supplier performance, identifies at-risk suppliers, and recommends approved alternative suppliers using procurement data from SAP system.',
     ['Which suppliers are currently trending toward risk?'], ['trending toward risk', 'PureChem AG']);
+});
+test('practice: joule studio intent batch 5 (sales assistant v2, performance goals, cable roll, closing advisor, supplier disruption with jl CLI)', async (h, p) => {
+  await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
+  const sol = name => p.evaluate(n => S.js.solutions.filter(x => x.name === n).pop(), name);
+  const waitPhase = async (name, ph, ms = 20000) => { for (let t = 0; t < ms; t += 300) { const s = await sol(name); if (s && s.phase >= ph && !s.busy) return s; await h.wait(300); } throw new Error(name + ' did not reach phase ' + ph); };
+  const tryIt = async (t, w = 500) => { await p.locator('#jwTryIn').fill(t); await p.locator('#jwTryIn').press('Enter'); await h.wait(w); };
+  const start = async id => { await p.evaluate(id => PR.start(id), id); await h.wait(300); };
+  const done = async id => { const open = await prOpen(p, id); await h.expect(open.length === 0, id + ' steps done, open: ' + open); };
+  const run = async (id, name, intent, tries, expect) => {
+    await start(id); await h.go('#/joule-studio/develop'); await h.wait(500);
+    await p.locator('ui5-button.jw-tcreate[data-t="Agent"]').click(); await h.wait(500);
+    await p.locator('#jwName input').fill(name); await p.locator('#jwIntent textarea').fill(intent); await p.locator('#jwQuick').click(); await p.locator('#jwOk').click(); await h.wait(1500);
+    await h.has('Business Goals & Success Criteria'); await p.locator('.jw-qo').first().click(); await p.locator('.jw-submit').last().click();
+    let s = await waitPhase(name, 5);
+    await h.go(`#/joule-studio/develop/${s.id}/solution`); await h.wait(500);
+    await p.locator('.jw-seg a', { hasText: 'Design' }).click(); await h.wait(400); await h.has('Agent Configurations');
+    await p.locator('#jwGenEval').click(); s = await waitPhase(name, 5); await h.wait(300);
+    await h.go(`#/joule-studio/develop/${s.id}/testing`); await h.wait(400); await p.locator('#jwTestSol').click(); await waitPhase(name, 5); await h.wait(300);
+    await h.go(`#/joule-studio/develop/${s.id}/solution`); await h.wait(400); await p.locator('.jw-seg a', { hasText: 'Try' }).click(); await h.wait(300);
+    for (const t of tries) await tryIt(t);
+    for (const e of expect) await h.has(e);
+    await done(id);
+  };
+  await run('build-an-ai-sales-assistant-agent', 'AI Sales Assistant', 'AI-powered discount strategy suggestion agent that analyzes customer orders, pipeline and margin targets from SAP Sales Cloud and SAP S/4HANA Cloud, providing sales reps with contextualized discount recommendations.',
+    ['Recommend discount strategy for customer Best Run SAP Company'], ['Best Run']);
+  await run('build-performance-goals-recommendations-agent', 'Performance and Goals Recommendations', 'Please create an agent. The agent should interact with a sales representative in a step-by-step manner to help them create meaningful quarterly development objectives from CRM territory data and SuccessFactors goals.',
+    ['What are you responsible for?', 'Help me create my goals for Q1 2027', 'I choose goals 1, 3 and 5', 'Confirm'], ['quarterly development goals', 'WEST-03', 'goals created in SAP SuccessFactors']);
+  await run('cable-roll-optimizer-agent', 'Cable Roll Optimizer', 'Create an agent that should optimize cable roll selection for manufacturing work orders to minimize offcut waste, reading work orders and batch stock from SAP S/4HANA.',
+    ['What cable requirements can you help me optimise?', 'Optimise work order 1000235', 'Approve'], ['Work order 1000235', 'Approved.']);
+  await run('financial-closing-advisor-agent', 'Financial Closing Advisor', 'Please create an agent. The agent should support financial controllers during the financial closing cycle by monitoring the status, priority, and sequence of all closing tasks in the SAP Financial Closing Cockpit.',
+    ['Which closing tasks should I work on next?', 'Why is the foreign currency valuation blocked?'], ['Recommended next closing activities', 'Root cause']);
+  // supplier disruption: jl CLI + opencode in the BAS terminal
+  const ID = 'build-a-supplier-disruption-response-agent-on-sap'; await start(ID);
+  await h.go('#/joule-studio/develop'); await h.wait(400); await p.evaluate(() => JW.settingsDlg()); await h.wait(400);
+  await p.locator('.jw-setn a', { hasText: 'Develop' }).click(); await h.wait(300); await h.has('CLI Authorization', 'dlg'); await p.locator('#jwCliCopy').click(); await h.wait(300); await p.locator('#jwSetX').click(); await h.wait(300);
+  await h.go('#/bas/manager'); await h.wait(600); const sid = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id); await h.go('#/bas/' + sid); await h.wait(900);
+  const D = '/home/user/projects/supplier-agent';
+  await basTerm(p, 'mkdir -p ' + D, 500); await basTerm(p, 'cd ' + D, 500); await basTerm(p, 'jl --help', 700); await basTerm(p, 'jl version', 600);
+  await basTerm(p, "jl login 'https://wrong.example/x'", 800); await h.expect((await basOut(p)).includes('401'), 'wrong URL gives 401');
+  await basTerm(p, `jl login '${await p.evaluate(() => JLCLI.signUrl())}'`, 2500); await basTerm(p, 'jl init opencode', 2500);
+  await basTerm(p, 'opencode --auto', 1500);
+  await basTerm(p, 'I am a procurement manager. Our key supplier in Taiwan announced a production halt due to a factory fire. Build an agent that triages open purchase orders and scheduling agreements. FastTrack.', 6000);
+  await basTerm(p, 'Continue with PRD', 2500); await basTerm(p, 'Create specification', 2500); await basTerm(p, 'Execute specification', 6000);
+  await h.expect(await p.evaluate(D => !!S.build.devSpaces.find(s => s.name === 'MyDevSpace').fs[D + '/solution.yaml'], D), 'solution.yaml written');
+  await p.evaluate(D => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const f = D + '/assets/supplier-disruption-agent/asset.yaml'; BAS.fs.write(sp, f, sp.fs[f].replace(/container:\n/, 'container:\n  env:\n    - name: IBD_TESTING\n      value: "1"\n')); save(); }, D);
+  await basTerm(p, 'deploy the agent', 4000); await h.expect((await basOut(p)).includes('mock data'), 'deployed in mock mode');
+  await basTerm(p, "Use Joule to send a 'hi' to my agent.", 2500); await h.expect((await basOut(p)).includes('Supplier Disruption Response Agent'), 'agent says hi');
+  await basTerm(p, '/exit', 600);
+  const s = await sol('Supplier Disruption Response Agent'); await h.expect(s && s.cli, 'solution deployed from the CLI');
+  await basTerm(p, `jl a2a message "Our supplier in Taiwan has announced a factory fire. The disruption started on 2024-03-01. What purchase orders and scheduling agreements are at risk?" --solution ${s.id} --asset supplier-disruption-agent`, 2500);
+  await h.expect((await basOut(p)).includes('M1'), 'triage report in the terminal');
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
+  await h.go(`#/joule-studio/develop/${s.id}/solution`); await h.wait(500); await h.has('Supplier Disruption Response Agent');
+  await done(ID);
 });
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

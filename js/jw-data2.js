@@ -309,6 +309,117 @@
     },
   });
 
+  /* ---------- batch 5 ---------- */
+  // Performance and Goals Recommendations (build-performance-goals-recommendations-agent)
+  const GOALS = [['Pipeline', 'Grow qualified pipeline in territory WEST-03 to € 1.8 M by end of Q1 2027'], ['Pipeline', 'Convert 6 of the 14 open leads into opportunities'], ['Activity', 'Hold 20 customer meetings with the top 10 managed accounts'], ['Activity', 'Run 2 solution workshops with accounts that have no open opportunity'], ['Growth', 'Close € 450 K of new business (Q4 2026 actual: € 380 K)'], ['Growth', 'Win 2 new logos in the mid-market segment']];
+  D.add('goals', {
+    intent: 'A step-by-step agent that helps a sales representative create quarterly development goals: it reads territory data from the CRM (managed accounts, leads, open opportunities, historical sales) and the rep\'s profile and existing goals from SAP SuccessFactors, recommends goal options across pipeline, activity and growth, and creates the confirmed goals in SAP SuccessFactors.',
+    re: /quarterly development objectives|goals recommendations|performance and goals|goal plan/i, title: 'Performance and Goals Recommendations Agent', short: 'quarterly goal recommendations for sales reps from CRM and SuccessFactors data',
+    problem: 'Sales reps write quarterly goals from memory. Goals are vague, not grounded in territory data, and typed into SuccessFactors by hand.',
+    context: 'Maps to "Recruit to Retire", phase "Develop to Grow": performance and goal management (SAP SuccessFactors Performance & Goals) with territory data from the CRM (SAP Sales Cloud).',
+    goals: [['Territory data read', 'Accounts, leads, open opportunities and history per quarter.'], ['Goals recommended', 'Options across pipeline, activity and growth.'], ['Goals confirmed', 'The rep selects and refines them in a conversation.'], ['Goals created', 'Written to SAP SuccessFactors only after explicit confirmation.']],
+    proc: ['Recruit to Retire', [['Develop to Grow (generic)', [['Manage performance and goals (BPS-389)', ['Goal Management, Performance Management']]]]]],
+    fit: [['Territory data', 'SAP Sales Cloud', 'sap.c4c:apiResource:opportunity:v1', '', '', '', 'No'], ['Goal plans', 'SAP SuccessFactors', 'sap.sf:apiResource:Goal_Management:v1', '', '', '', 'No'], ['Recommendation dialogue', '—', '', '', '', '', 'Yes']],
+    fitPct: 90, bizq: BIZ(['Every rep has 4–6 data-based goals per quarter', 'Cut goal-setting time by 70%', 'No baseline yet']),
+    mcp: [['CRM Territory MCP', 'Accounts, leads, opportunities, sales history', ['get_territory_metrics']], ['SuccessFactors Goal Plan MCP', 'Read and create goals', ['get_goals', 'create_goal']], ['Employee Profile MCP', 'Rep profile', ['get_employee_profile']]],
+    tools: [['get_territory_metrics', 'Territory metrics', 'Quarterly aggregation from the CRM'], ['get_goals', 'Existing goals', 'SuccessFactors goal plan'], ['recommend_goals', 'Goal options', 'Pipeline, activity, growth'], ['create_goal', 'Create goals', 'Only after explicit confirmation']],
+    skills: ['goal-coaching'], data: 'territory_data.py', dataNote: 'Simulated territory WEST-03 and rep profile',
+    prompts: ['What are you responsible for?', 'Help me create my goals for Q1 2027', 'I choose goals 1, 3 and 5', 'Confirm'], tests: 37, owner: 'Sales Enablement',
+    answer(t, text, s) {
+      if (/responsible for|who are you/.test(t)) return ['I help you, a sales representative, create meaningful **quarterly development goals**. Step by step I: 1) read your territory from the CRM (managed accounts, leads, open opportunities, past sales), 2) read your profile and existing goals in SAP SuccessFactors, 3) recommend goals for **pipeline, activity and growth**, 4) refine them with you, and 5) create them in SuccessFactors once you confirm. I never write goals without your confirmation.', []];
+      if (/confirm|yes, create|create them/.test(t) && s.goalSel) { const ids = s.goalSel.map((g, i) => 'GOAL-' + (88120 + i)); s.goalDone = ids; return [`**${ids.length} goals created in SAP SuccessFactors** (goal plan "Sales Q1 2027"):\n\n` + s.goalSel.map((g, i) => `- ${ids[i]} · ${GOALS[g][0]}: ${GOALS[g][1]}`).join('\n'), ['create_goal']]; }
+      const nums = (t.match(/\b[1-6]\b/g) || []).map(Number); if (/choose|select|take|pick/.test(t) && nums.length) { s.goalSel = nums.map(n => n - 1); return [`You picked:\n\n` + s.goalSel.map(g => `- **${GOALS[g][0]}:** ${GOALS[g][1]}`).join('\n') + '\n\nShall I create these goals in SAP SuccessFactors? Reply **Confirm**.', ['recommend_goals']]; }
+      if (/goal|objective|quarter/.test(t)) return [`**Your territory WEST-03 (Q4 2026)**\n\n${SIM}\n\n` + tbl(['Metric', 'Value'], [['Managed accounts', '27'], ['Leads in territory', '14'], ['Open opportunities', '9 (€ 1.2 M)'], ['Closed won Q4 2026', '€ 380 K (quota € 420 K)'], ['Existing goals in SuccessFactors', '2 (both from Q3, completed)']]) + `\n\n**Recommended goals for Q1 2027:**\n\n` + GOALS.map((g, i) => `${i + 1}. **${g[0]}:** ${g[1]}`).join('\n') + '\n\nWhich ones do you want? (e.g. "I choose goals 1, 3 and 5")', ['get_territory_metrics', 'get_goals', 'recommend_goals']];
+      return null;
+    },
+  });
+
+  // Cable Roll Optimizer (cable-roll-optimizer-agent)
+  const WO = [['1000234', 'CBL-NYY-3X2.5', 180, 'NYY-J 3x2.5 mm², VDE certified', '1710/0001'], ['1000235', 'CBL-NYY-5X10', 420, 'NYY-J 5x10 mm²', '1710/0001']];
+  const ROLLS = [['B-77101', 'CBL-NYY-3X2.5', '1710/0001', 250, 'valid'], ['B-77102', 'CBL-NYY-3X2.5', '1710/0001', 195, 'valid'], ['B-77103', 'CBL-NYY-3X2.5', '1710/0002', 500, 'valid'], ['B-88201', 'CBL-NYY-5X10', '1710/0001', 150, 'valid'], ['B-88202', 'CBL-NYY-5X10', '1710/0001', 120, 'expired'], ['B-88203', 'CBL-NYY-5X10', '1710/0002', 300, 'valid'], ['B-88204', 'CBL-NYY-5X10', '1710/0003', 280, 'valid']];
+  const optimize = w => {
+    const ok = ROLLS.filter(r => r[1] === w[1] && r[4] === 'valid');
+    const opts = ok.map(r => [r]).concat(ok.flatMap((x, i) => ok.slice(i + 1).map(y => [x, y]))).map(rs => ({ rolls: rs, waste: rs.reduce((a, r) => a + r[3], 0) - w[2] })).filter(o => o.waste >= 0);
+    return opts.sort((x, y) => x.waste - y.waste || x.rolls.length - y.rolls.length)[0];
+  };
+  D.add('cable', {
+    intent: 'An agent that optimizes cable roll selection for manufacturing work orders to minimize offcut waste: it reads work order requirements and batch stock from SAP S/4HANA, recommends the single roll or combination of rolls with minimum waste, proposes stock transfer orders for rolls at other locations, and changes SAP data only after planner approval.',
+    re: /cable roll|offcut|cutting stock/i, title: 'Cable Roll Optimizer', short: 'cable roll selection with minimum offcut waste',
+    problem: 'Planners pick cable rolls by hand. The wrong roll leaves long offcuts that are scrapped, and rolls at other locations or with expired certificates are overlooked.',
+    context: 'Maps to "Plan to Fulfill", phase "Make to Inspect": production order execution, batch management and stock transfers (SAP S/4HANA PP, MM/WM).',
+    goals: [['Requirement read', 'Cable material, length, specification and location of the work order.'], ['Stock checked', 'Batch stock across all storage locations, certificates and expiry.'], ['Optimal rolls', 'Single roll or combination with minimum waste (cutting stock engine).'], ['Approved STO', 'Stock transfer order only after planner approval.']],
+    proc: ['Plan to Fulfill', [['Make to Inspect (generic)', [['Execute production (BPS-520)', ['Production Order Management, Batch Management']], ['Transfer stock (BPS-527)', ['Stock Transfer Order']]]]]],
+    fit: [['Work order requirements', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_PRODUCTION_ORDER_2_SRV:v1', '', '', '', 'No'], ['Batch stock and STO', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_MATERIAL_STOCK_SRV:v1', '', '', '', 'No'], ['Cutting stock optimisation', '—', '', '', '', '', 'Yes']],
+    fitPct: 92, bizq: BIZ(['Reduce cable offcut waste by 30%', 'Cut roll selection time to under 5 minutes', 'Zero use of expired or uncertified rolls']),
+    mcp: [['sap-s4-productionorder-mcp-server', 'Production Order API (PP), read-only', ['get_work_order']], ['sap-s4-batchstock-mcp-server', 'Batch Stock & STO API (MM/WM): read stock, create STO on approval', ['get_batch_stock', 'create_sto']]],
+    tools: [['get_work_order', 'Work order', 'Material, length, specification'], ['get_batch_stock', 'Batch stock', 'All locations; certificate and expiry'], ['optimize_rolls', 'Cutting stock engine', 'Deterministic; waste threshold 15 %'], ['create_sto', 'Stock transfer order', 'Only after planner approval']],
+    skills: ['roll-optimisation'], data: 'cable_data.py', dataNote: 'Simulated work orders and 7 cable rolls in 3 locations',
+    prompts: ['What cable requirements can you help me optimise?', 'Optimise work order 1000234', 'Optimise work order 1000235', 'Approve'], tests: 44, owner: 'Production Planning',
+    answer(t, text, s) {
+      if (/what cable requirements|help me optimi/.test(t)) return ['I optimise **cable roll selection for work orders**. Give me a work order number and I will read the cable material, length and specification from SAP S/4HANA, check batch stock in all storage locations (certificate and expiry included) and recommend the roll or combination of rolls with the least offcut waste. If the best rolls are at another location I propose a **stock transfer order**, which I create only after you approve.', []];
+      if (/approv/.test(t) && s.cable) { const sto = '45000' + (81230 + (s.cable.n || 0)); return [s.cable.sto ? `**Approved.** Stock transfer order **${sto}** created for batch ${s.cable.sto} → ${s.cable.to}. Rolls reserved for work order ${s.cable.wo}. Audit log written.` : `**Approved.** Rolls reserved for work order ${s.cable.wo}. No stock transfer needed. Audit log written.`, s.cable.sto ? ['create_sto'] : []]; }
+      const w = find(WO, text);
+      if (w) { const b = optimize(w); const far = b.rolls.find(r => r[2] !== w[4]); s.cable = { wo: w[0], sto: far ? far[0] : '', to: w[4], n: (s.cable && s.cable.n || 0) + 1 };
+        return [`**Work order ${w[0]}:** ${w[2]} m of ${w[1]} (${w[3]}), location ${w[4]}\n\n${SIM}\n\n**Batch stock checked:**\n\n` + tbl(['Batch', 'Location', 'Length (m)', 'Certificate'], ROLLS.filter(r => r[1] === w[1]).map(r => [r[0], r[2], r[3], r[4] === 'valid' ? '✅ valid' : '❌ expired'])) +
+          `\n\n**Recommendation:** ${b.rolls.map(r => `${r[0]} (${r[3]} m, ${r[2]})`).join(' + ')}, offcut **${b.waste} m** (${(b.waste / w[2] * 100).toFixed(1)} %, threshold 15 %).${far ? `\n\nBatch ${far[0]} is at ${far[2]}: I propose a **stock transfer order** to ${w[4]}.` : ''}\n\nReply **Approve** to ${far ? 'create the stock transfer order' : 'reserve the rolls'}.`, ['get_work_order', 'get_batch_stock', 'optimize_rolls']]; }
+      return null;
+    },
+  });
+
+  // Financial Closing Advisor (financial-closing-advisor-agent)
+  const FC = [['T01', 'Post depreciation run', 'Completed', 'Anna Weber', '', 1], ['T02', 'Clear GR/IR account', 'In progress', 'Ben Okafor', 'T01', 2], ['T03', 'Run foreign currency valuation', 'Blocked', 'Carla Ruiz', 'T02', 2], ['T04', 'Post accruals', 'Pending', 'David Kim', '', 1], ['T05', 'Intercompany reconciliation', 'Pending', 'Eva Novak', 'T04', 3], ['T06', 'Balance carryforward check', 'Pending', 'Anna Weber', 'T03', 4]];
+  D.add('fca', {
+    intent: 'An agent that supports financial controllers during the closing cycle: it reads the status of all closing tasks from the SAP Financial Closing Cockpit, evaluates dependencies and priorities, recommends the next tasks in the right sequence with reasons, finds root causes of blocked tasks and suggests corrective actions, with configurable closing calendar, ownership, escalation thresholds and deadline alerts.',
+    re: /financial closing advisor|closing cycle|financial closing cockpit|closing tasks/i, title: 'Financial Closing Advisor', short: 'next closing tasks, dependencies and root causes of blocked tasks',
+    problem: 'Controllers track hundreds of closing tasks across systems. Blocked tasks and broken dependencies are found late, so the close slips.',
+    context: 'Maps to "Record to Report", phase "Close and Report": manage the financial close (SAP S/4HANA Cloud for advanced financial closing / Financial Closing Cockpit).',
+    goals: [['Status read', 'Completed, in-progress, blocked and pending tasks.'], ['Next tasks recommended', 'In dependency order with reasoning.'], ['Root cause found', 'For blocked tasks, with corrective actions.'], ['Alerts', 'Deadline proximity and escalation thresholds.']],
+    proc: ['Record to Report', [['Close and Report (generic)', [['Manage financial close (BPS-440)', ['Financial Closing, Closing Cockpit']]]]]],
+    fit: [['Closing task status', 'SAP S/4HANA Cloud for advanced financial closing', 'sap.s4:apiResource:API_FINCLOSING_TASK:v1', '', '', '', 'No'], ['Job logs for blocked tasks', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_APPLICATIONJOBLOG:v1', '', '', '', 'Partly'], ['Sequencing and root cause', '—', '', '', '', '', 'Yes']],
+    fitPct: 91, bizq: BIZ(['Close the books one day faster', 'No blocked task undetected for more than 4 hours', 'No baseline yet']),
+    mcp: [['Financial Closing Task MCP', 'Closing task list, status, dependencies', ['get_closing_tasks']], ['Application Job Log MCP', 'Job logs and errors', ['get_job_log']]],
+    tools: [['get_closing_tasks', 'Closing tasks', 'Status, owner, predecessor'], ['rank_next_tasks', 'Next tasks', 'Dependency graph + deadline proximity'], ['analyze_blocker', 'Root cause', 'Job log and predecessor check']],
+    skills: ['closing-sequence'], data: 'closing_data.py', dataNote: 'Simulated closing calendar Dec 2026, company code 1710',
+    prompts: ['Which closing tasks should I work on next?', 'Why is the foreign currency valuation blocked?', 'Show the status of all closing tasks'], tests: 35, owner: 'Financial Controlling',
+    answer(t) {
+      const ico = { Completed: '✅', 'In progress': '🔄', Blocked: '⛔', Pending: '⏳' };
+      if (/why|blocked|root cause/.test(t)) return [`**Root cause: T03 Run foreign currency valuation is blocked**\n\n${SIM}\n\n- Predecessor **T02 Clear GR/IR account** is still in progress (Ben Okafor).\n- Job log of the last valuation run: *exchange rate type M missing for USD→EUR on 2026-12-31*.\n\n**Corrective actions:**\n1. Ask Ben Okafor to finish T02 (due today 16:00).\n2. Maintain the USD/EUR rate for 2026-12-31 (rate type M).\n3. Restart T03; T06 can follow.`, ['get_closing_tasks', 'analyze_blocker']];
+      if (/next|work on|recommend|prioriti/.test(t)) return [`**Recommended next closing activities** (company code 1710, period 12/2026)\n\n${SIM}\n\n1. **T04 Post accruals** (David Kim): no open predecessor, unblocks T05; due in 1 day.\n2. **T02 Clear GR/IR account** (Ben Okafor): in progress; it blocks T03 and, through it, T06.\n3. **T05 Intercompany reconciliation**: after T04.\n\n⚠️ T03 is blocked. Ask me why to see the root cause.`, ['get_closing_tasks', 'rank_next_tasks']];
+      if (/status|all closing|tasks/.test(t)) return [`**Closing tasks, period 12/2026**\n\n${SIM}\n\n` + tbl(['Task', 'Status', 'Owner', 'Predecessor'], FC.map(f => [`${f[0]} ${f[1]}`, `${ico[f[2]]} ${f[2]}`, f[3], f[4] || '—'])), ['get_closing_tasks']];
+      return null;
+    },
+  });
+
+  // Supplier Disruption Response Agent (build-a-supplier-disruption-response-agent-on-sap), built with jl + opencode
+  D.SDIS = {
+    po: [['4500021340', 'Formosa Precision Components', 'TW', '2024-03-08', 182400], ['4500021355', 'Formosa Precision Components', 'TW', '2024-04-19', 36200], ['4500021361', 'Taipei Microtech Co.', 'TW', '2024-03-12', 48900], ['4500021377', 'Taipei Microtech Co.', 'TW', '2024-05-30', 12750], ['4500021390', 'Kyushu Wafer Ltd.', 'JP', '2024-03-06', 64300]],
+    sa: [['5500000812', 'Formosa Precision Components', 'TW', '2024-03-04', 95000], ['5500000815', 'Taipei Microtech Co.', 'TW', '2024-04-02', 21400]],
+  };
+  const sdScore = (r, d0) => { const days = Math.round((new Date(r[3]) - new Date(d0)) / 86400000); const pts = (days <= 14 ? 2 : 0) + (r[4] >= 50000 ? 2 : 0) + (r[2] === 'TW' ? 1 : 0); return [pts >= 4 ? 'HIGH' : pts >= 2 ? 'MEDIUM' : 'LOW', days]; };
+  D.add('sdis', {
+    intent: 'Supplier disruption response agent: retrieves open purchase orders and scheduling agreements of affected suppliers in SAP S/4HANA Public Cloud, scores each item HIGH / MEDIUM / LOW by delivery proximity, open value and geographic overlap, and labels every output [Confirmed Fact], [Assumption] or [Recommendation].',
+    re: /supplier disruption|factory fire|production halt/i, title: 'Supplier Disruption Response Agent', short: 'triage of purchase orders and scheduling agreements after a supplier disruption', simNote: false,
+    problem: 'When a key supplier stops production, procurement needs to know within minutes which open POs and scheduling agreements are at risk. Today this is a manual search across apps.',
+    context: 'Source to Pay (BPS-329 Manage supplier risk, BPS-340 Process purchase orders) in SAP S/4HANA Public Cloud.',
+    goals: [['M1 Intake', 'Event type, country and date confirmed.'], ['M2 Data', 'Open POs and scheduling agreement lines retrieved [Confirmed Fact].'], ['M3 Scoring', 'HIGH / MEDIUM / LOW with rationale; thresholds [Assumption].'], ['M4 Report', 'Consolidated report with [Recommendation] actions.']],
+    proc: ['Source to Pay', [['Source to Contract (generic)', [['Manage supplier risk (BPS-329)', ['Supplier Risk']]]], ['Procure to Receipt (generic)', [['Process purchase orders (BPS-340)', ['Purchase Order Management, Scheduling Agreements']]]]]],
+    fit: [['Open purchase orders', 'SAP S/4HANA Public Cloud', 'sap.s4:apiResource:CE_PURCHASEORDER_0001:v1', '', '', '', 'No'], ['Scheduling agreements', 'SAP S/4HANA Public Cloud', 'sap.s4:apiResource:API_SCHED_AGRMT_PROCESS_SRV:v1', '', '', '', 'No'], ['Risk scoring and labeled report', '—', '', '', '', '', 'Yes']],
+    tools: [['list_purchase_orders', 'Purchase orders', 'CE_PURCHASEORDER_0001'], ['list_scheduling_agreements', 'Scheduling agreements', 'API_SCHED_AGRMT_PROCESS_SRV'], ['score_risk', 'Risk scoring', 'Thresholds are [Assumption]']],
+    prompts: ['hi', 'Our supplier in Taiwan has announced a factory fire. The disruption started on 2024-03-01. What purchase orders and scheduling agreements are at risk?'], tests: 3,
+    answer(t, text, s) {
+      if (/^(hi|hello)\b/.test(t)) return ['Hi! I am the Supplier Disruption Response Agent. Tell me about a supplier disruption (event, country, start date) and I will triage the affected purchase orders and scheduling agreements.', []];
+      if (/fire|disruption|halt|at risk/.test(t)) {
+        if (s && s.cli && !s.mock) return ['⚠️ The S/4HANA MCP servers returned **503 Service Unavailable** (live mode). Set `IBD_TESTING: "1"` in the `env` block of `asset.yaml` and deploy again to use mock data.', ['list_purchase_orders']];
+        const d0 = (/(\d{4}-\d{2}-\d{2})/.exec(text) || [])[1] || '2024-03-01'; const country = /taiwan/i.test(text) ? 'TW' : 'TW';
+        const rows = D.SDIS.po.map(r => ['PO', r]).concat(D.SDIS.sa.map(r => ['SA', r])).filter(x => x[1][2] === country).map(x => { const [lvl, days] = sdScore(x[1], d0); return [x[0], x[1], lvl, days]; }).sort((a, b) => ['HIGH', 'MEDIUM', 'LOW'].indexOf(a[2]) - ['HIGH', 'MEDIUM', 'LOW'].indexOf(b[2]));
+        return [`**M1 Disruption intake confirmed** [Confirmed Fact]: event **factory fire**, country **Taiwan**, start **${d0}**. Beginning the triage sequence.\n\n**M2 SAP data retrieved** [Confirmed Fact]: ${rows.filter(r => r[0] === 'PO').length} open purchase orders and ${rows.filter(r => r[0] === 'SA').length} scheduling agreement lines from suppliers in Taiwan.\n\n**M3 Risk scoring** (thresholds [Assumption]: delivery within 14 days, open value ≥ € 50,000, same region):\n\n` +
+          tbl(['Risk', 'Document', 'Supplier', 'Next delivery', 'Open value', 'Rationale'], rows.map(r => [r[2], `${r[0]} ${r[1][0]} [Confirmed Fact]`, r[1][1], r[1][3], eur(r[1][4]), `${r[3]} days after start; ${r[1][4] >= 50000 ? 'high' : 'lower'} value; Taiwan`])) +
+          `\n\n**M4 Consolidated report**\n\n- [Recommendation] Contact Formosa Precision Components today about PO 4500021340 and SA 5500000812; request a recovery date.\n- [Recommendation] Check alternative sources from the preferred supplier list (CE_SUPPLIERLIST_0001) for the HIGH items.\n- [Assumption] Kyushu Wafer Ltd. (Japan) is not affected; geographic overlap only for Taiwan.`, ['list_purchase_orders', 'list_scheduling_agreements', 'score_risk']];
+      }
+      return null;
+    },
+  });
+
   // a pre-deployed solution for the Test step of joule-studio-bdc-agent-create (SAP's Agent Lab has it ready)
   D.seed2 = () => {
     const js = S.js; if (js.seeded2 || !window.JW || !JW._) return; js.seeded2 = 1; const X = JW._;
