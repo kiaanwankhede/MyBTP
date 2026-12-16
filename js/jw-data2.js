@@ -127,4 +127,104 @@
       return null;
     },
   });
+
+  /* ---------- Supplier Performance Assistant (joule-studio-spend-supplier-assistant) ---------- */
+  // supplier, name, category, on-time %, quality %, price variance %, risk, approved alternative
+  const SUP = [['17300001', 'Domestic US Supplier 1', 'Electronics', 96.2, 99.1, 1.2, 'Low', ''], ['17300002', 'Inlandslieferant DE 2', 'Packaging', 81.5, 94.0, 4.8, 'High', '17300005 Bavaria Pack GmbH'],
+    ['17300003', 'Precision Parts Ltd.', 'Machined parts', 88.0, 97.5, 2.1, 'Medium', '17300006 Midwest Machining Inc.'], ['17300004', 'Global Chem Corp.', 'Chemicals', 74.3, 91.2, 6.5, 'High', '17300007 PureChem AG'],
+    ['17300005', 'Bavaria Pack GmbH', 'Packaging', 97.8, 98.6, 0.4, 'Low', ''], ['17300006', 'Midwest Machining Inc.', 'Machined parts', 94.1, 98.9, 1.0, 'Low', ''], ['17300007', 'PureChem AG', 'Chemicals', 95.5, 98.2, 0.8, 'Low', '']];
+  const score = r => Math.round(r[3] * 0.4 + r[4] * 0.4 + Math.max(0, 100 - r[5] * 10) * 0.2);
+  D.add('supp', {
+    intent: 'An AI agent that monitors supplier performance (on-time delivery, quality, price variance), identifies at-risk suppliers, and recommends approved alternative suppliers using simulated procurement data.',
+    re: /supplier performance|at-risk suppliers|supplier risk|alternative suppliers/i,
+    title: 'Supplier Performance Assistant', short: 'supplier KPIs, at-risk suppliers and approved alternatives',
+    problem: 'Procurement teams find out too late that a supplier is slipping. KPI data sits in several reports, and finding an approved alternative takes manual research.',
+    context: 'Maps to "Source to Pay", phase "Source to Contract" and "Procure to Receipt": supplier evaluation, supplier risk and sourcing (SAP S/4HANA Sourcing and Procurement, SAP Ariba).',
+    goals: [['KPIs reviewed', 'On-time delivery, quality and price variance per supplier.'], ['Risk flagged', 'Suppliers below thresholds are marked Medium or High risk.'], ['Alternative proposed', 'An approved alternative supplier in the same category is recommended.']],
+    proc: ['Source to Pay', [['Source to Contract (generic)', [['Manage supplier performance (BPS-310)', ['Supplier Evaluation, Supplier Risk']]]], ['Procure to Receipt (generic)', [['Process purchase orders (BPS-320)', ['Purchase Order Management']]]]]],
+    fit: [['Read supplier evaluation scores', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_SUPPLIEREVALUATION:v1', '', '', '', 'Partly'], ['Read purchase order history', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_PURCHASEORDER_PROCESS_SRV:v1', '', '', '', 'No'], ['Recommend approved alternatives', '—', '', '', '', '', 'Yes']],
+    fitPct: 86, qs: [{ q: 'Which KPIs define supplier performance for you?', multi: true, opts: ['On-time delivery', 'Quality (defect rate)', 'Price variance', 'Other'] }, { q: 'When is a supplier at risk?', opts: ['On-time delivery below 85% or quality below 95%', 'Overall score below 85', 'Other'] }],
+    tools: [['get_supplier_kpis', 'Supplier KPIs', 'On-time, quality, price variance, score'], ['identify_at_risk_suppliers', 'Risk check', 'Thresholds: on-time < 85 %, quality < 95 %'], ['recommend_alternative_suppliers', 'Alternatives', 'Only approved suppliers of the same category']],
+    skills: ['supplier-risk'], data: 'procurement_data.py', dataNote: 'Simulated procurement data: 6 suppliers in 4 categories',
+    dataPy: 'SUPPLIERS = [\n' + SUP.map(r => `    {"supplier": "${r[0]}", "name": "${r[1]}", "category": "${r[2]}", "on_time_pct": ${r[3]}, "quality_pct": ${r[4]}, "price_variance_pct": ${r[5]}},`).join('\n') + '\n]\n',
+    prompts: ['review all suppliers and their KPI scores', 'Which suppliers are currently trending toward risk?', 'Recommend an alternative for Global Chem Corp.', 'Show the KPIs of supplier 17300002'],
+    tests: 34, owner: 'Procurement',
+    answer(t, text) {
+      const r = find(SUP, text);
+      if (r && /alternativ|replace|instead/.test(t)) return [r[7] ? `**Approved alternative for ${r[1]}** (${r[2]}): **${r[7]}**.\n\n${SIM}\n\nReason: ${r[1]} has on-time delivery ${r[3]} % and quality ${r[4]} %. The alternative scores ${score(SUP.find(x => r[7].startsWith(x[0])))} of 100 in the same category.` : `${r[1]} is not at risk; no alternative needed.`, ['get_supplier_kpis', 'recommend_alternative_suppliers']];
+      if (r) return [`**KPIs of ${r[1]} (${r[0]})**\n\n${SIM}\n\n` + tbl(['KPI', 'Value'], [['Category', r[2]], ['On-time delivery', r[3] + ' %'], ['Quality', r[4] + ' %'], ['Price variance', r[5] + ' %'], ['Score', score(r)], ['Risk', r[6]]]), ['get_supplier_kpis']];
+      if (/review all|all suppliers|kpi|scores|overview/.test(t)) return [`**Supplier performance overview**\n\n${SIM}\n\n` + tbl(['Supplier', 'Category', 'On-time', 'Quality', 'Price var.', 'Score', 'Risk'], SUP.map(x => [`${x[1]} (${x[0]})`, x[2], x[3] + ' %', x[4] + ' %', x[5] + ' %', score(x), (x[6] === 'High' ? '🔴 ' : x[6] === 'Medium' ? '🟠 ' : '🟢 ') + x[6]])) + `\n\n**${SUP.filter(x => x[6] === 'High').length} suppliers are at high risk.** Ask me for an approved alternative.`, ['get_supplier_kpis', 'identify_at_risk_suppliers']];
+      if (/risk|trend|slipping/.test(t)) return [`**Suppliers trending toward risk**\n\n${SIM}\n\n` + SUP.filter(x => x[6] !== 'Low').map(x => `- **${x[1]}** (${x[6]}): on-time ${x[3]} %, quality ${x[4]} %${x[7] ? ` → approved alternative: ${x[7]}` : ''}`).join('\n'), ['identify_at_risk_suppliers', 'recommend_alternative_suppliers']];
+      return null;
+    },
+  });
+
+  /* ---------- Invoice Exception Agent, n8n (create-invoice-exception-agent-with-n8n) ---------- */
+  D.add('invexc', {
+    intent: 'n8n workflow, triggered by a Joule Agent through a webhook, that reads blocked supplier invoices from SAP S/4HANA Cloud with the SAP MCP Client, lets an SAP Agent find the block reason across purchase order, goods receipt and supplier contract, and routes the findings to the AP clerk in SAP Task Center (SAP Human-in-the-Loop) before any release.',
+    re: /blocked supplier invoices|invoice exception agent|block reason/i,
+    title: 'Blocked Invoice Release Workflow', short: 'blocked supplier invoices: block-reason analysis and AP clerk approval',
+    assetName: 'blocked-invoice-release-workflow',
+    problem: 'AP teams manually investigate blocked supplier invoices in S/4HANA Cloud, cross-referencing POs, goods receipts and supplier contracts across multiple screens. Blocked invoices delay payment runs and risk late-payment penalties.',
+    context: 'Maps to "Source to Pay", phase "Invoice to Pay": process supplier invoices and manage payables exceptions. The root cause is one of three mismatches: PO price/quantity, missing goods receipt or supplier contract deviation.',
+    goals: [['Blocked invoices read', 'All blocked supplier invoices are read with the SAP MCP Client.'], ['Block reason found', 'An SAP Agent compares PO, goods receipt and supplier contract per invoice.'], ['AP clerk decides', 'The consolidated analysis goes to the AP clerk in SAP Task Center; nothing is released without approval.'], ['Caller answered', 'The workflow always responds to the Joule Agent, even when a step fails.']],
+    proc: ['Source to Pay', [['Invoice to Pay (generic)', [['Process supplier invoices (BPS-325)', ['Invoice Management, Invoice Verification']], ['Manage payables exceptions (BPS-327)', ['Accounts Payable Exception Handling']]]]]],
+    fit: [['Read blocked invoices', 'SAP S/4HANA Cloud (SAP MCP Client)', 'sap.s4:apiResource:API_SUPPLIERINVOICE_PROCESS_SRV:v1', 'sap.mcp:server:s4-supplier-invoice:v1', '1.0.0', '', 'No'], ['Analyze block reason', 'SAP Agent node', '', '', '', '', 'Partly'], ['AP clerk approval', 'SAP Task Center (Human-in-the-Loop)', '', '', '', 'sap.afc:apiResource:TaskProviderV2:v1', 'No'], ['Release invoice', 'SAP S/4HANA Cloud (SAP MCP Client)', 'sap.s4:apiResource:API_SUPPLIERINVOICE_PROCESS_SRV:v1', '', '', '', 'No']],
+    fitPct: 91, sol: 'n8n Workflow: Blocked Invoice Release', solDesc: 'An n8n workflow with a webhook trigger called by a Joule Agent. SAP MCP Client nodes read blocked invoices and their PO, goods receipt and contract; an embedded AI Agent node finds the block reason; SAP Human-in-the-Loop sends the analysis to the AP clerk in SAP Task Center; only approved invoices are released.',
+    qs: [{ q: 'Who should approve the release of a blocked invoice in SAP Task Center?', chips: true, opts: ['The AP clerk of the company code', 'A fixed AP clerk (static configuration)', 'The buyer of the purchase order'] }],
+    tools: [['get_blocked_invoices', 'Blocked invoices', 'SAP MCP Client, read-only'], ['analyze_block_reason', 'Block reason', 'PO price/quantity, missing GR, contract deviation'], ['release_invoice', 'Release', 'Only after AP clerk approval']],
+    n8n: ['Webhook (Joule Agent)', 'SAP MCP Client: Get Blocked Invoices', 'Split Out Invoices', 'SAP MCP Client: Get PO, GR and Contract', 'AI Agent: Analyze Block Reason', 'SAP Human-in-the-Loop: AP Clerk Approval', 'Approved?', 'SAP MCP Client: Release Invoice', 'Build Summary', 'Respond to Webhook'],
+    prompts: ['Which invoices are blocked?', 'Why is invoice 5105600112 blocked?'], tests: 18, owner: 'Accounts Payable',
+  });
+
+  /* ---------- Billing Completeness data product (joule-studio-bdc-agent-create) ---------- */
+  const SO = []; { const cust = ['Best Run SAP Company', 'Acme Corporation', 'Globex Retail GmbH', 'Initech Manufacturing', 'Sunrise Retail Group']; const org = ['1710', '1010', '1710', '1110'];
+    for (let i = 0; i < 40; i++) { const v = 2000 + ((i * 7919) % 48000); const st = i % 5 === 0 ? 0 : i % 3 === 0 ? 0.4 + (i % 4) * 0.1 : 1; SO.push(['00000' + (6100 + i * 3), cust[i % 5], org[i % 4], `2026-${String(1 + (i % 11)).padStart(2, '0')}-${String(1 + (i * 3) % 27).padStart(2, '0')}`, v, Math.round(v * st), st === 1 ? 'Fully Billed' : st === 0 ? 'Not Billed' : 'Partially Billed']); } }
+  D.SO = SO;
+  D.DP = {
+    steps: ['Join Sales Order items with Billing Document items on SalesDocument and SalesDocumentItem', 'Sum the billed net amount per sales order item', 'Compute UnbilledValue = OrderedValue − BilledValue', 'Derive BillingCompletionStatus: Fully Billed, Partially Billed, Not Billed', 'Expose the result with sales organization, customer and order date'],
+    dpd: { namespace: 'sap.practice.o2c', name: 'SalesOrderBillingCompleteness', title: 'Sales Order Billing Completeness', version: '1.0.0', formation: 'Order-to-Cash', description: 'Real-time Order-to-Cash data foundation: every sales order with its billed and unbilled value, to protect revenue, accelerate cash flow and replace manual reporting.',
+      inputs: [{ title: 'Sales Order', ordId: 'sap.s4com:dataProduct:SalesOrder:v1' }, { title: 'Billing Document', ordId: 'sap.s4com:dataProduct:BillingDocument:v1' }],
+      fields: [['SalesOrder', 'String(10)', 'Sales order number'], ['SoldToPartyName', 'String(80)', 'Customer'], ['SalesOrganization', 'String(4)', 'Sales organization'], ['SalesOrderDate', 'Date', 'Order date'], ['OrderedValue', 'Decimal(15,2)', 'Net value of the order (USD)'], ['BilledValue', 'Decimal(15,2)', 'Net value billed so far (USD)'], ['UnbilledValue', 'Decimal(15,2)', 'Ordered minus billed'], ['BillingCompletionStatus', 'String(20)', 'Fully Billed, Partially Billed, Not Billed']].map(f => ({ name: f[0], type: f[1], description: f[2] })) },
+    preview: n => tbl(['SalesOrder', 'SoldToPartyName', 'SalesOrganization', 'SalesOrderDate', 'OrderedValue', 'BilledValue', 'UnbilledValue', 'BillingCompletionStatus'], SO.slice(0, n).map(r => [r[0], r[1], r[2], r[3], r[4].toFixed(2), r[5].toFixed(2), (r[4] - r[5]).toFixed(2), r[6]])),
+  };
+  D.add('bdc', {
+    intent: 'A data product combining Sales Orders and Billing Documents for a real-time Order-to-Cash data foundation that protects revenue, accelerates cash flow, and eliminates manual reporting.',
+    re: /data product/i, title: 'Billing Completeness Data Product', short: 'an Order-to-Cash data product from sales orders and billing documents',
+    problem: 'Finance cannot see in real time which sales orders are not (fully) billed. Reports are built by hand from several extracts, and unbilled revenue is found late.',
+    context: 'SAP Business Data Cloud, formation Order-to-Cash: the SAP-managed data products Sales Order and Billing Document from SAP S/4HANA are combined into a derived (customer-managed) data product.',
+    goals: [['Inputs found', 'Sales Order and Billing Document data products in the formation.'], ['Data product defined', 'Joined, aggregated and classified by billing completion status.'], ['Ready for analytics', 'Published so that analytic models and agents can use it.']],
+    proc: ['Lead to Cash', [['Invoice to Cash (generic)', [['Manage billing (BPS-212)', ['Billing, Revenue Recognition']]]]]],
+    fit: [['Sales order data', 'SAP Business Data Cloud', 'sap.s4com:dataProduct:SalesOrder:v1', '', '', '', 'No'], ['Billing document data', 'SAP Business Data Cloud', 'sap.s4com:dataProduct:BillingDocument:v1', '', '', '', 'No'], ['Billing completeness logic', 'Data Product Creation Agent', '', '', '', '', 'Yes']],
+    fitPct: 93, sol: 'Derived data product Sales Order Billing Completeness', solDesc: 'A customer-managed data product in SAP Business Data Cloud, created by the Data Product Creation Agent from the Sales Order and Billing Document data products.',
+    qs: [{ q: 'Which formation should the data product belong to?', chips: true, opts: ['Order-to-Cash', 'Finance', 'Other'] }],
+    tools: [['search_data_products', 'Find data products', 'In the formation'], ['create_data_product', 'Create the DPD', 'Customer-managed']], prompts: ['show a data preview of the first 10 rows in md format', 'publish the data product'], tests: 6, owner: 'Finance Data Office',
+  });
+  const STAT = ['Fully Billed', 'Partially Billed', 'Not Billed'];
+  const bar = (v, max) => '█'.repeat(Math.max(1, Math.round(v / max * 24)));
+  D.add('billing', {
+    intent: 'Conversational analytics agent on an analytic model built on the Sales Order Billing Completeness data product: billing completeness, partially billed orders and revenue leakage across SAP S/4HANA order-to-cash.',
+    re: /billing completeness and revenue recognition/i, title: 'Billing Completeness and Revenue Recognition Agent', short: 'billing completeness and revenue leakage analytics', simNote: false,
+    problem: 'Finance and operations users cannot easily see how much ordered value is stuck before billing.', context: 'Analytic model on the derived data product Sales Order Billing Completeness (SAP Business Data Cloud).',
+    goals: [['Breakdown', 'Ordered value by billing completion status.'], ['Gaps found', 'Partially billed orders and revenue leakage by sales organization.']],
+    proc: ['Lead to Cash', [['Invoice to Cash (generic)', [['Manage billing (BPS-212)', ['Billing, Revenue Recognition']]]]]], fit: [['Analytics on billing data', 'SAP Business Data Cloud', '', '', '', '', 'No']],
+    tools: [['query_analytic_model', 'Analytic model query', 'Sales Order Billing Completeness'], ['render_chart', 'Charts', 'Bar and column charts']],
+    prompts: ['What is the breakdown of our ordered value by billing completion status?', 'Which sales orders are partially billed?', 'Where do we have revenue leakage by sales organization?'], tests: 12,
+    answer(t) {
+      if (/breakdown|completion status|billing status/.test(t)) { const sums = STAT.map(s => SO.filter(r => r[6] === s).reduce((a, r) => a + r[4], 0)); const tot = sums.reduce((a, b) => a + b, 0); const max = Math.max(...sums);
+        return [`**Ordered value by billing completion status** (USD, ${SO.length} sales orders)\n\n` + tbl(['Status', 'Ordered value', 'Share', 'Chart'], STAT.map((s, i) => [s, sums[i].toLocaleString('en-US'), (sums[i] / tot * 100).toFixed(1) + ' %', bar(sums[i], max)])) + `\n\n${(sums[1] + sums[2]).toLocaleString('en-US')} USD of ordered value is not fully billed. Ask which orders are partially billed to drill down.`, ['query_analytic_model', 'render_chart']]; }
+      if (/partial/.test(t)) return [`**Partially billed sales orders**\n\n` + tbl(['Sales order', 'Customer', 'Ordered', 'Billed', 'Unbilled'], SO.filter(r => r[6] === 'Partially Billed').map(r => [r[0], r[1], r[4].toLocaleString('en-US'), r[5].toLocaleString('en-US'), (r[4] - r[5]).toLocaleString('en-US')])), ['query_analytic_model']];
+      if (/leak|sales org|revenue/.test(t)) { const orgs = [...new Set(SO.map(r => r[2]))]; return [`**Unbilled value by sales organization** (potential revenue leakage)\n\n` + tbl(['Sales organization', 'Unbilled value (USD)', 'Orders affected'], orgs.map(o => { const rs = SO.filter(r => r[2] === o && r[6] !== 'Fully Billed'); return [o, rs.reduce((a, r) => a + r[4] - r[5], 0).toLocaleString('en-US'), rs.length]; })), ['query_analytic_model', 'render_chart']]; }
+      return null;
+    },
+  });
+  // a pre-deployed solution for the Test step of joule-studio-bdc-agent-create (SAP's Agent Lab has it ready)
+  D.seed2 = () => {
+    const js = S.js; if (js.seeded2 || !window.JW || !JW._) return; js.seeded2 = 1; const X = JW._;
+    const s = X.newSolution({ name: 'Billing completeness and revenue recognition agent', type: 'Agent', intent: D.P.billing.intent, quick: true });
+    s.prof = 'billing'; s.created = s.updated = new Date(Date.now() - 3 * 86400000).toISOString();
+    X.applyIntent(s); X.applyReq(s); X.applySpec(s); X.applySol(s);
+    s.deploys = [{ no: 1, env: 'Development', at: s.created, by: 'agent-lab@example.com', status: 'Running', done: 'Completed', assets: s.assets.map(a => ({ name: a.name, kind: a.kind, status: 'Running' })) }]; s.status = 'Deployed'; s.phase = 6;
+    js.solutions.splice(js.solutions.indexOf(s), 1); js.solutions.push(s);
+  };
 })();

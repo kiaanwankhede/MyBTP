@@ -42,23 +42,25 @@ window.JW = window.JW || {};
   function assetsFor(s) {
     const k = s.type; const a = [];
     if (k === 'Agent') a.push({ name: assetSlug(s, 'agent'), kind: 'AI Agent' });
-    if (k === 'n8n Workflow') a.push({ name: assetSlug(s, 'workflow'), kind: 'n8n Workflow' });
+    if (k === 'n8n Workflow') a.push({ name: (D.P[s.prof] || {}).assetName || assetSlug(s, 'workflow'), kind: 'n8n Workflow' });
     if (k === 'Application') { a.push({ name: assetSlug(s, 'cap'), kind: 'BTP Extension (CAP + React)' }); if (s.prof === 'coll') a.push({ name: assetSlug(s, 'reminders'), kind: 'n8n Workflow' }, { name: assetSlug(s, 'agent'), kind: 'AI Agent' }); }
     if (k === 'Agent Extension') { a.push({ name: assetSlug(s, 'extension'), kind: 'Agent Extension' }); if (/n8n|hook|workflow/i.test(s.intent)) a.push({ name: assetSlug(s, 'n8n-workflow'), kind: 'n8n Workflow' }); }
+    if (k === 'Data Product') a.push({ name: assetSlug(s, 'data-product'), kind: 'Data Product' });
     if (k === 'Agent Skill') a.push({ name: assetSlug(s, 'skill'), kind: 'Agent Skill' });
     if (k === 'Custom Data Fields') a.push({ name: assetSlug(s, 'fields'), kind: 'Custom Data Fields' });
     return a;
   }
-  const TAG = { 'AI Agent': 'Agent', 'n8n Workflow': 'Workflow', 'Agent Extension': 'Agent Extension', 'BTP Extension (CAP + React)': 'Application', 'Agent Skill': 'Agent Skill', 'Custom Data Fields': 'Data Extension' };
-  const SHORT = { 'AI Agent': 'AI Agent', 'n8n Workflow': 'n8n Workflow', 'Agent Extension': 'Agent Extension', 'BTP Extension (CAP + React)': 'BTP Extension', 'Agent Skill': 'Agent Skill', 'Custom Data Fields': 'Custom Data Fields' };
+  const TAG = { 'AI Agent': 'Agent', 'n8n Workflow': 'Workflow', 'Agent Extension': 'Agent Extension', 'BTP Extension (CAP + React)': 'Application', 'Agent Skill': 'Agent Skill', 'Custom Data Fields': 'Data Extension', 'Data Product': 'Data Product' };
+  const SHORT = { 'Data Product': 'Data Product', 'AI Agent': 'AI Agent', 'n8n Workflow': 'n8n Workflow', 'Agent Extension': 'Agent Extension', 'BTP Extension (CAP + React)': 'BTP Extension', 'Agent Skill': 'Agent Skill', 'Custom Data Fields': 'Custom Data Fields' };
   function tags(s) { const c = {}; (s.assets || []).forEach(a => { c[TAG[a.kind]] = (c[TAG[a.kind]] || 0) + 1; }); return Object.entries(c).map(([k, n]) => `<span class="jw-tag">${n} ${esc(k)}${n > 1 && !/Extension$/.test(k) ? 's' : ''}</span>`).join(''); }
   const prof = s => D.P[s.prof] || D.P.gen;
 
   function newSolution(v) {
     const s = { id: uid('sol'), v2: 1, name: v.name.trim(), type: v.type, intent: v.intent.trim(), quick: !!v.quick, created: now(), updated: now(), prof: D.pick(v.intent + ' ' + v.name), phase: 0, chat: [], files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] } };
-    if (s.type === 'Agent Extension') { const ag = D.AGENTS.find(a => s.intent.toLowerCase().includes(a.name.toLowerCase().replace(/ agent$/, ''))); s.base = ag ? ag.name : (s.prof === 'ap' ? 'AP Invoice Agent' : ''); }
+    if (s.type === 'Agent Extension' && v.base) s.base = v.base;
+    else if (s.type === 'Agent Extension') { const ag = D.AGENTS.find(a => s.intent.toLowerCase().includes(a.name.toLowerCase().replace(/ agent$/, ''))); s.base = ag ? ag.name : (s.prof === 'ap' ? 'AP Invoice Agent' : ''); }
     s.assets = assetsFor(s);
-    st().solutions.unshift(s); emitSol(s, 'create'); return s;
+    st().solutions.unshift(s); emitSol(s, 'create'); if (window.PR && s.base) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'base' }); return s;
   }
   JW.newSolution = newSolution;
   function emitSol(s, step) { if (window.PR) PR.emit('jw-sol', { step, sol: s.name, type: s.type, prof: s.prof, quick: !!s.quick, intent: String(s.intent || '').slice(0, 400), qa: (s.qa || []).filter(x => x.a).length, phase: s.phase }); }
@@ -113,7 +115,7 @@ window.JW = window.JW || {};
         f[r + 'README.md'] = `# ${a.name}\n\n${s.intent}\n\n## Run locally\n\n\`\`\`\npip install -r requirements.txt\npython app/main.py\n\`\`\`\n`;
         f[r + 'test_report.json'] = JSON.stringify({ total: p.tests, passed: p.tests, failed: 0, coverage: 0.94 }, null, 2);
       } else if (a.kind === 'n8n Workflow') {
-        const nodes = p.n8n || D.P.gen.n8n;
+        const nodes = nodesOf(s, a);
         f[r + `workflows/${a.name}.n8n.json`] = JSON.stringify({ name: idea(s).title || s.name, nodes: nodes.map((x, i) => ({ parameters: {}, id: guid(), name: x, type: i === 0 ? (/schedul/i.test(x) ? 'n8n-nodes-base.scheduleTrigger' : 'n8n-nodes-base.webhook') : /\?|if\b|has /i.test(x) ? 'n8n-nodes-base.if' : /switch|route/i.test(x) ? 'n8n-nodes-base.switch' : /task center|sap agent/i.test(x) ? 'n8n-nodes-sap.sapTaskCenter' : 'n8n-nodes-base.code', typeVersion: 2.1, position: [i * 220 - 640, 0] })), connections: {} }, null, 2);
       } else if (a.kind === 'Agent Extension') {
         f[r + 'extension.yaml'] = `apiVersion: joule.sap.com/v1\nkind: AgentExtension\nmetadata:\n  name: ${a.name}\nspec:\n  agent: ${slug(s.base || 'sap-agent')}\n  capability: default\n  instructions: |\n    ${(s.ext.instr || '').split('\n').join('\n    ')}\n  mcpServers:\n${(s.ext.mcp || []).map(m => `    - name: ${slug(m)}`).join('\n') || '    []'}\n  hooks:\n${(s.ext.post || []).map(h => `    - name: ${h.name}\n      type: AFTER\n      deploymentType: N8N\n      onFailure: CONTINUE\n      timeout: 600\n      url: https://<n8n-host>/webhook/${a.name}-hook`).join('\n') || '    []'}\n`;
@@ -206,7 +208,7 @@ window.JW = window.JW || {};
   }
   function writeIntent(s) {
     s.pending = 'intent';
-    run(s, [step('List Files', 200, 500), step('Write file: intent.md', 400, 800), text('`intent.md` saved.' + (s.quick ? ' Proceeding immediately to the PRD.' : ' Review the intent on the Idea Board. When it looks right, choose **Create Requirement**.'))], () => { applyIntent(s); ui.ph = 'intent'; if (s.quick) createReq(s); }, 'Writing the intent');
+    run(s, [step('List Files', 200, 500), step('Write file: intent.md', 400, 800), text('`intent.md` saved.' + (s.quick ? ' Proceeding immediately to the PRD.' : ' Review the intent on the Idea Board. When it looks right, choose **Create Requirement**.'))], () => { applyIntent(s); ui.ph = 'intent'; if (s.type === 'Data Product') buildDP(s); else if (s.quick) createReq(s); }, 'Writing the intent');
   }
   function applyIntent(s) { s.files['intent.md'] = intentMd(s); s.files['solution.yaml'] = solutionYaml(s); s.phase = Math.max(s.phase, 1); emitSol(s, 'intent'); }
   function createReq(s) {
@@ -234,9 +236,39 @@ window.JW = window.JW || {};
     const ag = s.assets[0];
     run(s, [step('Skill Activated — setup-solution', 300, 700), step(`Run: mkdir -p assets/${ag.name} && echo "done"`, 50, 150), step('Write File', 300, 600), text(ag.kind === 'AI Agent' ? 'Now bootstrapping the agent using the `sap-agent-bootstrap` skill.' : ag.kind === 'Agent Extension' ? 'I have all the agent details from the earlier lookup. Now let me also activate the n8n workflow skill before building everything.' : `Now building ${ag.name}.`), step(ag.kind === 'AI Agent' ? 'Skill Activated — sap-agent-bootstrap' : ag.kind === 'Agent Extension' ? 'Skill Activated — create-agent-extension' : 'Activate Skill', 200, 900), step(`Run: cd assets/${ag.name} && cp -r /home/user/p…`, 50, 150), tools([['Write File', '1s'], ['Write File', '2s']]), step('Execute Command', 2000, 4000), text('Let me do a bulk update of all remaining checkboxes in the spec:'), step('Execute Command', 90, 120), text('Let me do a final verification of the solution structure:'), step('Execute Command', 90, 120)], () => { applySol(s); s.chat.push(text(`Your ${idea(s).title} is fully built and ready. Here's a summary of what was created:\n\n---\n\n` + summaryMd(s))); ui.view = s.assets[0].kind === 'AI Agent' ? 'Try' : 'View'; if (onSol(s)) go(`${base}/develop/${s.id}/solution`); }, 'Building the solution');
   }
+  /* Data Product (SAP Business Data Cloud): intent → solution directly; the Data Product Creation Agent writes the DPD */
+  function buildDP(s) {
+    const a = s.assets[0]; const dp = D.DP || {};
+    run(s, [step('Skill Activated — data-product-creation', 300, 800), text('The intent maps to the **Order-to-Cash** formation. I found the data products **Sales Order** and **Billing Document** in SAP Business Data Cloud. Requirement and specification are not needed: I will create the data product directly.'), tools([['Searching data products in SAP Business Data Cloud', '6s'], ['Reading the schema of SalesOrder', '2s'], ['Reading the schema of BillingDocument', '2s']]), text('Proposed transformations:\n\n' + (dp.steps || []).map((x, i) => `${i + 1}. ${x}`).join('\n')), step(`Write file: assets/${a.name}/data-product-definition.json`, 300, 700), step('Validate DPD', 200, 600)], () => applyDP(s), 'Creating the data product');
+  }
+  function applyDP(s) {
+    const a = s.assets[0]; const dp = D.DP || {};
+    if (!s.files['intent.md']) applyIntent(s);
+    s.files[`assets/${a.name}/data-product-definition.json`] = JSON.stringify(dp.dpd || {}, null, 2);
+    s.files[`assets/${a.name}/asset.yaml`] = `name: ${a.name}\ntype: data-product\nformation: Order-to-Cash\n`;
+    s.tests = { total: 6, passed: 6, failed: 0 }; s.phase = Math.max(s.phase, 5); ui.view = 'View'; emitSol(s, 'solution');
+    s.chat.push(text(`The data product **${(dp.dpd || {}).title || a.name}** is created. It is shown in the Solution view. Would you like a **data preview**? You can also **publish** the data product to the catalog.`));
+    if (onSol(s)) go(`${base}/develop/${s.id}/solution`);
+  }
+  function dpView(s, a) {
+    const dp = D.DP || {}; const d = dp.dpd || {};
+    return `<div class="jw-design"><div class="jw-box">${I('database')} <b>${esc(d.title || a.name)}</b> <span class="jw-tag ${s.dpPub ? 'green' : 'blue'}">${s.dpPub ? 'Published' : 'Draft'}</span><p>${esc(d.description || '')}</p></div>
+      <h3 class="jw-h3">Input Data Products</h3><table class="jw-tbl full"><thead><tr><th>Data product</th><th>ORD ID</th></tr></thead><tbody>${(d.inputs || []).map(x => `<tr><td>${esc(x.title)}</td><td class="mono">${esc(x.ordId)}</td></tr>`).join('')}</tbody></table>
+      <h3 class="jw-h3">Output Fields</h3><table class="jw-tbl full"><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody>${(d.fields || []).map(f => `<tr><td class="mono">${esc(f.name)}</td><td>${esc(f.type)}</td><td>${esc(f.description)}</td></tr>`).join('')}</tbody></table>
+      <h3 class="jw-h3">Transformations</h3><ol>${(dp.steps || []).map(x => `<li>${esc(x)}</li>`).join('')}</ol>
+      ${s.dpPreview ? `<h3 class="jw-h3">Data Preview</h3><div class="jw-md">${md(dp.preview(10))}</div>` : ''}
+      <div style="display:flex;gap:.5rem;margin-top:1rem"><ui5-button id="jwDpPrev" data-cb="${cb(() => chatSend(s, 'show a data preview of the first 10 rows in md format'))}">Data Preview</ui5-button><ui5-button design="Emphasized" id="jwDpPub" ${s.dpPub ? 'disabled' : ''} data-cb="${cb(() => chatSend(s, 'publish the data product'))}">Publish</ui5-button></div></div>`;
+  }
   function applySol(s) {
+    if (s.type === 'Data Product') return applyDP(s);
     if (!s.files['specification/specification.md']) applySpec(s);
     const p = prof(s); s.tests = { total: p.tests, passed: p.tests, failed: 0 };
+    if (s.type === 'Agent Extension') {
+      const ag = D.AGENTS.find(a => a.name === s.base); const want = [[/hook|before processing|pause|after (a )?(successful )?posting|summary (file|report)/i, 'Pre-Hook'], [/\bmcp\b|query the|universal journal|api/i, 'MCP Server']];
+      if (!s.ext.instr) { const m = /instruction[^:]*:\s*([\s\S]+)/i.exec(s.intent); s.ext.instr = (m ? m[1] : s.intent).trim(); }
+      const miss = ag ? want.filter(([re, k]) => re.test(s.intent) && !ag.ext.includes(k) && !(k === 'Pre-Hook' && ag.ext.includes('Post-Hook'))).map(x => x[1]) : [];
+      if (miss.length && !s.scopeNote) { s.scopeNote = 1; s.chat.push(text(`**Scope reconciliation:** the ${ag.name} offers the extension points ${ag.ext.join(' and ')}. ${miss.includes('Pre-Hook') ? 'Pre-hooks and post-hooks (n8n) are not available for it, so the €-limit check, the approval question and the summary are written into the instruction. ' : ''}${miss.includes('MCP Server') ? 'MCP tools are not available for it. ' : ''}Everything else is in \`extension.yaml\`.`)); }
+    }
     if (s.type === 'Agent Extension' && !s.ext.post.length && s.assets.some(a => a.kind === 'n8n Workflow')) s.ext.post.push({ name: 'agent_post_hook', wf: s.assets.find(a => a.kind === 'n8n Workflow').name });
     s.phase = Math.max(s.phase, 5); Object.assign(s.files, codeFiles(s)); emitSol(s, 'solution');
     s.assets.forEach(a => { s.files[`specification/${a.name}/specification.md`] = specMd(a, s); });
@@ -260,18 +292,20 @@ window.JW = window.JW || {};
     const sols = st().solutions;
     d.innerHTML = `<div slot="header" class="jw-dh"><ui5-button design="Transparent" icon="nav-back" tooltip="Back" id="jwBack"></ui5-button><div><div class="jw-dt">${esc(title)}</div><div class="jw-ds">${esc(sub)}</div></div><ui5-button design="Transparent" icon="decline" tooltip="Close" id="jwX"></ui5-button></div>
       <div class="dlg-content"><div class="field"><ui5-label show-colon>Solution</ui5-label><ui5-select id="jwSol" style="width:100%"><ui5-option value="" selected>New Solution</ui5-option>${sols.map(x => `<ui5-option value="${x.id}">${esc(x.name)}</ui5-option>`).join('')}</ui5-select></div>
+      ${type === 'Agent Extension' ? `<div class="field"><ui5-label show-colon>Agent to extend</ui5-label><div style="display:flex;gap:.5rem;align-items:center"><ui5-input id="jwBase" readonly placeholder="Select an agent from the Agent Catalog" style="flex:1"></ui5-input><ui5-button id="jwPickAg" icon="da">Agent Catalog</ui5-button></div></div>` : ''}
       <div class="field"><ui5-label show-colon required>Name</ui5-label><ui5-input id="jwName" style="width:100%" value="${esc(intent ? intent.split(/[.,:;]/)[0].split(/\s+/).slice(0, 4).join(' ') : '')}"></ui5-input></div>
       <div class="field"><ui5-label show-colon required>Intent Statement</ui5-label><ui5-textarea id="jwIntent" rows="7" style="width:100%" value="${esc(intent || '')}"></ui5-textarea></div></div>
       <div slot="footer" class="dlg-foot jw-df"><ui5-checkbox id="jwQuick" text=""></ui5-checkbox><span class="jw-qc"><b>Quick Create</b>${type === 'Agent' ? ': Skip clarifying questions and start directly building the solution' : ''}</span><span style="flex:1"></span><ui5-button design="Emphasized" id="jwOk">${type === 'Agent' ? 'Create' : 'OK'}</ui5-button><ui5-button design="Transparent" id="jwCancel">Cancel</ui5-button></div>`;
     $('#jwBack', d).onclick = () => { close(); if (/Agent Extension|Agent Skill|Custom Data Fields/.test(type)) extensionChooser(); };
     $('#jwX', d).onclick = close; $('#jwCancel', d).onclick = close;
+    if ($('#jwPickAg', d)) $('#jwPickAg', d).onclick = () => agentCatalog(ag => { $('#jwBase', d).value = ag.name; });
     $('#jwOk', d).onclick = () => {
       const name = $('#jwName', d).value.trim(); const it = $('#jwIntent', d).value.trim();
       if (!name) { $('#jwName', d).valueState = 'Negative'; return; } if (!it) { $('#jwIntent', d).valueState = 'Negative'; return; }
       const into = $('#jwSol', d).selectedOption?.value;
       close();
       if (into) { const s = sol(into); s.chat.push({ k: 'user', t: it }, text(`I'll add a ${type.toLowerCase()} to this solution.`)); s.intent += '\n' + it; s.assets.push(...assetsFor(Object.assign({}, s, { type, intent: it }))); if (s.phase >= 1) { applyIntent(s); } commit('Added to solution'); go(`${base}/develop/${s.id}`); return; }
-      const s = newSolution({ name, type, intent: it, quick: $('#jwQuick', d).checked });
+      const s = newSolution({ name, type, intent: it, quick: $('#jwQuick', d).checked, base: $('#jwBase', d)?.value || '' });
       save(); go(`${base}/develop/${s.id}`); startIntent(s);
     };
     setTimeout(() => $('#jwName', d)?.focus(), 80);
@@ -324,7 +358,7 @@ window.JW = window.JW || {};
           <table class="jw-tbl full"><thead><tr><th style="width:2rem"><ui5-checkbox checked disabled></ui5-checkbox></th><th>Tool Name</th><th>Description</th><th>Parameters</th></tr></thead><tbody>${det.tools.map(t => `<tr><td><ui5-checkbox checked></ui5-checkbox></td><td>${esc(t[0])}</td><td>${esc(t[1])}</td><td>0 parameters</td></tr>`).join('')}</tbody></table></div>
           <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" icon="add" id="jwAddM" ${s.ext.mcp.includes(det.name) ? 'disabled' : ''}>Add MCP Server</ui5-button><ui5-button design="Transparent" id="jwCancel">Close</ui5-button></div>`;
         $('#jwBack', d).onclick = () => { det = null; draw(); }; $('#jwCancel', d).onclick = close;
-        $('#jwAddM', d).onclick = () => { s.ext.mcp.push(det.name); regenExt(s); close(); commit(`${det.name} added`); };
+        $('#jwAddM', d).onclick = () => { s.ext.mcp.push(det.name); regenExt(s); close(); if (window.PR) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'mcp', server: det.name }); commit(`${det.name} added`); };
         return;
       }
       const all = tab === 'SAP Catalog' ? D.MCP : D.MCP.filter(m => s.ext.mcp.includes(m.name));
@@ -372,7 +406,7 @@ window.JW = window.JW || {};
   }
   function describeSend() {
     const t = ($('#jwDesc')?.value || '').trim(); if (!t) { toast('Describe the solution first'); return; }
-    const type = /extension|extend/i.test(t) ? 'Agent Extension' : /n8n|workflow/i.test(t) && !/agent|application|workbench/i.test(t) ? 'n8n Workflow' : /application|workbench|\bapp\b|dashboard/i.test(t) ? 'Application' : 'Agent';
+    const type = /data product/i.test(t) ? 'Data Product' : /extension|extend/i.test(t) ? 'Agent Extension' : /n8n|workflow/i.test(t) && !/agent|application|workbench/i.test(t) ? 'n8n Workflow' : /application|workbench|\bapp\b|dashboard/i.test(t) ? 'Application' : 'Agent';
     const p = D.P[D.pick(t)]; const name = p.title && D.pick(t) !== 'gen' ? p.title.split(' ').slice(0, 3).join(' ') : t.replace(/^(i need|please|create|build|an?|the)\s+/gi, '').split(/\s+/).slice(0, 3).join(' ');
     const s = newSolution({ name: name.charAt(0).toUpperCase() + name.slice(1).toLowerCase(), type, intent: t, quick: (ui.mode || 'Quick Create') === 'Quick Create' });
     save(); go(`${base}/develop/${s.id}`); startIntent(s);
@@ -469,7 +503,7 @@ window.JW = window.JW || {};
     const ed = ui.ied === s.id; const sec = (k, title, sub, add, body) => { const o = !(ui.dc || (ui.dc = {}))[s.id + k]; return `<div class="jw-dsec"><div class="jw-dsh">${ib(o ? 'collapse' : 'expand', o ? 'Collapse' : 'Expand', () => { ui.dc[s.id + k] = o; render(); })}<div><b>${title}</b><div class="jw-small">${sub}</div></div><span style="flex:1"></span>${add}</div>${o ? body : ''}</div>`; };
     const isExt = s.type === 'Agent Extension'; const p = prof(s); const agent = s.assets.find(a => a.kind === 'AI Agent');
     const head = isExt ? `<div class="jw-box">${I('information')} <b>${esc(s.base || 'SAP agent')}</b><p>${esc(ag ? ag.desc : 'The SAP-delivered agent this extension sits on.')}</p></div>` : `<div class="jw-box">${I('da')} <b>${esc(agent ? agent.name : s.name)}</b><p>${esc(idea(s).solDesc)}</p><div class="jw-small">Model: sap/anthropic--claude-4.5-sonnet · Temperature 0.0</div></div>`;
-    const instr = ed ? `<div class="jw-ied"><div class="jw-iedh"><span class="jw-lnk">Instruction</span><span style="flex:1"></span>${ib('decline', 'Cancel', () => { ui.ied = ''; render(); })}${ib('accept', 'Save', () => { ext.instr = $('#jwInstr').value; ui.ied = ''; regenExt(s); commit('Instructions saved'); }, 'jw-acc')}</div><div class="jw-edb small"><pre class="jw-ln">${Array.from({ length: Math.max(5, (ext.instr || '').split('\n').length) }, (_, i) => i + 1).join('\n')}</pre><textarea id="jwInstr" class="jw-ta" spellcheck="false" placeholder="Add context, rules and guidance for the agent">${esc(ext.instr || '')}</textarea></div></div>`
+    const instr = ed ? `<div class="jw-ied"><div class="jw-iedh"><span class="jw-lnk">Instruction</span><span style="flex:1"></span>${ib('decline', 'Cancel', () => { ui.ied = ''; render(); })}${ib('accept', 'Save', () => { ext.instr = $('#jwInstr').value; ui.ied = ''; if (window.PR) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'instr', text: ext.instr.slice(0, 600) }); regenExt(s); commit('Instructions saved'); }, 'jw-acc')}</div><div class="jw-edb small"><pre class="jw-ln">${Array.from({ length: Math.max(5, (ext.instr || '').split('\n').length) }, (_, i) => i + 1).join('\n')}</pre><textarea id="jwInstr" class="jw-ta" spellcheck="false" placeholder="Add context, rules and guidance for the agent">${esc(ext.instr || '')}</textarea></div></div>`
       : sec('ic', 'Additional Context', '', `<ui5-button design="Transparent" icon="edit" id="jwIEdit" data-cb="${cb(() => { ui.ied = s.id; render(); setTimeout(() => $('#jwInstr')?.focus(), 50); })}">Edit</ui5-button>`, ext.instr ? `<pre class="jw-ctx">${esc(ext.instr)}</pre>` : '<p class="muted small" style="padding:0 1rem 1rem">No additional context yet. Choose Edit to add rules and guidance to the agent\'s prompt.</p>');
     const mcps = ext.mcp.map(n => D.MCP.find(m => m.name === n)).filter(Boolean);
     const hookRow = (k, title, d, list) => `<div class="jw-hr">${ib('expand', 'Expand', () => { })}<span class="jw-hk">${I('chain-link')}</span><div><span class="jw-tag">${k}</span> <b>${title}</b><div class="jw-small">${d}</div><div class="jw-small">${plural(list.length, 'hook')}</div>${list.map(h => `<div class="jw-small mono">${esc(h.name)} → n8n: ${esc(h.wf || '')}</div>`).join('')}</div><span style="flex:1"></span>${ib('overflow', 'More', el => showMenu(el, list.map((h, i) => ({ label: `Remove ${h.name}`, icon: 'delete', fn: () => { list.splice(i, 1); regenExt(s); commit('Hook removed'); } })).concat(list.length ? [] : [{ label: 'No hooks', disabled: true, fn: () => { } }])))}</div>`;
@@ -497,15 +531,33 @@ window.JW = window.JW || {};
     s.traces[a.name] = [{ name: 'Agent Run', l: 0, ms: r.th + 's', at, attrs: { 'gen_ai.agent.name': 'agent', 'gen_ai.operation.name': 'invoke_agent' } }, { name: 'Create Agent Agent', l: 1, ms: '15ms', at, attrs: { 'gen_ai.agent.name': 'agent', 'gen_ai.operation.name': 'create_agent', 'gen_ai.provider.name': 'langchain' } }, { name: 'Invoke Agent LangGraph', l: 2, ms: (r.th - 1) + 's', at, attrs: { 'gen_ai.request.model': 'sap/anthropic--claude-4.5-sonnet', 'gen_ai.operation.name': 'chat' } }, ...r.tools.map(x => ({ name: x, l: 2, ms: Math.round(20 + Math.random() * 300) + 'ms', at, attrs: { 'gen_ai.tool.name': x, 'gen_ai.operation.name': 'execute_tool' } }))];
     ui.tsel = 0; commit(); setTimeout(() => { const l = $('#jwTryLog'); if (l) l.scrollTop = l.scrollHeight; $('#jwTryIn')?.focus(); }, 50);
   }
+  const nodesOf = (s, a) => (s.n8nNodes && s.n8nNodes[a.name]) || prof(s).n8n || D.P.gen.n8n;
+  JW.nodesOf = nodesOf;
+  const N8N_NODES = [['SAP Agent', 'Trigger an AI agent from another solution (A2A)'], ['SAP Task Center', 'Create a task for a user and wait for the decision'], ['SAP MCP Client', 'Call tools of an MCP server in SAP Joule Studio'], ['SAP Human-in-the-Loop', 'Ask a person to review and approve'], ['AI Agent', 'LangChain agent with a chat model and tools'], ['HTTP Request', 'Call any REST API'], ['Code', 'Run JavaScript or Python'], ['IF', 'Route items by a condition'], ['Switch', 'Route items to several outputs'], ['Send Email', 'Send an email over SMTP'], ['Wait', 'Pause the workflow']];
+  JW.N8N_NODES = N8N_NODES;
+  function addNode(s, a, name, how) {
+    s.n8nNodes = s.n8nNodes || {}; const list = (s.n8nNodes[a.name] = nodesOf(s, a).slice());
+    const at = /respond/i.test(list[list.length - 1]) ? list.length - 1 : list.length; list.splice(at, 0, name);
+    s.files[`assets/${a.name}/workflows/${a.name}.n8n.json`] = JSON.stringify({ name: a.name, nodes: list.map((x, i) => ({ parameters: {}, name: x, type: /^SAP /.test(x) ? 'n8n-nodes-sap.' + x.slice(4).replace(/\W/g, '').toLowerCase() : i === 0 ? 'n8n-nodes-base.webhook' : 'n8n-nodes-base.' + x.replace(/\W/g, '').toLowerCase(), typeVersion: 1, position: [i * 220, 300] })), connections: {} }, null, 2);
+    if (window.PR) PR.emit('jw-n8n', { sol: s.name, node: name, how, nodes: list.length });
+  }
+  function nodePicker(s, a) {
+    const d = document.createElement('ui5-dialog'); d.headerText = 'What happens next?'; d.className = 'jw-np';
+    const draw = q => `<ui5-input id="jwNpQ" placeholder="Search nodes..." value="${esc(q)}" style="width:100%"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input><div class="jw-npl">${N8N_NODES.filter(n => !q || (n[0] + n[1]).toLowerCase().includes(q.toLowerCase())).map(n => `<div class="jw-npi" data-n="${esc(n[0])}"><b>${esc(n[0])}</b><span class="jw-small">${esc(n[1])}</span></div>`).join('') || '<p class="jw-small">No nodes found</p>'}</div>`;
+    d.innerHTML = `<div style="padding:.5rem;width:24rem" id="jwNpB">${draw('')}</div><div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="jwNpX">Cancel</ui5-button></div>`;
+    document.body.appendChild(d);
+    const wire = () => { $('#jwNpQ', d).addEventListener('input', e => { $('#jwNpB', d).innerHTML = draw(e.target.value); wire(); $('#jwNpQ', d).focus(); }); $$('.jw-npi', d).forEach(el => el.onclick = () => { d.open = false; addNode(s, a, el.dataset.n, 'plus'); commit(`Node ${el.dataset.n} added`); }); };
+    wire(); $('#jwNpX', d).onclick = () => { d.open = false; }; d.addEventListener('close', () => d.remove()); d.open = true;
+  }
   function n8nView(s, a) {
-    const nodes = prof(s).n8n || D.P.gen.n8n; const ex = (s.exec || {})[a.name];
+    const nodes = nodesOf(s, a); const ex = (s.exec || {})[a.name];
     const ic = n => /webhook|respond/i.test(n) ? 'chain-link' : /schedul|daily/i.test(n) ? 'history' : /\?|has |if\b/i.test(n) ? 'split' : /switch|route|router|decision/i.test(n) ? 'process' : /task center|notify|send|email/i.test(n) ? 'email' : /fetch|log|cap/i.test(n) ? 'world' : 'syntax';
     const W = 150; const pos = nodes.map((n, i) => { const branch = i > 0 && /\?|switch|route|router|decision|has /i.test(nodes[i - 1]); return { x: 30 + i * W, y: 130 + (branch && i % 2 ? -60 : 0) }; });
     return `<div class="jw-n8n"><div class="jw-n8nc"><div class="jw-n8ni" style="width:${nodes.length * W + 60}px"><svg width="${nodes.length * W + 60}" height="300">${pos.slice(1).map((p, i) => `<path d="M${pos[i].x + 52} ${pos[i].y + 26} C ${pos[i].x + 100} ${pos[i].y + 26}, ${p.x - 48} ${p.y + 26}, ${p.x} ${p.y + 26}" stroke="#9aa1ab" fill="none" stroke-width="1.5"/>`).join('')}</svg>
       ${nodes.map((n, i) => `<div class="jw-node ${ex ? 'ran' : ''} ${i === 0 ? 'trig' : ''}" style="left:${pos[i].x}px;top:${pos[i].y}px" title="${esc(n)}" data-cb="${cb(() => infoDlg(n, `<p><b>Node:</b> ${esc(n)}</p><p><b>Type:</b> ${i === 0 ? 'Trigger' : 'Action'}</p>${ex ? `<p><b>Last run:</b> 1 item in, 1 item out</p>` : '<p>Execute the workflow to see input and output data.</p>'}`, 'sm'))}">${I(ic(n))}${ex ? '<span class="jw-nok">' + I('accept') + '</span>' : ''}<div class="jw-nl">${esc(n)}</div></div>`).join('')}
       <div class="jw-note" style="left:20px;top:20px"><b>${esc(idea(s).title || a.name)} — Configuration</b><br><span class="jw-small">Before activating the workflow, set the environment variables in the Code node.</span></div></div></div>
-      <div class="jw-n8nt">${['full-screen', 'zoom-in', 'zoom-out', 'undo'].map(i => ib(i, { 'full-screen': 'Zoom to fit', 'zoom-in': 'Zoom in', 'zoom-out': 'Zoom out', undo: 'Reset zoom' }[i], el => { const c = el.closest('.jw-n8n')?.querySelector('.jw-n8ni'); if (!c) return; const z = +(c.dataset.z || 1); const nz = i === 'zoom-in' ? Math.min(2, z + 0.2) : i === 'zoom-out' ? Math.max(0.4, z - 0.2) : i === 'full-screen' ? Math.min(1, (c.parentElement.clientWidth - 20) / c.scrollWidth) : 1; c.dataset.z = nz; c.style.transform = `scale(${nz})`; c.style.transformOrigin = '0 0'; })).join('')}</div><div class="jw-n8nr">${['add', 'search', 'document', 'sidebar'].map(i => ib(i === 'sidebar' ? 'screen-split-one' : i, i, () => toast('Open n8n from the deployed workflow to edit nodes'))).join('')}</div>
-      <ui5-button design="Negative" icon="lab" class="jw-exec" id="jwExec" data-cb="${cb(() => { s.exec = s.exec || {}; s.exec[a.name] = { at: now() }; commit(`Workflow executed successfully: ${nodes.length} nodes`); })}">Execute workflow</ui5-button>
+      <div class="jw-n8nt">${['full-screen', 'zoom-in', 'zoom-out', 'undo'].map(i => ib(i, { 'full-screen': 'Zoom to fit', 'zoom-in': 'Zoom in', 'zoom-out': 'Zoom out', undo: 'Reset zoom' }[i], el => { const c = el.closest('.jw-n8n')?.querySelector('.jw-n8ni'); if (!c) return; const z = +(c.dataset.z || 1); const nz = i === 'zoom-in' ? Math.min(2, z + 0.2) : i === 'zoom-out' ? Math.max(0.4, z - 0.2) : i === 'full-screen' ? Math.min(1, (c.parentElement.clientWidth - 20) / c.scrollWidth) : 1; c.dataset.z = nz; c.style.transform = `scale(${nz})`; c.style.transformOrigin = '0 0'; })).join('')}</div><div class="jw-n8nr">${['add', 'search', 'document', 'sidebar'].map(i => ib(i === 'sidebar' ? 'screen-split-one' : i, i === 'add' ? 'Add node' : i, () => i === 'add' ? nodePicker(s, a) : toast('Open n8n from the deployed workflow to edit nodes'), '', i === 'add' ? 'id="jwAddNode"' : '')).join('')}</div>
+      <ui5-button design="Negative" icon="lab" class="jw-exec" id="jwExec" data-cb="${cb(() => { s.exec = s.exec || {}; s.exec[a.name] = { at: now() }; if (window.PR) PR.emit('jw-n8n', { sol: s.name, exec: true, nodes: nodes.length }); commit(`Workflow executed successfully: ${nodes.length} nodes`); })}">Execute workflow</ui5-button>
       <div class="jw-n8nlog">Logs ${ex ? `· Last execution ${ago(ex.at)}: success` : ''}</div></div>`;
   }
   function appView(s, a) {
@@ -524,6 +576,7 @@ window.JW = window.JW || {};
     if (a.kind === 'n8n Workflow') return n8nView(s, a);
     if (a.kind === 'BTP Extension (CAP + React)') return appView(s, a);
     if (a.kind === 'Agent Extension') return designView(s);
+    if (a.kind === 'Data Product') return dpView(s, a);
     return docView(s, Object.keys(s.files).find(p => p.startsWith(`assets/${a.name}/`) && /SKILL\.md|fields\.yaml/.test(p)), 3);
   }
 
@@ -539,6 +592,12 @@ window.JW = window.JW || {};
     if (/requirement|prd/.test(l) && s.phase === 1) return createReq(s);
     if (/spec/.test(l) && s.phase === 2) return createSpec(s);
     if (/build|implement/.test(l) && s.phase === 3) return buildSol(s);
+    if (s.type === 'Data Product' && s.phase >= 5 && /preview|first \d+ rows|show (the )?data/.test(l)) { s.chat.push({ k: 'user', t }); run(s, [step('Thought'), step('Query data product', 400, 1200), text('Here are the first 10 rows of the data product:\n\n' + D.DP.preview(10))], () => { s.dpPreview = 1; if (window.PR) PR.emit('jw-dp', { sol: s.name, what: 'preview' }); }, 'Reading the data'); return; }
+    if (s.type === 'Data Product' && s.phase >= 5 && /publish/.test(l)) { s.chat.push({ k: 'user', t }); run(s, [step('Publish data product', 600, 1500), text(`**${D.DP.dpd.title}** is published to the data product catalog of SAP Business Data Cloud (namespace \`${D.DP.dpd.namespace}\`). Analytic models can now be built on it.`)], () => { s.dpPub = 1; if (window.PR) PR.emit('jw-dp', { sol: s.name, what: 'publish' }); }, 'Publishing'); return; }
+    if (s.phase >= 5 && /\badd\b.*\bnode\b|\bnode\b.*\b(to|in|within) the\b.*workflow/.test(l) && s.assets.some(x => x.kind === 'n8n Workflow')) {
+      const a = s.assets.find(x => x.kind === 'n8n Workflow'); const nm = (N8N_NODES.find(n => l.includes(n[0].toLowerCase())) || N8N_NODES.find(n => l.includes(n[0].replace(/^SAP /, '').toLowerCase())) || ['Code'])[0];
+      s.chat.push({ k: 'user', t }); run(s, [step('Thought'), step(`Read file: assets/${a.name}/workflows/${a.name}.n8n.json`, 60, 200), step('Write File', 200, 600), text(`I added an **${nm}** node to \`${a.name}\`${/approv/.test(l) ? ' that sends the approval to the manager and waits for the decision' : ''}. Open the workflow in the Solution view to see it.`)], () => addNode(s, a, nm, 'intent'), 'Updating the workflow'); return;
+    }
     if (/deploy/.test(l) && s.phase >= 5) { s.chat.push({ k: 'user', t }); deploy(s, 'Development'); return; }
     if (/test/.test(l) && s.phase >= 5) { s.chat.push({ k: 'user', t }); run(s, [step('Execute Command', 2000, 5000), text(`All ${s.tests.total} tests pass. Score 100%. See the **Testing** tab.`)], null, 'Running the tests'); return; }
     s.chat.push({ k: 'user', t });
@@ -579,6 +638,7 @@ window.JW = window.JW || {};
     }
     JW._live = true;
   }
+  JW._ = { newSolution, applyIntent, applyReq, applySpec, applySol, emitSol, step, text };
   JW.seed = function () {
     if (st().seeded) return; st().seeded = 1;
     const s = newSolution({ name: 'Ap notification', type: 'Agent Extension', intent: 'Create an extension to the AP Invoice Agent. Add a post-hook n8n workflow. For any invoice that cannot be matched: Create a SAP Task Center task. Send a notification to the responsible AP team member via SAP Task Center.', quick: false });

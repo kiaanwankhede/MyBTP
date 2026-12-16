@@ -4274,3 +4274,4 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .skl-search input, .skl-search input:focus { border: 0 !important; box-shadow: none !important; padding: 0; height: auto; }
 .jw-qn{font-size:.75rem;color:var(--sapContent_LabelColor);margin-top:.25rem}
 .pr-pre{white-space:pre-wrap;word-break:break-word;font-size:.75rem;line-height:1.4;font-family:var(--sapFontFamilyMono,monospace);background:var(--sapList_HeaderBackground,#f5f6f7);padding:.4rem .5rem;border-radius:.25rem;margin:.35rem 0}
+.jw-npl{margin-top:.5rem;max-height:20rem;overflow:auto}.jw-npi{display:flex;flex-direction:column;gap:.1rem;padding:.5rem .6rem;border-radius:.375rem;cursor:pointer}.jw-npi:hover{background:var(--sapList_Hover_Background,#eef3fa)}

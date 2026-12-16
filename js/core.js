@@ -440,7 +440,7 @@ function later(ms, fn) { setTimeout(() => { fn(); save(); if (document.querySele
 function attachToTextarea(sel) {
   const inp = document.createElement('input'); inp.type = 'file';
   inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; const r = new FileReader();
-    r.onload = () => { const ta = document.querySelector(sel); if (ta) { ta.value = `${ta.value}${ta.value ? '\n\n' : ''}[Attached: ${f.name}]\n${String(r.result).slice(0, 4000)}`; ta.focus(); } toast(`${f.name} attached`); };
+    const bin = /\.(xlsx|xls|pdf|docx|pptx|png|jpe?g|gif|zip|parquet)$/i.test(f.name); r.onload = () => { const ta = document.querySelector(sel); if (ta) { ta.value = `${ta.value}${ta.value ? '\n\n' : ''}[Attached: ${f.name}]${bin ? '' : '\n' + String(r.result).slice(0, 4000)}`; ta.focus(); } toast(`${f.name} attached`); };
     r.readAsText(f); };
   inp.click();
 }

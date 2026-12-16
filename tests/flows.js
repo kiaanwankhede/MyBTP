@@ -3368,6 +3368,96 @@ test('practice: joule studio intent agents (HR assistant, collections workbench,
   await tryIt('Draft an email for customer CR1001'); await h.has('CR1001');
   await done('joule-studio-fi-collection-workbench');
 });
+test('practice: joule studio intent batch 3 (supplier risk, n8n incident triage and invoice exceptions, data product, AP and journal entry extensions)', async (h, p) => {
+  await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
+  const sol = name => p.evaluate(n => S.js.solutions.find(x => x.name === n), name);
+  const waitPhase = async (name, ph, ms = 20000) => { for (let t = 0; t < ms; t += 300) { const s = await sol(name); if (s && s.phase >= ph && !s.busy) return s; await h.wait(300); } throw new Error(name + ' did not reach phase ' + ph); };
+  const create = async (tile, name, intent, quick, ext) => {
+    await h.go('#/joule-studio/develop'); await h.wait(500);
+    await p.locator(`ui5-button.jw-tcreate[data-t="${tile}"]`).click(); await h.wait(500);
+    if (ext) { await p.locator('.jw-xt', { hasText: 'Agent Extension' }).click(); await h.wait(500); }
+    if (ext && ext !== true) { await p.locator('#jwPickAg').click(); await h.wait(500); await p.locator('.jw-acard', { hasText: ext }).first().click(); await h.wait(300); await p.locator('#jwSel').click(); await h.wait(400); }
+    await p.locator('#jwName input').fill(name); await p.locator('#jwIntent textarea').fill(intent);
+    if (quick) await p.locator('#jwQuick').click();
+    await p.locator('#jwOk').click(); await h.wait(800);
+  };
+  const chat = async (t, w = 600) => { await p.locator('#jwMsg').fill(t); await p.locator('#jwMsg').press('Enter'); await h.wait(w); };
+  const answerAll = async name => { for (let i = 0; i < 6; i++) { const s = await sol(name); if (!s || !s.qa.some(q => !q.a) || s.phase >= 1) break; await chat('Yes, use your recommendation', 900); } };
+  const tryIt = async (t, w = 500) => { await p.locator('#jwTryIn').fill(t); await p.locator('#jwTryIn').press('Enter'); await h.wait(w); };
+  const toSol = async name => { const s = await sol(name); await h.go(`#/joule-studio/develop/${s.id}/solution`); await h.wait(600); return s; };
+  const start = async id => { await p.evaluate(id => PR.start(id), id); await h.wait(300); };
+  const done = async id => { const open = await prOpen(p, id); await h.expect(open.length === 0, id + ' steps done, open: ' + open); };
+
+  // supplier performance: Quick Create, try, testing, deploy, try now
+  await start('joule-studio-spend-supplier-assistant');
+  await create('Agent', 'Supplier Performance Assistant', 'Create an AI agent that monitors supplier performance, identifies at-risk suppliers, and recommends approved alternative suppliers using simulated procurement data.', true);
+  let s = await waitPhase('Supplier Performance Assistant', 5); await h.expect(s.prof === 'supp', 'supplier profile ' + s.prof);
+  await h.go(`#/joule-studio/develop/${s.id}/testing`); await h.wait(400);
+  await toSol('Supplier Performance Assistant'); await tryIt('review all suppliers and their KPI scores'); await h.has('Supplier performance overview');
+  await tryIt('Recommend an alternative for Global Chem Corp.'); await h.has('PureChem AG');
+  await p.locator('#jwDeploy').click(); await h.wait(400); await p.locator('#jwDepGo').click(); await h.wait(4500);
+  await p.locator('.jw-tbtn', { hasText: 'Try now' }).click(); await h.wait(600);
+  await p.locator('.jw-pchip').first().click(); await h.wait(600);
+  await done('joule-studio-spend-supplier-assistant');
+
+  // n8n incident triage: change with intent, + SAP Agent, execute
+  await start('joule-studio-n8n-workflow-create');
+  await create('n8n Workflow', 'IT Incident Triage + Auto Routing Agent', 'You are an IT operations AI agent built using N8N workflows to analyze incoming incident reports from multiple sources and classify them into severity levels (P1–P4), detect probable root cause category and generate a structured incident ticket payload.', true);
+  s = await waitPhase('IT Incident Triage + Auto Routing Agent', 5); await h.expect(s.prof === 'inc' && s.type === 'n8n Workflow', 'incident workflow');
+  await toSol('IT Incident Triage + Auto Routing Agent');
+  await chat('Add an SAP Task Center node within the N8N workflow to send workflow approvals to the manager', 1500); await h.has('SAP Task Center');
+  await p.locator('#jwAddNode').click(); await h.wait(500); await p.locator('#jwNpQ input').fill('SAP Agent'); await h.wait(300); await p.locator('.jw-npi', { hasText: 'SAP Agent' }).first().click(); await h.wait(500);
+  await h.has('SAP Agent'); await p.locator('#jwExec').click(); await h.wait(500);
+  s = await sol('IT Incident Triage + Auto Routing Agent'); await h.expect(Object.values(s.n8nNodes)[0].includes('SAP Agent') && Object.values(s.n8nNodes)[0].includes('SAP Task Center'), 'nodes added');
+  await done('joule-studio-n8n-workflow-create');
+
+  // invoice exceptions n8n
+  await start('create-invoice-exception-agent-with-n8n');
+  await create('n8n Workflow', 'Invoice Exception Agent', 'Create an n8n workflow with a webhook trigger, triggered by a Joule Agent from SAP Joule chat. The workflow reads all blocked supplier invoices from SAP S/4HANA Cloud using the SAP MCP Client, analyses each invoice using a SAP Agent to identify the block reason.', true);
+  s = await waitPhase('Invoice Exception Agent', 5); await h.expect(s.prof === 'invexc' && s.assets[0].name === 'blocked-invoice-release-workflow', 'invoice exception workflow ' + s.prof);
+  await toSol('Invoice Exception Agent'); await h.has('SAP Human-in-the-Loop');
+  await done('create-invoice-exception-agent-with-n8n');
+
+  // AP notification extension: instruction and MCP server
+  await start('joule-studio-agent-extension');
+  await create('Extension', 'AP Notification', 'Create an extension to the AP Invoice Agent. Add a post-hook n8n workflow. For any invoice that cannot be matched: Create a SAP Task Center task. Send a notification to the responsible AP team member via SAP Task Center.', true, true);
+  s = await waitPhase('AP Notification', 5); await h.expect(s.base === 'AP Invoice Agent', 'base agent');
+  await toSol('AP Notification'); await p.locator('#jwIEdit').click(); await h.wait(300);
+  await p.locator('#jwInstr').fill('Tax Validation Policy: ALWAYS validate tax on pending invoices using the validate-tax tool before recommending approval.');
+  await p.locator('.jw-iedh ui5-button[tooltip="Save"]').click(); await h.wait(400);
+  await p.locator('#jwAddSrv').click(); await h.wait(500); await p.locator('.jwDet[data-n="Tax Validator MCP Server"]').click(); await h.wait(300); await p.locator('#jwAddM').click(); await h.wait(500);
+  await done('joule-studio-agent-extension');
+
+  // data product + billing agent
+  await start('joule-studio-bdc-agent-create');
+  await h.go('#/joule-studio/develop'); await h.wait(500);
+  await p.locator('#jwDesc').fill('Create a data product combining Sales Orders and Billing Documents to create a real-time Order-to-Cash data foundation that protects revenue, accelerates cash flow, and eliminates manual reporting.');
+  await p.locator('#jwDesc').press('Enter'); await h.wait(500);
+  s = await p.evaluate(() => S.js.solutions[0]); await h.expect(s.type === 'Data Product' && s.prof === 'bdc', 'data product ' + s.type + ' ' + s.prof);
+  s = await waitPhase(s.name, 5); await toSol(s.name); await h.has('Sales Order Billing Completeness'); await h.has('BillingCompletionStatus');
+  await chat('show a data preview of the first 10 rows in md format', 1200); await h.has('Partially Billed');
+  await p.locator('#jwDpPub').click(); await h.wait(1500);
+  const bill = await sol('Billing completeness and revenue recognition agent'); await h.expect(bill && bill.status === 'Deployed', 'billing agent seeded');
+  await h.go(`#/joule-studio/develop/${bill.id}/deployment`); await h.wait(500); await p.locator('.jw-tbtn', { hasText: 'Try now' }).click(); await h.wait(600);
+  await p.locator('.jw-pchip', { hasText: 'breakdown' }).click(); await h.wait(600); await h.has('Ordered value by billing completion status');
+  await done('joule-studio-bdc-agent-create');
+
+  // journal entry: Financial Closing Assistant in Conversations, then the instruction extension
+  await start('create-agent-extension');
+  await h.go('#/joule-studio/conversations'); await h.wait(500); await p.locator('#jwNewConv').click(); await h.wait(400);
+  const say = async t => { await p.locator('#jwCIn').fill(t); await p.locator('#jwCIn').press('Enter'); await h.wait(600); };
+  await say('@Financial Closing Assistant Create Journal Entry Proposal from File'); await h.has('Select your files');
+  await say('[Attached: agent_lab_journal_entry.xlsx]'); await h.has('column mapping');
+  await say('Approve Mapping'); await h.has('Manage Journal Entry Proposals');
+  await create('Extension', 'Journal Entry Extension', 'Please create an agent extension. The extension should add the following CRITICAL instruction that must be followed: PUT DISCLAIMER: This is an AI-generated response when responding back to the user.', false, 'Journal Entry Agent');
+  await h.wait(800); await answerAll('Journal Entry Extension'); s = await waitPhase('Journal Entry Extension', 1); await h.expect(s.base === 'Journal Entry Agent', 'JE base ' + s.base);
+  await chat('Create requirements'); await waitPhase('Journal Entry Extension', 2); await chat('Create specification'); await waitPhase('Journal Entry Extension', 3); await chat('Build the solution'); s = await waitPhase('Journal Entry Extension', 5);
+  await h.expect(/DISCLAIMER/.test(s.ext.instr) && Object.entries(s.files).some(([k, v]) => /extension\.yaml$/.test(k) && /DISCLAIMER/.test(v)), 'instruction in extension.yaml');
+  await create('Extension', 'Journal Entry Extension', 'Before processing any journal entry, check if any line item amount exceeds €45. If it does, pause and ask the user for explicit approval before continuing. Once approved, query the Universal Journal through the MCP tool. Generate a local HTML summary file.', true, 'Journal Entry Agent');
+  for (let i = 0; i < 60; i++) { const ok = await p.evaluate(() => { const x = S.js.solutions[0]; return x.phase >= 5 && !x.busy; }); if (ok) break; await h.wait(300); }
+  await h.has('Scope reconciliation');
+  await done('create-agent-extension');
+});
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

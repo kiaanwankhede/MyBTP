@@ -52,7 +52,7 @@
       <a class="jw-av" title="${esc(S.me.name)}" data-cb="${cb(el => openProfile(el))}">${esc(S.me.initials)}</a><a class="jw-ri" title="${ui.list ? 'Hide' : 'Show'} side panel" data-cb="${cb(() => { ui.list = !ui.list; render(); })}">${I('screen-split-one')}</a></nav>`;
   }
   function page(ctx) {
-    st(); JW.seed();
+    st(); JW.seed(); if (D.seed2) D.seed2();
     const area = ctx.parts[0] || 'develop';
     let r;
     if (area === 'conversations') r = conversations(ctx);
@@ -75,7 +75,7 @@
   }
 
   /* ---------------- Conversations ---------------- */
-  const ASSISTANTS = ['HR', 'Finance', 'Procurement', 'IT'];
+  const ASSISTANTS = ['HR', 'Finance', 'Financial Closing', 'Procurement', 'IT'];
   /* drafting an agent intent with Joule Work (tutorial "Draft a Financial Close Recommendation Agent Intent"):
      turn 1 names the gap, turn 2 gives a structured breakdown and a paste-ready intent paragraph built from the message */
   const AREAS = [['accrual', 'accruals'], ['journal', 'journal entries'], ['reconcil', 'reconciliations'], ['intercompany', 'intercompany'], ['\\bfx\\b|foreign exchange|currency', 'FX'], ['sub-?ledger|tie-?out', 'sub-ledger-to-GL tie-outs']];
@@ -101,8 +101,25 @@
     if (window.PR) PR.emit('jw-msg', { kind: 'intent', name: nm, areas: ar, prio, anchors: Object.keys(A).filter(k => A[k] && (typeof A[k] !== 'object' || A[k].length)), para });
     return true;
   }
+  /* @Financial Closing Assistant: journal entry proposal from a file (create-agent-extension, SAP's agent_lab_journal_entry.xlsx) */
+  const JE_ROWS = [['1710', '', 'TR1150', 'US902_CC2', 120], ['1710', '61060000', '', '17101201', 60], ['1710', '52541000', '', 'US10_FM', 60]];
+  function jeAnswer(c, text) {
+    const t = text.toLowerCase(); const say = (md, kind, extra) => { c.msgs.push({ r: 'a', t: '', md, src: { agent: 'Financial Closing Assistant', steps: ['Understand request', 'Route to Journal Entry Agent', 'Compose answer'] } }); if (window.PR) PR.emit('jw-msg', Object.assign({ kind: 'je', step: kind }, extra || {})); };
+    const ext = st().solutions.find(s => s.type === 'Agent Extension' && s.base === 'Journal Entry Agent' && s.status === 'Deployed');
+    const disc = ext && /disclaimer/i.test(ext.ext.instr || '') ? '\n\n_PUT DISCLAIMER: This is an AI-generated response._' : '';
+    if (/@financial closing assistant/.test(t) && /journal entry/.test(t) && !/\[attached:/.test(t)) { c.je = 'file'; say('I can create a journal entry proposal from a file. **Select your files or drag and drop** an Excel (.xlsx, .xls) or CSV (.csv) file with the journal entry data (Company Code, Posting Date, GL Account columns), then choose **Send**.' + disc, 'ask'); return true; }
+    if (c.je === 'file' && /\[attached: [^\]]+\.(xlsx|xls|csv)\]/.test(t)) {
+      const name = /\[attached: ([^\]]+)\]/i.exec(text)[1]; const sap = /agent_lab_journal_entry/i.test(name); c.je = 'map'; c.jeFile = name;
+      say(`I read **${name}**${sap ? ': 3 line items, company code 1710, posting date 17.8.2026, USD' : ''}. Please check the column mapping:\n\n| Column in your file | Journal entry field |\n|---|---|\n${[['CoCd', 'Company Code'], ['GL account debit', 'G/L Account (Debit)'], ['GL account credit', 'G/L Account (Credit)'], ['cost center', 'Cost Center'], ['wbs element', 'WBS Element'], ['amount', 'Amount in Transaction Currency'], ['currency', 'Transaction Currency'], ['posting date', 'Posting Date'], ['document header text', 'Document Header Text'], ['item text', 'Item Text']].map(r => `| ${r[0]} | ${r[1]} |`).join('\n')}\n\nReply **Approve Mapping** to proceed.` + disc, 'mapping', { file: name }); return true; }
+    if (c.je === 'map' && /approve mapping/.test(t)) {
+      c.je = 'done'; const no = 'JEP' + String(100000 + (c.msgs.length * 7919) % 900000);
+      const over = JE_ROWS.some(r => r[4] > 45) && ext && /45/.test(ext.ext.instr || '');
+      say((over ? '**Approval needed:** line item 1 has an amount of 120.00 USD, which exceeds €45. Your extension asks for explicit approval before continuing. I continued because you approved the mapping.\n\n' : '') + `The journal entry proposal **${no}** is ready for review in the **Manage Journal Entry Proposals** app.\n\n| Item | G/L account | Cost center / WBS | Debit | Credit |\n|---|---|---|---|---|\n${JE_ROWS.map((r, i) => `| ${i + 1} | ${r[1] || r[2]} | ${r[3]} | ${r[1] ? r[4].toFixed(2) + ' USD' : ''} | ${r[2] ? r[4].toFixed(2) + ' USD' : ''} |`).join('\n')}\n\nDebit and credit balance (120.00 USD).` + disc, 'proposal', { no, ext: !!ext }); return true; }
+    return false;
+  }
   function convAnswer(c, text) {
     if (intentAnswer(c, text)) return;
+    if (jeAnswer(c, text)) return;
     // deployed agents from the new Joule Studio first, then the general Joule rules (joule.js)
     const dep = st().solutions.filter(s => s.status === 'Deployed' && s.assets.some(a => a.kind === 'AI Agent'));
     const t = text.toLowerCase();

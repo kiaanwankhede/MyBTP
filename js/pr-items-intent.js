@@ -18,7 +18,7 @@
     const ev = step => x => x.did('jw-sol', e => e.step === step && sol(e));
     const modeTxt = def.mode === 'ideate' ? `<b>clear</b> the <b>Quick Create</b> checkbox (Ideate and Plan: Joule asks clarifying questions first)` : def.mode === 'either' ? `choose <b>Quick Create</b> (fast) or clear it to <b>Ideate and Plan</b> (Joule asks clarifying questions first)` : `select <b>Quick Create</b> (Joule skips the questions and adds <i>Fast Track</i> to the prompt)`;
     const steps = [
-      tile ? { t: `Create the ${type === 'Agent' ? 'agent' : type.toLowerCase()} "${def.name}"`, d: `Open Joule Work › <b>Develop</b>. On the <b>${type}</b> tile choose <b>Create</b>, keep <b>New Solution</b>, enter the name ${code(def.name)} and the intent statement:<pre class="pr-pre">${esc(def.intent)}</pre>Then ${modeTxt} and choose <b>Create</b>. Your intent statement becomes the first prompt in the chat on the right.`, go: DEV,
+      tile ? { t: `Create the ${type === 'Agent' ? 'agent' : type.toLowerCase()} "${def.name}"`, d: `Open Joule Work › <b>Develop</b>. ${def.tileText || `On the <b>${type}</b> tile choose <b>Create</b>`}, keep <b>New Solution</b>, enter the name ${code(def.name)} and the intent statement:<pre class="pr-pre">${esc(def.intent)}</pre>Then ${modeTxt} and choose <b>Create</b>. Your intent statement becomes the first prompt in the chat on the right.`, go: DEV,
         ok: x => x.did('jw-sol', e => e.step === 'create' && sol(e) && (def.mode === 'either' || !def.mode && e.quick || def.mode === 'quick' && e.quick || def.mode === 'ideate' && !e.quick)) }
         : { t: 'Describe the solution with + Create', d: `Open Joule Work › <b>Develop</b>, type the prompt in the box "Describe the solution you want to build" (clear Quick Create if it is offered) and send it:<pre class="pr-pre">${esc(def.intent)}</pre>Joule names the solution from the prompt and starts on the intent.`, go: DEV,
           ok: x => x.did('jw-sol', e => e.step === 'create' && sol(e)) },
@@ -74,5 +74,82 @@
     about: 'A troubleshooting helper for maintenance technicians. Joule (with SAP Signavio) maps the intent to "Acquire to Decommission"; the agent answers from simulated equipment history.',
     testing: false,
     tries: [['How can I test this agent?', /how can i test/i], ['Compressor C-210 is overheating. What should I check?', /overheat|check|vibrat|slip|leak/i]], tryNotes: ['Joule lists the prompts the generated agent understands.', ''],
+  });
+  /* ---------- batch 3 ---------- */
+  PR.intentTut('joule-studio-spend-supplier-assistant', {
+    name: 'Supplier Performance Assistant', prof: 'supp', mode: 'either',
+    intent: 'Create an AI agent that monitors supplier performance, identifies at-risk suppliers, and recommends approved alternative suppliers using simulated procurement data.',
+    about: 'A procurement agent: supplier KPIs (on-time delivery, quality, price variance), at-risk suppliers and approved alternatives, from simulated procurement data. Quick Create runs every phase by itself; Ideate and Plan pauses for your answers and commands.',
+    buildCmd: 'Build the solution',
+    tries: [['review all suppliers and their KPI scores', /review all suppliers|kpi/i], ['Recommend an alternative for Global Chem Corp.', /alternativ/i]],
+    extra: [{ t: 'Deployment: deploy and use Try now', d: 'Choose <b>Deploy</b> › <b>Deploy</b>, expand the deployment record and choose <b>Try now</b>.', go: DEV, ok: x => x.did('jw-try', e => same(e.sol, 'Supplier Performance Assistant') && e.live) }],
+  });
+  PR.intentTut('joule-studio-n8n-workflow-create', {
+    name: 'IT Incident Triage + Auto Routing Agent', prof: 'inc', type: 'n8n Workflow', mode: 'quick', testing: false,
+    intent: 'You are an IT operations AI agent built using N8N workflows to analyze incoming incident reports from multiple sources (webhook payloads, JSON logs) and classify them into severity levels (P1–P4), detect probable root cause category (application, infrastructure, integration, user error), and generate a structured incident ticket payload. You must: Normalize unstructured incident text into structured JSON; Identify urgency and impact based on keywords and patterns; Suggest next best action (restart service, escalate, ignore, collect logs); Route output to appropriate n8n workflow nodes (e.g., "high-priority-escalation", "auto-resolution", "log-analysis").',
+    about: 'An n8n workflow from an intent: severity P1–P4, root cause category, ticket payload and routing. Then you change the finished workflow twice: once with an intent (SAP Task Center approval node) and once by hand (SAP Agent node), and execute it.',
+    extra: [
+      { t: 'Change the workflow with intent: add SAP Task Center', d: 'With the solution built, enter in the chat:<pre class="pr-pre">Add an SAP Task Center node within the N8N workflow to send workflow approvals to the manager</pre>Open the workflow in the Solution view: the new node sits before "Respond to Webhook".', go: DEV,
+        ok: x => x.did('jw-n8n', e => same(e.sol, 'IT Incident Triage + Auto Routing Agent') && e.node === 'SAP Task Center' && e.how === 'intent') },
+      { t: 'Add an SAP Agent node with +', d: 'In the n8n canvas choose <b>+</b> (Add node) on the right, type <b>SAP Agent</b> and select it. The SAP Agent node triggers an AI agent from another solution.', go: DEV,
+        ok: x => x.did('jw-n8n', e => same(e.sol, 'IT Incident Triage + Auto Routing Agent') && e.node === 'SAP Agent' && e.how === 'plus') },
+      { t: 'Execute the workflow', d: 'Choose <b>Execute workflow</b>. Every node gets a green tick; click a node to see its last run.', go: DEV, ok: x => x.did('jw-n8n', e => same(e.sol, 'IT Incident Triage + Auto Routing Agent') && e.exec) },
+    ],
+  });
+  PR.intentTut('create-invoice-exception-agent-with-n8n', {
+    name: 'Invoice Exception Agent', prof: 'invexc', type: 'n8n Workflow', mode: 'quick', testing: false, tileText: 'Choose <b>New</b> in the Solutions pane (or <b>Create</b> on the <b>n8n Workflow</b> tile)',
+    intent: 'Create an n8n workflow with a webhook trigger, triggered by a Joule Agent from SAP Joule chat. The workflow reads all blocked supplier invoices from SAP S/4HANA Cloud using the SAP MCP Client, analyses each invoice using a SAP Agent to identify the block reason across Purchase Order, Goods Receipt, and Supplier Contract, presents the agent\'s findings to the AP Clerk in SAP Task Center using SAP Human-in-the-Loop, and — if the AP Clerk approves — releases the invoice in S/4HANA Cloud via the SAP MCP Client.',
+    about: 'Blocked supplier invoices (three-way match failures) analysed by an SAP Agent inside an n8n workflow, with the AP clerk approving every release in SAP Task Center. You read the PRD (automation level, guardrails), the specification, the files and the generated workflow.',
+    extra: [{ t: 'Explore the files and the generated n8n workflow', d: `In the <b>Code</b> tab look at ${code('specification/specification.md')}, the ${code('assets/')} folder and ${code('solution.yaml')}. Then open the <b>Solution</b> view of ${code('blocked-invoice-release-workflow')}: webhook, SAP MCP Client, AI Agent, SAP Human-in-the-Loop, release.`, go: DEV,
+      ok: x => x.did('jw-sol', e => e.step === 'solution' && same(e.sol, 'Invoice Exception Agent')) && x.visited(/#\/joule-studio\/develop\/[^/]+\/solution/) }],
+  });
+  PR.intentTut('joule-studio-agent-extension', {
+    name: 'AP Notification', prof: 'ap', type: 'Agent Extension', mode: 'either', testing: false, tileText: 'On the <b>Extension</b> tile choose <b>Create</b>, then <b>Agent Extension</b>',
+    intent: 'Create an extension to the AP Invoice Agent. Add a post-hook n8n workflow. For any invoice that cannot be matched: Create a SAP Task Center task. Send a notification to the responsible AP team member via SAP Task Center.',
+    about: 'Extend SAP\'s AP Invoice Agent without touching it: a post-hook n8n workflow for unmatched invoices, an instruction (tax validation policy) and the Tax Validator MCP server.',
+    use: [['Agent to extend', m('AP Invoice Agent') + ' (Joule finds it from the intent)'], ['Note', `MyBTP has a seeded solution ${m('Ap notification')}; create your own ${m('AP Notification')} next to it.`]],
+    extra: [
+      { t: 'Add the tax validation instruction', d: 'In the <b>Design</b> tab choose <b>Edit</b> under <b>Instructions and Context</b> and add:<pre class="pr-pre">Tax Validation Policy: ALWAYS validate tax on pending invoices using the validate-tax tool before recommending approval. Response Handling:\n- ERROR/BLOCK: Flag as non-approvable\n- WARNING: Note discrepancy, allow with warning\n- OK: Safe to approve\nNote: Watch for International vendors charging domestic tax rates on cross-border shipments.</pre>Save it.', go: DEV,
+        ok: x => x.did('jw-ext', e => e.what === 'instr' && /validate-tax/i.test(e.text || '') && /ap notification/i.test(e.sol)) },
+      { t: 'Add the Tax Validator MCP server', d: 'In the <b>Design</b> tab under <b>Extensions › MCP Servers</b> choose <b>Add Server</b>, <b>View Details</b> on Tax Validator MCP Server, then <b>Add MCP Server</b>.', go: DEV,
+        ok: x => x.did('jw-ext', e => e.what === 'mcp' && e.server === 'Tax Validator MCP Server' && /ap notification/i.test(e.sol)) },
+    ],
+  });
+
+  // Data product with the Data Product Creation Agent, then SAP's pre-deployed billing agent
+  const BDC_PROMPT = 'Create a data product combining Sales Orders and Billing Documents to create a real-time Order-to-Cash data foundation that protects revenue, accelerates cash flow, and eliminates manual reporting.';
+  const dp = st => x => x.did('jw-sol', e => e.step === st && e.type === 'Data Product');
+  PR.tut('joule-studio-bdc-agent-create', {
+    about: 'Joule Studio\'s Data Product Creation Agent builds a derived data product in SAP Business Data Cloud from the Sales Order and Billing Document data products. Then you try the pre-deployed "Billing completeness and revenue recognition agent" that analyses it.',
+    use: [['Prompt', 'the prompt in step 1 (in the Develop chat box)'], ['Mode', 'Quick Create'], ['Formation', m('Order-to-Cash')], ['Agent to test', m('Billing completeness and revenue recognition agent') + ' (already deployed in MyBTP)']],
+    steps: [
+      { t: 'Describe the data product in the chat', d: `Open Joule Work › <b>Develop</b>, keep <b>Quick Create</b> and enter in the box "Describe the solution you want to build":<pre class="pr-pre">${esc(BDC_PROMPT)}</pre>`, go: DEV, ok: dp('create') },
+      { t: 'Intent: formation and data products', d: 'Joule maps the request to the Order-to-Cash formation and finds the Sales Order and Billing Document data products. Requirement and specification are skipped: the agent creates the data product directly.', go: DEV, ok: dp('intent') },
+      { t: 'Solution: review the data product definition', d: `Check the proposed transformations, then look at the Solution view (inputs, output fields) and the DPD file ${code('data-product-definition.json')} in the Code tab.`, go: DEV, ok: x => dp('solution')(x) && x.visited(/#\/joule-studio\/develop\/[^/]+\/solution/) },
+      { t: 'Ask for a data preview', d: `Enter:<pre class="pr-pre">show a data preview of the first 10 rows in md format</pre>`, go: DEV, ok: x => x.did('jw-dp', e => e.what === 'preview') },
+      { t: 'Publish the data product', d: 'Choose <b>Publish</b> (or ask Joule to publish it). It goes to the data product catalog, ready for analytic models.', go: DEV, ok: x => x.did('jw-dp', e => e.what === 'publish') },
+      { t: 'Test: the billing completeness agent', d: 'In the Solutions list find <b>Billing completeness and revenue recognition agent</b>, open its <b>Deployment</b> tab and choose <b>Try now</b>. Pick the skill <b>What is the breakdown of our ordered value by billing completion status?</b> and read the chart, then ask a follow-up (partially billed orders, revenue leakage by sales organization).', go: DEV,
+        ok: x => x.did('jw-try', e => e.live && e.prof === 'billing' && /breakdown|completion status/i.test(e.text || '')) },
+    ],
+  });
+
+  // Instruction extension for the Journal Entry Agent (behind the Financial Closing Assistant)
+  const JE_DISC = 'Please create an agent extension. The extension should add the following CRITICAL instruction that must be followed: PUT DISCLAIMER: This is an AI-generated response when responding back to the user.';
+  const JE_45 = 'Before processing any journal entry, check if any line item amount exceeds €45. If it does, pause and ask the user for explicit approval before continuing. Once approved, validate the uploaded journal entry proposal against historical journal entry posting patterns in SAP S/4HANA Cloud Public Edition. To do this, query the Universal Journal through the MCP tool to retrieve historical posting data. For each line item, compare the combination of Company Code, G/L Account, Cost Center, Profit Center, and Segment with previously posted journal entries. Tag each line as Commonly Used, Rare Pattern or No Historical Match. Once validation is complete, generate a local HTML summary file and open it automatically in the browser.';
+  const jeExt = st => x => x.did('jw-sol', e => e.step === st && same(e.sol, 'Journal Entry Extension') && /disclaimer/i.test(e.intent || ''));
+  PR.tut('create-agent-extension', {
+    about: 'First you run the standard Journal Entry Agent through the Financial Closing Assistant in Joule Work (a proposal from an Excel file, no extra checks). Then you add an instruction extension to that agent with intent-based development, and finally try a four-layer extension (€45 approval, history check over MCP, summary).',
+    use: [['File', `<a href="practice/joule-ext/agent_lab_journal_entry.xlsx" download>agent_lab_journal_entry.xlsx</a> (SAP's sample: 3 lines, company code 1710, USD)`], ['Agent to extend', m('Journal Entry Agent') + ' (from the Agent Catalog)'], ['Extension name', m('Journal Entry Extension')], ['Deploy', 'do not deploy (as in SAP\'s lab)']],
+    steps: [
+      { t: 'Call the Financial Closing Assistant', d: 'Download the sample file (see "Use these names"). Open Joule Work › <b>Conversations</b>, start a new conversation and enter:<pre class="pr-pre">@Financial Closing Assistant Create Journal Entry Proposal from File</pre>The agent asks for a file.', go: '#/joule-studio/conversations', ok: x => x.did('jw-msg', e => e.kind === 'je' && e.step === 'ask') },
+      { t: 'Upload the Excel file and send it', d: 'Choose <b>+</b> (Attach file), pick <b>agent_lab_journal_entry.xlsx</b> and choose <b>Send</b>. The agent shows the column mapping.', go: '#/joule-studio/conversations', ok: x => x.did('jw-msg', e => e.kind === 'je' && e.step === 'mapping' && /agent_lab_journal_entry/i.test(e.file || '')) },
+      { t: 'Approve the mapping', d: 'Reply <b>Approve Mapping</b>. The proposal is ready in the Manage Journal Entry Proposals app. No checks, no flags, no report: this is the standard behaviour.', go: '#/joule-studio/conversations', ok: x => x.did('jw-msg', e => e.kind === 'je' && e.step === 'proposal') },
+      { t: 'Create the instruction extension', d: `Joule Work › <b>Develop</b> › <b>Extension</b> tile › <b>Create</b> › <b>Agent Extension</b>. Under <b>Agent to extend</b> open the <b>Agent Catalog</b>, search <b>Journal Entry Agent</b> and choose <b>Select Agent</b>. Name ${code('Journal Entry Extension')}, intent statement:<pre class="pr-pre">${esc(JE_DISC)}</pre>Leave Quick Create off and choose <b>OK</b>.`, go: DEV,
+        ok: x => jeExt('create')(x) && x.did('jw-ext', e => e.what === 'base' && e.base === 'Journal Entry Agent' && same(e.sol, 'Journal Entry Extension')) },
+      { t: 'Answer the questions, review the intent', d: 'Choose a business reason and submit, answer any further question, then review the intent summary (Intent tab).', go: DEV, ok: jeExt('intent') },
+      { t: 'Generate the requirements, the specification and the solution', d: `Enter ${code('Create requirements')}, then ${code('Create specification')}, then choose <b>Build</b>. The result is an ${code('extension.yaml')} with your instruction. Do not deploy it.`, go: DEV, ok: jeExt('solution') },
+      { t: 'A four-layer extension', d: `Create another extension on the same <b>Journal Entry Agent</b>, name ${code('Journal Entry Extension')}, with this intent (Quick Create is fine):<pre class="pr-pre">${esc(JE_45)}</pre>Build it and read the <b>scope reconciliation</b>: which layers the Journal Entry Agent supports and where the rest went.`, go: DEV,
+        ok: x => x.did('jw-sol', e => e.step === 'solution' && same(e.sol, 'Journal Entry Extension') && /45/.test(e.intent || '')) },
+    ],
   });
 })();
