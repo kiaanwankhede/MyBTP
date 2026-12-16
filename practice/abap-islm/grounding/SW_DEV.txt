@@ -1,0 +1,10 @@
+Guidelines for Software Development (general)
+Organization type: Software Development
+
+Rate applicants for general software development roles (1 = none, 5 = excellent):
+- Programming Skills (Weight: 40%)
+- Software Engineering Practices (Weight: 30%)
+  Version control, testing, code reviews, clean code.
+- Problem Solving (Weight: 20%)
+- Communication & Teamwork (Weight: 10%)
+Invite applicants with a weighted score of 3 or more.

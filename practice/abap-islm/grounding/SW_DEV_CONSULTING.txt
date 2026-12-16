@@ -1,0 +1,9 @@
+Guidelines for Software Development Consulting
+Organization type: Software Development Consulting
+
+Rate applicants for consulting roles (1 = none, 5 = excellent):
+- Customer Communication (Weight: 35%)
+- Solution Design (Weight: 30%)
+- Technical Background (Weight: 20%)
+- Project Experience (Weight: 15%)
+Customer-facing experience counts strongly in this organization.

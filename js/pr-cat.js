@@ -19,7 +19,7 @@ const PR_AREAS = [
   { id: 'ismcp', t: 'MCP servers in Integration Suite', s: 'MCP server, gateway, Developer Hub', icon: 'connected' },
   { id: 'docai', t: 'SAP Document AI', s: 'Schemas, templates, extraction, APIs', icon: 'document' },
   { id: 'spadox', t: 'Process Automation with Document AI', s: 'Invoice approval process', icon: 'process' },
-  { id: 'abap', t: 'ABAP AI in SAP S/4HANA (ISLM)', s: 'Needs an S/4HANA system, planned later', icon: 'syntax' },
+  { id: 'abap', t: 'ABAP AI in SAP S/4HANA (ISLM)', s: 'Practice system S4D: SAP GUI, ISLM apps, ADT', icon: 'syntax' },
   { id: 'mdk', t: 'Mobile apps with MCP (MDK)', s: 'Not planned yet', icon: 'iphone' },
 ];
 const PR_CAT = [

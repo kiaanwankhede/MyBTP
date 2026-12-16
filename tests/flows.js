@@ -4115,6 +4115,256 @@ test('practice: BTP book labs 7, 8, 10 (btp CLI role collection, cf push with XS
   open = await prOpen(p, 'btp-lab10'); await h.expect(!open.length, 'lab 10 done, open: ' + open);
 });
 
+
+// ---------- phase 8a: ABAP AI with ISLM on the practice system S4D ----------
+const s4cmd = async (h, p, c) => { await p.fill('#sgCmd', c); await p.press('#sgCmd', 'Enter'); await h.wait(350); };
+const s4st = p => p.textContent('#sgStatus').then(t => t.trim());
+const s4up = async (h, p, dir, f) => { await h.dlg().locator('ui5-file-uploader input[type=file]').first().setInputFiles({ name: f.split('/').pop(), mimeType: 'application/octet-stream', buffer: fs.readFileSync(path.join(__dirname, '..', 'practice', dir, f)) }); await h.wait(300); };
+const s4pick = async (h, p, tbl, key) => { await p.locator(`#${tbl} tr[data-row="${key}"]`).click(); await h.wait(250); };
+async function s4prepare(h, p) {
+  await h.go('#/s4/gui'); await h.wait(400); await s4cmd(h, p, '/nSNOTE');
+  await p.click('#snDl'); await h.wait(300); await p.click('#snMulti'); await h.wait(300);
+  await h.fill('v', '3513374\n3490653\n3668194\n3682148\n3700379'); await h.ok('Copy'); await p.click('#snExec'); await h.wait(400);
+  await h.expect(/5 SAP Notes downloaded/.test(await s4st(p)), 'notes downloaded: ' + await s4st(p));
+  await s4pick(h, p, 'snList', '3513374'); await p.click('#snImpl'); await h.wait(300); await h.expect(/Upload the TCI first/.test(await s4st(p)), 'TCI needed first');
+  await p.click('#snTci'); await h.wait(300); await s4up(h, p, 'abap-islm', 'TCI_3513374.SAR'); await h.ok('Upload');
+  for (const n of ['3513374', '3668194', '3700379']) { await s4pick(h, p, 'snList', n); await p.click('#snImpl'); await h.wait(300); await h.check('read'); await h.ok('Continue'); await h.wait(200); await h.ok('Continue'); await h.wait(200); }
+  for (const n of ['3490653', '3682148']) { await s4pick(h, p, 'snList', n); await p.click('#snProc'); await h.wait(200); await h.menu('Not Relevant'); }
+  await h.expect(await p.evaluate(() => S4.notesOk()), 'all notes handled: ' + await p.evaluate(() => S4.notesMissing().join()));
+  await s4cmd(h, p, '/nSTC01'); await p.fill('#stcList', 'SAP_FIORI_CONTENT_ACTIVATION'); await p.press('#stcList', 'Enter'); await h.wait(300);
+  await p.locator('#stcTasks input[data-task="roles"]').check(); await h.wait(200); await p.click('#stcFill'); await h.wait(300); await h.fill('roles', 'SAP_BR_ANALYTICS_SPECIALIST'); await h.ok('Continue');
+  await p.click('#stcRun'); await h.wait(2400); await h.expect(/finished successfully/.test(await s4st(p)), 'stc01: ' + await s4st(p));
+  await s4cmd(h, p, '/nSU01'); await p.fill('#suUser', 'DEVELOPER'); await p.click('#suChange'); await h.wait(300);
+  await p.fill('#suNewRole', 'Z_BR_ANALYTICS_SPECIALIST'); await p.click('#suAddRole'); await h.wait(200); await p.click('#sgSave'); await h.wait(300);
+  await s4cmd(h, p, '/nSBGRFCCONF'); await p.click('#bgSupCreate'); await h.wait(300); await h.fill('user', 'BGRFC_SUPER'); await h.fill('pw', 'Super#2026'); await h.ok('Save');
+  await h.expect(/does not exist/.test(await h.dlgText()), 'user must be created'); await h.check('mk'); await h.ok('Save');
+  await p.click('.sg-tabs a[data-tab="inb"]'); await h.wait(200); await p.click('#bgInbCreate'); await h.wait(300); await h.fill('name', 'ISLM_QBGRFC_INBOUND_DEST'); await h.fill('pf', 'ISLM_'); await h.ok('Save');
+  await p.click('.sg-tabs a[data-tab="sch"]'); await h.wait(200); await p.click('#bgSchCreate'); await h.wait(300); await h.select('dest', 'ISLM_QBGRFC_INBOUND_DEST'); await h.ok('Save');
+  await h.expect(await p.evaluate(() => S4.bgrfcOk()), 'bgRFC ready');
+  await h.go('#/s4?space=analytics'); await h.wait(400);
+}
+test('practice: ABAP ISLM setup prepare (notes, TCI, business role, bgRFC)', async (h, p) => {
+  await h.fresh('#/'); await p.evaluate(() => PR.start('abap-islm-setup-prepare'));
+  await s4prepare(h, p); await h.has('Intelligent Scenario Management');
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '215-s4-flp-analytics.png' });
+  const open = await prOpen(p, 'abap-islm-setup-prepare'); await h.expect(!open.length, 'prepare done, open: ' + open);
+});
+
+// cockpit side of ISLM (instances and role collections are covered by the cockpit tests; the bindings are created in the UI here)
+async function s4inst(h, p, name, svc, plan) {
+  const id = await p.evaluate(([name, svc, plan]) => { const sa = S.subaccounts.find(s => s.id === 'sa-ai'); let i = sa.insts.find(z => z.name === name); if (!i) { i = { id: guid(), name, svc, plan, env: 'Other', space: '', status: 'Created', created: now(), keys: [], bindings: [] }; sa.insts.push(i); save(); } return i.id; }, [name, svc, plan]);
+  return id;
+}
+async function s4key(h, p, instId, name, params) {
+  await h.go(`#/cockpit/sa/sa-ai/instances/${instId}`); await h.wait(700); await p.click('#isDetKey'); await h.wait(500);
+  await h.fill('name', name); if (params) await h.fill('params', params); await h.ok('Create'); await h.wait(500);
+}
+async function s4oauth(h, p) {
+  const aiId = await s4inst(h, p, 'ai-core-islm', 'aicore', 'extended'); await s4key(h, p, aiId, 'api-binding');
+  await p.evaluate(() => { const sa = S.subaccounts.find(s => s.id === 'sa-ai'); const u = sa.users.find(x => x.email === S.me.email); ['ailaunchpad_aicore_admin_editor', 'ailaunchpad_allow_all_resourcegroups', 'ailaunchpad_connections_editor', 'ailaunchpad_genai_manager', 'ailaunchpad_mloperations_editor'].forEach(r => { if (!u.rcs.includes(r)) u.rcs.push(r); });
+    S.ai = S.ai || {}; S.ai.connections = S.ai.connections || []; if (!S.ai.connections.some(c => c.name === 'islm-tutorial')) S.ai.connections.push({ id: uid('c'), name: 'islm-tutorial', tenantId: guid(), instanceId: guid(), created: now() }); save(); });
+  const k = await p.evaluate(() => { const k = AIC.keys().find(z => z.inst.name === 'ai-core-islm' && z.key.name === 'api-binding'); return { id: k.j.clientid, sec: k.j.clientsecret, url: k.j.url, api: k.j.serviceurls.AI_API_URL }; });
+  // STRUST: trust DigiCert Global Root G2 in SSL client Standard
+  await h.go('#/s4/gui/STRUST'); await h.wait(400); if (/Change/.test(await p.textContent('#stEdit'))) await p.click('#stEdit'); await h.wait(200); await p.click('#stTree [data-pse="SSLC DFAULT"]'); await h.wait(200);
+  await p.click('#stImpCert'); await h.wait(300); await s4up(h, p, 'abap-islm', 'DigiCertGlobalRootG2.crt.pem'); await h.ok('Continue'); await p.click('#stAddList'); await h.wait(200); await p.click('#sgSave'); await h.wait(200);
+  // OA2C_CONFIG
+  await h.go('#/s4/gui'); await h.wait(300); await s4cmd(h, p, 'OA2C_CONFIG'); await p.click('#oaCreate'); await h.wait(300);
+  await h.select('profile', 'ISLM_SAPGENAI_OAUTH_PRF_HCP'); await h.fill('name', 'ISLM_OAUTH'); await h.fill('cid', k.id); await h.ok('OK'); await h.wait(300);
+  await p.fill('.oa input[data-k="secret"]', k.sec); await p.fill('.oa input[data-k="token"]', k.url.replace(/^https:\/\//, '') + '/oauth/token'); await p.click('#oaSave'); await h.wait(300);
+  // SM59
+  await h.go('#/s4/gui/SM59'); await h.wait(300); await p.click('#smCreate'); await h.wait(300); await h.fill('name', 'ISLM_REUSE_CONNECTION'); await h.select('type', 'G HTTP'); await h.ok('Continue'); await h.wait(300);
+  await p.fill('input[data-k="host"]', k.api.replace(/^https:\/\//, '')); await p.fill('input[data-k="port"]', '443'); await p.fill('input[data-k="prefix"]', '/');
+  await p.click('.sg-tabs a[data-tab="logon"]'); await h.wait(250); await p.click('#smOauth'); await h.wait(300); await h.select('cfg', 'ISLM_OAUTH'); await h.ok('Save');
+  await p.click('input[data-ssl="1"]'); await p.selectOption('#smPse', 'SSLC DFAULT'); await p.click('#sgSave'); await h.wait(300);
+  await p.click('#smTest'); await h.wait(300); await h.expect(/200/.test(await p.textContent('#smTestRes')), 'SM59 test: ' + await p.textContent('#smTestRes'));
+  // ISLM_REUSE_CFGV
+  await s4cmd(h, p, '/nISLM_REUSE_CFGV'); await p.click('#cfgNew'); await h.wait(300); await h.select('usage', 'Stateless - Customer'); await h.select('conn', 'ISLM_REUSE_CONNECTION'); await h.ok('Save');
+  await p.click('#cfgList tr:nth-child(2)'); await h.wait(200); await p.click('#cfgCheck'); await h.wait(400);
+  return k;
+}
+test('practice: ABAP ISLM setup OAuth (AI Core instance, STRUST, OA2C, SM59, usage type READY)', async (h, p) => {
+  await h.fresh('#/'); await s4prepare(h, p); await p.evaluate(() => PR.start('abap-islm-setup-oauth')); await h.go('#/cockpit/sa/sa-ai/entitlements'); await h.wait(500);
+  // a check before STRUST fails with an untrusted certificate
+  await s4oauth(h, p);
+  await h.expect(/READY/.test(await h.dlgText()) && /ISLM_OAUTH/.test(await h.dlgText()), 'connection READY: ' + await h.dlgText());
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '216-s4-islm-connection-ready.png' });
+  await h.ok('OK');
+  const open = await prOpen(p, 'abap-islm-setup-oauth'); await h.expect(open.length === 1 && /Optional/.test(open[0]), 'oauth done, open: ' + open);
+});
+
+test('practice: ABAP ISLM setup mTLS (destination certificate, PSE ISLM, X.509 binding)', async (h, p) => {
+  await h.fresh('#/'); await s4prepare(h, p); await s4oauth(h, p); await h.ok('OK');
+  await p.evaluate(() => PR.start('abap-islm-setup-mtls'));
+  await h.go('#/cockpit/sa/sa-ai/destcerts'); await h.wait(500); await p.locator('#dcCreate').click(); await h.wait(500);
+  await p.locator('ui5-input[data-k="name"] input').fill('DEV'); await p.locator('ui5-select[data-k="ext"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'PEM' }).filter({ visible: true }).first().click(); await h.wait(300);
+  await p.locator('ui5-input[data-k="cn"] input').fill('DEV'); await p.locator('ui5-input[data-k="pw"] input').fill('Dev#2026'); await p.locator('#dcSave').click(); await h.wait(700); await h.has('DEV.pem');
+  const dId = await s4inst(h, p, 'destination-instance', 'destination', 'lite'); await s4key(h, p, dId, 'api-binding');
+  const pem = await p.evaluate(() => { const k = S.subaccounts.find(s => s.id === 'sa-ai').insts.find(i => i.name === 'destination-instance').keys[0].json;
+    const t = AIC.request({ method: 'POST', url: k.url + '/oauth/token', headers: { Authorization: 'Basic ' + btoa(k.clientid + ':' + k.clientsecret), 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials', via: 'api-client' });
+    const r = AIC.request({ method: 'GET', url: k.uri + '/destination-configuration/v1/subaccountCertificates/DEV.pem', headers: { Authorization: 'Bearer ' + t.body.access_token }, via: 'api-client' });
+    return r.status === 200 ? atob(r.body.Content) : 'HTTP ' + r.status + JSON.stringify(r.body); });
+  await h.expect(/BEGIN/.test(pem), 'certificate from the REST API: ' + pem.slice(0, 200));
+  // STRUST: identity, PSE import, Save As, root, export
+  await h.go('#/s4/gui/STRUST'); await h.wait(300); await p.click('#sgMenu1'); await h.wait(200); await h.menu('SSL Client Identities');
+  await p.click('#idEdit'); await h.wait(200); await p.click('#idNew'); await h.wait(300); await h.fill('id', 'ISLM'); await h.fill('d', 'ISLM Tutorial'); await h.ok('Save'); await h.wait(200); await h.ok('Continue');
+  await p.click('#sgBack'); await h.wait(300); if (/Change/.test(await p.textContent('#stEdit'))) await p.click('#stEdit'); await h.wait(200);
+  await p.click('#sgMenu0'); await h.wait(200); await h.menu('Import'); await h.wait(300);
+  await h.dlg().locator('ui5-file-uploader input[type=file]').first().setInputFiles({ name: 'client_certificate.pem', mimeType: 'text/plain', buffer: Buffer.from(pem) }); await h.wait(300);
+  await h.fill('pw', 'wrong'); await h.ok('Continue'); await h.expect(/Wrong password/.test(await h.dlgText()), 'wrong PSE password refused');
+  await h.fill('pw', 'Dev#2026'); await h.ok('Continue');
+  await p.click('#sgMenu0'); await h.wait(200); await h.menu('Save As'); await h.wait(300); await h.select('id', 'ISLM'); await h.ok('Continue');
+  await h.expect(await p.evaluate(() => { const ps = S4.X().strust.pses.find(z => z.id === 'SSLC ISLM'); return !!(ps && ps.own && ps.key); }), 'PSE ISLM saved');
+  await p.click('#stImpCert'); await h.wait(300); await s4up(h, p, 'abap-islm', 'DigiCertGlobalRootG2.crt.pem'); await h.ok('Continue'); await p.click('#stAddList'); await h.wait(200); await p.click('#sgSave');
+  await p.click('#stOwnSubj'); await h.wait(200); await p.click('#stExport'); await h.wait(300); const dlP = p.waitForEvent('download'); await h.ok('Save'); const dl = await dlP;
+  const own = fs.readFileSync(await dl.path(), 'utf8'); await h.expect(/BEGIN CERTIFICATE/.test(own), 'exported certificate');
+  // X.509 binding with the exported certificate
+  const aiId = await p.evaluate(() => S.subaccounts.find(s => s.id === 'sa-ai').insts.find(i => i.name === 'ai-core-islm').id);
+  await s4key(h, p, aiId, 'api-binding-mtls', JSON.stringify({ xsuaa: { 'credential-type': 'x509', x509: { certificate: own.trim() } }, 'hide-certificate': true }, null, 2));
+  const k2 = await p.evaluate(() => { const k = AIC.keys().find(z => z.inst.name === 'ai-core-islm' && z.key.name === 'api-binding-mtls'); return { id: k.j.clientid, cert: k.j.certurl, hidden: !k.j.certificate && !k.j.key }; });
+  await h.expect(k2.hidden && !!k2.cert, 'x509 binding without certificate and key in the credentials');
+  // OA2C ISLM_OAUTH_MTLS, SM59 switch, check
+  await h.go('#/s4/oa2c'); await h.wait(300); await p.click('#oaCreate'); await h.wait(300); await h.select('profile', 'ISLM_SAPGENAI_OAUTH_PRF_HCP'); await h.fill('name', 'ISLM_OAUTH_MTLS'); await h.fill('cid', k2.id); await h.ok('OK'); await h.wait(300);
+  await p.selectOption('.oa select[data-k="auth"]', 'Client Certificate'); await h.wait(200);
+  await p.fill('.oa input[data-k="token"]', k2.cert.replace(/^https:\/\//, '') + '/oauth/token'); await p.fill('.oa input[data-k="alias"]', k2.cert.replace(/^https:\/\//, '') + '/oauth/token'); await p.selectOption('.oa select[data-k="pse"]', 'SSLC ISLM'); await p.click('#oaSave'); await h.wait(300);
+  await h.go('#/s4/gui/SM59'); await h.wait(300); await p.click('[data-dest="ISLM_REUSE_CONNECTION"]'); await h.wait(300); await p.click('#smEdit'); await h.wait(200);
+  await p.click('.sg-tabs a[data-tab="logon"]'); await h.wait(200); await p.click('#smOauth'); await h.wait(300); await h.select('cfg', 'ISLM_OAUTH_MTLS'); await h.ok('Save'); await p.click('#sgSave'); await h.wait(300);
+  await s4cmd(h, p, '/nISLM_REUSE_CFGV'); await p.click('#cfgList tr:nth-child(2)'); await h.wait(200); await p.click('#cfgCheck'); await h.wait(400);
+  await h.expect(/READY/.test(await h.dlgText()) && /Client Certificate/.test(await h.dlgText()), 'mTLS READY: ' + await h.dlgText());
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '217-s4-islm-mtls-ready.png' });
+  await h.ok('OK');
+  const open = await prOpen(p, 'abap-islm-setup-mtls'); await h.expect(!open.length, 'mtls done, open: ' + open);
+});
+
+// ISLM apps and ADT
+const u5pick = async (h, p, id, text) => { await p.click('#' + id); await h.wait(250); await p.locator('ui5-option', { hasText: text }).filter({ visible: true }).first().click(); await h.wait(350); };
+async function islmScenario(h, p, o) {
+  await h.go('#/s4/app/F4469'); await h.wait(500); await p.click('#intsCreate'); await h.wait(250); await h.menu('Create Side-by-Side');
+  await p.locator('#intsName input').fill(o.ints); await p.locator('#intsDesc input').fill(o.desc); await u5pick(h, p, 'intsUsage', 'Stateless - Customer'); await p.click('#intsAddModel'); await h.wait(500);
+  await p.locator('#intmName input').fill(o.intm); await u5pick(h, p, 'intmProv', o.prov); await u5pick(h, p, 'intmModel', o.model); await p.click('#intmSave'); await h.wait(500);
+  if (o.docs) { await h.go(`#/s4/app/F4469/i/${o.ints}`); await h.wait(400); await p.click('#intsTab-docs'); await h.wait(200);
+    for (const d of o.docs) { await p.click('#intsUpDoc'); await h.wait(300); await h.fill('name', d); await s4up(h, p, 'abap-islm', `grounding/${d}.txt`); await h.ok('Upload'); }
+    await p.click('#intsTab-models'); await h.wait(200); await p.click(`#intsModels tr[data-intm="${o.intm}"]`); await h.wait(400); }
+  if (o.eft) { await p.click('#intmTab-eft'); await h.wait(200); await p.click('#intmEftUp'); await h.wait(300); await s4up(h, p, 'abap-islm', o.eft); await h.ok('Upload'); }
+  if (o.tgt) { await u5pick(h, p, 'intmTgt', o.tgt); await p.click('#intmSave'); await h.wait(500); }
+  if (o.repo) { await p.click('#intmTab-grounding'); await h.wait(200); await p.click('#intmAddRepo'); await h.wait(300); await h.select('type', 'Vector'); await h.ok('Add'); await p.click('#intmRepoCfg'); await h.wait(300); await h.ok('Save'); }
+  for (const [kind, id, text] of o.tpls || []) {
+    await p.click(kind === 'grounding' ? '#intmTab-grounding' : '#intmTab-settings'); await h.wait(200); await p.click(kind === 'grounding' ? '#intmAddGTpl' : '#intmAddTpl'); await h.wait(300);
+    await h.fill('id', id); await h.fill('text', text); await h.ok('Add'); }
+  await h.go(`#/s4/app/F4469/i/${o.ints}`); await h.wait(400); await p.click('#intsPublish'); await h.wait(300); await h.ok('Continue'); await h.wait(200); await h.ok('Publish'); await h.wait(300);
+  await h.go(`#/s4/app/F4470/${o.ints}/${o.intm}`); await h.wait(500); await p.click('#islmDeploy'); await h.wait(300); await h.ok('Deploy'); await h.wait(3500);
+  await h.expect((await p.textContent('#islmDepStatus')).trim() === 'Deployed', 'deployed: ' + await p.textContent('#islmLog'));
+  await p.click('#islmActivate'); await h.wait(250); await h.menu('For All'); await h.wait(300); await h.ok('Activate');
+}
+async function adtClass(h, p, name, src) {
+  await h.go('#/s4/adt'); await h.wait(400); await p.click('#adtNew'); await h.wait(300);
+  await h.fill('name', name); await h.fill('desc', 'ISLM demo'); await h.fill('intf', 'if_oo_adt_classrun'); await h.ok('Next Step'); await h.ok('Finish'); await h.wait(300);
+  await p.fill('#adtSrc', src); await p.focus('#adtSrc'); await p.keyboard.press('Control+s'); await h.wait(200); await p.keyboard.press('Control+F3'); await h.wait(400);
+  await h.expect(await p.evaluate(n => { const c = S4.X().classes[n]; return !!c && !!c.active && !c.inactive; }, name.toUpperCase()), 'activated: ' + await p.evaluate(() => JSON.stringify(S4.X().adt.problems)));
+  await p.keyboard.press('F9'); await h.wait(1500); return p.textContent('#adtConsole');
+}
+const CLS_HEAD = n => `CLASS ${n} DEFINITION PUBLIC FINAL CREATE PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES if_oo_adt_classrun.\nENDCLASS.\n\nCLASS ${n} IMPLEMENTATION.\n  METHOD if_oo_adt_classrun~main.\n`;
+const CLS_FOOT = '  ENDMETHOD.\nENDCLASS.\n';
+test('practice: ABAP ISLM simple scenario (INTS, deploy, ADT console class)', async (h, p) => {
+  await h.fresh('#/'); await s4prepare(h, p); await s4oauth(h, p); await h.ok('OK');
+  await p.evaluate(() => PR.start('abap-islm-simple-genai-scenario'));
+  await islmScenario(h, p, { ints: 'ZDEMO_INTS', desc: 'Simple ABAP AI demo', intm: 'ZDEMO_INTM', prov: 'Azure OpenAI', model: 'gpt-4.1-mini' });
+  const out = await adtClass(h, p, 'zdemo_islm_simple', CLS_HEAD('zdemo_islm_simple') + `    TRY.
+        FINAL(api) = cl_aic_islm_compl_api_factory=>get( )->create_instance( islm_scenario = 'ZDEMO_INTS' ).
+        FINAL(msgs) = api->create_message_container( ).
+        msgs->set_system_role( 'You are a friendly assistant for ABAP developers.' ).
+        msgs->add_user_message( 'Explain in two sentences what an intelligent scenario in ISLM is.' ).
+        out->write( api->execute_for_messages( msgs )->get_completion( ) ).
+      CATCH cx_aic_api_factory cx_aic_completion_api INTO FINAL(err).
+        out->write( err->get_text( ) ).
+    ENDTRY.
+` + CLS_FOOT);
+  await h.expect(out.length > 80 && !/runtime error|Syntax error/.test(out), 'console: ' + out);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '218-adt-islm-simple-run.png' });
+  const open = await prOpen(p, 'abap-islm-simple-genai-scenario'); await h.expect(!open.length, 'simple done, open: ' + open);
+});
+
+const APPLICANT = 'Name: Jordan Smith, e-mail jordan.smith@example.com. Five years of Python, built two machine learning models for demand forecasting, fine-tuned an LLM for support tickets, led a team of three.';
+test('practice: ABAP ISLM orchestration (EFT, masking, translation to Spanish)', async (h, p) => {
+  await h.fresh('#/'); await s4prepare(h, p); await s4oauth(h, p); await h.ok('OK');
+  await p.evaluate(() => PR.start('abap-islm-orchestration-service-consumption'));
+  await islmScenario(h, p, { ints: 'ZDEMO_INTS_ORCH', desc: 'ABAP AI with orchestration', intm: 'ZDEMO_INTM_ORCH', prov: 'AWS Bedrock', model: 'anthropic--claude-4-sonnet', eft: 'execution_flow_template_orchestration.json', tgt: 'Spanish',
+    tpls: [['prompt', 'ISLM_SYSTEMPROMPT', 'You are a recruiter. Summarise the application in three short bullet points and give a score from 1 to 5.'], ['prompt', 'ISLM_USERINPUT', 'Application: {ISLM_Applicant}']] });
+  const out = await adtClass(h, p, 'zdemo_islm_orch', CLS_HEAD('zdemo_islm_orch') + `    TRY.
+        FINAL(api) = cl_aic_islm_orch_api_factory=>get( )->create_instance( islm_scenario = 'ZDEMO_INTS_ORCH' ).
+        FINAL(tm) = api->configure_templating( ).
+        tm->add_prompt_template( template_id = 'ISLM_SYSTEMPROMPT' message_type = aic_prompt_message_type=>system_role ).
+        tm->add_prompt_template( template_id = 'ISLM_USERINPUT' message_type = aic_prompt_message_type=>user_message ).
+        api->set_input_parameter( name = 'ISLM_Applicant' value = '${APPLICANT}' ).
+        out->write( api->execute( )->orchestration_result( )->completion( ) ).
+      CATCH cx_aic_api_factory cx_aic_orchestration_api INTO FINAL(err).
+        out->write( err->get_text( ) ).
+    ENDTRY.
+` + CLS_FOOT);
+  await h.expect(!/runtime error|Syntax error/.test(out) && !/jordan\.smith@example\.com/.test(out), 'console: ' + out);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '219-adt-islm-orchestration-spanish.png' });
+  const open = await prOpen(p, 'abap-islm-orchestration-service-consumption'); await h.expect(!open.length, 'orch done, open: ' + open + ' | ' + out.slice(0, 300));
+});
+test('practice: ABAP ISLM grounding (documents, vector repository, grounding template)', async (h, p) => {
+  await h.fresh('#/'); await s4prepare(h, p); await s4oauth(h, p); await h.ok('OK');
+  await p.evaluate(() => PR.start('abap-islm-orchestration-grounding-consumption'));
+  await islmScenario(h, p, { ints: 'ZDEMO_INTS_GROUNDING', desc: 'ABAP AI with grounding', intm: 'ZDEMO_INTM_GROUNDING', prov: 'AWS Bedrock', model: 'anthropic--claude-4-sonnet', eft: 'execution_flow_template_grounding.json', repo: 1,
+    docs: ['SW_DEV_CONSULTING', 'CONTROLLING', 'HR', 'SW_DEV_AI', 'SW_DEV'],
+    tpls: [['prompt', 'USERPROMPT', 'Applicant profile: {ISLM_UserInput}'], ['prompt', 'SYSTEMPROMPT', 'You screen applicants. Rate the applicant against this guideline and use its weights: {ISLM_GROUNDING_OUTPUT}'], ['grounding', 'GROUNDING_QUERY', 'Hiring guideline for the organization type {ISLM_OrgType}']] });
+  const out = await adtClass(h, p, 'zdemo_islm_grounding', CLS_HEAD('zdemo_islm_grounding') + `    TRY.
+        FINAL(api) = cl_aic_islm_orch_api_factory=>get( )->create_instance( islm_scenario = 'ZDEMO_INTS_GROUNDING' ).
+        api->configure_grounding( )->add_grounding_template( template_id = 'GROUNDING_QUERY'
+          template_parameters = VALUE #( ( name = 'ISLM_OrgType' value = 'Software Development (AI Focus)' ) ) ).
+        FINAL(tm) = api->configure_templating( ).
+        tm->add_prompt_template( template_id = 'SYSTEMPROMPT' message_type = aic_prompt_message_type=>system_role ).
+        tm->add_prompt_template( template_id = 'USERPROMPT' message_type = aic_prompt_message_type=>user_message ).
+        api->set_input_parameter( name = 'ISLM_UserInput' value = '${APPLICANT}' ).
+        FINAL(res) = api->execute( ).
+        out->write( res->orchestration_result( )->completion( ) ).
+        out->write( res->grounding_result( )->output( ) ).
+      CATCH cx_aic_api_factory cx_aic_orchestration_api INTO FINAL(err).
+        out->write( err->get_text( ) ).
+    ENDTRY.
+` + CLS_FOOT);
+  await h.expect(/SW_DEV_AI/.test(out) && /Weight/.test(out), 'grounded console: ' + out.slice(0, 600));
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '220-adt-islm-grounding.png' });
+  const open = await prOpen(p, 'abap-islm-orchestration-grounding-consumption'); await h.expect(!open.length, 'grounding done, open: ' + open);
+});
+
+test('practice: ADT MCP server in VS Code (settings, allowlists, tools, Copilot local agent)', async (h, p) => {
+  await h.fresh('#/'); await p.evaluate(() => PR.start('abap-dev-adt-mcp-server-tools')); await h.go('#/s4/vscode'); await h.wait(500);
+  const cmd = async c => { await p.keyboard.press('Control+Shift+P'); await h.wait(300); await p.fill('#vsQpIn', '>' + c); await h.wait(300); await p.locator(`#vsQpList [data-qp="${c}"]`).click(); await h.wait(400); };
+  const ask = async t => { await p.fill('#vsChatIn', t); await p.click('#vsSend'); await h.wait(700); return p.textContent('#vsChatLog'); };
+  let log = await ask('Which ABAP generators are available?'); await h.expect(/not running/.test(log), 'server off at first');
+  await cmd('Preferences: Open Settings (UI)'); await p.fill('#vsSetSearch', 'adt mcp'); await p.press('#vsSetSearch', 'Enter'); await h.wait(300);
+  await p.check('#vsSet-enabled'); await h.wait(300); await p.click('#vsReload'); await h.wait(600);
+  await p.check('#vsSet-restrict'); await h.wait(300);
+  for (const [k, v] of [['destinations', 'S4D_100'], ['packagesobjectChanges', '$TMP']]) { await p.click(`#vsAllowEdit-${k}`); await h.wait(300); await h.fill('val', v); await h.ok('OK'); }
+  await cmd('MCP: List Servers'); await p.locator('#vsQpList [data-qp="ADT MCP Server"]').click(); await h.wait(300); await p.keyboard.press('Escape'); await h.wait(200);
+  log = await ask('Which ABAP generators are available?'); await h.expect(/cannot be reached/.test(log), 'cloud target refused');
+  await p.click('#vsTarget'); await h.wait(300); await p.locator('#vsQpList [data-qp="Local"]').click(); await h.wait(300);
+  await p.click('#vsTools'); await h.wait(300); await p.click('#vsToolsOk'); await h.wait(300);
+  log = await ask('Which ABAP generators are available?'); await h.expect(/OData UI Service/.test(log), 'generators listed: ' + log.slice(-300));
+  log = await ask('Create the class ZCL_MCP_HELLO in package ZOTHER'); await h.expect(/not in the allowlist/.test(log), 'package outside the allowlist refused');
+  log = await ask('Create the class ZCL_MCP_HELLO in package $TMP'); await h.expect(/Created class \*\*ZCL_MCP_HELLO\*\*|Created class ZCL_MCP_HELLO/.test(log), 'class created: ' + log.slice(-300));
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '221-vscode-adt-mcp-chat.png' });
+  const open = await prOpen(p, 'abap-dev-adt-mcp-server-tools'); await h.expect(!open.length, 'vscode done, open: ' + open);
+});
+
+test('practice: guide with pictures, highlight text, star a step, My Highlights', async (h, p) => {
+  await h.fresh('#/practice/item/ai-core-launchpad-provisioning'); await h.wait(600);
+  await h.expect(await p.locator('#prGuide img.prg-img').count() === 7, 'seven pictures');
+  await p.evaluate(() => { const d = document.querySelector('#prGuide .prg-d[data-i="1"]'); const w = document.createTreeWalker(d, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const k = n.nodeValue.indexOf('Add Service Plans'); if (k >= 0) { const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + 17); const s = getSelection(); s.removeAllRanges(); s.addRange(r); break; } } });
+  await p.locator('#prGuide .prg-d[data-i="1"]').dispatchEvent('mouseup'); await h.wait(300); await p.click('#prgHl'); await h.wait(500);
+  await h.expect(await p.locator('#prGuide mark.prg-mark').count() === 1, 'text highlighted');
+  await p.locator('#prGuide .prg-step[data-i="2"] .prg-star').click(); await h.wait(400);
+  await p.locator('#prGuide img.prg-img').first().click(); await h.wait(400); await h.expect(await h.dlg().locator('img').count() === 1, 'picture enlarged'); await p.keyboard.press('Escape'); await h.wait(300);
+  await h.go('#/practice/highlights'); await h.wait(600); await h.has('Run the booster for SAP AI Core'); await h.has('Important');
+  await h.expect(await p.locator('mark.prg-mark', { hasText: 'Add Service Plans' }).count() === 1, 'highlight listed');
+  await h.go('#/practice/item/ai-core-launchpad-provisioning'); await h.wait(600); await p.locator('#prGuide mark.prg-mark').click(); await h.wait(400);
+  await h.expect(await p.locator('#prGuide mark.prg-mark').count() === 0, 'highlight removed');
+  await p.evaluate(() => PR.start('ai-core-launchpad-provisioning')); await h.wait(700); await h.expect(await p.locator('.pr-panel img.pr-thumb').count() === 1, 'thumbnail in the panel');
+});
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

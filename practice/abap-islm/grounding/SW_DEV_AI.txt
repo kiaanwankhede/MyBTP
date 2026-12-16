@@ -1,0 +1,14 @@
+Guidelines for Software Development focus on Artificial Intelligence (AI focus)
+Organization type: Software Development (AI Focus)
+
+Rate every applicant for the AI development team on these criteria (1 = none, 5 = excellent):
+- AI & Machine Learning Expertise (Weight: 40%)
+  Knowledge of ML algorithms, data modeling, neural networks, LLMs and AI theory.
+- Technical Implementation & Experimentation (Weight: 25%)
+  Experience in building, training, testing and comparing models; Python and data tooling.
+- Production & Deployment Skills (Weight: 20%)
+  Deploying and operating models (MLOps), APIs, monitoring, cloud platforms.
+- Ethical & Critical Awareness (Weight: 15%)
+  Understanding of bias, privacy, responsible AI and critical evaluation of AI output.
+
+Give a weighted score and a clear recommendation. Applicants below 2.5 are not invited.

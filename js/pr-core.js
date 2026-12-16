@@ -200,6 +200,7 @@
     const [act, arg] = el.dataset.pr.split(':'); const id = PR.P.active;
     if (act === 'min') PR.close();
     else if (act === 'go') { const s = stepsOf(PR.items[id])[+arg]; if (s && s.go) { if (typeof s.go === 'function') s.go(PR.ctx(id)); else go(s.go); } }
+    else if (act === 'zoom') { const src = PR.shot(id, +arg); const st = stepsOf(PR.items[id])[+arg]; if (src) PR.zoom(src, `Step ${+arg + 1}: ${st ? st.t : ''}`); }
     else if (act === 'check') PR.check(true);
     else if (act === 'mark') PR.markDone(id, +arg);
     else if (act === 'open') { const r = rec(id); r.openStep = +arg; PR.saveP(true); PR.draw(); }
@@ -227,7 +228,7 @@
       const done = !!r.done[i]; const isCur = i === cur;
       return `<li class="pr-step ${done ? 'done' : ''} ${isCur ? 'cur' : ''}">
         <div class="pr-sh" data-pr="open:${i}">${done ? ICON_OK : ICON_TODO}<span class="pr-n">${i + 1}</span><span class="pr-st">${esc(s.t)}</span></div>
-        ${isCur ? `<div class="pr-sd">${s.d || ''}${s.note ? `<div class="pr-note">${s.note}</div>` : ''}
+        ${isCur ? `<div class="pr-sd">${s.d || ''}${s.note ? `<div class="pr-note">${s.note}</div>` : ''}${PR.shot && PR.shot(it.id, i) ? `<img class="pr-thumb" src="${esc(PR.shot(it.id, i))}" alt="Picture of step ${i + 1}" title="Click to enlarge" data-pr="zoom:${i}">` : ''}
           <div class="pr-sa">${s.go ? `<ui5-button design="Emphasized" icon="navigation-right-arrow" icon-end data-pr="go:${i}">Take Me There</ui5-button>` : ''}
           ${s.manual || !s.ok || s.optional ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">Mark as Done</ui5-button>` : ''}</div></div>` : ''}</li>`;
     };
@@ -374,7 +375,8 @@
         ${it.intro ? `<ui5-message-strip design="Information" hide-close-button>${it.intro}</ui5-message-strip>` : ''}
         ${PR.useBox(it, true)}
         ${pathSel}</div>
-      <div class="card"><h3 style="margin-top:0">Steps</h3><ol class="pr-list">${steps.map((s, i) => `<li class="${r && r.done[i] ? 'done' : ''}">${r && r.done[i] ? ICON_OK : ICON_TODO} ${esc(s.t)}</li>`).join('')}</ol></div></div>`;
+      <div class="card"><h3 style="margin-top:0">Steps</h3><ol class="pr-list">${steps.map((s, i) => `<li class="${r && r.done[i] ? 'done' : ''}">${r && r.done[i] ? ICON_OK : ICON_TODO} ${esc(s.t)}</li>`).join('')}</ol></div></div>
+      ${PR.guideHtml && it.kind === 'tutorial' ? PR.guideHtml(it, steps) : ''}`;
   }
   Products.practice = {
     title: 'Practice', shell: 'classic', homeHash: '#/practice',
@@ -383,7 +385,8 @@
       const [kind, id] = ctx.parts;
       if (kind === 'path') { const pa = PATHS.find(x => x.id === id); if (pa) return pathPage(pa); }
       if (kind === 'area') { const a = PR_AREAS.find(x => x.id === id); if (a) return areaPage(a); }
-      if (kind === 'item') { const it = PR.items[id]; if (it) return itemPage(it); return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: id }])}${illus('NoData', 'Not in MyBTP yet', 'This tutorial is planned. Read it on SAP\'s site meanwhile.', `<ui5-button data-cb="${cb(() => window.open(PR.url(id), '_blank', 'noopener'))}">Open SAP's Tutorial</ui5-button>`)}`; }
+      if (kind === 'highlights' && PR.highlightsPage) return PR.highlightsPage();
+      if (kind === 'item') { const it = PR.items[id]; if (it) return { html: itemPage(it), after: () => PR.guideAfter && PR.guideAfter(it) }; return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: id }])}${illus('NoData', 'Not in MyBTP yet', 'This tutorial is planned. Read it on SAP\'s site meanwhile.', `<ui5-button data-cb="${cb(() => window.open(PR.url(id), '_blank', 'noopener'))}">Open SAP's Tutorial</ui5-button>`)}`; }
       if (kind === 'sync' && window.PRS) return PRS.page();
       return home();
     },

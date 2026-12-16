@@ -1,0 +1,9 @@
+Guidelines for Human Resources
+Organization type: Human Resources (HR)
+
+Rate applicants for HR roles (1 = none, 5 = excellent):
+- People & Communication Skills (Weight: 40%)
+- HR Processes & Labor Law (Weight: 25%)
+- Customer Service Orientation (Weight: 20%)
+- Office Tools (Weight: 15%)
+Customer service experience and empathy are strengths for HR.

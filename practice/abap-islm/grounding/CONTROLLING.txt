@@ -1,0 +1,8 @@
+Guidelines for Controlling
+Organization type: Controlling (finance)
+
+Rate applicants for controlling roles (1 = none, 5 = excellent):
+- Accounting & Finance Knowledge (Weight: 40%)
+- Analytical Skills & Reporting (Weight: 30%)
+- Spreadsheet & BI Tools (Weight: 20%)
+- Accuracy & Reliability (Weight: 10%)

@@ -31,7 +31,8 @@ const CATALOG = [
       { name: 'ailaunchpad_genai_experimenter', desc: 'Chat and prompt editor only' },
       { name: 'ailaunchpad_aicore_admin_editor', desc: 'SAP AI Core administration apps' },
       { name: 'ailaunchpad_connections_editor', desc: 'Create and edit AI API connections' },
-      { name: 'ailaunchpad_mloperations_editor', desc: 'ML Operations apps' }] },
+      { name: 'ailaunchpad_mloperations_editor', desc: 'ML Operations apps' },
+      { name: 'ailaunchpad_allow_all_resourcegroups', desc: 'Access to all resource groups of the connected SAP AI Core instances' }] },
   { tech: 'document-information-extraction', name: 'SAP Document AI', cat: 'AI', icon: 'DA', app: '#/document-ai', roleNeeded: ['Document_Information_Extraction_UI_Document_Viewer', 'Document_Information_Extraction_UI_End_User', 'Document_Information_Extraction_UI_Templates_Admin'],
     desc: 'Extract header fields and line items from business documents such as invoices, payment advices and purchase orders, with machine learning, templates or generative AI.', plans: [
     { name: 'default', kind: 'subscription', desc: 'The SAP Document AI basic UI and, with the embedded or premium edition, the workspace. Needs a service instance first.' },

@@ -57,8 +57,11 @@
       // X.509 credentials (SAP AI Core: {"xsuaa": {"credential-type": "x509", ...}}) add certificate, key and certurl
       if (/"credential-type"\s*:\s*"x509"/i.test(v.params || '')) { const b64 = n => Array.from({ length: n }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[Math.random() * 64 | 0]).join('');
         const pem = (t, n) => `-----BEGIN ${t}-----\n${Array.from({ length: n }, () => b64(64)).join('\n')}\n-----END ${t}-----\n`;
-        json.certificate = pem('CERTIFICATE', 18) + pem('CERTIFICATE', 22); json.key = pem('RSA PRIVATE KEY', 25); json.certurl = json.url.replace('.authentication.', '.authentication.cert.'); json['credential-type'] = 'x509'; delete json.clientsecret; }
-      i.keys.push({ name: v.name, created: now(), json, params: v.params }); U.dtab = 'keys'; commit('Service key created'); } });
+        let own = null; try { own = ((JSON.parse(v.params).xsuaa || {}).x509 || {}).certificate; } catch (e) { own = null; }
+        // an own certificate (provided by the caller, e.g. exported from STRUST): no private key in the binding, and the certificate is hidden with hide-certificate
+        if (own) { json.certificate = /"hide-certificate"\s*:\s*true/.test(v.params) ? undefined : own; json.ownCert = own; } else { json.certificate = pem('CERTIFICATE', 18) + pem('CERTIFICATE', 22); json.key = pem('RSA PRIVATE KEY', 25); }
+        if (json.certificate === undefined) delete json.certificate; json.certurl = json.url.replace('.authentication.', '.authentication.cert.'); json['credential-type'] = 'x509'; delete json.clientsecret; }
+      const ownCert = json.ownCert; delete json.ownCert; i.keys.push({ name: v.name, created: now(), json, params: v.params, ownCert }); U.dtab = 'keys'; commit('Service key created'); } });
   }
   function bindApp(sa, i) {
     const apps = (sa.cf?.spaces.find(s => s.name === i.space)?.apps) || [];
