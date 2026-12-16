@@ -115,7 +115,7 @@
   };
   PR.useOf = it => { const base = PR.USE_AREA[it.area] || []; const own = it.use || []; const has = l => own.find(o => o[0] === l);
     return [...base.map(r => has(r[0]) || r), ...own.filter(o => !base.some(r => r[0] === o[0]))].filter(r => r[1] != null); };
-  PR.useBox = (it, open) => { const rows = PR.useOf(it); return rows.length ? `<details class="pr-use" ${open ? 'open' : ''}><summary><ui5-icon name="map-2"></ui5-icon>Use these names</summary><dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl></details>` : ''; };
+  PR.useBox = (it, open) => { const rows = PR.useOf(it); return rows.length ? `<details class="pr-use" ${open ? 'open' : ''}><summary><ui5-icon name="map-2"></ui5-icon>All names for this exercise (${rows.length})</summary><p class="small muted">Every step above already names what to pick. Open this list only to look a name up.</p><dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl></details>` : ''; };
 
   /* ---------- checking ---------- */
   function ctxOf(it, r) {
@@ -244,10 +244,10 @@
       <div class="pr-pb">
         ${r.st === 'done' ? `<ui5-message-strip design="Positive" hide-close-button>Done on ${esc(fmtDate(r.fin))}. Well done.</ui5-message-strip>` : ''}
         ${it.goal ? `<div class="pr-goal"><b>Goal</b> ${it.goal}</div>` : ''}
-        ${it.intro && r.st !== 'done' ? `<div class="pr-intro">${it.intro}</div>` : ''}
-        ${r.st !== 'done' ? PR.useBox(it, !nDone) : ''}
+        ${it.intro && r.st !== 'done' && !nDone ? `<div class="pr-intro"><b>Before you start</b> ${it.intro}</div>` : ''}
         ${hints}
         <ol class="pr-steps">${steps.map(step).join('')}</ol>
+        ${r.st !== 'done' ? PR.useBox(it, false) : ''}
       </div>
       <div class="pr-pf"><ui5-button design="Emphasized" icon="refresh" data-pr="check" ${r.st === 'done' ? 'disabled' : ''}>Check</ui5-button>
         <ui5-button design="Transparent" icon="list" data-pr="cat">All Practice</ui5-button><span class="grow"></span>
