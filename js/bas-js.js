@@ -197,7 +197,25 @@
       basename: (p, e) => { const b = String(p).split('/').pop(); return e && b.endsWith(e) ? b.slice(0, -e.length) : b; }, extname: p => (/\.[^./]+$/.exec(String(p)) || [''])[0], sep: '/', delimiter: ':' };
     const dotenv = { config: (o = {}) => { const f = P(o.path || '.env'); if (!FS.isFile(cx.sp, f)) return { error: enoent(f, 'open') }; const parsed = parseEnv(cx.sp.fs[f]); Object.entries(parsed).forEach(([k, v]) => { if (o.override || cx.env[k] === undefined) cx.env[k] = v; }); if (!o.quiet) cx.out(`[dotenv@17.2.3] injecting env (${Object.keys(parsed).length}) from ${o.path || '.env'} -- tip: ⚙️  write to custom object with { processEnv: myObject }`); return { parsed }; }, parse: parseEnv };
     const util = { inspect: (v, o) => inspect(v), format: (...a) => fmt(a), promisify: f => (...a) => new Promise((res, rej) => f(...a, (e, r) => e ? rej(e) : res(r))) };
-    return { 'fs/promises': fsp, fs, path, dotenv, 'dotenv/config': (dotenv.config({ quiet: true }), dotenv), util, process: cx.process, os: { EOL: '\n', platform: () => 'linux', homedir: () => HOME, tmpdir: () => '/tmp' }, events: { EventEmitter: class EventEmitter { on() { return this; } emit() { return false; } } } };
+    // http: createServer(handler).listen(port): the server answers previews and curl on localhost:<port> (BAS.RT), or a
+    // Cloud Foundry route when the app runs after cf push (cx.onListen)
+    const http = { STATUS_CODES: { 200: 'OK', 201: 'Created', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error' },
+      createServer: (o, h) => { const handler = typeof o === 'function' ? o : h; const srv = { listening: false, on: () => srv, address: () => ({ port: srv.port }),
+        listen: (...args) => { const port = Number(typeof args[0] === 'object' && args[0] ? args[0].port : args[0]) || 0; const done = args.find(x => typeof x === 'function'); srv.port = port || 3000; srv.listening = true;
+          const handle = (method, url, data, headers) => new Promise(resolve => { const rh = {}; let body = ''; let ended = false;
+            const res = { statusCode: 200, statusMessage: '', setHeader: (k, v) => { rh[String(k).toLowerCase()] = String(v); return res; }, getHeader: k => rh[String(k).toLowerCase()], removeHeader: k => { delete rh[String(k).toLowerCase()]; },
+              writeHead: (c, m, hh) => { res.statusCode = c; const x = typeof m === 'object' ? m : hh; Object.entries(x || {}).forEach(([k, v]) => { rh[k.toLowerCase()] = String(v); }); return res; },
+              write: d => { body += d == null ? '' : String(d); return true; }, end: d => { if (ended) return; ended = true; if (d != null) body += String(d); let b = body; if (/json/.test(rh['content-type'] || '')) { try { b = JSON.parse(body); } catch (e) { /* text */ } } resolve({ status: res.statusCode, headers: Object.assign({ 'content-type': 'text/plain' }, rh), body: b }); } };
+            const raw = data == null ? '' : typeof data === 'string' ? data : JSON.stringify(data); const ls = {};
+            const req = { method, url, headers: Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [k.toLowerCase(), v])), on: (ev, f) => { ls[ev] = f; if (ev === 'end') Promise.resolve().then(() => { if (ls.data && raw) ls.data(raw); f(); }); return req; }, setEncoding: () => req };
+            try { handler(req, res); } catch (e) { cx.err(String(e.stack || e)); resolve({ status: 500, headers: { 'content-type': 'text/plain' }, body: 'Internal Server Error' }); }
+            setTimeout(() => { if (!ended) resolve({ status: 504, headers: { 'content-type': 'text/plain' }, body: 'Gateway Timeout: the handler did not call res.end()' }); }, 8000); });
+          if (cx.onListen) cx.onListen(srv.port, handle);
+          else { const key = `${cx.sp.id}:${srv.port}`; if (BAS.RT[key]) { cx.fail(Object.assign(new Error(`listen EADDRINUSE: address already in use :::${srv.port}`), { code: 'EADDRINUSE' })); return srv; }
+            BAS.RT[key] = { id: key, port: srv.port, root: cx.cwd, profile: 'node', handle }; (cx.servers = cx.servers || []).push(key); cx.timers.set('srv:' + srv.port, 's'); }
+          if (window.PR) PR.emit('node-listen', { port: srv.port, cwd: cx.cwd, cf: !!cx.onListen }); if (done) Promise.resolve().then(done); return srv; },
+        close: f => { const key = `${cx.sp.id}:${srv.port}`; if (BAS.RT[key] && BAS.RT[key].handle) delete BAS.RT[key]; cx.timers.delete('srv:' + srv.port); srv.listening = false; if (f) f(); return srv; } }; return srv; } };
+    return { http, 'node:http': http, 'fs/promises': fsp, fs, path, dotenv, 'dotenv/config': (dotenv.config({ quiet: true }), dotenv), util, process: cx.process, os: { EOL: '\n', platform: () => 'linux', homedir: () => HOME, tmpdir: () => '/tmp' }, events: { EventEmitter: class EventEmitter { on() { return this; } emit() { return false; } } } };
   }
   function makeCx(sp, cwd, io, deno) {
     const cx = { sp, cwd, out: io.out, err: io.err, deno, timers: new Map(), cache: {}, env: { HOME, USER: 'user', PATH: '/usr/local/bin:/usr/bin:/bin', SHELL: '/bin/bash', NODE_ENV: undefined } };
@@ -220,7 +238,7 @@
       readDir: async function* (p) { for (const [n, k] of FS.list(sp, FS.resolve(cx.cwd, p))) yield { name: n, isFile: k !== 'dir', isDirectory: k === 'dir' }; }, mkdir: async p => FS.mkdir(sp, FS.resolve(cx.cwd, p)), remove: async p => { delete sp.fs[FS.resolve(cx.cwd, p)]; }, exit: c => cx.process.exit(c), args: [] };
     return cx;
   }
-  const NODE_BUILTIN = /^(node:)?(fs|fs\/promises|path|util|process|os|events)$/;
+  const NODE_BUILTIN = /^(node:)?(fs|fs\/promises|path|util|process|os|events|http)$/;
   function requireFrom(cx, fromFile) {
     return name => {
       const n = String(name).replace(/^npm:/, '').replace(/^(@[^/]+\/[^@/]+|[^@/]+)@[^/]+/, '$1'); // npm:@sap-ai-sdk/orchestration@2 -> @sap-ai-sdk/orchestration
@@ -292,7 +310,7 @@
       if (kind !== 'node') { const root = FS.projectOf(sp, f); if (!(root && BAS.installedOf(sp, root)[kind])) io.out(`Need to install the following packages:\n${kind}@${kind === 'tsx' ? '4.20.6' : '10.9.2'}\nOk to proceed? (y) y\n`); }
       const lines = []; let ok = true;
       const cx = makeCx(sp, t.cwd, { out: s => { lines.push(s); io.out(s); }, err: s => { lines.push(s); io.errOut(s); } }, false);
-      let stopped = false; t.busy = { name: kind, stop: () => { stopped = true; cx.timers.forEach((k, id) => { clearTimeout(id); clearInterval(id); }); cx.timers.clear(); t.busy = null; io.out('^C'); io.fin(false); } };
+      let stopped = false; t.busy = { name: kind, stop: () => { stopped = true; (cx.servers || []).forEach(k => { delete BAS.RT[k]; }); cx.timers.forEach((k, id) => { clearTimeout(id); clearInterval(id); }); cx.timers.clear(); t.busy = null; io.out('^C'); io.fin(false); } };
       const finish = () => { if (stopped) return; t.busy = null; if (cx.wrote && BAS.refreshTree) BAS.refreshTree(sp); save(); emit(); io.fin(ok); };
       const emit = () => { if (window.PR) PR.emit('js-run', { file: f, how: kind, code: (sp.fs[f] || '').slice(0, 3000), ok, out: lines.join('\n').slice(0, 1500) }); };
       sucrase().then(() => {
@@ -300,9 +318,15 @@
         Promise.resolve(cx.cache[f] && cx.cache[f].p).then(() => wait(), e => { if (e && e.exitCode != null) { ok = !e.exitCode; return finish(); } ok = false; io.errOut(errText(e, f)); finish(); });
       }, e => { ok = false; io.errOut(e.message); finish(); });
       // the program ends when its main code is done and no timer is left (a cap of two minutes keeps the terminal usable)
-      const wait = () => { if (cx.uncaught) { ok = false; io.errOut(errText(cx.uncaught, f)); return finish(); } if (!cx.timers.size || performance.now() - t0 > 120000) return finish(); setTimeout(wait, 100); };
+      const wait = () => { if (cx.uncaught) { ok = false; io.errOut(errText(cx.uncaught, f)); return finish(); } if (!cx.timers.size || (performance.now() - t0 > 120000 && ![...cx.timers.values()].includes('s'))) return finish(); setTimeout(wait, 100); };
     };
   }
+  // a Node.js app pushed with cf push: runs its start file with PORT and VCAP_SERVICES; resolves with the request handler
+  BAS.nodeServe = (files, root, main, env, log) => new Promise((resolve, reject) => {
+    const fsp = { id: 'cfnode', fs: files }; const cx = makeCx(fsp, root, { out: log, err: log }, false); Object.assign(cx.env, env || {});
+    let got = false; cx.onListen = (port, handle) => { got = true; resolve(handle); };
+    sucrase().then(() => { try { loadFile(cx, FS.resolve(root, main)); } catch (e) { return reject(e); } Promise.resolve(cx.cache[FS.resolve(root, main)] && cx.cache[FS.resolve(root, main)].p).then(() => setTimeout(() => { if (!got) reject(new Error('The app did not listen on $PORT')); }, 1500), reject); }, reject);
+  });
   BAS.extCmd = BAS.extCmd || {};
   BAS.extCmd.node = runFile('node'); BAS.extCmd.tsx = runFile('tsx'); BAS.extCmd['ts-node'] = runFile('ts-node');
   BAS.extCmd.deno = (sp, t, a, io) => { if (a[0] === '--version' || a[0] === '-v') { io.out(`deno ${DENOV} (stable, release, x86_64-unknown-linux-gnu)\nv8 14.0.365.4\ntypescript 5.9.2`); return io.fin(); } if (a[0] === 'jupyter') { io.out(a.includes('--install') ? '✅ Deno kernelspec installed successfully at /home/user/.local/share/jupyter/kernels/deno.' : 'Deno kernel: deno jupyter --install'); return io.fin(); } if (a[0] === 'run') return runFile('deno')(sp, t, a.slice(1), io); io.out('Usage: deno run <file>.ts | deno jupyter --install'); return io.fin(); };

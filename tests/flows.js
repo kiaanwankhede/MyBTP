@@ -4052,6 +4052,69 @@ test('practice: learning paths (ten paths, path page, shared progress)', async (
   await h.go('#/practice/path/hana'); await h.wait(400); await h.has('1 of 2 done'); await h.go('#/practice/path/cap'); await h.wait(400); await h.has('1 of 6 done');
 });
 
+test('practice: BTP book labs 7, 8, 10 (btp CLI role collection, cf push with XSUAA, trust and shadow user)', async (h, p) => {
+  await h.fresh('#/'); await devSp(h, p); const P = '/home/user/projects';
+  const out = async () => (await stermOut(p));
+  const saId = await p.evaluate(() => S.subaccounts.find(s => s.name === 'AI-Dev').saId);
+  // lab 7
+  await p.evaluate(() => PR.start('btp-lab7')); await devSp(h, p);
+  await sterm(h, p, 'btp list accounts/subaccount', P); await h.expect(/not logged in/.test(await out()), 'needs login');
+  await sterm(h, p, 'btp login --sso', P); await h.expect(/Authentication successful/.test(await out()), 'login');
+  await sterm(h, p, 'btp list accounts/subaccount', P); await h.expect((await out()).includes(saId), 'subaccount id listed');
+  await sterm(h, p, `btp target --subaccount ${saId}`, P);
+  await sterm(h, p, `btp list security/role --subaccount ${saId}`, P); await h.expect(/ailaunchpad_genai_experimenter\s+ailaunchpad_genai_experimenter\s+ai-launchpad!t544/.test(await out()), 'roles table');
+  await sterm(h, p, `btp create security/role-collection "Lab_Viewers" --description "Generative AI hub users" --subaccount ${saId}`, P);
+  await sterm(h, p, `btp add security/role "ailaunchpad_genai_experimenter" --to-role-collection "Lab_Viewers" --of-app "wrong" --of-role-template "ailaunchpad_genai_experimenter" --subaccount ${saId}`, P); await h.expect(/not found in subaccount/.test(await out()), 'wrong app refused');
+  await sterm(h, p, `btp add security/role "ailaunchpad_genai_experimenter" --to-role-collection "Lab_Viewers" --of-app "ai-launchpad!t544" --of-role-template "ailaunchpad_genai_experimenter" --subaccount ${saId}`, P);
+  await sterm(h, p, `btp assign security/role-collection "Lab_Viewers" --to-user colleague@example.com --subaccount ${saId}`, P); await h.expect(/was created/.test(await out()), 'user created');
+  await sterm(h, p, `btp get security/user colleague@example.com --subaccount ${saId}`, P); await h.expect(/role collections:\n\s+Lab_Viewers/.test(await out()), 'get user');
+  await h.go('#/cockpit/sa/sa-ai/users'); await h.wait(600); await h.has('colleague@example.com');
+  let open = await prOpen(p, 'btp-lab7'); await h.expect(!open.length, 'lab 7 done, open: ' + open);
+  // lab 8
+  await p.evaluate(() => PR.start('btp-lab8')); await devSp(h, p);
+  await spWrite(p, { [P + '/hello-btp/package.json']: practiceFile('btp-labs/hello-btp', 'package.json'), [P + '/hello-btp/server.js']: practiceFile('btp-labs/hello-btp', 'server.js') });
+  await p.evaluate(d => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 'npm start', d), P + '/hello-btp'); await h.wait(2500);
+  await h.expect(/listening on 8080/.test(await out()), 'local server: ' + (await out()).slice(-300));
+  const loc = await p.evaluate(() => BAS.http(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 'GET', 'http://localhost:8080/', null, {}).then(r => r.body));
+  await h.expect(/Bound services: none/.test(loc), 'local page: ' + loc);
+  await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); t.busy.stop(); }); await h.wait(300);
+  await sterm(h, p, 'cf login -a https://api.cf.eu10-004.hana.ondemand.com --sso', P + '/hello-btp');
+  if (await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return !!t.ask; })) await stermAsk(h, p, await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').passcode));
+  await sterm(h, p, 'cf create-space lab-dev', P + '/hello-btp'); await sterm(h, p, 'cf target -s lab-dev', P + '/hello-btp');
+  await sterm(h, p, 'cf push hello-btp -m 128M --random-route', P + '/hello-btp'); await h.expect(/requested state:\s+started/.test(await out()), 'pushed: ' + (await out()).slice(-500));
+  const host = await p.evaluate(() => { const sa = S.subaccounts.find(s => s.name === 'AI-Dev'); const ap = sa.cf.spaces.find(s => s.name === 'lab-dev').apps.find(a => a.name === 'hello-btp'); return S.bas.cfApps[ap.id].url; });
+  await sterm(h, p, `curl ${host}`, P + '/hello-btp'); await h.expect(/Bound services: none/.test(await out()), 'deployed page, no services: ' + (await out()).slice(-200));
+  await sterm(h, p, 'cf create-service xsuaa application lab-xsuaa', P); await sterm(h, p, 'cf bind-service hello-btp lab-xsuaa', P);
+  await sterm(h, p, `curl ${host}`, P); await h.expect(/Bound services: none/.test((await out()).split('$ curl').pop()), 'no restage yet: ' + (await out()).slice(-300));
+  await sterm(h, p, 'cf restage hello-btp', P); await sterm(h, p, `curl ${host}`, P); await h.expect(/Bound services: xsuaa/.test(await out()), 'after restage: ' + (await out()).slice(-200));
+  await sterm(h, p, 'cf services', P); await h.expect(/lab-xsuaa\s+xsuaa\s+application\s+hello-btp/.test(await out()), 'cf services: ' + (await out()).slice(-300));
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '213-bas-cf-push-xsuaa.png' });
+  await sterm(h, p, 'cf delete-service lab-xsuaa -f', P); await h.expect(/bindings, and shares must first be deleted/.test(await out()), 'bound instance kept');
+  await sterm(h, p, 'cf delete hello-btp -r -f', P); await sterm(h, p, 'cf delete-service lab-xsuaa -f', P); await sterm(h, p, 'cf delete-space lab-dev -f', P);
+  open = await prOpen(p, 'btp-lab8'); await h.expect(!open.length, 'lab 8 done, open: ' + open);
+  // lab 10
+  await p.evaluate(() => PR.start('btp-lab10')); await h.go('#/ias'); await h.wait(500);
+  await p.click('#iasAdd'); await h.wait(300); await h.fill('last', 'Lab'); await h.fill('email', 'lab.user@example.com'); await h.ok('Save'); await h.wait(400);
+  await h.expect((await p.textContent('#iasStatus')).trim() === 'Inactive', 'inactive until activation');
+  await p.click('#iasActivate'); await h.wait(300); await h.fill('pw', 'Welcome1!'); await h.fill('pw2', 'Welcome1!'); await h.ok('Continue'); await h.wait(400);
+  await h.expect((await p.textContent('#iasStatus')).trim() === 'Active', 'activated');
+  await devSp(h, p); await sterm(h, p, 'btp login --sso', P); await sterm(h, p, `btp target --subaccount ${saId}`, P); await sterm(h, p, 'btp list security/available-idp', P);
+  await sterm(h, p, `btp create security/trust --idp acme.accounts.example.com --subaccount ${saId} --name lab-trust`, P);
+  const origin = (/origin:\s+(\S+)/.exec((await out()).split('Creating trust').pop()) || [])[1]; await h.expect(!!origin, 'origin printed');
+  await h.go('#/logon?sa=sa-ai&app=ai-launchpad&reset=1'); await h.wait(400); await p.click(`.lg-idp[data-o="${origin}"]`); await h.wait(300);
+  await p.fill('#lgForm [data-f=u]', 'lab.user@example.com'); await p.fill('#lgForm [data-f=p]', 'Welcome1!'); await p.click('#lgGo'); await h.wait(400);
+  await h.expect(await p.locator('#lgDenied').count() === 1, 'no role yet: shadow user without role collections');
+  await devSp(h, p); await sterm(h, p, `btp assign security/role-collection "Lab_Viewers" --to-user lab.user@example.com --of-idp ${origin} --subaccount ${saId}`, P);
+  await sterm(h, p, `btp get security/user lab.user@example.com --of-idp ${origin} --subaccount ${saId}`, P); await h.expect(/Lab_Viewers/.test(await out()), 'tenant user has the collection');
+  await h.go('#/logon?sa=sa-ai&app=ai-launchpad&reset=1'); await h.wait(400); await p.click(`.lg-idp[data-o="${origin}"]`); await h.wait(300);
+  await p.fill('#lgForm [data-f=u]', 'lab.user@example.com'); await p.fill('#lgForm [data-f=p]', 'Welcome1!'); await p.click('#lgGo'); await h.wait(400);
+  await h.expect(await p.locator('#lgOk').count() === 1, 'logon works'); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '214-logon-tenant-user.png' });
+  await h.go('#/cockpit/sa/sa-ai/users'); await h.wait(600); await h.has('lab.user@example.com');
+  await devSp(h, p); await sterm(h, p, `btp delete security/trust ${origin} --subaccount ${saId} --confirm`, P);
+  await h.go('#/ias'); await h.wait(400); await p.click('.ias-u[data-u="lab.user@example.com"]'); await h.wait(300); await p.locator('.ias-act ui5-button', { hasText: 'Delete' }).click(); await h.wait(300); await h.ok('Delete'); await h.wait(300);
+  open = await prOpen(p, 'btp-lab10'); await h.expect(!open.length, 'lab 10 done, open: ' + open);
+});
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

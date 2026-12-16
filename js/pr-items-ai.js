@@ -258,7 +258,7 @@
   };
   const S_EVAL_DONE = { t: 'Wait until the job is completed', d: 'In the <b>Jobs</b> tab the status goes from Pending to Running to <b>Completed</b>.', go: LPH('optimizations?tab=jobs'), ok: x => opJob(x, 'evaluation', 'COMPLETED') };
   const S_EVAL_VIEW = { t: 'Analyze the results', d: 'Open the <b>Runs</b> tab: one run per model. Open a run for its metric scores, or select several and choose <b>Compare</b> to see the models side by side.', go: LPH('optimizations'), ok: x => opJob(x, 'evaluation', 'COMPLETED') && (x.visited(/^#\/launchpad\/optimizations\/(run|compare)/)) };
-  const S_CLEAN = { t: 'Delete what you no longer need', d: 'Delete the evaluation job and, if you want, the artifacts and the template you created. Deleting a job also removes its runs.', go: LPH('optimizations?tab=jobs'), manual: true };
+  const S_CLEAN = { t: 'Delete what you no longer need', d: 'Delete the evaluation job and, if you want, the artifacts and the template you created. Deleting a job also removes its runs.', go: LPH('optimizations?tab=jobs'), ok: x => x.did('opjob-delete', e => (e.kinds || []).includes('evaluation')) || x.did('aicore-api', e => e.m === 'DELETE' && /\/v2\/lm\/executions\//.test(e.p) && e.st < 300) };
 
   const evalItem = (slug, about, learn, extra) => PR.tut(slug, Object.assign({
     about, learn,

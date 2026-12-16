@@ -542,7 +542,7 @@
   function delJobs(list, after) {
     const ok = list.filter(j => CAN_DEL.includes(j.status)); const skip = list.length - ok.length;
     confirmDlg('Delete', `<p>Delete ${ok.length === 1 ? `job ${ok[0].id}` : `${ok.length} jobs`}? Their runs stay in the Runs tab.${skip ? ` ${skip} selected job${skip > 1 ? 's' : ''} can't be deleted in ${skip > 1 ? 'their' : 'its'} current status and ${skip > 1 ? 'are' : 'is'} skipped.` : ''}</p>`, () => {
-      op().jobs = op().jobs.filter(j => !ok.includes(j)); OF().jsel = []; if (after) after(); commit(`${ok.length} job${ok.length > 1 ? 's' : ''} deleted`);
+      op().jobs = op().jobs.filter(j => !ok.includes(j)); OF().jsel = []; if (window.PR) PR.emit('opjob-delete', { kinds: ok.map(j => j.kind), ids: ok.map(j => j.id) }); if (after) after(); commit(`${ok.length} job${ok.length > 1 ? 's' : ''} deleted`);
     }, 'Delete', true);
   }
   function duplicate(j) { U.ow = null; U.owFrom = { job: j.id }; go(L('optimizations/new/' + j.kind)); }

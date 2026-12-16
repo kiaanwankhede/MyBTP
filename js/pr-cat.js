@@ -4,6 +4,7 @@
 'use strict';
 const PR_AREAS = [
   { id: 'setup', t: 'Setup of AI Core, AI Launchpad and the generative AI hub', s: 'Entitlements, boosters, instances, service keys, connections', icon: 'action-settings' },
+  { id: 'btplab', t: 'BTP labs (MyNotes SAP BTP book)', s: 'Role collections with the btp CLI, cf push with XSUAA, trust and shadow users', icon: 'it-system' },
   { id: 'models', t: 'Prompting and models', s: 'Chat with models, images as input, your own models', icon: 'discussion-2' },
   { id: 'orch', t: 'Orchestration and Prompt Registry', s: 'Templates, masking, filtering, translation, grounding', icon: 'process' },
   { id: 'eval', t: 'Evaluation, optimization and observability', s: 'Metrics, LLM as a judge, prompt optimization, batch', icon: 'measure' },
