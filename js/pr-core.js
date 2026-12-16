@@ -200,6 +200,7 @@
     const [act, arg] = el.dataset.pr.split(':'); const id = PR.P.active;
     if (act === 'min') PR.close();
     else if (act === 'go') { const s = stepsOf(PR.items[id])[+arg]; if (s && s.go) { if (typeof s.go === 'function') s.go(PR.ctx(id)); else go(s.go); } }
+    else if (act === 'star') { PR.toggleStar(id, +arg); }
     else if (act === 'zoom') { const src = PR.shot(id, +arg); const st = stepsOf(PR.items[id])[+arg]; if (src) PR.zoom(src, `Step ${+arg + 1}: ${st ? st.t : ''}`); }
     else if (act === 'check') PR.check(true);
     else if (act === 'mark') PR.markDone(id, +arg);
@@ -228,9 +229,11 @@
       const done = !!r.done[i]; const isCur = i === cur;
       return `<li class="pr-step ${done ? 'done' : ''} ${isCur ? 'cur' : ''}">
         <div class="pr-sh" data-pr="open:${i}">${done ? ICON_OK : ICON_TODO}<span class="pr-n">${i + 1}</span><span class="pr-st">${esc(s.t)}</span></div>
-        ${isCur ? `<div class="pr-sd">${s.d || ''}${s.note ? `<div class="pr-note">${s.note}</div>` : ''}${PR.shot && PR.shot(it.id, i) ? `<img class="pr-thumb" src="${esc(PR.shot(it.id, i))}" alt="Picture of step ${i + 1}" title="Click to enlarge" data-pr="zoom:${i}">` : ''}
+        ${isCur ? `<div class="pr-sd"><div class="pr-sdt" data-hl="${esc(it.id)}" data-i="${i}">${s.d || ''}</div>${s.note ? `<div class="pr-note">${s.note}</div>` : ''}${PR.shot && PR.shot(it.id, i) ? `<img class="pr-thumb" src="${esc(PR.shot(it.id, i))}" alt="Picture of step ${i + 1}" title="Click to enlarge" data-pr="zoom:${i}">` : ''}
           <div class="pr-sa">${s.go ? `<ui5-button design="Emphasized" icon="navigation-right-arrow" icon-end data-pr="go:${i}">Take Me There</ui5-button>` : ''}
-          ${s.manual || !s.ok || s.optional ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">Mark as Done</ui5-button>` : ''}</div></div>` : ''}</li>`;
+          ${s.manual || !s.ok || s.optional ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">Mark as Done</ui5-button>` : ''}
+          ${PR.isStar ? `<ui5-button design="Transparent" icon="${PR.isStar(it.id, i) ? 'favorite' : 'unfavorite'}" tooltip="Mark this step as important" data-pr="star:${i}">${PR.isStar(it.id, i) ? 'Important' : 'Star'}</ui5-button>` : ''}</div>
+          ${PR.isStar ? '<div class="pr-hlhint">Select words in the step text, then choose <b>Highlight</b>. <a href="#/practice/highlights">My Highlights</a></div>' : ''}</div>` : ''}</li>`;
     };
     const hints = it.kind === 'challenge' ? (() => {
       const hs = it.hints || []; const n = Math.min(r.hints || 0, hs.length);
@@ -255,8 +258,9 @@
         <ui5-button design="Transparent" icon="reset" tooltip="Reset this item" data-pr="reset"></ui5-button>
         ${r.st === 'done' ? '<ui5-button design="Transparent" icon="decline" tooltip="Close this item" data-pr="leave"></ui5-button>' : ''}</div>
       <div class="pr-sync small muted">${window.PRS ? PRS.statusText() : ''}</div>`;
-    if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; }
+    if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; if (PR.marksIn) PR.marksIn(panel); }
   };
+  PR.forceDraw = () => { lastHtml = ''; PR.draw(); };
   setInterval(() => { if (PR.P.active && !document.hidden) PR.check(); }, 2000);
 
   /* ---------- catalog pages ---------- */

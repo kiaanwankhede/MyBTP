@@ -4573,8 +4573,10 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .prg-img { display: block; max-width: min(100%, 52rem); border: 1px solid #d9d9d9; border-radius: .375rem; cursor: zoom-in; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
 .prg-img.sm { max-width: 26rem; margin-top: .4rem; }
 mark.prg-mark { background: #fff3a8; padding: 0 .1rem; border-radius: .15rem; cursor: pointer; }
-.prg-fab { position: absolute; z-index: 1000; }
+.prg-fab { position: fixed; z-index: 10000; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
 .prg-hl { margin-bottom: 1rem; }
 .prg-hs { border-top: 1px solid #eee; padding: .6rem 0; }
 .prg-q { margin: .25rem 0; }
 .pr-thumb { display: block; width: 100%; margin-top: .5rem; border: 1px solid #d9d9d9; border-radius: .3rem; cursor: zoom-in; }
+.pr-hlhint { font-size: .75rem; color: #556b82; margin-top: .4rem; }
+.pr-sdt mark.prg-mark { background: #fff3a8; }

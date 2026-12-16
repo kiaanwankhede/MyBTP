@@ -4354,7 +4354,7 @@ test('practice: guide with pictures, highlight text, star a step, My Highlights'
   await h.fresh('#/practice/item/ai-core-launchpad-provisioning'); await h.wait(600);
   await h.expect(await p.locator('#prGuide img.prg-img').count() === 7, 'seven pictures');
   await p.evaluate(() => { const d = document.querySelector('#prGuide .prg-d[data-i="1"]'); const w = document.createTreeWalker(d, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const k = n.nodeValue.indexOf('Add Service Plans'); if (k >= 0) { const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + 17); const s = getSelection(); s.removeAllRanges(); s.addRange(r); break; } } });
-  await p.locator('#prGuide .prg-d[data-i="1"]').dispatchEvent('mouseup'); await h.wait(300); await p.click('#prgHl'); await h.wait(500);
+  await h.wait(500); await p.click('#prgHl'); await h.wait(500);
   await h.expect(await p.locator('#prGuide mark.prg-mark').count() === 1, 'text highlighted');
   await p.locator('#prGuide .prg-step[data-i="2"] .prg-star').click(); await h.wait(400);
   await p.locator('#prGuide img.prg-img').first().click(); await h.wait(400); await h.expect(await h.dlg().locator('img').count() === 1, 'picture enlarged'); await p.keyboard.press('Escape'); await h.wait(300);
@@ -4363,6 +4363,10 @@ test('practice: guide with pictures, highlight text, star a step, My Highlights'
   await h.go('#/practice/item/ai-core-launchpad-provisioning'); await h.wait(600); await p.locator('#prGuide mark.prg-mark').click(); await h.wait(400);
   await h.expect(await p.locator('#prGuide mark.prg-mark').count() === 0, 'highlight removed');
   await p.evaluate(() => PR.start('ai-core-launchpad-provisioning')); await h.wait(700); await h.expect(await p.locator('.pr-panel img.pr-thumb').count() === 1, 'thumbnail in the panel');
+  // highlight and star in the side panel
+  await p.evaluate(() => { const d = document.querySelector('.pr-panel .pr-sdt'); const w = document.createTreeWalker(d, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const k = n.nodeValue.indexOf('Subaccount'); if (k >= 0) { const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + 10); const s = getSelection(); s.removeAllRanges(); s.addRange(r); break; } } });
+  await h.wait(500); await p.click('#prgHl'); await h.wait(500); await h.expect(await p.locator('.pr-panel mark.prg-mark').count() === 1, 'highlighted in the panel');
+  await p.locator('.pr-panel [data-pr="star:0"]').click(); await h.wait(400); await h.expect(await p.evaluate(() => PR.isStar('ai-core-launchpad-provisioning', 0)), 'starred from the panel');
 });
 
 (async () => {
