@@ -224,3 +224,4 @@ Source: SAP Integration Suite and Cloud Integration help (capabilities, packages
 - aws CLI in BAS: commands, output and error messages are modelled on the real CLI but simplified; only keys of object-store service keys are accepted.
 - Document analysis (Joule Studio): statuses Pending/Completed/Error, the error log for wrong S3 credentials and that PDFs are not indexed are guesses.
 - CodeJam 8: the currency rates are fixed practice values (15 Dec 2026), not live rates; the subagent receives the user text plus earlier tool results; the table layout of the final answer is composed by MyBTP. Document retrieval gives extra weight to matching word pairs.
+- Intent agents (phase 6): the customers, open items, equipment, discount strategies, escalation tones and failure histories are MyBTP practice data; SAP's tutorials say the generated agents and their answers vary each run. The "How can I use this solution?" answer lists the agent's tools and sample prompts.

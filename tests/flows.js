@@ -3295,6 +3295,79 @@ test('practice: joule document grounding (aws CLI, Control Tower), CodeJam 8 cur
   await h.expect(await p.locator('.jt-a .md-t').last().evaluate(t => /Price \(EUR\)/.test(t.innerText) && /1,148\.38/.test(t.innerText)), 'carrier table with EUR column');
   open = await prOpen(p, 'joule-studio-codejam-8-subagent-mcp'); await h.expect(open.length === 0, 'CodeJam 8 steps done, open: ' + open);
 });
+test('practice: joule studio intent agents (HR assistant, collections workbench, sales assistant, AR collection email, equipment troubleshooting)', async (h, p) => {
+  await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
+  const sol = name => p.evaluate(n => S.js.solutions.find(x => x.name === n), name);
+  const waitPhase = async (name, ph, ms = 20000) => { for (let t = 0; t < ms; t += 300) { const s = await sol(name); if (s && s.phase >= ph && !s.busy) return s; await h.wait(300); } throw new Error(name + ' did not reach phase ' + ph); };
+  const create = async (name, intent, quick) => {
+    await h.go('#/joule-studio/develop'); await h.wait(500);
+    await p.locator('ui5-button.jw-tcreate', { hasText: 'Create' }).first().click(); await h.wait(500);
+    await p.locator('#jwName input').fill(name); await p.locator('#jwIntent textarea').fill(intent);
+    if (quick) await p.locator('#jwQuick').click();
+    await p.locator('#jwOk').click(); await h.wait(800);
+  };
+  const chat = async (t, w = 600) => { await p.locator('#jwMsg').fill(t); await p.locator('#jwMsg').press('Enter'); await h.wait(w); };
+  const tryIt = async (t, w = 500) => { await p.locator('#jwTryIn').fill(t); await p.locator('#jwTryIn').press('Enter'); await h.wait(w); };
+  const toTry = async name => { const s = await sol(name); await h.go(`#/joule-studio/develop/${s.id}/solution`); await h.wait(600); };
+  const start = async id => { await p.evaluate(id => PR.start(id), id); await h.wait(300); };
+  const done = async id => { const open = await prOpen(p, id); await h.expect(open.length === 0, id + ' steps done, open: ' + open); };
+
+  // AI Sales Assistant: Quick Create runs through to the built agent
+  await start('joule-studio-cx-agent-create');
+  await create('AI Sales Assistant', 'AI-powered discount strategy suggestion agent that analyzes customer orders and margin targets from SAP S/4HANA SD, providing sales reps with contextualized discount recommendations.', true);
+  await h.has('Fast Track'); let s = await waitPhase('AI Sales Assistant', 5); await h.expect(s.prof === 'cx', 'sales profile, got ' + s.prof);
+  await toTry('AI Sales Assistant'); await h.go(`#/joule-studio/develop/${s.id}/testing`); await h.wait(400); await h.has('Testing Overview');
+  await toTry('AI Sales Assistant'); await tryIt('How can I use this solution?'); await h.has('ranked discount strategies');
+  await tryIt('Recommend discount strategy for customer Best Run SAP Company'); await h.has('Discount strategies for Best Run SAP Company'); await h.has('Win probability');
+  await done('joule-studio-cx-agent-create');
+
+  // AR Collection Email: Ideate and Plan, six questions answered by typing in the chat
+  await start('joule-studio-fi-collection-assistant');
+  await create('AR Collection Email', 'Create an agent which drafts personalized collection emails based on payment history and outstanding items.', false);
+  await h.wait(1200); await h.has('Who are the primary users of this agent'); await h.has('Or type your own answer');
+  for (const a of ['Accounts receivable clerks and finance managers', 'Manual email drafting, inconsistent tone', 'Outstanding invoice amounts and due dates, payment history, customer master data', 'Select a tone automatically; AR clerk approves drafts', 'SAP S/4HANA Public Cloud', 'Reduce DSO']) await chat(a, 900);
+  s = await waitPhase('AR Collection Email', 1); await h.expect(s.prof === 'collmail' && s.qa.filter(x => x.a).length === 6, 'six answers, profile ' + s.prof);
+  await chat('Create requirements'); await waitPhase('AR Collection Email', 2); await chat('Create specification'); await waitPhase('AR Collection Email', 3); await chat('Implement the solution'); s = await waitPhase('AR Collection Email', 5);
+  await h.expect(Object.keys(s.files).some(f => /ar_data\.py$/.test(f)), 'AR data file generated');
+  await toTry('AR Collection Email'); await tryIt('How can I use this solution?'); await h.has('personalized collection emails');
+  await tryIt('Draft a collection email for customer CR1003'); await h.has('Legal warning'); await h.has('never sends emails');
+  await done('joule-studio-fi-collection-assistant');
+
+  // Equipment Troubleshooting Agent
+  await start('joule-studio-scm-equipment-assistant');
+  await create('Equipment Troubleshooting Agent', 'Create an AI agent that helps maintenance technicians quickly access equipment history and troubleshooting guidance.', true);
+  s = await waitPhase('Equipment Troubleshooting Agent', 5); await h.expect(s.prof === 'equip', 'equipment profile');
+  await h.go(`#/joule-studio/develop/${s.id}/intent`); await h.wait(500); await h.has('Acquire to Decommission');
+  await toTry('Equipment Troubleshooting Agent'); await tryIt('How can I test this agent?'); await h.has('Try asking');
+  await tryIt('Compressor C-210 is overheating. What should I check?'); await h.has('Clogged air filter');
+  await done('joule-studio-scm-equipment-assistant');
+
+  // HR Virtual Assistant: Quick Create, try, testing, deploy and Try now
+  await start('joule-studio-hr-onboarding-assistant');
+  await create('HR Virtual Assistant', 'Create an AI agent that acts as an HR virtual assistant, answers employee HR questions, analyzes workforce data, predicts attrition risks, and generates actionable insights and development recommendations using simulated HCM data.', true);
+  s = await waitPhase('HR Virtual Assistant', 5);
+  await h.go(`#/joule-studio/develop/${s.id}/testing`); await h.wait(400);
+  await toTry('HR Virtual Assistant'); await tryIt('What is the attrition risk for employee E004?'); await h.has('Attrition risk for David Kim');
+  await tryIt('Show me workforce analytics for the Engineering department'); await h.has('Workforce analytics');
+  await p.locator('#jwDeploy').click(); await h.wait(400); await p.locator('#jwDepGo').click(); await h.wait(4500);
+  await p.locator('.jw-tbtn', { hasText: 'Try now' }).click(); await h.wait(600);
+  await done('joule-studio-hr-onboarding-assistant');
+
+  // Collections workbench from the + Create prompt
+  await start('joule-studio-fi-collection-workbench');
+  await h.go('#/joule-studio/develop'); await h.wait(500);
+  if (await p.locator('.jw-mode, #jwMode').count()) { /* mode picker */ }
+  await p.evaluate(() => { JW.ui.mode = 'Ideate and Plan'; });
+  await p.locator('#jwDesc').fill('I need a collections workbench that shows overdue customer receivables. Set up automated payment reminder sequences, and create an AI assistant that can draft personalized collection emails based on the customer\'s payment history and outstanding invoices.');
+  await p.locator('#jwDesc').press('Enter'); await h.wait(1500);
+  s = await p.evaluate(() => S.js.solutions[0]); await h.expect(s.prof === 'coll' && s.type === 'Application', 'workbench is an application, ' + s.prof + ' ' + s.type);
+  for (let i = 0; i < 6 && (await p.evaluate(id => S.js.solutions.find(x => x.id === id).qa.some(q => !q.a), s.id)); i++) await chat('SAP S/4HANA Cloud (Public Edition)', 900);
+  const wb = s.name; await waitPhase(wb, 1); await chat('Create requirements'); await waitPhase(wb, 2); await chat('Create specification'); await waitPhase(wb, 3); await chat('Implement the solution'); s = await waitPhase(wb, 5);
+  await h.expect(s.assets.length === 3, 'three assets: ' + s.assets.map(a => a.kind));
+  await toTry(wb); await p.locator('.jw-crumb').click(); await h.wait(300); await h.menu('(AI Agent)'); await h.wait(500);
+  await tryIt('Draft an email for customer CR1001'); await h.has('CR1001');
+  await done('joule-studio-fi-collection-workbench');
+});
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

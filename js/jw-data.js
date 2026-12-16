@@ -22,7 +22,7 @@ window.JWD = (function () {
   };
   P.ap = {
     intent: 'AP Invoice Agent post-hook extension that creates SAP Task Center tasks and notifies AP team members when invoice matching fails.',
-    re: /invoice|accounts payable|\bap\b|supplier invoice|matching/i,
+    re: /invoice (match|exception|agent|processing)|accounts payable|\bap\b|supplier invoice|matching|unmatched/i,
     title: 'AP Invoice Exception Handling', short: 'unmatched-invoice follow-up for the AP Invoice Agent',
     problem: 'The AP Invoice Agent automates 2-way, 3-way, and ERS invoice matching. When an invoice cannot be matched, the exception currently requires manual follow-up without a structured task or notification.',
     context: 'Invoice matching exception handling maps to the "Invoice to Pay" sub-process within Source to Pay, specifically "Process supplier invoices" (BPS-325), where receipt, validation, and exception handling happen.',

@@ -14,6 +14,9 @@
   JW.agentAnswer = function (s, text) {
     const t = text.toLowerCase(); const p = s.prof; const th = 4 + Math.round(Math.random() * 10);
     const R = (mdText, tools) => ({ md: mdText, tools, th });
+    const P = D.P[p] || D.P.gen;
+    if (/how (can|do|should|could) i (use|test|try)|what can (you|this agent|this solution|i) do|which prompts|how does this (agent|solution) work/.test(t)) return R(JW.helpMd(s, P), []);
+    if (P.answer) { const a = P.answer(t, text, s); if (a) return R(a[0], a[1] || []); }
     if (p === 'hr') {
       const id = (text.match(/E0*(\d+)/i) || [])[1]; const e = id && D.HR.find(x => +x[0].slice(1) === +id);
       if (/attrition|risk/.test(t) && e) return R(`**Attrition risk for ${e[1]} (${e[0]}): ${e[5] > 0.65 ? 'High' : e[5] > 0.35 ? 'Medium' : 'Low'}** (score ${e[5].toFixed(2)})\n\n⚠️ **Note: This data is simulated for demonstration purposes.**\n\n**Top contributing factors:**\n- Tenure: ${e[4]} years${e[4] < 2 ? ' (short tenure raises risk)' : ''}\n- Time since last promotion: ${Math.round(e[4] * 8) % 30} months\n- Engagement score: ${(4.5 - e[5] * 2).toFixed(1)} / 5\n\n**Suggested action:** ${e[5] > 0.5 ? 'schedule a stay interview within 2 weeks and review career path options.' : 'keep regular 1:1s; no immediate action needed.'}`, ['predict_attrition_risk', 'get_employee_profile']);
@@ -31,6 +34,12 @@
     if (p === 'coll') return R('Here is a draft for **customer CR1001 (Acme Corporation)**:\n\n**Subject:** Friendly reminder: invoice INV-2024-001 is 64 days overdue\n\nDear Acme Corporation team,\n\nour records show that invoice INV-2024-001 over € 12,400 is now 64 days overdue. You have paid on time in 9 of your last 10 invoices, so this may be an oversight. Could you let us know the expected payment date?\n\nKind regards,\nCollections Team\n\n*Draft only: review before sending.*', ['get_open_invoices', 'get_payment_history', 'draft_collection_email']);
     if (p === 'inc') { const sev = /down|all users|outage|data loss/.test(t) ? 'P1' : /error|fail|some users/.test(t) ? 'P2' : /slow/.test(t) ? 'P3' : 'P4'; return R(`**Severity: ${sev}**\n\n- Root cause category: ${/db|database/.test(t) ? 'database' : /login|auth/.test(t) ? 'application' : /printer|paper/.test(t) ? 'hardware' : 'infrastructure'}\n- Routed to: ${sev === 'P1' || sev === 'P2' ? 'on-call team, manager approval task created in SAP Task Center' : 'service desk queue'}\n- Ticket: INC-${Math.floor(10000 + Math.random() * 89999)}`, ['classify_severity', 'route_incident']); }
     return R(`I looked into "${esc(text)}". Based on the simulated records, there are **3 matching items**; the most recent was updated today. Ask me for details on any of them.`, ['get_records', 'summarize']);
+  };
+
+  // "How can I use / test this?": what the generated agent can do, from its tools and sample prompts
+  JW.helpMd = function (s, P) {
+    const title = P.title && s.prof !== 'gen' ? P.title : s.name;
+    return `**${title}** helps you with ${P.short}.${P.simNote === false ? '' : '\n\n⚠️ **Note: the data is simulated for demonstration purposes.**'}\n\n**What I can do:**\n${P.tools.map(x => `- **${x[1]}** (\`${x[0]}\`): ${x[2]}`).join('\n')}\n\n**Try asking:**\n${P.prompts.map(x => `- "${x}"`).join('\n')}${P.helpTail ? '\n\n' + P.helpTail : ''}`;
   };
 
   /* ---------------- frame ---------------- */
@@ -58,7 +67,7 @@
     const s = st().solutions.find(x => x.id === ctx.parts[1]); if (!s) return { html: illus('UnableToLoad', 'Agent not found', '') };
     const a = s.assets.find(x => x.name === ctx.parts[2]) || s.assets[0]; const p = D.P[s.prof] || D.P.gen;
     const k = 'live:' + a.name; const msgs = s.tries[k] = s.tries[k] || [];
-    const send = t => { t = String(t || '').trim(); if (!t) return; msgs.push({ r: 'u', t }); const r = JW.agentAnswer(s, t); msgs.push({ r: 'a', md: r.md, th: r.th }); commit(); };
+    const send = t => { t = String(t || '').trim(); if (!t) return; msgs.push({ r: 'u', t }); const r = JW.agentAnswer(s, t); msgs.push({ r: 'a', md: r.md, th: r.th }); if (window.PR) PR.emit('jw-try', { sol: s.name, prof: s.prof, text: t.slice(0, 300), tools: r.tools, reply: String(r.md || '').slice(0, 600), live: true }); commit(); };
     return { html: `<div class="jw-agent"><div class="jw-sh">${ib('nav-back', 'Back', () => go(`${base}/develop/${s.id}/deployment`))}<a class="jw-lnk" href="${base}/develop/${s.id}/deployment">${esc(s.name)}</a> / <b>${esc(a.name)}</b><span style="flex:1"></span>${ib('screen-split-one', 'Panel', () => { })}</div>
       <div class="jw-agb" id="jwAgLog"><div class="jw-agc"><div class="jw-agh"><span class="jw-gem lg">${I('ai')}</span><div><b>${esc(a.name)}</b><div class="jw-small">v1.0.0</div></div></div><p>${esc(s.intent.split('\n')[0])}</p><div class="jw-small">Endpoint</div><div class="mono jw-small" style="margin-bottom:1rem">https://${slug(a.name)}.cfapps.eu10.hana.ondemand.example/.well-known/agent.json</div><div class="jw-small">Skills</div><div class="jw-skb"><b>${esc(a.name)}</b><p class="jw-small">${esc(s.intent.split('\n')[0])}</p>${p.prompts.map(x => `<a class="jw-pchip" data-cb="${cb(() => send(x))}">${esc(x)}</a>`).join('')}</div></div>
       ${msgs.map(m => m.r === 'u' ? `<div class="jw-u"><div>${esc(m.t)}</div></div>` : `<div class="jw-md"><div class="jw-small blue">Thought for ${m.th} seconds</div>${md(m.md)}</div>`).join('')}</div>
