@@ -262,8 +262,44 @@
   const U = PR.ui = { q: '', kind: 'all', st: 'all' };
   const stLabel = it => { if (it.planned) return ['Coming to MyBTP', 'None']; const s = PR.status(it.id); return s === 'done' ? ['Done', 'Positive'] : s === 'active' ? ['In progress', 'Information'] : ['Not started', 'None']; };
   const areaStats = a => { const l = PR.list().filter(i => i.area === a.id); const ready = l.filter(i => !i.planned); return { n: l.length, ready: ready.length, done: ready.filter(i => PR.status(i.id) === 'done').length }; };
+  // learning paths: skill areas (and single items) in the order to learn them; an item may be in several paths
+  const PATHS = PR.PATHS = [
+    { id: 'btp', t: 'BTP Foundations', s: 'Subaccounts, entitlements, boosters, service keys, roles, Cloud Foundry, trust', icon: 'it-system', areas: ['setup', 'btplab'], after: '' },
+    { id: 'genai', t: 'Generative AI Hub', s: 'Prompting and models, orchestration, evaluation and optimization, tabular AI', icon: 'ai', areas: ['models', 'orch', 'eval', 'tabular'], after: 'btp' },
+    { id: 'ml', t: 'Classic ML on SAP AI Core', s: 'Workflows, Docker images, your own code, serving, the AI Core toolkit', icon: 'machine', areas: ['mlops'], after: 'btp' },
+    { id: 'hana', t: 'SAP HANA Cloud AI', s: 'Vector engine, RAG with HANA, AutoML', icon: 'database', areas: ['hana'], after: 'genai' },
+    { id: 'cap', t: 'CAP and Business Application Studio with AI', s: 'RAG app in Python, MCP servers and agents from CAP services', icon: 'source-code', areas: ['capagents'], items: ['ai-core-genai-hana-vector', 'py-langgraph-agent'], after: 'genai' },
+    { id: 'jclassic', t: 'Joule Classic', s: 'Joule Studio classic edition, the CodeJam, the Joule challenges', icon: 'da', areas: ['jsc', 'jcodejam'], after: 'btp' },
+    { id: 'jstudio', t: 'Joule Studio Agents', s: 'Agents generated from an intent, Joule Work, AI skills', icon: 'learning-assistant', areas: ['jintent', 'jwork'], after: 'jclassic' },
+    { id: 'docai', t: 'SAP Document AI', s: 'Schemas, templates, extraction, REST APIs, Process Automation', icon: 'document', areas: ['docai', 'spadox'], after: 'btp' },
+    { id: 'is', t: 'Integration Suite AI', s: 'MCP server, MCP gateway, Developer Hub', icon: 'connected', areas: ['ismcp'], after: 'btp' },
+    { id: 'abapmob', t: 'ABAP AI and Mobile', s: 'ISLM in SAP S/4HANA, Mobile Development Kit with MCP', icon: 'syntax', areas: ['abap', 'mdk'], after: 'genai' },
+  ];
+  const pathItems = pa => { const all = PR.list(); const seen = new Set(); const out = [];
+    pa.areas.forEach(a => all.filter(i => i.area === a).forEach(i => { if (!seen.has(i.id)) { seen.add(i.id); out.push(i); } }));
+    (pa.items || []).forEach(id => { const i = all.find(x => x.id === id); if (i && !seen.has(id)) { seen.add(id); out.push(i); } }); return out; };
+  PR.pathItems = pathItems;
+  const pathStats = pa => { const l = pathItems(pa); const ready = l.filter(i => !i.planned); return { n: l.length, ready: ready.length, done: ready.filter(i => PR.status(i.id) === 'done').length }; };
+  function pathTiles() {
+    return PATHS.map((pa, k) => { const s = pathStats(pa); return `<div class="pr-at pr-path" data-path="${pa.id}" data-cb="${cb(() => go(`#/practice/path/${pa.id}`))}"><div class="pr-pn"><span class="pr-pnum">${k + 1}</span><ui5-icon name="${pa.icon}"></ui5-icon></div><div class="pr-atn">${esc(pa.t)}</div>
+      <div class="small muted">${esc(pa.s)}</div><div class="small muted">${s.ready ? `${s.done} of ${s.ready} done` : 'Coming to MyBTP'} · ${plural(s.n, 'item')}</div>
+      <ui5-progress-indicator value="${s.ready ? Math.round(s.done / s.ready * 100) : 0}" hide-value></ui5-progress-indicator></div>`; }).join('');
+  }
+  function pathPage(pa) {
+    const s = pathStats(pa); const l = pathItems(pa); const pre = PATHS.find(x => x.id === pa.after);
+    const next = l.find(i => !i.planned && PR.status(i.id) !== 'done');
+    const groups = pa.areas.map(a => [AREA(a), l.filter(i => i.area === a)]).concat(pa.items ? [[{ t: 'Also in this path', icon: 'add' }, l.filter(i => !pa.areas.includes(i.area))]] : []).filter(g => g[1].length);
+    let n = 0;
+    const rows = groups.map(([ar, items]) => `<h3 class="pr-pg">${esc(ar.t)}</h3><ol class="pr-plist" start="${n + 1}">${items.map(i => { n++; const [st, sd] = stLabel(i); return `<li class="pr-pi ${i.planned ? 'planned' : ''}" ${i.planned ? '' : `data-cb="${cb(() => go(`#/practice/item/${i.id}`))}"`}><span class="pr-pin">${n}</span><span class="grow"><b>${esc(i.title)}</b><span class="small muted"> · ${i.kind === 'tutorial' ? 'SAP tutorial' : 'Challenge'}${i.mins ? ` · about ${i.mins} min` : ''}</span></span><ui5-tag design="${sd === 'None' ? 'Neutral' : sd}" hide-state-icon>${st}</ui5-tag></li>`; }).join('')}</ol>`).join('');
+    return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: 'Learning Paths', href: '#/practice' }, { label: pa.t }])}${head(esc(pa.t), next ? btn(PR.status(next.id) === 'active' ? 'Continue' : 'Start Next', () => go(`#/practice/item/${next.id}`), 'primary') : '', `${esc(pa.s)} · ${s.done} of ${s.ready} done${s.n > s.ready ? ` · ${s.n - s.ready} coming` : ''}`)}
+      <ui5-progress-indicator value="${s.ready ? Math.round(s.done / s.ready * 100) : 0}" class="pr-pprog"></ui5-progress-indicator>
+      ${pre ? `<ui5-message-strip design="Information" hide-close-button>Do <a href="#/practice/path/${pre.id}">${esc(pre.t)}</a> first: this path uses the subaccounts, connections and names made there. Items that appear in more than one path count once: done here is done everywhere.</ui5-message-strip>` : '<ui5-message-strip design="Information" hide-close-button>Start here: the other paths use what you make in this one.</ui5-message-strip>'}
+      <div class="card pr-pcard">${rows}</div>`;
+  }
   function nav(ctx) {
     const items = [{ label: 'All Practice', icon: 'education', href: '#/practice', match: '#/practice' }];
+    items.push({ sect: 'Learning Paths' });
+    PATHS.forEach((pa, k) => items.push({ label: `${k + 1}. ${pa.t}`, icon: pa.icon, href: `#/practice/path/${pa.id}` }));
     items.push({ sect: 'Skill Areas' });
     PR_AREAS.forEach(a => items.push({ label: a.t, icon: a.icon, href: `#/practice/area/${a.id}` }));
     items.push({ label: 'Sync and Backup', icon: 'synchronize', href: '#/practice/sync', fixed: true });
@@ -316,6 +352,7 @@
       <div class="pr-kpis">${window.PRS ? PRS.statusText() : ''} <a href="#/practice/sync">Sync and backup</a></div></div></div>
       ${act ? `<ui5-message-strip design="Information" hide-close-button>In progress: <b>${esc(act.title)}</b>. <a href="javascript:void 0" data-cb="${cb(() => PR.resume(act.id))}">Show the panel</a></ui5-message-strip>` : ''}
       ${landscape()}
+      <h2 class="sect" id="paths">Learning Paths</h2><p class="small muted">Ten paths in the order to learn them. A tutorial can be in several paths; doing it once counts everywhere.</p><div class="pr-areas pr-paths">${pathTiles()}</div>
       <h2 class="sect">Skill Areas</h2><div class="pr-areas">${tiles}</div>
       <h2 class="sect">All Items</h2>${listView(null)}`;
   }
@@ -344,6 +381,7 @@
     nav,
     page: ctx => {
       const [kind, id] = ctx.parts;
+      if (kind === 'path') { const pa = PATHS.find(x => x.id === id); if (pa) return pathPage(pa); }
       if (kind === 'area') { const a = PR_AREAS.find(x => x.id === id); if (a) return areaPage(a); }
       if (kind === 'item') { const it = PR.items[id]; if (it) return itemPage(it); return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: id }])}${illus('NoData', 'Not in MyBTP yet', 'This tutorial is planned. Read it on SAP\'s site meanwhile.', `<ui5-button data-cb="${cb(() => window.open(PR.url(id), '_blank', 'noopener'))}">Open SAP's Tutorial</ui5-button>`)}`; }
       if (kind === 'sync' && window.PRS) return PRS.page();
