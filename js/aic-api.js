@@ -41,6 +41,8 @@
     if (window.LP && LP.gr && LP.gr.flush) LP.gr.flush();
     let u; try { u = new URL(req.url); } catch (e) { return { status: 0, error: `Invalid URL: ${req.url}`, headers: {}, ms: 1 }; }
     const h = u.host.toLowerCase(); const path = u.pathname.replace(/\/+$/, '') || '/';
+    // other simulated hosts (Integration Suite gateway, Developer Hub tokens, practice backends)
+    for (const f of (AIC.ext || [])) { const r = f(Object.assign({}, req, { method, headers }), u); if (r) { r.ms = r.ms || Math.round(performance.now() - t0 + 40); r.headers = Object.assign({ 'content-type': typeof r.body === 'string' ? 'text/plain; charset=utf-8' : 'application/json' }, r.headers || {}); return r; } }
     // token endpoint of a service key
     if (/\/oauth\/token$/.test(path)) {
       const ks = AIC.keys().filter(k => host(k.j.url) === h);

@@ -359,8 +359,9 @@
   /* ---------- curl ---------- */
   function curl(sp, t, a, fin) {
     const out = s => print(sp, t, s); const err = s => print(sp, t, s, 'err');
-    const url = a.find(x => /^https?:\/\/|^localhost/.test(x)); const method = (flag(a, '-X', '--request') || (a.includes('-d') || a.includes('--data') ? 'POST' : 'GET')).toString().toUpperCase();
-    const data = flag(a, '-d', '--data'); const hdrs = {}; a.forEach((x, i) => { if (x === '-H' || x === '--header') { const [k, ...v] = a[i + 1].split(':'); hdrs[k.trim().toLowerCase()] = v.join(':').trim(); } });
+    const url = a.find(x => /^https?:\/\/|^localhost/.test(x)); const method = (flag(a, '-X', '--request') || (a.includes('-d') || a.includes('--data') || a.includes('--data-urlencode') ? 'POST' : 'GET')).toString().toUpperCase();
+    const enc = []; a.forEach((x, i) => { if (x === '--data-urlencode') { const v = String(a[i + 1] || ''); const k = v.indexOf('='); enc.push(k > 0 ? v.slice(0, k) + '=' + encodeURIComponent(v.slice(k + 1)) : encodeURIComponent(v)); } });
+    const data = enc.length ? enc.join('&') : flag(a, '-d', '--data'); const hdrs = {}; if (enc.length) hdrs['content-type'] = 'application/x-www-form-urlencoded'; a.forEach((x, i) => { if (x === '-H' || x === '--header') { const [k, ...v] = a[i + 1].split(':'); hdrs[k.trim().toLowerCase()] = v.join(':').trim(); } });
     const user = flag(a, '-u', '--user');
     if (!url) { err('curl: no URL specified!'); return fin(false); }
     t.busy = { name: 'curl' };

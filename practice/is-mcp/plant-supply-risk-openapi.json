@@ -1,0 +1,141 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "Plant Supply Risk (bestrun)",
+    "version": "1.0.0",
+    "description": "Composed API of the Business Data Graph: supply risk assessments per plant"
+  },
+  "servers": [
+    {
+      "url": "https://supply-risk.bdg.practice.example/sap/graph/odata/v4"
+    }
+  ],
+  "paths": {
+    "/bestrun/assessment": {
+      "get": {
+        "summary": "Retrieve a list of assessments",
+        "responses": {
+          "200": {
+            "description": "Assessments"
+          }
+        }
+      }
+    },
+    "/bestrun/assessment/{id}": {
+      "get": {
+        "summary": "Retrieve a single assessment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Assessment"
+          }
+        }
+      }
+    },
+    "/bestrun/assessment/{id}/addressRisks": {
+      "get": {
+        "summary": "Retrieve a list of address risks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Address risks"
+          }
+        }
+      }
+    },
+    "/bestrun/assessment/{id}/addressRisks/{addressId}": {
+      "get": {
+        "summary": "Retrieve a single address risk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "addressId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Address risk"
+          }
+        }
+      }
+    },
+    "/bestrun/assessment/{id}/matlStkInAcctMods": {
+      "get": {
+        "summary": "Retrieve a list of material stock records",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Material stock"
+          }
+        }
+      }
+    },
+    "/bestrun/assessment/{id}/matlStkInAcctMods/{material}": {
+      "get": {
+        "summary": "Retrieve a single material stock record",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "material",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Material stock record"
+          }
+        }
+      }
+    }
+  }
+}

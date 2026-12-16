@@ -175,7 +175,7 @@
     const body = grp ? Object.keys(TYPES).filter(t => rows.some(a => a.type === t)).map(t => `<tr class="is-grp"><td colspan="7">${TYPES[t][0]} (${rows.filter(a => a.type === t).length})</td></tr>${rows.filter(a => a.type === t).map(row).join('')}`).join('') : rows.map(row).join('');
     return `${p.mode !== 'Editable' ? `<ui5-message-strip hide-close-button design="Information">This package is <b>${esc(p.mode)}</b>. You can configure and deploy its integration flows, but not change them.</ui5-message-strip>` : !edit && dev ? '<ui5-message-strip hide-close-button>Choose <b>Edit</b> to add or delete artifacts.</ui5-message-strip>' : ''}
       <div class="is-ctb"><h3>Artifacts (${rows.length})</h3><span class="grow"></span><ui5-input class="is-search" placeholder="Search" value="${esc(IS.ui.q.art || '')}" show-clear-icon data-q="art" id="isArtQ"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input>
-        <ui5-button design="Transparent" ${canAdd ? '' : 'disabled'} id="isArtAdd" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, [{ label: 'Integration Flow', icon: 'process', fn: () => addIflow(p) }, { label: 'Value Mapping', icon: 'combine', fn: () => addSimple(p, 'ValueMapping') }, { label: 'Script Collection', icon: 'syntax', fn: () => addSimple(p, 'ScriptCollection') }]))}">Add</ui5-button>
+        <ui5-button design="Transparent" ${canAdd ? '' : 'disabled'} id="isArtAdd" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, [{ label: 'Integration Flow', icon: 'process', fn: () => addIflow(p) }, { label: 'Value Mapping', icon: 'combine', fn: () => addSimple(p, 'ValueMapping') }, { label: 'Script Collection', icon: 'syntax', fn: () => addSimple(p, 'ScriptCollection') }].concat((IS.addMore || []).map(f => f(p)))))}">Add</ui5-button>
         <ui5-toggle-button design="Transparent" icon="group-2" tooltip="Group by type" id="isArtGroup" ${grp ? 'pressed' : ''} data-cb="${cb(() => { IS.ui.artGroup = !grp; render(); })}"></ui5-toggle-button></div>
       <table class="is-tbl"><tr><th>Name</th><th>Type</th><th>Version</th><th>Modified By</th><th>Modified On</th><th>Runtime Status</th><th></th></tr>${body || `<tr><td colspan="7" class="is-empty">${p.arts.length ? 'No artifacts match the search.' : 'No artifacts yet. Choose Edit, then Add.'}</td></tr>`}</table>`;
   }
@@ -269,6 +269,7 @@
     const a = p.arts.find(x => x.id === id); if (!a) return `<div class="is-pad">${illus('NoData', 'Artifact not found', 'It may have been deleted.')}</div>`;
     IS.recent(TYPES[a.type][0], a.name, H('design', 'integrations', p.id, 'art', a.id));
     if (a.type === 'IntegrationFlow') return IS.iflowPage(p, a, ctx);
+    if (IS.artPages && IS.artPages[a.type]) return IS.artPages[a.type](p, a, ctx);
     if (a.type === 'ValueMapping') return vmPage(p, a);
     return scPage(p, a);
   };
