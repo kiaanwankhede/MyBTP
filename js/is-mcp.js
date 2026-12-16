@@ -338,7 +338,7 @@
       const tok = 'eyJhbGciOiJSUzI1NiJ9.' + btoa(J({ client_id: cid, scope: ['API.invoke', 'ESBMessaging.send'], sub: s.name })).replace(/=+$/, '') + '.' + uid() + uid(); DH().tokens[tok] = { sub: s.id, exp: tnow() + 3600000 }; save();
       emit('dh-token', { sub: s.name, via: req.via || '' }); return { status: 200, body: { access_token: tok, token_type: 'bearer', expires_in: 3599, scope: 'API.invoke ESBMessaging.send', jti: uid() } }; }
     if (host === IS.vhost().toLowerCase()) return gateway(method, path, q, req.body, headers, req.via);
-    const be = BACKENDS.find(b => b[0] === host); return be[1](method, path, q, req.body, headers);
+    const be = BACKENDS.find(b => b[0] === host); return be ? be[1](method, path, q, req.body, headers) : null;
   });
   const rpcErr = (id, code, message, status = 200) => ({ status, body: { jsonrpc: '2.0', id, error: { code, message } } });
   function checkPolicies(a, headers, kind) {

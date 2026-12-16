@@ -10,7 +10,7 @@
 'use strict';
 (function () {
   const LP = window.LP; const L = LP.L; const ai = LP.ai; const U = LP.ui;
-  const ML = LP.ml = {};
+  const ML = LP.ml = {}; window.ML = ML;
   const CR = { label: 'Operations', href: L('ml') };
   const PFX = 'ext.ai.sap.com/';
   const M = () => U.mlo = U.mlo || { sort: {}, sel: {}, f: {}, hdr: false, tab: {}, col: {}, q: {} };
@@ -60,6 +60,8 @@
   // tutorials ai-core-custom-llm / ai-core-custom-slm: an Ollama server from your own Docker image (folder ollama of the practice repository)
   TPL.ollama = Object.assign(SV('ollama', 'ollama', 'Run a ollama server on SAP AI Core', 'ollama', 'ollama service', '0.0.1', [], [], [], [['ai.sap.com/resourcePlan', 'infer.s']]), { image: 'docker.io/<YOUR_DOCKER_USER>/ollama:ai-core', pullSecret: 'docker-registry-secret', needs: 'ollama' });
   ML.TPL = TPL;
+  // ai-core-code: the practice repository's code-pipeline.yaml runs your own image (pushed with docker push) with the secret credstutorialrepo
+  Object.assign(TPL['code-pipeline'], { image: 'docker.io/<YOUR_DOCKER_USER>/house-price:01', pullSecret: 'credstutorialrepo' });
   // all scenarios: global ones plus those synced from the applications of SAP AI Core Administration
   function scenarios() {
     const a = ai(); const seen = a.mlSeen = a.mlSeen || {}; const map = {};
@@ -81,16 +83,16 @@
   ML.KINDS = KINDS;
   // artifacts of this resource group, including the evaluation data of Optimizations (they are SAP AI Core artifacts too)
   function arts(kind, rg) {
-    const a = ai(); const r = rg || a.rg; const own = (a.artifacts || []).filter(x => x.rg === r);
-    const op = (a.op ? a.op.artifacts : []).filter(x => x.rg === r).map(x => ({ id: x.id, name: x.name, kind: x.kind, url: x.url, scenario: x.scenario, desc: x.desc, labels: x.labels || [], exec: x.jobId || '', rg: x.rg, created: x.created, changed: x.modified || x.created, ext: 'op' }));
+    const a = ai(); const r = rg || a.rg; const own = (a.artifacts || []).filter(x => r === '*' || x.rg === r);
+    const op = (a.op ? a.op.artifacts : []).filter(x => r === '*' || x.rg === r).map(x => ({ id: x.id, name: x.name, kind: x.kind, url: x.url, scenario: x.scenario, desc: x.desc, labels: x.labels || [], exec: x.jobId || '', rg: x.rg, created: x.created, changed: x.modified || x.created, ext: 'op' }));
     return own.concat(op).filter(x => !kind || x.kind === kind);
   }
-  const artById = id => (ai().artifacts || []).find(x => x.id === id) || arts(null).find(x => x.id === id);
+  const artById = id => (ai().artifacts || []).find(x => x.id === id) || arts(null, '*').find(x => x.id === id);
   ML.arts = arts; ML.artById = artById;
   const cfgById = id => ai().configs.find(c => c.id === id);
   const exById = id => (ai().executions || []).find(e => e.id === id);
   const depById = id => ai().deployments.find(d => d.id === id);
-  ML.cfgById = cfgById; ML.exById = exById; ML.depById = depById;
+  ML.cfgById = cfgById; ML.exById = exById; ML.depById = depById; ML.depLogs = d => depLogs(d);
   const osOk = (rg, url) => { const m = /^ai:\/\/([^/]+)\//.exec(url || ''); return m && (ai().osSecrets || []).some(s => s.rg === rg && s.name === m[1]); };
 
   /* ================= seed and upgrade ================= */
@@ -149,16 +151,18 @@
       if (!osOk(c.rg, art.url)) return `Failed to load artifacts: object store secret "${(/^ai:\/\/([^/]+)/.exec(art.url) || [])[1] || '?'}" not found in resource group ${c.rg} (artifact URL ${art.url}).`;
     }
     if (c.executable === 'data-pipeline' && !/^\d+$/.test(String(c.params.DT_MAX_DEPTH || '').trim())) return `ValueError: invalid literal for int() with base 10: '${c.params.DT_MAX_DEPTH}'`;
+    // workflows that run your own Docker image (ai-core-code, movie recommendation): the image must be pushed and its pull secret exist
+    if (e._live && TPL[c.executable] && TPL[c.executable].image && window.OLLAMA) { const bad = OLLAMA.depCheck(TPL[c.executable], c); if (bad) return bad.msg.replace(/^\(500\) Pod \S+:/, `(500) Pod ${c.executable}-${e.id.slice(0, 5)}:`); }
     return '';
   }
-  function newExec(c, at, sched) {
+  function newExec(c, at, sched, live) {
     const a = ai(); const t = Date.parse(at || now());
     const e = { id: hex('e'), config: c.id, rg: c.rg, status: 'UNKNOWN', target: 'COMPLETED', created: new Date(t).toISOString(), changed: new Date(t).toISOString(), submitted: null, started: null, finished: null,
-      outIds: [], metrics: [], custom: [], tags: [], logs: [], sched: sched || '', _p: t + 1500, _r: t + 5000 };
+      outIds: [], metrics: [], custom: [], tags: [], logs: [], sched: sched || '', _p: t + 1500, _r: t + 5000 }; if (live) e._live = true;
     e.err = check(e); e._d = e._r + (e.err ? 3500 : 11000);
     a.executions.push(e); return e;
   }
-  ML.newExec = (c, sched) => { const e = newExec(c, now(), sched); save(); return e; };
+  ML.newExec = (c, sched) => { const e = newExec(c, now(), sched, true); save(); return e; };
   const blocked = e => { const c = cfgById(e.config); const x = c && execDef(c.scenario, c.executable); return x && x.outA.length && !(ai().osSecrets || []).some(s => s.rg === e.rg && s.name === 'default'); };
   const logL = (e, t, msg, container, stream) => e.logs.push({ t: new Date(t).toISOString(), msg, container: container || 'main', pod: `${e.id}-${(Math.abs(hashS(e.id)) % 9e9 + 1e9).toString().slice(0, 10)}`, stream: stream || 'stdout' });
   const hashS = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) | 0; return h; };
@@ -194,7 +198,7 @@
       const depth = c.executable === 'data-pipeline' ? parseInt(c.params.DT_MAX_DEPTH, 10) : 2; const m = metricsFor(depth, month); const at0 = t - 6000;
       logL(e, at0, `Reading ${c.executable === 'data-pipeline' ? '/app/data/train.csv' : 'California housing data'} (${m.n} rows, 8 features)`);
       m.folds.forEach((v, i) => logL(e, at0 + 600 * (i + 1), `Fold ${i + 1} R2: ${v}`));
-      logL(e, t - 2000, `Test data R2: ${m.test}`); logL(e, t - 1500, 'Finished Training');
+      if (c.executable === 'code-pipeline') logL(e, t - 2000, `Test Data Score ${m.test}`); else { logL(e, t - 2000, `Test data R2: ${m.test}`); logL(e, t - 1500, 'Finished Training'); }
       if (c.executable === 'data-pipeline') {
         const iso = s => new Date(at0 + s).toISOString();
         e.metrics = [{ name: 'N_observations', value: m.n, ts: iso(200), step: 0, labels: [] }, ...m.folds.map((v, i) => ({ name: '(Val) Fold R2', value: v, ts: iso(600 * (i + 1)), step: i + 1, labels: [] })),
@@ -208,6 +212,7 @@
       logL(e, t - 5000, 'Loaded 3,000 labelled feedback texts'); logL(e, t - 3000, 'Accuracy on hold-out set: 0.8933'); logL(e, t - 1500, 'Model saved to /app/model');
       e.metrics = [{ name: 'Accuracy', value: 0.8933, ts: new Date(t - 3000).toISOString(), step: 0, labels: [{ k: 'metrics.ai.sap.com/Artifact.name', v: 'text-model-tutorial' }] }];
     }
+    if (ML.execDone) ML.execDone(e, c, (at, msg) => logL(e, at, msg), t);
     x.outA.forEach((o, i) => {
       const art = { id: guid(), name: o.n, kind: o.kind, url: `ai://default/${e.id}/${o.n}`, scenario: c.scenario, desc: '', labels: [], exec: e.id, rg: e.rg, created: new Date(t + 200 + i).toISOString(), changed: new Date(t + 200 + i).toISOString() };
       a.artifacts.push(art); e.outIds.push(art.id);
@@ -230,6 +235,7 @@
     if (window.OLLAMA && TPL[c.executable] && TPL[c.executable].image) { const bad = OLLAMA.depCheck(TPL[c.executable], c); if (bad) return bad; }
     for (const i of x.inA) { const art = artById((c.artifacts || {})[i.n]); if (!art) return { code: '05010002', msg: `(500) Internal Server Error. Storage initializer failed: input artifact ${i.n} not found.` };
       if (!osOk(c.rg, art.url)) return { code: '05010002', msg: `(500) Internal Server Error. Storage initializer failed: object store secret for ${art.url} not found in resource group ${c.rg}.` }; }
+    if (ML.depCheckExt) { const r = ML.depCheckExt(d, c, x); if (r) return r; }
     return null;
   }
   function newDep(c, at, duration) {
@@ -293,11 +299,11 @@
   ML.parseCron = parseCron; ML.nextCron = nextCron;
   function schedTick(s, t) {
     if (s.status !== 'ACTIVE') return false; const c = cfgById(s.config);
-    if (s.mode === 'once') { if (t >= Date.parse(s.at)) { if (c) newExec(c, s.at, s.id); s.ran = s.at; s.status = 'INACTIVE'; s.changed = new Date(t).toISOString(); return true; } return false; }
+    if (s.mode === 'once') { if (t >= Date.parse(s.at)) { if (c) newExec(c, s.at, s.id, true); s.ran = s.at; s.status = 'INACTIVE'; s.changed = new Date(t).toISOString(); return true; } return false; }
     const from = Math.max(s.last ? Date.parse(s.last) : 0, s.start ? Date.parse(s.start) - 60000 : Date.parse(s.created));
     const n = nextCron(s.cron, from); let ch = false;
     if (s.end && (n == null || n > Date.parse(s.end)) && t >= Date.parse(s.end)) { s.status = 'INACTIVE'; s.changed = new Date(t).toISOString(); return true; }
-    if (n != null && t >= n && (!s.end || n <= Date.parse(s.end))) { if (c) newExec(c, new Date(n).toISOString(), s.id); s.last = new Date(n).toISOString(); ch = true; }
+    if (n != null && t >= n && (!s.end || n <= Date.parse(s.end))) { if (c) newExec(c, new Date(n).toISOString(), s.id, true); s.last = new Date(n).toISOString(); ch = true; }
     return ch;
   }
 
@@ -652,6 +658,7 @@
     const c = cfgById(d.config) || {}; if (!d.started && d.status !== 'DEAD') return [];
     const t = Date.parse(d.started || d.finished); const L2 = (s, msg) => ({ t: new Date(t + s * 1000).toISOString(), msg, container: 'kserve-container', pod: `${d.id}-predictor-00001-deployment-7c9f6b5d8-x2kqz`, stream: 'stderr' });
     if (d.status === 'DEAD') return [L2(0, `Storage initializer failed. ${d.err ? d.err.msg : ''}`)];
+    if (ML.depLogsExt) { const r = ML.depLogsExt(d, c, L2); if (r) return r; }
     if (c.executable === 'server-pipeline') return [L2(0, '* Serving Flask app \'main\''), L2(0.4, 'WARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.'), L2(0.6, '* Running on all addresses (0.0.0.0)'), L2(0.7, '* Running on http://127.0.0.1:9001'), L2(0.8, 'Press CTRL+C to quit')];
     return [L2(0, `Starting ${c.scenario === 'orchestration' ? 'orchestration service' : 'model proxy for ' + ((c.params || {}).modelName || fmDefault(c.executable))}`), L2(1.2, 'Ready to serve requests on port 8080')];
   }

@@ -85,6 +85,8 @@
     if (seg[1] === 'llm-batch-service' && AIC.batch) return AIC.batch.api(method, seg.slice(2), rg, body, q);
     /* Context Registry of Tabular AI (tab-ai.js) */
     if (window.TABAI && ((seg[1] === 'admin' && seg[2] === 'tcr') || seg[1] === 'tcr')) return TABAI.tcr(method, seg.slice(seg[1] === 'tcr' ? 2 : 3), rg || 'default', body); // SAP's Bruno collection: /v2/admin/tcr, its Python code: /v2/tcr
+    /* more endpoints from later files (mlops-p7.js: applications, Docker registry secrets) */
+    for (const f of (AIC.coreMore || [])) { const r = f(method, p, seg, rg, body, q); if (r) return r; }
     /* resource groups */
     if (p === '/v2/admin/resourceGroups' || seg[2] === 'resourceGroups') {
       const rgOut = r => ({ resourceGroupId: r.id, tenantId: (ai().connections[0] || {}).tenantId || '', zoneId: 'acme-learning', createdAt: r.created || '2026-11-02T08:15:00Z', labels: (r.labels || []).map(l => ({ key: l.k, value: l.v })), status: r.status || 'PROVISIONED', statusMessage: '' });
@@ -184,6 +186,8 @@
     /* SAP RPT-1 (executable aicore-sap): /predict and /predict_parquet (rpt.js) */
     if (seg[1] === 'inference' && seg[2] === 'deployments' && window.RPT) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
       if (c && /^sap-rpt/.test((c.params || {}).modelName || '')) { if (d.status !== 'RUNNING') return err(404, `Deployment ${d.id} is ${d.status}, not RUNNING`); return RPT.route(d, c, method, '/' + seg.slice(4).join('/'), body); } }
+    if (seg[1] === 'inference' && seg[2] === 'deployments' && AIC.infer) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
+      for (const f of AIC.infer) { const r = d && c && f(d, c, method, '/' + seg.slice(4).join('/'), body); if (r) return r; } }
     if (seg[1] === 'inference' && seg[2] === 'deployments' && /\/(chat\/completions|embeddings)$/.test(p)) {
       const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return err(404, 'No deployment with this ID in this resource group. Check the AI-Resource-Group header.');
       if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);
@@ -349,7 +353,7 @@
   const artOut = a => ({ id: a.id, name: a.name, kind: a.kind, url: a.url, description: a.desc || '', scenarioId: a.scenario, labels: (a.labels || []).map(l => ({ key: l.k, value: l.v })), createdAt: a.created, modifiedAt: a.modified || a.created });
   function artifacts(method, seg, rg, body, q) {
     if (!(window.LP && LP.op)) return err(503, 'The artifact service is not available');
-    const o = LP.op.op(); const mine = () => o.artifacts.filter(a => a.rg === rg);
+    const o = LP.op.op(); const mine = () => o.artifacts.filter(a => a.rg === rg).concat((ai().artifacts || []).filter(a => a.rg === rg)); // ML Ops artifacts (datasets registered in AI Launchpad, outputs of executions) too
     if (!seg[3] && method === 'GET') { const l = mine().filter(a => (!q.get('scenarioId') || a.scenario === q.get('scenarioId')) && (!q.get('kind') || a.kind === q.get('kind')) && (!q.get('name') || a.name === q.get('name')));
       return [200, { count: l.length, resources: l.map(artOut) }]; }
     if (!seg[3] && method === 'POST') {
@@ -361,7 +365,7 @@
     }
     const a = mine().find(x => x.id === seg[3]); if (!a) return err(404, `Artifact ${seg[3]} not found in resource group ${rg}`);
     if (method === 'GET') return [200, artOut(a)];
-    if (method === 'DELETE') { o.artifacts = o.artifacts.filter(x => x !== a); save(); return [202, { id: a.id, message: 'Artifact deleted' }]; }
+    if (method === 'DELETE') { o.artifacts = o.artifacts.filter(x => x !== a); ai().artifacts = (ai().artifacts || []).filter(x => x !== a); save(); return [202, { id: a.id, message: 'Artifact deleted' }]; }
     return err(405, 'Method not allowed');
   }
 

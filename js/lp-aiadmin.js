@@ -24,6 +24,7 @@
     workflows: [['text-clf-train', 'WorkflowTemplate'], ['text-clf-infer', 'ServingTemplate']],
     ollama: [['ollama', 'ServingTemplate']],
   };
+  LP.FOLDERS = FOLDERS;
   const resMsg = (id, kind, first) => `${kind === 'ServingTemplate' ? 'servingtemplate.ai.sap.com' : 'workflowtemplate.argoproj.io'}/${id} ${first ? 'configured' : 'unchanged'}`;
 
   /* ---------- seed and upgrade ---------- */

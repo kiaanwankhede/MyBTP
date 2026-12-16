@@ -68,6 +68,68 @@ class SecretsClient(_Client):
         return Resource(self.rest.request("DELETE", f"/admin/secrets/{name}", resource_group=resource_group))
 
 
+class SyncStatus(Resource):
+    def __init__(self, d=None, **kw):
+        super().__init__(d, **kw)
+        self.name = self._raw.get("name")
+        self.kind = self._raw.get("kind")
+        self.status = self._raw.get("status")
+        self.message = self._raw.get("message")
+
+
+class ApplicationStatus(Resource):
+    def __init__(self, d=None, **kw):
+        super().__init__(d, **kw)
+        self.health_status = self._raw.get("healthStatus")
+        self.sync_status = self._raw.get("syncStatus")
+        self.message = self._raw.get("message")
+        self.reconciled_at = self._raw.get("reconciledAt")
+        self.source = self._raw.get("source")
+        self.sync_finished_at = self._raw.get("syncFinishedAt")
+        self.sync_started_at = self._raw.get("syncStartedAt")
+        # the SDK's attribute name has the typo "ressources"
+        self.sync_ressources_status = [SyncStatus(x) for x in self._raw.get("syncResourcesStatus", [])]
+        self.sync_resources_status = self.sync_ressources_status
+
+
+class ApplicationsClient(_Client):
+    def create(self, repository_url, path, revision="HEAD", application_name=None, repository_name=None):
+        body = {"repositoryUrl": repository_url, "path": path, "revision": revision}
+        if application_name:
+            body["applicationName"] = application_name
+        if repository_name:
+            body["repositoryName"] = repository_name
+        return Resource(self.rest.request("POST", "/admin/applications", body))
+
+    def query(self):
+        return QueryResponse(self.rest.request("GET", "/admin/applications"))
+
+    def get(self, application_name):
+        return Resource(self.rest.request("GET", f"/admin/applications/{application_name}"))
+
+    def get_status(self, application_name):
+        import _mybtp
+        _mybtp.tick()
+        return ApplicationStatus(self.rest.request("GET", f"/admin/applications/{application_name}/status"))
+
+    def refresh(self, application_name):
+        return Resource(self.rest.request("POST", f"/admin/applications/{application_name}/refresh"))
+
+    def delete(self, application_name):
+        return Resource(self.rest.request("DELETE", f"/admin/applications/{application_name}"))
+
+
+class DockerRegistrySecretsClient(_Client):
+    def create(self, name, data):
+        return Resource(self.rest.request("POST", "/admin/dockerRegistrySecrets", {"name": name, "data": data}))
+
+    def query(self):
+        return QueryResponse(self.rest.request("GET", "/admin/dockerRegistrySecrets"))
+
+    def delete(self, name):
+        return Resource(self.rest.request("DELETE", f"/admin/dockerRegistrySecrets/{name}"))
+
+
 class AICoreV2Client(AIAPIV2Client):
     def __init__(self, base_url, auth_url=None, client_id=None, client_secret=None, resource_group=None, **kw):
         super().__init__(base_url, auth_url, client_id, client_secret, resource_group=resource_group, **kw)
@@ -75,6 +137,8 @@ class AICoreV2Client(AIAPIV2Client):
         self.repositories = RepositoriesClient(self.rest_client)
         self.object_store_secrets = ObjectStoreSecretsClient(self.rest_client)
         self.secrets = SecretsClient(self.rest_client)
+        self.applications = ApplicationsClient(self.rest_client)
+        self.docker_registry_secrets = DockerRegistrySecretsClient(self.rest_client)
 
     @classmethod
     def from_env(cls, profile_name=None, **kwargs):

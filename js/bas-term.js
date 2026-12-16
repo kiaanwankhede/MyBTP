@@ -92,7 +92,7 @@
   T.newTerm = (sp, cwd) => { const t = { id: 't' + uid(), cwd: cwd || PROJ, lines: [], busy: null, ask: null, hist: [], title: 'bash' }; sp.terms = sp.terms || []; sp.terms.push(t); sp.curTerm = t.id; return t; };
   const print = (sp, t, s, c) => { String(s).split('\n').forEach(l => t.lines.push({ t: l, c: c || '' })); if (t.lines.length > 1500) t.lines.splice(0, t.lines.length - 1500); BAS.refreshTerm && BAS.refreshTerm(sp, t); };
   T.print = print;
-  T.prompt = (sp, t) => `user: ${t.cwd === PROJ ? 'projects' : t.cwd.startsWith(PROJ + '/') ? t.cwd.slice(PROJ.length + 1).split('/').pop() : t.cwd === HOME ? '~' : t.cwd.split('/').pop() || '/'} $ `;
+  T.prompt = (sp, t) => `${t.venv ? '(' + t.venv.split('/').pop() + ') ' : ''}user: ${t.cwd === PROJ ? 'projects' : t.cwd.startsWith(PROJ + '/') ? t.cwd.slice(PROJ.length + 1).split('/').pop() : t.cwd === HOME ? '~' : t.cwd.split('/').pop() || '/'} $ `;
   const later = (fn, ms) => setTimeout(fn, ms);
   // run a list of output lines with small delays, then call done
   function stream(sp, t, lines, done, gap = 90) {
@@ -114,6 +114,7 @@
   };
   function exec(sp, t, raw, done = () => {}) {
     let redirect = null; const rm = /^(.*?)\s*(>>?)\s*(\S+)$/.exec(raw); if (rm && /^echo\b/.test(rm[1])) { redirect = { append: rm[2] === '>>', file: rm[3] }; raw = rm[1]; }
+    if (/\$\{?[A-Za-z_]/.test(raw) && !/^(echo|export)\b/.test(raw)) { const E = Object.assign({ HOME, USER: 'user', PWD: t.cwd }, t.env || {}); raw = raw.split("'").map((x, i) => i % 2 ? x : x.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (m, k) => k in E ? E[k] : m)).join("'"); }
     const a = argsOf(raw); t.cmdEnv = {}; while (a.length > 1 && /^[A-Za-z_]\w*=/.test(a[0])) { const kv = a.shift(); const i = kv.indexOf('='); t.cmdEnv[kv.slice(0, i)] = kv.slice(i + 1); } const cmd = a.shift();
     const out = s => print(sp, t, s); const errOut = s => print(sp, t, s, 'err');
     const fin = (ok = true) => { save(); BAS.refreshTerm && BAS.refreshTerm(sp, t, true); done(ok); };

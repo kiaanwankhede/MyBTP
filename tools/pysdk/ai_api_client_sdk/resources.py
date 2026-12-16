@@ -27,12 +27,15 @@ class Deployment(Resource):
         self.status = StatusFromStr.of(self._raw.get("status", "UNKNOWN"))
         self.target_status = StatusFromStr.of(self._raw.get("targetStatus", "RUNNING"))
         self.deployment_url = self._raw.get("deploymentUrl", "")
+        self.status_details = self._raw.get("statusDetails")
+        self.configuration_id = self._raw.get("configurationId")
 
 
 class Execution(Resource):
     def __init__(self, d=None, **kw):
         super().__init__(d, **kw)
         self.status = StatusFromStr.of(self._raw.get("status", "UNKNOWN"))
+        self.status_details = self._raw.get("statusDetails")
 
 
 class LogResult(Resource):
@@ -146,6 +149,10 @@ class DeploymentClient(_Client):
 
     def delete(self, deployment_id, resource_group=None):
         return Resource(self.rest.request("DELETE", f"/lm/deployments/{deployment_id}", resource_group=resource_group))
+
+    def query_logs(self, deployment_id, start=None, end=None, top=None, order=None, resource_group=None, **kw):
+        js = self.rest.request("GET", f"/lm/deployments/{deployment_id}/logs", params={"$top": top, "start": start, "end": end, "order": order}, resource_group=resource_group)
+        return LogResponse(js)
 
 
 class ExecutionClient(_Client):

@@ -151,7 +151,7 @@
     const { L, add, row, rule } = layout();
     // sample-invoice-abc.pdf: the invoice of SAP's tutorial series on SAP Build Process Automation (ABC Communication, 174221, 220.00)
     const ABC = /invoice-abc\b/.test(name);
-    const sup = ABC ? ABC_SUP : /invoice-1\b|invoice_1\b/.test(name) ? SUPPLIERS[0] : pick(r, SUPPLIERS); const buy = /invoice-1\b/.test(name) ? BUYERS[0] : pick(r, BUYERS);
+    const sup = ABC ? ABC_SUP : /invoice-1\b|invoice_1\b/.test(name) ? SUPPLIERS[0] : pick(r, SUPPLIERS); const buy = /invoice-1\b/.test(name) ? BUYERS[0] : /^dox-sample-invoice-2\b/.test(name) ? BUYERS[1] : pick(r, BUYERS);
     const base = new Date(Date.UTC(2025 + Math.floor(r() * 2), Math.floor(r() * 12), 13 + Math.floor(r() * 15)));
     const T = { h: {}, l: [] }; const style = sup.style;
     const lineCount = 1 + Math.floor(r() * 4);

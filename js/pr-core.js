@@ -229,7 +229,7 @@
         <div class="pr-sh" data-pr="open:${i}">${done ? ICON_OK : ICON_TODO}<span class="pr-n">${i + 1}</span><span class="pr-st">${esc(s.t)}</span></div>
         ${isCur ? `<div class="pr-sd">${s.d || ''}${s.note ? `<div class="pr-note">${s.note}</div>` : ''}
           <div class="pr-sa">${s.go ? `<ui5-button design="Emphasized" icon="navigation-right-arrow" icon-end data-pr="go:${i}">Take Me There</ui5-button>` : ''}
-          ${s.manual || !s.ok ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">Mark as Done</ui5-button>` : ''}</div></div>` : ''}</li>`;
+          ${s.manual || !s.ok || s.optional ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">Mark as Done</ui5-button>` : ''}</div></div>` : ''}</li>`;
     };
     const hints = it.kind === 'challenge' ? (() => {
       const hs = it.hints || []; const n = Math.min(r.hints || 0, hs.length);

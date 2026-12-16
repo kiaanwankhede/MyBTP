@@ -537,6 +537,7 @@ const HSQL = (() => {
       }
       cx.db.rs[n] = { adapter: ad, cfg: cfg.replace(/\s+/g, ' ').trim(), pse, ctype, oid: ++cx.db.oid, created: new Date().toISOString() }; return ok();
     }
+    let temp = false; if (p.eat('LOCAL') || p.eat('GLOBAL')) { p.need('TEMPORARY'); temp = true; } // temporary tables (#NAME): kept like ordinary tables in MyBTP
     let kind = 'COLUMN'; if (p.eat('ROW')) kind = 'ROW'; else p.eat('COLUMN');
     if (p.is('HNSW') || p.is('VECTOR')) return createIndex(cx, p);
     if (p.eat('TABLE')) {
@@ -642,7 +643,12 @@ const HSQL = (() => {
     const n = t.rows.length - keep.length; t.rows = keep; return ok(n);
   }
   function call(cx, p) {
-    let r = p.name(); if (r.schema && r.schema !== 'SYS') E(328, `invalid name of function or procedure: ${r.schema}.${r.name}`);
+    let r = p.name();
+    // Predictive Analysis Library and other AFL procedures: arguments are tables (name or #TEMP) or ? for a returned result (hana-pal.js)
+    if (r.schema === '_SYS_AFL') { if (!HSQL.afl) E(328, `invalid name of function or procedure: _SYS_AFL.${r.name}`); p.need('('); const args = [];
+      if (!p.is(')')) do { if (p.is('?')) { p.i++; args.push({ out: true }); } else { const n = p.name(); args.push({ ref: n }); } } while (p.eat(','));
+      p.need(')'); p.end(); return HSQL.afl(cx, r.name, args, { findTable, schemaOf, ok, E }); }
+    if (r.schema && r.schema !== 'SYS') E(328, `invalid name of function or procedure: ${r.schema}.${r.name}`);
     p.need('('); const args = {}; const pos = [];
     if (!p.is(')')) do { if (p.c.t === 'id' && p.is('=>', 1)) { const k = p.ident(); p.i++; args[k] = p.expr(); } else pos.push(p.expr()); } while (p.eat(','));
     p.need(')'); p.end();
@@ -669,9 +675,9 @@ const HSQL = (() => {
     for (const part of parts) {
       const cx = new Ctx(db, inst, opt); const t0 = performance.now();
       try {
-        const r = stmt(cx, part.sql); if (!r) continue;
-        const ms = performance.now() - t0 + (cx.calls ? 180 + cx.calls * 35 : 2) + Math.random() * 3;
-        out.push(Object.assign(r, { sql: part.sql, off: part.off, ms, notes: cx.idxUsed.concat(r.msg ? [r.msg] : []) }));
+        const r0 = stmt(cx, part.sql); if (!r0) continue;
+        const ms = performance.now() - t0 + (cx.calls ? 180 + cx.calls * 35 : 2) + (cx.pal || 0) + Math.random() * 3;
+        (Array.isArray(r0) ? r0 : [r0]).forEach(r => out.push(Object.assign(r, { sql: part.sql, off: part.off, ms, notes: cx.idxUsed.concat(r.msg ? [r.msg] : []) })));
       } catch (e) {
         if (!(e instanceof HErr)) { console.error(e); e = new HErr(403, 'internal error: ' + e.message); }
         out.push({ type: 'err', sql: part.sql, off: part.off, code: e.code, text: `[${e.code}]: ${e.message}`, pos: e.pos, ms: performance.now() - t0 });
@@ -680,5 +686,6 @@ const HSQL = (() => {
     }
     return out;
   }
-  return { run, split, newDb, show, isVec, vText, vArr, vDim, typeName, ERRN, lex, NLP_MODELS, sysRows: (db, inst, n) => sysRows(new Ctx(db, inst), n) };
+  const API = { run, split, newDb, show, isVec, vText, vArr, vDim, typeName, ERRN, lex, NLP_MODELS, sysRows: (db, inst, n) => sysRows(new Ctx(db, inst), n) };
+  return API;
 })();

@@ -89,6 +89,23 @@ class DataFrame:
         cols = [cols] if isinstance(cols, str) else cols
         return DataFrame(self.connection_context, f"SELECT * FROM ({self.select_statement}) ORDER BY {', '.join(quotename(c) for c in cols)}{' DESC' if desc else ''}")
 
+    def deselect(self, cols):
+        cols = [cols] if isinstance(cols, str) else list(cols)
+        keep = [c for c in self.columns if c not in cols]
+        return DataFrame(self.connection_context, f"SELECT {', '.join(quotename(c) for c in keep)} FROM ({self.select_statement})")
+
+    def distinct(self, cols=None):
+        cols = [cols] if isinstance(cols, str) else (list(cols) if cols else None)
+        what = ", ".join(quotename(c) for c in cols) if cols else "*"
+        return DataFrame(self.connection_context, f"SELECT DISTINCT {what} FROM ({self.select_statement})")
+
+    def agg(self, agg_list, group_by=None):
+        """agg_list: [(function, column, alias)], for example [('count', 'FRAUD', 'N')]."""
+        group_by = [group_by] if isinstance(group_by, str) else (list(group_by) if group_by else [])
+        parts = [quotename(g) for g in group_by] + [f"{f.upper()}({quotename(c)}) AS {quotename(a)}" for f, c, a in agg_list]
+        gb = f" GROUP BY {', '.join(quotename(g) for g in group_by)}" if group_by else ""
+        return DataFrame(self.connection_context, f"SELECT {', '.join(parts)} FROM ({self.select_statement}){gb}")
+
     def __repr__(self):
         return f"<hana_ml.dataframe.DataFrame object: {self.select_statement[:120]}>"
 

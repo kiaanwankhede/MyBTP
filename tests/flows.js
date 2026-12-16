@@ -1291,7 +1291,7 @@ test('cockpit marketplace: entitled tiles by solution, filters, service column w
 
 test('cockpit instances and subscriptions: sections, filters, details column, service key, update, labels, delete, subscription details', async (h, p) => {
   await h.fresh('#/cockpit/sa/sa-ai/instances'); await h.wait(900);
-  await h.has('Subscriptions (3)'); await h.has('Instances (4)'); await h.has('Environments (1)'); await h.has('Creation Succeeded');
+  await h.has('Subscriptions (3)'); await h.has('Instances (5)'); await h.has('Environments (1)'); await h.has('Creation Succeeded');
   // Service filter
   await p.locator('ui5-select[data-is="svc"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'SAP AI Core' }).filter({ visible: true }).first().click(); await h.wait(400);
   await h.expect(await p.locator('.is-tbl tr[data-row]').count() === 2, 'only the AI Core instance and the environment remain');
@@ -2113,7 +2113,7 @@ async function dbxMsgs(p) { await p.locator('#dbxRtabs a', { hasText: 'Messages'
 
 test('hana cloud central: instances, details tabs, filters, manage configuration with NLP, stop and start', async (h, p) => {
   await h.fresh('#/hana-cloud/instances'); await h.wait(600);
-  await h.has('All Instances'); await h.has('Instances (1)'); await h.has('hana-genai');
+  await h.has('All Instances'); await h.has('Instances (2)'); await h.has('hana-genai');
   await p.locator('#hcQ input').fill('nothing'); await h.wait(700); await h.has('No instances match the filters.');
   await p.locator('#hcQ input').fill(''); await h.wait(700);
   await p.locator('tr.is-row', { hasText: 'hana-genai' }).click(); await h.wait(600);
@@ -3614,6 +3614,75 @@ test('practice: CAP MCP and agents (MCP adapter, opencode, MCP inspector, @agent
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '199-bas-cap-agent-preview-aicore.png' });
   await done('cap-connect-agent-to-llm');
 });
+test('practice: Document AI Swagger UI (token in the browser, extraction, instant learning, enrichment data)', async (h, p) => {
+  await h.fresh('#/web'); await h.wait(500);
+  let back = ''; const start = async id => { if (process.env.NOPR) return; await p.evaluate(id => PR.start(id), id); await h.wait(300); if (back) { await h.go(back); await h.wait(500); } };
+  const done = async id => { if (process.env.NOPR) return; const open = await prOpen(p, id); await h.expect(open.length === 0, id + ' steps done, open: ' + open); };
+  const k = await p.evaluate(() => { const x = DOXAPI.keys().find(y => y.sa.id === 'sa-ai'); return x.j; });
+  const addr = async u => { await p.locator('#wbAddr').fill(u); await p.locator('#wbAddr').press('Enter'); await h.wait(700); };
+  const ID1 = 'cp-aibus-dox-web-oauth-token'; await start(ID1); if (!process.env.NOPR) { await h.go('#/web'); await h.wait(300); }
+  await addr(k.uaa.url + '/oauth/token?grant_type=client_credentials'); await h.has('Sign in', 'dlg');
+  await h.fill('user', k.uaa.clientid); await h.fill('pass', k.uaa.clientsecret); await h.ok('Sign in'); await h.wait(600);
+  const tok = await p.evaluate(() => JSON.parse(document.getElementById('wbBody').textContent).access_token); await h.expect(!!tok, 'token shown in the browser');
+  await done(ID1);
+  const ID2 = 'cp-aibus-dox-swagger-ui'; await start(ID2);
+  await h.go('#/web'); await h.wait(300); await addr(k.tenantuiurl + k.swagger); await h.has('Document Information Extraction'); back = '#/web?u=' + encodeURIComponent(k.tenantuiurl + k.swagger);
+  await p.locator('#swAuthorize').click(); await h.wait(300); await h.fill('val', 'Bearer ' + tok); await h.ok('Authorize'); await h.wait(300);
+  const op = async (key, vals = {}, files) => { const o = p.locator(`.sw-op[data-op="${key}"]`); if (!(await o.locator('.sw-ob').count())) { await o.locator('.sw-oh').click(); await h.wait(250); }
+    if (await o.locator('.sw-try').count()) { await o.locator('.sw-try').click(); await h.wait(250); }
+    for (const [n, v] of Object.entries(vals)) { const el = o.locator(`.sw-in[data-p="${n}"]`); if (await el.evaluate(e => e.tagName === 'SELECT')) await el.selectOption(v); else await el.fill(v); await h.wait(60); }
+    if (files) { await o.locator('.sw-file').setInputFiles(files); await h.wait(300); }
+    await o.locator('.sw-exec').click(); await h.wait(500);
+    const code = await o.locator('.sw-code').textContent(); const body = await o.locator('.sw-rb').textContent(); return { code: +code, body: (() => { try { return JSON.parse(body); } catch (e) { return body; } })() }; };
+  let r = await op('GET /capabilities'); await h.expect(r.code === 200 && r.body.documentTypes.includes('invoice'), 'capabilities');
+  r = await op('GET /clients', { limit: '10' }); await h.expect(r.code === 200 && r.body.payload.some(c => c.clientId === 'default'), 'clients listed');
+  const newClient = async (old, c) => { r = await op('GET /clients', { limit: '10' }); r = await op('DELETE /clients', { payload: JSON.stringify({ value: [old] }) }); await h.expect(r.code === 200, 'client deleted ' + JSON.stringify(r.body));
+    r = await op('POST /clients', { payload: JSON.stringify({ value: [{ clientId: c, clientName: 'client ' + c.slice(2) }] }) }); await h.expect(r.code === 201, 'client created ' + JSON.stringify(r.body)); };
+  await newClient('default', 'c_00');
+  let C = 'c_00'; const opt = o => JSON.stringify(Object.assign({ extraction: { headerFields: ['documentNumber', 'senderName', 'senderAddress', 'grossAmount', 'receiverContact', 'taxId'], lineItemFields: ['description', 'quantity'] }, clientId: C, documentType: 'invoice', receivedDate: '2020-02-17', enrichment: { sender: { top: 5, type: 'businessEntity', subtype: 'supplier' }, employee: { type: 'employee' } } }, o || {}));
+  const pdf = n => ({ name: n, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 practice') });
+  r = await op('POST /document/jobs', { options: opt() }, pdf('dox-sample-invoice-1.pdf')); await h.expect(r.code === 201 && r.body.status === 'PENDING', 'document uploaded'); const id1 = r.body.id;
+  await h.wait(3500);
+  r = await op('GET /document/jobs/{id}', { id: id1, extractedValues: 'true' }); await h.expect(r.code === 200 && r.body.status === 'DONE' && r.body.extraction.headerFields.some(f => f.name === 'senderName' && /Bluefin/.test(f.value)), 'extraction ' + JSON.stringify(r.body).slice(0, 300));
+  await p.locator('.sw-op[data-op="GET /document/jobs/{id}"] .sw-res').scrollIntoViewIfNeeded();
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '203-dox-swagger-extraction.png' });
+  await done(ID2);
+  const ID3 = 'cp-aibus-dox-activate-instant-learning'; await start(ID3);
+  r = await op('GET /capabilities');
+  r = await op('POST /configuration', { payload: JSON.stringify({ value: { enableInstantLearning: 'true' } }) }); await h.expect(r.code === 200, 'instant learning ' + JSON.stringify(r.body));
+  r = await op('GET /configuration'); await h.expect(r.body.value.some(x => x.key === 'enableInstantLearning'), 'configuration listed');
+  r = await op('DELETE /configuration', { payload: JSON.stringify({ value: ['enableInstantLearning'] }) }); await h.expect(r.code === 200, 'configuration deleted');
+  await done(ID3);
+  const ID4 = 'cp-aibus-dox-data-api-bus'; const ID5 = 'cp-aibus-dox-data-api-emp'; await start(ID4);
+  await newClient('c_00', 'c_29'); C = 'c_29';
+  r = await op('POST /data/jobs', { payload: JSON.stringify({ value: [{ id: 'BE0001', name: 'Bluefin Design Co.', address1: 'Suite 5A-1204 123 Somewhere Street Your City AZ 12345', bankAccount: '12341234', taxId: '94-3021778' }, { id: 'BE0002', name: 'Bluefin', address1: 'Suite 9A-1204 123 Somewhere Boulevard Your City AZ 32323', bankAccount: '12341235', taxId: '94-3021779' }] }), dataType: 'businessEntity', clientId: C, subtype: 'supplier' });
+  await h.expect(r.code === 201, 'data job ' + JSON.stringify(r.body)); const dj = r.body.id; await h.wait(3200);
+  r = await op('GET /data/jobs/{id}', { id: dj }); await h.expect(r.body.status === 'SUCCESS', 'data job SUCCESS');
+  r = await op('POST /configuration', { payload: JSON.stringify({ value: { manualDataActivation: 'true' } }) }); await h.expect(r.code === 200, 'manual activation config');
+  r = await op('POST /data/activation'); await h.expect(r.code === 201, 'activation ' + JSON.stringify(r.body));
+  r = await op('POST /document/jobs', { options: opt() }, pdf('dox-sample-invoice-1.pdf')); const id2 = r.body.id; await h.wait(3500);
+  r = await op('GET /document/jobs/{id}', { id: id2, extractedValues: 'true', returnNullValues: 'true' }); await h.expect(r.body.enrichment.sender[0].id === 'BE0001' && r.body.enrichment.sender.length === 2 && r.body.enrichment.sender[0].confidence > r.body.enrichment.sender[1].confidence, 'supplier enrichment ' + JSON.stringify(r.body.enrichment));
+  r = await op('GET /data', { dataType: 'businessEntity', clientId: C, subtype: 'supplier' }); await h.expect(r.body.value.length === 2, 'data listed');
+  r = await op('DELETE /data', { payload: JSON.stringify({ value: [{ id: 'BE0001' }, { id: 'BE0002' }] }), dataType: 'businessEntity', clientId: C, subtype: 'supplier' }); await h.expect(r.code === 200, 'data deleted');
+  await done(ID4);
+  await start(ID5);
+  await newClient('c_29', 'c_27'); C = 'c_27';
+  r = await op('POST /configuration', { payload: JSON.stringify({ value: { manualDataActivation: 'true' } }) });
+  r = await op('POST /data/jobs', { payload: JSON.stringify({ value: [{ id: 'E0001', firstName: 'Priya', lastName: 'Sharma' }, { id: 'E0002', firstName: 'Pri', lastName: 'Sharma' }] }), dataType: 'employee', clientId: C, subtype: '' }); await h.expect(r.code === 201, 'employee data job'); const dj2 = r.body.id; await h.wait(3200);
+  r = await op('GET /data/jobs/{id}', { id: dj2 }); await h.expect(r.body.status === 'SUCCESS', 'employee data job SUCCESS');
+  r = await op('POST /data/activation'); await h.expect(r.body.status === 'NOT_STARTED', 'activation is limited ' + JSON.stringify(r.body));
+  await p.evaluate(() => { Object.values(S.doxApi.inst).forEach(x => { x.act.at -= 61000; }); }); // skip the wait until the next activation
+  r = await op('POST /data/activation'); await h.expect(r.code === 201, 'second activation');
+  r = await op('POST /document/jobs', { options: opt({ enrichment: { employee: { type: 'employee' } } }) }, pdf('dox-sample-invoice-2.pdf')); const id3 = r.body.id; await h.wait(3500);
+  r = await op('GET /document/jobs/{id}', { id: id3, extractedValues: 'true', returnNullValues: 'true' }); await h.expect(r.body.enrichment.employee.length === 1 && r.body.enrichment.employee[0].id === 'E0001', 'employee enrichment ' + JSON.stringify(r.body.enrichment));
+  r = await op('GET /data', { dataType: 'employee', clientId: C, subtype: '' }); r = await op('DELETE /data', { payload: JSON.stringify({ value: [{ id: 'E0001' }, { id: 'E0002' }] }), dataType: 'employee', clientId: C, subtype: '' }); await h.expect(r.code === 200, 'employee data deleted');
+  await p.locator('.sw-op[data-op="POST /data/jobs"]').scrollIntoViewIfNeeded();
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '204-dox-swagger-employee.png' });
+  await done(ID5);
+  // the document also shows in the Document AI UI of the instance, clients c_00, c_29, c_27
+  const n = await p.evaluate(() => Object.entries(S.dai.data).filter(([k2]) => /\|c_(00|29|27)$/.test(k2)).reduce((a, [, v]) => a + v.docs.length, 0)); await h.expect(n === 3, 'documents mirrored to the UI: ' + n);
+});
+
 test('practice: Integration Suite MCP from APIs (ServiceNow incidents, Shopify orders, surge protection)', async (h, p) => {
   await isSetup(h, p);
   const start = async id => { if (process.env.NOPR) return; await p.evaluate(id => PR.start(id), id); await h.wait(300); };
@@ -3758,6 +3827,221 @@ test('practice: Integration Suite MCP server, Developer Hub and MCP Inspector', 
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '200-mcp-inspector-plant-supply-risk.png' });
   await done(ID1);
 });
+// MyBTP dev space helpers for the phase 7b tests
+const devSp = async (h, p) => { await h.go('#/bas/manager'); await h.wait(500); const id = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id); await h.go('#/bas/' + id); await h.wait(2000); return id; };
+const spWrite = (p, files) => p.evaluate(files => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); Object.entries(files).forEach(([f, t]) => BAS.fs.write(sp, f, t)); save(); render(); }, files);
+const practiceFile = (dir, f, bin) => { const b = fs.readFileSync(path.join(__dirname, '..', 'practice', dir, f)); return bin ? '\u0001b64:' + b.toString('base64') : b.toString('utf8'); };
+const sterm = async (h, p, cmd, dir) => { await p.evaluate(([cmd, dir]) => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), cmd, dir), [cmd, dir || null]); await h.wait(900);
+  await p.waitForFunction(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return !t.busy; }, null, { timeout: 150000 }); };
+const stermOut = p => p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return t.lines.map(l => l.t).join('\n'); });
+const stermAsk = async (h, p, answer) => { await p.evaluate(a => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); const q = t.ask; t.ask = null; BAS.term.print(sp, t, q.prompt + (q.secret ? '' : a)); q.fn(a); }, answer); await h.wait(700); };
+const prDone = async (p, id) => { await p.evaluate(id => { const it = PR.items[id]; const r = PR.P.items[id]; PR.stepsOf(it, r).forEach((s, i) => { if (s.manual) r.done[i] = true; }); PR.check(); }, id); return prOpen(p, id); };
+
+test('practice: AI Core with your own code (house price Docker image, Metaflow venv, TensorFlow GPU serving)', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  // ---- ai-core-code
+  await p.evaluate(() => PR.start('ai-core-code')); await h.wait(300); await devSp(h, p);
+  const HP = '/home/user/projects/hello-aicore-code';
+  await sterm(h, p, 'mkdir -p hello-aicore-code', '/home/user/projects');
+  await spWrite(p, { [HP + '/main.py']: practiceFile('ai-core-code', 'main.py'), [HP + '/requirements.txt']: practiceFile('ai-core-code', 'requirements.txt'), [HP + '/Dockerfile']: practiceFile('ai-core-code', 'Dockerfile') });
+  await sterm(h, p, 'docker buildx build --load --platform=linux/amd64 -t docker.io/learner01/house-price:01 .', HP);
+  await h.expect(/naming to docker\.io\/learner01\/house-price:01/.test(await stermOut(p)), 'buildx build: ' + (await stermOut(p)).slice(-600));
+  await sterm(h, p, 'docker login docker.io', HP); await stermAsk(h, p, 'learner01'); await stermAsk(h, p, 'dckr_pat_practice');
+  await h.expect(/Login Succeeded/.test(await stermOut(p)), 'interactive docker login: ' + (await stermOut(p)).slice(-200));
+  await sterm(h, p, 'docker push docker.io/learner01/house-price:01', HP); await h.expect(/01: digest: sha256/.test(await stermOut(p)), 'push');
+  // the workflow runs the image: without credstutorialrepo the execution dies
+  const tok = await p.evaluate(K => AIC.request({ method: 'POST', url: K.url + '/oauth/token?grant_type=client_credentials', headers: { authorization: 'Basic ' + btoa(K.clientid + ':' + K.clientsecret) } }).body.access_token, K);
+  const R = (m, u, b, rg) => p.evaluate(([m, u, b, t, rg]) => { const r = AIC.request({ method: m, url: u, headers: { authorization: 'Bearer ' + t, 'ai-resource-group': rg || 'default' }, body: b }); return { st: r.status, b: r.body }; }, [m, K.serviceurls.AI_API_URL + u, b, tok, rg]);
+  const st = await R('GET', '/v2/admin/applications/learning-scenarios-app/status'); await h.expect(st.st === 200 && st.b.syncResourcesStatus.some(x => x.name === 'code-pipeline'), 'application status lists code-pipeline: ' + JSON.stringify(st.b).slice(0, 200));
+  const c = await R('POST', '/v2/lm/configurations', { name: 'code-workflow-1', scenarioId: 'learning-code', executableId: 'code-pipeline' }); await h.expect(c.st === 201, 'configuration code-workflow-1');
+  const e1 = await R('POST', '/v2/lm/executions', { configurationId: c.b.id }); await h.wait(9000);
+  const g1 = await R('GET', '/v2/lm/executions/' + e1.b.id); await h.expect(g1.b.status === 'DEAD', 'no pull secret: DEAD, got ' + JSON.stringify([e1, g1]).slice(0, 400));
+  const bad = await R('POST', '/v2/admin/dockerRegistrySecrets', { name: 'credstutorialrepo', data: { '.dockerconfigjson': '{"auths":' } }); await h.expect(bad.st === 400, 'invalid dockerconfigjson rejected');
+  const ds = await R('POST', '/v2/admin/dockerRegistrySecrets', { name: 'credstutorialrepo', data: { '.dockerconfigjson': JSON.stringify({ auths: { 'https://index.docker.io': { username: 'learner01', password: 'dckr_pat_practice' } } }) } }); await h.expect(ds.st === 202, 'docker secret via API');
+  await h.expect((await R('GET', '/v2/admin/dockerRegistrySecrets')).b.resources.some(x => x.name === 'credstutorialrepo'), 'listed');
+  await h.go('#/launchpad/executions'); await h.wait(500);
+  const e2 = await R('POST', '/v2/lm/executions', { configurationId: c.b.id }); await h.wait(18500);
+  const g2 = await R('GET', '/v2/lm/executions/' + e2.b.id); await h.expect(g2.b.status === 'COMPLETED', 'with the secret: COMPLETED, got ' + g2.b.status);
+  const lg = await R('GET', '/v2/lm/executions/' + e2.b.id + '/logs'); await h.expect(/Test Data Score 0\.\d+/.test(JSON.stringify(lg.b)), 'Test Data Score in the logs');
+  await h.go('#/launchpad/scenarios'); await h.wait(500);
+  let open = await prDone(p, 'ai-core-code'); await h.expect(open.length === 1 && /Schedule/.test(open[0]), 'ai-core-code done except the optional schedule, open: ' + open);
+  // ---- ai-core-metaflow-setup
+  await p.evaluate(() => PR.start('ai-core-metaflow-setup')); await h.wait(300); await devSp(h, p);
+  const MF = '/home/user/projects/metaflow-tutorial';
+  await sterm(h, p, 'mkdir -p metaflow-tutorial', '/home/user/projects');
+  await sterm(h, p, 'python -m venv tutorial_metaflow', MF); await sterm(h, p, 'source tutorial_metaflow/bin/activate', MF);
+  await sterm(h, p, 'which python', MF); await h.expect(/metaflow-tutorial\/tutorial_metaflow\/bin\/python/.test(await stermOut(p)), 'which python in the venv');
+  await h.expect(await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return BAS.term.prompt(sp, t).startsWith('(tutorial_metaflow)'); }), 'prompt shows the venv');
+  await sterm(h, p, 'export USERNAME=tutorialuser', MF); await sterm(h, p, 'export HOME=/root', MF);
+  await sterm(h, p, 'pip install sap-ai-core-metaflow', MF);
+  await sterm(h, p, 'mkdir -p $HOME/.metaflowconfig', MF); await sterm(h, p, 'touch $HOME/.metaflowconfig/config.json', MF);
+  await h.expect(await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').fs['/root/.metaflowconfig/config.json'] === ''), '$HOME expanded to /root');
+  await spWrite(p, { '/root/.metaflowconfig/config.json': JSON.stringify({ METAFLOW_DATASTORE_SYSROOT_S3: 's3://genai-practice-bucket/metaflow', METAFLOW_DATATOOLS_SYSROOT_S3: 's3://genai-practice-bucket/metaflow/data', METAFLOW_DEFAULT_DATASTORE: 's3' }, null, 4), [MF + '/hellometaflow.py']: practiceFile('ai-core-metaflow', 'hellometaflow.py') });
+  await sterm(h, p, 'python hellometaflow.py run', MF); await h.expect(/Unable to locate credentials/.test(await stermOut(p)), 'no AWS credentials yet: ' + (await stermOut(p)).slice(-300));
+  await sterm(h, p, 'mkdir -p $HOME/.aws', MF); await spWrite(p, { '/root/.aws/credentials': '[default]\naws_access_key_id = AKIAMYBTPPRACTICE01\naws_secret_access_key = practice-secret-key\n' });
+  await sterm(h, p, 'python hellometaflow.py show', MF); await h.expect(/Step start[\s\S]*=> hello/.test(await stermOut(p)), 'show lists the steps: ' + (await stermOut(p)).slice(-400));
+  await sterm(h, p, 'python hellometaflow.py run', MF); await h.expect(/Metaflow says: Hi!/.test(await stermOut(p)) && /Done!/.test(await stermOut(p)), 'flow runs: ' + (await stermOut(p)).slice(-500));
+  await sterm(h, p, 'deactivate', MF);
+  open = await prDone(p, 'ai-core-metaflow-setup'); await h.expect(!open.length, 'metaflow steps done, open: ' + open);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '205-bas-metaflow-venv-run.png' });
+  // ---- ai-core-tensorflow-byod (SDK in a notebook)
+  await p.evaluate(() => PR.start('ai-core-tensorflow-byod')); await h.wait(300); await devSp(h, p);
+  const TF = '/home/user/projects/tf-byod';
+  const files = { [TF + '/creds.json']: JSON.stringify(K, null, 2), [TF + '/tf-byod.ipynb']: '' };
+  for (const f of ['model.h5', 'max_pad_len.txt', 'label_encoded_classes.npy', 'tokens.json']) files[TF + '/model/' + f] = practiceFile('ai-core-tf', f, /\.(h5|npy)$/.test(f));
+  for (const f of ['Dockerfile', 'requirements.txt', 'serve.py', 'tf_template.py']) files[TF + '/infer/' + f] = practiceFile('ai-core-tf', f);
+  files['/home/user/.aws/credentials'] = '[default]\naws_access_key_id = AKIAMYBTPPRACTICE01\naws_secret_access_key = practice-secret-key\n';
+  await spWrite(p, files);
+  await p.evaluate(TF => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.openFile(sp, TF + '/tf-byod.ipynb'); }, TF); await h.wait(900);
+  const py = async (code, re, label) => { const o = await nbRun(h, p, code); await h.expect(re.test(o), label + ': ' + o.slice(0, 400)); return o; };
+  await py('!pip install ai-core-sdk', /Successfully installed|already satisfied/, 'pip install');
+  await py(`import json\nfrom ai_core_sdk.ai_core_v2_client import AICoreV2Client\nk = json.load(open("creds.json"))\nai_core_client = AICoreV2Client(base_url=k["serviceurls"]["AI_API_URL"] + "/v2", auth_url=k["url"] + "/oauth/token", client_id=k["clientid"], client_secret=k["clientsecret"])\nresponse = ai_core_client.resource_groups.create("tf-demo")\nprint(response.__dict__)`, /tf-demo/, 'resource group');
+  await h.wait(4500);
+  await sterm(h, p, 'aws s3 cp model s3://genai-practice-bucket/movie-clf/model/ --recursive', TF); await h.expect(/upload: model\/model\.h5/.test(await stermOut(p)), 'model files uploaded: ' + (await stermOut(p)).slice(-300));
+  await py(`response = ai_core_client.object_store_secrets.create(resource_group="tf-demo", type="S3", name="my-s3-secret1", path_prefix="movie-clf", endpoint="s3.eu-central-1.amazonaws.com", bucket="genai-practice-bucket", region="eu-central-1", data={"AWS_ACCESS_KEY_ID": "AKIAMYBTPPRACTICE01", "AWS_SECRET_ACCESS_KEY": "practice-secret-key"})\nprint(response.__dict__)`, /my-s3-secret1|created/i, 'object store secret');
+  await py(`response = ai_core_client.applications.create(application_name="tf-clf-app", repository_url="https://github.com/learner-org/aicore-pipelines", path="tutorial-tf-text-clf", revision="HEAD")\nprint(response.__dict__)`, /successfully created/, 'application');
+  await h.wait(4500);
+  await py(`s = ai_core_client.applications.get_status(application_name="tf-clf-app")\nprint(s.sync_status, [r.name for r in s.sync_ressources_status])`, /Synced \['tf-text-clf-serve'\]/, 'application synced');
+  const art = await py(`from ai_api_client_sdk.models.artifact import Artifact\nartifact = ai_core_client.artifact.create(resource_group="tf-demo", name="tf-txt-clf-model", kind=Artifact.Kind.MODEL, url="ai://my-s3-secret1/model", scenario_id="tf-text-clf", description="Review Classification Model")\nprint(artifact.__dict__)`, /'id'/, 'artifact');
+  await py(`from ai_api_client_sdk.models.input_artifact_binding import InputArtifactBinding\nconf = ai_core_client.configuration.create(name="TF-clf-serve-conf", resource_group="tf-demo", scenario_id="tf-text-clf", executable_id="tf-text-clf-serve", input_artifact_bindings=[InputArtifactBinding(key="modelArtifact", artifact_id=artifact.id)])\nprint(conf.__dict__)`, /Configuration created/, 'configuration');
+  // the image is not pushed and docker-registry-secret has no user: DEAD
+  await py(`dep = ai_core_client.deployment.create(resource_group="tf-demo", configuration_id=conf.id)\nprint(dep.__dict__)`, /scheduled/i, 'deployment 1'); await h.wait(6500);
+  await py(`d = ai_core_client.deployment.get(resource_group="tf-demo", deployment_id=dep.id)\nprint(d.status, d.status_details)`, /DEAD/, 'without image: DEAD');
+  await sterm(h, p, 'docker build -t docker.io/learner01/movie-review-clf-serve:0.0.1 .', TF + '/infer'); await sterm(h, p, 'docker push docker.io/learner01/movie-review-clf-serve:0.0.1', TF + '/infer');
+  await R('PATCH', '/v2/admin/dockerRegistrySecrets/docker-registry-secret', { data: { '.dockerconfigjson': JSON.stringify({ auths: { 'https://index.docker.io': { username: 'learner01', password: 'dckr_pat_practice' } } }) } });
+  await py(`dep = ai_core_client.deployment.create(resource_group="tf-demo", configuration_id=conf.id)\nprint(dep.id)`, /\w/, 'deployment 2'); await h.wait(6500);
+  await py(`d = ai_core_client.deployment.get(resource_group="tf-demo", deployment_id=dep.id)\nprint(d.status, d.status_details)`, /RUNNING/, "RUNNING");
+  await py(`prediction = ai_core_client.rest_client.post(resource_group="tf-demo", path="/inference/deployments/" + dep.id + "/v1/predict", body={"text": "The story after the interval had predictable twist-turns."})\nprint(prediction)`, /negative/, 'prediction negative');
+  await py(`prediction = ai_core_client.rest_client.post(resource_group="tf-demo", path="/inference/deployments/" + dep.id + "/v1/predict", body={"text": "A wonderful film, I loved the acting"})\nprint(prediction)`, /positive/, 'prediction positive');
+  await py(`logs = ai_core_client.deployment.query_logs(resource_group="tf-demo", deployment_id=dep.id)\nfor l in logs.data.result:\n    print(l.msg)`, /Num GPUs Available: 1/, 'GPU in the logs');
+  await py(`from ai_core_sdk.models import TargetStatus\nr = ai_core_client.deployment.modify(resource_group="tf-demo", deployment_id=dep.id, target_status=TargetStatus.STOPPED)\nprint(r.__dict__)`, /STOPPED|modification/i, 'stop');
+  await h.wait(2000); await h.go('#/launchpad/docker'); await h.wait(300); await devSp(h, p);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '206-bas-tensorflow-gpu-serving.png' });
+  open = await prDone(p, 'ai-core-tensorflow-byod'); await h.expect(!open.length, 'tensorflow steps done, open: ' + open);
+});
+
+const nbCell = async (h, p, i, src, t = 150000) => {
+  await p.evaluate(([i, src]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); const c = tb._nb.cells[i]; if (src != null) c.source = src.split(/(?<=\n)/); c.outputs = []; c.execution_count = null; render(); }, [i, src]);
+  await p.locator(`.bx-cell[data-i="${i}"]`).hover(); await p.locator(`.bx-crun[data-i="${i}"]`).click(); await h.wait(300);
+  if (await p.locator('ui5-menu[open]').count()) await p.locator('ui5-menu[open] ui5-menu-item').nth(1).click();
+  await p.waitForFunction(i => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); const c = tb._nb.cells[i]; return c.execution_count != null || (c.outputs || []).some(o => o.output_type === 'error'); }, i, { timeout: t }); await h.wait(300);
+  return p.evaluate(i => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); return tb._nb.cells[i].outputs.map(o => o.output_type === 'error' ? 'ERROR ' + o.ename + ': ' + o.evalue : o.text || (o.data && o.data['text/plain']) || '').join(''); }, i);
+};
+test('practice: SAP AI Core Toolkit in the editor and the @sap/ai-core generator (movie recommendation)', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  // ---- ai-core-vs-code-toolkit
+  await p.evaluate(() => PR.start('ai-core-vs-code-toolkit')); await h.wait(300); await devSp(h, p);
+  await p.locator('.bx-act a[data-side="ext"]').click(); await h.wait(500); await h.has('MARKETPLACE');
+  await p.locator('.aic-inst[data-n="SAP AI Core Toolkit"]').click(); await h.wait(600);
+  await p.locator('.bx-act a[data-side="aicore"]').click(); await h.wait(500); await h.has('SAP AI CORE TOOLKIT');
+  await p.locator('#aicAddConn').click(); await h.wait(500);
+  await h.fill('key', JSON.stringify(Object.assign({}, K, { clientsecret: 'wrong' }))); await h.ok('Add'); await h.has('Authentication failed (401)', 'dlg');
+  await h.fill('key', JSON.stringify(K)); await h.ok('Add'); await h.wait(600);
+  const node = id => p.locator(`.aic-n[data-aic="${id}"]`).first();
+  const more = async (id, item) => { await p.locator(`.aic-more[data-aicm="${id}"]`).first().click(); await h.wait(400); await h.menu(item); await h.wait(500); };
+  const C = 'c:ai-core-practice';
+  await node(C + ':admin').click(); await h.wait(500); await node(C + ':admin:apps').click(); await h.wait(400); await h.has('learning-scenarios-app');
+  await more(C + ':admin:docker', 'Create Docker Credentials'); await h.fill('user', 'learner01'); await h.fill('pw', 'dckr_pat_practice'); await h.fill('name', 'dockerlearner01'); await h.ok('Create'); await h.wait(500);
+  await more(C + ':admin:apps', 'Register Application'); await h.fill('name', 'vscode-house-app'); await h.fill('path', 'LearningScenarios'); await h.fill('rev', 'head'); await h.ok('Register'); await h.has('Use HEAD', 'dlg');
+  await h.fill('rev', 'HEAD'); await h.ok('Register'); await h.wait(4800); await h.go(p.url().replace(/^.*#/, '#')); await h.wait(800);
+  await more(C + ':admin:app:vscode-house-app', 'Get Application Status'); await h.wait(400);
+  await h.expect(/syncStatus": "Synced"[\s\S]*data-pipeline/.test(await p.locator('.bx-out').innerText()), 'application status in the output: ' + (await p.locator('.bx-out').innerText()).slice(-400));
+  // training data and object store credentials
+  await spWrite(p, { '/home/user/projects/hello-aicore-code/train.csv': practiceFile('ai-core-code', 'train.csv'), '/home/user/.aws/credentials': '[default]\naws_access_key_id = AKIAMYBTPPRACTICE01\naws_secret_access_key = practice-secret-key\n' });
+  await sterm(h, p, 'aws s3 cp train.csv s3://genai-practice-bucket/example-dataset/house-price-toy/data/train.csv', '/home/user/projects/hello-aicore-code');
+  await p.locator('.bx-act a[data-side="aicore"]').click(); await h.wait(400);
+  await node(C + ':ml').click(); await h.wait(600);
+  await more(C + ':ml:os', 'Register Object Store Creds'); await h.fill('bucket', 'genai-practice-bucket'); await h.fill('path', 'example-dataset/house-price-toy'); await h.fill('akid', 'AKIAMYBTPPRACTICE01'); await h.fill('skey', 'practice-secret-key'); await h.ok('Register'); await h.wait(500);
+  if (await p.locator('ui5-dialog[open]').count()) { await h.has('already exists', 'dlg'); await h.ok('Cancel'); } // the default secret of rg default exists from the seed
+  await node(C + ':ml:sc').click(); await h.wait(600); const S1 = C + ':ml:s:learning-datalines'; await node(S1).click(); await h.wait(600);
+  await more(S1 + ':art', 'Create Artifact'); await h.fill('name', 'house-price-data'); await h.ok('Create'); await h.wait(500);
+  await more(S1 + ':tc', 'Create Training Configuration'); await h.fill('name', 'vscode-house-train'); await h.fill('p_DT_MAX_DEPTH', '3');
+  await h.select('in_housedataset', 'house-price-data'); await h.ok('Create'); await h.wait(500);
+  const trId = await p.evaluate(() => S.ai.configs.find(c => c.name === 'vscode-house-train').id);
+  await node(S1 + ':tc').click(); await h.wait(500); await node(S1 + ':c:' + trId).click(); await h.wait(500);
+  await more(S1 + ':c:' + trId + ':ex', 'Start Execution'); await h.wait(18500); await h.go(p.url().replace(/^.*#/, '#')); await h.wait(800);
+  const exId = await p.evaluate(id => S.ai.executions.find(e => e.config === id).id, trId);
+  await more(S1 + ':c:' + trId + ':e:' + exId, 'Check Execution Logs');
+  await h.expect(/Test data R2/.test(await p.locator('.bx-out').innerText()), 'execution logs in the output');
+  await h.expect(await p.evaluate(id => S.ai.executions.find(e => e.id === id).status, exId) === 'COMPLETED', 'training COMPLETED');
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '207-bas-ai-core-toolkit.png' });
+  await more(S1 + ':sv', 'Create Serving Configuration'); await h.fill('name', 'vscode-house-serve'); await h.fill('p_greetmessage', 'Hello'); await h.select('in_housepricemodel', 'housepricemodel'); await h.ok('Create'); await h.wait(500);
+  const svId = await p.evaluate(() => S.ai.configs.find(c => c.name === 'vscode-house-serve').id);
+  await node(S1 + ':sv').click(); await h.wait(500); await node(S1 + ':c:' + svId).click(); await h.wait(500);
+  await more(S1 + ':c:' + svId + ':dp', 'Start Deployment'); await h.wait(6500); await h.go(p.url().replace(/^.*#/, '#')); await h.wait(800);
+  const dpId = await p.evaluate(id => S.ai.deployments.find(d => d.config === id).id, svId);
+  await more(S1 + ':c:' + svId + ':d:' + dpId, 'View Deployment Details'); await h.expect(/"deploymentUrl": "https:/.test(await p.locator('.bx-out').innerText()), 'deployment URL in the output');
+  const tok = await p.evaluate(K => AIC.request({ method: 'POST', url: K.url + '/oauth/token?grant_type=client_credentials', headers: { authorization: 'Basic ' + btoa(K.clientid + ':' + K.clientsecret) } }).body.access_token, K);
+  const pr = await p.evaluate(([u, t]) => { const r = AIC.request({ method: 'POST', url: u, headers: { authorization: 'Bearer ' + t, 'ai-resource-group': 'default', 'content-type': 'application/json' }, body: JSON.stringify({ MedInc: 8.3252, HouseAge: 41, AveRooms: 6.984126984, AveBedrms: 1.023809524, Population: 322, AveOccup: 2.555555556, Latitude: 37.88, Longitude: -122.23 }) }); return { st: r.status, b: r.body }; }, [K.serviceurls.AI_API_URL + '/v2/inference/deployments/' + dpId + '/v2/predict', tok]);
+  await h.expect(pr.st === 200, 'prediction: ' + JSON.stringify(pr).slice(0, 200));
+  let open = await prDone(p, 'ai-core-vs-code-toolkit'); await h.expect(!open.filter(t => !/Register the Git|Build and push|object store credentials/.test(t)).length, 'toolkit steps done (optional ones left), open: ' + open);
+  // ---- ai-core-template-wizard
+  await p.evaluate(() => PR.start('ai-core-template-wizard')); await h.wait(300); await devSp(h, p);
+  await p.evaluate(() => BAS.wizardOpen(S.build.devSpaces.find(s => s.name === 'MyDevSpace'))); await h.wait(600);
+  await h.expect(!(await p.locator('.bx-gen', { hasText: 'AI Core' }).count()), 'AI Core generator not there before installing');
+  await p.locator('#aicExploreGens').click(); await h.wait(500); await p.locator('ui5-dialog[open] ui5-input input').first().fill('ai core'); await h.wait(300);
+  await p.locator('.aic-gen[data-n="@sap/ai-core"] .aic-ginst').click(); await h.wait(700);
+  await p.locator('.bx-gen', { hasText: 'AI Core' }).click(); await h.wait(300); await p.locator('#bxWNext').click(); await h.wait(500);
+  await p.locator('.aic-pt[data-t="sample"]').click(); await h.wait(300); await p.locator('#bxWNext').click(); await h.wait(500);
+  await p.locator('#bxWNext').click(); await h.wait(400); await h.expect(await p.locator('#aicGName').count() === 1, 'empty project name blocks Next');
+  await p.locator('#aicGName input').fill('movie-rec'); await p.locator('#aicGSc input').fill('movie-rec-practice'); await h.wait(200); await p.locator('#bxWNext').click(); await h.wait(500);
+  await h.has('Movie Recommendation'); await p.locator('#bxWNext').click(); await h.wait(500);
+  await p.locator('#aicGUser input').fill('learner01'); await h.wait(200); await p.locator('#bxWNext').click(); await h.wait(900);
+  const MR = '/home/user/projects/movie-rec/template';
+  const gen = await p.evaluate(MR => Object.keys(S.build.devSpaces.find(s => s.name === 'MyDevSpace').fs).filter(f => f.startsWith(MR)).length, MR); await h.expect(gen >= 11, 'generated files: ' + gen);
+  await spWrite(p, { [MR + '/pipelines/ai-core_creds.json']: JSON.stringify(K, null, 2), [MR + '/pipelines/S3_creds.json']: JSON.stringify({ AWS_ACCESS_KEY_ID: 'AKIAMYBTPPRACTICE01', AWS_SECRET_ACCESS_KEY: 'practice-secret-key', bucket: 'genai-practice-bucket', region: 'eu-central-1', path_prefix: 'movie-rec' }) });
+  await p.evaluate(MR => BAS.openFile(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), MR + '/pipelines/AI-core-sdk-notebook.ipynb'), MR); await h.wait(1200);
+  await nbCell(h, p, 1, 'resource_group = "default"\nscenario_id = "movie-rec-practice"\ngit_repo_url = "https://github.com/learner-org/aicore-pipelines"\napplication_name = "movie-rec-app"\napp_path = "movie-rec/template/workflows"\nobject_store_secret = "movie-os"\n');
+  await h.expect(/default/.test(await nbCell(h, p, 2, '!pip install ai-core-sdk\n' + (await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); return tb._nb.cells[2].source.join(''); })))), 'client');
+  const cellOut = async (i, re, label) => { const o = await nbCell(h, p, i); await h.expect(re.test(o), label + ': ' + o.slice(0, 300)); };
+  await cellOut(3, /movie-os|created/i, 'object store secret'); await cellOut(4, /successfully created/, 'application'); await h.wait(4500);
+  await cellOut(5, /Synced[\s\S]*movie-rec-training/, 'synced'); await cellOut(6, /scheduled/i, 'training'); await h.wait(18500);
+  await cellOut(7, /COMPLETED/, 'training COMPLETED'); await cellOut(8, /scheduled/i, 'deployment'); await h.wait(6500);
+  await cellOut(9, /RUNNING/, 'RUNNING'); await cellOut(10, /recommendations/, 'recommendations');
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '208-bas-ai-core-generator-notebook.png' });
+  open = await prDone(p, 'ai-core-template-wizard'); await h.expect(!open.length, 'template wizard steps done, open: ' + open);
+});
+
+test('practice: SAP HANA Cloud basic trial, workbook, AutoML from a notebook (hana-cloud-trial-basic-automl)', async (h, p) => {
+  await h.fresh('#/'); await p.evaluate(() => PR.start('hana-cloud-trial-basic-automl'));
+  await h.go('#/hana-trial'); await h.wait(400);
+  await p.click('#htRegGo'); await h.expect(/first name/.test(await p.textContent('#htRegErr')), 'registration needs a name');
+  await p.fill('#htReg [data-f=first]', 'Asha'); await p.fill('#htReg [data-f=last]', 'Rao'); await p.fill('#htReg [data-f=email]', 'asha@example.com');
+  await p.click('#htRegGo'); await h.expect(/terms/.test(await p.textContent('#htRegErr')), 'terms must be accepted');
+  await p.check('#htReg [data-f=terms]'); await p.click('#htRegGo'); await h.wait(400);
+  const user = (await p.textContent('#htUser')).trim(); const pw = (await p.textContent('#htPw')).trim(); const host = (await p.textContent('#htHost')).trim().replace(/:443$/, '');
+  await h.expect(/^TRIAL_/.test(user) && pw.length > 8, 'credentials shown');
+  await p.click('#htMailLink'); await h.wait(300); await h.expect((await p.textContent('.ht-mail')).includes(user), 'welcome email has the user');
+  await h.go('#/hana-trial/login'); await h.wait(300);
+  await p.fill('#htLogin [data-f=user]', user); await p.fill('#htLogin [data-f=pw]', 'wrong'); await p.click('#htLoginGo'); await h.expect(/Incorrect/.test(await p.textContent('#htLoginErr')), 'wrong password refused');
+  await p.fill('#htLogin [data-f=pw]', pw); await p.click('#htLoginGo'); await h.wait(400);
+  await p.click('#htWb'); await h.wait(300); await p.click('#htStartWb'); await h.wait(400);
+  await h.expect((await p.textContent('#htMain')).includes('GX_TRANSACTIONS'), 'Getting Started exercise open');
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '209-hana-trial-workbook.png' });
+  const code = id => p.evaluate(id => document.querySelector(`[data-code="${id}"]`).textContent, id);
+  const conn = await code('gs-conn'); const gsData = await code('gs-data'); const gsAgg = await code('gs-agg');
+  const split = await h.go('#/hana-trial/wb/ml').then(() => h.wait(300)).then(() => code('ml-split'));
+  const fit = await code('ml-fit'); const score = await code('ml-score'); const pred = await code('ml-predict');
+  // the notebook in BAS
+  await nbOpen(h, p, 'getting-started.ipynb', {});
+  await nbRun(h, p, '!pip install hana-ml pandas');
+  const c1 = await nbRun(h, p, conn); await h.expect(new RegExp('Current schema: ' + user).test(c1), 'connected to the trial: ' + c1.slice(0, 200));
+  const c2 = await nbRun(h, p, gsData); await h.expect(/Rows: 1500/.test(c2), 'GX_TRANSACTIONS rows: ' + c2.slice(0, 200));
+  const c3 = await nbRun(h, p, gsAgg); await h.expect(/CASH_OUT/.test(c3), 'types: ' + c3.slice(0, 300));
+  const c4 = await nbRun(h, p, split); await h.expect(/Training rows: 1050/.test(c4), 'split: ' + c4.slice(0, 200));
+  const c5 = await nbRun(h, p, fit); await h.expect(/SCORES/.test(c5) && !/ERROR/.test(c5), 'best pipelines: ' + c5.slice(0, 300));
+  const c6 = await nbRun(h, p, score); await h.expect(/ACCURACY/.test(c6) && /RECALL/.test(c6), 'score stats: ' + c6.slice(0, 300));
+  const c7 = await nbRun(h, p, pred); await h.expect(/SCORES/.test(c7), 'prediction counts: ' + c7.slice(0, 300));
+  // validation questions
+  await h.go('#/hana-trial/wb/gs'); await h.wait(300); await p.fill('#htAns-gs', '4'); await p.click('#htSubmit-gs'); await h.wait(300);
+  await h.expect(await p.locator('#htRes-gs.ht-bad').count() === 1, 'wrong answer'); await p.fill('#htAns-gs', '5'); await p.click('#htSubmit-gs'); await h.wait(300);
+  await h.expect(await p.locator('#htRes-gs.ht-ok').count() === 1, 'right answer');
+  await h.go('#/hana-trial/wb/ml'); await h.wait(300); await p.check('input[name="htq-ml"][value="PAL_AUTOML_FIT"]'); await p.click('#htSubmit-ml'); await h.wait(300);
+  await h.go('#/hana-trial/wb/kc'); await h.wait(300); await p.check('input[name="htq-kc"][value="F1_SCORE"]'); await p.click('#htSubmit-kc'); await h.wait(300);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '210-hana-trial-knowledge-check.png' });
+  const open = await prOpen(p, 'hana-cloud-trial-basic-automl'); await h.expect(!open.length, 'trial steps done, open: ' + open);
+});
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

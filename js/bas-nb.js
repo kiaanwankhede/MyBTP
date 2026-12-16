@@ -46,6 +46,7 @@
     pydantic: { v: '2.12.5', mods: [] }, openai: { v: '1.99.9', mods: [] }, httpx: { v: '0.28.1', mods: [] },
     // only "installed" (nothing to import in a notebook)
     urllib3: { v: '2.5.0', mods: [] }, idna: { v: '3.10', mods: [] }, certifi: { v: '2025.10.5', mods: [] }, 'charset-normalizer': { v: '3.4.3', mods: [] },
+    'sap-ai-core-metaflow': { v: '1.1.20', mods: ['metaflow'], deps: ['metaflow', 'boto3', 'kubernetes'] }, metaflow: { v: '2.12.36', mods: ['metaflow'], deps: ['requests', 'boto3'] }, kubernetes: { v: '31.0.0', mods: [] },
     notebook: { v: '7.4.7', mods: [] }, jupyter: { v: '1.1.1', mods: [] }, ipykernel: { v: '7.1.0', mods: [] }, mcp: { v: '1.20.0', mods: [] },
   };
   const PRE = { ipykernel: '7.1.0', ipython: '9.6.0', pip: '25.3', setuptools: '80.9.0' };
@@ -168,9 +169,9 @@ def _mybtp_new_ns():
   const SKIP = /\/(node_modules|\.git|__pycache__|\.ipynb_checkpoints|gen|mta_archives)(\/|$)/;
   function toPy(sp) {
     const py = K.py; const c = K.cache[sp.id] = K.cache[sp.id] || {};
-    Object.keys(sp.fs).forEach(p => { if (!p.startsWith(HOME + '/') || SKIP.test(p) || /\.ipynb$/.test(p)) return; const v = sp.fs[p]; if (c[p] === v) return; try { py.FS.mkdirTree(p.replace(/\/[^/]*$/, '')); py.FS.writeFile(p, BAS.isBin(v) ? BAS.binBytes(v) : v); c[p] = v; } catch (e) { /* skip */ } });
+    Object.keys(sp.fs).forEach(p => { if (!(p.startsWith(HOME + '/') || p.startsWith('/root/')) || SKIP.test(p) || /\.ipynb$/.test(p)) return; const v = sp.fs[p]; if (c[p] === v) return; try { py.FS.mkdirTree(p.replace(/\/[^/]*$/, '')); py.FS.writeFile(p, BAS.isBin(v) ? BAS.binBytes(v) : v); c[p] = v; } catch (e) { /* skip */ } });
     Object.keys(c).forEach(p => { if (!(p in sp.fs)) { try { py.FS.unlink(p); } catch (e) { /* gone */ } delete c[p]; } });
-    Object.keys(sp.dirs || {}).forEach(d => { if (d.startsWith(HOME)) try { py.FS.mkdirTree(d); } catch (e) { /* ok */ } });
+    Object.keys(sp.dirs || {}).forEach(d => { if (d.startsWith(HOME) || d.startsWith('/root')) try { py.FS.mkdirTree(d); } catch (e) { /* ok */ } });
   }
   function fromPy(sp) {
     const py = K.py; const c = K.cache[sp.id] = K.cache[sp.id] || {}; let ch = false;
@@ -230,7 +231,7 @@ def _mybtp_new_ns():
     HC.ensure();
     if (r.op === 'connect') {
       const h = String(r.host || '').replace(/^https?:\/\//, '').replace(/:\d+$/, '').toLowerCase();
-      const i = S.hana.insts.find(x => HC.host(x).toLowerCase() === h);
+      const i = S.hana.insts.concat(window.HTRIAL ? HTRIAL.insts() : []).find(x => (x.host || HC.host(x)).toLowerCase() === h);
       if (!i) return { ok: false, code: -10709, text: `Connection failed (RTE:[89001] Cannot resolve host name '${h}' rc=-2: Name or service not known (${h}:${r.port}))` };
       if (+r.port !== 443) return { ok: false, code: -10709, text: `Connection failed (RTE:[89006] System call 'connect' failed, rc=110:Connection timed out (${h}:${r.port})). SAP HANA Cloud listens on port 443.` };
       if (i.state !== 'Running') return { ok: false, code: -10709, text: `Connection failed (RTE:[89008] Socket closed by peer (${h}:443)). The instance ${i.name} is ${String(i.state).toLowerCase()}.` };
@@ -239,9 +240,9 @@ def _mybtp_new_ns():
       if (window.PR) PR.emit('py-hana', { op: 'connect', inst: i.name, user: String(r.user).toUpperCase() });
       return { ok: true, inst: i.id };
     }
-    const i = S.hana.insts.find(x => x.id === r.inst); if (!i) return { type: 'err', code: -10709, text: 'Connection lost' };
+    const i = S.hana.insts.concat(window.HTRIAL ? HTRIAL.insts() : []).find(x => x.id === r.inst); if (!i) return { type: 'err', code: -10709, text: 'Connection lost' };
     if (String(r.user || '').toUpperCase() !== String(i.admin).toUpperCase() || r.password !== i.pwd) return { type: 'err', code: 10, text: 'authentication failed' };
-    const res = HSQL.run(HC.db(i), i, r.sql, { params: r.params || [], stopOnError: true });
+    const res = HSQL.run(i.db ? i.db() : HC.db(i), i, r.sql, { params: r.params || [], stopOnError: true });
     save();
     const x = res[res.length - 1] || { type: 'msg', rows: 0 };
     if (window.PR) PR.emit('py-hana', { op: 'exec', inst: i.name, sql: String(r.sql).slice(0, 500), ok: x.type !== 'err' });
@@ -355,7 +356,7 @@ def _mybtp_new_ns():
       try {
         io.out(K.py ? '' : '(starting the Python runtime…)'); await boot(sp); await syncPkgs(sp); toPy(sp);
         cur = { term: (s, err) => (err ? io.errOut : io.out)(s) };
-        K.py.runPython(`import os, sys; os.chdir(${JSON.stringify(t.cwd)}); sys.argv = ${JSON.stringify(a)}`);
+        K.py.runPython(`import os, sys; os.chdir(${JSON.stringify(t.cwd)}); sys.argv = ${JSON.stringify(a)}; os.environ.update(${JSON.stringify(Object.assign({}, t.env || {}, t.cmdEnv || {}))})`);
         const ns = K.py.globals.get('_mybtp_new_ns')(); ns.set('__file__', f);
         const res = JSON.parse(await K.py.globals.get('_mybtp_exec')(sp.fs[f], ns, f));
         cur = null;

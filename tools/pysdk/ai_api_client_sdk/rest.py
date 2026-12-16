@@ -85,3 +85,17 @@ class RestClient:
                    404: AIAPINotFoundException, 412: AIAPIPreconditionFailedException}.get(st, AIAPIServerException)
             raise cls(f"Failed to {method.lower()} {path}", str(msg), st)
         return js
+
+    # SAP's tutorials call custom routes of a deployment: ai_core_client.rest_client.post(path="/inference/deployments/<id>/v1/predict", body=..., resource_group=...)
+    def post(self, path, body=None, params=None, resource_group=None):
+        return self.request("POST", path, body, params=params, resource_group=resource_group)
+
+    def get(self, path, params=None, resource_group=None):
+        return self.request("GET", path, None, params=params, resource_group=resource_group)
+
+    def patch(self, path, body=None, resource_group=None):
+        return self.request("PATCH", path, body, resource_group=resource_group)
+
+    def delete(self, path, resource_group=None):
+        return self.request("DELETE", path, None, resource_group=resource_group)
+
