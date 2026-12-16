@@ -12,7 +12,7 @@
   };
   const SIM = '⚠️ **Note: This data is simulated for demonstration purposes.**';
   const eur = n => '€ ' + Math.round(n).toLocaleString('en-US');
-  const tbl = (head, rows) => `| ${head.join(' | ')} |\n|${head.map(() => '---').join('|')}|\n` + rows.map(r => `| ${r.join(' | ')} |`).join('\n');
+  const tbl = (head, rows = []) => [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map(r => `| ${r.join(' | ')} |`)].join('\n');
   const find = (list, text, i = 0, j = 1) => list.find(r => new RegExp(`\\b${r[i]}\\b`, 'i').test(text) || (j != null && text.toLowerCase().includes(String(r[j]).toLowerCase())));
   D.util = { SIM, eur, tbl, find };
 
@@ -218,6 +218,97 @@
       return null;
     },
   });
+  /* ---------- batch 4: agents with mandatory business goals even in Quick Create ---------- */
+  const BIZ = opts => ({ q: 'Confirm the Business Goals & Success Criteria: which measurable outcome should this agent achieve?', multi: true, opts: opts.concat(['Other (type it in the chat)']) });
+  P.supp.bizq = BIZ(['Reduce supply chain disruptions by 20%', 'Cut time to identify at-risk suppliers by 50%', 'No baseline yet']);
+  P.supp.mcp = [['Supplier Evaluation Scorecard MCP', 'Supplier evaluation scores per period', ['get_scorecards']], ['Operational Score MCP', 'Delivery and quality KPI trends', ['get_operational_scores']], ['Purchase Order MCP', 'Purchase order history', ['get_purchase_orders']]];
+  P.cx.bizq = BIZ(['Increase quote win rate by 10%', 'Keep average margin above target', 'Cut discount approval time by 50%']);
+  P.cx.mcp = [['Sales Order MCP', 'Order history from SAP S/4HANA SD', ['get_sales_orders']], ['Pricing Conditions MCP', 'Pricing and margin data', ['get_price_conditions']], ['Opportunity MCP', 'Pipeline context from SAP Sales Cloud', ['get_opportunities']]];
+
+  // Balance confirmations (balance-confirmation-agent)
+  const BP = [['10300001', 'Bike Parts GmbH', 'Verification', 48250.00, 48250.00, 'DE'], ['10300002', 'Sunrise Components Ltd.', 'Verification', 14100.00, 12900.00, 'GB'], ['10300003', 'Nordic Steel AB', 'Balance list', null, 31480.50, 'SE'], ['10300004', 'Lago Logistica S.r.l.', 'Exception-only', 7820.00, 7820.00, 'IT']];
+  const BAL_OI = { '10300002': [['1900004711', '2026-10-14', 8400.00], ['1900004789', '2026-11-03', 5700.00], ['1700000312', '2026-11-20', -1200.00]] };
+  D.add('bal', {
+    intent: 'An agent that automatically processes incoming balance confirmation requests from business partners and generates appropriate, legally compliant response letters, to reduce processing time, minimize follow-up inquiries and improve the quality and traceability of communication.',
+    re: /balance confirmation/i, title: 'Balance Confirmation Agent', short: 'balance confirmation requests: classify, reconcile, answer with a compliant letter',
+    problem: 'Finance teams waste significant time manually processing incoming balance confirmation requests: looking up open items in SAP, reconciling figures and drafting response letters. Letters are inconsistent and the audit trail is fragmented.',
+    context: 'Maps to "Record to Report": manage accounts receivable and payable balances, period-end and year-end closing, external audit requests (SAP S/4HANA Financial Accounting).',
+    goals: [['Request classified', 'Verification, balance list or exception-only request.'], ['Balance reconciled', 'Stated figures compared with open items and balances from SAP S/4HANA (deterministic engine).'], ['Letter generated', 'Localized, legally compliant response letter; human review only for discrepancies and disputes.'], ['Audit trail', 'Every request and response is logged.']],
+    proc: ['Record to Report', [['Close and report (generic)', [['Manage period-end closing (BPS-430)', ['Accounts Receivable, Accounts Payable, Balance Confirmation']]]]]],
+    fit: [['Business partner identity', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_BUSINESS_PARTNER:v1', '', '', '', 'No'], ['Open items and balances', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_GLACCOUNTLINEITEM:v1', '', '', '', 'No'], ['Classification and letters', '—', '', '', '', '', 'Yes']],
+    fitPct: 91, sol: 'Balance Confirmation Agent — AI Agent on SAP BTP', solDesc: 'A pro-code Python AI agent (A2A) with a deterministic reconciliation engine separated from the LLM layer. Three read-only MCP servers (Business Partner, GL Account Line Items, Accounting Document) give it SAP S/4HANA data; letters are generated with SAP Generative AI Hub.',
+    bizq: BIZ(['Reduce processing time per request by 60%', 'Reduce follow-up inquiries by 30%', 'Full audit trail for 100% of requests']),
+    mcp: [['Business Partner MCP', 'Who is asking: partner master data, addresses, customer/vendor links', ['get_business_partner']], ['GL Account Line Items MCP', 'Open invoices and credit memos, balance at the confirmation date', ['get_open_items', 'get_balance']], ['Accounting Document MCP', 'Document references for every figure', ['get_accounting_document']]],
+    tools: [['classify_request', 'Request type', 'Verification, balance list, exception-only; low confidence → human'], ['reconcile_balance', 'Reconciliation', 'Deterministic; read-only SAP access'], ['generate_response_letter', 'Response letter', 'Template-validated before dispatch']],
+    skills: ['letter-templates'], data: 'balance_data.py', dataNote: 'Simulated partners, open items and balances',
+    dataPy: 'PARTNERS = [\n' + BP.map(b => `    {"bp": "${b[0]}", "name": "${b[1]}", "request": "${b[2]}", "stated": ${b[3]}, "sap_balance": ${b[4]}},`).join('\n') + '\n]\n',
+    prompts: ['Process the balance confirmation request from Bike Parts GmbH as of 2026-11-30', 'Sunrise Components Ltd. states a balance of EUR 14,100.00. Please check it.', 'Nordic Steel AB asks for a balance list as of 2026-11-30', 'Which requests need human review?'], tests: 41, owner: 'Finance Operations',
+    answer(t, text) {
+      const b = find(BP, text);
+      if (b) { const diff = b[3] == null ? 0 : b[3] - b[4]; const ok = Math.abs(diff) < 0.01; const oi = BAL_OI[b[0]];
+        return [`**Balance confirmation: ${b[1]} (BP ${b[0]})**\n\n${SIM}\n\n` + tbl(['Step', 'Result'], [['Classification', `${b[2]} request (confidence 0.94)`], ['Balance in SAP as of 2026-11-30', eur(b[4]).replace('€', 'EUR')], ['Stated by partner', b[3] == null ? '— (balance list requested)' : eur(b[3]).replace('€', 'EUR')], ['Reconciliation', b[3] == null ? 'Not needed' : ok ? '✅ Match' : `⚠️ Difference EUR ${Math.abs(diff).toFixed(2)}`]]) +
+          (oi ? `\n\n**Open items in SAP:**\n\n` + tbl(['Document', 'Date', 'Amount (EUR)'], oi.map(r => [r[0], r[1], r[2].toFixed(2)])) + '\n\nThe credit memo 1700000312 (EUR −1,200.00) is probably missing in the partner\'s figures.' : '') +
+          (ok || b[3] == null ? `\n\n**Draft letter (${b[5]}):**\n\n> Dear Sir or Madam, we confirm that according to our records the balance of your account ${b[0]} as of 30 November 2026 is ${eur(b[4]).replace('€', 'EUR')}${b[3] == null ? ' (balance list attached)' : ', which agrees with your statement'}. Kind regards, RaiLona Finance\n\nStatus: **ready to dispatch** (template validated).` : '\n\nStatus: **routed to human review** (difference above the threshold of EUR 50.00). No letter is sent until a reviewer approves.'), ['classify_request', 'reconcile_balance', 'generate_response_letter']]; }
+      if (/review|human|discrepan/.test(t)) return [`**Requests waiting for human review**\n\n${SIM}\n\n- Sunrise Components Ltd. (BP 10300002): difference EUR 1,200.00 (credit memo not considered by partner)`, ['reconcile_balance']];
+      return null;
+    },
+  });
+
+  // Budget variance (budget-variance-agent)
+  const CC = [['10101101', 'Production Hall 1', 42000, 'Direct'], ['10101201', 'Production Hall 2', 36500, 'Direct'], ['10101902', 'Facility Management (shared)', 18000, 'Cascade']];
+  const MONTHS = ['Oct', 'Nov', 'Dec'];
+  D.add('budget', {
+    intent: 'An agent that detects unexpected cost increases (e.g. energy price hikes), identifies affected cost centers, proposes revised plans and budgets for the remaining fiscal periods with calculations and forecast deltas, drafts an approval email with a plan vs. revised plan vs. forecast chart, and applies the budget updates in SAP S/4HANA after approval.',
+    re: /budget|cost increase|cost center increase|energy price/i, title: 'Budgeting Agent for Cost Center Increases', short: 'cost increase detection, revised cost center budgets and approval',
+    problem: 'Mid-year cost shocks (energy, surcharges) are spotted late. Affected cost centers are found by hand in the hierarchy, revised budgets are calculated in spreadsheets and approvals take hours.',
+    context: 'Maps to "Record to Report", phase "Plan to Perform": cost center planning, budget management and forecasting (SAP S/4HANA Cost Center Accounting, financial planning).',
+    goals: [['Anomaly detected', 'Cost increase above the configured threshold.'], ['Affected cost centers', 'Direct and cascade impact through the hierarchy.'], ['Revised plan', 'Remaining periods with calculations, assumptions and deltas.'], ['Approved write-back', 'Budgets written to SAP S/4HANA only after approval, with an audit log.']],
+    proc: ['Record to Report', [['Plan to Perform (generic)', [['Plan and budget cost centers (BPS-410)', ['Cost Center Planning, Budget Management']]]]]],
+    fit: [['Read actuals and plan', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_FINPLANNINGDATA_SRV:v1', '', '', '', 'No'], ['Cost center hierarchy', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_COSTCENTER_SRV:v1', '', '', '', 'No'], ['Scenario calculation and approval email', '—', '', '', '', '', 'Yes']],
+    fitPct: 92, bizq: BIZ(['Detect cost anomalies within 1 day', 'Cut budget revision time from days to hours', 'Audit trail for every budget change']),
+    mcp: [['Financial Planning MCP', 'Plan and actual data per cost center and period', ['get_plan_data', 'write_plan_data']], ['Cost Center MCP', 'Cost center master data and hierarchy', ['get_cost_centers']]],
+    tools: [['detect_cost_anomaly', 'Anomaly detection', 'Threshold and scenario (spot, sustained, cascade)'], ['propose_revised_budget', 'Revised budget', 'Remaining fiscal periods, deltas'], ['draft_approval_email', 'Approval email', 'Chart: plan vs revised vs forecast'], ['apply_budget_update', 'Write-back', 'Only after approval; logged']],
+    skills: ['budget-scenarios'], data: 'budget_data.py', dataNote: 'Simulated plan and actuals for 3 cost centers',
+    dataPy: 'COST_CENTERS = [\n' + CC.map(c => `    {"cost_center": "${c[0]}", "name": "${c[1]}", "monthly_energy_plan_eur": ${c[2]}, "impact": "${c[3]}"},`).join('\n') + '\n]\n',
+    prompts: ['Energy prices rise by 18% from October. Which cost centers are affected and what is the revised budget?', 'Draft the approval email', 'Approved. Apply the budget updates.'], tests: 46, owner: 'Controlling',
+    answer(t, text, s) {
+      const pct = +((/(\d+(?:\.\d+)?)\s*%/.exec(text) || [])[1] || 18);
+      if (/approv/.test(t) && /apply|approved/.test(t) && s.budget) { s.budget.applied = 1; return [`**Budget updates applied** in SAP S/4HANA (plan version 0, fiscal year 2026, periods 010–012).\n\n${SIM}\n\n` + tbl(['Cost center', 'Periods', 'Change', 'Audit log'], CC.map(c => [`${c[0]} ${c[1]}`, '010–012', '+' + eur(c[2] * 3 * s.budget.pct / 100), 'logged ' + new Date().toISOString().slice(0, 10)])), ['apply_budget_update']]; }
+      if (/email|approval/.test(t) && s.budget) { const tot = CC.reduce((a, c) => a + c[2] * 3 * s.budget.pct / 100, 0); return [`**Draft approval email**\n\n**To:** Selina Brandt (Head of Controlling)\n**Subject:** Approval needed: energy budget +${eur(tot)} for Q4 2026\n\nDear Selina,\n\nenergy prices rose by ${s.budget.pct}% from October. Three cost centers are affected (one by cascade from shared Facility Management). I propose to raise their Q4 budgets by ${eur(tot)} in total.\n\n**Plan vs. revised plan vs. forecast (Q4, EUR):**\n\n` + tbl(['Cost center', 'Original plan', 'Revised plan', 'Forecast', 'Chart']) + CC.map(c => { const o = c[2] * 3, r = o * (1 + s.budget.pct / 100), f = r * 1.01; return `\n| ${c[1]} | ${eur(o)} | ${eur(r)} | ${eur(f)} | ${'█'.repeat(Math.round(o / 9000))}${'▒'.repeat(Math.max(1, Math.round((r - o) / 9000)))} |`; }).join('') + '\n\nPlease reply **Approved** to apply the update.\n\nKind regards,\nBudgeting Agent', ['draft_approval_email']]; }
+      if (/energy|cost increase|price|affected|cost center/.test(t)) { s.budget = { pct };
+        return [`**Cost increase detected: energy +${pct}% from October 2026** (scenario: sustained increase, above the 5% threshold)\n\n${SIM}\n\n` + tbl(['Cost center', 'Impact', 'Plan per month', 'Revised per month', 'Delta Oct–Dec']) + CC.map(c => `\n| ${c[0]} ${c[1]} | ${c[3]} | ${eur(c[2])} | ${eur(c[2] * (1 + pct / 100))} | +${eur(c[2] * 3 * pct / 100)} |`).join('') + `\n\n**Assumptions:** the increase lasts for all remaining periods; Facility Management passes ${pct}% on to consuming cost centers by its allocation key.\n\nShall I draft the approval email?`, ['detect_cost_anomaly', 'propose_revised_budget']]; }
+      return null;
+    },
+  });
+
+  // Demand spike (build-a-demand-spike-agent)
+  const DS = [['17100001', 'Best Run SAP Company', 180, 2450000, 'AAA'], ['17100002', 'Acme Corporation', 220, 980000, 'A'], ['17100003', 'Globex Retail GmbH', 140, 640000, 'BBB'], ['17100004', 'Initech Manufacturing', 160, 210000, 'BB'], ['17100005', 'Sunrise Retail Group', 90, 1320000, 'AA']];
+  const RAT = { AAA: 1, AA: 0.9, A: 0.8, BBB: 0.6, BB: 0.4 };
+  D.add('spike', {
+    intent: 'An agent for demand spikes: when product stock is short, it scores and ranks customers by open order volume, year-to-date revenue and credit rating, produces a prioritized delivery batch plan, and applies it to the delivery schedules in SAP S/4HANA Cloud only after a human reviewer approves.',
+    re: /demand spike|distribution shortage|delivery prioriti/i, title: 'Demand Spike Delivery Prioritization Agent', short: 'customer scoring and delivery allocation during stock shortages',
+    problem: 'During a demand spike the available stock cannot fill all open orders. Allocation is decided manually and inconsistently, which risks key customer relationships and exposure from poor credit decisions.',
+    context: 'Maps to "Lead to Cash", phase "Order to Fulfill": availability check, product allocation and delivery scheduling (SAP S/4HANA Sales, Logistics Execution).',
+    goals: [['Orders retrieved', 'Open sales orders, billing history and credit data from SAP S/4HANA.'], ['Customers ranked', 'Dynamic score: open order volume, YTD revenue, credit rating.'], ['Plan approved', 'Batch delivery plan approved by a reviewer before any change in SAP.']],
+    proc: ['Lead to Cash', [['Order to Fulfill (generic)', [['Allocate products and confirm orders (BPS-206)', ['Product Allocation, Availability Check']], ['Schedule deliveries (BPS-207)', ['Outbound Delivery Processing']]]]]],
+    fit: [['Open sales orders', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_SALES_ORDER_SRV:v1', '', '', '', 'No'], ['Credit data', 'SAP S/4HANA Cloud Public Edition', 'sap.s4:apiResource:API_CRDTMBUSINESSPARTNER:v1', '', '', '', 'Partly'], ['Scoring and batch plan', '—', '', '', '', '', 'Yes']],
+    fitPct: 90, bizq: BIZ(['Protect revenue of top-tier customers', 'Allocate within 1 hour of a shortage', 'Reduce credit exposure in allocations']),
+    mcp: [['Sales Order MCP', 'Open sales orders and items', ['get_open_orders']], ['Billing Document MCP', 'Year-to-date revenue', ['get_billing_ytd']], ['Credit Management MCP', 'Credit ratings and limits', ['get_credit_rating']], ['Outbound Delivery MCP', 'Delivery schedules (write after approval)', ['update_delivery_schedule']]],
+    tools: [['get_open_orders', 'Open orders', 'Per product'], ['score_customers', 'Customer scoring', 'Weights 40/40/20, configurable'], ['build_batch_plan', 'Batch plan', 'Allocates available stock by rank'], ['apply_allocation', 'Apply', 'Only after reviewer approval']],
+    skills: ['allocation-scoring'], data: 'demand_data.py', dataNote: 'Simulated customers with open orders for product TG11',
+    dataPy: 'CUSTOMERS = [\n' + DS.map(c => `    {"customer": "${c[0]}", "name": "${c[1]}", "open_qty": ${c[2]}, "ytd_revenue": ${c[3]}, "credit_rating": "${c[4]}"},`).join('\n') + '\n]\n',
+    prompts: ['Product TG11 has only 500 pieces in stock. Prioritize the deliveries.', 'Explain the score of Initech Manufacturing', 'Approve the plan'], tests: 39, owner: 'Supply Chain Planning',
+    answer(t, text, s) {
+      const maxO = Math.max(...DS.map(c => c[2])), maxR = Math.max(...DS.map(c => c[3]));
+      const sc = c => +(0.4 * c[2] / maxO + 0.4 * c[3] / maxR + 0.2 * RAT[c[4]]).toFixed(2);
+      if (/approv/.test(t) && s.spike) return [`**Plan approved.** Delivery schedules updated in SAP S/4HANA for ${s.spike.filter(x => x[1] > 0).length} customers. Audit log written.`, ['apply_allocation']];
+      const one = find(DS, text); if (one && /score|explain|why/.test(t)) return [`**Score of ${one[1]}: ${sc(one)}**\n\n- Open order volume ${one[2]} PC → 0.4 × ${(one[2] / maxO).toFixed(2)}\n- YTD revenue ${eur(one[3])} → 0.4 × ${(one[3] / maxR).toFixed(2)}\n- Credit rating ${one[4]} → 0.2 × ${RAT[one[4]]}`, ['score_customers']];
+      if (/prioriti|allocat|stock|spike|shortage|rank/.test(t)) { let left = +((/(\d+)\s*(pieces|pc|units)/i.exec(text) || [])[1] || 500); const rank = DS.slice().sort((a, b) => sc(b) - sc(a)); s.spike = rank.map(c => { const q = Math.min(c[2], left); left -= q; return [c, q]; });
+        return [`**Delivery batch plan for TG11** (${s.spike.reduce((a, x) => a + x[1], 0)} pieces available, ${DS.reduce((a, c) => a + c[2], 0)} ordered)\n\n${SIM}\n\n` + tbl(['Rank', 'Customer', 'Score', 'Ordered', 'Allocated', 'Batch']) + s.spike.map((x, i) => `\n| ${i + 1} | ${x[0][1]} | ${sc(x[0])} | ${x[0][2]} | ${x[1]} | ${x[1] === x[0][2] ? 'Batch 1 (full)' : x[1] ? 'Batch 1 (partial)' : 'Backorder'} |`).join('') + '\n\n**Human approval required** before the delivery schedules are changed in SAP S/4HANA. Reply **Approve the plan**.', ['get_open_orders', 'score_customers', 'build_batch_plan']]; }
+      return null;
+    },
+  });
+
   // a pre-deployed solution for the Test step of joule-studio-bdc-agent-create (SAP's Agent Lab has it ready)
   D.seed2 = () => {
     const js = S.js; if (js.seeded2 || !window.JW || !JW._) return; js.seeded2 = 1; const X = JW._;

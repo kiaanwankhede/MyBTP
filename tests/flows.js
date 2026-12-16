@@ -3298,7 +3298,7 @@ test('practice: joule document grounding (aws CLI, Control Tower), CodeJam 8 cur
 test('practice: joule studio intent agents (HR assistant, collections workbench, sales assistant, AR collection email, equipment troubleshooting)', async (h, p) => {
   await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
   const sol = name => p.evaluate(n => S.js.solutions.find(x => x.name === n), name);
-  const waitPhase = async (name, ph, ms = 20000) => { for (let t = 0; t < ms; t += 300) { const s = await sol(name); if (s && s.phase >= ph && !s.busy) return s; await h.wait(300); } throw new Error(name + ' did not reach phase ' + ph); };
+  const waitPhase = async (name, ph, ms = 20000) => { for (let t = 0; t < ms; t += 300) { const s = await sol(name); if (s && s.phase >= ph && !s.busy) return s; if (s && !s.busy && s.quick && s.phase < 1 && (s.qa || []).some(q => !q.a)) { await p.locator('#jwMsg').fill('Reduce cycle time by 20%'); await p.locator('#jwMsg').press('Enter'); } await h.wait(300); } throw new Error(name + ' did not reach phase ' + ph); };
   const create = async (name, intent, quick) => {
     await h.go('#/joule-studio/develop'); await h.wait(500);
     await p.locator('ui5-button.jw-tcreate', { hasText: 'Create' }).first().click(); await h.wait(500);
@@ -3371,7 +3371,7 @@ test('practice: joule studio intent agents (HR assistant, collections workbench,
 test('practice: joule studio intent batch 3 (supplier risk, n8n incident triage and invoice exceptions, data product, AP and journal entry extensions)', async (h, p) => {
   await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
   const sol = name => p.evaluate(n => S.js.solutions.find(x => x.name === n), name);
-  const waitPhase = async (name, ph, ms = 20000) => { for (let t = 0; t < ms; t += 300) { const s = await sol(name); if (s && s.phase >= ph && !s.busy) return s; await h.wait(300); } throw new Error(name + ' did not reach phase ' + ph); };
+  const waitPhase = async (name, ph, ms = 20000) => { for (let t = 0; t < ms; t += 300) { const s = await sol(name); if (s && s.phase >= ph && !s.busy) return s; if (s && !s.busy && s.quick && s.phase < 1 && (s.qa || []).some(q => !q.a)) { await p.locator('#jwMsg').fill('Reduce cycle time by 20%'); await p.locator('#jwMsg').press('Enter'); } await h.wait(300); } throw new Error(name + ' did not reach phase ' + ph); };
   const create = async (tile, name, intent, quick, ext) => {
     await h.go('#/joule-studio/develop'); await h.wait(500);
     await p.locator(`ui5-button.jw-tcreate[data-t="${tile}"]`).click(); await h.wait(500);
@@ -3457,6 +3457,38 @@ test('practice: joule studio intent batch 3 (supplier risk, n8n incident triage 
   for (let i = 0; i < 60; i++) { const ok = await p.evaluate(() => { const x = S.js.solutions[0]; return x.phase >= 5 && !x.busy; }); if (ok) break; await h.wait(300); }
   await h.has('Scope reconciliation');
   await done('create-agent-extension');
+});
+test('practice: joule studio intent batch 4 (balance confirmations, budget variance, demand spike, supplier performance with SAP data)', async (h, p) => {
+  await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
+  const sol = name => p.evaluate(n => S.js.solutions.find(x => x.name === n), name);
+  const chat = async (t, w = 600) => { await p.locator('#jwMsg').fill(t); await p.locator('#jwMsg').press('Enter'); await h.wait(w); };
+  const waitPhase = async (name, ph, ms = 20000) => { for (let t = 0; t < ms; t += 300) { const s = await sol(name); if (s && s.phase >= ph && !s.busy) return s; await h.wait(300); } throw new Error(name + ' did not reach phase ' + ph); };
+  const tryIt = async (t, w = 500) => { await p.locator('#jwTryIn').fill(t); await p.locator('#jwTryIn').press('Enter'); await h.wait(w); };
+  const start = async id => { await p.evaluate(id => PR.start(id), id); await h.wait(300); };
+  const done = async id => { const open = await prOpen(p, id); await h.expect(open.length === 0, id + ' steps done, open: ' + open); };
+  const run = async (id, name, intent, tries, expect) => {
+    await start(id); await h.go('#/joule-studio/develop'); await h.wait(500);
+    await p.locator('ui5-button.jw-tcreate[data-t="Agent"]').click(); await h.wait(500);
+    await p.locator('#jwName input').fill(name); await p.locator('#jwIntent textarea').fill(intent); await p.locator('#jwQuick').click(); await p.locator('#jwOk').click(); await h.wait(1500);
+    await h.has('Business Goals & Success Criteria'); await p.locator('.jw-qo').first().click(); await p.locator('.jw-submit').last().click();
+    let s = await waitPhase(name, 5); 
+    await h.go(`#/joule-studio/develop/${s.id}/solution`); await h.wait(500);
+    await p.locator('.jw-seg a', { hasText: 'Design' }).click(); await h.wait(400); await h.has('Agent Configurations'); await h.has('No evaluations were generated');
+    await p.locator('#jwGenEval').click(); s = await waitPhase(name, 5); await h.wait(300); await h.has('Guardrail');
+    await h.go(`#/joule-studio/develop/${s.id}/testing`); await h.wait(400); await p.locator('#jwTestSol').click(); await waitPhase(name, 5); await h.wait(300);
+    await h.go(`#/joule-studio/develop/${s.id}/solution`); await h.wait(400); await p.locator('.jw-seg a', { hasText: 'Try' }).click(); await h.wait(300);
+    for (const t of tries) await tryIt(t);
+    for (const e of expect) await h.has(e);
+    await done(id);
+  };
+  await run('balance-confirmation-agent', 'Automated Processing of Balance Confirmations', 'Please create an agent. The agent should automatically process incoming balance confirmation requests from business partners and generate appropriate, legally compliant response letters.',
+    ['Process the balance confirmation request from Bike Parts GmbH as of 2026-11-30', 'Sunrise Components Ltd. states a balance of EUR 14,100.00. Please check it.'], ['ready to dispatch', 'routed to human review']);
+  await run('budget-variance-agent', 'Budgeting Agent for Cost Center Increases', 'Please create an agent. The agent should detect unexpected cost increases (e.g., energy price hikes), validate event details, and identify affected cost centers.',
+    ['Energy prices rise by 18% from October. Which cost centers are affected and what is the revised budget?', 'Draft the approval email', 'Approved. Apply the budget updates.'], ['Facility Management', 'Draft approval email', 'Budget updates applied']);
+  await run('build-a-demand-spike-agent', 'Demand Spike Delivery Prioritization Agent', 'Build an agent to handle the following scenario. A sudden demand spike for a product leads to a distribution shortage. Score and rank customers and produce a prioritized delivery batch plan.',
+    ['Product TG11 has only 500 pieces in stock. Prioritize the deliveries.', 'Approve the plan'], ['Delivery batch plan for TG11', 'Backorder', 'Plan approved']);
+  await run('build-a-supplier-performance-assistant-agent', 'Supplier Performance Assistant', 'Create an AI agent that monitors supplier performance, identifies at-risk suppliers, and recommends approved alternative suppliers using procurement data from SAP system.',
+    ['Which suppliers are currently trending toward risk?'], ['trending toward risk', 'PureChem AG']);
 });
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
