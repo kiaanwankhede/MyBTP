@@ -4580,3 +4580,6 @@ mark.prg-mark { background: #fff3a8; padding: 0 .1rem; border-radius: .15rem; cu
 .pr-thumb { display: block; width: 100%; margin-top: .5rem; border: 1px solid #d9d9d9; border-radius: .3rem; cursor: zoom-in; }
 .pr-hlhint { font-size: .75rem; color: #556b82; margin-top: .4rem; }
 .pr-sdt mark.prg-mark { background: #fff3a8; }
+.pr-nav { display: flex; justify-content: space-between; margin-top: .5rem; font-size: .8125rem; }
+.pr-nav a { cursor: pointer; color: #0a6ed1; }
+.pr-donenote { display: flex; align-items: center; gap: .35rem; font-size: .8125rem; color: #256f3a; margin-bottom: .35rem; }

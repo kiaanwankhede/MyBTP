@@ -146,7 +146,7 @@
     steps.forEach((s, i) => {
       if (r.done[i] || s.manual || !s.ok) return;
       let ok = false; try { ok = !!s.ok(x); } catch (e) { ok = false; }
-      if (ok) { r.done[i] = new Date().toISOString(); changed = true; if (!manual) toast(`Step done: ${s.t}`); }
+      if (ok) { r.done[i] = new Date().toISOString(); changed = true; if (r.openStep === i) delete r.openStep; if (!manual) toast(`Step done: ${s.t}`); }
     });
     if (steps.length && steps.every((s, i) => r.done[i])) { r.st = 'done'; r.fin = new Date().toISOString(); changed = true; setTimeout(() => toast(`${it.kind === 'tutorial' ? 'Tutorial' : 'Challenge'} complete: ${it.title}`), 400); }
     if (changed) { r.u = Date.now(); PR.saveP(); }
@@ -179,7 +179,7 @@
   };
   PR.resume = id => { PR.P.active = id; PR.P.open = true; PR.saveP(); PR.draw(); PR.check(); };
   PR.reset = id => confirmDlg('Reset This Item', 'Clear the progress of this item? What you built in MyBTP stays; delete it on the screens if you want a clean start.', () => { delete PR.P.items[id]; if (PR.P.active === id) PR.P.active = null; PR.saveP(); PR.draw(); render(); toast('Progress cleared'); }, 'Reset', true);
-  PR.markDone = (id, i) => { const r = rec(id); r.done[i] = new Date().toISOString(); r.u = Date.now(); PR.saveP(); PR.check(true); };
+  PR.markDone = (id, i) => { const r = rec(id); r.done[i] = new Date().toISOString(); if (r.openStep === i) delete r.openStep; r.u = Date.now(); PR.saveP(); PR.check(true); };
   PR.close = () => { PR.P.open = false; PR.saveP(true); PR.draw(); };
 
   /* ---------- side panel and launcher (outside #app, so page renders keep them) ---------- */
@@ -223,16 +223,17 @@
     launcher.hidden = open || /^#\/practice/.test(location.hash) && !it;
     if (!open) { if (lastHtml) { panel.innerHTML = ''; lastHtml = ''; } panel.hidden = true; return; }
     panel.hidden = false;
-    const cur = r.openStep != null && !r.done[r.openStep] ? r.openStep : steps.findIndex((s, i) => !r.done[i]);
+    const cur = r.openStep != null && r.openStep >= 0 && r.openStep < steps.length ? r.openStep : steps.findIndex((s, i) => !r.done[i]);
     const pct = steps.length ? Math.round(nDone / steps.length * 100) : 0;
     const step = (s, i) => {
       const done = !!r.done[i]; const isCur = i === cur;
       return `<li class="pr-step ${done ? 'done' : ''} ${isCur ? 'cur' : ''}">
         <div class="pr-sh" data-pr="open:${i}">${done ? ICON_OK : ICON_TODO}<span class="pr-n">${i + 1}</span><span class="pr-st">${esc(s.t)}</span></div>
-        ${isCur ? `<div class="pr-sd"><div class="pr-sdt" data-hl="${esc(it.id)}" data-i="${i}">${s.d || ''}</div>${s.note ? `<div class="pr-note">${s.note}</div>` : ''}${PR.shot && PR.shot(it.id, i) ? `<img class="pr-thumb" src="${esc(PR.shot(it.id, i))}" alt="Picture of step ${i + 1}" title="Click to enlarge" data-pr="zoom:${i}">` : ''}
+        ${isCur ? `<div class="pr-sd">${done ? `<div class="pr-donenote">${ICON_OK} Done. You can still look at it or redo it.</div>` : ''}<div class="pr-sdt" data-hl="${esc(it.id)}" data-i="${i}">${s.d || ''}</div>${s.note ? `<div class="pr-note">${s.note}</div>` : ''}${PR.shot && PR.shot(it.id, i) ? `<img class="pr-thumb" src="${esc(PR.shot(it.id, i))}" alt="Picture of step ${i + 1}" title="Click to enlarge" data-pr="zoom:${i}">` : ''}
           <div class="pr-sa">${s.go ? `<ui5-button design="Emphasized" icon="navigation-right-arrow" icon-end data-pr="go:${i}">Take Me There</ui5-button>` : ''}
-          ${s.manual || !s.ok || s.optional ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">Mark as Done</ui5-button>` : ''}
+          ${!done && (s.manual || !s.ok || s.optional) ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">Mark as Done</ui5-button>` : ''}
           ${PR.isStar ? `<ui5-button design="Transparent" icon="${PR.isStar(it.id, i) ? 'favorite' : 'unfavorite'}" tooltip="Mark this step as important" data-pr="star:${i}">${PR.isStar(it.id, i) ? 'Important' : 'Star'}</ui5-button>` : ''}</div>
+          <div class="pr-nav">${i > 0 ? `<a data-pr="open:${i - 1}">‹ Previous step</a>` : '<span></span>'}${i < steps.length - 1 ? `<a data-pr="open:${i + 1}">Next step ›</a>` : ''}</div>
           ${PR.isStar ? '<div class="pr-hlhint">Select words in the step text, then choose <b>Highlight</b>. <a href="#/practice/highlights">My Highlights</a></div>' : ''}</div>` : ''}</li>`;
     };
     const hints = it.kind === 'challenge' ? (() => {
