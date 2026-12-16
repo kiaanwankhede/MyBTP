@@ -96,6 +96,8 @@
         if (!mp) { ok = false; msg = 'Backend is not available in the list of defined system mappings in Cloud connector'; }
         else if (mp.reachable === false) { ok = false; msg = 'Backend is not reachable from Cloud Connector.'; }
         else { ok = true; msg = `Connection to "${d.name}" established. Response returned: "200: OK"`; } } }
+    if (ok && /OAuth2ClientCredentials/.test(d.auth || '') && Object.entries(d.f || {}).some(([k, v]) => /^(clientId|clientSecret|tokenServiceURL)$/.test(k) && /<[^>]+>|^\s*$/.test(String(v)))) { ok = false; msg = 'Failed to fetch an OAuth token: the client ID, client secret or token service URL still contains a placeholder (<...>). Fill in the values from the service key.'; }
+    if (ok && (d.props || []).some(p => /^(bucket|region|username)$/.test(p.k) && /<[^>]+>/.test(p.v))) { ok = false; msg = 'An additional property still contains a placeholder (<...>). Fill in the values from the service key.'; }
     if (window.PR) PR.emit('dest-check', { sa: sa.id, name: d.name, ok });
     const o = infoDlg('Check Connection', `<div class="ds-chk ${ok ? 'ok' : 'err'}"><ui5-icon name="${ok ? 'sys-enter-2' : 'error'}"></ui5-icon><span>${esc(msg)}</span></div>${!ok && d.proxy === 'OnPremise' && d.type === 'HTTP' ? `<p class="small muted">Possible reasons: no Cloud Connector${d.loc ? ` with Location ID "${esc(d.loc)}"` : ''} is connected to the subaccount, the virtual host is not mapped, or the back end returns a server error. Check Connectivity &gt; Cloud Connectors.</p>` : ''}`, 'sm');
     o?.querySelector('ui5-dialog')?.setAttribute('state', ok ? 'Positive' : 'Negative');
@@ -205,7 +207,7 @@
     form({ title: 'Import Destination', size: 'sm', fields: [{ name: 'file', label: 'Destination File', type: 'file', req: true, accept: '.json,.yaml,.yml,.properties,.txt,*', hint: 'A destination exported as JSON or .properties (Name=..., Type=..., URL=...).' }], submit: 'Upload',
       onSubmit: v => { let o; const t = String(v.file || '').trim();
         try { o = t.startsWith('{') || t.startsWith('[') ? JSON.parse(t) : t.split('\n').some(l => /^\s*\w[\w.-]*\s*:\s/.test(l)) && !t.includes('=') ? Object.fromEntries(t.split('\n').filter(l => l.includes(':')).map(l => [l.split(':')[0].trim(), l.split(':').slice(1).join(':').trim().replace(/^['"]|['"]$/g, '')])) : parseProps(t); } catch (e) { return 'The file could not be read: ' + e.message; }
-        if (Array.isArray(o)) o = o[0]; if (o && o.destinationConfiguration) o = o.destinationConfiguration; if (!o || !o.Name) return 'The file does not contain a destination (property "Name" is missing).';
+        if (Array.isArray(o)) o = o[0]; if (o && o.destinationConfiguration) o = o.destinationConfiguration; if (o && o.destination && typeof o.destination === 'object') o = o.destination; if (!o || !o.Name) return 'The file does not contain a destination (property "Name" is missing).';
         const d = fromFlat(o); d.src = `Imported from ${v.file__name || 'file'}`; U.draft = { mode: 'new', d }; setTimeout(() => go(H(sa, '~new')), 50); } });
   }
 

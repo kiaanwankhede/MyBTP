@@ -47,10 +47,11 @@
     DESTS.forEach(([n, svc]) => { if (!sa.dests.some(d => d.name === n)) { sa.dests.push({ name: n, type: 'HTTP', url: HOST + svc, proxy: 'Internet', auth: 'BasicAuthentication', user: 'PRACTICE_COMM_USER', desc: `Practice S/4HANA Cloud: ${svc}`, props: prop.map(x => Object.assign({}, x)) }); ch = true; } });
     if (!sa.dests.some(d => d.name === 'SFSF_TIME_OFF')) { sa.dests.push({ name: 'SFSF_TIME_OFF', type: 'HTTP', url: 'https://api-practice.successfactors.example.com/odata/v2', proxy: 'Internet', auth: 'OAuth2SAMLBearerAssertion', desc: 'Practice SAP SuccessFactors (Time Off); passes the signed-in user', props: prop.map(x => Object.assign({}, x)) }); ch = true; }
     if (!sa.dests.some(d => d.name === 'SUPPLIER_LEAD_TIMES_MCP')) { sa.dests.push({ name: 'SUPPLIER_LEAD_TIMES_MCP', type: 'HTTP', url: 'https://lead-times-mcp.example.com/api', proxy: 'Internet', auth: 'NoAuthentication', desc: 'Practice MCP server (not SAP): supplier lead times and prices', props: [{ k: 'sap-joule-studio-mcp-server', v: 'true' }] }); ch = true; }
+    if (!sa.dests.some(d => d.name === 'cap-mcp-convert-currency')) { sa.dests.push({ name: 'cap-mcp-convert-currency', type: 'HTTP', url: 'https://cap-mcp-convert-currency.cfapps.eu10.hana.ondemand.com/mcp-server', proxy: 'Internet', auth: 'NoAuthentication', desc: 'CAP MCP server for currency conversion (prepared for the Joule Studio CodeJam)', props: [{ k: 'sap-joule-studio-mcp-server', v: 'true' }] }); ch = true; }
     if (!sa.dests.some(d => d.name === 'AICORE_DOC_GROUNDING')) { sa.dests.push({ name: 'AICORE_DOC_GROUNDING', type: 'HTTP', url: 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2', proxy: 'Internet', auth: 'OAuth2ClientCredentials', desc: 'SAP AI Core for Joule document grounding', props: [{ k: 'sap-joule-studio-document-grounding-ai-core', v: 'true' }] }); ch = true; }
     if (!sa.dests.some(d => d.name === 'POLICY_DOCS_S3')) { sa.dests.push({ name: 'POLICY_DOCS_S3', type: 'HTTP', url: 'https://s3.eu-central-1.amazonaws.com/acme-hr-policies', proxy: 'Internet', auth: 'NoAuthentication', desc: 'Company policies (leave, travel and expenses, code of conduct)', props: [{ k: 'sap-joule-studio-document-grounding-object-store', v: 'true' }] }); ch = true; }
     b.dests = b.dests || [];
-    S4D.concat(['SUPPLIER_LEAD_TIMES_MCP']).forEach(n => { if (!b.dests.some(d => (d.name || d) === n)) { b.dests.push({ name: n, envs: ['All Environments'] }); ch = true; } });
+    S4D.concat(['SUPPLIER_LEAD_TIMES_MCP', 'cap-mcp-convert-currency']).forEach(n => { if (!b.dests.some(d => (d.name || d) === n)) { b.dests.push({ name: n, envs: ['All Environments'] }); ch = true; } });
     b.s4 = b.s4 || { prs: [], seq: 10000000 };
     return ch;
   };
@@ -170,8 +171,16 @@
     SUPPLIER_LEAD_TIMES_MCP: [
       { name: 'get_supplier_lead_time', desc: 'Returns the preferred external supplier, the replenishment lead time in days and the current unit price for a material number.', input: 'material' },
       { name: 'list_alternative_suppliers', desc: 'Lists other external suppliers that can deliver a material, with their lead times.', input: 'material' }],
+    'cap-mcp-convert-currency': [
+      { name: 'get_latest_base_currency', desc: 'Returns the latest exchange rates for a base currency (default USD) against EUR, GBP, INR, JPY, CHF, CAD and AUD, and converts an amount when one is given.', input: 'base' }],
   };
+  // practice exchange rates (MyBTP's fixed values, not live market data)
+  SB.FX = { date: '2026-12-15', USD: 1, EUR: 0.9187, GBP: 0.7862, INR: 89.95, JPY: 154.32, CHF: 0.8835, CAD: 1.3871, AUD: 1.5214 };
+  SB.fxCur = text => { const t = String(text || '').toLowerCase(); const m = [['EUR', /\beur(o|os)?\b|€/], ['GBP', /\bgbp\b|pounds?|£/], ['INR', /\binr\b|rupees?|₹/], ['JPY', /\bjpy\b|\byen\b|¥/], ['CHF', /\bchf\b|swiss franc/], ['CAD', /\bcad\b|canadian/], ['AUD', /\baud\b|australian/]].find(([, re]) => re.test(t)); return m ? m[0] : null; };
   SB.mcpCall = (dest, tool, text) => {
+    if (dest === 'cap-mcp-convert-currency') { const to = SB.fxCur(text); const base = 'USD'; const amts = [...String(text || '').matchAll(/(?:\$\s*(\d[\d,]*(?:\.\d+)?))|(?:(\d[\d,]*(?:\.\d+)?)\s*(?:USD|US dollars?|dollars?)\b)/gi)].map(m => +(m[1] || m[2]).replace(/,/g, '')).filter((n, i, l) => n > 0 && l.indexOf(n) === i);
+      const rates = Object.fromEntries(Object.entries(SB.FX).filter(([k]) => k !== 'date' && k !== base)); const r = { base, date: SB.FX.date, rates };
+      if (to) { r.target = to; r.rate = SB.FX[to]; if (amts.length) r.conversions = amts.map(a => ({ [base]: a, [to]: Math.round(a * SB.FX[to] * 100) / 100 })); } return r; }
     const m = /\bM-\d{4}\b/i.exec(text || ''); const mat = m ? m[0].toUpperCase() : ''; const l = D.lead[mat];
     if (!mat) return { error: 'The tool needs a material number such as M-1001.' };
     if (!l) return { material: mat, error: 'No supplier data for this material.' };

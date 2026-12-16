@@ -590,9 +590,9 @@
   }
   function mcpDlg(p, a, then) {
     const dests = (B().dests || []).map(d => d.name);
-    form({ title: 'Add MCP Server', size: 'sm', fields: [{ name: 'dest', label: 'Destination', type: 'select', req: true, options: dests, hint: 'Destinations registered in Control Tower. They need the additional property sap-joule-studio-mcp-server = true and must not end in /mcp.' }, { name: 'name', label: 'Name', req: true }, { name: 'desc', label: 'Description', type: 'textarea' }],
-      live: (x, n) => n === 'dest' ? { name: x.dest } : null, submit: 'Add',
-      onSubmit: x => { a.mcp.push({ name: x.name, dest: x.dest, desc: x.desc || '', tools: ['list_records', 'get_record', 'search'] }); then(); toast('MCP server added. Its tools were discovered: list_records, get_record, search.'); } });
+    form({ title: 'Add MCP Server', size: 'sm', fields: [{ name: 'name', label: 'Name', req: true }, { name: 'desc', label: 'Description for Agent', type: 'textarea' }, { name: 'dest', label: 'Destination', type: 'select', req: true, options: dests, hint: 'Destinations registered in Control Tower. They need the additional property sap-joule-studio-mcp-server = true and must not end in /mcp.' }],
+      live: (x, n) => n === 'dest' && !x.name ? { name: x.dest } : null, submit: 'Add',
+      onSubmit: x => { const tl = ((window.SB && SB.MCP && SB.MCP[x.dest]) || [{ name: 'list_records' }, { name: 'get_record' }, { name: 'search' }]).map(t => t.name); a.mcp.push({ name: x.name, dest: x.dest, desc: x.desc || '', tools: tl }); then(); toast(`MCP server added. ${tl.length} tool${tl.length === 1 ? ' was' : 's were'} discovered: ${tl.join(', ')}.`); } });
   }
 
   /* ===================================================== runtime ===================================================== */
@@ -749,7 +749,7 @@
   const stockOf = f => { const x = pick(f, /StkQty/i); if (x != null) return x; const k = Object.keys(f).find(y => /stock|avail|on.?hand/i.test(y) && !/type|unit|status|code/i.test(y) && numOf(f[y]) != null); return k ? numOf(f[k]) : null; };
   const fmtN = n => Number(n).toLocaleString('en-US');
   const docAnswer = (t, text) => {
-    const da = (B().docAnalyses || []).find(d => d.name === t.da); const docs = (da && da.docs) || ['leave-policy.pdf', 'travel-policy.pdf', 'code-of-conduct.pdf'];
+    const da = (B().docAnalyses || []).find(d => d.name === t.da); if (da && SB.daRegister) SB.daRegister(da); const docs = (da && da.docs) || ['leave-policy.pdf', 'travel-policy.pdf', 'code-of-conduct.pdf'];
     const O = typeof LP !== 'undefined' && LP.orch; const hits = O && O.retrieve ? O.retrieve(text, [{ id: 'da', docs }], false, 3) : [];
     const best = hits.filter(h => h.score >= 2); return { hits: best, text: best.length ? `According to ${best[0].doc}: "${best[0].text}"${best[1] && best[1].doc !== best[0].doc ? ` Also, ${best[1].doc}: "${best[1].text}"` : ''}` : `This is not covered in the documents of "${t.da}".` };
   };
@@ -773,7 +773,8 @@
     const inInstr = t => { const n = String(t.name).toLowerCase(); if (!instr.includes(n)) return 0; const i = instr.indexOf(n); const near = instr.slice(Math.max(0, i - 120), i + n.length + 120); return [...new Set(words(tx).filter(w => w.length > 3).map(stm))].filter(w => near.includes(w)).length >= 2 ? 2 : 0; };
     const toolWrites = (t, d = 0) => { const r = env.arts.find(x => x.id === t.ref); if (!r || d > 3) return false; if (t.kind === 'Joule Skill') return skillWrites(r); if (t.kind === 'Joule Agent') return (r.tools || []).some(u => toolWrites(u, d + 1)); return false; };
     const docsOnly = (a.tools || []).every(t => t.kind === 'Documents') && !mcpTools.length;
-    const sk = [...(a.tools || []), ...mcpTools].map(t => ({ t, s: score(tx, t.name, t.desc) + inInstr(t) + (t.kind === 'Documents' && (docsOnly || docAnswer(t, text).hits.length) ? 2 : 0), w: toolWrites(t) ? 1 : 0 })).filter(x => x.s >= 2 || (x.t.kind === 'Calculator' && calc(text))).sort((x, y) => x.w - y.w || y.s - x.s).slice(0, Math.min(4, steps - 2));
+    const fxAsk = window.SB && SB.fxCur && SB.fxCur(text); const fxTool = t => { if (/currenc|exchange rate/i.test(`${t.name} ${t.desc || ''}`)) return true; const r = t.kind === 'Joule Agent' && env.arts.find(x => x.id === t.ref); return !!r && /currenc|exchange rate/i.test(`${r.name} ${r.desc || ''} ${r.expertise || ''}`); };
+    const sk = [...(a.tools || []), ...mcpTools].map(t => ({ t, s: score(tx, t.name, t.desc) + inInstr(t) + (fxAsk && fxTool(t) ? 3 : 0) + (t.kind === 'Documents' && (docsOnly || docAnswer(t, text).hits.length) ? 2 : 0), w: toolWrites(t) ? 1 : 0 })).filter(x => x.s >= 2 || (x.t.kind === 'Calculator' && calc(text))).sort((x, y) => x.w - y.w || y.s - x.s).slice(0, Math.min(4, steps - 2));
     /* which tools fit the message: a write tool runs only when the message asks for that change (or the agent proposes it);
        a read tool without inputs, and reads next to a requested change, run only when the message names them by a word no other tool has */
     const stem = w => w.replace(/(ings?|ed|es|s)$/, ''); const tw = new Set(words(tx).map(stem)); const nameW = t => words(String(t.name).replace(/_/g, ' ')).map(stem);
@@ -793,6 +794,7 @@
       if (t.kind === 'Calculator') { const c = calc(text); te.outputs = c || { error: 'No expression found' }; if (c) results.push(`${c.expr} = ${c.v}`); }
       if (t.kind === 'Documents') { const r = docAnswer(t, text); te.outputs = { documents: [t.da], chunks: r.hits.length }; results.push(r.text); }
       if (t.kind === 'MCP') { const r = SB.mcpCall ? SB.mcpCall(t.dest, t.name, text) : { error: 'MCP server not reachable' }; te.outputs = r; te.ref = `${t.server}/${t.name}`;
+        if (r.rates) { share.fx = r; results.push(r.conversions ? `| ${r.base} | ${r.target} |\n|---|---|\n${r.conversions.map(c => `| ${fmtN(c[r.base])} | ${c[r.target].toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} |`).join('\n')}\nRate: 1 ${r.base} = ${r.rate} ${r.target} (${r.date}, MCP server ${t.server})` : `Exchange rates for 1 ${r.base} (${r.date}, MCP server ${t.server}): ${Object.entries(r.rates).map(([k, v]) => `${k} ${v}`).join(', ')}`); } else
         results.push(r.error ? `${t.server}: ${r.error}` : r.suppliers ? `From outside SAP (MCP server ${t.server}): ${r.suppliers.map(x => `${x.supplier} ${x.leadTimeDays} days`).join(', ')} for ${r.material}.` : `From outside SAP (MCP server ${t.server}): ${r.material} comes from ${r.supplier} in ${r.leadTimeDays} days at ${r.unitPrice} ${r.currency} per unit.`); }
       if (t.kind === 'Joule Skill') {
         const s = env.arts.find(x => x.id === t.ref); if (!s) { te.err = 'Skill not found'; return; }
@@ -808,7 +810,7 @@
         if (miss.length) { te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: a.id, tool: t.id, ins, need: miss[0].name, q: `Which ${(miss[0].desc || miss[0].name).toLowerCase()} should I use for "${t.name}"?` }; return; }
         results.push(runOne(t, s, ins, te).txt);
       }
-      if (t.kind === 'Joule Agent') { const sub = env.arts.find(x => x.id === t.ref); te.outputs = { agent: t.name }; if (sub && share.depth < 3) { share.depth++; const r = runAgent(env, { p: cap.p, a: sub }, text, { kids: te.kids }, [], conv, share); share.depth--; if (r.text) results.push(`${t.name}: ${r.text}`); if (r.ask) ask = r.ask; } }
+      if (t.kind === 'Joule Agent') { const sub = env.arts.find(x => x.id === t.ref); te.outputs = { agent: t.name }; if (sub && share.depth < 3) { share.depth++; const r = runAgent(env, { p: cap.p, a: sub }, fxAsk && fxTool(t) && results.length ? `${text}\n${results.join('\n')}` : text, { kids: te.kids }, [], conv, share); share.depth--; if (r.text) results.push(`${t.name}: ${r.text}`); if (r.ask) ask = r.ask; } }
     });
     /* reasoning on the results: enough or short, threshold, shortfall of a maintenance order (said once, also across subagents) */
     const say1 = line => { if (share.said.has(line)) return; share.said.add(line); results.push(line); };
@@ -837,12 +839,18 @@
       else results.push(runOne(w.t, w.s, ins, w.te).txt);
     }
     if (ask) { conv.agentPend = Object.assign({ cap: a.id, prior: results.slice() }, ask); if (!ask._said) { results.push(ask.q); ask._said = true; } }
+    /* a price list from the documents as a table (when the instructions ask for one), with a column for the converted currency */
+    if (!share.depth && /\btable\b/.test(instr)) { const di = results.findIndex(x => /^According to /.test(x || '')); const rows = di >= 0 ? [...results[di].matchAll(/([A-Z][A-Za-z.&' -]{1,40}?)\s+(\d[\d,]*(?:\.\d+)?)\s*USD/g)].map(m => [m[1].replace(/^.*?:\s*|^(and|or)\s+/i, '').trim(), +m[2].replace(/,/g, '')]) : [];
+      if (rows.length >= 2) { const fx = share.fx && share.fx.target ? share.fx : null; const src = (/^According to ([^:]+):/.exec(results[di]) || [])[1];
+        const tbl = `| Carrier | Price (USD)${fx ? ` | Price (${fx.target})` : ''} |\n|---|---${fx ? '|---' : ''}|\n${rows.map(([n, v]) => `| ${n} | ${fmtN(v)}${fx ? ` | ${(v * fx.rate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''} |`).join('\n')}`;
+        const keep = results.filter((x, i) => i !== di && !(fx && /^\| USD \||^Agent .*: \| USD|^[^:]+: \| USD/.test(x || '')) && !(fx && x && x.includes('| USD |')));
+        results.length = 0; results.push(`Carrier options from ${src || 'the document'}:`, tbl); if (fx) results.push(`Converted with 1 ${fx.base} = ${fx.rate} ${fx.target} (rate of ${fx.date} from the currency MCP server).`); keep.forEach(x => results.push(x)); } }
     let ans = results.filter(Boolean).join('\n');
     if (!ans) ans = typeof FakeLLM !== 'undefined' ? FakeLLM.reply(text, { model: m.base }).text : 'I could not find a tool for this request.';
     const fin = ev(ag.kids, 'Final answer', 'accept', { outputs: { model: m.base } }); if (m.post !== false) ev(ag.kids, 'Refinement', 'edit');
     const fmt = (a.output || {}).format || 'Text'; let html;
     if (fmt === 'JSON' || fmt === 'Data Type') html = `<pre class="js-json">${esc(JSON.stringify({ answer: ans.split('\n'), agent: a.name }, null, 2))}</pre>`;
-    else html = `<div class="js-bub">${fmt === 'Markdown' ? md(ans) : esc(ans).replace(/\n/g, '<br>')}</div>`;
+    else html = `<div class="js-bub">${typeof window.md === 'function' && /^\|.*\|$/m.test(ans) ? window.md(ans) : fmt === 'Markdown' ? md(ans) : esc(ans).replace(/\n/g, '<br>')}</div>`;
     fin.outputs.answer = ans; out.push({ t: '', html }); ag.outputs = { 'gen_ai.output.messages': [{ task: a.instructions, additionalTaskData: text }] };
     return { out, root: [orch], text: ans, ask };
   }

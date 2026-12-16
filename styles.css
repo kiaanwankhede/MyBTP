@@ -4205,3 +4205,70 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .md-t th,.md-t td{border:1px solid rgba(0,0,0,.15);padding:.25rem .6rem;text-align:left}
 .md-t th{background:rgba(0,0,0,.04);font-weight:600}
 .pr-panel .mono{overflow-wrap:anywhere}
+
+/* ---------- AI Skills Library (skills.cloud.sap) ---------- */
+.skl-page { background: #fafafa; }
+.skl-wrap { min-height: 100%; font-family: var(--sapFontFamily, '72', Arial, sans-serif); color: #1d2d3e; }
+.skl-hd { display: flex; align-items: center; gap: 1.25rem; padding: .75rem 2rem; background: #fff; border-bottom: 1px solid #e5e5e5; position: sticky; top: 0; z-index: 2; }
+.skl-logo { display: flex; align-items: center; gap: .5rem; font-weight: 700; font-size: 1.05rem; color: #1d2d3e; text-decoration: none; }
+.skl-logo ui5-icon { color: #0070f2; }
+.skl-search { flex: 1; max-width: 36rem; display: flex; align-items: center; gap: .5rem; border: 1px solid #d0d5dd; border-radius: .5rem; padding: .35rem .75rem; background: #fff; }
+.skl-search input { flex: 1; border: 0; outline: 0; font: inherit; font-size: .9rem; background: transparent; }
+.skl-search kbd { font-size: .7rem; border: 1px solid #d0d5dd; border-radius: .25rem; padding: 0 .3rem; color: #6a7380; }
+.skl-main { max-width: 80rem; margin: 0 auto; padding: 1.5rem 2rem 3rem; }
+.skl-main h1 { font-size: 1.75rem; margin: .25rem 0; }
+.skl-sub { color: #556b82; margin: 0 0 1.25rem; }
+.skl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 1rem; }
+.skl-seg { display: inline-flex; border: 1px solid #d0d5dd; border-radius: .5rem; overflow: hidden; background: #fff; }
+.skl-seg button { border: 0; background: transparent; padding: .35rem .75rem; font: inherit; font-size: .85rem; cursor: pointer; color: #1d2d3e; display: flex; align-items: center; }
+.skl-seg button + button { border-left: 1px solid #e5e5e5; }
+.skl-seg button.on { background: #1d2d3e; color: #fff; }
+.skl-seg button.on ui5-icon { color: #fff; }
+.skl-cnt { color: #556b82; font-size: .85rem; }
+.skl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 1rem; }
+.skl-card { display: flex; flex-direction: column; gap: .5rem; background: #fff; border: 1px solid #e5e5e5; border-radius: .75rem; padding: 1rem; text-decoration: none; color: inherit; transition: box-shadow .15s, border-color .15s; }
+.skl-card:hover { border-color: #0070f2; box-shadow: 0 2px 10px rgba(0, 0, 0, .08); }
+.skl-ch { display: flex; justify-content: space-between; gap: .5rem; align-items: flex-start; }
+.skl-pub { display: flex; align-items: center; gap: .35rem; font-size: .8rem; color: #556b82; }
+.skl-pub ui5-icon { width: .85rem; height: .85rem; }
+.skl-card p { margin: 0; font-size: .85rem; color: #354a5f; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.skl-tags { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: auto; }
+.skl-tag { font-size: .72rem; padding: .1rem .5rem; border-radius: 1rem; background: #eef1f4; color: #354a5f; }
+.skl-tag.k { background: #e8f1fe; color: #0057d2; }
+.skl-tag.ins { background: #e6f4ea; color: #256f3a; }
+.skl-tag.mine { background: #fff3cd; color: #845b00; }
+.skl-tag.err { background: #fdeaea; color: #aa0808; }
+.skl-trust { display: inline-flex; align-items: center; gap: .25rem; font-size: .72rem; font-weight: 600; padding: .1rem .5rem; border-radius: 1rem; white-space: nowrap; }
+.skl-trust ui5-icon { width: .8rem; height: .8rem; color: inherit; }
+.skl-t-ok { background: #e6f4ea; color: #256f3a; }
+.skl-t-info { background: #e8f1fe; color: #0057d2; }
+.skl-t-none { background: #f2f2f2; color: #556b82; }
+.skl-list { background: #fff; border: 1px solid #e5e5e5; border-radius: .75rem; overflow: hidden; }
+.skl-row { display: grid; grid-template-columns: 16rem 7rem 9rem 1fr 9rem; gap: .75rem; padding: .6rem 1rem; text-decoration: none; color: inherit; font-size: .85rem; border-top: 1px solid #eee; align-items: center; }
+.skl-row.head { border-top: 0; background: #f5f6f7; font-weight: 600; }
+.skl-row:not(.head):hover { background: #f5f9ff; }
+.skl-rd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #556b82; }
+.skl-empty { color: #556b82; padding: 2rem 0; }
+.skl-mysubs { margin-top: 2rem; background: #fff; border: 1px solid #e5e5e5; border-radius: .75rem; padding: 1rem; }
+.skl-mysubs h3 { margin: 0 0 .5rem; }
+.skl-sub-row { display: flex; gap: .75rem; align-items: center; padding: .35rem 0; font-size: .85rem; }
+.skl-back { display: inline-flex; align-items: center; gap: .25rem; text-decoration: none; color: #0070f2; font-size: .85rem; margin-bottom: .75rem; }
+.skl-dh { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.skl-desc { font-size: 1rem; color: #354a5f; max-width: 60rem; }
+.skl-out { color: #354a5f; }
+.skl-cols { display: grid; grid-template-columns: 1fr 20rem; gap: 1.25rem; margin-top: 1rem; align-items: start; }
+.skl-box { background: #fff; border: 1px solid #e5e5e5; border-radius: .75rem; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+.skl-box h3 { margin: 0 0 .75rem; font-size: 1rem; }
+.skl-im { border-top: 1px solid #eee; padding: .75rem 0; }
+.skl-im:first-of-type { border-top: 0; padding-top: 0; }
+.skl-im h4 { margin: 0 0 .25rem; }
+.skl-im p { margin: 0 0 .5rem; font-size: .85rem; color: #556b82; }
+.skl-cmd { background: #1d2d3e; color: #e8f1fe; padding: .6rem .8rem; border-radius: .4rem; font-size: .8rem; white-space: pre-wrap; margin: 0 0 .35rem; }
+.skl-done { display: flex; gap: .4rem; align-items: center; color: #256f3a; font-size: .85rem; }
+.skl-meta { display: grid; grid-template-columns: 7.5rem 1fr; gap: .35rem .5rem; margin: 0 0 .75rem; font-size: .85rem; }
+.skl-meta dt { color: #556b82; }
+.skl-meta dd { margin: 0; }
+.skl-chk { display: flex; gap: .6rem; align-items: center; margin-top: .75rem; padding: .5rem .75rem; border-radius: .5rem; font-size: .8rem; }
+.skl-chk div { display: flex; flex-direction: column; }
+.skl-c-ok { background: #e6f4ea; } .skl-c-warn { background: #fff3cd; } .skl-c-err { background: #fdeaea; }
+.skl-search input, .skl-search input:focus { border: 0 !important; box-shadow: none !important; padding: 0; height: auto; }

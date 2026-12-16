@@ -428,7 +428,7 @@
     const l = B().docAnalyses;
     return wrap(crumbs2({ label: 'Document Grounding' }) + learn('A <b>document analysis</b> connects an SAP AI Core destination (property <span class="mono">sap-joule-studio-document-grounding-ai-core = true</span>) and an object store destination (AWS S3 or Microsoft SharePoint, property <span class="mono">sap-joule-studio-document-grounding-object-store = true</span>). <b>Simple</b> creates the resource group and pipeline in AI Core for you; <b>Advanced</b> lets you pick existing ones. Agents then use it through a Documents tool.', 'docs') +
       `<div class="ct-card">${lhead('Document Analyses', l.length, null, `<ui5-button design="Emphasized" data-cb="${cb(addAnalysis)}">Add</ui5-button>`, { sort: false })}` +
-      table([{ h: 'Name', f: a => `<b>${esc(a.name)}</b>` }, { h: 'Description', f: a => esc(a.desc) }, { h: 'Type', f: a => esc(a.type) }, { h: 'Environments', f: a => esc(a.envs) }, { h: 'Status', f: a => `<span data-cb="${cb(el => statusPop(el, a))}" style="cursor:pointer">${badge(a.status, a.status === 'Ready' ? 'ok' : a.status === 'Error' ? 'err' : 'warn')}</span>` }, { h: 'Modified Date', f: a => fmt(a.at) }, { h: 'Actions', w: '6rem', f: a => `<ui5-button design="Transparent" icon="overflow" tooltip="Actions" data-cb="${cb(el => showMenu(el, [{ label: 'Status Details', fn: () => statusPop(el, a) }, { label: 'Delete', icon: 'delete', fn: () => confirmDlg('Delete Document Analysis', `Delete ${esc(a.name)}? Agents that use it lose their documents tool.`, () => { B().docAnalyses = l.filter(x => x !== a); commit('Deleted'); }, 'Delete', true) }]))}"></ui5-button>` }], l, { empty: 'No document analyses' }) + '</div>');
+      table([{ h: 'Name', f: a => `<b>${esc(a.name)}</b>` }, { h: 'Description', f: a => esc(a.desc) }, { h: 'Type', f: a => esc(a.type) }, { h: 'Environments', f: a => esc(a.envs) }, { h: 'Status', f: a => `<span data-cb="${cb(el => statusPop(el, a))}" style="cursor:pointer">${badge(a.status, /^(Ready|Completed)$/.test(a.status) ? 'ok' : a.status === 'Error' ? 'err' : 'warn')}</span>` }, { h: 'Modified Date', f: a => fmt(a.at) }, { h: 'Actions', w: '6rem', f: a => `<ui5-button design="Transparent" icon="overflow" tooltip="Actions" data-cb="${cb(el => showMenu(el, [{ label: 'Status Details', fn: () => statusPop(el, a) }, { label: 'Delete', icon: 'delete', fn: () => confirmDlg('Delete Document Analysis', `Delete ${esc(a.name)}? Agents that use it lose their documents tool.`, () => { B().docAnalyses = l.filter(x => x !== a); commit('Deleted'); }, 'Delete', true) }]))}"></ui5-button>` }], l, { empty: 'No document analyses' }) + '</div>');
   }
   function statusPop(el, a) {
     const pop = document.createElement('ui5-popover'); pop.headerText = 'Status details';
@@ -443,8 +443,9 @@
       { title: 'AI Core Destination', fields: [{ name: 'ai', label: 'AI Core Destination', type: 'select', req: true, options: aiD.length ? aiD.map(x => x.name) : [], hint: aiD.length ? '' : 'No destination has sap-joule-studio-document-grounding-ai-core = true. Add the property in the BTP cockpit (Build-Dev or AI-Dev → Destinations).' }, { name: 'rg', label: 'Resource Group', type: 'select', show: v => v.type === 'Advanced', options: S.ai.rgs.map(r => r.id) }] },
       { title: 'Object Store Destination', fields: [{ name: 'os', label: 'Object Store Destination', type: 'select', req: true, options: osD.map(x => x.name), hint: osD.length ? '' : 'No destination has sap-joule-studio-document-grounding-object-store = true. Create an AWS S3 or SharePoint destination with that property.' }, { name: 'envs', label: 'Environments', type: 'select', value: 'All Environments', options: ['All Environments', ...B().envs.map(e => e.name)] }] },
       { title: 'Review', review: true }], submit: 'Add',
-    onSubmit: v => { const t = Date.now(); const a = { name: v.name, desc: v.desc, type: v.type, envs: v.envs, status: 'In Progress', at: t, log: [{ t: 'Check AI Core connection : successful', at: t, ok: true }, { t: 'Checking Resource Group grounding status...', at: t }] }; B().docAnalyses.push(a); commit('Document analysis added');
-      setTimeout(() => { a.log = [a.log[0], { t: 'Checking Resource Group grounding status...', at: t + 2e3, ok: true }, { t: 'Resource group grounding is provisioned.', at: t + 3e3, ok: true }, { t: '1 Pipeline(s) found for resource group grounding', at: t + 4e3, ok: true }, { t: 'Checking status for pipeline', at: t + 5e3, ok: true }, { t: '1 Pipeline status: COMPLETED', at: t + 6e3, ok: true }]; a.status = 'Ready'; save(); if (!$$('.overlay').length) render(); }, 4000); } });
+    onSubmit: v => { const t = Date.now(); const a = { name: v.name, desc: v.desc, type: v.type, envs: v.envs, ai: v.ai, os: v.os, rg: v.rg || '', status: 'Pending', at: t, log: [{ t: 'Check AI Core connection : successful', at: t, ok: true }, { t: 'Checking Resource Group grounding status...', at: t }] }; B().docAnalyses.push(a); commit('Document analysis added');
+      if (window.PR) PR.emit('doc-analysis', { name: a.name, status: a.status });
+      setTimeout(() => SB.indexAnalysis(a, all.find(x => x.name === v.os), t).then(() => { save(); if (window.PR) PR.emit('doc-analysis', { name: a.name, status: a.status, docs: a.docs || [] }); if (!$$('.overlay').length) render(); }), 4000); } });
   }
   const ENT = ['PERSON', 'EMAIL', 'PHONE', 'ADDRESS', 'ORG', 'URL', 'SAP_IDS_INTERNAL', 'SAP_IDS_PUBLIC', 'IBAN', 'NATIONAL_ID', 'PASSPORT', 'DRIVING_LICENSE', 'CREDIT_CARD_NUMBER', 'USERNAME_PASSWORD', 'ETHNICITY', 'GENDER', 'RELIGIOUS_GROUP', 'POLITICAL_GROUP', 'SEXUAL_ORIENTATION', 'TRADE_UNION', 'SENSITIVE_DATA'];
   function orchestration() {
@@ -492,5 +493,49 @@
     destinations: dests, 'mail-server': mailServer, 'sap-cloud-alm': cloudAlm, 'external-authentication': extAuth, agents, 'agent-groups': agentGroups, 'agent-attributes': agentAttrs, 'mass-registrations': massRegs, 'agent-update': agentUpdate, 'external-ip-safelist': ipSafelist,
     'document-grounding': docGrounding, orchestration, 'joule-assistants': jouleAssistants };
   SB.pages.control = ctx => { SB.ensure(); ensure(); const [, id, a, b] = ctx.parts; if (!id) return home(); const f = PAGES[id]; return f ? f(a, b) : wrap(illus('NoData', 'Page not found', '', `<ui5-button data-cb="${cb(() => go(H()))}">Control Tower</ui5-button>`)); };
+  /* ---------- indexing a document analysis: the files in the object store bucket of the destination ---------- */
+  // text of a .docx (word/document.xml inside the zip), unzipped with the browser's DecompressionStream
+  SB.docxText = async b64 => {
+    const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    const dv = new DataView(u.buffer); let eo = -1; for (let i = u.length - 22; i >= Math.max(0, u.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eo = i; break; }
+    if (eo < 0) throw new Error('not a zip file');
+    let p = dv.getUint32(eo + 16, true); const n = dv.getUint16(eo + 10, true);
+    for (let e = 0; e < n; e++) { const meth = dv.getUint16(p + 10, true), csz = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(u.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
+      if (name !== 'word/document.xml') continue;
+      const ds = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true); const data = u.subarray(ds, ds + csz);
+      const xml = meth === 0 ? new TextDecoder().decode(data) : await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+      const dec = x => x.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+      return dec(xml.replace(/<w:tab\/>/g, ' ').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '')).split('\n').map(l => l.trim()).filter(Boolean); }
+    throw new Error('word/document.xml not found');
+  };
+  // chunks of about a section each, prefixed with the document title so that retrieval knows the context
+  SB.chunkLines = lines => { const title = lines[0] || ''; const out = []; let cur = [];
+    const head = l => /^(\d+\.|[^\w\s(]{1,3}\s*\d+\.)\s*\S/.test(l) || /^[^\w\s]{1,3}\s+\d+\./.test(l);
+    const flush = () => { if (cur.length) out.push(`${title}: ${cur.join(' ').replace(/\s+/g, ' ')}`); cur = []; };
+    lines.slice(1).forEach(l => { if ((head(l) && cur.join(' ').length > 60) || cur.join(' ').length > 700) flush(); cur.push(l); }); flush(); return out.length ? out : [title]; };
+  SB.indexAnalysis = async (a, dest, t) => {
+    const log = (x, ok, dt) => a.log.push({ t: x, at: t + (dt || 0), ok });
+    a.log = [a.log[0], { t: 'Checking Resource Group grounding status...', at: t + 2e3, ok: true }, { t: `Resource group ${a.rg || 'grounding'} is provisioned.`, at: t + 3e3, ok: true }];
+    const pr = Object.fromEntries(((dest && dest.props) || []).map(x => [x.k, x.v])); const f = (dest && dest.f) || {}; const bucket = pr.bucket;
+    const K = BAS && BAS.awsKeys ? BAS.awsKeys() : {}; const k = K[f.clientId];
+    if (!dest || !bucket || !k || k.secret !== f.clientSecret || k.bucket !== bucket) {
+      log('1 Pipeline(s) found for resource group ' + (a.rg || 'grounding'), true, 4e3);
+      log(`Pipeline status: FAILED. The object store denied access${bucket ? ` to bucket ${bucket}` : ''}: check access key (clientId), secret (clientSecret) and bucket of destination ${dest ? dest.name : '-'}.`, false, 5e3); a.status = 'Error'; return; }
+    const OS = window.AIC && AIC.os; const objs = OS ? OS.list(bucket, '').filter(o => /\.(docx|txt|md|html?|pdf)$/i.test(o.key)) : [];
+    a.chunks = {}; a.docs = []; const skipped = [];
+    for (const o of objs) { const name = o.key.split('/').pop();
+      try { let lines;
+        if (/\.docx$/i.test(name)) { if (!o.b64) { skipped.push(name); continue; } lines = await SB.docxText(o.b64); }
+        else if (/\.pdf$/i.test(name)) { skipped.push(name); continue; }
+        else lines = String(o.text || '').replace(/<[^>]+>/g, ' ').split('\n').map(l => l.trim()).filter(Boolean);
+        a.chunks[name] = SB.chunkLines(lines); a.docs.push(name); } catch (e) { skipped.push(name); } }
+    SB.daRegister(a);
+    log('1 Pipeline(s) found for resource group ' + (a.rg || 'grounding'), true, 4e3);
+    log(`Indexed ${a.docs.length} document(s) from bucket ${bucket}${a.docs.length ? ': ' + a.docs.join(', ') : ''}${skipped.length ? `. Not indexed in MyBTP: ${skipped.join(', ')}` : ''}`, a.docs.length > 0, 5e3);
+    log('1 Pipeline status: COMPLETED', true, 6e3); a.status = 'Completed';
+  };
+  // the chunks of an analysis made in MyBTP are kept with it; retrieval reads them from LP.orch.DOCS
+  SB.daRegister = a => { const O = typeof LP !== 'undefined' && LP.orch; if (O && O.DOCS && a && a.chunks) Object.entries(a.chunks).forEach(([n, l]) => { O.DOCS[n] = l; }); };
   SB.ctEnsure = ensure; SB.TITLE = TITLE; SB.ctStart = startDlg;
 })();

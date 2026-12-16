@@ -1366,7 +1366,7 @@ test('cockpit html5 applications: latest versions, all versions, business soluti
 });
 
 test('cockpit destinations: create from scratch (validation, auth fields, properties), detail, check connection, duplicate, edit, export, import, service instance, bulk, filter', async (h, p) => {
-  await h.fresh('#/cockpit/sa/sa-build/destinations'); await h.has('All: 15'); await h.has('S4HANA_MOCK'); // 2 seeded, 11 practice destinations of the Joule challenges (sb-s4.js), 2 GTT destinations of the CodeJam (sb-pbk.js)
+  await h.fresh('#/cockpit/sa/sa-build/destinations'); await h.has('All: 16'); await h.has('S4HANA_MOCK'); // 2 seeded, 11 practice destinations of the Joule challenges (sb-s4.js), the currency MCP server of CodeJam 8, 2 GTT destinations of the CodeJam (sb-pbk.js)
   await p.locator('#dsCreate').click(); await h.wait(400); await h.has('From Scratch', 'dlg'); await h.has('Service Instance', 'dlg'); await h.ok('Create'); await h.wait(700);
   await h.has('Create Destination'); await h.has('Unnamed');
   await p.locator('#dsSave').click(); await h.wait(400); await h.expect(await p.locator('ui5-input[data-k="name"][value-state="Negative"]').count() === 1, 'empty name should be flagged');
@@ -3204,6 +3204,96 @@ test('practice: tabular AI orchestration (data lake authorization, Context Regis
   const log = await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm) || sp.terms[sp.terms.length - 1]; return t.lines.map(l => l.t).join('\n'); });
   await h.expect(/MAE \(DELAY_DAYS\)/.test(log) && /Accuracy \(LATE\)/.test(log) && /ORD-000172/.test(log), 'agent report: ' + log.slice(-400));
   open = await prOpen(p, PL); await h.expect(open.length === 0, 'prior labs steps done, open: ' + open);
+});
+test('practice: joule document grounding (aws CLI, Control Tower), CodeJam 8 currency MCP subagent and the AI Skills Library', async (h, p) => {
+  await h.fresh('#/'); await h.go('#/bas/manager'); await h.wait(600);
+  const spId = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id);
+  const term = async (cmd, cwd, w = 1200) => { await p.evaluate(([cmd, cwd]) => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), cmd, cwd), [cmd, cwd]); await h.wait(w); };
+  const log = () => p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm) || sp.terms[sp.terms.length - 1]; return t.lines.map(l => l.t).join('\n'); });
+  const GP = '/home/user/projects/genai-practice', SR = '/home/user/projects/my-ai-skills';
+  // AI Skills Library: browse, install with the CLI, your own skill pushed to GitHub, registered and onboarded
+  const SK = 'ai-skills-library'; await p.evaluate(id => PR.start(id), SK); await h.wait(300);
+  await h.go('#/skills'); await h.wait(800); await h.has('AI Skills Library');
+  await p.locator('#sklCls button[data-v="business"]').click(); await h.wait(300);
+  const nBiz = await p.locator('.skl-card').count(); await h.expect(nBiz > 10 && nBiz < 60, 'business filter: ' + nBiz);
+  await h.go('#/skills/item/' + encodeURIComponent('SAP/ai-skills-library/aicore-admin-resources').replace(/%2F/g, '~')); await h.wait(600);
+  await h.has('AI Core Admin Resources'); await h.has('npx skills add SAP/ai-skills-library --skill aicore-admin-resources');
+  await h.go('#/bas/' + spId); await h.wait(1800);
+  await term('npx skills add SAP/ai-skills-library --skill aicore-admin-resources', GP, 1500);
+  await h.expect(/Installed aicore-admin-resources/.test(await log()), 'npx skills add from the library');
+  await p.evaluate(R => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, R + '/skills/summarize-meeting-notes/SKILL.md', '---\nname: Summarize Meeting Notes\ndescription: Extracts action items, decisions, and open questions from raw meeting notes.\n---\n\n## Instructions\nGiven a block of meeting notes, identify action items, decisions and open questions.\n'); BAS.fs.write(sp, R + '/README.md', '# My AI skills\nAuthor: Practice learner. License: MIT\n'); save(); }, SR);
+  for (const c of ['git init', 'git add .', 'git commit -m "Add summarize-meeting-notes"', 'git remote add origin https://github.com/practice-learner/my-ai-skills.git', 'git push -u origin main']) await term(c, SR, 700);
+  await h.expect(/\[new branch\]\s+main -> main/.test(await log()), 'git push to the own repository');
+  await term('npx skills add practice-learner/my-ai-skills --skill summarize-meeting-notes', GP, 1500);
+  await h.expect(/Installed summarize-meeting-notes/.test(await log()), 'own skill installs from GitHub');
+  await h.go('#/skills'); await h.wait(700); await p.locator('#sklSubmit').click(); await h.wait(500);
+  await h.fill('repo', 'https://github.com/practice-learner/my-ai-skills'); await h.fill('path', 'skills/summarize-meeting-notes'); await h.check('ok');
+  await h.ok('Submit new issue'); await h.wait(6000);
+  await h.expect(await p.evaluate(() => S.skl.subs.some(s => s.status === 'Onboarded')), 'skill onboarded');
+  await p.locator('#sklPub button[data-v="third"]').click(); await p.locator('#sklQ').fill('meeting'); await h.wait(500); await h.has('Summarize Meeting Notes'); await h.has('Community');
+  let open = await prOpen(p, SK); await h.expect(open.length === 0, 'skills library steps done, open: ' + open);
+  // document grounding: object store key, documents with the aws CLI, destinations, Control Tower, agent, test
+  const DG = 'joulestudio-document-grounding'; await p.evaluate(id => PR.start(id), DG); await h.wait(300);
+  const key = await p.evaluate(() => { const sa = S.subaccounts.find(s => s.id === 'sa-ai'); const i = sa.insts.find(x => x.svc === 'objectstore'); const j = Cockpit.keyJson('objectstore', sa); i.keys.push({ name: 'joule-docs-key', created: now(), json: j }); save(); return j; });
+  for (const f of ['guidelines1.docx', 'guidelines2.docx']) { const b64 = fs.readFileSync(path.join(__dirname, '..', 'practice', 'joule-grounding', f)).toString('base64'); await p.evaluate(([f, b64, D]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, D + '/' + f, BAS.BIN + b64); save(); }, [f, b64, GP]); }
+  await h.go('#/bas/' + spId); await h.wait(1500);
+  for (const c of [`aws configure set aws_access_key_id ${key.access_key_id}`, `aws configure set aws_secret_access_key ${key.secret_access_key}`, `aws configure set region ${key.region}`, `aws s3 cp guidelines1.docx s3://${key.bucket}/maintenance/`, `aws s3 cp guidelines2.docx s3://${key.bucket}/maintenance/`, `aws s3 ls s3://${key.bucket}/maintenance/`, 'aws s3 ls s3://genai-practice-bucket/']) await term(c, GP, 500);
+  const al = await log(); await h.expect(/20521 guidelines1\.docx/.test(al) && /AccessDenied/.test(al), 'aws s3 cp and ls (other buckets denied): ' + al.slice(-300));
+  const ai = await p.evaluate(() => Cockpit.keyJson('aicore', S.subaccounts.find(s => s.id === 'sa-ai')));
+  await p.evaluate(([k, ai]) => { const sa = Cockpit.SA('sa-build');
+    sa.dests.push({ name: 'aicore-destination', type: 'HTTP', desc: 'Connection to AI Core', url: ai.serviceurls.AI_API_URL, proxy: 'Internet', auth: 'OAuth2ClientCredentials', f: { clientId: ai.clientid, clientSecret: ai.clientsecret, tokenServiceURL: ai.url + '/oauth/token', tokenServiceURLType: 'Dedicated' }, props: [{ k: 'sap-joule-studio-document-grounding-ai-core', v: 'true' }] });
+    sa.dests.push({ name: 'S3-object-store', type: 'HTTP', desc: 'S3 Object Store', url: 'https://' + k.host, proxy: 'Internet', auth: 'OAuth2ClientCredentials', f: { clientId: k.access_key_id, clientSecret: k.secret_access_key, tokenServiceURL: 'https://' + k.host, tokenServiceURLType: 'Dedicated' }, props: [{ k: 'region', v: k.region }, { k: 'bucket', v: k.bucket }, { k: 'username', v: k.username }, { k: 'type', v: 'S3' }, { k: 'sap-joule-studio-document-grounding-object-store', v: 'true' }] }); save(); }, [key, ai]);
+  for (const n of ['aicore-destination', 'S3-object-store']) { await h.go('#/cockpit/sa/sa-build/destinations/' + n); await h.wait(500); await h.btn('Check Connection'); await h.wait(300); await h.has('established', 'dlg'); await h.btn('Close', h.dlg()); }
+  await h.go('#/build/control/document-grounding'); await h.wait(700); await h.btn('Add'); await h.wait(400);
+  await h.fill('name', 'maintenance-guidelines'); await h.fill('desc', 'Maintenance order guidelines'); await h.ok('Next');
+  await h.select('ai', 'aicore-destination'); await h.ok('Next'); await h.select('os', 'S3-object-store'); await h.ok('Next'); await h.ok('Add'); await h.wait(6000);
+  await h.has('Completed');
+  const pid = await p.evaluate(() => { const pj = SB.newProject('MaintenanceOrder_GROUNDING', 'Joule Agent and Skill', ''); const ag = SB.pa.newArt(pj, 'Joule Agent', 'Maintenance Compliance Agent', 'maintenanceComplianceAgent', 'Helps users understand, assess, and troubleshoot maintenance policies to ensure correct execution');
+    Object.assign(ag, { jv: 2, expertise: 'Help users understand, assess, and troubleshoot the executability of maintenance orders.', instructions: 'This agent is trained to support, validate, and guide users through maintenance orders based on the following two internal documents: Component Management Guidelines in Maintenance Orders; Business Guidelines for Validating Maintenance Order Executability. It behaves like a skilled maintenance planner.',
+      context: '', model: { provider: 'OpenAI', base: 'GPT4o', adv: 'GPT4o', steps: 20, pre: true, post: true }, tools: [{ id: 't1', kind: 'Documents', name: 'Order Validation Documents', desc: 'Internal guidelines required by the agent to validate and guide users through maintenance orders.', da: 'maintenance-guidelines' }], mcp: [], output: { format: 'Text', interpret: true } });
+    pj.artifacts.push(ag); S.build.agentBuilder = { on: true }; save(); return pj.id; });
+  const send = async t => { await p.locator('#jtIn input').fill(t); await p.locator('#jtIn input').press('Enter'); await h.wait(800); };
+  await h.go('#/build/project/' + pid); await h.wait(700); await p.locator('#paTest').click(); await h.wait(400); await h.ok('Continue'); await h.wait(700);
+  await send('Can you give me a short summary of our Maintenance Order Compliance policy, highlighting the main dos and don’ts?'); await h.has('guidelines1.docx');
+  await send('Is it a policy violation to execute or release a maintenance order that is only partially confirmed? Please explain the conditions when this is allowed or not, referencing the policy.'); await h.has('PCNF Partially Confirmed');
+  open = await prOpen(p, DG); await h.expect(open.length === 0, 'document grounding steps done, open: ' + open);
+  await p.locator('#paStopTest').click(); await h.wait(400);
+  // CodeJam 8: the logistics project, the currency agent with the MCP server, as a subagent
+  await h.go('#/build'); await h.wait(500);
+  const lpid = await p.evaluate(() => {
+    const B = S.build; const PA = SB.pa; SB.actEnsure(); const rd = B.actions.find(a => a.id === 'ap-gttr').acts[0]; const wr = B.actions.find(a => a.id === 'ap-gttw').acts[0];
+  const pj=SB.newProject('Logistics Agent 003 ABC','Joule Agent and Skill','');
+    (pj.envVars=pj.envVars||[]).push({ident:'GetFromGTT',type:'Destination',desc:''},{ident:'PostToGTT',type:'Destination',desc:''});
+    const I=n=>'${Skill Inputs › '+n+'}'; const msg=(id,t,type)=>({id,type:'Send Message',name:'m'+id,cfg:{msg:{type:type||'Text',title:'Success',text:t}}});
+    const sk=(name,desc,ins,steps,outs,endMap)=>{const a=PA.newArt(pj,'Joule Skill',name,name.replace(/\s/g,''),desc); Object.assign(a,{ins:ins.map(([n,d,req=true])=>({name:n,ident:n.toLowerCase(),desc:d,req})),outs:outs||[],endMap:endMap||{},vars:[],jv:2,genResp:true,steps}); pj.artifacts.push(a); return a;};
+    const tr=sk('Track Shipment','A skill to track shipments in the GTT System',[['trackingID','Tracking Number']],[{id:'c1',type:'Call Action',name:'getReadquery',cfg:{proj:'ap-gttr',act:rd.id,dest:'GetFromGTT',map:{$filter:"=ConcatenateStrings([\"trackingId eq \", ${Skill Inputs › trackingID}, \"\"], \"'\")"}},ok:[],outs:[]}],
+      [{name:'gttstatus',ident:'gttstatus',type:'String'},{name:'destinationcity',ident:'destinationcity',type:'String'}],{gttstatus:'${getReadquery › eventStatus_code}',destinationcity:'${getReadquery › arrivalLocationId}'});
+    const dl=sk('Get Delayed Shipments','A skill to get all delayed shipments from the GTT system',[],[{id:'d1',type:'Call Action',name:'getReadquery',cfg:{proj:'ap-gttr',act:rd.id,dest:'GetFromGTT',map:{$filter:'delayStatus eq true'}},ok:[],outs:[]}],[{name:'json',ident:'json',type:'Any',list:true}],{json:'${getReadquery › results}'});
+    const cr=sk('Create Shipment','A skill to create shipment or update shipment with ONLY carrier name. During update only carrier is required.',[['shipmentid','Shipment ID'],['srclocation','Source Location'],['destlocation','Destination Location'],['datetime','Pick up Date - Convert this into ISO 8601'],['carrier','Carrier Name',false]],
+      [{id:'w1',type:'Call Action',name:'createshipment',cfg:{proj:'ap-gttw',act:wr.id,dest:'PostToGTT',map:{shipmentNo:I('shipmentid'),departureLocationId:I('srclocation'),arrivalLocationId:I('destlocation'),plannedDepartureDateTime:I('datetime'),actualBusinessTimestamp:I('datetime'),serviceAgentLbnId:I('carrier')}},ok:[],outs:[]},
+       {id:'w2',type:'Check Condition',name:'Is Carrier ID Empty?',cfg:{},branches:[{id:'b1',name:'If',rules:[{l:'Skill Inputs › carrier',op:'is empty',r:''}],steps:[msg('w3','Shipment Id '+I('shipmentid')+' created successfully in GTT','Illustrated Message')]}],def:{steps:[msg('w4','Carrier '+I('carrier')+' has been updated for Shipment '+I('shipmentid'),'Illustrated Message')]}}],
+      [{name:'Created Shipment Id',ident:'createdShipmentId',type:'String'}],{createdShipmentId:I('shipmentid')});
+    const ag=PA.newArt(pj,'Joule Agent','Agent for Logistics','agentForLogistics','An agent to create OR update OR track shipments in GTT system, as well as to offer carrier options for shipments');
+    Object.assign(ag,{jv:2,expertise:'Executes shipment creation and updates, retrieves tracking details, identifies delayed shipments, and presents carrier options according to the corporate Carrier Selection Guide.',
+     instructions:'1. Create Shipment: use the tool "Create Shipment" when the user asks to create a new shipment. If required details are missing, request them from the user by listing only the required fields as a table with their descriptions -- do not ask for carrier. 2. Suggest Carrier Options: use the document "Carrier Selection Guide" to present carriers and prices; then update the shipment with "Create Shipment", all other values remain unchanged. 3. Track Shipment: use the Track Shipment tool. 4. Delayed Shipments: use the Delayed Shipments tool.',
+     context:'',model:{provider:'OpenAI',base:'GPT4o',adv:'GPT4o',steps:20,pre:true,post:true},tools:[{id:'t1',kind:'Joule Skill',name:tr.name,desc:tr.desc,ref:tr.id},{id:'t2',kind:'Joule Skill',name:dl.name,desc:dl.desc,ref:dl.id},{id:'t3',kind:'Joule Skill',name:cr.name,desc:cr.desc,ref:cr.id},{id:'t4',kind:'Documents',name:'Carrier Selection Guide',desc:'Internal guidelines required by the agent to select cheapest carrier based on the costs provided in the document. It covers the carrier selection guide as a table with all possible carriers for the given source and destination location.',da:'carrier-rates'}],mcp:[],output:{format:'Text',interpret:true}});
+    pj.artifacts.push(ag); S.build.agentBuilder={on:true}; save();
+    save(); return pj.id; });
+  await p.evaluate(() => PR.start('joule-studio-codejam-8-subagent-mcp')); await h.wait(300);
+  await p.evaluate(pid => { const pj = S.build.projects.find(x => x.id === pid); const ca = SB.pa.newArt(pj, 'Joule Agent', 'Agent for Converting Currencies', 'agentForConvertingCurrencies', 'An agent for converting currencies and show the value of one currency in another currency');
+    Object.assign(ca, { jv: 2, expertise: 'Converts currency amount to a different currency, and takes precedence over any other way to convert currencies', instructions: 'When asked to convert currency, use the get_latest_base_currency skill from the MCP server', context: 'Please show the currency conversion in a table, with the column headers with the currency abbreviations and the row values the currency amounts.', model: { provider: 'OpenAI', base: 'GPT4o', adv: 'GPT4o', steps: 20, pre: true, post: true }, tools: [], mcp: [], output: { format: 'Text', interpret: true } });
+    pj.artifacts.push(ca); pj.artifacts.filter(a => a.kind === 'Joule Skill').forEach(a => { a.direct = false; }); save(); }, lpid);
+  await h.go('#/build/project/' + lpid); await h.wait(700);
+  await p.evaluate(pid => { const pj = S.build.projects.find(x => x.id === pid); const ca = pj.artifacts.find(a => /Currencies/.test(a.name)); SB.pa.openArt(pj, ca); }, lpid);
+  await h.wait(700); await p.locator('ui5-button', { hasText: 'Add MCP Server' }).first().click(); await h.wait(400);
+  await h.fill('name', 'Currency Conversions'); await h.fill('desc', 'Use this MCP server for converting currencies'); await h.select('dest', 'cap-mcp-convert-currency'); await h.ok('Add'); await h.wait(400); await h.btn('Save'); await h.wait(500);
+  await h.expect(await p.evaluate(pid => { const ca = S.build.projects.find(x => x.id === pid).artifacts.find(a => /Currencies/.test(a.name)); return (ca.mcp || []).some(s => s.dest === 'cap-mcp-convert-currency' && s.tools.includes('get_latest_base_currency')); }, lpid), 'MCP server added with its tool');
+  await p.evaluate(pid => { const pj = S.build.projects.find(x => x.id === pid); const ca = pj.artifacts.find(a => /Currencies/.test(a.name)); const ag = pj.artifacts.find(a => a.name === 'Agent for Logistics'); ag.tools.push({ id: 't5', kind: 'Joule Agent', name: ca.name, desc: ca.desc, ref: ca.id });
+    ag.instructions = ag.instructions.replace(/2\. Suggest Carrier Options:[^.]*\.[^.]*\./, '2. Suggest Carrier Options: If the user asks for carrier suggestions, use the document "Carrier Selection Guide.docx" to present all available carrier options. Display the list of carriers for the user to view as a simple table, displaying only the name of the carrier and the price. If the user asks for the prices in a currency not USD, use the "Convert currencies" agent tool to get the currency conversions and show 2 columns, one for USD and one for the converted currency.'); save(); }, lpid);
+  await h.go('#/build/project/' + lpid); await h.wait(700); await p.locator('#paTest').click(); await h.wait(400); await h.ok('Continue'); await h.wait(700);
+  await send('Suggest the best carriers from SFO to NYC, and show prices in euros');
+  await h.expect(await p.locator('.jt-a .md-t').last().evaluate(t => /Price \(EUR\)/.test(t.innerText) && /1,148\.38/.test(t.innerText)), 'carrier table with EUR column');
+  open = await prOpen(p, 'joule-studio-codejam-8-subagent-mcp'); await h.expect(open.length === 0, 'CodeJam 8 steps done, open: ' + open);
 });
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });

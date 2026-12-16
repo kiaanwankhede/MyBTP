@@ -254,6 +254,80 @@
   });
 
   /* ===================== Joule Work ===================== */
+  /* ===================== phase 6 batch 1: document grounding, CodeJam 8, AI Skills Library ===================== */
+  Object.assign(PR.L, { jgAiDest: 'aicore-destination', jgOsDest: 'S3-object-store', jgOsKey: 'joule-docs-key', jgDa: 'maintenance-guidelines', jgProj: 'MaintenanceOrder_GROUNDING', jgAgent: 'Maintenance Compliance Agent', jgTool: 'Order Validation Documents',
+    cjCur: 'Agent for Converting Currencies', cjMcp: 'cap-mcp-convert-currency', sklRepo: 'my-ai-skills', sklSlug: 'summarize-meeting-notes', sklInstall: 'aicore-admin-resources' });
+  const L6 = PR.L; const m6 = PR.m;
+  const JG = f => `<a href="practice/joule-grounding/${f}" download="${f}">${f}</a>`;
+  const prop = (d, k) => ((d.props || []).find(p => p.k === k) || {}).v;
+  const jgProj = x => x.added('bproj').find(p => p.name === L6.jgProj) || (B().projects || []).find(p => p.name === L6.jgProj && x.visited(new RegExp('^#/build/project/' + p.id)));
+  const jgAgent = x => { const p = jgProj(x); const a = p && (p.artifacts || []).find(y => y.kind === 'Joule Agent' && /maintenance compliance/i.test(y.name)); return a ? { p, a } : null; };
+  const jgDa = () => (B().docAnalyses || []).find(d => d.name === L6.jgDa);
+  PR.tut('joulestudio-document-grounding', {
+    about: `In MyBTP, Joule Studio classic edition and Joule run in the same subaccount ${m6(L6.build || 'Build-Dev')}, so each destination is created once. The documents go into the bucket of an SAP Object Store service key in ${m6('AI-Dev')}; the agent comes from your project of SAP's previous tutorial (joulestudio-agent-create).`,
+    use: [['AI Core destination', `${m6(L6.jgAiDest)} (Build-Dev), from service key ${m6(L6.aicoreKey || 'aicore-practice-key')}`], ['Object store', `service key ${m6(L6.jgOsKey)} of instance ${m6('objectstore')} (AI-Dev), folder ${m6('maintenance/')} of its bucket`], ['S3 destination', `${m6(L6.jgOsDest)} (Build-Dev)`], ['Document analysis', m6(L6.jgDa)], ['Project', `${m6(L6.jgProj)} (Save as New Project from MaintenanceOrder_SKILLS)`], ['Agent and tool', `${m6(L6.jgAgent)} with Documents tool ${m6(L6.jgTool)}`], ['Test', 'your Private environment']],
+    steps: [
+      { t: 'Destination for SAP AI Core', d: `Download ${JG('spba-aicore-destination.json')} and replace the placeholders with the values of service key ${code(L6.aicoreKey || 'aicore-practice-key')} (AI-Dev): ${code('URL')} = serviceurls.AI_API_URL, ${code('clientId')}, ${code('clientSecret')}, ${code('tokenServiceURL')} = url + /oauth/token. In the cockpit (Build-Dev) choose <b>Connectivity › Destinations › Create › From File</b>, upload it, save and choose <b>Check Connection</b>.`,
+        note: `The file sets the additional property ${code('sap-joule-studio-document-grounding-ai-core = true')}: without it the Control Tower does not offer the destination. A placeholder left in the file makes Check Connection fail.`, go: '#/cockpit/sa/sa-build/destinations',
+        ok: x => x.added('sadest').some(o => o.d.name === L6.jgAiDest && prop(o.d, 'sap-joule-studio-document-grounding-ai-core') === 'true') && destCheck(x, new RegExp('^' + L6.jgAiDest + '$')) },
+      { t: 'Put the two documents into the object store', d: `In the cockpit (AI-Dev) open the instance ${code('objectstore')} and create the service key ${code(L6.jgOsKey)}. Download ${JG('guidelines1.docx')} and ${JG('guidelines2.docx')}, upload both into ${code('~/projects/genai-practice')} in Business Application Studio, then in its terminal: ${code('aws configure set aws_access_key_id <access_key_id>')}, ${code('aws configure set aws_secret_access_key <secret_access_key>')}, ${code('aws configure set region <region>')}, and ${code('aws s3 cp guidelines1.docx s3://<bucket>/maintenance/')} (same for guidelines2.docx). ${code('aws s3 ls s3://<bucket>/maintenance/')} lists them.`,
+        note: 'SAP\'s prerequisite only says "documents uploaded to the object store"; the AWS CLI is the usual way to do it. The key reaches only its own bucket (AccessDenied for others).', go: '#/cockpit/sa/sa-ai/instances',
+        ok: x => ['guidelines1.docx', 'guidelines2.docx'].every(f => x.did('aws-s3', e => e.op === 'put' && e.key.endsWith(f))) },
+      { t: 'Destination for the S3 object store', d: `Download ${JG('spba-s3-object-store-destination.json')} and fill it from ${code(L6.jgOsKey)}: ${code('URL')} and ${code('tokenServiceURL')} = https://&lt;host&gt;, ${code('clientId')} = access_key_id, ${code('clientSecret')} = secret_access_key, ${code('region')}, ${code('bucket')}, ${code('username')}. Create it from the file in Build-Dev (name ${code(L6.jgOsDest)}) and choose <b>Check Connection</b>.`,
+        go: '#/cockpit/sa/sa-build/destinations', ok: x => x.added('sadest').some(o => o.d.name === L6.jgOsDest && prop(o.d, 'sap-joule-studio-document-grounding-object-store') === 'true') && destCheck(x, new RegExp('^' + L6.jgOsDest + '$')) },
+      { t: 'Configure document grounding', d: `Lobby › <b>Control Tower › Document Grounding › Add</b>: name ${code(L6.jgDa)}, Next, AI Core destination ${code(L6.jgAiDest)}, Next, object store destination ${code(L6.jgOsDest)}, <b>Add</b>. Wait until the status changes from Pending to <b>Completed</b> (click the status for the details: both documents are indexed).`,
+        note: 'If it ends in Error, the status details say why: usually the access key, secret or bucket of the S3 destination.', go: CT('document-grounding'),
+        ok: () => { const d = jgDa(); return !!d && d.status === 'Completed' && ['guidelines1.docx', 'guidelines2.docx'].every(f => (d.docs || []).includes(f)); } },
+      { t: `Save as a new project: ${L6.jgProj}`, d: `In the lobby open <b>MaintenanceOrder_SKILLS</b> (from the previous tutorial) › <b>Versions</b>, choose <b>⋯ › Save as New Project</b>, name it ${code(L6.jgProj)} and open it.`, note: 'Without the previous tutorial, create a new project of type Joule Agent and Skill with this name.', go: BUILD, ok: x => !!jgProj(x) },
+      { t: `Create the agent ${L6.jgAgent}`, d: `<b>Create › Joule Agent</b>: name ${code(L6.jgAgent)}, description "Helps users understand, assess, and troubleshoot maintenance policies to ensure correct execution". Paste the expertise and instructions from SAP's step 4.`,
+        go: BUILD, ok: x => { const o = jgAgent(x); return !!o && /maintenance orders/i.test(o.a.expertise || '') && (o.a.instructions || '').length > 80; } },
+      { t: `Add the Documents tool ${L6.jgTool}`, d: `In <b>Tools</b> choose <b>Add Tool › Documents</b>: name ${code(L6.jgTool)}, the description from the tutorial, document analysis ${code(L6.jgDa)}. Add, then <b>Save</b>.`,
+        go: BUILD, ok: x => { const o = jgAgent(x); return !!o && (o.a.tools || []).some(t => t.kind === 'Documents' && t.da === L6.jgDa); } },
+      { t: 'Test: summary of the policy', d: 'Choose <b>Test</b>, select your private environment, Continue, and ask "Can you give me a short summary of our Maintenance Order Compliance policy, highlighting the main dos and don’ts?"', go: BUILD,
+        ok: x => ran(x, e => (e.steps || []).some(s => s.tk === 'Documents') && /guidelines[12]\.docx/.test(e.reply || '') && /policy|dos/i.test(e.text), 'test') },
+      { t: 'Test: partially confirmed orders', d: 'Ask "Is it a policy violation to execute or release a maintenance order that is only partially confirmed? Please explain the conditions when this is allowed or not, referencing the policy." The answer cites the status table (PCNF is executable). Stop testing.', go: BUILD,
+        ok: x => ran(x, e => /partially confirmed/i.test(e.text) && /PCNF|Partially Confirmed/.test(e.reply || ''), 'test') },
+    ],
+  });
+
+  const cjLogi = x => { const p = cjProj(x); const a = p && (p.artifacts || []).find(y => y.kind === 'Joule Agent' && /logistics/i.test(y.name)); return a ? { p, a } : null; };
+  const cjCur = x => { const p = cjProj(x); const a = p && (p.artifacts || []).find(y => y.kind === 'Joule Agent' && /convert/i.test(y.name) && /currenc/i.test(y.name)); return a ? { p, a } : null; };
+  PR.tut('joule-studio-codejam-8-subagent-mcp', {
+    about: `${CJ} The instructors also run a CAP application as an MCP server for currency conversion; its destination ${code(L6.cjMcp)} is in Build-Dev and in Control Tower. MyBTP's server answers with fixed practice exchange rates.`,
+    use: [['Project', 'your logistics project from CodeJam 3 to 7'], ['New agent', m6(L6.cjCur)], ['MCP server', `Currency Conversions, destination ${m6(L6.cjMcp)}`], ['Test', 'Private environment, PostToGTT = gttwriteservice, GetFromGTT = gttGetService']],
+    steps: [
+      { t: 'Create the empty agent', d: `In your logistics project choose <b>Overview › Create › Joule Agent</b>: name ${code(L6.cjCur)}, description "An agent for converting currencies and show the value of one currency in another currency".`, go: BUILD, ok: x => !!cjCur(x) },
+      { t: 'Expertise, instructions and additional context', d: 'Paste the three texts of SAP\'s step 2: the expertise (converts currency amounts), the instruction to use <i>get_latest_base_currency</i> from the MCP server, and the additional context (show the conversion as a table).', go: BUILD,
+        ok: x => { const o = cjCur(x); return !!o && /currenc/i.test(o.a.expertise || '') && /get_latest_base_currency/.test(o.a.instructions || '') && /table/i.test(o.a.context || ''); } },
+      { t: 'Add the MCP server', d: `Choose <b>Add MCP Server</b>: name ${code('Currency Conversions')}, description for agent "Use this MCP server for converting currencies", destination ${code(L6.cjMcp)}. The tool count appears (1 tool). Save.`, go: BUILD,
+        ok: x => { const o = cjCur(x); return !!o && (o.a.mcp || []).some(s => s.dest === L6.cjMcp); } },
+      { t: 'Use it as a subagent of Agent for Logistics', d: 'Open <b>Agent for Logistics</b>, choose <b>Add Tool › Joule Agent</b>, select the currency agent, Add, Save.', note: 'Once an agent is a tool of another agent, it cannot be called directly.', go: BUILD,
+        ok: x => { const o = cjLogi(x), c = cjCur(x); return !!o && !!c && (o.a.tools || []).some(t => t.kind === 'Joule Agent' && t.ref === c.a.id); } },
+      { t: 'Change the instructions', d: 'In Agent for Logistics replace the first paragraph under <b>Suggest Carrier Options</b> with SAP\'s new text: show the carriers as a table of name and price and, for another currency, use the "Convert currencies" agent tool and show a USD column and one for the converted currency.', go: BUILD,
+        ok: x => { const o = cjLogi(x); return !!o && /convert currencies/i.test(o.a.instructions || '') && /table/i.test(o.a.instructions || ''); } },
+      { t: 'Test: carriers with prices in euros', d: 'Test the project (private environment, PostToGTT = gttwriteservice, GetFromGTT = gttGetService) and ask "Suggest the best carriers from SFO to NYC, and show prices in euros". In the timeline open the agent node: the logistics agent calls the document tool, then the currency agent, which calls get_latest_base_currency. Stop testing.', go: BUILD,
+        ok: x => ran(x, e => (e.steps || []).some(s => s.tk === 'Joule Agent') && (e.steps || []).some(s => s.tk === 'MCP') && /EUR/.test(e.reply || ''), 'test') },
+    ],
+  });
+
+  const sklRoot = () => `/home/user/projects/${L6.sklRepo}`;
+  const sklFile = rel => { const sp = (S.build && S.build.devSpaces || []).find(s => s.name === (PR.L.devSpace || 'MyDevSpace')); return sp && sp.fs ? sp.fs[sklRoot() + '/' + rel] : undefined; };
+  PR.tut('ai-skills-library', {
+    about: `MyBTP has the AI Skills Library (switcher › AI Skills Library) with the catalog of skills.cloud.sap as of December 2026. Your own skill lives in a GitHub repository that you push from Business Application Studio (${m6(L6.devSpace || 'MyDevSpace')}); MyBTP keeps what you push. Joule Work Desktop is not generally available yet; the CLI works in the BAS terminal.`,
+    use: [['Skill to install', m6(L6.sklInstall)], ['Your repository', `${m6('~/projects/' + L6.sklRepo)}, pushed to https://github.com/&lt;your user&gt;/${esc(L6.sklRepo)}.git`], ['Your skill', `${m6('skills/' + L6.sklSlug + '/SKILL.md')}`]],
+    steps: [
+      { t: 'Browse the library', d: 'Open the AI Skills Library, search by name or tag and narrow the results with <b>Classification</b> (Platform or Business) and <b>Publisher</b> (SAP or Third-Party); toggle grid and list. Open an item: author, category, trust level, tags, license, source repository and related items.', go: '#/skills', ok: x => x.did('skl-view') },
+      { t: `Install ${L6.sklInstall}`, d: `Open ${code('AI Core Admin Resources')}. Option A: <b>Add to Joule Work Desktop</b>. Option C: copy the npx command and run it in the BAS terminal in ${code('~/projects/genai-practice')}; the skill lands in ${code('.agents/skills/' + L6.sklInstall + '/SKILL.md')}.`, go: '#/skills',
+        ok: x => x.did('skl-install', e => e.slug === L6.sklInstall) },
+      { t: 'Create your own skill', d: `In BAS create the folder ${code('~/projects/' + L6.sklRepo)} with ${code('skills/' + L6.sklSlug + '/SKILL.md')}: at the top ${code('name: Summarize Meeting Notes')} and ${code('description: ...')} (between --- lines), then the instructions of SAP's step 4. Add a ${code('README.md')} with the author and the license.`, go: () => go('#/bas/manager'),
+        ok: () => { const md = sklFile(`skills/${L6.sklSlug}/SKILL.md`); const fm = window.SKL && md ? SKL.frontmatter(md) : {}; return !!fm.name && !!fm.description && !!(sklFile('README.md') || sklFile('LICENSE')); } },
+      { t: 'Push it to your public GitHub repository and test it', d: `In ${code('~/projects/' + L6.sklRepo)}: ${code('git init')}, ${code('git add .')}, ${code('git commit -m "Add summarize-meeting-notes"')}, ${code('git remote add origin https://github.com/<your user>/' + L6.sklRepo + '.git')}, ${code('git push -u origin main')}. Test the install from your repository in ${code('~/projects/genai-practice')}: ${code('npx skills add <your user>/' + L6.sklRepo + ' --skill ' + L6.sklSlug)}.`, go: () => go('#/bas/manager'),
+        ok: x => x.did('git-push', e => (e.files || []).includes(`skills/${L6.sklSlug}/SKILL.md`)) && x.did('skl-install', e => e.own && e.slug === L6.sklSlug) },
+      { t: 'Register it in the library', d: `Choose <b>Submit Skills</b> (Register a New Skill): your repository URL, folder ${code('skills/' + L6.sklSlug)}, classification and business outcome. After the review your skill appears with the <b>Community</b> trust level (under Third-Party).`, go: '#/skills',
+        ok: x => x.did('skl-onboard', e => e.slug === L6.sklSlug) },
+    ],
+  });
+
   PR.tut('get-productive-with-joule-work-for-financial-closing-advisor', {
     about: 'Two natural-language turns in Joule Work: name the gap, then describe the agent you want and get a paste-ready intent paragraph for Joule Studio. MyBTP has no live S/4HANA close; Joule Work answers without it, as in most tenants.',
     steps: [

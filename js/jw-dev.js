@@ -58,9 +58,10 @@ window.JW = window.JW || {};
     const s = { id: uid('sol'), v2: 1, name: v.name.trim(), type: v.type, intent: v.intent.trim(), quick: !!v.quick, created: now(), updated: now(), prof: D.pick(v.intent + ' ' + v.name), phase: 0, chat: [], files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] } };
     if (s.type === 'Agent Extension') { const ag = D.AGENTS.find(a => s.intent.toLowerCase().includes(a.name.toLowerCase().replace(/ agent$/, ''))); s.base = ag ? ag.name : (s.prof === 'ap' ? 'AP Invoice Agent' : ''); }
     s.assets = assetsFor(s);
-    st().solutions.unshift(s); return s;
+    st().solutions.unshift(s); emitSol(s, 'create'); return s;
   }
   JW.newSolution = newSolution;
+  function emitSol(s, step) { if (window.PR) PR.emit('jw-sol', { step, sol: s.name, type: s.type, prof: s.prof, quick: !!s.quick, intent: String(s.intent || '').slice(0, 400), qa: (s.qa || []).filter(x => x.a).length, phase: s.phase }); }
 
   /* ---------- generated documents ---------- */
   function idea(s) {
@@ -207,13 +208,13 @@ window.JW = window.JW || {};
     s.pending = 'intent';
     run(s, [step('List Files', 200, 500), step('Write file: intent.md', 400, 800), text('`intent.md` saved.' + (s.quick ? ' Proceeding immediately to the PRD.' : ' Review the intent on the Idea Board. When it looks right, choose **Create Requirement**.'))], () => { applyIntent(s); ui.ph = 'intent'; if (s.quick) createReq(s); }, 'Writing the intent');
   }
-  function applyIntent(s) { s.files['intent.md'] = intentMd(s); s.files['solution.yaml'] = solutionYaml(s); s.phase = Math.max(s.phase, 1); }
+  function applyIntent(s) { s.files['intent.md'] = intentMd(s); s.files['solution.yaml'] = solutionYaml(s); s.phase = Math.max(s.phase, 1); emitSol(s, 'intent'); }
   function createReq(s) {
     if (s.busy) { toast('Joule is still working'); return; }
     s.pending = 'requirement'; if (!s.quick) s.chat.push({ k: 'user', t: 'Create Requirement' });
     run(s, [step('Skill Activated — product-requirements-document', 200, 600), step('Read file: prd-template.md', 60, 200), step('Current Date', 1, 5), step('Write file: product-requirements-document.md', 200, 700), text('`product-requirements-document.md` saved.' + (s.quick ? ' Proceeding immediately to specification.' : ' You can edit it in the view or in the Code tab. Next: **Create Specification**.'))], () => { applyReq(s); if (onSol(s)) go(`${base}/develop/${s.id}/requirement`); if (s.quick) createSpec(s); }, 'Generating the product requirements document');
   }
-  function applyReq(s) { if (!s.files['intent.md']) applyIntent(s); s.files['product-requirements-document.md'] = prdMd(s); s.phase = Math.max(s.phase, 2); }
+  function applyReq(s) { if (!s.files['intent.md']) applyIntent(s); s.files['product-requirements-document.md'] = prdMd(s); s.phase = Math.max(s.phase, 2); emitSol(s, 'requirement'); }
   function createSpec(s) {
     if (s.busy) { toast('Joule is still working'); return; }
     s.pending = 'specification'; if (!s.quick) s.chat.push({ k: 'user', t: 'Create Specification' });
@@ -225,7 +226,7 @@ window.JW = window.JW || {};
     s.files['specification/guidelines-agent.md'] = '# Agent guidelines\n\n- Use the `sap-agent-bootstrap` skill; do not create agent files by hand.\n- Expose the agent card at `/.well-known/agent.json` (A2A).\n- Tools are LangChain `StructuredTool`s with typed inputs.\n';
     s.files['specification/specification.md'] = `# Specification\n\n${s.assets.map(a => `- [${a.name}](${a.name}/specification.md) (${SHORT[a.kind]})`).join('\n')}\n`;
     s.assets.forEach(a => { s.files[`specification/${a.name}/specification.md`] = specMd(a, s); });
-    s.phase = Math.max(s.phase, 3);
+    s.phase = Math.max(s.phase, 3); emitSol(s, 'specification');
   }
   function buildSol(s) {
     if (s.busy) { toast('Joule is still working'); return; }
@@ -237,7 +238,7 @@ window.JW = window.JW || {};
     if (!s.files['specification/specification.md']) applySpec(s);
     const p = prof(s); s.tests = { total: p.tests, passed: p.tests, failed: 0 };
     if (s.type === 'Agent Extension' && !s.ext.post.length && s.assets.some(a => a.kind === 'n8n Workflow')) s.ext.post.push({ name: 'agent_post_hook', wf: s.assets.find(a => a.kind === 'n8n Workflow').name });
-    s.phase = Math.max(s.phase, 5); Object.assign(s.files, codeFiles(s));
+    s.phase = Math.max(s.phase, 5); Object.assign(s.files, codeFiles(s)); emitSol(s, 'solution');
     s.assets.forEach(a => { s.files[`specification/${a.name}/specification.md`] = specMd(a, s); });
   }
   function deploy(s, env) {
@@ -491,7 +492,7 @@ window.JW = window.JW || {};
   function trySend(s, a, t) {
     t = String(t || '').trim(); if (!t) return;
     const msgs = s.tries[a.name]; msgs.push({ r: 'u', t });
-    const r = JW.agentAnswer(s, t); msgs.push({ r: 'a', md: r.md, th: r.th });
+    const r = JW.agentAnswer(s, t); msgs.push({ r: 'a', md: r.md, th: r.th }); if (window.PR) PR.emit('jw-try', { sol: s.name, prof: s.prof, text: t.slice(0, 300), tools: r.tools, reply: String(r.md || '').slice(0, 600) });
     const at = new Date().toISOString().replace('T', ' ').slice(0, 23); s.traces = s.traces || {};
     s.traces[a.name] = [{ name: 'Agent Run', l: 0, ms: r.th + 's', at, attrs: { 'gen_ai.agent.name': 'agent', 'gen_ai.operation.name': 'invoke_agent' } }, { name: 'Create Agent Agent', l: 1, ms: '15ms', at, attrs: { 'gen_ai.agent.name': 'agent', 'gen_ai.operation.name': 'create_agent', 'gen_ai.provider.name': 'langchain' } }, { name: 'Invoke Agent LangGraph', l: 2, ms: (r.th - 1) + 's', at, attrs: { 'gen_ai.request.model': 'sap/anthropic--claude-4.5-sonnet', 'gen_ai.operation.name': 'chat' } }, ...r.tools.map(x => ({ name: x, l: 2, ms: Math.round(20 + Math.random() * 300) + 'ms', at, attrs: { 'gen_ai.tool.name': x, 'gen_ai.operation.name': 'execute_tool' } }))];
     ui.tsel = 0; commit(); setTimeout(() => { const l = $('#jwTryLog'); if (l) l.scrollTop = l.scrollHeight; $('#jwTryIn')?.focus(); }, 50);
