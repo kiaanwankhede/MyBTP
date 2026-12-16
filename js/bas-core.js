@@ -119,7 +119,7 @@
     form({ title: kind === 'file' ? 'New File' : 'New Folder', size: 'sm', intro: `In ${esc(dir.replace(HOME, '~'))}`, fields: [{ name: 'n', label: kind === 'file' ? 'File name' : 'Folder name', req: true, hint: kind === 'file' ? 'You can include folders, for example srv/ai-service.js' : '' }], submit: 'OK',
       onSubmit: v => { const p = FS.resolve(dir, v.n); if (FS.isFile(sp, p) || FS.isDir(sp, p)) return `A file or folder ${v.n} already exists at this location.`; if (kind === 'file') { FS.write(sp, p, ''); sp.ui.open[dir] = true; save(); BAS.openFile(sp, p); } else { FS.mkdir(sp, p); sp.ui.open[dir] = true; commit(); } } });
   }
-  function termRun(sp, cmd, cwd) { let t = (sp.terms || []).find(x => x.id === sp.curTerm && !x.busy); if (!t) t = T.newTerm(sp, cwd || PROJ); if (cwd) t.cwd = cwd; sp.curTerm = t.id; sp.ui.panelOpen = true; sp.ui.panel = 'terminal'; save(); render(); setTimeout(() => T.run(sp, t, cmd), 50); }
+  function termRun(sp, cmd, cwd) { let t = (sp.terms || []).find(x => x.id === sp.curTerm && !x.busy && !x.ask); if (!t) t = T.newTerm(sp, cwd || PROJ); if (cwd) t.cwd = cwd; sp.curTerm = t.id; sp.ui.panelOpen = true; sp.ui.panel = 'terminal'; save(); render(); setTimeout(() => T.run(sp, t, cmd), 50); }
   BAS.termRun = termRun;
   // Explorer > Upload...: files from the computer into the dev space (binary files up to 400 KB are kept as base64)
   BAS.upload = (sp, dir) => {
@@ -263,6 +263,7 @@
     const r = tb.res; let page = '<div class="bx-pad muted">Loading…</div>';
     if (r) {
       if (r.status === 0) page = `<div class="bx-perr"><h2>This site can't be reached</h2><p>${esc(r.body)}</p></div>`;
+      else if (r.body && r.body.__agentPreview && BAS.agentPreview) page = BAS.agentPreview(sp, tb, BAS.serverByUrl(sp, tb.url), r.body.__agentPreview);
       else if (r.body === 'index') { const s = BAS.serverByUrl(sp, tb.url); page = s ? capIndex(s, tb) : '<p>No server</p>'; }
       else if (r.status === 401) page = `<div class="bx-perr"><h2>401 Unauthorized</h2><p>The app is protected by XSUAA. Requests need a JWT: get one with the client credentials of a service key of the XSUAA instance (cf create-service-key, then POST &lt;url&gt;/oauth/token), and send it as <code>Authorization: Bearer &lt;token&gt;</code>, for example from a .http file.</p></div>`;
       else page = `<pre class="bx-pre">${esc(typeof r.body === 'string' ? r.body : JSON.stringify(r.body, null, 2))}</pre>`;
@@ -277,7 +278,7 @@
       <p>These are the paths currently served…</p>
       <h3>Web Applications:</h3><p class="muted">— none —</p>
       <h3>Service Endpoints:</h3>${Object.values(s.M.services).map(sv => `<div class="bx-svc"><div>${link(sv.path + '/', sv.path)} / ${link(sv.path + '/$metadata', '$metadata')}</div><ul>${Object.keys(sv.entities).map(e => `<li>${link(`${sv.path}/${e}`, e)}</li>`).join('')}${Object.values(sv.ops).map(o => o.kind === 'function' ? `<li>${link(`${sv.path}/${o.name}(${o.params.map(p => `${p.name}='${p.name === 'question' || p.name === 'prompt' ? 'What is SAP BTP' : ''}'`).join(',')})`, `${o.name}(…)`)} <span class="muted small">function</span></li>` : `<li>${esc(o.name)} <span class="muted small">action: POST it from a .http file or curl</span></li>`).join('')}</ul></div>`).join('')}
-      <p class="muted small">This is an automatically generated page. You can replace it with a custom ./app/index.html.</p></div>`;
+      ${BAS.capIndexExtra ? BAS.capIndexExtra(s, link) : ''}<p class="muted small">This is an automatically generated page. You can replace it with a custom ./app/index.html.</p></div>`;
   }
 
   /* ---------- Problems ---------- */

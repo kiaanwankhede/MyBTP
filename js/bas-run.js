@@ -49,7 +49,7 @@
     const installed = BAS.installedOf(sp, root);
     if (!installed['@sap/cds']) { err(`[cds] - Error: Cannot find module '@sap/cds'\n\nThe project's dependencies are not installed. Run npm install in ${root.replace(BAS.PROJ + '/', '')}.`); return fin(false); }
     const rel = f => f.replace(root + '/', '');
-    const srv = { id: rtKey(sp, port), sp: sp.id, root, port, profile, watch, term: t.id, files: sp.fs, installed, user: 'anonymous', env: envFile(sp, root), logs: [], log: s => { srv.logs.push(s); T.print(sp, t, s); } };
+    const srv = { id: rtKey(sp, port), sp: sp.id, root, port, profile, watch, term: t.id, files: sp.fs, installed, user: 'anonymous', env: Object.assign(envFile(sp, root), t.env || {}, t.cmdEnv || {}), penv: Object.assign({}, t.cmdEnv || {}), logs: [], log: s => { srv.logs.push(s); T.print(sp, t, s); } };
     t.busy = { name: watch ? 'cds watch' : 'cds serve', server: srv.id, stop: () => BAS.stopServer(sp, port) };
     const lines = [];
     if (watch) lines.push(`cds serve all --with-mocks --in-memory?${profile !== 'development' ? ` --profile ${profile}` : ''}`, 'live reload enabled for browsers', '', '        ___________________________', '');
@@ -58,7 +58,7 @@
       try {
         const M = CAP.model(FS.files(sp, root));
         if (M.errors.length) { M.errors.forEach(e => err(`[ERROR] ${rel(e.message)}`)); if (watch) { out('\nWaiting for some file changes...'); RT[srv.id] = Object.assign(srv, { failed: true }); t.busy = { name: 'cds watch', server: srv.id, stop: () => BAS.stopServer(sp, port) }; BAS.refreshTerm && BAS.refreshTerm(sp, t, true); return; } t.busy = null; return fin(false); }
-        out(`[cds] - loaded model from ${M.files.length + 1} file(s):\n\n${M.files.map(f => '  ' + rel(f)).join('\n')}\n  node_modules/@sap/cds/common.cds\n`);
+        const xf = BAS.capPlugFiles ? BAS.capPlugFiles(srv, M) : []; out(`[cds] - loaded model from ${M.files.length + 1 + xf.length} file(s):\n\n${M.files.map(f => '  ' + rel(f)).concat(xf.map(f => '  ' + f)).join('\n')}\n  node_modules/@sap/cds/common.cds\n`);
         // bindings
         const p = priv(sp, root); const hy = profile === 'hybrid' ? ((p.requires || {})['[hybrid]'] || {}) : {};
         if (Object.keys(hy).length) {
@@ -83,21 +83,23 @@
         else { Object.values(srv.M.entities).forEach(e => { if (srv.D[e.name]._csv) out(`  > init from ${rel(srv.D[e.name]._csv)}`); }); out('/> successfully deployed to in-memory database.\n'); }
         out("[cds] - using auth strategy {\n  kind: 'mocked',\n  impl: 'node_modules/@sap/cds/lib/srv/middlewares/auth/basic-auth'\n}\n");
         out('[cds] - using new OData adapter');
-        Object.values(srv.M.services).forEach(s => out(`[cds] - serving ${s.short} { ${s.impl ? `impl: '${s.impl}', ` : ''}path: '${s.path}' }`));
+        const xp = BAS.capPlug ? BAS.capPlug(srv, out, err) : {};
+        Object.values(srv.M.services).forEach(s => { if (xp[s.name]) { xp[s.name].before.forEach(l => out(l)); out(`[cds] - serving ${s.short} {\n  at: [ ${[s.path].concat(xp[s.name].at).map(x => `'${x}'`).join(', ')} ],\n  decl: '${rel(s.file)}:${xp[s.name].line || 1}'${s.impl ? `,\n  impl: '${s.impl}'` : ''}\n}`); xp[s.name].after.forEach(l => out(l)); } else out(`[cds] - serving ${s.short} { ${s.impl ? `impl: '${s.impl}', ` : ''}path: '${s.path}' }`); });
+        (xp._after || []).forEach(l => out(l));
         srv.ready.then(() => {
           out(`\n[cds] - server listening on { url: 'http://localhost:${port}' }\n[cds] - server launched in: ${(800 + Math.random() * 600).toFixed(3)}ms\n[cds] - [ terminate with ^C ]\n`);
-          RT[srv.id] = srv; BAS.notifyPort && BAS.notifyPort(sp, port); BAS.refreshTerm && BAS.refreshTerm(sp, t, true);
+          RT[srv.id] = srv; BAS.capPlugListen && BAS.capPlugListen(sp, srv); BAS.notifyPort && BAS.notifyPort(sp, port); BAS.refreshTerm && BAS.refreshTerm(sp, t, true);
         }).catch(e => { err(String(e.message)); delete RT[srv.id]; t.busy = null; fin(false); });
       } catch (e) { err(String(e.message)); delete RT[srv.id]; if (watch) { out('\nWaiting for some file changes...'); RT[srv.id] = Object.assign(srv, { failed: true }); t.busy = { name: 'cds watch', server: srv.id, stop: () => BAS.stopServer(sp, port) }; BAS.refreshTerm && BAS.refreshTerm(sp, t, true); return; } t.busy = null; fin(false); }
     }, 60);
   };
-  BAS.stopServer = (sp, port) => { const k = rtKey(sp, port); const s = RT[k]; if (!s) return; delete RT[k]; const t = (sp.terms || []).find(x => x.id === s.term) || (sp.terms || []).find(x => x.busy && x.busy.server === s.id); if (t) { T.print(sp, t, '^C'); t.busy = null; BAS.refreshTerm && BAS.refreshTerm(sp, t, true); } };
+  BAS.stopServer = (sp, port) => { const k = rtKey(sp, port); const s = RT[k]; if (!s) return; delete RT[k]; BAS.capPlugStop && BAS.capPlugStop(sp, s); const t = (sp.terms || []).find(x => x.id === s.term) || (sp.terms || []).find(x => x.busy && x.busy.server === s.id); if (t) { T.print(sp, t, '^C'); t.busy = null; BAS.refreshTerm && BAS.refreshTerm(sp, t, true); } };
   // file saved: cds watch restarts the server of that project
   BAS.onSave = (sp, path) => {
     BAS.servers(sp).filter(s => s.watch && path.startsWith(s.root + '/') && !/\/(node_modules|gen|mta_archives)\//.test(path)).forEach(s => {
       const t = (sp.terms || []).find(x => x.id === s.term) || (sp.terms || []).find(x => x.busy && x.busy.server === s.id); if (!t) return; delete RT[s.id];
       T.print(sp, t, `\n[cds] - restarting... (${path.replace(s.root + '/', '')} changed)\n`);
-      t.busy = null; BAS.startServer(sp, t, s.root, s.profile, s.port, true, () => {});
+      t.busy = null; t.cmdEnv = s.penv || {}; BAS.capPlugStop && BAS.capPlugStop(sp, s); BAS.startServer(sp, t, s.root, s.profile, s.port, true, () => {});
     });
   };
 

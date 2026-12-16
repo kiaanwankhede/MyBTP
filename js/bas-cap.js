@@ -67,7 +67,10 @@
         while ((sm = svcRe.exec(src))) {
           const open = src.indexOf('{', sm.index + sm[0].length - 1); const close = block(src, open); svcRanges.push([sm.index, close]);
           const body = src.slice(open + 1, close); const name = q(sm[2]);
-          const S = M.services[name] = { name, short: sm[2], path: CAP.svcPath(sm[2], (sm[1] || '') + (sm[3] || '')), file, entities: {}, ops: {}, requires: (/@requires\s*:\s*'([^']+)'/.exec(sm[1] || '') || [])[1] || '' };
+          const S = M.services[name] = { name, short: sm[2], path: CAP.svcPath(sm[2], (sm[1] || '') + (sm[3] || '')), file, entities: {}, ops: {}, requires: (/@requires\s*:\s*'([^']+)'/.exec(sm[1] || '') || [])[1] || '', annos: (sm[1] || '') + (sm[3] || ''), mcp: /@mcp\b/.test(sm[1] || ''), agent: /@agent\b/.test(sm[1] || '') };
+          // entities defined inline in the service (cds init --add tiny-sample)
+          { const ieRe = /entity\s+(\w+)\s*\{/g; let ie; while ((ie = ieRe.exec(body))) { const o2 = body.indexOf('{', ie.index + ie[0].length - 1); const c2 = block(body, o2); const full = name + '.' + ie[1];
+            M.entities[full] = { name: full, short: ie[1], ns: name, file, fields: fields(body.slice(o2 + 1, c2), file, src, open + 1 + o2 + 1, types) }; S.entities[ie[1]] = { name: ie[1], base: full, excl: [] }; } }
           body.replace(/entity\s+(\w+)\s+as\s+(?:projection\s+on|select\s+from)\s+([\w.]+)(\s+excluding\s*\{([^}]*)\})?/g, (_, en, base, _x, excl) => { const parts = base.split('.'); let full = base; if (usings[parts[0]]) full = usings[parts[0]] + (parts.length > 1 ? '.' + parts.slice(1).join('.') : ''); S.entities[en] = { name: en, base: full, excl: (excl || '').split(',').map(x => x.trim()).filter(Boolean) }; });
           body.replace(/\b(function|action)\s+(\w+)\s*\(([^)]*)\)\s*(?:returns\s+([^;]+))?;/g, (_, kind, on, params, ret) => {
             S.ops[on] = { kind, name: on, params: params.split(',').map(p => p.trim()).filter(Boolean).map(p => { const [pn, pt] = p.split(':').map(x => x.trim()); return { name: pn, type: pt || 'String' }; }), returns: (ret || '').trim().replace(/^array\s+of\s+/, 'many ') };
@@ -109,7 +112,7 @@
   CAP.db = (M, files, root) => {
     const D = {};
     Object.values(M.entities).forEach(e => {
-      const csvFile = Object.keys(files).find(f => f.startsWith(root + '/') && /\/(db|srv)\/(data|csv)\//.test(f) && (f.endsWith('/' + e.name.replace(/\.(?=[^.]*$)/, '-') + '.csv') || f.endsWith('/' + e.name.replace(/\./g, '-') + '.csv')));
+      const csvFile = Object.keys(files).find(f => f.startsWith(root + '/') && /\/(db|srv)\/(data|csv)\//.test(f) && (f.endsWith('/' + e.name.replace(/\.(?=[^.]*$)/, '-') + '.csv') || f.endsWith('/' + e.name.replace(/\./g, '-') + '.csv') || f.endsWith('/' + e.name + '.csv')));
       D[e.name] = csvFile ? CAP.csv(files[csvFile]).map(r => { const o = {}; e.fields.forEach(f => { if (f.assoc && !f.many) { const fk = f.name + '_' + 'ID'; if (r[fk] !== undefined) o[fk] = /^-?\d+$/.test(r[fk]) ? +r[fk] : r[fk]; } else if (!f.assoc) o[f.name] = r[f.name] !== undefined ? conv(f, r[f.name]) : (f.def !== undefined ? conv(f, f.def) : null); }); if (e.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); return o; }) : [];
       D[e.name]._csv = csvFile || null;
     });
@@ -497,9 +500,10 @@ ${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
     const [pathPart, qs] = url.split('?'); const path = decodeURIComponent(pathPart);
     const q = {}; (qs || '').split('&').filter(Boolean).forEach(p => { const [k, ...v] = p.split('='); q[decodeURIComponent(k)] = decodeURIComponent(v.join('=').replace(/\+/g, ' ')); });
     const M = srv.M; const t0 = performance.now(); if (srv.exec) Query.exec = srv.exec;
-    if (path !== '/' && path !== '' && !/^\/(favicon|\$fiori)/.test(path)) srv.log(`[odata] - ${method} ${url}`);
+    if (path !== '/' && path !== '' && !/^\/(favicon|\$fiori|mcp\/|a2a\/)/.test(path)) srv.log(`[odata] - ${method} ${url}`);
     const done = r => { if (r.status >= 400) srv.log(`[error] - ${r.status} > ${method} ${url}`); r.ms = Math.round(performance.now() - t0 + 3); r.headers = Object.assign({ 'content-type': r.type || 'application/json;odata.metadata=minimal', 'x-correlation-id': guid(), 'odata-version': '4.0' }, r.headers || {}); return r; };
     if (path === '/' || path === '') return done({ status: 200, type: 'text/html', body: 'index' });
+    if (BAS.capProto) { const pr = BAS.capProto(srv, method, path, body, headers, q); if (pr) return done(await pr); }
     const S2 = Object.values(M.services).filter(s => path === s.path || path.startsWith(s.path + '/')).sort((a, b) => b.path.length - a.path.length)[0];
     if (!S2) return done({ status: 404, type: 'text/html', body: `Cannot ${method} ${path}` });
     // authentication (production with xsuaa, or @requires)

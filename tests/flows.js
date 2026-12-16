@@ -3544,6 +3544,76 @@ test('practice: joule studio intent batch 5 (sales assistant v2, performance goa
   await h.go(`#/joule-studio/develop/${s.id}/solution`); await h.wait(500); await h.has('Supplier Disruption Response Agent');
   await done(ID);
 });
+test('practice: CAP MCP and agents (MCP adapter, opencode, MCP inspector, @agent preview, AI Core)', async (h, p) => {
+  await h.fresh('#/bas/manager'); await h.wait(600);
+  const sid = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id); await h.go('#/bas/' + sid); await h.wait(900);
+  const SP = () => 'S.build.devSpaces.find(s => s.name === "MyDevSpace")';
+  const out = async () => basOut(p);
+  const newTerm = async cwd => { await p.evaluate(cwd => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = BAS.term.newTerm(sp, cwd); sp.curTerm = t.id; save(); render(); }, cwd); await h.wait(500); };
+  const curTerm = async n => { await p.evaluate(n => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); sp.curTerm = sp.terms[n].id; save(); render(); }, n); await h.wait(400); };
+  const P = '/home/user/projects';
+  const start = async id => { if (process.env.NOPR) return; await p.evaluate(id => PR.start(id), id); await h.wait(300); await h.go('#/bas/' + sid); await h.wait(700); };
+  const done = async id => { if (process.env.NOPR) return; const open = await prOpen(p, id); await h.expect(open.length === 0, id + ' steps done, open: ' + open); };
+  // 1. add MCP capabilities
+  await start('cap-add-mcp-capabilities');
+  await basTerm(p, 'cd ' + P, 400); await basTerm(p, 'cds init --add tiny-sample,nodejs cap-add-mcp-capabilities', 2500); await basTerm(p, 'code cap-add-mcp-capabilities/', 500);
+  await basTerm(p, 'npm install', 2500); await basTerm(p, 'cds watch', 3500);
+
+  await h.expect((await out()).includes("serving CatalogService { path: '/odata/v4/catalog' }"), 'tiny sample served');
+  await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const f = '/home/user/projects/cap-add-mcp-capabilities/srv/cat-service.cds'; BAS.fs.write(sp, f, '@mcp\n' + sp.fs[f]); save(); BAS.onSave(sp, f); }); await h.wait(3000);
+  await p.focus('#bxTIn'); await p.keyboard.press('Control+C'); await h.wait(400);
+  await basTerm(p, 'npm add @cap-js/mcp', 2500); await basTerm(p, 'DEBUG=mcp cds watch', 3500);
+  let o = await out(); await h.expect(o.includes("[mcp] - Adapter initialized { service: 'CatalogService' }") && o.includes("'/odata/v4/catalog', '/mcp/catalog'") && o.includes('Written OpenCode config'), 'MCP adapter log: ' + o.slice(-900));
+  await h.expect(await p.evaluate(() => !!S.build.devSpaces.find(s => s.name === 'MyDevSpace').fs['/home/user/.config/opencode/opencode.json']), 'opencode config autowired');
+  await p.evaluate(() => BAS.preview(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 'http://localhost:4004/mcp/catalog')); await h.wait(900); await h.has('Method not allowed.');
+  await newTerm(P + '/cap-add-mcp-capabilities'); await basTerm(p, 'opencode', 2500); await h.expect((await out()).includes('1 MCP /status'), 'opencode sees 1 MCP');
+  await basTerm(p, '/status', 1200); await h.expect((await out()).includes('• cds:CatalogService Connected'), 'status connected');
+  await basTerm(p, 'what books are authored by Edgar Allan Poe?', 3500); o = await out(); await h.expect(o.includes("[cql=SELECT title from Books where author = 'Edgar Allan Poe']") && o.includes('- The Raven') && o.includes('- Eleonora'), 'opencode answer: ' + o.slice(-700));
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '198-bas-opencode-cap-mcp.png' });
+  await basTerm(p, '/exit', 500);
+  await done('cap-add-mcp-capabilities');
+  // 2. MCP inspector
+  await start('cap-examine-mcp-startup');
+  await p.evaluate(() => BAS.stopServer(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 4004)); await curTerm(0); await basTerm(p, 'DEBUG=mcp cds watch', 3500); await curTerm(1);
+  await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, '/home/user/projects/cap-add-mcp-capabilities/mcp-servers.json', JSON.stringify({ mcpServers: { 'cds-CatalogService': { type: 'streamable-http', url: 'http://localhost:4004/mcp/catalog' } } }, null, 2)); save(); });
+  await basTerm(p, 'npx @modelcontextprotocol/inspector --tui --catalog mcp-servers.json', 1200); await h.expect((await out()).includes('▶ cds-CatalogService'), 'catalog listed');
+  await basTerm(p, 'c', 2000); o = await out(); await h.expect(o.includes('Name: CatalogService') && o.includes('Always use the `describe` tool'), 'connected info: ' + o.slice(-600));
+  await basTerm(p, 'n', 800); o = await out(); await h.expect(o.includes('"method": "initialize"') && o.includes('GET  405'), 'network tab');
+  await basTerm(p, 'p', 800); await basTerm(p, 'tools/list', 800); await h.expect((await out()).includes('tools/list (request)'), 'protocol tab');
+  await basTerm(p, 't', 800); await basTerm(p, 'query', 600); await basTerm(p, '', 600); await basTerm(p, 'select from Books { toupper(title), author }', 2000);
+  o = await out(); await h.expect(o.includes('THE RAVEN') && o.includes('structuredContent'), 'query result: ' + o.slice(-800));
+  await basTerm(p, 'q', 500);
+  await done('cap-examine-mcp-startup');
+  await p.evaluate(() => BAS.stopServer(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 4004)); await h.wait(500);
+  // 3. CAP-level agent
+  await start('cap-create-agent');
+  await basTerm(p, 'cd ' + P, 400); await basTerm(p, 'cds init --add tiny-sample,nodejs cap-create-agent', 2500); await basTerm(p, 'code cap-create-agent/', 500);
+  await basTerm(p, 'npm add @cap-js/agents@0.9.8', 3000); await basTerm(p, 'npm info @cap-js/agents dependencies', 800); await h.expect((await out()).includes("'@a2a-js/sdk': '^0.3.12'"), 'npm info deps');
+  await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const f = '/home/user/projects/cap-create-agent/srv/cat-service.cds'; BAS.fs.write(sp, f, '@agent\n' + sp.fs[f]); save(); });
+  await basTerm(p, 'DEBUG=agents cds watch', 3500); o = await out();
+  await h.expect(o.includes("'/odata/v4/catalog', '/a2a/catalog'") && o.includes('node_modules/@cap-js/agents/srv/entities.cds') && o.includes('Failed loading Claude settings'), 'agents start log: ' + o.slice(-1200));
+  const sp4 = 'http://localhost:4004';
+  await p.evaluate(u => BAS.preview(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), u), sp4); await h.wait(1000); await h.has('Agents:'); await h.has('Agent Card');
+  await p.locator('.bx-plink', { hasText: 'Agent Card' }).click(); await h.wait(900); await h.has('Data Query'); await h.has('Show me all Books');
+  await p.evaluate(() => BAS.stopServer(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 4004)); await h.wait(400);
+  await basTerm(p, 'cds_requires_llm_kind=mock cds watch', 3500); await h.expect((await out()).includes("impl: '@cap-js/agents/lib/models/mock'"), 'mock llm');
+  const ask = async (q, w = 1500) => { await p.evaluate(u => BAS.preview(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), u), sp4 + '/a2a/catalog'); await h.wait(900); await p.locator('#bxAgIn input').fill(q); await p.locator('#bxAgSend').click(); await h.wait(w); };
+  await ask('Hello agent'); await h.has('mock response');
+  await done('cap-create-agent');
+  await p.evaluate(() => BAS.stopServer(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 4004)); await h.wait(400);
+  // 4. connect the agent to AI Core
+  await start('cap-connect-agent-to-llm');
+  await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, '/home/user/projects/cap-create-agent/.env', 'cds.requires.llm.kind=aicore\ncds.requires.llm.resourceGroup=default\n'); save(); });
+  await basTerm(p, 'cds watch', 3500); await h.expect((await out()).includes("resourceGroup: 'default'"), 'aicore llm config');
+  await ask('Show me all Books'); await h.has('Could not find service credentials for AI Core');
+  await p.evaluate(() => BAS.stopServer(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 4004)); await h.wait(400);
+  const KJ = await PRAC_KEY(p); await p.evaluate(kj => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, '/home/user/projects/cap-create-agent/sk.json', typeof kj === 'string' ? kj : JSON.stringify(kj, null, 2)); save(); }, KJ);
+  await basTerm(p, 'export AICORE_SERVICE_KEY="$(jq -c . sk.json)"', 600); await basTerm(p, 'echo $AICORE_SERVICE_KEY', 500); await h.expect((await out()).includes('"clientid"'), 'key exported');
+  await basTerm(p, 'cds watch', 3500);
+  await ask('What books are authored by Edgar Allan Poe?', 2000); await h.has('The Raven'); await h.has('Eleonora');
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '199-bas-cap-agent-preview-aicore.png' });
+  await done('cap-connect-agent-to-llm');
+});
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

@@ -4276,3 +4276,12 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .pr-pre{white-space:pre-wrap;word-break:break-word;font-size:.75rem;line-height:1.4;font-family:var(--sapFontFamilyMono,monospace);background:var(--sapList_HeaderBackground,#f5f6f7);padding:.4rem .5rem;border-radius:.25rem;margin:.35rem 0}
 .jw-npl{margin-top:.5rem;max-height:20rem;overflow:auto}.jw-npi{display:flex;flex-direction:column;gap:.1rem;padding:.5rem .6rem;border-radius:.375rem;cursor:pointer}.jw-npi:hover{background:var(--sapList_Hover_Background,#eef3fa)}
 .jw-set{display:flex;min-height:16rem;width:44rem}.jw-setn{display:flex;flex-direction:column;gap:.25rem;padding:1rem;border-right:1px solid var(--sapGroup_TitleBorderColor,#ddd);min-width:9rem}.jw-setn a{cursor:pointer;padding:.4rem .6rem;border-radius:.375rem}.jw-setn a.on{background:var(--sapList_SelectionBackgroundColor,#e8f2ff);font-weight:600}.jw-setb{padding:1rem 1.5rem;flex:1}
+/* CAP-level agent Preview (cap-mcp.js) */
+.cap-ag{display:flex;flex-direction:column;height:100%;min-height:24rem;max-width:52rem;margin:0 auto;padding:1rem;gap:.6rem}
+.cap-agh{border-bottom:1px solid var(--sapList_BorderColor,#ddd);padding-bottom:.4rem}
+.cap-agm{flex:1;overflow:auto;display:flex;flex-direction:column;gap:.5rem}
+.cap-agb{align-self:flex-start;max-width:80%;background:#f2f4f7;border-radius:.6rem;padding:.5rem .75rem;font-size:.875rem}
+.cap-agb.me{align-self:flex-end;background:#dbeaff}
+.cap-agb.err{background:#ffeaea;color:#aa0808}
+.cap-agt{margin-top:.35rem;font-family:monospace;font-size:.75rem;color:#556b82}
+.cap-agi{display:flex;gap:.5rem}
