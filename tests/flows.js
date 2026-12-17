@@ -4571,6 +4571,53 @@ test('practice: evaluation with grounding in AI Launchpad (S3 generic secret, pi
   await evalClean(h, p, open);
 });
 
+test('practice: prompt optimization in AI Launchpad (uploaded dataset, template, JSON_Match job, logs, adapted template, run scores)', async (h, p) => {
+  const slug = 'ai-core-genaihub-prompt-optimization'; const open = () => prOpen(p, slug);
+  await h.fresh('#/launchpad');
+  await p.evaluate(slug => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; if (!S.ai.osSecrets.some(s => s.name === 'default' && (s.rg || 'default') === 'default')) S.ai.osSecrets.push({ name: 'default', rg: 'default', type: 'S3', bucket: 'genai-practice-bucket', path: '', endpoint: 's3-eu-central-1.amazonaws.com', region: 'eu-central-1', created: new Date().toISOString() }); save(); PR.start(slug, 'lp'); }, slug); await h.wait(500);
+  await h.go('#/launchpad/os'); await h.wait(400);
+  let o = await open(); await h.expect(o[0] === 'Upload the dataset as artifact facility-train', 'workspace and secret done, open: ' + o.join('|'));
+  // upload the practice file as artifact
+  const data = await p.evaluate(() => PY_FILE('facility-train.json'));
+  await h.go('#/launchpad/optimizations?tab=artifacts'); await h.wait(500); await h.btn('Add'); await h.wait(500);
+  await p.locator('ui5-dialog[open] .a-scen').click(); await h.wait(300); await p.locator('ui5-menu-item[text="genai-optimizations"]').click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .a-name input').fill('facility-train'); await p.locator('ui5-dialog[open] .a-desc input').fill('Dataset for facility prompt optimization');
+  await p.locator('ui5-dialog[open] .a-os').click(); await h.wait(300); await p.locator('ui5-option', { hasText: /^default$/ }).filter({ visible: true }).first().click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .a-sub input').fill('datasets'); await h.wait(200);
+  await p.locator('ui5-dialog[open] .a-file input[type="file"]').setInputFiles({ name: 'facility-train.json', mimeType: 'application/json', buffer: Buffer.from(data) }); await h.wait(600);
+  await h.ok('Add'); await h.wait(700);
+  o = await open(); await h.expect(o[0] === 'Create the prompt template facility-json-template', 'artifact uploaded, open: ' + o.join('|'));
+  // template with system and user messages
+  await h.go('#/launchpad/prompts'); await h.wait(500); if (await p.locator('ui5-dialog[open]', { hasText: 'Information notice' }).count()) { await h.ok('Dismiss'); await h.wait(300); }
+  await p.locator('.pm-create').filter({ visible: true }).first().click(); await h.wait(700);
+  await p.locator('.pe-blk[data-i="0"] ui5-textarea textarea').fill('Read this facility e-mail:\n{{?input}}\nReply only with JSON: urgency (high, medium, low), sentiment (positive, neutral, negative) and categories (true or false for each category).'); await h.wait(300);
+  await p.locator('.pe-save').click(); await h.wait(500);
+  const combo = async (n, v) => { const i = h.dlg().locator(`ui5-combobox[name="${n}"] input`); await i.fill(v); await i.press('Enter'); await h.wait(350); };
+  await combo('scenario', 'genai-optimizations'); await combo('name', 'facility-json-template'); await combo('version', '1.0.0'); await h.ok('Save'); await h.wait(400);
+  await h.go('#/launchpad/prompts'); await h.wait(500);
+  o = await open(); await h.expect(o[0] === 'Create the optimization job', 'template done, open: ' + o.join('|'));
+  // the job
+  await h.go('#/launchpad/optimizations/new/optimization'); await h.wait(600);
+  await p.locator('.op-tpl').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-tid]', { has: p.locator('.pm-nm', { hasText: /^facility-json-template$/ }) }).first().click(); await h.wait(400);
+  await p.locator('.op-origin').click(); await h.wait(600); await p.locator('ui5-dialog[open] .mb-card').filter({ hasText: 'GPT-4o' }).filter({ hasNotText: /mini/i }).first().click(); await h.wait(500);
+  await p.locator('.op-targets').evaluate(el => el.dispatchEvent(new CustomEvent('value-help-trigger'))); await h.wait(500);
+  await p.locator('ui5-dialog[open] .lp-search input').fill('Gemini 2.5 Pro'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); await p.locator('ui5-dialog[open] .ok').click(); await h.wait(400);
+  await p.locator('.op-ds').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'facility-train' }).first().click(); await h.wait(400);
+  await p.locator('.op-file input').fill('facility-train.json'); await h.wait(200);
+  await h.btn('Next'); await h.wait(500); await p.locator('.op-mcards.pick .op-mcard', { hasText: 'JSON_Match' }).click(); await h.wait(300);
+  await h.btn('Next'); await h.wait(500); await h.expect((await p.locator('.op-mn').getAttribute('value')) === 'facility-json-template-gemini-2_5-pro', 'adapted name');
+  await h.btn('Review'); await h.wait(400); await h.btn('Create'); await h.wait(800);
+  let st = await h.state(); const jj = st.ai.op.jobs.filter(x => x.kind === 'optimization' && x.cfg.tpl === 'facility-json-template').pop();
+  o = await open(); await h.expect(o[0] === 'Follow the execution and its logs', 'job created, open: ' + o.join('|') + ' ' + JSON.stringify(jj && [jj.cfg.origin, jj.cfg.targets, jj.cfg.metric, jj.cfg.file, jj.rg]));
+  await h.wait(17500); st = await h.state(); const j = st.ai.op.jobs.find(x => x.id === jj.id); await h.expect(j.status === 'COMPLETED', 'job completed: ' + j.status);
+  await h.go('#/launchpad/executions/' + j.id); await h.wait(600); await h.tab('Logs'); await h.wait(500);
+  o = await open(); await h.expect(o[0] === 'Find the adapted prompt template', 'logs seen, open: ' + o.join('|'));
+  const t = st.ai.templates.find(x => x.name === 'facility-json-template-gemini-2_5-pro'); await h.expect(!!t, 'adapted template saved');
+  await h.go('#/launchpad/prompts/t/' + t.tid); await h.wait(600);
+  const run = st.ai.op.runs.find(r => r.jobId === j.id && !r.parent); await h.go('#/launchpad/optimizations/run/' + run.id); await h.wait(600); await h.has('Baseline Scores');
+  o = await open(); await h.expect(o.length === 0, 'all steps done, open: ' + o.join('|'));
+});
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

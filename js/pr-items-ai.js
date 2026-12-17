@@ -388,16 +388,42 @@
       ['Dataset artifact', `${m(QE.art)} in ${m(QG.rg)}, URL ${m(`ai://${QG.os}/${QG.folder}`)}`], ['Orchestration configuration', `${m(QG.oc)}, scenario ${m(EVS)}, grounding input ${m('topic')}, output ${m('groundingOutput')}`], ['Metrics', QG.mets.map(m).join(', ')]],
     paths: { lp: { label: 'SAP AI Launchpad', steps: groundEvalLp() }, py: { label: 'Python', disabled: CODE_LATER, steps: [] } },
   });
+  // Prompt optimization (ai-core-genaihub-prompt-optimization), SAP AI Launchpad option: workspace, object store secret default, dataset
+  // artifact facility-train (upload), template facility-json-template, optimization job (baseline, origin, target, dataset, JSON_Match,
+  // adapted template name), execution and logs in ML Operations, adapted template in Prompt Management, run details
+  const QO = { os: 'default', bucket: QE.bucket, sub: 'datasets', file: 'facility-train.json', art: 'facility-train', desc: 'Dataset for facility prompt optimization', tpl: 'facility-json-template', ver: '1.0.0', origin: 'gpt-4o', target: 'gemini-2.5-pro', metric: 'JSON_Match' };
+  const SCO = 'genai-optimizations';
+  const qoAdapted = () => `${QO.tpl}-gemini-2_5-pro`;
+  const qoJobs = x => x.added('opjob').filter(j => j.kind === 'optimization' && j.rg === L.rg && j.cfg.tpl === QO.tpl);
+  const qoJobOk = j => { const a = LP.op && LP.op.artById(j.cfg.ds); return a && a.name === QO.art && j.cfg.file === QO.file && j.cfg.metric === QO.metric && String(j.cfg.origin || '').startsWith(QO.origin + '@') && (j.cfg.targets || []).some(t => t.startsWith(QO.target + '@')); };
+  const qoDone = x => qoJobs(x).filter(qoJobOk).filter(j => j.status === 'COMPLETED');
+  const promptOptLp = () => [
+    { t: 'Open your workspace and the resource group', d: `In <b>Workspaces</b> select the connection ${m(L.conn)} (or ${m(L.connSeed)}) and the resource group ${m(L.rg)}. Its orchestration deployment must be <b>Running</b> (ML Operations › Deployments); the optimizer calls the models through it.`,
+      go: LPH('workspaces'), ok: () => { const a = S.ai || {}; return !!(a.conn && a.rg === L.rg && orchRunning(L.rg)); } },
+    { t: `Check the object store secret ${QO.os}`, d: `Open <b>SAP AI Core Administration › Object Store Secrets</b> in ${m(L.rg)}. If there is no ${m(QO.os)}, choose <b>Add</b>: Name ${code(QO.os)}, Type <b>Amazon S3</b>, Path Prefix empty, Bucket ${code(QO.bucket)}, Endpoint ${code('s3-eu-central-1.amazonaws.com')}, Region ${code('eu-central-1')}, AWS Access Key ID ${code(L.awsKey || 'AKIAMYBTPPRACTICE01')}, AWS Secret Access Key ${code(L.awsSecret || 'practice-secret-key')}. The optimizer writes its results through this secret.`,
+      go: LPH('os'), ok: x => ((S.ai || {}).osSecrets || []).some(s2 => s2.name === QO.os && (s2.rg || 'default') === L.rg) && x.visited(/^#\/launchpad\/os/) },
+    { t: `Upload the dataset as artifact ${QO.art}`, d: `<a href="#" onclick="PY_SAMPLE('${QO.file}');return false">Download ${esc(QO.file)}</a>: 30 facility support e-mails, each with ${code('fields.input')} (the e-mail) and ${code('answer')} (the expected JSON with urgency, sentiment and categories). Then open <b>Generative AI Hub › Optimizations</b>, tab <b>Artifacts</b>, <b>Add</b>: Registration Mode <b>Upload File</b>, Select Scenario ${code(SCO)}, Name ${code(QO.art)}, Description ${code(QO.desc)}, Select Object Store ${code(QO.os)}, Sub-folder path ${code(QO.sub)}, Select file ${m(QO.file)}. Optional label ${code('prompt-optimization')} = ${code('true')}. Choose <b>Add</b>.`,
+      note: 'Upload File needs the role genai_manager or custom_evaluation; without it, put the file into the bucket yourself and use Existing URL. The optimizer needs 25 to 200 examples.', go: LPH('optimizations?tab=artifacts'),
+      ok: x => x.added('opart').some(a => a.name === QO.art && a.scenario === SCO && a.rg === L.rg && (a.files || []).some(f => f.path === QO.file)) },
+    { t: `Create the prompt template ${QO.tpl}`, d: `Open <b>Prompt Management</b>, tab <b>Templates</b>, <b>Create</b>. In <b>Message Blocks</b> add a <b>System</b> message (for example ${code('You sort facility service e-mails.')}) and a <b>User</b> message of your own that contains ${code('{{?input}}')} and asks for JSON with ${code('urgency')} (high, medium, low), ${code('sentiment')} (positive, neutral, negative) and ${code('categories')} (true or false for each of the ten categories in the dataset), and nothing else. <b>Save</b>: Scenario ${code(SCO)}, Name ${code(QO.tpl)}, Version ${code(QO.ver)}.`,
+      note: 'The variable must be called input: it is the key under fields in the dataset.', go: LPH('prompts'),
+      ok: x => x.added('tpl').some(t => t.t.name === QO.tpl && t.t.scenario === SCO && t.t.version === QO.ver && /\{\{\s*\?input\s*\}\}/.test(JSON.stringify(t.r))) },
+    { t: 'Check the template in Prompt Management', d: `In <b>Prompt Management › Templates</b> find ${m(QO.tpl)}: scenario ${m(SCO)}, version ${m(QO.ver)}, Managed By <b>imperative</b>.`,
+      go: LPH('prompts'), ok: x => ((S.ai || {}).templates || []).some(t => t.name === QO.tpl && t.scenario === SCO) && x.visited(/^#\/launchpad\/prompts/) },
+    { t: 'Create the optimization job', d: `Open <b>Optimizations</b>, choose <b>Create</b> and <b>Prompt Optimization</b>.<br><b>1. Select Test Input</b>: Baseline Prompt ${code(QO.tpl)} (version ${QO.ver}), Origin Model <b>GPT-4o</b> (gives a baseline score), Target Models <b>Gemini 2.5 Pro</b>, Select Dataset ${code(QO.art)}, Dataset File ${code(QO.file)}. <b>Next</b>.<br><b>2. Select Metric</b>: ${code(QO.metric)} (computed: does the JSON answer match the expected JSON). <b>Next</b>.<br><b>3. Additional Configurations</b>: keep the generated Adapted Prompt Template Name ${code(qoAdapted())} and Version ${code('0.0.1')}; Few-shot Prompting off. <b>Review</b>.<br><b>4. Review</b> and <b>Create</b>: the job starts at once.`,
+      note: 'SAP\'s text calls this "register an optimization configuration"; AI Launchpad creates the configuration genai-optimizations_autogenerated together with the job.', go: LPH('optimizations'), ok: x => qoJobs(x).some(qoJobOk) },
+    { t: 'Follow the execution and its logs', d: `Open <b>ML Operations › Executions</b> and the newest execution with ${m('genai-optimizations_autogenerated')}. Refresh until it is <b>Completed</b>, then open the <b>Logs</b> tab: model mapping, prompt upload, metric scores and the completed message.`,
+      go: LPH('executions'), ok: x => qoDone(x).some(j => x.visited(new RegExp(`^#/launchpad/executions/${j.id}`))) && x.did('ml-exec-tab', e => e.job && e.tab === 'logs') },
+    { t: 'Find the adapted prompt template', d: `The execution's output artifact ${m('result-data')} holds the results. The optimizer also saved the improved prompt: in <b>Prompt Management › Templates</b> open ${m(qoAdapted())} version ${m('0.0.1')} and compare it with ${m(QO.tpl)}.`,
+      go: LPH('prompts'), ok: x => qoDone(x).length > 0 && ((S.ai || {}).templates || []).some(t => t.name === qoAdapted()) && x.visited(/^#\/launchpad\/prompts\/t\//) },
+    { t: 'Read the scores in the run', d: `Open <b>Optimizations</b>, tab <b>Runs</b>, and the run of your job. <b>Baseline Scores</b> shows the score of ${m(QO.tpl)} with GPT-4o; <b>Optimization Scores</b> shows Gemini 2.5 Pro before → after optimization, with a link to the adapted template.`,
+      go: LPH('optimizations'), ok: x => qoDone(x).some(j => (j.runIds || []).some(id => x.visited(new RegExp(`^#/launchpad/optimizations/run/${id}`)))) },
+  ];
   PR.tut('ai-core-genaihub-prompt-optimization', {
-    about: 'Let prompt optimization rewrite a prompt template for a target model: a dataset of inputs with expected JSON outputs, a template, a metric, and an optimization job that returns the improved prompt.',
-    learn: ['How prompt optimization connects the prompt registry, the object store and ML tracking', 'How to prepare a dataset with expected outputs', 'How to review and keep the optimized prompt'],
-    paths: { lp: { label: 'SAP AI Launchpad', steps: [
-      S_WS, S_OS,
-      S_ART('genai-optimizations'),
-      S_TPL('genai-optimizations', 'write the facility request prompt that answers in JSON (urgency, sentiment, categories)'),
-      { t: 'Create the optimization job', d: 'In <b>Optimizations</b> choose <b>Create › Prompt Optimization</b>. Pick the template, the dataset, the metric (for example JSON_Match) and the target model(s). Create; the job starts.', go: LPH('optimizations/new/optimization'), ok: x => opJob(x, 'optimization') },
-      { t: 'Monitor the job', d: 'In the <b>Jobs</b> tab follow the status until <b>Completed</b>. The optimization tries several prompt variants and tracks their scores.', go: LPH('optimizations?tab=jobs'), ok: x => opJob(x, 'optimization', 'COMPLETED') },
-      { t: 'Review the optimized prompt', d: 'Open the result: the optimized template per target model, its score against the original, and the template saved in Prompt Management.', go: LPH('optimizations'), ok: x => opJob(x, 'optimization', 'COMPLETED') && x.visited(/^#\/launchpad\/(optimizations\/(job|run)|prompts)/) },
-    ] }, py: { label: 'Python SDK', disabled: CODE_LATER, steps: [] }, bruno: { label: 'Bruno', disabled: CODE_LATER, steps: [] } },
+    about: 'Let prompt optimization rewrite a prompt template for a target model: a dataset of e-mails with expected JSON answers, a template, the JSON_Match metric, and an optimization job that saves the improved prompt in the prompt registry.',
+    learn: ['How prompt optimization connects the prompt registry, the object store and ML tracking', 'How to upload a dataset artifact with expected outputs', 'How baseline, origin model and target model relate', 'Where the adapted template and the scores show'],
+    use: [['Resource group', `${m(L.rg)} (running orchestration deployment)`], ['Object store secret', `${m(QO.os)} in ${m(L.rg)}`], ['Dataset artifact', `${m(QO.art)} (scenario ${m(SCO)}, URL ${m(`ai://${QO.os}/${QO.sub}`)}, file ${m(QO.file)})`],
+      ['Prompt template', `${m(QO.tpl)} ${m(QO.ver)}, variable ${m('input')}`], ['Job', `origin GPT-4o, target Gemini 2.5 Pro, metric ${m(QO.metric)}`], ['Adapted template', `${m(qoAdapted())} ${m('0.0.1')}`]],
+    paths: { lp: { label: 'SAP AI Launchpad', steps: promptOptLp() }, py: { label: 'Python SDK', disabled: CODE_LATER, steps: [] }, bruno: { label: 'Bruno', disabled: CODE_LATER, steps: [] } },
   });
 })();
