@@ -25,8 +25,7 @@ const RECIPES = {
     await h.go(`#/cockpit/sa/${id}/entitlements`); await h.btn(await p.locator('ui5-button', { hasText: 'Configure Entitlements' }).filter({ visible: true }).count() ? 'Configure Entitlements' : 'Edit'); await h.btn('Add Service Plans');
     await p.locator('#aspq input').fill('SAP AI Core'); await W(400); await p.locator('#aspl ui5-li', { hasText: 'SAP AI Core' }).first().click(); await W(400); await h.dlg().locator('ui5-checkbox[data-k^="aicore:extended"]').first().click({ position: { x: 10, y: 10 } }); await W(300); await shot(2);
     await p.locator('#aspok').click(); await W(300); await h.btn('Save'); await W(500);
-    await h.go('#/cockpit/ga/boosters/aicore'); await h.btn('Start'); await h.ok('Next Step'); await W(300);
-    await h.dlg().locator('ui5-radio-button[text="Select subaccount"]').click(); await W(300); await h.ok('Next Step'); await W(300);
+    await h.go('#/cockpit/ga/boosters/aicore'); await h.btn('Start'); await W(400); await h.ok('Next'); await W(300);
     await h.select('sa', 'GenAI-Practice').catch(() => {}); await W(300); await shot(3);
     await p.keyboard.press('Escape'); await W(400);
     // the booster on an existing subaccount: instance and key as the booster leaves them
@@ -36,8 +35,7 @@ const RECIPES = {
     await h.go(`#/cockpit/sa/${id}/entitlements`); await h.btn(await p.locator('ui5-button', { hasText: 'Configure Entitlements' }).filter({ visible: true }).count() ? 'Configure Entitlements' : 'Edit'); await h.btn('Add Service Plans');
     await p.locator('#aspq input').fill('SAP AI Launchpad'); await W(400); await p.locator('#aspl ui5-li', { hasText: 'SAP AI Launchpad' }).first().click(); await W(400); await h.dlg().locator('ui5-checkbox[data-k^="ai-launchpad:standard"]').first().click({ position: { x: 10, y: 10 } }); await W(300); await shot(5);
     await p.locator('#aspok').click(); await W(300); await h.btn('Save'); await W(500);
-    await h.go('#/cockpit/ga/boosters/ai'); await W(300); await h.btn('Start'); await W(400); await h.ok('Next Step'); await W(300);
-    await h.dlg().locator('ui5-radio-button[text="Select subaccount"]').click(); await W(300); await h.ok('Next Step'); await W(300); await h.select('sa', 'GenAI-Practice').catch(() => {}); await W(400); await shot(6); await p.keyboard.press('Escape'); await W(300);
+    await h.go('#/cockpit/ga/boosters/ai'); await W(300); await h.btn('Start'); await W(400); await h.ok('Next'); await W(300); await h.select('sa', 'GenAI-Practice').catch(() => {}); await W(400); await shot(6); await p.keyboard.press('Escape'); await W(300);
     await p.evaluate(id => { const sa = S.subaccounts.find(s => s.id === id); if (!sa.subs.some(s => s.svc === 'ai-launchpad')) sa.subs.push({ svc: 'ai-launchpad', plan: 'standard', status: 'Subscribed', created: now() }); save(); }, id);
     await h.go(`#/cockpit/sa/${id}/instances`); await W(500); await shot(7);
   },

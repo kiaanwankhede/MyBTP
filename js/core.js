@@ -403,7 +403,7 @@ function form(cfg) {
     d.innerHTML = `${stepBar}<div class="dlg-content">${cfg.intro && idx === 0 ? `<p class="muted small" style="margin-top:0">${cfg.intro}</p>` : ''}${body}<div id="formErr"></div></div>
       <div slot="footer" class="dlg-foot">
         ${prevIdx() !== undefined ? btn('Previous', () => { read(); idx = prevIdx(); draw(); }) : ''}
-        ${last ? btn(esc(cfg.submit || 'Create'), submit, cfg.danger ? 'danger' : 'primary') : btn('Next Step', () => { read(); if (validate()) { idx = nextIdx(); draw(); } else draw(); }, 'primary')}
+        ${last ? btn(esc(cfg.submit || 'Create'), submit, cfg.danger ? 'danger' : 'primary') : btn(cfg.nextLabel || 'Next Step', () => { read(); if (validate()) { idx = nextIdx(); draw(); } else draw(); }, 'primary')}
         ${btn('Cancel', close, 'ghost')}
       </div>`;
     $$('[data-rerender]', d).forEach(el => el.addEventListener('change', () => { read(); if (cfg.onChange) cfg.onChange(v, el.getAttribute('name')); draw(); }));

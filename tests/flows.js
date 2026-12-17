@@ -2328,10 +2328,11 @@ test('practice: catalog, start a tutorial, checks from booster and API console, 
   await h.btn('Start'); await h.wait(800);
   await h.expect(await p.locator('.pr-panel .pr-step').count() === 5, 'panel shows the 5 steps of the API path');
   // the booster adds the entitlement, the instance and a key to a new subaccount
-  await h.go('#/cockpit/ga/boosters/aicore'); await h.btn('Start'); await h.ok('Next Step'); await h.ok('Next Step');
-  await h.fill('saName', 'AI Practice'); await h.select('region', 'Europe (Frankfurt) - AWS'); await h.ok('Next Step');
-  await h.has('Configure Service', 'dlg'); await h.ok('Next Step'); await h.ok('Next Step'); await h.ok('Finish');
-  await h.wait(7500); await h.has('The booster finished', 'dlg'); await h.ok('Navigate to Subaccount'); await h.wait(2500);
+  await h.go('#/cockpit/ga/boosters/aicore'); await h.has('Get access to the AI Core API.'); await h.btn('Start'); await h.wait(400);
+  await h.has('Select subaccount mode for the booster.', 'dlg'); await p.locator('ui5-dialog[open] ui5-radio-button[value="new"]').click(); await h.wait(300); await h.ok('Next');
+  await h.has('Required Quota', 'dlg'); await h.fill('saName', 'AI Practice'); await h.select('region', 'Europe (Frankfurt) - AWS'); await h.wait(200); await h.ok('Next');
+  await h.has('Subaccount Mode', 'dlg'); await h.ok('Finish');
+  await h.wait(7500); await h.has('Booster executed successfully', 'dlg'); await p.locator('ui5-dialog[open] .bs-nav').click(); await h.wait(2500);
   let r = await p.evaluate(() => PR.P.items['ai-core-genaihub-provisioning']);
   await h.expect(r.done[0] && r.done[1] && r.done[2] && !r.done[3], 'entitlement, booster and key steps done: ' + JSON.stringify(Object.keys(r.done)));
   // token and the deployments call in the AI Core API console

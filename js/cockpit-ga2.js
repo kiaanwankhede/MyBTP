@@ -163,13 +163,14 @@
       ov: 'Creates an SAP AI Core service instance with the plan you choose, and a service key. With the key, SAP AI Launchpad, Postman, the SAP AI Core SDK or the SAP Cloud SDK for AI connect to the instance. With plan extended, an orchestration deployment is ready in the default resource group.',
       feats: ['Generative AI hub with plan extended: partner and SAP models, orchestration, grounding', 'Training and serving of your own models (standard and extended)', 'Service key with the AI API URL and OAuth client'],
       comps: [['aicore', 'extended', 'instance', 1]], compsFor: v => [['aicore', v.aiPlan || 'extended', 'instance', 1]],
-      extra: { title: 'Configure Service', fields: [{ name: 'aiPlan', label: 'Plan', type: 'select', req: true, placeholder: false, value: 'extended', options: [{ v: 'extended', l: 'extended' }, { v: 'standard', l: 'standard' }, { v: 'free', l: 'free' }], hint: 'extended includes the generative AI hub. standard is for your own models only. free is limited and has no generative AI hub.' }] },
+      sap: { sub: 'Get access to the AI Core API.', svc: 'SAP AI Core', plans: ['extended', 'standard', 'free'], plan: 'extended', ready: 'SAP AI Core' }, cf: true,
       admin: [], dev: [],
       res: [['SAP AI Core documentation', DOC('sap-ai-core')], ['Tutorial: Set up generative AI hub in SAP AI Core', 'https://developers.sap.com/tutorials/ai-core-genaihub-provisioning.html']] },
     { id: 'ai', cat: 'Artificial Intelligence', icon: 'ai', name: 'Set Up Account for SAP AI Launchpad',
-      ov: 'Creates an SAP AI Core instance (plan extended, with the generative AI hub) and a service key, subscribes to SAP AI Launchpad and assigns the generative AI hub role collections.',
+      ov: 'Assigns the SAP AI Launchpad entitlement, subscribes to SAP AI Launchpad in your subaccount and assigns the role collections. Connect it afterwards to your SAP AI Core instance with a service key.',
       feats: ['Generative AI hub: model library, chat, prompt editor, orchestration', 'Connection from SAP AI Launchpad to SAP AI Core', 'ML operations'],
-      comps: [['aicore', 'extended', 'instance', 1], ['ai-launchpad', 'standard', 'subscription']], admin: ['ailaunchpad_genai_administrator', 'ailaunchpad_aicore_admin_editor', 'ailaunchpad_connections_editor'], dev: ['ailaunchpad_genai_experimenter'],
+      comps: [['ai-launchpad', 'standard', 'subscription']], compsFor: v => [['ai-launchpad', v.aiPlan || 'standard', 'subscription']],
+      sap: { sub: 'Get access to SAP AI Launchpad.', svc: 'SAP AI Launchpad', plans: ['standard'], plan: 'standard', ready: 'SAP AI Launchpad' }, cf: true, admin: ['ailaunchpad_genai_administrator', 'ailaunchpad_aicore_admin_editor', 'ailaunchpad_connections_editor'], dev: ['ailaunchpad_genai_experimenter'],
       res: [['SAP AI Core documentation', DOC('sap-ai-core')], ['SAP AI Launchpad documentation', DOC('ai-launchpad')], ['Tutorial: Set up generative AI hub', 'https://developers.sap.com/tutorials/ai-core-generative-ai.html']] },
     { id: 'docai', cat: 'Artificial Intelligence', icon: 'document', name: 'Set Up Account for SAP Document AI',
       ov: 'Subscribes to the SAP Document AI UI, creates a service instance with a service key for the API, and assigns the role collections.',
@@ -236,12 +237,13 @@
       `<h3>Role Collections</h3>${table([{ h: 'Role Collection', f: r => esc(r[0]) }, { h: 'Assigned To', f: r => r[1] }], [...b.admin.map(r => [r, 'Administrators']), ...b.dev.map(r => [r, 'Developers'])], { empty: 'No role collections are assigned by this booster.' })}`;
     else if (U.btab === 'resources') body = `<div class="card"><ui5-list separators="Inner">${b.res.map(([t, u]) => `<ui5-li icon="course-book" type="Active" additional-text="↗" data-cb="${cb(() => window.open(u, '_blank', 'noopener'))}">${esc(t)}</ui5-li>`).join('')}<ui5-li icon="course-book" type="Active" additional-text="↗" data-cb="${cb(() => window.open('https://help.sap.com/docs/btp/sap-business-technology-platform/boosters', '_blank', 'noopener'))}">Boosters (SAP BTP documentation)</ui5-li></ui5-list></div>`;
     else body = `<div class="card"><h3>What this booster does</h3><p>${esc(b.ov)}</p><h3>Key Features</h3><ul>${b.feats.map(f => `<li>${esc(f)}</li>`).join('')}</ul><h3>Category</h3><p>${esc(b.cat)}</p></div>`;
-    return `${crumbs([{ label: 'Boosters', href: h('boosters') }, { label: b.name }])}` + head(esc(b.name), btn('Start', () => startBooster(b), 'primary'), esc(b.cat)) + tabsHtml + body;
+    return `${crumbs([{ label: 'Boosters', href: h('boosters') }, { label: b.name }])}` + head(esc(b.name), btn('Start', () => startBooster(b), 'primary'), esc(b.sap ? b.sap.sub : b.cat)) + tabsHtml + body;
   }
 
   /* The booster wizard: Check Prerequisites, scenario, subaccount, users, booster-specific step, review. */
   const providers = () => [...new Set(REGIONS.map(r => r.provider))];
   function startBooster(b) {
+    if (b.sap) return sapBooster(b);
     const pre = prereqs(b); const failed = pre.some(p => !p.ok);
     const spacesOf = id => (SA(id) && SA(id).cf ? SA(id).cf.spaces.map(s => s.name) : []);
     const steps = [
@@ -272,6 +274,31 @@
       },
       onSubmit: v => { setTimeout(() => runBooster(b, v), 0); } });
   }
+  // the wizard of the SAP AI Core and SAP AI Launchpad boosters, as in SAP's tutorial screenshots: Select Scenario, Configure Subaccount, Review
+  function sapBooster(b) {
+    const o = b.sap; const spacesOf = id => (SA(id) && SA(id).cf ? SA(id).cf.spaces.map(s => s.name) : []);
+    const orgOf = v => v.scn === 'existing' ? (v.sa ? ((SA(v.sa) || {}).cf || {}).org || `${slug(S.ga.name)}_${slug((SA(v.sa) || {}).name || '')}` : '') : (v.saName ? `${slug(S.ga.name)}_${slug(v.saName)}` : '');
+    const entTable = v => `<div class="bs-ent"><table class="bs-etab"><thead><tr><th>Service</th><th>Plan</th><th>Required Quota</th></tr></thead><tbody><tr><td><b>${esc(o.svc)}</b><span class="req">*</span></td>
+      <td><ui5-select name="aiPlan" class="bs-plan" accessible-name="Plan">${o.plans.map(pl => `<ui5-option value="${pl}" ${(v.aiPlan || o.plan) === pl ? 'selected' : ''}>${pl}</ui5-option>`).join('')}</ui5-select></td><td>1</td></tr></tbody></table>
+      <div class="hint">The service plans that are required for running this project and their required quota. The required quota is deducted from the available quota for each service in your global account.</div></div>`;
+    const steps = [
+      { title: 'Select Scenario', html: `<h3 class="bs-h">Select Scenario</h3><p class="bs-sub"><b>Select subaccount mode for the booster.</b></p><ui5-message-strip design="Information" class="bs-strip">For creating a new subaccount, the logged-in user should be a <b>Global Administrator</b>.</ui5-message-strip>`,
+        fields: [{ name: 'scn', label: 'Subaccount Mode', type: 'radio', req: true, value: 'existing', options: [{ v: 'new', l: 'Create Subaccount', d: 'This mode will help you to set up a new Cloud Foundry Subaccount and execute the relevant booster steps.' }, { v: 'existing', l: 'Select Subaccount', d: 'This mode will help you to select an existing Cloud Foundry Subaccount and execute the relevant booster steps.' }] }] },
+      { title: 'Configure Subaccount', html: v => `<h3 class="bs-h">Configure Subaccount</h3><p class="bs-sub"><b>Configure your Cloud Foundry Subaccount and Space.</b></p>`,
+        fields: [
+          { name: 'ents', label: 'Entitlements', type: 'html', html: entTable },
+          { name: 'saName', label: 'Subaccount Name', req: true, show: v => v.scn === 'new', value: o.svc.replace(/^SAP /, '').replace(/[^A-Za-z0-9 ]/g, '') },
+          { name: 'region', label: 'Region', type: 'select', req: true, show: v => v.scn === 'new', options: REGIONS.map(r => ({ v: r.code, l: r.label })) },
+          { name: 'subdomain', label: 'Subdomain', req: true, show: v => v.scn === 'new', hint: 'Unique per region. Letters, digits and hyphens.', validate: (val, v) => !/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(val || '') ? 'Use letters, digits and hyphens, no hyphen at the start or end' : S.subaccounts.some(s => s.region === v.region && s.subdomain === val) ? 'Already used in this region' : '' },
+          { name: 'sa', label: 'Subaccount', type: 'select', req: true, show: v => v.scn === 'existing', hint: 'Select the subaccount for this booster.', options: () => S.subaccounts.map(s => ({ v: s.id, l: s.name })) },
+          { name: 'org', label: 'Org', type: 'readonly', req: true, value: orgOf, hint: 'View the organization name.' },
+          { name: 'spacePick', label: 'Space', type: 'select', req: true, show: v => v.scn === 'existing' && v.sa && spacesOf(v.sa).length, hint: 'Create a new space or select an existing space.', options: v => spacesOf(v.sa) },
+          { name: 'space', label: 'Space', req: true, show: v => !(v.scn === 'existing' && v.sa && spacesOf(v.sa).length), value: 'dev', hint: 'Create a new space or select an existing space.' }] },
+      { title: 'Review', review: true }];
+    form({ title: b.name, size: 'xl', submit: 'Finish', nextLabel: 'Next', steps, cls: 'bs-wiz', values: { aiPlan: o.plan },
+      onChange: (v, n) => { if ((n === 'region' || n === 'saName') && v.region && v.saName) v.subdomain = `${slug(S.ga.subdomain.replace(/-ga$/, ''))}-${slug(v.saName)}`.slice(0, 50); if (n === 'sa') v.spacePick = spacesOf(v.sa)[0] || ''; v.org = orgOf(v); },
+      onSubmit: v => { v.org = orgOf(v); v.admins = S.me.email; v.idp = 'Default identity provider'; setTimeout(() => runBooster(b, v), 0); } });
+  }
   const splitMails = t => String(t || '').split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
   function runBooster(b, v) {
     const work = [];
@@ -296,9 +323,16 @@
     if (devs.length) work.push(['Assign role collections to developers', () => { b.dev.forEach(r => ensureRc(sa, r)); devs.forEach(m => { ensureUser(sa, m, b.dev, v.idp); if (b.cf) { const sp = sa.cf.spaces.find(s => s.name === spaceName()); if (sp && !sp.members) sp.members = []; if (sp && !sp.members.some(x => x.email === m)) sp.members.push({ email: m, roles: ['Space Developer'] }); } }); }]);
     if (b.cf) work.push(['Add administrators as Cloud Foundry org and space managers', () => { const sp = sa.cf.spaces.find(s => s.name === spaceName()); if (sp) { sp.members = sp.members || []; admins.forEach(m => { const x = sp.members.find(y => y.email === m); if (x) { ['Space Manager', 'Space Developer'].forEach(r => { if (!x.roles.includes(r)) x.roles.push(r); }); } else sp.members.push({ email: m, roles: ['Space Manager', 'Space Developer'] }); }); } }]);
     // progress dialog: each step turns from waiting to done, like the real booster progress
-    const { d, close } = dialogShell(`${b.name}: Progress`, 'wide');
+    const { d, close } = dialogShell(b.sap ? 'Progress' : `${b.name}: Progress`, b.sap ? 'md' : 'wide');
     let i = 0;
-    const draw = () => {
+    const drawSap = () => {
+      if (i < work.length) { d.innerHTML = `<div class="dlg-content bs-prog"><div class="bs-prow"><span>${esc(/instance|key/i.test(work[i][0]) ? 'Creating Service Instances' : /Subscribe/.test(work[i][0]) ? 'Creating Subscriptions' : /entitlement/i.test(work[i][0]) ? 'Assigning Entitlements' : /role/i.test(work[i][0]) ? 'Assigning Role Collections' : 'Configuring Subaccount')}</span><span class="bs-proc"><ui5-icon name="synchronize"></ui5-icon>PROCESSING</span></div></div>`; return; }
+      d.setAttribute('header-text', 'Success'); d.innerHTML = `<div class="dlg-content bs-ok"><p><b>Booster executed successfully</b></p><p><b>Your subaccount is ready for ${esc(b.sap.ready)}.</b><br><ui5-link class="bs-nav">Navigate to Subaccount</ui5-link></p>
+        <p><b>Follow the guide below to learn more about subaccounts in the cockpit</b><br><ui5-link href="https://help.sap.com/docs/btp/sap-business-technology-platform/subaccounts" target="_blank">Subaccounts in SAP BTP cockpit</ui5-link><br><b>Learn how to manage entitlements and quotas in SAP cockpit</b><br><ui5-link href="https://help.sap.com/docs/btp/sap-business-technology-platform/managing-entitlements-and-quotas-using-cockpit" target="_blank">Managing Entitlements and Quotas Using the Cockpit</ui5-link></p></div>
+        <div slot="footer" class="dlg-foot">${btn('Close', close, 'ghost')}</div>`;
+      $('.bs-nav', d).addEventListener('click', () => { close(); go(C.saH(sa)); });
+    };
+    const draw = () => { if (b.sap) { drawSap(); return; }
       d.innerHTML = `<div class="dlg-content"><ui5-progress-indicator value="${Math.round(i / work.length * 100)}" ${i === work.length ? 'value-state="Positive"' : ''}></ui5-progress-indicator>
         <ui5-list separators="Inner" style="margin-top:.75rem">${work.map(([t], n) => `<ui5-li icon="${n < i ? 'sys-enter-2' : n === i ? 'pending' : 'circle-task'}" additional-text="${n < i ? 'Done' : n === i ? 'Running' : 'Waiting'}" additional-text-state="${n < i ? 'Positive' : n === i ? 'Information' : 'None'}">${esc(t)}</ui5-li>`).join('')}</ui5-list>
         ${i === work.length ? `<ui5-message-strip design="Positive" hide-close-button style="margin-top:1rem">The booster finished. Subaccount <b>${esc(sa.name)}</b> is set up.</ui5-message-strip>` : ''}</div>

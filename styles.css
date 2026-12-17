@@ -4590,3 +4590,17 @@ mark.prg-mark { background: #fff3a8; padding: 0 .1rem; border-radius: .15rem; cu
 .aa-osdlg .aa-kvt td { padding: .35rem .5rem; }
 .aa-tile.aa-tile-os { width: 15.5rem; min-height: 9.5rem; box-shadow: none; border: 1px solid #d9d9d9; }
 .aa-tf.aa-tf-in { background: transparent; margin-top: auto; }
+/* SAP AI Core / AI Launchpad booster wizard (SAP tutorial screenshots) */
+.bs-wiz .bs-h { font-size: 1.5rem; margin: .25rem 0 .5rem; }
+.bs-wiz .bs-sub { margin: 0 0 .75rem; }
+.bs-wiz .bs-strip { margin-bottom: 1rem; }
+.bs-wiz .bs-etab { border-collapse: collapse; min-width: 32rem; }
+.bs-wiz .bs-etab th { text-align: left; font-weight: 600; padding: .5rem 1rem .5rem 0; border-bottom: 1px solid var(--sapList_BorderColor, #e5e5e5); }
+.bs-wiz .bs-etab td { padding: .5rem 1rem .5rem 0; }
+.bs-wiz .bs-etab .req { color: var(--sapField_RequiredColor, #ba066c); margin-left: .1rem; }
+.bs-wiz .bs-plan { width: 9rem; }
+.bs-prog .bs-prow { display: flex; align-items: center; justify-content: space-between; gap: 2rem; min-width: 26rem; padding: .5rem 0 2rem; }
+.bs-proc { display: inline-flex; align-items: center; gap: .35rem; background: #c35500; color: #fff; font-weight: 700; font-size: .8rem; padding: .25rem .6rem; border-radius: .5rem; }
+.bs-proc ui5-icon { color: #fff; width: .9rem; height: .9rem; }
+.bs-ok .bs-okh { display: flex; align-items: center; gap: .5rem; font-size: 1.1rem; font-weight: 700; margin-bottom: .5rem; }
+.bs-ok .bs-okh ui5-icon { color: var(--sapPositiveColor, #256f3a); }
