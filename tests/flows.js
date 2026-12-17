@@ -4500,6 +4500,77 @@ test('practice: evaluation comprehensive in AI Launchpad (inline prompt in an or
   await evalClean(h, p, open);
 });
 
+test('practice: evaluation with grounding in AI Launchpad (S3 generic secret, pipeline over the manual, RAG metrics, reference mapping)', async (h, p) => {
+  const slug = 'ai-core-genaihub-evaluation-with-grounding'; const open = () => prOpen(p, slug);
+  const D = () => h.dlg(); const fillIn = async (sel, val) => { await D().locator(sel).locator('input').first().fill(val); await h.wait(120); };
+  await h.fresh('#/launchpad');
+  // resource group, orchestration deployment and the two object store secrets are covered by other tests: set them up directly
+  await p.evaluate(slug => { const a = S.ai; a.conn = 'aicore-conn'; if (!a.rgs.some(r => r.id === 'grounding-practice')) a.rgs.push({ id: 'grounding-practice', grounding: true, labels: [{ k: 'ext.ai.sap.com/document-grounding', v: 'true' }], status: 'PROVISIONED', created: new Date().toISOString() });
+    a.rg = 'grounding-practice'; const cid = 'cfg-orch-gp'; a.configs.push({ id: cid, name: 'orchestration-grounding', rg: 'grounding-practice', scenario: 'orchestration', executable: 'orchestration', params: {}, artifacts: {}, created: new Date().toISOString() });
+    a.deployments.push({ id: 'dorchgp01', config: cid, rg: 'grounding-practice', status: 'RUNNING', target: 'RUNNING', url: 'https://api.ai.practice.example/v2/inference/deployments/dorchgp01', created: new Date().toISOString() });
+    ['default', 'genai-data'].forEach(n => a.osSecrets.push({ name: n, rg: 'grounding-practice', type: 'S3', bucket: 'genai-practice-bucket', path: n === 'default' ? 'eval-output' : '', endpoint: 's3-eu-central-1.amazonaws.com', region: 'eu-central-1', created: new Date().toISOString() }));
+    save(); PR.start(slug, 'lp'); }, slug); await h.wait(500);
+  await h.go('#/launchpad/workspaces'); await h.wait(400);
+  let o = await open(); await h.expect(o[0] === 'Put the test data and the TV manual into the bucket', 'setup done, open: ' + o[0]);
+  await p.evaluate(() => PR_QG_PUT()); await h.wait(300);
+  // generic secret as JSON (base64 bucket) with the two grounding labels
+  await h.go('#/launchpad/generic'); await h.wait(400); await h.btn('Add'); await h.wait(400); await fillIn('[data-f="name"]', 'aws-credentials-1');
+  const b = x => Buffer.from(x).toString('base64');
+  await D().locator('.aa-code textarea').fill(JSON.stringify({ access_key_id: b('AKIAMYBTPPRACTICE01'), secret_access_key: b('practice-secret-key'), bucket: b('genai-practice-bucket'), host: b('s3-eu-central-1.amazonaws.com'), region: b('eu-central-1'), url: b('https://s3-eu-central-1.amazonaws.com'), username: b('practice'), authentication: b('NoAuthentication'), description: b('S3 for grounding'), type: b('HTTP'), proxyType: b('Internet') })); await h.wait(150);
+  for (const [k, v] of [['document-grounding', 'true'], ['documentRepositoryType', 'S3']]) { await D().locator('.aa-ladd').click(); await h.wait(300); const r = D().locator('.aa-ltab tr[data-i]').last(); await r.locator('.aa-lk input').fill(k); await r.locator('.aa-lv input').fill(v); await h.wait(150); }
+  await D().locator('ui5-button.ok').click(); await h.wait(500); await h.has('aws-credentials-1');
+  let st = await h.state(); const gs = st.ai.genericSecrets.find(x => x.name === 'aws-credentials-1'); await h.expect(gs && gs.grounding && gs.repoType === 'S3' && gs.bucket === 'genai-practice-bucket' && gs.rg === 'grounding-practice', 'grounding secret from JSON and labels: ' + JSON.stringify(gs));
+  // pipeline over emanual-docs
+  await h.go('#/launchpad/grounding'); await h.wait(500); await p.locator('.gr-create').click(); await h.wait(500);
+  const pick = async (cls, val) => { await p.locator(`ui5-dialog[open] ${cls}`).click(); await h.wait(300); await p.locator('ui5-option', { hasText: val }).filter({ visible: true }).first().click(); await h.wait(400); };
+  await pick('.g-type', 'S3'); await pick('.g-sec', 'aws-credentials-1'); await p.locator('ui5-dialog[open] .g-path input').first().fill('emanual-docs'); await h.wait(200);
+  await h.ok('Create'); await h.wait(5000);
+  st = await h.state(); const repo = st.ai.repos.find(r => r.secret === 'aws-credentials-1'); await h.expect(repo && repo.docs.some(d => /tv-user-manual/.test(d.name || d)), 'pipeline indexed the manual: ' + JSON.stringify(repo && repo.docs));
+  o = await open(); await h.expect(o[0] === 'Register the dataset artifact genai-eval-test-data', 'pipeline done, open: ' + o[0]);
+  // dataset artifact in grounding-practice
+  await h.go('#/launchpad/optimizations?tab=artifacts'); await h.wait(500); await h.btn('Add'); await h.wait(500);
+  await p.locator('ui5-dialog[open] ui5-segmented-button-item', { hasText: 'Existing URL' }).click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .a-scen').click(); await h.wait(300); await p.locator('ui5-menu-item[text="genai-evaluations"]').click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .a-name input').fill('genai-eval-test-data'); await p.locator('ui5-dialog[open] .a-desc input').fill('Test data for the RAG evaluation.');
+  await p.locator('ui5-dialog[open] .a-os').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'genai-data' }).filter({ visible: true }).first().click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .a-sub input').fill('genaiEvaluation/practice-rag'); await h.wait(200);
+  await p.locator('ui5-dialog[open] .a-lbl').click(); await h.wait(300); await p.locator('ui5-dialog[open] .a-lk input').fill('prompt-evaluation'); await p.locator('ui5-dialog[open] .a-lv input').fill('true'); await h.wait(200);
+  await h.ok('Add'); await h.wait(500);
+  // orchestration configuration with grounding: template first, then input topic, output groundingOutput, the pipeline
+  await h.go('#/launchpad/orchestration'); await h.wait(500); await h.btn('Create'); await h.wait(700);
+  await p.locator('.oe-blk[data-i="0"] .oe-text textarea').fill('You help owners of this TV. Answer only from the manual text below; if it does not say, reply "The manual does not cover this." Question: {{?topic}} Manual text: {{?groundingOutput}}'); await h.wait(500);
+  await p.locator('.oe-tl ui5-switch, .oe-mods ui5-switch').first().click(); await h.wait(500);
+  await p.locator('.oe-mi[data-k="grounding"] ui5-switch').click(); await h.wait(500);
+  await p.locator('.oe-gin[data-i="0"] .oe-gsel').click(); await h.wait(300); await p.locator('ui5-option[value="topic"]').filter({ visible: true }).first().click(); await h.wait(400);
+  await p.locator('.oe-gout input').fill('groundingOutput'); await p.locator('.oe-gout input').press('Tab'); await h.wait(400);
+  await p.locator('.oe-radd').click(); await h.wait(500); await p.locator('ui5-dialog[open] .oe-rcard', { hasText: repo.id }).click(); await h.wait(300); await p.locator('ui5-dialog[open] .ok').click(); await h.wait(500);
+  await p.locator('.oe-save').click(); await h.wait(600);
+  await h.fill('name', 'rag_eval_orchestration'); await p.locator('ui5-dialog[open] ui5-combobox[name="scenario"] input').fill('genai-evaluations'); await p.keyboard.press('Tab'); await h.wait(300);
+  await h.ok('Save'); await h.wait(600);
+  o = await open(); await h.expect(o[0] === 'Create the RAG evaluation job', 'orchestration saved, open: ' + o.join('|'));
+  // the job: without the reference mapping it fails
+  const job = async map => {
+    await h.go('#/launchpad/optimizations'); await h.wait(400); await h.btn('Create'); await h.wait(500); await p.locator('ui5-dialog[open] .op-tcard[data-k="evaluation"]').click(); await h.wait(700);
+    await p.locator('.ev-mode ui5-segmented-button-item[data-v="oc"]').click(); await h.wait(400);
+    await p.locator('.ev-ocs').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'rag_eval_orchestration' }).first().click(); await p.locator('ui5-dialog[open] .ok').click(); await h.wait(400);
+    await p.locator('.ev-ds').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'genai-eval-test-data' }).click(); await h.wait(400);
+    await p.locator('.ev-file input').fill('testdata/emanual.csv'); await p.locator('.ev-file input').press('Tab'); await h.wait(300);
+    await h.btn('Next'); await h.wait(500);
+    for (const n of ['Pointwise RAG Groundedness', 'Pointwise RAG Context Relevance', 'Pointwise RAG Context Precision', 'Pointwise RAG Completeness']) { await p.locator('.op-mcards.pick .op-mcard', { has: p.locator('.op-mname', { hasText: new RegExp('^' + n + '$') }) }).first().click(); await h.wait(250); }
+    await h.btn('Next'); await h.wait(500);
+    if (map) { await p.locator('.ev-mm ui5-segmented-button-item[data-v="json"]').click(); await h.wait(400); await p.locator('.ev-mjson textarea').fill('{ "metric/reference": "data/answer" }'); await h.wait(300); }
+    await h.btn('Review'); await h.wait(500); await h.btn('Create'); await h.wait(800);
+  };
+  await job(false); await h.wait(3000); st = await h.state(); await h.expect(st.ai.op.jobs.some(j => /KeyError: 'reference'/.test(j.err || '')), 'job without the mapping fails: ' + JSON.stringify(st.ai.op.jobs.slice(-1).map(j => [j.status, j.err, j.cfg.metrics, j.cfg.file, j.cfg.maps])));
+  await job(true);
+  o = await open(); await h.expect(o[0] === 'Follow the execution in ML Operations', 'job created, open: ' + o.join('|'));
+  await h.wait(13000); await h.go('#/launchpad/executions'); await h.wait(500);
+  await p.locator('.ml-tab tbody tr', { hasText: 'COMPLETED' }).filter({ hasText: 'genai-evaluation_autogenerated' }).first().click(); await h.wait(600); await h.has('evaluation_result');
+  await p.evaluate(() => { const tc = document.querySelector('.ml-tabs'); tc.dispatchEvent(new CustomEvent('tab-select', { detail: { tab: tc.querySelector('ui5-tab[data-t="metric-m"]') } })); }); await h.wait(500); await h.has('Pointwise RAG Groundedness');
+  o = await open(); await h.expect(o[0] === 'Delete the execution and its configuration', 'execution and scores seen, open: ' + o.join('|'));
+  await evalClean(h, p, open);
+});
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

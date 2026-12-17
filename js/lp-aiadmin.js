@@ -476,10 +476,20 @@
         if (v.grounding) kvCheck(v, cur(v), fx(v), e);
         else { try { const j = JSON.parse(v.json); if (!j || typeof j !== 'object' || Array.isArray(j) || !Object.keys(j).length) e.json = 'Enter a JSON object with at least one key-value pair'; } catch (err) { e.json = 'Enter the secret in JSON format'; } }
         return e; },
-      save: v => { const labels = v.rows.map(x => `${PFX}${x.k.trim()}: ${String(x.v).trim()}`);
-        if (v.grounding) labels.unshift(`${PFX}document-grounding: true`, `${PFX}documentRepositoryType: ${v.type}`);
-        const keys = v.grounding ? cur(v).map(x => x[0]) : Object.keys(JSON.parse(v.json));
-        const keep = { grounding: v.grounding, repoType: v.grounding ? v.type : '', labels: labels.join(', '), keys, modified: now() };
+      save: v => {
+        // a secret entered as JSON with the labels document-grounding = true and documentRepositoryType (SAP's evaluation-with-grounding tutorial) is a grounding secret too
+        const lab = k => (v.rows.find(x => x.k.trim().replace(PFX, '') === k) || {}).v; const lt = String(lab('documentRepositoryType') || '').trim();
+        const viaLabels = !v.grounding && String(lab('document-grounding') || '').trim() === 'true' && !!GS_TYPES[lt];
+        const rows = viaLabels ? v.rows.filter(x => !/^(document-grounding|documentRepositoryType)$/.test(x.k.trim().replace(PFX, ''))) : v.rows;
+        const labels = rows.map(x => `${PFX}${x.k.trim().replace(PFX, '')}: ${String(x.v).trim()}`);
+        const isG = v.grounding || viaLabels; const type = v.grounding ? v.type : lt;
+        if (isG) labels.unshift(`${PFX}document-grounding: true`, `${PFX}documentRepositoryType: ${type}`);
+        let js = {}; if (!v.grounding) try { js = JSON.parse(v.json); } catch (e) { js = {}; }
+        const keys = v.grounding ? cur(v).map(x => x[0]) : Object.keys(js);
+        let bucket = String((v.grounding ? v.kv.bucket : js.bucket) || '').trim();
+        // values are often base64 (SAP asks for it): keep the decoded bucket name when the raw one is no known bucket
+        if (bucket && window.AIC && AIC.os && !AIC.os.known(bucket)) { try { const d = atob(bucket); if (/^[a-z0-9.-]{3,63}$/.test(d)) bucket = d; } catch (e) { /* not base64 */ } }
+        const keep = { grounding: isG, repoType: isG ? type : '', labels: labels.join(', '), keys, modified: now() }; if (bucket) keep.bucket = bucket;
         if (s) { Object.assign(s, keep); commit('Generic secret updated'); }
         else { a.genericSecrets.push(Object.assign({ name: v.name.trim(), scope: v.scope, rg: v.scope === 'tenant' ? '' : v.rg, created: now() }, keep)); f.scope = v.scope; commit('Generic secret added'); } } });
   }

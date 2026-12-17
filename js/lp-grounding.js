@@ -62,7 +62,8 @@
     return out;
   }
   function seed() {
-    const a = ai(); if (a._grv === 1) return;
+    const a = ai(); (a.repos || []).forEach(r => { if (r.chunks) Object.entries(r.chunks).forEach(([n, l]) => { O.DOCS[n] = l; }); });
+    if (a._grv === 1) return;
     const sec = (name, type, extra) => { if (!a.genericSecrets.some(s => s.name === name)) a.genericSecrets.push(Object.assign({ name, rg: 'grounding', created: new Date(Date.now() - 40 * 864e5).toISOString() }, extra)); const s = a.genericSecrets.find(x => x.name === name); Object.assign(s, { grounding: true, repoType: type, labels: `ext.ai.sap.com/document-grounding: true, ext.ai.sap.com/documentRepositoryType: ${type}` }); };
     sec('hr-policies-s3', 'S3'); sec('it-helpdesk-sharepoint', 'MSSharePoint'); sec('supplier-sftp', 'SFTP'); sec('workzone-grounding', 'WorkZone'); sec('sdm-grounding', 'SDM');
     a.repos.forEach(r => { if (r.pid) return;
@@ -141,10 +142,18 @@
     };
     draw();
   }
+  // S3: the .txt, .md and .csv files in the bucket of the generic secret (below the include paths, if any) become the documents
+  function bucketDocs(v) {
+    if (v.type !== 'S3' || !(window.AIC && AIC.os)) return null; const sec = LP.inRg(ai().genericSecrets).find(x => x.name === v.secret); if (!sec || !sec.bucket) return null;
+    const paths = (v.paths || []).map(x => AIC.os.key(x.trim()).replace(/\/$/, '')).filter(Boolean);
+    const objs = AIC.os.list(sec.bucket, '').filter(o => /\.(txt|md)$/i.test(o.key) && (!paths.length || paths.some(px => o.key.startsWith(px + '/'))));
+    if (!objs.length) return null;
+    return objs.map(o => { const n = o.key.split('/').pop(); const parts = String(o.text || '').split(/\n\s*\n|\n(?=[A-Z][^\n]{0,60}:)/).map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean); O.DOCS[n] = parts.length ? parts : [n]; (v._chunks = v._chunks || {})[n] = O.DOCS[n]; return n; });
+  }
   function create(v) {
-    const pid = guid(); const set = SETS[v.type].slice();
+    const pid = guid(); const set = bucketDocs(v) || SETS[v.type].slice();
     const r = { id: guid(), pid, name: `pipeline-${pid}-collection`, store: v.type, secret: v.secret, embed: EMBED, meta: v.meta, site: v.site.trim(), paths: v.meta ? [] : v.paths.map(p => p.trim()).filter(Boolean),
-      metaKV: v.meta ? v.kv.filter(k => k.key.trim()).map(k => ({ key: k.key.trim(), values: k.values.split(',').map(x => x.trim()).filter(Boolean) })) : [], status: 'NEW', docs: [], dst: {}, syncs: [], rg: ai().rg, created: now(), lastSync: null };
+      metaKV: v.meta ? v.kv.filter(k => k.key.trim()).map(k => ({ key: k.key.trim(), values: k.values.split(',').map(x => x.trim()).filter(Boolean) })) : [], chunks: v._chunks || undefined, status: 'NEW', docs: [], dst: {}, syncs: [], rg: ai().rg, created: now(), lastSync: null };
     ai().repos.push(r); commit('Data repository created. The pipeline starts in a moment.');
     runSync(r, set, true);
   }

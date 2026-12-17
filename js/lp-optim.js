@@ -130,7 +130,8 @@
     if (j.kind === 'optimization' && (f.rows < 25 || f.rows > 200)) return `ValueError: the dataset must contain between 25 and 200 examples; ${c.file} contains ${f.rows}.`;
     if (j.kind === 'optimization' && c.testFile && !(ds.files || []).some(x => x.path === c.testFile)) return `FileNotFoundError: ${ds.url.replace(/\/$/, '')}/${c.testFile} does not exist in the object store.`;
     const need = (j.kind === 'evaluation' ? c.metrics : [c.metric]).map(n => metByName(n)).filter(m => m && m.ref);
-    if (need.length && !f.cols.includes('reference') && !(j.kind === 'optimization' && f.cols.includes('answer'))) return `KeyError: 'reference'. ${need.map(m => m.name).join(', ')} need a reference column in the dataset.`;
+    const refMap = j.kind === 'evaluation' && (c.maps || []).find(m => m.tv === 'metric' && m.tn === 'reference' && f.cols.includes(m.da));
+    if (need.length && !f.cols.includes('reference') && !refMap && !(j.kind === 'optimization' && f.cols.includes('answer'))) return `KeyError: 'reference'. ${need.map(m => m.name).join(', ')} need a reference column in the dataset.`;
     return '';
   }
   function log(j, t, line) { j.logs.push({ t, line }); }
