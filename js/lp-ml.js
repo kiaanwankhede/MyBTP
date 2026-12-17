@@ -127,6 +127,7 @@
     if (window.PR) PR.emit('ml-exec-delete', { ids: list.map(e => e.id), scenarios: list.map(e => (cfgById(e.config) || {}).scenario || '') }); };
   const depById = id => ai().deployments.find(d => d.id === id);
   ML.cfgById = cfgById; ML.exById = exById; ML.depById = depById; ML.depLogs = d => depLogs(d);
+  const SEED_DS = /^ai:\/\/default\/data\/(jan|feb)$/;
   const osOk = (rg, url) => { const m = /^ai:\/\/([^/]+)\//.exec(url || ''); return m && (ai().osSecrets || []).some(s => s.rg === rg && s.name === m[1]); };
 
   /* ================= seed and upgrade ================= */
@@ -183,6 +184,11 @@
       const art = artById((c.artifacts || {})[i.n]); if (!art) return `Failed to load artifacts: input artifact ${i.n} not found (artifact ID ${(c.artifacts || {})[i.n] || '-'}). It may have been deleted.`;
       if (/\/$/.test(art.url)) return 'Failed to load artifacts: The specified key does not exist';
       if (!osOk(c.rg, art.url)) return `Failed to load artifacts: object store secret "${(/^ai:\/\/([^/]+)/.exec(art.url) || [])[1] || '?'}" not found in resource group ${c.rg} (artifact URL ${art.url}).`;
+      // your own dataset folders must really hold the file the code reads (the seeded Jan/Feb datasets of the practice tenant are there already)
+      if (e._live && (c.executable === 'data-pipeline' || c.executable === 'house-metrics-train') && i.n === 'housedataset' && window.AIC && AIC.os && !SEED_DS.test(art.url)) {
+        const r = AIC.os.resolve(art.url, c.rg) || {};
+        if (!AIC.os.files(art.url, c.rg).some(f => /(^|\/)train\.csv$/.test(f.path))) return `Failed to load artifacts: no object under s3://${r.bucket || '?'}/${r.prefix || ''}/ (artifact ${art.name}, URL ${art.url}). FileNotFoundError: [Errno 2] No such file or directory: '/app/data/train.csv'`;
+      }
     }
     if (c.executable === 'data-pipeline' && !/^\d+$/.test(String(c.params.DT_MAX_DEPTH || '').trim())) return `ValueError: invalid literal for int() with base 10: '${c.params.DT_MAX_DEPTH}'`;
     // workflows that run your own Docker image (ai-core-code, movie recommendation): the image must be pushed and its pull secret exist
@@ -228,14 +234,19 @@
       return;
     }
     e.status = 'COMPLETED';
-    if (c.executable === 'first-pipeline') logL(e, t - 3000, 'hello world', 'main');
-    if (c.executable === 'data-pipeline' || c.executable === 'code-pipeline') {
-      const art = artById((c.artifacts || {}).housedataset); const month = art ? (((art.labels || []).find(l => l.k === PFX + 'month') || {}).v || 'Jan') : 'Jan';
-      const depth = c.executable === 'data-pipeline' ? parseInt(c.params.DT_MAX_DEPTH, 10) : 2; const m = metricsFor(depth, month); const at0 = t - 6000;
-      logL(e, at0, `Reading ${c.executable === 'data-pipeline' ? '/app/data/train.csv' : 'California housing data'} (${m.n} rows, 8 features)`);
+    // what the container prints: from your own synced workflow file, else the practice repository's hello_pipeline.yaml
+    const own = TPL[c.executable] && TPL[c.executable].prints;
+    if (own && own.length) own.forEach((ln, k) => logL(e, t - 3000 + k * 10, ln, 'main'));
+    else if (c.executable === 'first-pipeline') logL(e, t - 3000, 'Hello from SAP AI Core', 'main');
+    const trn = c.executable === 'data-pipeline' || c.executable === 'house-metrics-train';
+    if (trn || c.executable === 'code-pipeline') {
+      const art = artById((c.artifacts || {}).housedataset); const month = art ? (((art.labels || []).find(l => l.k === PFX + 'month') || {}).v || ((/\/(jan|feb|mar|apr)\b/i.exec(art.url) || [])[1] || 'Jan').replace(/^./, ch => ch.toUpperCase())) : 'Jan';
+      const depth = trn ? (parseInt(c.params.DT_MAX_DEPTH, 10) || 8) : 2; const m = metricsFor(depth, month); const at0 = t - 6000;
+      logL(e, at0, `Reading ${trn ? '/app/data/train.csv' : 'California housing data'} (${m.n} rows, 8 features)`);
       m.folds.forEach((v, i) => logL(e, at0 + 600 * (i + 1), `Fold ${i + 1} R2: ${v}`));
       if (c.executable === 'code-pipeline') logL(e, t - 2000, `Test Data Score ${m.test}`); else { logL(e, t - 2000, `Test data R2: ${m.test}`); logL(e, t - 1500, 'Finished Training'); }
-      if (c.executable === 'data-pipeline') {
+      // SAP's data tutorial code logs no metrics; the metrics tutorial's house-metrics-train does (seeded data-pipeline runs keep theirs)
+      if (c.executable === 'house-metrics-train' || (c.executable === 'data-pipeline' && !e._live)) {
         const iso = s => new Date(at0 + s).toISOString();
         e.metrics = [{ name: 'N_observations', value: m.n, ts: iso(200), step: 0, labels: [] }, ...m.folds.map((v, i) => ({ name: '(Val) Fold R2', value: v, ts: iso(600 * (i + 1)), step: i + 1, labels: [] })),
           { name: 'Test data R2', value: m.test, ts: iso(4100), step: 0, labels: [{ k: 'metrics.ai.sap.com/Artifact.name', v: 'housepricemodel' }] }];
@@ -252,7 +263,10 @@
     x.outA.forEach((o, i) => {
       const art = { id: guid(), name: o.n, kind: o.kind, url: `ai://default/${e.id}/${o.n}`, scenario: c.scenario, desc: '', labels: [], exec: e.id, rg: e.rg, created: new Date(t + 200 + i).toISOString(), changed: new Date(t + 200 + i).toISOString() };
       a.artifacts.push(art); e.outIds.push(art.id);
-      logL(e, t + 100, `time="${new Date(t + 100).toISOString()}" level=info msg="Saving artifact ${o.n}" bucket=hcp-1a2b3c key=ai-data/default/${e.id}/${o.n}`, 'wait');
+      const ds = (a.osSecrets || []).find(z => z.name === 'default' && (z.rg || 'default') === e.rg) || { bucket: 'hcp-1a2b3c', path: 'ai-data' };
+      const okey = [ds.path, e.id, o.n].filter(Boolean).join('/');
+      if (e._live && window.AIC && AIC.os && ds.bucket && trn) AIC.os.put(ds.bucket, okey + '/model.pkl', `pickled DecisionTreeRegressor(max_depth=${(c.params || {}).DT_MAX_DEPTH || ''}) trained by execution ${e.id}`, { size: 18432 });
+      logL(e, t + 100, `time="${new Date(t + 100).toISOString()}" level=info msg="Saving artifact ${o.n}" bucket=${ds.bucket} key=${okey}`, 'wait');
     });
   }
   ML.stopExec = list => { const t = Date.now(); list.forEach(e => { if (e._job) { const j = e._job, ti = new Date(t).toISOString(); Object.assign(j, { status: 'STOPPED', target: 'STOPPED', finished: ti, changed: ti, _doneAt: null, _runAt: null }); j.msgs.push({ t: ti, status: 'STOPPED', sev: 'Warning', msg: 'Execution stopped by user.' }); j.logs.push({ t: ti, line: 'Received stop request, execution stopped.' }); return; }
@@ -722,7 +736,7 @@
       acts: `<ui5-button class="ml-dupd" ${ML.CAN_UPD.includes(d.status) ? '' : 'disabled'} data-cb="${cb(() => ML.updateDlg(d))}">Update</ui5-button><ui5-button class="ml-dstop" ${ML.CAN_DSTOP.includes(d.status) ? '' : 'disabled'} data-cb="${cb(() => confirmDlg('Warning', `<p>Stop deployment ${d.id}? A stopped deployment can't be restarted; its URL stops working.</p>`, () => { ML.stopDep([d]); commit('Deployment stopping'); }, 'Stop'))}">Stop</ui5-button><ui5-button class="ml-ddel" ${ML.CAN_DDEL.includes(d.status) ? '' : 'disabled'} data-cb="${cb(() => confirmDlg('Warning', `<p>Delete deployment ${d.id}? Its information is removed and can't be retrieved.</p>`, () => { ai().deployments = ai().deployments.filter(y => y !== d); go(L('deployments')); commit('Deployment deleted'); }, 'Delete', true))}">Delete</ui5-button><ui5-button design="Transparent" icon="refresh" tooltip="Refresh" data-cb="${cb(() => { tick(); render(); })}"></ui5-button>`,
       attrs: [[['Current Status', stHtml(d.status)], ['Target Status', stHtml(d.target)]], [['Created On', esc(ts(d.created))], ['Running Until', d.until ? esc(ts(d.until)) : 'Unlimited']], [['Changed On', esc(ts(d.changed))]], [['Submitted On', esc(d.submitted ? ts(d.submitted) : '-')]], [['Started On', esc(d.started ? ts(d.started) : '-')]],
         [['URL', d.status === 'RUNNING' ? `<span class="ml-url mono">${esc(url)}</span><ui5-icon name="copy" interactive class="op-cpy" title="Copy URL" data-cb="${cb(() => copy(url))}"></ui5-icon>` : '<span class="muted">URL isn\'t available</span>']], [['Duration', esc(d.started ? dur(d.started, d.finished) : '-')]]],
-      tabs: [{ k: 'overview', l: 'Overview' }, { k: 'status', l: 'Status' }, { k: 'scaling', l: 'Scaling' }, { k: 'resources', l: 'Resources' }, { k: 'logs', l: 'Logs' }], tab, onTab: k => { m.tab.dep = k; render(); }, body });
+      tabs: [{ k: 'overview', l: 'Overview' }, { k: 'status', l: 'Status' }, { k: 'scaling', l: 'Scaling' }, { k: 'resources', l: 'Resources' }, { k: 'logs', l: 'Logs' }], tab, onTab: k => { m.tab.dep = k; if (window.PR) PR.emit('dep-tab', { k }); render(); }, body });
   }
 
   /* ================= Schedules ================= */
@@ -814,6 +828,6 @@
     return objPage({ trail: [{ label: 'All ' + KINDS[x.kind][0], href: L(route) }, { label: single + ' Details' }], title: esc(x.name),
       acts: `<ui5-button data-cb="${cb(() => { render(); toast('Refreshed'); })}">Refresh</ui5-button>`,
       attrs: [[[single === 'Model' ? 'Model ID' : 'Artifact ID', idCell(x.id)], ['Created On', esc(ts(x.created))]], [['Scenario', esc(scName(x.scenario))], ['Executable', esc(xd ? xd.name : '-')]], [['URL', `<span class="mono ml-url">${esc(x.url)}</span>`], ['Description', showMore(x.desc || '-', 40)]]],
-      tabs: x.kind === 'model' ? [{ k: 'overview', l: 'Overview' }, { k: 'metrics', l: `Metrics (${mets.length})` }] : null, tab, onTab: k => { m.tab.art = k; render(); }, body: tab === 'metrics' ? met : ov });
+      tabs: x.kind === 'model' ? [{ k: 'overview', l: 'Overview' }, { k: 'metrics', l: `Metrics (${mets.length})` }] : null, tab, onTab: k => { m.tab.art = k; if (window.PR) PR.emit('ml-art-tab', { tab: k, id: x.id }); render(); }, body: tab === 'metrics' ? met : ov });
   }
 })();

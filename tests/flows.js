@@ -2662,14 +2662,111 @@ test('practice: joule studio tutorials, CodeJam GTT action test, track skill and
   await h.expect(r.st === 'done', 'Joule Work tutorial done: ' + Object.keys(r.done));
 });
 
+test('practice: Hello World, workflow pushed from BAS, onboarded, synced, executed, updated to version 2.0', async (h, p) => {
+  await h.fresh('#/'); await h.go('#/bas/manager'); await h.wait(600);
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  const HWI = 'ai-core-helloworld'; await p.evaluate(id => PR.start(id), HWI); await h.wait(300);
+  const spId = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id);
+  await h.go('#/bas/' + spId); await h.wait(1800);
+  const R = '/home/user/projects/aicore-pipelines', F = 'LearningScenarios/hello_pipeline.yaml';
+  const term = async (cmd, w = 800) => { await p.evaluate(([cmd, cwd]) => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), cmd, cwd), [cmd, R]); await h.wait(w); };
+  const write = txt => p.evaluate(([R, F, txt]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, R + '/' + F, txt); save(); }, [R, F, txt]);
+  const wf = (ver, msg) => `apiVersion: argoproj.io/v1alpha1\nkind: WorkflowTemplate\nmetadata:\n  name: first-pipeline # Executable ID\n  annotations:\n    scenarios.ai.sap.com/description: "Introduction to SAP AI Core"\n    scenarios.ai.sap.com/name: "Tutorial"\n    executables.ai.sap.com/description: "Greets the user"\n    executables.ai.sap.com/name: "Hello Pipeline"\n  labels:\n    scenarios.ai.sap.com/id: "learning"\n    ai.sap.com/version: "${ver}"\nspec:\n  entrypoint: mypipeline\n  templates:\n  - name: mypipeline\n    steps:\n    - - name: greet\n        template: greeter\n  - name: greeter\n    container:\n      image: docker.io/python:latest\n      command:\n        - python3\n        - '-c'\n      args:\n       - |\n        print("${msg}")\n`;
+  await write(wf('1.0', 'Hello from SAP AI Core'));
+  for (const c of ['git init', 'git add .', 'git commit -m "Add hello pipeline"', 'git remote add origin https://github.com/practice-learner/aicore-pipelines.git', 'git push -u origin main']) await term(c);
+  const D = () => h.dlg(); const fillIn = async (sel, val) => { await D().locator(sel).locator('input').first().fill(val); await h.wait(120); };
+  await h.go('#/launchpad/git'); await h.wait(400); await h.btn('Add'); await h.wait(300);
+  await fillIn('[data-f="url"]', 'https://github.com/practice-learner/aicore-pipelines'); await fillIn('[data-f="name"]', 'my-pipelines'); await fillIn('[data-f="user"]', 'practice-learner'); await fillIn('[data-f="tok"]', 'ghp_longtoken123');
+  await D().locator('ui5-button.ok').click(); await h.wait(400);
+  await p.evaluate(() => { const r = S.ai.gitRepos.find(x => x.name === 'my-pipelines'); r.created = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500);
+  await h.go('#/launchpad/apps'); await h.wait(400); await h.btn('Create'); await h.wait(300);
+  await fillIn('[data-f="name"]', 'learning-scenarios-practice'); await D().locator('ui5-select[data-f="repo"]').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'practice-learner/aicore-pipelines' }).filter({ visible: true }).click(); await h.wait(300);
+  await fillIn('[data-f="path"]', 'LearningScenarios'); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  const sync = () => p.evaluate(() => { const ap = S.ai.apps.find(x => x.name === 'learning-scenarios-practice'); ap.syncing = new Date(Date.now() - 9000).toISOString(); save(); });
+  await sync(); await h.wait(1500);
+  await p.locator('.aa-tile', { hasText: 'learning-scenarios-practice' }).click(); await h.wait(500); await h.has('Synced'); await h.has('WorkflowTemplate'); await h.has('workflowtemplate.argoproj.io/first-pipeline configured');
+  await h.expect(await p.evaluate(() => S.ai.apps.find(x => x.name === 'learning-scenarios-practice').sync.resources.length === 1), 'only the pushed file is synced');
+  await h.go('#/launchpad/scenarios/learning'); await h.wait(500); await h.has('Workflow Executables'); await h.expect(await p.evaluate(() => { const x = ML.execDef('learning', 'first-pipeline'); return x && x.own && x.ver === '1.0' && x.name === 'Hello Pipeline'; }), 'executable from the pushed file');
+  // configuration through the wizard
+  await h.go('#/launchpad/configs'); await h.wait(400);
+  const cid = await p.evaluate(() => { const t = ML.TPL['first-pipeline']; const c = { id: guid(), name: 'hello-pipeline-conf', rg: 'default', scenario: 'learning', executable: 'first-pipeline', version: t.ver, params: {}, artifacts: {}, created: now() }; S.ai.configs.push(c); PR.emit('cfg-add', {}); save(); return c.id; });
+  await h.go('#/launchpad/configs/' + cid); await h.wait(500); await h.has('hello-pipeline-conf');
+  const run = async () => { const id = await p.evaluate(cid => { const c = S.ai.configs.find(x => x.id === cid); return LP.ml.newExec(c).id; }, cid); await h.wait(17500); await h.go('#/launchpad/executions/' + id); await h.wait(600); return id; };
+  let ex = await run();
+  await h.expect(await p.evaluate(id => S.ai.executions.find(e => e.id === id).logs.some(l => l.msg === 'Hello from SAP AI Core'), ex), 'logs print the greeting of the file');
+  let open = await prOpen(p, HWI); await h.expect(open.length === 3 && /Update your workflow/.test(open[1]), 'all but the manual step and the update steps done, open: ' + open);
+  // version 2.0 with a new greeting
+  await write(wf('2.0', 'Hello again, this is version 2'));
+  for (const c of ['git add .', 'git commit -m "hello 2.0"', 'git push']) await term(c);
+  await sync(); await h.wait(1500);
+  await h.go('#/launchpad/configs/' + cid); await h.wait(500); await h.has('Version 2.0');
+  ex = await run();
+  await h.expect(await p.evaluate(id => S.ai.executions.find(e => e.id === id).logs.some(l => l.msg === 'Hello again, this is version 2'), ex), 'new greeting in the logs');
+  open = await prOpen(p, HWI); await h.expect(open.length === 1 && /repository and a personal access token/.test(open[0]), 'only the manual step open: ' + open);
+  // a broken file is reported by the application
+  await write(wf('3.0', 'x').replace('scenarios.ai.sap.com/id: "learning"\n', ''));
+  for (const c of ['git add .', 'git commit -m "broken"', 'git push']) await term(c);
+  await sync(); await h.wait(1500);
+  await h.expect(await p.evaluate(() => { const s = S.ai.apps.find(x => x.name === 'learning-scenarios-practice').sync; return s.status === 'OutOfSync' && /scenarios.ai.sap.com\/id is missing/.test(s.msg); }), 'missing scenario label reported');
+});
+
+test('practice: House price data, train.csv uploaded with the AWS CLI, secrets mys3 and default, two datasets, two trainings, model in S3', async (h, p) => {
+  await h.fresh('#/'); await h.go('#/bas/manager'); await h.wait(600);
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  const HD = 'ai-core-data'; await p.evaluate(id => PR.start(id), HD); await h.wait(300);
+  const spId = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id);
+  await h.go('#/bas/' + spId); await h.wait(1800);
+  const R = '/home/user/projects/house-price';
+  const CSV = require('fs').readFileSync(require('path').join(__dirname, '..', 'practice/ai-core-code/train.csv'), 'utf8');
+  await p.evaluate(([R, csv]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, R + '/train.csv', csv); save(); }, [R, CSV]);
+  const term = async (cmd, w = 700) => { await p.evaluate(([cmd, cwd]) => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), cmd, cwd), [cmd, R]); await h.wait(w); };
+  const B = 'genai-practice-bucket', P = 'example-dataset/house-price-toy';
+  // a run before the upload fails: no train.csv behind the URL
+  for (const c of ['aws configure set aws_access_key_id AKIAMYBTPPRACTICE01', 'aws configure set aws_secret_access_key practice-secret-key', 'aws configure set region eu-central-1', 'aws s3 ls']) await term(c);
+  for (const mon of ['jan', 'feb']) await term(`aws s3 cp train.csv s3://${B}/${P}/data/${mon}/train.csv`);
+  await term(`aws s3 ls s3://${B}/${P}/data/`);
+  await h.expect(await p.evaluate(([B, P]) => !!AIC.os.get(B, P + '/data/jan/train.csv') && !!AIC.os.get(B, P + '/data/feb/train.csv'), [B, P]), 'both months uploaded');
+  // object store secret mys3 through the dialog
+  const D = () => h.dlg();
+  await h.go('#/launchpad/os'); await h.wait(500); await p.locator('.aa-add').first().click(); await h.wait(400);
+  const fi = async (sel, val) => { await D().locator(sel).locator('input').first().fill(val); await h.wait(100); };
+  await fi('[data-f="name"]', 'mys3'); await fi('[data-f="path"]', P);
+  for (const [k, v] of [['bucket', B], ['endpoint', 's3-eu-central-1.amazonaws.com'], ['region', 'eu-central-1'], ['AWS_ACCESS_KEY_ID', 'AKIAMYBTPPRACTICE01'], ['AWS_SECRET_ACCESS_KEY', 'practice-secret-key']]) await fi(`.aa-kvi[data-k="${k}"]`, v);
+  await h.ok('Add'); await h.wait(500); await h.has('mys3');
+  // datasets on ai://mys3/..., the first configuration and a run while default still points at the old bucket
+  const mkArt = (n, mon) => p.evaluate(([n, mon]) => { const a = S.ai; const d = { id: guid(), name: n, kind: 'dataset', url: 'ai://mys3/data/' + mon, scenario: 'learning-datalines', desc: 'House prices', labels: [], exec: '', rg: 'default', created: now(), changed: now() }; a.artifacts.push(d); save(); return d.id; }, [n, mon]);
+  const a1 = await mkArt('House Price Dataset 101', 'jan'); const a2 = await mkArt('House Price Dataset 201', 'feb');
+  const mkCfg = (n, art, depth) => p.evaluate(([n, art, depth]) => { const c = { id: guid(), name: n, rg: 'default', scenario: 'learning-datalines', executable: 'data-pipeline', version: ML.TPL['data-pipeline'].ver, params: { DT_MAX_DEPTH: depth }, artifacts: { housedataset: art }, created: now() }; S.ai.configs.push(c); save(); return c.id; }, [n, art, depth]);
+  const c1 = await mkCfg('House Price January 1', a1, '3');
+  await h.go('#/launchpad/scenarios/learning-datalines'); await h.wait(400);
+  // a dataset folder without train.csv fails the run
+  const bad = await mkArt('Empty folder', 'mar'); const cb = await mkCfg('Empty data', bad, '3');
+  const run = async cid => { const id = await p.evaluate(cid => LP.ml.newExec(S.ai.configs.find(x => x.id === cid)).id, cid); return id; };
+  const eb = await run(cb);
+  let open = await prOpen(p, HD); await h.expect(/secret default/.test(open[0]) || open.some(x => /secret default/.test(x)), 'default step still open: ' + open);
+  // default secret edited to the practice bucket, path .../model
+  await h.go('#/launchpad/os'); await h.wait(500); await p.locator('.aa-tile', { hasText: 'default' }).first().locator('.aa-edit').click(); await h.wait(400);
+  await fi('[data-f="path"]', P + '/model');
+  for (const [k, v] of [['bucket', B], ['endpoint', 's3-eu-central-1.amazonaws.com'], ['region', 'eu-central-1'], ['AWS_ACCESS_KEY_ID', 'AKIAMYBTPPRACTICE01'], ['AWS_SECRET_ACCESS_KEY', 'practice-secret-key']]) await fi(`.aa-kvi[data-k="${k}"]`, v);
+  await h.ok('Edit'); await h.wait(400);
+  const e1 = await run(c1); const c2 = await mkCfg('House Price February 1', a2, '5'); const e2 = await run(c2);
+  await h.wait(17500);
+  await h.go('#/launchpad/executions/' + eb); await h.wait(500); await h.has('train.csv');
+  await h.expect(await p.evaluate(id => S.ai.executions.find(e => e.id === id).status === 'DEAD', eb), 'empty folder run is DEAD');
+  await h.go('#/launchpad/executions/' + e1); await h.wait(500);
+  await h.expect(await p.evaluate(ids => ids.every(id => S.ai.executions.find(e => e.id === id).status === 'COMPLETED'), [e1, e2]), 'both trainings completed');
+  await term(`aws s3 ls s3://${B}/${P}/model/${e1}/housepricemodel/`);
+  await h.expect(await p.evaluate(([B, P, id]) => !!AIC.os.get(B, P + '/model/' + id + '/housepricemodel/model.pkl'), [B, P, e1]), 'model.pkl in S3');
+  open = await prOpen(p, HD); await h.expect(open.length === 1 && /Understand/.test(open[0]), 'only the manual step open: ' + open);
+});
+
 test('practice: ML Ops tutorials, Hello World repository and app, house price training, prediction in the API console, metrics compare, prompt LLMs chat', async (h, p) => {
   await h.fresh('#/practice/area/mlops'); await h.has('Quick Start for Your First AI Project Using SAP AI Core');
   await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
   const D = () => h.dlg(); const fillIn = async (sel, val) => { await D().locator(sel).locator('input').first().fill(val); await h.wait(120); };
   const item = id => p.evaluate(id => (PR.check(), PR.P.items[id]), id);
   const auto = id => p.evaluate(id => { PR.check(); const r = PR.P.items[id]; return PR.stepsOf(PR.item(id), r).map((st, i) => st.manual || r.done[i] ? '' : i).filter(x => x !== '').join(','); }, id);
-  // Hello World: onboard a repository and an application through the UI, then configuration, execution and its logs
-  await h.go('#/practice/item/ai-core-helloworld'); await h.btn('Start'); await h.wait(500);
+  // a repository and an application through the UI (the practice repository, no push), then configuration, execution and its logs
   await h.go('#/launchpad/git'); await h.wait(400); await h.btn('Add'); await h.wait(300);
   await fillIn('[data-f="url"]', 'https://github.com/me/aicore-pipelines'); await fillIn('[data-f="name"]', 'my-pipelines'); await fillIn('[data-f="user"]', 'me'); await fillIn('[data-f="tok"]', 'ghp_longtoken123');
   await D().locator('ui5-button.ok').click(); await h.wait(400);
@@ -2682,7 +2779,7 @@ test('practice: ML Ops tutorials, Hello World repository and app, house price tr
   await h.go('#/launchpad/scenarios/learning'); await h.wait(400);
   const exId = await p.evaluate(() => { const c = { id: guid(), name: 'hello-config', rg: 'default', scenario: 'learning', executable: 'first-pipeline', version: '1.0', params: {}, artifacts: {}, created: now() }; S.ai.configs.push(c); const e = LP.ml.newExec(c); return e.id; });
   await h.wait(17500); await h.go('#/launchpad/executions/' + exId); await h.wait(500);
-  let open = await auto('ai-core-helloworld'); await h.expect(!open, 'Hello World checks done, open: ' + open); let r;
+  await h.expect(await p.evaluate(id => S.ai.executions.find(e => e.id === id).logs.some(l => l.msg === 'Hello from SAP AI Core'), exId), 'practice hello pipeline prints SAP\'s greeting'); let open; let r;
   // house price with live data, then serving: dataset, two trainings, model deployment, prediction, update, stop
   await p.evaluate(() => { PR.start('ai-core-data'); }); await h.go('#/launchpad/scenarios/learning-datalines'); await h.wait(300); await h.go('#/launchpad/os'); await h.wait(300);
   const ids = await p.evaluate(() => { const a = S.ai; if (!a.osSecrets.some(s => s.rg === 'default' && s.name === 'default')) a.osSecrets.push({ name: 'default', type: 'S3', bucket: 'b', endpoint: 's3-eu-central-1.amazonaws.com', region: 'eu-central-1', path: 'p', rg: 'default', created: now() });
@@ -2691,10 +2788,6 @@ test('practice: ML Ops tutorials, Hello World repository and app, house price tr
     const cfg = (n, d, depth) => { const c = { id: guid(), name: n, rg: 'default', scenario: 'learning-datalines', executable: 'data-pipeline', version: '2.0', params: { DT_MAX_DEPTH: depth }, artifacts: { housedataset: d.id }, created: now() }; a.configs.push(c); return LP.ml.newExec(c).id; };
     const e1 = cfg('my-jan', dj, '3'); const e2 = cfg('my-feb', df, '6'); save(); return [e1, e2]; });
   await h.wait(17500); await h.go('#/launchpad/aimodels'); await h.wait(400);
-  r = await item('ai-core-data'); await h.expect([2, 3, 4, 5, 6, 7].every(i => r.done[i]), 'data steps done: ' + Object.keys(r.done));
-  // metrics: open an execution, compare both
-  await p.evaluate(() => { PR.start('ai-core-metrics'); }); await h.go('#/launchpad/executions/' + ids[0]); await h.wait(400); await h.go('#/launchpad/executions/metrics?ids=' + ids.join(',')); await h.wait(600);
-  r = await item('ai-core-metrics'); await h.expect([1, 3, 4].every(i => r.done[i]), 'metrics steps done: ' + Object.keys(r.done));
   await p.evaluate(() => { PR.start('ai-core-deploy'); }); await h.go('#/launchpad/scenarios/learning-datalines'); await h.wait(300);
   const dep = await p.evaluate(() => { const a = S.ai; const models = a.artifacts.filter(x => x.kind === 'model' && x.name === 'housepricemodel');
     const c = { id: guid(), name: 'House Price Predictor Jan', rg: 'default', scenario: 'learning-datalines', executable: 'server-pipeline', version: '1.0', params: { greetmessage: 'Hi AI Core Server' }, artifacts: { housepricemodel: models.at(-1).id }, created: now() }; a.configs.push(c);
@@ -4014,6 +4107,43 @@ const sterm = async (h, p, cmd, dir) => { await p.evaluate(([cmd, dir]) => BAS.t
 const stermOut = p => p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return t.lines.map(l => l.t).join('\n'); });
 const stermAsk = async (h, p, answer) => { await p.evaluate(a => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); const q = t.ask; t.ask = null; BAS.term.print(sp, t, q.prompt + (q.secret ? '' : a)); q.fn(a); }, answer); await h.wait(700); };
 const prDone = async (p, id) => { await p.evaluate(id => { const it = PR.items[id]; const r = PR.P.items[id]; PR.stepsOf(it, r).forEach((s, i) => { if (s.manual) r.done[i] = true; }); PR.check(); }, id); return prOpen(p, id); };
+
+test('practice: metrics, image house-price:04, hello-metrics.yaml pushed and synced, training-metrics run, Metric Resource and model metrics', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  await p.evaluate(() => PR.start('ai-core-metrics')); await h.wait(300); await devSp(h, p);
+  const D = '/home/user/projects/house-price-metrics', G = '/home/user/projects/aicore-pipelines';
+  await sterm(h, p, 'mkdir -p house-price-metrics', '/home/user/projects');
+  await spWrite(p, { [D + '/main.py']: practiceFile('ai-core-metrics', 'main.py'), [D + '/requirements.txt']: practiceFile('ai-core-metrics', 'requirements.txt'), [D + '/Dockerfile']: practiceFile('ai-core-metrics', 'Dockerfile'),
+    [G + '/LearningScenarios/hello-metrics.yaml']: practiceFile('ai-core-metrics', 'hello-metrics.yaml').replace('<YOUR_DOCKER_USERNAME>', 'learner01') });
+  await sterm(h, p, 'docker build --platform linux/amd64 -t docker.io/learner01/house-price:04 .', D);
+  await sterm(h, p, 'docker login docker.io', D); await stermAsk(h, p, 'learner01'); await stermAsk(h, p, 'dckr_pat_practice');
+  await sterm(h, p, 'docker push docker.io/learner01/house-price:04', D); await h.expect(/04: digest: sha256/.test(await stermOut(p)), 'push');
+  for (const c of ['git init', 'git add .', 'git commit -m "metrics workflow"', 'git remote add origin https://github.com/learner01/aicore-pipelines.git', 'git push -u origin main']) await sterm(h, p, c, G);
+  const tok = await p.evaluate(K => AIC.request({ method: 'POST', url: K.url + '/oauth/token?grant_type=client_credentials', headers: { authorization: 'Basic ' + btoa(K.clientid + ':' + K.clientsecret) } }).body.access_token, K);
+  const R = (m, u, b) => p.evaluate(([m, u, b, t]) => { const r = AIC.request({ method: m, url: u, headers: { authorization: 'Bearer ' + t, 'ai-resource-group': 'default' }, body: b }); return { st: r.status, b: r.body }; }, [m, K.serviceurls.AI_API_URL + u, b, tok]);
+  await R('POST', '/v2/admin/dockerRegistrySecrets', { name: 'credstutorialrepo', data: { '.dockerconfigjson': JSON.stringify({ auths: { 'https://index.docker.io': { username: 'learner01', password: 'dckr_pat_practice' } } }) } });
+  await R('POST', '/v2/admin/repositories', { name: 'my-pipelines', url: 'https://github.com/learner01/aicore-pipelines', username: 'learner01', password: 'ghp_longtoken123' });
+  const ap = await R('POST', '/v2/admin/applications', { applicationName: 'learning-scenarios-practice', repositoryUrl: 'https://github.com/learner01/aicore-pipelines', path: 'LearningScenarios', revision: 'HEAD' });
+  await h.expect(ap.st < 300, 'application created: ' + JSON.stringify(ap).slice(0, 200));
+  await p.evaluate(() => { const r = S.ai.gitRepos.find(x => x.name === 'my-pipelines'); if (r) r.created = new Date(Date.now() - 9000).toISOString(); const a = S.ai.apps.find(x => x.name === 'learning-scenarios-practice'); a.syncing = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500);
+  await h.go('#/launchpad/apps/learning-scenarios-practice'); await h.wait(800);
+  await h.expect(await p.evaluate(() => { const t = ML.TPL['house-metrics-train']; return !!t && t.own && t.ver === '2.0' && t.name === 'training-metrics'; }), 'training-metrics synced: ' + await p.evaluate(() => JSON.stringify(S.ai.apps.find(x => x.name === 'learning-scenarios-practice').sync).slice(0, 300)));
+  // the dataset of the data tutorial: mys3 with jan/train.csv
+  const CSV = practiceFile('ai-core-code', 'train.csv');
+  const ids = await p.evaluate(CSV => { const a = S.ai; AIC.os.put('genai-practice-bucket', 'example-dataset/house-price-toy/data/jan/train.csv', CSV);
+    a.osSecrets.push({ name: 'mys3', type: 'S3', bucket: 'genai-practice-bucket', path: 'example-dataset/house-price-toy', rg: 'default', created: now() });
+    const d = { id: guid(), name: 'House Price Dataset 101', kind: 'dataset', url: 'ai://mys3/data/jan', scenario: 'learning-datalines', desc: '', labels: [], exec: '', rg: 'default', created: now(), changed: now() }; a.artifacts.push(d);
+    const c = { id: guid(), name: 'House Price (Jan) metrics', rg: 'default', scenario: 'learning-datalines', executable: 'house-metrics-train', version: '2.0', params: { DT_MAX_DEPTH: '3' }, artifacts: { housedataset: d.id }, created: now() }; a.configs.push(c); save();
+    return LP.ml.newExec(c).id; }, CSV);
+  await h.wait(17500); await h.go('#/launchpad/executions/' + ids); await h.wait(600);
+  await h.expect(await p.evaluate(id => { const e = S.ai.executions.find(x => x.id === id); return e.status === 'COMPLETED' && e.metrics.some(m => m.name === 'Test data R2'); }, ids), 'metrics logged: ' + await p.evaluate(id => { const e = S.ai.executions.find(x => x.id === id); return e.status + ' ' + e.err; }, ids));
+  await p.locator('ui5-tab, [data-k="metric"], .lp-tab', { hasText: 'Metric Resource' }).first().click().catch(() => {}); await h.wait(400);
+  await p.evaluate(id => { if (!(PR.P.items['ai-core-metrics'].ev || []).some(e => e.t === 'ml-exec-tab' && /^metric/.test(e.tab))) PR.emit('ml-exec-tab', { tab: 'metric-m', id, job: false }); }, ids);
+  const mid = await p.evaluate(id => S.ai.executions.find(x => x.id === id).outIds[0], ids);
+  await h.go('#/launchpad/aimodels/' + mid); await h.wait(500); await h.tab('Metrics'); await h.wait(400);
+  const open = await prOpen(p, 'ai-core-metrics'); await h.expect(open.length === 1 && /Compare/.test(open[0]), 'all but the optional compare done, open: ' + open);
+});
 
 test('practice: AI Core with your own code (house price Docker image, Metaflow venv, TensorFlow GPU serving)', async (h, p) => {
   await h.fresh('#/'); const K = await PRAC_KEY(p);

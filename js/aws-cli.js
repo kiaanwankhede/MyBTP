@@ -62,12 +62,13 @@
     if (a[0] !== 's3') { errOut(`aws: [ERROR]: argument command: Invalid choice, valid choices are: configure | s3 | s3api | sts`); return fin(false); }
     const sub = pos[1]; const k = auth(); if (!k) return fin(false);
     if (sub === 'ls') { const u = s3url(pos[2]);
-      if (!u) { out(`${fmtT(Date.now() - 40 * 864e5)} ${k.bucket}`); return fin(); }
+      if (!u) { out(`${fmtT(Date.now() - 40 * 864e5)} ${k.bucket}`); emit('ls', k.bucket, ''); return fin(); }
       if (!mayUse(k, u.bucket, 'ListObjectsV2')) return fin(false);
       const rec = a.includes('--recursive'); const px = u.key; const l = OS.list(u.bucket, '').filter(o => o.key.startsWith(px));
       if (rec) { l.forEach(o => out(`${fmtT(o.t)} ${String(o.size).padStart(10)} ${o.key}`)); }
       else { const base = px && !px.endsWith('/') && !l.some(o => o.key === px) ? px + '/' : px; const dirs = new Set(); l.forEach(o => { const rest = o.key.slice(base.length); if (rest.includes('/')) dirs.add(rest.split('/')[0]); });
         [...dirs].sort().forEach(d => out(`                           PRE ${d}/`)); l.filter(o => !o.key.slice(base.length).includes('/')).forEach(o => out(`${fmtT(o.t)} ${String(o.size).padStart(10)} ${o.key.slice(base.length)}`)); }
+      emit('ls', u.bucket, px);
       if (a.includes('--summarize')) out(`\nTotal Objects: ${l.length}\n   Total Size: ${l.reduce((x, o) => x + (o.size || 0), 0)}`);
       return fin(); }
     if (sub === 'cp' || sub === 'mv') { const src = pos[2], dst = pos[3]; if (!src || !dst) { errOut(`usage: aws s3 ${sub} <LocalPath> <S3Uri> or <S3Uri> <LocalPath> or <S3Uri> <S3Uri>`); return fin(false); }

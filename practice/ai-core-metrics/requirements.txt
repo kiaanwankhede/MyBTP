@@ -1,0 +1,4 @@
+scikit-learn
+pandas
+joblib
+ai-core-sdk>=2.0

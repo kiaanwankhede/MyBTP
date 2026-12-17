@@ -47,7 +47,7 @@
   function yaml(text) {
     const L = String(text || '').replace(/\r/g, '').split('\n').map(l => ({ ind: l.length - l.trimStart().length, t: l.trim(), raw: l }));
     let i = 0;
-    const scalar = s => { s = s.trim(); if (s === '' || s === '~' || s === 'null') return s === '' ? '' : null; if (/^".*"$/.test(s)) { try { return JSON.parse(s); } catch (e) { return s.slice(1, -1); } } if (/^'.*'$/.test(s)) return s.slice(1, -1).replace(/''/g, "'");
+    const scalar = s => { s = s.trim(); const qc = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s+#.*$/.exec(s); if (qc) s = qc[1]; if (s === '' || s === '~' || s === 'null') return s === '' ? '' : null; if (/^".*"$/.test(s)) { try { return JSON.parse(s); } catch (e) { return s.slice(1, -1); } } if (/^'.*'$/.test(s)) return s.slice(1, -1).replace(/''/g, "'");
       if (s === 'true') return true; if (s === 'false') return false; if (/^-?\d+(\.\d+)?$/.test(s)) return +s; if (/^\[.*\]$/.test(s)) { try { return JSON.parse(s); } catch (e) { return s; } } return s.replace(/\s+#.*$/, ''); };
     const skip = () => { while (i < L.length && (!L[i].t || L[i].t.startsWith('#'))) i++; };
     function block(ind, style) { const out = []; let base = null;
@@ -72,12 +72,15 @@
       i++; skip(); if (i < L.length && L[i].ind > ind) return value(L[i].ind); if (i < L.length && L[i].ind === ind && L[i].t.startsWith('- ')) return list(ind); return null;
     }
     function map(ind) { const o = {};
-      while (true) { skip(); if (i >= L.length || L[i].ind !== ind || L[i].t.startsWith('- ')) break; const m = /^("[^"]*"|'[^']*'|[^:]+?):(?:\s+(.*)|$)/.exec(L[i].t); if (!m) { i++; continue; } o[scalar(m[1])] = after((m[2] || '').trim(), ind); }
+      while (true) { skip(); if (i >= L.length || L[i].ind !== ind || L[i].t.startsWith('- ')) break; const m = /^("[^"]*"|'[^']*'|[^:]+?):(?:\s+(.*)|$)/.exec(L[i].t); if (!m) { i++; continue; } const rest = (m[2] || '').trim(); o[scalar(m[1])] = after(/^#/.test(rest) ? '' : rest, ind); }
       return o; }
     function list(ind) { const a = [];
       while (true) { skip(); if (i >= L.length || L[i].ind !== ind || !(L[i].t.startsWith('- ') || L[i].t === '-')) break;
         const rest = L[i].t.replace(/^-\s?/, ''); const m = /^("[^"]*"|[^:"]+?):(?:\s+(.*)|$)/.exec(rest);
         if (!rest) { i++; a.push(value(ind + 1)); continue; }
+        // "- - x": a sequence inside a sequence; "- |": a block scalar as an item
+        if (/^-(\s|$)/.test(rest)) { const inner = ind + (L[i].t.length - rest.length); L[i] = { ind: inner, t: rest, raw: ' '.repeat(inner) + rest }; a.push(list(inner)); continue; }
+        if (/^[|>][-+]?$/.test(rest)) { i++; a.push(block(ind + 1, rest)); continue; }
         if (m && !/^["{[]/.test(rest)) { // "- key: value" starts a mapping whose keys sit at ind + 2
           const inner = ind + (L[i].t.length - rest.length) ; L[i] = { ind: inner, t: rest, raw: ' '.repeat(inner) + rest }; a.push(map(inner)); }
         else { i++; a.push(scalar(rest)); } }

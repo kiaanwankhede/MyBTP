@@ -56,7 +56,8 @@
     const s = ap.sync = { started: t, finished: t, reconciled: t, status: 'Synced', health: 'Healthy', msg: '', resources: [] };
     if (!repo) { Object.assign(s, { status: 'Unknown', health: 'Missing', msg: `repository not found: ${ap.repo} is not added in Git Repositories` }); return; }
     if (repo.status === 'ERROR') { Object.assign(s, { status: 'Unknown', health: 'Missing', msg: `rpc error: code = Unknown desc = authentication required (repository ${repo.name})` }); return; }
-    const res = FOLDERS[String(ap.path || '').trim().replace(/^\/+|\/+$/g, '').toLowerCase()];
+    // a repository you pushed yourself (from Business Application Studio) is read file by file in lp-ptsync.js
+    const res = LP.aaOwnRepo && LP.aaOwnRepo(ap) ? null : FOLDERS[String(ap.path || '').trim().replace(/^\/+|\/+$/g, '').toLowerCase()];
     // more resources from the files of the path, such as prompt templates (*.prompttemplate.ai.sap.yaml), see lp-ptsync.js
     const more = LP.aaSyncMore ? LP.aaSyncMore(ap, !!res, first && !quiet) : null;
     if (!res && !(more && more.length)) { Object.assign(s, { status: 'Unknown', health: 'Missing', msg: `rpc error: code = Unknown desc = ${ap.path}: app path does not exist` }); return; }

@@ -114,6 +114,9 @@
     if (!x.image) return null;
     const a = (S.ai || {}); const sec = (a.dockerSecrets || []).find(s => s.name === x.pullSecret);
     const img = x.image; const pod = `${c.name || 'ollama'}-${sha(c.id).slice(0, 5)}-predictor-00001-deployment`;
+    // no imagePullSecrets in the template: only public images can be pulled (official images such as docker.io/python:latest)
+    if (!x.pullSecret) return /^(docker\.io\/)?(library\/)?[a-z0-9._-]+(:[\w.-]+)?$/.test(img) || D().hub[normRef(img)] ? null
+      : { code: '05010002', msg: `(500) Pod ${pod}: ErrImagePull: pull access denied for ${img.replace(/^docker\.io\//, '').replace(/:.*$/, '')}, repository does not exist or may require 'docker login'. Add imagePullSecrets to the template.` };
     if (!sec) return { code: '05010002', msg: `(500) Pod ${pod}: Warning FailedToRetrieveImagePullSecret: Unable to retrieve image pull secret "${x.pullSecret}" (it is not in SAP AI Core). ImagePullBackOff: pull access denied for ${img.replace(/^docker\.io\//, '').replace(/:.*$/, '')}.` };
     const auth = (sec.auths || []).find(z => /(^|\/\/|\.)docker\.(io|com)/.test(z.reg) || /index\.docker\.io|registry-1\.docker\.io/.test(z.reg));
     if (!auth || !auth.user) return { code: '05010002', msg: `(500) Pod ${pod}: ErrImagePull: the image pull secret "${x.pullSecret}" has no credentials for docker.io (YOUR_DOCKER_REGISTRY_URL must be https://index.docker.io or docker.io).` };

@@ -1,0 +1,46 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: house-metrics-train # executable ID, unique in the whole tenant
+  annotations:
+    scenarios.ai.sap.com/description: "Learning how to ingest data to workflows"
+    scenarios.ai.sap.com/name: "House Price (Tutorial)"
+    executables.ai.sap.com/description: "Generate metrics"
+    executables.ai.sap.com/name: "training-metrics"
+    artifacts.ai.sap.com/housedataset.kind: "dataset"
+    artifacts.ai.sap.com/housemodel.kind: "model"
+  labels:
+    scenarios.ai.sap.com/id: "learning-datalines"
+    ai.sap.com/version: "2.0"
+spec:
+  imagePullSecrets:
+    - name: credstutorialrepo # Docker registry secret from "Build a House Price Predictor"
+  entrypoint: mypipeline
+  arguments:
+    parameters:
+      - name: DT_MAX_DEPTH
+  templates:
+  - name: mypipeline
+    steps:
+    - - name: mypredictor
+        template: mycodeblock1
+  - name: mycodeblock1
+    inputs:
+      artifacts:
+        - name: housedataset
+          path: /app/data/
+    outputs:
+      artifacts:
+        - name: housepricemodel
+          globalName: housemodel
+          path: /app/model/
+          archive:
+            none: {}
+    container:
+      image: docker.io/<YOUR_DOCKER_USERNAME>/house-price:04 # put your Docker user here
+      command: ["/bin/sh", "-c"]
+      env:
+        - name: DT_MAX_DEPTH
+          value: "{{workflow.parameters.DT_MAX_DEPTH}}"
+      args:
+        - "python /app/src/main.py"
