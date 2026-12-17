@@ -4583,3 +4583,10 @@ mark.prg-mark { background: #fff3a8; padding: 0 .1rem; border-radius: .15rem; cu
 .pr-nav { display: flex; justify-content: space-between; margin-top: .5rem; font-size: .8125rem; }
 .pr-nav a { cursor: pointer; color: #0a6ed1; }
 .pr-donenote { display: flex; align-items: center; gap: .35rem; font-size: .8125rem; color: #256f3a; margin-bottom: .35rem; }
+.aa-filt { display: flex; align-items: center; gap: .5rem; margin: -.25rem 0 1rem; font-size: .875rem; color: #556b82; }
+.aa-chip { border: 1px solid #8396a8; border-radius: .375rem; padding: .2rem .5rem; color: #1d2d3e; background: #fff; }
+.aa-tf.aa-tf-in { border-top: 0; }
+.aa-osdlg .aa-kvt td:first-child { width: 44%; color: #556b82; }
+.aa-osdlg .aa-kvt td { padding: .35rem .5rem; }
+.aa-tile.aa-tile-os { width: 15.5rem; min-height: 9.5rem; box-shadow: none; border: 1px solid #d9d9d9; }
+.aa-tf.aa-tf-in { background: transparent; margin-top: auto; }

@@ -14,7 +14,7 @@
   const PFX = 'ext.ai.sap.com/';
   const day = iso => { const d = new Date(iso); return isNaN(d) ? '-' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); };
   const dts = iso => { const d = new Date(iso); return isNaN(d) ? '-' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }); };
-  const CR = { label: 'AI Core Administration', href: L('git') };
+  const CR = { label: 'SAP AI Core Administration', href: L('git') };
   const normUrl = u => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
 
   /* ---------- what the practice repositories contain (folder -> synced templates) ---------- */
@@ -92,9 +92,9 @@
   // simple dialog with fields; o: {title, size, body(v, errs) -> html, wire(d, v, redraw), ok, check(v) -> errs, save(v)}
   function dlg(o) {
     const v = o.v || {}; let errs = {};
-    const { d, close } = dialogShell(o.title, o.size || 'sm'); d.classList.add('lp-dlg', 'aa-dlg');
+    const { d, close } = dialogShell(o.title, o.size || 'sm'); d.classList.add('lp-dlg', 'aa-dlg'); if (o.cls) d.classList.add(...o.cls.split(' '));
     const draw = () => {
-      d.innerHTML = `<div class="dlg-content lp-form">${o.body(v, errs)}</div><div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" class="ok" ${o.ready && !o.ready(v) ? 'disabled' : ''}>${o.ok}</ui5-button><ui5-button class="no">Cancel</ui5-button></div>`;
+      d.innerHTML = `<div class="dlg-content lp-form">${o.body(v, errs)}</div><div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" class="ok" ${o.ready && !o.ready(v) ? 'disabled' : ''}>${o.ok}</ui5-button><ui5-button class="no" design="Transparent">Cancel</ui5-button></div>`;
       const ok = $('.ok', d); const upd = () => { if (o.ready) ok.disabled = !o.ready(v); };
       $$('[data-f]', d).forEach(el => { const f = el.dataset.f; const ev = el.tagName === 'UI5-SELECT' ? 'change' : el.tagName === 'UI5-SWITCH' ? 'change' : 'input';
         el.addEventListener(ev, e => { v[f] = el.tagName === 'UI5-SELECT' ? e.detail.selectedOption.value : el.tagName === 'UI5-SWITCH' ? el.checked : el.value; if (errs[f]) { errs[f] = ''; el.valueState = 'None'; } if (el.dataset.redraw) draw(); else upd(); }); });
@@ -324,17 +324,19 @@
     Azure: { l: 'Azure', f: [['CONTAINER_URI', 'Container URI', 'https://<account_name>.blob.core.windows.net/<container_name>'], ['REGION', 'Region', 'Azure region of the storage account'], ['CLIENT_ID', 'Client ID', 'Application (client) ID'], ['CLIENT_SECRET', 'Client Secret', 'Client secret of the application'], ['STORAGE_ACCESS_KEY', 'Storage Access Key', 'SAS token of the storage account'], ['TENANT_ID', 'Tenant ID', 'Microsoft Entra tenant ID'], ['SUBSCRIPTION_ID', 'Subscription ID', 'Azure subscription ID']] },
     WebHDFS: { l: 'SAP HANA Cloud data lake (WebHDFS)', f: [['HDFS_NAMENODE', 'HDFS Namenode', 'Files endpoint of the data lake, https://<file-container-id>.files.hdl.<region>.hanacloud.ondemand.com'], ['TLS_CERT', 'TLS Certificate', 'Client certificate (client.crt)'], ['TLS_KEY', 'TLS Key', 'Client key (client.key)'], ['HEADERS', 'Headers', '{"x-sap-filecontainer": "<file container id>", "Content-Type": "application/octet-stream"}']] },
   };
+  // values SAP AI Launchpad puts into a new secret: replace each <...> with your own value
+  const OS_TPL = { bucket: '<BUCKET ID>', endpoint: '<HOST>', region: '<REGION>', AWS_ACCESS_KEY_ID: '<ACCESS KEY>', AWS_SECRET_ACCESS_KEY: '<SECRET KEY>' };
+  const isTpl = x => /^<[^<>]+>$/.test(String(x || '').trim());
+  const osTpl = (v, type) => OS_TYPES[type].f.forEach(([k, l]) => { if (!v.kv[k] || isTpl(v.kv[k])) v.kv[k] = OS_TPL[k] || `<${l.toUpperCase()}>`; });
   LP.pages.os = () => LP.needRg(() => {
     const a = ai(); const list = a.osSecrets.filter(s => s.rg === a.rg && (!q('os') || s.name.includes(q('os'))));
-    const tile = s => `<div class="aa-tile" data-name="${esc(s.name)}"><div class="aa-tb"><div class="aa-tt">${esc(s.name)}</div>
-        <div class="aa-l">Type:</div><div class="aa-v">${esc(OS_TYPES[s.type] ? OS_TYPES[s.type].l : s.type)}</div>
-        <div class="aa-l">Path Prefix:</div><div class="aa-v">${esc(s.path || '-')}</div>
-        <div class="aa-l">Created On:</div><div class="aa-v">${esc(day(s.created))}</div></div>
-        <div class="aa-tf"><ui5-button design="Transparent" icon="edit" class="aa-edit" tooltip="Edit" data-cb="${cb(() => osDlg(s))}"></ui5-button><ui5-button design="Transparent" icon="delete" class="aa-del" tooltip="Remove" data-cb="${cb(() => osRemove(s))}"></ui5-button></div></div>`;
+    const tile = s => `<div class="aa-tile aa-tile-os" data-name="${esc(s.name)}"><div class="aa-tb"><div class="aa-tt">${esc(s.name)}</div>
+        <div class="aa-l">Type:</div><div class="aa-v">${esc(s.type)}</div></div>
+        <div class="aa-tf aa-tf-in"><ui5-button design="Transparent" icon="edit" class="aa-edit" tooltip="Edit" data-cb="${cb(() => osDlg(s))}"></ui5-button><ui5-button design="Transparent" icon="delete" class="aa-del" tooltip="Remove" data-cb="${cb(() => osRemove(s))}"></ui5-button></div></div>`;
     const body = `${learn(`An <b>object store secret</b> lets SAP AI Core read training data and write models in your cloud storage (Amazon S3, Alibaba Cloud OSS, Azure, SAP HANA Cloud data lake). It belongs to one resource group (now <b>${esc(a.rg)}</b>). A secret named <b>default</b> is used when a template doesn’t name one. Enter the values as they are; don’t Base64-encode them. Needs the extended service plan.`, 'docs')}
-      ${listHead('Object Store Secrets', list.length, { k: 'os', add: 'Add' })}
+      ${listHead('Object Store Secrets', list.length, { k: 'os', add: 'Add' })}<div class="aa-filt"><span>Filtered By:</span><span class="aa-chip">Resource Group: ${esc(a.rg)}</span></div>
       ${a.osSecrets.some(s => s.rg === a.rg) ? `<div class="aa-tiles">${list.map(tile).join('') || '<div class="aa-none">No secrets match your search.</div>'}</div>` : empty('You haven’t added any object store secrets yet', 'Click “Add” to add a new Object Store Secret')}`;
-    return page('os', 'All Object Store Secrets', body, () => { $('.aa-add').addEventListener('click', () => osDlg()); });
+    return page('os', 'Object Store Secrets', body, () => { $('.aa-add').addEventListener('click', () => osDlg()); });
   });
   function osRemove(s) { confirmDlg('Remove Object Store Secret', `Remove the secret <b>${esc(s.name)}</b> from resource group <b>${esc(s.rg)}</b>? Models and datasets stored there are no longer available to your processes.`, () => { const a = ai(); a.osSecrets = a.osSecrets.filter(x => x !== s); commit('Object store secret removed'); }, 'Remove', true); }
   // the key/value grid with form mode and code (JSON) mode, used by object store and generic secrets
@@ -343,7 +345,7 @@
     const seg = `<ui5-segmented-button class="aa-mode" accessible-name="Secret input mode"><ui5-segmented-button-item icon="table-view" data-m="form" tooltip="Form" ${v.mode !== 'code' ? 'selected' : ''}></ui5-segmented-button-item><ui5-segmented-button-item icon="syntax" data-m="code" tooltip="Code" ${v.mode === 'code' ? 'selected' : ''}></ui5-segmented-button-item></ui5-segmented-button>`;
     const grid = `<table class="aa-kvt"><thead><tr><th>Key</th><th>Value</th><th></th></tr></thead><tbody>${fields.map(([k, l, info, ph, opt]) => `<tr><td>${esc(l)}${opt ? '' : '<span class="aa-req">*</span>'}</td>
         <td>${fx[k] ? (Array.isArray(fx[k]) ? `<ui5-select class="aa-kvs" data-k="${k}" accessible-name="${esc(l)}">${fx[k].map(o => `<ui5-option value="${esc(o)}" ${v.kv[k] === o ? 'selected' : ''}>${esc(o)}</ui5-option>`).join('')}</ui5-select>` : `<ui5-input readonly value="${esc(fx[k])}" accessible-name="${esc(l)}"></ui5-input>`)
-          : `<ui5-input class="aa-kvi" data-k="${k}" value="${esc(v.kv[k] || '')}" placeholder="${esc(ph || '<value>')}" ${/secret|password|key$|_key|token|private|tls_/i.test(k) && !/key_id|key_type|public/i.test(k) ? 'type="Password"' : ''} accessible-name="${esc(l)}" ${e['kv_' + k] ? 'value-state="Negative"' : ''}></ui5-input>`}</td>
+          : `<ui5-input class="aa-kvi" data-k="${k}" value="${esc(v.kv[k] || '')}" placeholder="${esc(ph || '<value>')}" ${/secret|password|key$|_key|token|private|tls_/i.test(k) && !/key_type|public/i.test(k) ? 'type="Password"' : ''} accessible-name="${esc(l)}" ${e['kv_' + k] ? 'value-state="Negative"' : ''}></ui5-input>`}</td>
         <td>${info ? `<ui5-icon name="message-information" interactive class="aa-kinfo" data-t="${esc(info)}" title="Info"></ui5-icon>` : ''}</td></tr>`).join('')}</tbody></table>`;
     const code = `<ui5-textarea class="aa-code aa-mono" rows="9" value="${esc(v.json)}" accessible-name="Secret JSON" ${e.json ? 'value-state="Negative"' : ''}>${e.json ? `<div slot="valueStateMessage">${esc(e.json)}</div>` : ''}</ui5-textarea>`;
     return `<div class="lpf"><div class="aa-lrow"><ui5-label show-colon required>Secret</ui5-label><span class="grow"></span>${seg}</div>${v.mode === 'code' ? code : grid}${e.kv ? `<div class="aa-err">${esc(e.kv)}</div>` : ''}</div>`;
@@ -382,7 +384,8 @@
     if (s) ['bucket', 'endpoint', 'region'].forEach(k => { if (s[k]) v0.kv[k] = s[k]; });
     dlg({ title: s ? 'Edit Object Store Secret' : 'Add Object Store Secret', ok: s ? 'Edit' : 'Add', v: v0,
       ready: v => v.rg && v.name.trim() && kvReady(v, OS_TYPES[v.type].f),
-      body: (v, e) => `${rgField(v, e, !!s || !!fixRg)}
+      size: 'md', cls: 'lp-cozy aa-osdlg',
+      body: (v, e) => `${s ? '' : (osTpl(v, OS_TYPES[v.type] ? v.type : 'S3'), '')}${rgField(v, e, !!s || !!fixRg)}
         ${fld('Name', inp('name', v, e, `accessible-name="Name" ${s ? 'readonly' : ''}`), true)}
         ${fld('Type', `<ui5-select data-f="type" data-redraw="1" accessible-name="Type" ${s ? 'disabled' : ''}>${Object.entries(OS_TYPES).map(([k, t]) => `<ui5-option value="${k}" ${v.type === k ? 'selected' : ''}>${esc(t.l)}</ui5-option>`).join('')}</ui5-select>`, true)}
         ${fld('Path Prefix', inp('path', v, e, 'accessible-name="Path Prefix"'))}
@@ -392,7 +395,10 @@
       check: v => { const e = {}; const name = v.name.trim();
         if (!s) { if (!NAME_RE.test(name)) e.name = NAME_HINT; else if (a.osSecrets.some(x => x.rg === v.rg && x.name === name)) e.name = 'A secret with this name already exists in this resource group'; }
         if (!a.rgs.some(r => r.id === v.rg)) e.rg = 'Select a resource group';
-        kvCheck(v, OS_TYPES[v.type].f, null, e); return e; },
+        kvCheck(v, OS_TYPES[v.type].f, null, e);
+        if (!e.kv && !e.json) { if (v.mode === 'code') { try { const j = JSON.parse(v.json); const t = Object.keys(j).filter(k => isTpl(j[k])); if (t.length) e.json = 'Replace the placeholder values with your own: ' + t.join(', '); } catch (err) { /* reported above */ } }
+          else { OS_TYPES[v.type].f.forEach(([k]) => { if (isTpl(v.kv[k])) e['kv_' + k] = 'Replace the placeholder'; }); if (Object.keys(e).some(k => k.startsWith('kv_'))) e.kv = 'Replace the placeholder values like <BUCKET ID> with your own values'; } }
+        return e; },
       save: v => { const keep = { type: v.type, path: v.path.trim(), bucket: v.kv.bucket || '', endpoint: v.kv.endpoint || '', region: v.kv.region || v.kv.REGION || '', keys: OS_TYPES[v.type].f.map(f => f[0]), modified: now() };
         if (s) { Object.assign(s, keep); commit('Object store secret updated'); } else { a.osSecrets.push(Object.assign({ name: v.name.trim(), rg: v.rg, created: now() }, keep)); commit('Object store secret added'); } } });
   }
