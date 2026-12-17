@@ -85,8 +85,8 @@
   }
 
   /* ---------- IDE ---------- */
-  const tabTitle = (sp, tb) => tb.k === 'start' ? 'Get Started' : tb.k === 'wizard' ? 'Template Wizard' : tb.k === 'guide' ? 'Guide Center' : tb.k === 'preview' ? `Preview: ${tb.url.replace(/^https?:\/\//, '')}` : tb.k === 'resp' ? `Response(${tb.ms || 0}ms)` : tb.k === 'ext' ? 'Extensions' : tb.path.split('/').pop();
-  const tabIcon = tb => tb.k === 'start' ? 'home' : tb.k === 'wizard' ? 'create-form' : tb.k === 'guide' ? 'learning-assistant' : tb.k === 'preview' ? 'internet-browser' : tb.k === 'resp' ? 'response' : fileIcon(tb.path || '');
+  const tabTitle = (sp, tb) => tb.title ? tb.title : tb.k === 'start' ? 'Get Started' : tb.k === 'wizard' ? 'Template Wizard' : tb.k === 'guide' ? 'Guide Center' : tb.k === 'preview' ? `Preview: ${tb.url.replace(/^https?:\/\//, '')}` : tb.k === 'resp' ? `Response(${tb.ms || 0}ms)` : tb.k === 'ext' ? 'Extensions' : tb.path.split('/').pop();
+  const tabIcon = tb => tb.icon ? tb.icon : tb.k === 'start' ? 'home' : tb.k === 'wizard' ? 'create-form' : tb.k === 'guide' ? 'learning-assistant' : tb.k === 'preview' ? 'internet-browser' : tb.k === 'resp' ? 'response' : fileIcon(tb.path || '');
   function fileIcon(p) { if (/\.ipynb$/.test(p)) return 'notes'; if (/\.py$/.test(p)) return 'syntax'; if (/\.cds$/.test(p)) return 'database'; if (/\.js$|\.mjs$|\.ts$/.test(p)) return 'syntax'; if (/\.json$/.test(p)) return 'source-code'; if (/\.ya?ml$/.test(p)) return 'list'; if (/\.md$/.test(p)) return 'hint'; if (/\.csv$/.test(p)) return 'table-view'; if (/\.http$/.test(p)) return 'world'; if (/\.mtar$/.test(p)) return 'shipping-status'; if (/^\./.test(p.split('/').pop())) return 'settings'; return 'document-text'; }
   BAS.openFile = (sp, path) => { const ui = sp.ui; let tb = ui.tabs.find(x => x.k === 'file' && x.path === path); if (!tb) { tb = { k: 'file', id: 'f' + uid(), path }; ui.tabs.push(tb); } ui.cur = tb.id; save(); render(); };
   const openTab = (sp, tb, key) => { const ui = sp.ui; let ex = key && ui.tabs.find(x => x.key === key); if (!ex) { ex = Object.assign({ id: 'x' + uid(), key }, tb); ui.tabs.push(ex); } else Object.assign(ex, tb); ui.cur = ex.id; save(); render(); return ex; };
@@ -386,7 +386,7 @@
     ensureFs(sp); const ui = sp.ui;
     if (!ui.tabs.some(x => x.id === ui.cur)) ui.cur = (ui.tabs[0] || {}).id;
     const cur = ui.tabs.find(x => x.id === ui.cur);
-    const content = !cur ? `<div class="bx-empty2">${I('source-code')}<p>Show All Commands <kbd>F1</kbd><br>Open File <kbd>Explorer</kbd><br>Get Started <a data-cb="${cb(() => openTab(sp, { k: 'start' }, 'start'))}">Help › Get Started</a></p></div>` : cur.k === 'start' ? startPage(sp) : cur.k === 'wizard' ? wizard(sp, cur) : cur.k === 'guide' ? BAS.guideView(sp, cur) : cur.k === 'preview' ? previewView(sp, cur) : cur.k === 'resp' ? respView(cur) : editor(sp, cur);
+    const content = !cur ? `<div class="bx-empty2">${I('source-code')}<p>Show All Commands <kbd>F1</kbd><br>Open File <kbd>Explorer</kbd><br>Get Started <a data-cb="${cb(() => openTab(sp, { k: 'start' }, 'start'))}">Help › Get Started</a></p></div>` : cur.k === 'start' ? startPage(sp) : cur.k === 'wizard' ? wizard(sp, cur) : cur.k === 'guide' ? BAS.guideView(sp, cur) : cur.k === 'preview' ? previewView(sp, cur) : cur.k === 'resp' ? respView(cur) : BAS.tabView && BAS.tabView[cur.k] ? BAS.tabView[cur.k](sp, cur) : editor(sp, cur);
     const probs = BAS.problems(sp).length; const notif = ux(sp).notif;
     const curT = (sp.terms || []).find(x => x.id === sp.curTerm);
     return `<div class="bx ${ui.panelOpen ? '' : 'nopanel'}">

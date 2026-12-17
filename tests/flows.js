@@ -4944,6 +4944,94 @@ test('practice: prompt optimization in AI Launchpad (uploaded dataset, template,
   o = await open(); await h.expect(o.length === 0, 'all steps done, open: ' + o.join('|'));
 });
 
+test('practice: MDK with MCP (setup, first app, evolve with the agent, MDK client)', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p);
+  const SP = () => 'S.build.devSpaces.find(s => s.name === "MyDevSpace")';
+  const ask = async (text) => { await p.fill('#clIn', text); await p.press('#clIn', 'Enter'); await h.wait(1200); };
+  const approveAll = async () => { for (let i = 0, idle = 0; i < 20 && idle < 3; i++) { await h.wait(700); const n = await p.locator('.clApprove').filter({ visible: true }).count(); if (n) { idle = 0; await p.locator('.clApprove').filter({ visible: true }).first().click(); } else idle++; } };
+  const lastDone = () => p.evaluate(() => { const l = [...document.querySelectorAll('.cl-done')].pop(); return l ? l.innerText : ''; });
+  // ---- setup
+  await p.evaluate(() => PR.start('cp-mobile-dev-kit-mcp-setup')); await h.wait(300); await devSp(h, p);
+  await sterm(h, p, 'mdk-mcp --version', '/home/user/projects'); await h.expect(/command not found/.test(await stermOut(p)), 'mdk-mcp missing before install');
+  await sterm(h, p, 'npm install -g @sap/mdk-mcp-server', '/home/user/projects'); await h.wait(1500);
+  await sterm(h, p, 'mdk-mcp --version', '/home/user/projects'); await h.expect(/0\.9\.4/.test(await stermOut(p)), 'mdk-mcp --version: ' + (await stermOut(p)).slice(-300));
+  await p.locator('.bx-act a[data-side="ext"]').click(); await h.wait(500);
+  await p.locator('.aic-inst[data-n="SAP Mobile Development Kit Editor"]').click(); await h.wait(500);
+  await p.locator('.aic-inst[data-n="Cline"]').click(); await h.wait(500);
+  await p.locator('.bx-act a[data-side="cline"]').click(); await h.wait(500); await h.has('How will you use Cline?');
+  await p.check('input[name="clMode"][value="byok"]'); await p.locator('#clCont').click(); await h.wait(500);
+  await p.selectOption('#clProv', 'sap'); await h.wait(500);
+  await p.fill('#clCid', K.clientid); await p.fill('#clCsec', 'wrong'); await p.fill('#clBase', K.serviceurls.AI_API_URL); await p.fill('#clAuth', K.url); await p.fill('#clRg', 'default');
+  await p.locator('#clFetch').click(); await h.wait(500); await h.expect(/401 Unauthorized/.test(await p.locator('.cl-set').innerText()), 'wrong secret refused');
+  await p.fill('#clCsec', K.clientsecret); await p.locator('#clFetch').click(); await h.wait(500);
+  const models = await p.locator('#clModel option').allInnerTexts(); await h.expect(models.length > 0, 'models from RUNNING deployments: ' + await p.locator('.cl-set').innerText());
+  await p.locator('#clDone').click(); await h.wait(500);
+  await p.locator('#clMcpBtn').click(); await h.wait(400); await p.locator('#clMcpSet').click(); await h.wait(400);
+  await p.locator('#clCfgMcp').click(); await h.wait(500);
+  await spWrite(p, { '/home/user/.cline/data/settings/cline_mcp_settings.json': '{ "mcpServers": { "mdk-mcp": { "type": "stdio", "command": "mdk-mcp", "args": ["--schema-version", "26.6"] } } }' });
+  await h.wait(500); await p.locator('.bx-act a[data-side="cline"]').click(); await h.wait(200);
+  if (!(await p.locator('.cl-mcp').count())) { await p.locator('#clMcpBtn').click(); await h.wait(300); await p.locator('#clMcpSet').click(); await h.wait(400); }
+  await h.expect(await p.locator('.cl-mcp .cl-dot.green').count() === 1, 'mdk-mcp green: ' + await p.locator('.cl-mcp').innerText());
+  await h.expect(/mdk-manage/.test(await p.locator('.cl-mcp').innerText()), 'tools listed');
+  await p.locator('.cl-mcph ui5-button').click(); await h.wait(300);
+  await p.locator('#clRulesBtn').click(); await h.wait(400); await p.fill('#clRuleName', 'AGENTS.md'); await p.locator('#clRuleAdd').click(); await h.wait(500);
+  await spWrite(p, { '/home/user/projects/.clinerules/AGENTS.md': '- Do not create a .service.metadata file.\n- Do not create .xml files in Services.\n- Leave .project.json unchanged.\n- For how-to questions only answer, do not change files.\n' }); await h.wait(500);
+  let o = await prOpen(p, 'cp-mobile-dev-kit-mcp-setup'); await h.expect(o.length === 0, 'setup done, open: ' + o.join('|'));
+  // ---- first app
+  await p.evaluate(() => PR.start('cp-mobile-dev-kit-mcp-app')); await h.wait(300); await devSp(h, p);
+  await sterm(h, p, 'mkdir -p mdk-demo', '/home/user/projects');
+  await sterm(h, p, 'cf login -a https://api.cf.eu10-004.hana.ondemand.com --sso', '/home/user/projects/mdk-demo');
+  await stermAsk(h, p, await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').passcode));
+  await p.evaluate(() => BAS.palette(S.build.devSpaces.find(s => s.name === 'MyDevSpace'))); await p.fill('#bxPalIn', '>MDK: Open Mobile App Editor'); await h.wait(200); await p.press('#bxPalIn', 'Enter'); await h.wait(600);
+  await h.has('Mobile App Editor'); await p.locator('#meNew').click(); await h.wait(300);
+  await p.fill('#meName', 'SAP MDK App'); await p.fill('#meId', 'myapp'); await p.locator('#meCreate').click(); await h.wait(300);
+  await h.expect(/package name/.test(await p.locator('.me').innerText()), 'bad app id refused');
+  await p.fill('#meId', 'myapp.mdk.demo'); await p.check('#meEspm'); await p.locator('#meCreate').click(); await h.wait(500);
+  await h.expect(/Creating/.test(await p.locator('.me').innerText()), 'creating state'); await h.wait(6800);
+  await p.evaluate(() => render()); await h.wait(300); await h.has('com.sap.edm.sampleservice.v4');
+  await p.selectOption('#meFolder', '/home/user/projects/mdk-demo'); await p.locator('#meAdd').click(); await h.wait(500);
+  await p.locator('.bx-act a[data-side="cline"]').click(); await h.wait(400);
+  await ask('Generate an MDK offline project that shows customers, products, sales order headers and items, with local create, update and delete.'); await approveAll();
+  await h.expect(await p.evaluate(() => BAS.fs.isFile(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), '/home/user/projects/mdk-demo/Application.app')), 'project generated: ' + await lastDone());
+  await ask('Deploy the project and show the onboarding QR code.'); await approveAll();
+  await h.expect(await p.locator('.cl-qr svg').count() > 0, 'QR code shown: ' + (await p.locator('.cl-msgs').innerText()).slice(-1500).replace(/\n/g, ' / '));
+  await h.expect(await p.locator('a.cl-mdkc').count() > 0, 'link to the MDK client');
+  await h.go('#/mdk-client'); await h.wait(400);
+  for (const s of ['#mdScan', '.md-qr[data-app="myapp.mdk.demo"]', '#mdAgree', '#mdStart', '#mdLogon', '#mdAllow']) { await p.locator(s).click(); await h.wait(300); }
+  await p.fill('#mdPass', '1234'); await p.locator('#mdPassNext').click(); await h.wait(300); await h.expect(/8 to 12 digits/.test(await p.locator('.md-scr').innerText()), 'short passcode refused');
+  await p.fill('#mdPass', '24682468'); await p.locator('#mdPassNext').click(); await h.wait(300); await p.fill('#mdPass', '24682468'); await p.locator('#mdPassNext').click(); await h.wait(2500);
+  await h.expect(/com_sap_edm_sampleservice_v4/i.test(await p.locator('.md-scr').innerText()), 'Main page: ' + await p.locator('.md-scr').innerText());
+  await p.locator('.md-row', { hasText: 'Customers' }).click(); await h.wait(300); await h.expect(await p.locator('.md-cell').count() === 8, '8 customers');
+  await p.locator('.md-cell').first().click(); await h.wait(300); await p.locator('.md-ab-Edit').click(); await h.wait(300);
+  await p.fill('#mdF-City', 'Nagpur'); await p.locator('.md-ab-Save').click(); await h.wait(400);
+  await h.expect(/Nagpur/.test(await p.locator('.md-scr').innerText()), 'detail shows the change');
+  await p.locator('#mdBack').click(); await h.wait(200); await p.locator('#mdBack').click(); await h.wait(200);
+  await h.expect(/1 change not synced/.test(await p.locator('.md-info').innerText()), 'queued');
+  await p.locator('.md-ab-UserMenu').click(); await h.wait(300); await p.locator('.md-mi', { hasText: 'Sync Changes' }).click(); await h.wait(2000);
+  await h.expect(await p.evaluate(() => S.mdk.apps[0].data.Customers.some(c => c.City === 'Nagpur')), 'synced to the back end');
+  o = await prOpen(p, 'cp-mobile-dev-kit-mcp-app'); await h.expect(o.length === 0, 'app done, open: ' + o.join('|'));
+  // ---- evolve
+  await p.evaluate(() => PR.start('cp-mobile-dev-kit-mcp-enhance')); await h.wait(300); await devSp(h, p);
+  await p.locator('.bx-act a[data-side="cline"]').click(); await h.wait(400);
+  await ask('Explain this line: let result = clientAPI.actionResults.AppUpdate.data;'); await h.wait(800);
+  await h.expect(/AppUpdate/.test(await lastDone() + await p.locator('.cl-msgs').innerText()), 'explained');
+  await ask('Business users upload media files to the back end, max 2 MB each. Check the documentation and suggest how.'); await approveAll();
+  await ask('How does an offline app work on a mobile device?'); await h.wait(800);
+  await ask('Update main page displaying all information in a bottom bar with icons for each item. Remove com_sap.., page caption and Sync options. Re-generate the sales order list page with order ID, customer name, price with currency, styled status, DT formatter. Then validate and deploy.'); await approveAll();
+  await h.go('#/mdk-client'); await h.wait(500);
+  await h.expect(/New Version Available/.test(await p.locator('.md-scr').innerText()), 'update offered'); await p.locator('#mdNow').click(); await h.wait(1800);
+  await h.expect(await p.locator('.md-bn a').count() === 4, 'bottom navigation');
+  await p.locator('.md-bn a', { hasText: 'Sales Orders' }).click(); await h.wait(400);
+  await h.expect(/Order 5000000/.test(await p.locator('.md-scr').innerText()) && await p.locator('.md-st.StatusCompleted').count() > 0, 'sales order list reworked: ' + (await p.locator('.md-scr').innerText()).slice(0, 300));
+  await h.go('#/bas/' + await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id)); await h.wait(1500); await p.locator('.bx-act a[data-side="cline"]').click(); await h.wait(300);
+  await ask('Instead of just text for the caption on the sales order list page, also display the total number of sales orders, e.g. Sales Orders (total count)'); await approveAll();
+  await h.go('#/mdk-client'); await h.wait(500);
+  if (await p.locator('#mdNow').count()) await p.locator('#mdNow').click(); else { await p.locator('.md-ab-UserMenu').click(); await h.wait(200); await p.locator('.md-mi', { hasText: 'Check for Updates' }).click(); await h.wait(1600); await p.locator('#mdNow').click(); }
+  await h.wait(1800); await p.locator('.md-bn a', { hasText: 'Sales Orders' }).click(); await h.wait(500);
+  await h.expect(/Sales Orders \(12\)/.test(await p.locator('.md-bar').first().innerText()), 'caption with count: ' + await p.locator('.md-bar').first().innerText());
+  o = await prOpen(p, 'cp-mobile-dev-kit-mcp-enhance'); await h.expect(o.length === 0, 'evolve done, open: ' + o.join('|'));
+});
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined });

@@ -221,7 +221,7 @@
   };
 
   /* ====================== Extensions marketplace ====================== */
-  const MARKET = [
+  const MARKET = BAS.MARKET = [
     { n: 'SAP AI Core Toolkit', pub: 'SAP', d: 'Manage SAP AI Core from the editor: connections, Git repositories, applications, Docker credentials, resource groups, object store secrets, scenarios, artifacts, configurations, executions and deployments.', icon: 'machine', dl: '12K' },
     { n: 'Application Wizard', pub: 'SAP OS', d: 'Template Wizard for Yeoman generators: open it with "Open Template Wizard" and install more generators with "Explore and Install Generators".', icon: 'puzzle', dl: '310K' },
     { n: 'Remote Explorer', pub: 'Microsoft', d: 'View remote machines for Remote - SSH and Dev Containers.', icon: 'it-host', dl: '28M' },

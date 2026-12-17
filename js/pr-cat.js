@@ -20,7 +20,7 @@ const PR_AREAS = [
   { id: 'docai', t: 'SAP Document AI', s: 'Schemas, templates, extraction, APIs', icon: 'document' },
   { id: 'spadox', t: 'Process Automation with Document AI', s: 'Invoice approval process', icon: 'process' },
   { id: 'abap', t: 'ABAP AI in SAP S/4HANA (ISLM)', s: 'Practice system S4D: SAP GUI, ISLM apps, ADT', icon: 'syntax' },
-  { id: 'mdk', t: 'Mobile apps with MCP (MDK)', s: 'Not planned yet', icon: 'iphone' },
+  { id: 'mdk', t: 'Mobile apps with MCP (MDK)', s: 'MDK MCP server, Cline with SAP AI Core, Mobile Services app, MDK client on a phone', icon: 'iphone' },
 ];
 const PR_CAT = [
   ["ai-core-launchpad-provisioning", "setup", "Use Boosters for Use of SAP AI Core and SAP AI Launchpad", 20, 6],

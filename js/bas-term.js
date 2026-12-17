@@ -156,6 +156,7 @@
     const out = s => print(sp, t, s); const root = FS.projectOf(sp, t.cwd);
     const sub = a[0];
     if (sub === '-v' || sub === '--version') { out('10.9.2'); return fin(); }
+    if ((a.includes('-g') || a.includes('--global')) && BAS.npmGlobal) { const r = BAS.npmGlobal(sp, t, a, { out, err: x => print(sp, t, x, 'err'), fin, stream: (lines, done) => stream(sp, t, lines, done, 900) }); if (r !== false) return r; }
     if (!root || !FS.isFile(sp, root + '/package.json')) { if (sub === 'init') { const r = t.cwd; setPkg(sp, r, { name: r.split('/').pop(), version: '1.0.0', main: 'index.js', scripts: { test: 'echo "Error: no test specified" && exit 1' }, license: 'ISC' }); out(`Wrote to ${r}/package.json`); BAS.refreshTree && BAS.refreshTree(sp); return fin(); }
       print(sp, t, `npm error code ENOENT\nnpm error syscall open\nnpm error path ${t.cwd}/package.json\nnpm error errno -2\nnpm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '${t.cwd}/package.json'`, 'err'); return fin(false); }
     const pkg = pkgOf(sp, root); if (!pkg) { print(sp, t, 'npm error code EJSONPARSE\nnpm error JSON.parse Invalid package.json', 'err'); return fin(false); }
