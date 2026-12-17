@@ -305,7 +305,7 @@
     if (!LP.rgObj()) { toast('Select a resource group in Workspaces first'); return; }
     const list = ML.sorted('dcf', LP.inRg(ai().configs).filter(c => { const x = ML.execDef(c.scenario, c.executable); return x ? x.kind === 'workflow' : c.scenario === 'learning'; }));
     cfgPickDlg({ title: 'Create Execution', list, okLabel: 'Create', empty: 'No configurations of workflow executables in this resource group. Create a configuration first.',
-      onOk: c => { const e = ML.newExec(c); commit('Execution created'); go(L('executions/' + e.id)); } });
+      onOk: c => { const e = ML.newExec(c); if (!e) return; commit('Execution created'); go(L('executions/' + e.id)); } });
   };
   ML.updateDlg = dep => {
     const cur = ML.cfgById(dep.config);

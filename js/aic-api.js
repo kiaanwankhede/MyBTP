@@ -249,7 +249,7 @@
     if (seg[1] === 'lm' && seg[2] === 'configurations' && seg[3] && method === 'DELETE') {
       const c = ai().configs.find(x => x.id === seg[3] && x.rg === rg); if (!c) return err(404, `Configuration ${seg[3]} not found in resource group ${rg}`);
       if (ai().deployments.some(d => d.config === c.id && d.status !== 'STOPPED') || (LP.op ? LP.op.op().jobs : []).some(j => j.configId === c.id && ['PENDING', 'RUNNING'].includes(j.status))) return err(400, `Configuration ${c.id} is used by a running deployment or execution`);
-      ai().configs = ai().configs.filter(x => x !== c); save(); return [202, { id: c.id, message: 'Configuration deleted' }];
+      ai().configs = ai().configs.filter(x => x !== c); save(); if (window.PR) PR.emit('ml-cfg-delete', { id: c.id, name: c.name, scenario: c.scenario, via: AIC._via || 'api' }); return [202, { id: c.id, message: 'Configuration deleted' }];
     }
     /* configurations by id, deployments with their model (details.resources.backendDetails) */
     if (seg[1] === 'lm' && seg[2] === 'configurations' && seg[3] && method === 'GET') {
@@ -405,6 +405,18 @@
     return { id: j.id, configurationId: j.configId || '', configurationName: c.name || j.conf, scenarioId: c.scenario || (j.kind === 'evaluation' ? 'genai-evaluations' : 'genai-optimizations'), executableId: c.executable || '', targetStatus: j.target || 'COMPLETED', status: j.status,
       statusMessage: (j.msgs[j.msgs.length - 1] || {}).msg || '', createdAt: j.created, modifiedAt: j.changed, submissionTime: j.submitted, startTime: j.started, completionTime: j.finished, outputArtifacts: outs.map(artOut) }; };
   const mlOut = e => { const c = ai().configs.find(x => x.id === e.config) || {}; return { id: e.id, configurationId: e.config, configurationName: c.name, scenarioId: c.scenario, executableId: c.executable, targetStatus: e.target, status: e.status, createdAt: e.created, modifiedAt: e.changed, submissionTime: e.submitted, startTime: e.started, completionTime: e.finished, outputArtifacts: [] }; };
+  // an execution of a genai-evaluations or genai-optimizations configuration: a job of AI Launchpad's Optimizations
+  function runCfg(c, rg, via) {
+    const kind = SC_JOB[c.scenario]; const r = jobCfg(kind, c, rg); if (r.e) return r;
+    const ds = LP.op.artById(r.cfg.ds); if (!ds) return { e: `Input artifact ${r.cfg.ds || '(none)'} not found: bind it with inputArtifactBindings (key ${kind === 'evaluation' ? 'datasetFolder' : 'prompt-data'})` };
+    if (ds.os) ds.files = OS.files(ds.url, ds.rg);
+    const url = String((c.params || {}).orchestrationDeploymentURL || '').trim();
+    const j = LP.opMkJob(kind, r.cfg); j.rg = rg; j.api = true; j.configId = c.id; j.conf = c.name;
+    if (url && !ai().deployments.some(d => d.rg === rg && d.status === 'RUNNING' && url.replace(/\/$/, '').endsWith('/' + d.id))) j.err = j.err || `orchestrationDeploymentURL ${url} is not a running orchestration deployment in resource group ${rg}`;
+    save(); if (window.PR) PR.emit('eval-exec', { via: via || 'ml', kind, mode: r.cfg.mode || '', rg, metrics: r.cfg.metrics || [r.cfg.metric], custom: !!r.cfg.customId, file: r.cfg.file || '', models: r.cfg.models || r.cfg.targets, maps: (r.cfg.maps || []).map(x => `${x.name}:${x.version}`), id: j.id });
+    return { j };
+  }
+  if (window.LP) LP.opRunCfg = (c, rg) => runCfg(c, rg || c.rg, 'ml');
   function executions(method, seg, rg, body, q) {
     if (!(window.LP && LP.op)) return err(503, 'The execution service is not available');
     OS.sync(); const o = LP.op.op(); const jobs = () => o.jobs.filter(j => j.rg === rg);
@@ -416,14 +428,8 @@
       const c = ai().configs.find(x => x.id === body.configurationId && x.rg === rg); if (!c) return err(404, `Configuration ${body.configurationId} not found in resource group ${rg}`);
       const kind = SC_JOB[c.scenario];
       if (!kind) { if (!(window.ML && ML.newExec)) return err(400, `Scenario ${c.scenario} has no executions`); const e = ML.newExec(c); return [202, { id: e.id, message: 'Execution scheduled', status: 'UNKNOWN', targetStatus: 'COMPLETED' }]; }
-      const r = jobCfg(kind, c, rg); if (r.e) return err(400, r.e);
-      const ds = LP.op.artById(r.cfg.ds); if (!ds) return err(400, `Input artifact ${r.cfg.ds || '(none)'} not found: bind it with inputArtifactBindings (key ${kind === 'evaluation' ? 'datasetFolder' : 'prompt-data'})`);
-      if (ds.os) ds.files = OS.files(ds.url, ds.rg);
-      const url = String((c.params || {}).orchestrationDeploymentURL || '').trim();
-      const j = LP.opMkJob(kind, r.cfg); j.rg = rg; j.api = true; j.configId = c.id; j.conf = c.name;
-      if (url && !ai().deployments.some(d => d.rg === rg && d.status === 'RUNNING' && url.replace(/\/$/, '').endsWith('/' + d.id))) j.err = j.err || `orchestrationDeploymentURL ${url} is not a running orchestration deployment in resource group ${rg}`;
-      save(); if (window.PR) PR.emit('eval-exec', { via: AIC._via, kind, mode: r.cfg.mode || '', rg, metrics: r.cfg.metrics || [r.cfg.metric], custom: !!r.cfg.customId, file: r.cfg.file || '', models: r.cfg.models || r.cfg.targets, maps: (r.cfg.maps || []).map(x => `${x.name}:${x.version}`), id: j.id });
-      return [202, { id: j.id, message: 'Execution scheduled', status: 'UNKNOWN', targetStatus: 'COMPLETED' }];
+      const r = runCfg(c, rg, AIC._via); if (r.e) return err(400, r.e);
+      return [202, { id: r.j.id, message: 'Execution scheduled', status: 'UNKNOWN', targetStatus: 'COMPLETED' }];
     }
     const j = jobs().find(x => x.id === seg[3]); const e = !j && ml().find(x => x.id === seg[3]);
     if (!j && !e) return err(404, `Execution ${seg[3]} not found in resource group ${rg}`);
@@ -431,7 +437,7 @@
     if (method === 'GET' && seg[4] === 'logs') return [200, { data: { result: ((j || e).logs || []).map(l => ({ timestamp: l.t, msg: l.line || l.msg })) } }];
     if (method === 'PATCH') { if (j && ['PENDING', 'RUNNING'].includes(j.status)) { const t = nowIso(); Object.assign(j, { status: 'STOPPED', target: 'STOPPED', finished: t, changed: t, _doneAt: null, _runAt: null }); j.msgs.push({ t, status: 'STOPPED', sev: 'Warning', msg: 'Execution stopped by user.' }); save(); }
       return [202, { id: seg[3], message: 'Execution modification scheduled', targetStatus: 'STOPPED' }]; }
-    if (method === 'DELETE') { if (j) { if (['PENDING', 'RUNNING'].includes(j.status)) return err(400, 'Stop the execution before deleting it'); o.jobs = o.jobs.filter(x => x !== j); o.runs = o.runs.filter(x => x.jobId !== j.id); } else ai().executions = ai().executions.filter(x => x !== e); save(); return [202, { id: seg[3], message: 'Deletion scheduled', targetStatus: 'DELETED' }]; }
+    if (method === 'DELETE') { if (j) { if (['PENDING', 'RUNNING'].includes(j.status)) return err(400, 'Stop the execution before deleting it'); o.jobs = o.jobs.filter(x => x !== j); o.runs = o.runs.filter(x => x.jobId !== j.id); } else ai().executions = ai().executions.filter(x => x !== e); save(); if (window.PR) PR.emit('ml-exec-delete', { ids: [seg[3]], scenarios: [j ? (j.kind === 'evaluation' ? 'genai-evaluations' : 'genai-optimizations') : ''], via: AIC._via || 'api' }); return [202, { id: seg[3], message: 'Deletion scheduled', targetStatus: 'DELETED' }]; }
     return err(405, 'Method not allowed');
   }
 

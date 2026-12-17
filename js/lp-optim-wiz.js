@@ -272,7 +272,7 @@
     }
     const cfg = JSON.parse(JSON.stringify(v));
     if (w.kind === 'evaluation') { cfg.maps = cfg.maps.filter(m => m.tn.trim() && m.da.trim()); cfg.tags = cfg.tags.filter(t => t.k.trim()); cfg.samples = cfg.samples === '' ? ((fileInfo(v) || {}).rows || 20) : +cfg.samples; delete cfg.mapMode; delete cfg.mapJson; }
-    const j = LP.opMkJob(w.kind, cfg); U.ow = null; P.OF().jtab = 'overview';
+    const j = LP.opMkJob(w.kind, cfg); LP.opCfgFor(j); save(); U.ow = null; P.OF().jtab = 'overview';
     go(L('optimizations?tab=jobs')); commit(`${w.kind === 'evaluation' ? 'Evaluation' : 'Optimization'} job ${j.id} created`);
   }
 

@@ -773,7 +773,7 @@ test('launchpad optimizations: runs, artifacts, metrics, jobs, evaluation and op
   await h.btn('Add'); await h.wait(500); await h.has('Add a new Artifact', 'dlg'); await h.has('Constructed artifact URL', 'dlg');
   await p.locator('ui5-dialog[open] ui5-segmented-button-item', { hasText: 'Existing URL' }).click(); await h.wait(300);
   await p.locator('ui5-dialog[open] .a-scen').click(); await h.wait(300); await p.locator('ui5-menu-item[text="genai-optimizations"]').click(); await h.wait(300);
-  await p.locator('ui5-dialog[open] .a-name input').fill('small-set'); await p.locator('ui5-dialog[open] .a-url input').fill('ai://default/datasets'); await p.locator('ui5-dialog[open] .a-subp input').fill('facility-small.json'); await h.wait(200);
+  await p.locator('ui5-dialog[open] .a-name input').fill('small-set'); await p.locator('ui5-dialog[open] .a-sub input').fill('datasets/facility-small.json'); await h.wait(200);
   await h.has('ai://default/datasets/facility-small.json', 'dlg'); await h.ok('Add'); await h.wait(500); await h.has('small-set');
   // metric evaluators: filters and search
   await h.go('#/launchpad/optimizations?tab=metrics'); await h.wait(500); await h.has('Metric Evaluators (19)'); await h.has('Pointwise Conciseness');
@@ -4367,6 +4367,71 @@ test('practice: guide with pictures, highlight text, star a step, My Highlights'
   await p.evaluate(() => { const d = document.querySelector('.pr-panel .pr-sdt'); const w = document.createTreeWalker(d, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const k = n.nodeValue.indexOf('Subaccount'); if (k >= 0) { const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + 10); const s = getSelection(); s.removeAllRanges(); s.addRange(r); break; } } });
   await h.wait(500); await p.click('#prgHl'); await h.wait(500); await h.expect(await p.locator('.pr-panel mark.prg-mark').count() === 1, 'highlighted in the panel');
   await p.locator('.pr-panel [data-pr="star:0"]').click(); await h.wait(400); await h.expect(await p.evaluate(() => PR.isStar('ai-core-launchpad-provisioning', 0)), 'starred from the panel');
+});
+
+test('practice: evaluation quickstart in AI Launchpad (genai-data secret, dataset artifact, template, job, ML Operations execution and configuration)', async (h, p) => {
+  const D = () => h.dlg(); const fillIn = async (sel, val) => { await D().locator(sel).locator('input').first().fill(val); await h.wait(120); };
+  const shot = async n => { if (process.env.EVSHOTS) await p.screenshot({ path: `${process.env.EVSHOTS}/${n}.png` }); };
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); PR.start('ai-core-genaihub-evaluation', 'lp'); }); await h.wait(500);
+  const open = () => prOpen(p, 'ai-core-genaihub-evaluation');
+  await h.go('#/launchpad/deployments'); await h.wait(500);
+  let o = await open(); await h.expect(o[0] === 'Add the object store secret genai-data', 'workspace and orchestration done, open: ' + o[0]);
+  // object store secret genai-data
+  await h.go('#/launchpad/os'); await h.wait(400); await h.btn('Add'); await h.wait(400);
+  await fillIn('[data-f="name"]', 'genai-data'); for (const [k, v] of [['bucket', 'genai-practice-bucket'], ['endpoint', 's3-eu-central-1.amazonaws.com'], ['region', 'eu-central-1'], ['AWS_ACCESS_KEY_ID', 'AKIAMYBTPPRACTICE01'], ['AWS_SECRET_ACCESS_KEY', 'practice-secret-key']]) await fillIn(`.aa-kvi[data-k="${k}"]`, v);
+  await D().locator('ui5-button.ok').click(); await h.wait(400); await h.has('genai-data');
+  // the data in the bucket (the practice upload link)
+  await p.evaluate(() => PR_QE_PUT()); await h.wait(300);
+  o = await open(); await h.expect(o[0] === 'Register the data as a dataset artifact', 'bucket step done, open: ' + o[0]);
+  // the dataset artifact by Existing URL
+  await h.go('#/launchpad/optimizations?tab=artifacts'); await h.wait(500); await h.btn('Add'); await h.wait(500);
+  await p.locator('ui5-dialog[open] ui5-segmented-button-item', { hasText: 'Existing URL' }).click(); await h.wait(300); await shot('ev-art-url');
+  await p.locator('ui5-dialog[open] .a-scen').click(); await h.wait(300); await p.locator('ui5-menu-item[text="genai-evaluations"]').click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .a-name input').fill('genai-eval-test-data'); await p.locator('ui5-dialog[open] .a-desc input').fill('Demo artifacts for evaluation flow.');
+  await p.locator('ui5-dialog[open] .a-os').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'genai-data' }).filter({ visible: true }).first().click(); await h.wait(300);
+  await p.locator('ui5-dialog[open] .a-sub input').fill('genaiEvaluation/practice'); await h.wait(200);
+  await p.locator('ui5-dialog[open] .a-lbl').click(); await h.wait(300); await p.locator('ui5-dialog[open] .a-lk input').fill('prompt-evaluation'); await p.locator('ui5-dialog[open] .a-lv input').fill('true'); await h.wait(200);
+  await h.has('ai://genai-data/genaiEvaluation/practice', 'dlg'); await shot('ev-art-filled'); await h.ok('Add'); await h.wait(500);
+  o = await open(); await h.expect(o[0] === 'Create the prompt template', 'artifact registered with its file, open: ' + o[0]);
+  // template saved in the Prompt Editor
+  await h.go('#/launchpad/prompts'); await h.wait(500); if (await p.locator('ui5-dialog[open]', { hasText: 'Information notice' }).count()) { await h.ok('Dismiss'); await h.wait(300); }
+  await p.locator('.pm-create').filter({ visible: true }).first().click(); await h.wait(700);
+  await p.locator('.pe-blk[data-i="0"] ui5-textarea textarea').fill('For the consumer health question below, list what the medicine helps with and its possible side effects: {{?question}}'); await h.wait(300);
+  await p.locator('.pe-save').click(); await h.wait(500);
+  const combo = async (n, v) => { const i = h.dlg().locator(`ui5-combobox[name="${n}"] input`); await i.fill(v); await i.press('Enter'); await h.wait(350); };
+  await combo('scenario', 'genai-evaluations'); await combo('name', 'prompt-registry-eval-acc-test'); await combo('version', '1.0.0'); await h.ok('Save'); await h.wait(400);
+  await h.go('#/launchpad/prompts'); await h.wait(500); await h.has('prompt-registry-eval-acc-test');
+  o = await open(); await h.expect(o[0] === 'Create the evaluation job', 'template steps done, open: ' + o[0]);
+  // evaluation job
+  await h.go('#/launchpad/optimizations'); await h.wait(400); await h.btn('Create'); await h.wait(500); await p.locator('ui5-dialog[open] .op-tcard[data-k="evaluation"]').click(); await h.wait(700);
+  await p.locator('.ev-tpl').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-tid]', { hasText: 'prompt-registry-eval-acc-test' }).first().click(); await h.wait(400);
+  await p.locator('.ev-models').click(); await h.wait(500);
+  for (const q of ['GPT-4o mini', 'Gemini 2.5 Flash']) { await p.locator('ui5-dialog[open] .lp-search input').fill(q); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); }
+  await p.locator('ui5-dialog[open] .ok').click(); await h.wait(400);
+  await p.locator('.ev-ds').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'genai-eval-test-data' }).click(); await h.wait(400);
+  await p.locator('.ev-file input').fill('testdata/medicalqna_dataset.csv'); await p.locator('.ev-file input').press('Tab'); await p.locator('.ev-n input').fill('20'); await h.wait(300); await shot('ev-wiz1');
+  await h.btn('Next'); await h.wait(500);
+  for (const n of ['BERT Score', 'Pointwise Answer Relevance', 'Pointwise Correctness', 'Pointwise Instruction Following']) { await p.locator('.op-mcards.pick .op-mcard', { has: p.locator('.op-mname', { hasText: new RegExp('^' + n + '$') }) }).first().click(); await h.wait(250); }
+  await h.has('4 selected'); await h.btn('Next'); await h.wait(500); await h.btn('Review'); await h.wait(500); await h.btn('Create'); await h.wait(800);
+  o = await open(); await h.expect(o[0] === 'Follow the execution in ML Operations', 'job created, open: ' + o[0]);
+  // ML Operations: the execution and its autogenerated configuration
+  await h.go('#/launchpad/executions'); await h.wait(500); await h.has('genai-evaluation_autogenerated'); await shot('ev-execs');
+  await h.wait(13000); await h.go('#/launchpad/executions'); await h.wait(500); await h.has('COMPLETED');
+  await p.locator('.ml-tab tbody tr', { hasText: 'genai-evaluation_autogenerated' }).first().click(); await h.wait(600); await h.has('evaluation_result'); await h.has('genai-eval-test-data'); await shot('ev-exec');
+  await h.tab('Metric Resource'); await h.wait(400); await p.keyboard.press('Escape'); await p.evaluate(() => { const tc = document.querySelector('.ml-tabs'); tc.dispatchEvent(new CustomEvent('tab-select', { detail: { tab: tc.querySelector('ui5-tab[data-t="metric-m"]') } })); }); await h.wait(500); await h.has('BERT Score'); await shot('ev-exec-metrics');
+  o = await open(); await h.expect(o[0] === 'Compare the runs', 'execution and outputs seen, open: ' + o[0]);
+  await p.evaluate(() => { LP.ui.op = LP.ui.op || {}; LP.ui.op.sel = LP.op.runs().filter(r => /prompt-registry-eval-acc-test/.test(r.name)).map(r => r.id); render(); }); await h.go('#/launchpad/optimizations'); await h.wait(400);
+  await p.evaluate(() => { LP.ui.op.sel = LP.op.runs().filter(r => /prompt-registry-eval-acc-test/.test(r.name)).map(r => r.id); render(); }); await h.wait(300);
+  await h.btn('Compare'); await h.wait(800); await h.has('Runs Comparison');
+  // clean up: execution, then configuration
+  await h.go('#/launchpad/configs'); await h.wait(400); await p.locator('.ml-tab tbody tr', { hasText: 'genai-evaluation_autogenerated' }).first().click(); await h.wait(500);
+  await h.expect(await p.locator('.ml-cdel').evaluate(b => b.disabled), 'configuration with an execution cannot be deleted');
+  await h.go('#/launchpad/executions'); await h.wait(400); await p.locator('.ml-tab tbody tr', { hasText: 'genai-evaluation_autogenerated' }).first().locator('.ml-ck').click(); await h.wait(300);
+  await p.locator('.ml-del').click(); await h.wait(400); await h.ok('Delete'); await h.wait(500);
+  await h.go('#/launchpad/configs'); await h.wait(400); await p.locator('.ml-tab tbody tr', { hasText: 'genai-evaluation_autogenerated' }).first().click(); await h.wait(500);
+  await p.locator('.ml-cdel').click(); await h.wait(400); await h.ok('Delete'); await h.wait(500);
+  o = await open(); await h.expect(o.length === 0, 'all steps done, open: ' + o.join('|'));
 });
 
 (async () => {

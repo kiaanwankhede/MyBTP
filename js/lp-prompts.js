@@ -504,7 +504,7 @@
   function pmPage(tab) {
     const tl = visible(); const pl = prompts();
     const html = `<div class="lp-head pm-head">${crumbs([{ label: 'Generative AI', href: L('models') }, { label: 'Prompt Management' }])}<div class="lp-tl"><h1>Prompt Management</h1></div>
-        <ui5-tabcontainer class="pm-tabs" collapsed fixed><ui5-tab text="Templates (${tl.length})" data-t="templates" ${tab === 'templates' ? 'selected' : ''}></ui5-tab><ui5-tab text="Prompts (${pl.length})" data-t="prompts" ${tab === 'prompts' ? 'selected' : ''}></ui5-tab></ui5-tabcontainer></div>
+        <ui5-tabcontainer class="pm-tabs" collapsed fixed><ui5-tab text="Prompts (${pl.length})" data-t="prompts" ${tab === 'prompts' ? 'selected' : ''}></ui5-tab><ui5-tab text="Templates (${tl.length})" data-t="templates" ${tab === 'templates' ? 'selected' : ''}></ui5-tab></ui5-tabcontainer></div>
       <div class="lp-body pm-body">${tab === 'prompts' ? promptsTab(pl) : templatesTab(tl)}</div>`;
     return { full: true, cls: 'lp-page lp-pmpage', html, after: () => {
       $('.pm-tabs').addEventListener('tab-select', ev => go(L('prompts') + (ev.detail.tab.dataset.t === 'prompts' ? '?tab=prompts' : '')));

@@ -146,6 +146,7 @@ Becker Haustechnik GmbH, Berlin
   const REQS = 'generative-ai-hub-sdk==4.4.3\npython-dotenv==1.0.1\nboto3==1.37.4\npandas==2.2.3\njson2html==1.3.0\nnumpy==1.26.4\nipywidgets==8.1.0\n';
   Object.assign(FILES, { 'medicalqna_dataset.csv': () => [['question', 'reference']].concat(MEDQ).map(r => r.map(csvQ).join(',')).join('\n') + '\n',
     'emanual.csv': () => [['topic', 'answer', 'context']].concat(EMANUAL).map(r => r.map(csvQ).join(',')).join('\n') + '\n', 'facility-train.json': facilityJson, 'requirements.txt': () => REQS });
+  window.PY_FILE = name => FILES[name] ? FILES[name]() : null;
   window.PY_SAMPLE = name => { const f = FILES[name]; if (!f) return; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([f()], { type: /\.csv$/.test(name) ? 'text/csv' : /\.json$/.test(name) ? 'application/json' : 'text/plain' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); if (typeof toast === 'function') toast(`Downloaded ${name}`); };
   const SM = f => `<a href="#" onclick="PY_SAMPLE('${f}');return false">${f}</a>`;
 
