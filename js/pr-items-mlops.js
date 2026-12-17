@@ -208,13 +208,23 @@
   });
 
   /* ===================== Azure data bucket ===================== */
+  const AZ = { rg: 'azure-practice', uri: 'https://mybtppractice.blob.core.windows.net/ai-data' };
+  const azSec = () => (A().osSecrets || []).find(z => z.name === 'default' && z.rg === AZ.rg && /azure/i.test(z.type || ''));
   PR.tut('ai-core-azure', {
-    about: 'Use Azure Blob Storage instead of AWS S3 for datasets and models: one object store secret of type Azure.',
+    about: `Keep training data and models in Azure Blob Storage instead of AWS S3: one object store secret of type azure, created through the SAP AI Core API (AI Launchpad cannot do every step, says SAP). Resource group ${m(L.rg)} already has a secret named default (S3), so this exercise uses its own resource group ${m(AZ.rg)}.`,
+    learn: ['What Azure Blob Storage offers for SAP AI Core', 'The fields of an Azure object store secret (container URI, client ID and secret, SAS token, tenant, subscription)', 'Creating secrets with the SAP AI Core API'],
+    use: [['Resource group', `${m(AZ.rg)} (header ${code('AI-Resource-Group: ' + AZ.rg)})`], ['Container URI', `${code(AZ.uri)} (storage account mybtppractice, container ai-data; any account and container of the right form work here)`],
+      ['API tool', 'AI Core API console (Postman in SAP\'s tutorial) or the API Client with the SAP AI Core collection'], ['Secret', `${m('default')}, type ${code('azure')}`]],
     steps: [
-      { t: 'Set up Azure Blob Storage', d: 'In the Azure portal create a storage account and a container, and a service principal (client ID and secret) or a SAS token with access to it.', manual: true },
-      S_WS,
-      { t: 'Create the object store secret for Azure', d: 'SAP AI Core Administration › <b>Object Store Secrets › Add</b>: type <b>Azure Blob Storage</b>, the container URI, path prefix, client ID, client secret, storage account and tenant ID.', go: LPH('os'),
-        ok: x => x.added('os').some(s => /azure/i.test(s.type || '')) },
+      { t: 'Set up Azure Blob Storage', d: 'In the Azure portal: a storage account and a container, an app registration (client ID, client secret) with access to it, a SAS token, and your tenant and subscription IDs. MyBTP accepts any values of the right form.', manual: true },
+      { t: 'Get the SAP AI Core API ready', d: `SAP imports the AI Core API JSON from the SAP Business Accelerator Hub into Postman. In MyBTP open the <a href="#/aicore">AI Core API console</a> (or the API Client) and choose <b>Get token</b> with the key ${m(L.aicoreKey)} (or the seeded key).`, go: '#/aicore',
+        ok: x => x.did('aicore-token') || x.did('aicore-api') },
+      { t: `Create the resource group ${AZ.rg}`, d: `POST ${code('/v2/admin/resourceGroups')} with body ${code(`{"resourceGroupId": "${AZ.rg}"}`)} (or AI Launchpad › SAP AI Core Administration › Resource Groups › Create). Wait until it is provisioned.`, go: '#/aicore',
+        ok: () => (A().rgs || []).some(g => g.id === AZ.rg) },
+      { t: 'Create the Azure object store secret', d: `POST ${code('/v2/admin/objectStoreSecrets')} with header ${code('AI-Resource-Group: ' + AZ.rg)} and a body with ${code('"name": "default"')}, ${code('"type": "azure"')}, a ${code('pathPrefix')} and ${code('data')}: CONTAINER_URI (${code(AZ.uri)}), REGION, CLIENT_ID, CLIENT_SECRET, STORAGE_ACCESS_KEY (the SAS token), TENANT_ID, SUBSCRIPTION_ID. Replace every placeholder; the answer is "secret has been created".`, go: '#/aicore',
+        ok: x => !!azSec() && api(x, 'POST', /\/v2\/admin\/objectStoreSecrets$/, 200) },
+      { t: 'Check the secret', d: `GET ${code('/v2/admin/objectStoreSecrets')} with the same header lists default; in AI Launchpad (resource group ${m(AZ.rg)}) Object Store Secrets shows it with type Azure.`, go: '#/aicore',
+        ok: x => !!azSec() && (api(x, 'GET', /\/v2\/admin\/objectStoreSecrets(\/default)?$/, 200) || x.visited(/^#\/launchpad\/os/)) },
     ],
   });
 })();

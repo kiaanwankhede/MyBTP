@@ -4145,6 +4145,21 @@ test('practice: metrics, image house-price:04, hello-metrics.yaml pushed and syn
   const open = await prOpen(p, 'ai-core-metrics'); await h.expect(open.length === 1 && /Compare/.test(open[0]), 'all but the optional compare done, open: ' + open);
 });
 
+test('practice: Azure data bucket, resource group and azure object store secret through the AI Core API', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p); await p.evaluate(() => PR.start('ai-core-azure'));
+  const tok = await p.evaluate(K => AIC.request({ method: 'POST', url: K.url + '/oauth/token?grant_type=client_credentials', headers: { authorization: 'Basic ' + btoa(K.clientid + ':' + K.clientsecret) } }).body.access_token, K);
+  const R = (m, u, b, rg) => p.evaluate(([m, u, b, t, rg]) => { const r = AIC.request({ method: m, url: u, headers: { authorization: 'Bearer ' + t, 'ai-resource-group': rg || 'default' }, body: b }); return { st: r.status, b: r.body }; }, [m, K.serviceurls.AI_API_URL + u, b, tok, rg]);
+  const body = d => ({ name: 'default', type: 'azure', pathPrefix: 'house-price', data: Object.assign({ CONTAINER_URI: 'https://mybtppractice.blob.core.windows.net/ai-data', REGION: 'westeurope', CLIENT_ID: '1c2d3e4f-0000-4000-8000-123456789abc', CLIENT_SECRET: 'practice~secret', STORAGE_ACCESS_KEY: 'sv=2024-01-01&sig=abc', TENANT_ID: '9f8e7d6c-0000-4000-8000-abcdefabcdef', SUBSCRIPTION_ID: '0a1b2c3d-0000-4000-8000-0123456789ab' }, d) });
+  await h.expect((await R('POST', '/v2/admin/objectStoreSecrets', body(), 'azure-practice')).st === 404, 'unknown resource group refused');
+  await R('POST', '/v2/admin/resourceGroups', { resourceGroupId: 'azure-practice' });
+  await h.expect((await R('POST', '/v2/admin/objectStoreSecrets', body({ TENANT_ID: 'azure tenant id' }), 'azure-practice')).st === 400, 'placeholder refused');
+  await h.expect((await R('POST', '/v2/admin/objectStoreSecrets', body({ CONTAINER_URI: 'https://account_name.blob.core.windows.net/container_name' }), 'azure-practice')).st === 400, 'bad container URI refused');
+  const ok = await R('POST', '/v2/admin/objectStoreSecrets', body(), 'azure-practice'); await h.expect(ok.st === 200 && /created/.test(ok.b.message), 'created: ' + JSON.stringify(ok));
+  await R('GET', '/v2/admin/objectStoreSecrets', null, 'azure-practice');
+  await h.wait(600);
+  const open = await prOpen(p, 'ai-core-azure'); await h.expect(open.length === 1 && /Set up Azure/.test(open[0]), 'only the manual step open: ' + open);
+});
+
 test('practice: AI Core with your own code (house price Docker image, Metaflow venv, TensorFlow GPU serving)', async (h, p) => {
   await h.fresh('#/'); const K = await PRAC_KEY(p);
   // ---- ai-core-code
@@ -4261,6 +4276,9 @@ test('practice: SAP AI Core Toolkit in the editor and the @sap/ai-core generator
   await node(C + ':ml').click(); await h.wait(600);
   await more(C + ':ml:os', 'Register Object Store Creds'); await h.fill('bucket', 'genai-practice-bucket'); await h.fill('path', 'example-dataset/house-price-toy'); await h.fill('akid', 'AKIAMYBTPPRACTICE01'); await h.fill('skey', 'practice-secret-key'); await h.ok('Register'); await h.wait(500);
   if (await p.locator('ui5-dialog[open]').count()) { await h.has('already exists', 'dlg'); await h.ok('Cancel'); } // the default secret of rg default exists from the seed
+  // as the step says: remove the old default (Launchpad › Object Store Secrets) and register it again
+  await p.evaluate(() => { S.ai.osSecrets = S.ai.osSecrets.filter(z => !(z.name === 'default' && (z.rg || 'default') === 'default')); save(); });
+  await more(C + ':ml:os', 'Register Object Store Creds'); await h.fill('bucket', 'genai-practice-bucket'); await h.fill('path', 'example-dataset/house-price-toy'); await h.fill('akid', 'AKIAMYBTPPRACTICE01'); await h.fill('skey', 'practice-secret-key'); await h.ok('Register'); await h.wait(500);
   await node(C + ':ml:sc').click(); await h.wait(600); const S1 = C + ':ml:s:learning-datalines'; await node(S1).click(); await h.wait(600);
   await more(S1 + ':art', 'Create Artifact'); await h.fill('name', 'house-price-data'); await h.ok('Create'); await h.wait(500);
   await more(S1 + ':tc', 'Create Training Configuration'); await h.fill('name', 'vscode-house-train'); await h.fill('p_DT_MAX_DEPTH', '3');
@@ -4282,7 +4300,7 @@ test('practice: SAP AI Core Toolkit in the editor and the @sap/ai-core generator
   const tok = await p.evaluate(K => AIC.request({ method: 'POST', url: K.url + '/oauth/token?grant_type=client_credentials', headers: { authorization: 'Basic ' + btoa(K.clientid + ':' + K.clientsecret) } }).body.access_token, K);
   const pr = await p.evaluate(([u, t]) => { const r = AIC.request({ method: 'POST', url: u, headers: { authorization: 'Bearer ' + t, 'ai-resource-group': 'default', 'content-type': 'application/json' }, body: JSON.stringify({ MedInc: 8.3252, HouseAge: 41, AveRooms: 6.984126984, AveBedrms: 1.023809524, Population: 322, AveOccup: 2.555555556, Latitude: 37.88, Longitude: -122.23 }) }); return { st: r.status, b: r.body }; }, [K.serviceurls.AI_API_URL + '/v2/inference/deployments/' + dpId + '/v2/predict', tok]);
   await h.expect(pr.st === 200, 'prediction: ' + JSON.stringify(pr).slice(0, 200));
-  let open = await prDone(p, 'ai-core-vs-code-toolkit'); await h.expect(!open.filter(t => !/Register the Git|Build and push|object store credentials/.test(t)).length, 'toolkit steps done (optional ones left), open: ' + open);
+  let open = await prDone(p, 'ai-core-vs-code-toolkit'); await h.expect(!open.filter(t => !/Register the Git|Build and push/.test(t)).length, 'toolkit steps done (optional ones left), open: ' + open);
   // ---- ai-core-template-wizard
   await p.evaluate(() => PR.start('ai-core-template-wizard')); await h.wait(300); await devSp(h, p);
   await p.evaluate(() => BAS.wizardOpen(S.build.devSpaces.find(s => s.name === 'MyDevSpace'))); await h.wait(600);
