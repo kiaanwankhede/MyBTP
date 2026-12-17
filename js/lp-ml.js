@@ -81,6 +81,7 @@
     const a = ai(); const seen = a.mlSeen = a.mlSeen || {}; const map = {};
     GLOBAL().forEach(s => { map[s.id] = s; });
     (a.apps || []).forEach(ap => ((ap.sync && ap.sync.resources) || []).forEach(r => {
+      if (r.kind === 'PromptTemplate' && r.scenario && r.status === 'Synced') { if (!map[r.scenario]) map[r.scenario] = { id: r.scenario, name: r.scenario, desc: '', execs: [], created: r.at || ap.sync.finished }; return; }
       const t = TPL[r.id]; if (!t || r.status !== 'Synced') return;
       if (!seen[r.id]) seen[r.id] = ap.sync.finished || now();
       const s = map[t.sc] = map[t.sc] || { id: t.sc, name: t.scName, desc: t.scDesc, execs: [] };

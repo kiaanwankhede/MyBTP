@@ -57,8 +57,11 @@
     if (!repo) { Object.assign(s, { status: 'Unknown', health: 'Missing', msg: `repository not found: ${ap.repo} is not added in Git Repositories` }); return; }
     if (repo.status === 'ERROR') { Object.assign(s, { status: 'Unknown', health: 'Missing', msg: `rpc error: code = Unknown desc = authentication required (repository ${repo.name})` }); return; }
     const res = FOLDERS[String(ap.path || '').trim().replace(/^\/+|\/+$/g, '').toLowerCase()];
-    if (!res) { Object.assign(s, { status: 'Unknown', health: 'Missing', msg: `rpc error: code = Unknown desc = ${ap.path}: app path does not exist` }); return; }
-    s.resources = res.map(([id, kind]) => ({ id, kind, status: 'Synced', message: resMsg(id, kind, first && !quiet) }));
+    // more resources from the files of the path, such as prompt templates (*.prompttemplate.ai.sap.yaml), see lp-ptsync.js
+    const more = LP.aaSyncMore ? LP.aaSyncMore(ap, !!res, first && !quiet) : null;
+    if (!res && !(more && more.length)) { Object.assign(s, { status: 'Unknown', health: 'Missing', msg: `rpc error: code = Unknown desc = ${ap.path}: app path does not exist` }); return; }
+    s.resources = (res || []).map(([id, kind]) => ({ id, kind, status: 'Synced', message: resMsg(id, kind, first && !quiet) })).concat(more || []);
+    if (s.resources.some(r => r.status !== 'Synced')) Object.assign(s, { status: 'OutOfSync', health: 'Degraded', msg: s.resources.filter(r => r.status !== 'Synced').map(r => r.message).join('; ') });
   }
   LP.aaSync = syncNow;
   function tick() {

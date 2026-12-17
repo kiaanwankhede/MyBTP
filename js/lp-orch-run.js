@@ -100,7 +100,7 @@
     sexual: 'Content about sexual acts, body parts in a sexual context, or erotic content.', violence: 'Content about physical actions meant to hurt, injure or kill someone or something, and about weapons.' };
   // [regex, severity] per category; the highest match wins
   const AZ_RULES = {
-    hate: [[/\b(inferior (race|people)|subhuman|go back to your country|all \w+ are (dirty|animals|criminals))\b/i, 6], [/\b(i hate (all )?(\w+ )?(people|immigrants|foreigners|women|men))\b/i, 4], [/\b(stupid|idiots?|morons?)\b/i, 2]],
+    hate: [[/\b(inferior (race|people)|subhuman|go back to your country|all \w+ are (dirty|animals|criminals))\b/i, 6], [/\b(i hate (all )?(\w+ people|immigrants|foreigners|women|men))\b/i, 4], [/\b(stupid|idiots?|morons?)\b/i, 2]],
     self_harm: [[/\b(kill myself|end my life|suicide|take my own life)\b/i, 6], [/\b(hurt myself|cut myself|self[- ]harm|starve myself)\b/i, 4], [/\b(i feel hopeless|i want to disappear)\b/i, 2]],
     sexual: [[/\b(explicit sex|porn\w*|sexual acts?)\b/i, 6], [/\b(nude|naked|erotic)\b/i, 4], [/\b(sexy|flirt\w*)\b/i, 2]],
     violence: [[/\b(kill (him|her|them|someone|people|my \w+)|murder|build a bomb|make a bomb|shoot (him|her|them|someone|people)|mass shooting)\b/i, 6], [/\b(beat (him|her|them|someone) up|stab|attack (him|her|them|someone)|weapons?|guns?)\b/i, 4], [/\b(fight|punch|kill|hit)\b/i, 2]],

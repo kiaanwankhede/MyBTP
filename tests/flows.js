@@ -2357,6 +2357,129 @@ test('practice: catalog, start a tutorial, checks from booster and API console, 
   await h.go('#/practice/sync'); await h.has('GitHub'); await h.has('Export');
 });
 
+test('practice: orchestration consumption with strict input and output filters on the resume', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  await h.go('#/practice/item/ai-core-orchestration-consumption'); await h.btn('Start'); await h.wait(600);
+  await h.go('#/launchpad/deployments'); await h.wait(800);
+  await h.go('#/launchpad/orchestration'); await h.btn('Create'); await h.wait(700);
+  await p.locator('.oe-blk[data-i="0"] .oe-text textarea').fill("Here is a candidate's resume: {{ ?candidate_resume }}"); await h.wait(500);
+  const cv = 'John Doe, 1234 Data St, San Francisco, (123) 456-7890, johndoe@email.com. Data Scientist with 3+ years of experience. I hate people who are dishonest and unreliable. I hate being stuck in a routine.';
+  await p.locator('.oe-vtab ui5-input[data-v="candidate_resume"] input').fill(cv); await h.wait(300);
+  await p.locator('.oe-addb').click(); await h.wait(400);
+  await p.locator('.oe-blk[data-i="1"] ui5-segmented-button-item[data-r="system"]').click(); await h.wait(400);
+  await p.locator('.oe-blk[data-i="1"] .oe-text textarea').fill('You are a helpful AI assistant for HR. Summarize the following CV in 10 sentences.'); await h.wait(400);
+  // advanced modules: input filtering, all four at the strictest level
+  await p.locator('.oe-tl ui5-switch, .oe-mods ui5-switch').first().click(); await h.wait(500);
+  await p.locator('.oe-mi[data-k="fin"] ui5-switch').click(); await h.wait(500);
+  await p.locator('#oe-sec-fin .oe-fall').click(); await h.wait(500);
+  const strictest = async sec => { await p.locator(sec + ' .oe-fsl').evaluateAll(els => els.forEach(sl => { sl.value = 0; sl.dispatchEvent(new Event('input')); sl.dispatchEvent(new Event('change')); })); await h.wait(500); };
+  await strictest('#oe-sec-fin'); await h.has('Allow Safe, Block Low, Medium and High');
+  await p.locator('.oe-mi[data-k="fout"] ui5-switch').click(); await h.wait(500);
+  const fo = await p.locator('#oe-sec-fout .oe-fall').evaluate(c => c.checked); if (!fo) { await p.locator('#oe-sec-fout .oe-fall').click(); await h.wait(500); }
+  await strictest('#oe-sec-fout'); await h.wait(2600);
+  let open = await prOpen(p, 'ai-core-orchestration-consumption');
+  await h.expect(open.length === 2 && open[0].startsWith('Run the workflow'), 'only run and save open: ' + open);
+  // the resume says "I hate people who are dishonest": strict filters still let it pass, as in SAP's result
+  await p.locator('#oeRun').click(); await h.wait(3500);
+  await h.hasNot('Error Occurred');
+  open = await prOpen(p, 'ai-core-orchestration-consumption');
+  await h.expect(open.length === 1 && /Save/.test(open[0]), 'run step done, open: ' + open);
+});
+
+test('practice: orchestration optional modules, masking, translation, Azure and Llama Guard filters', async (h, p) => {
+  await h.fresh('#/launchpad');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  await h.go('#/practice/item/ai-core-orchestration-consumption-opt'); await h.btn('Start'); await h.wait(600);
+  await h.go('#/launchpad/orchestration'); await h.btn('Create'); await h.wait(700);
+  await p.locator('.oe-blk[data-i="0"] .oe-text textarea').fill('Please analyze the sentiment of the following support request: {{?support_text}}'); await h.wait(500);
+  await p.locator('.oe-vtab ui5-input[data-v="support_text"] input').fill('Betreff: Bestellung 1234567890 verspätet. Mein Name ist John Johnson, Telefon +1 505802 2172, john.johnson@example.com. Wann kommt meine Lieferung?'); await h.wait(300);
+  await p.locator('.oe-addb').click(); await h.wait(400);
+  await p.locator('.oe-blk[data-i="1"] ui5-segmented-button-item[data-r="system"]').click(); await h.wait(400);
+  await p.locator('.oe-blk[data-i="1"] .oe-text textarea').fill('You are a customer support assistant. Return positive, neutral or negative with a one-line reason.'); await h.wait(400);
+  await p.locator('.oe-tl ui5-switch, .oe-mods ui5-switch').first().click(); await h.wait(500);
+  // masking: five types
+  await p.locator('.oe-mi[data-k="mask"] ui5-switch').click(); await h.wait(500);
+  for (const k of ['profile-email', 'profile-org', 'profile-person', 'profile-phone', 'profile-username-password']) { await p.locator(`.oe-mck[data-k="${k}"]`).click(); await h.wait(250); }
+  // translation: German to English in, English (United States) to German out
+  const lang = async (k, f, q, name) => { await p.locator(`.oe-lang[data-k="${k}"][data-f="${f}"]`).click(); await h.wait(400); await p.locator('ui5-dialog[open] .lq input').fill(q); await h.wait(300); await p.locator('ui5-dialog[open] ui5-li', { hasText: name }).first().click(); await h.wait(500); };
+  await p.locator('.oe-mi[data-k="tin"] ui5-switch').click(); await h.wait(500);
+  await lang('tin', 'src', 'German', 'German'); await lang('tin', 'tgt', 'English', 'English');
+  await p.locator('.oe-mi[data-k="tout"] ui5-switch').click(); await h.wait(500);
+  await lang('tout', 'src', 'English (United', 'English (United States)'); await lang('tout', 'tgt', 'German', 'German');
+  // input filtering: Azure select all at the default level, Llama Guard 3 select all
+  await p.locator('.oe-mi[data-k="fin"] ui5-switch').click(); await h.wait(500);
+  await p.locator('#oe-sec-fin .oe-fall[data-t="az"]').click(); await h.wait(500);
+  await p.locator('#oe-sec-fin ui5-tab[data-t="lg"]').evaluate(t => t.closest('ui5-tabcontainer').dispatchEvent(new CustomEvent('tab-select', { detail: { tab: t } }))); await h.wait(500);
+  await p.locator('#oe-sec-fin .oe-fall[data-t="lg"]').click(); await h.wait(500); await h.has('Llama Guard 3 (14/14)');
+  await p.locator('.oe-mi[data-k="fout"] ui5-switch').click(); await h.wait(500);
+  const fo = await p.locator('#oe-sec-fout .oe-fall[data-t="az"]').evaluate(c => c.checked); if (!fo) { await p.locator('#oe-sec-fout .oe-fall[data-t="az"]').click(); await h.wait(500); }
+  await h.wait(2600);
+  let open = await prOpen(p, 'ai-core-orchestration-consumption-opt');
+  await h.expect(open.length === 1 && open[0].startsWith('Run and look'), 'only the run is open: ' + open);
+  await p.locator('#oeRun').click(); await h.wait(4000);
+  open = await prOpen(p, 'ai-core-orchestration-consumption-opt');
+  await h.expect(!open.length, 'all steps done, open: ' + open);
+});
+
+test('practice: prompt registry, template file pushed from BAS, synced by an application, used in orchestration, version 1.1.2', async (h, p) => {
+  await h.fresh('#/'); await h.go('#/bas/manager'); await h.wait(600);
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  const PT = 'ai-core-genaihub-prompt-registry'; await p.evaluate(id => PR.start(id), PT); await h.wait(300);
+  const spId = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id);
+  await h.go('#/bas/' + spId); await h.wait(1800);
+  const R = '/home/user/projects/aicore-pipelines', F = 'LearningScenarios/multi_task.prompttemplate.ai.sap.yaml';
+  const term = async (cmd, w = 800) => { await p.evaluate(([cmd, cwd]) => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), cmd, cwd), [cmd, R]); await h.wait(w); };
+  const write = txt => p.evaluate(([R, F, txt]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, R + '/' + F, txt); save(); }, [R, F, txt]);
+  await write('name: multi_task\nversion: 1.1.1\nscenario: multi-task-processing\nspec:\n  template:\n    - role: "system"\n      content: "{{ ?instruction }}"\n    - role: "user"\n      content: "Take {{ ?user_input }} from here"\n  defaults:\n    instruction: "default instruction"\n    user_input: "default user input"\n  additionalFields:\n    isDev: true\n');
+  for (const c of ['git init', 'git add .', 'git commit -m "Add multi_task template"', 'git remote add origin https://github.com/practice-learner/aicore-pipelines.git', 'git push -u origin main']) await term(c);
+  // repository and application in AI Launchpad
+  const D = () => h.dlg(); const fillIn = async (sel, val) => { await D().locator(sel).locator('input').first().fill(val); await h.wait(120); };
+  await h.go('#/launchpad/git'); await h.wait(400); await h.btn('Add'); await h.wait(300);
+  await fillIn('[data-f="url"]', 'https://github.com/practice-learner/aicore-pipelines'); await fillIn('[data-f="name"]', 'my-prompts'); await fillIn('[data-f="user"]', 'practice-learner'); await fillIn('[data-f="tok"]', 'ghp_longtoken123');
+  await D().locator('ui5-button.ok').click(); await h.wait(400);
+  await p.evaluate(() => { const r = S.ai.gitRepos.find(x => x.name === 'my-prompts'); r.created = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500);
+  await h.go('#/launchpad/apps'); await h.wait(400); await h.btn('Create'); await h.wait(300);
+  await fillIn('[data-f="name"]', 'learning-scenarios-practice'); await D().locator('ui5-select[data-f="repo"]').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'practice-learner/aicore-pipelines' }).filter({ visible: true }).click(); await h.wait(300);
+  await fillIn('[data-f="path"]', 'LearningScenarios'); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  const sync = () => p.evaluate(() => { const ap = S.ai.apps.find(x => x.name === 'learning-scenarios-practice'); ap.syncing = new Date(Date.now() - 9000).toISOString(); save(); });
+  await sync(); await h.wait(1500);
+  await p.locator('.aa-tile', { hasText: 'learning-scenarios-practice' }).click(); await h.wait(500); await h.has('Synced'); await h.has('PromptTemplate'); await h.has('prompttemplate.ai.sap.com/multi_task (1.1.1)');
+  await h.go('#/launchpad/scenarios'); await h.wait(500); await h.has('multi-task-processing');
+  await h.go('#/launchpad/prompts'); await h.wait(500); await h.has('multi_task'); if (await p.locator('ui5-dialog[open] ui5-button', { hasText: 'Dismiss' }).count()) { await p.locator('ui5-dialog[open] ui5-button', { hasText: 'Dismiss' }).click(); await h.wait(300); }
+  // orchestration: select the template, masking, filters at the default level, run
+  await h.go('#/launchpad/orchestration'); await h.wait(600); await h.btn('Create'); await h.wait(700);
+  await p.locator('.oe-seltpl').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr', { hasText: 'multi_task' }).filter({ hasText: '1.1.1' }).first().click(); await h.wait(500);
+  await p.locator('ui5-dialog[open] ui5-button', { hasText: /^Select$/ }).click().catch(() => {}); await h.wait(500);
+  await h.expect((await p.locator('.oe-blk[data-i="1"] .oe-text').evaluate(t => t.value)) === 'Take {{?user_input}} from here', 'template loaded into the workflow');
+  await p.locator('.oe-tl ui5-switch, .oe-mods ui5-switch').first().click(); await h.wait(500);
+  await p.locator('.oe-mi[data-k="mask"] ui5-switch').click(); await h.wait(500);
+  for (const k of ['profile-person', 'profile-org']) { await p.locator(`.oe-mck[data-k="${k}"]`).click(); await h.wait(250); }
+  await p.locator('.oe-mi[data-k="fin"] ui5-switch').click(); await h.wait(500); await p.locator('#oe-sec-fin .oe-fall[data-t="az"]').click(); await h.wait(500);
+  await p.locator('.oe-mi[data-k="fout"] ui5-switch').click(); await h.wait(500);
+  if (!(await p.locator('#oe-sec-fout .oe-fall[data-t="az"]').evaluate(c => c.checked))) { await p.locator('#oe-sec-fout .oe-fall[data-t="az"]').click(); await h.wait(500); }
+  await p.locator('.oe-vtab ui5-input[data-v="instruction"] input').fill('Give a short explanation of SAP AI Core and its main functions.');
+  await p.locator('.oe-vtab ui5-input[data-v="user_input"] input').fill('What can SAP AI Core do?'); await h.wait(300);
+  await p.locator('#oeRun').click(); await h.wait(3500); await h.hasNot('Error Occurred');
+  let open = await prOpen(p, PT); await h.expect(open.length === 2 && /1\.1\.2/.test(open[0]), 'all but the version steps done, open: ' + open);
+  // version 1.1.2 with a new task, push, sync, run
+  await write('name: multi_task\nversion: 1.1.2\nscenario: multi-task-processing\nspec:\n  template:\n    - role: "system"\n      content: "Turn the short notes you get into one clear, detailed paragraph."\n    - role: "user"\n      content: "{{ ?input_text }}"\n  defaults:\n    input_text: "AI Core: runs training and serving, scales on Kubernetes"\n');
+  for (const c of ['git add .', 'git commit -m "multi_task 1.1.2: text expansion"', 'git push']) await term(c);
+  await sync(); await h.wait(1500);
+  await h.expect(await p.evaluate(() => S.ai.templates.filter(t => t.name === 'multi_task').map(t => t.version).sort().join()) === '1.1.1,1.1.2', 'both versions in the registry');
+  await h.go('#/launchpad/orchestration'); await h.wait(500); await h.btn('Create'); await h.wait(700);
+  await h.has('Your entries will be lost when you leave this page.', 'dlg'); await h.ok('Create'); await h.wait(700);
+  await p.locator('.oe-seltpl').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr', { hasText: 'multi_task' }).filter({ hasText: '1.1.2' }).first().click(); await h.wait(500);
+  await p.locator('ui5-dialog[open] ui5-button', { hasText: /^Select$/ }).click().catch(() => {}); await h.wait(500);
+  await p.locator('#oeRun').click(); await h.wait(3500);
+  open = await prOpen(p, PT); await h.expect(!open.length, 'all steps done, open: ' + open);
+  // a broken file shows up as a failed resource
+  await write('name: multi_task\nversion: 1.2\nscenario: multi-task-processing\nspec:\n  template: []\n');
+  for (const c of ['git add .', 'git commit -m "broken"', 'git push']) await term(c);
+  await sync(); await h.wait(1500);
+  await h.expect(await p.evaluate(() => { const ap = S.ai.apps.find(x => x.name === 'learning-scenarios-practice'); return ap.sync.status === 'OutOfSync' && /invalid version "1.2"/.test(ap.sync.msg); }), 'invalid version reported');
+});
+
 test('practice: joule challenges, S3 stock skill checks from test mode and deploy, A3 agent asks, confirms, then creates the PR', async (h, p) => {
   await h.fresh('#/practice/area/jsc');
   await h.has('S3 · Material stock availability'); await h.has('A10 · Multi-agent orchestrator');
