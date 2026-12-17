@@ -2480,6 +2480,55 @@ test('practice: prompt registry, template file pushed from BAS, synced by an app
   await h.expect(await p.evaluate(() => { const ap = S.ai.apps.find(x => x.name === 'learning-scenarios-practice'); return ap.sync.status === 'OutOfSync' && /invalid version "1.2"/.test(ap.sync.msg); }), 'invalid version reported');
 });
 
+test('practice: orchestration grounding in AI Launchpad (S3 documents, aws-credentials-1, groundingRequest, Max Chunks 10)', async (h, p) => {
+  const slug = 'ai-core-orchestration-grounding'; const open = () => prOpen(p, slug);
+  const D = () => h.dlg(); const fillIn = async (sel, val) => { await D().locator(sel).locator('input').first().fill(val); await h.wait(120); };
+  await h.fresh('#/launchpad');
+  await p.evaluate(slug => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); PR.start(slug, 'lp'); }, slug); await h.wait(400);
+  await h.go('#/launchpad/workspaces'); await h.wait(400);
+  // resource group with the document-grounding label
+  await h.go('#/launchpad/rgs'); await h.wait(400); await h.btn('Create'); await h.wait(300);
+  await fillIn('[data-f="id"]', 'grounding-practice'); await D().locator('.aa-ladd').click(); await h.wait(300);
+  await D().locator('.aa-lk input').first().fill('document-grounding'); await D().locator('.aa-lk input').first().press('Tab'); await h.wait(400);
+  await D().locator('.aa-lsw').click(); await h.wait(200); await D().locator('ui5-button.ok').click(); await h.wait(400);
+  await p.evaluate(() => { const r = S.ai.rgs.find(x => x.id === 'grounding-practice'); r.created = new Date(Date.now() - 9000).toISOString(); S.ai.rg = 'grounding-practice';
+    // the orchestration deployment is covered by the ML Ops tests: add it directly
+    const cid = 'cfg-orch-gp'; S.ai.configs.push({ id: cid, name: 'orchestration-grounding', rg: 'grounding-practice', scenario: 'orchestration', executable: 'orchestration', params: {}, artifacts: {}, created: new Date().toISOString() });
+    S.ai.deployments.push({ id: 'dorchgp01', config: cid, rg: 'grounding-practice', status: 'RUNNING', target: 'RUNNING', url: 'https://api.ai.practice.example/v2/inference/deployments/dorchgp01', created: new Date().toISOString() }); save(); }); await h.wait(1500);
+  let o = await open(); await h.expect(o[0] === 'Put your documents into the S3 bucket', 'setup steps done, open: ' + o.join('|'));
+  await p.evaluate(() => PR_GR_PUT()); await h.wait(300);
+  // generic secret
+  await h.go('#/launchpad/generic'); await h.wait(400); await h.btn('Add'); await h.wait(400); await fillIn('[data-f="name"]', 'aws-credentials-1');
+  await D().locator('.aa-code textarea').fill(JSON.stringify({ access_key_id: 'AKIAMYBTPPRACTICE01', secret_access_key: 'practice-secret-key', bucket: 'genai-practice-bucket', host: 's3-eu-central-1.amazonaws.com', region: 'eu-central-1', url: 'https://s3-eu-central-1.amazonaws.com', username: 'practice', authentication: 'NoAuthentication', description: 'AWS S3 credentials for document grounding', type: 'HTTP', proxyType: 'Internet' })); await h.wait(200);
+  for (const [k, v] of [['document-grounding', 'true'], ['documentRepositoryType', 'S3']]) { await D().locator('.aa-ladd').click(); await h.wait(300); const r = D().locator('.aa-ltab tr[data-i]').last(); await r.locator('.aa-lk input').fill(k); await r.locator('.aa-lv input').fill(v); await h.wait(150); }
+  await D().locator('ui5-button.ok').click(); await h.wait(500);
+  // data repository over facility-docs
+  await h.go('#/launchpad/grounding'); await h.wait(500); await p.locator('.gr-create').click(); await h.wait(500);
+  const pick = async (cls, val) => { await p.locator(`ui5-dialog[open] ${cls}`).click(); await h.wait(300); await p.locator('ui5-option', { hasText: val }).filter({ visible: true }).first().click(); await h.wait(400); };
+  await pick('.g-type', 'S3'); await pick('.g-sec', 'aws-credentials-1'); await p.locator('ui5-dialog[open] .g-path input').first().fill('facility-docs'); await h.wait(200);
+  await h.ok('Create'); await h.wait(5000);
+  const repo = (await h.state()).ai.repos.find(r => r.secret === 'aws-credentials-1' && r.rg === 'grounding-practice');
+  o = await open(); await h.expect(o[0] === 'Open Orchestration in Generative AI Hub', 'pipeline done, open: ' + o.join('|'));
+  // orchestration: template, grounding with groundingRequest / groundingOutput, Max Chunks 10
+  await h.go('#/launchpad/orchestration'); await h.wait(500); await h.btn('Create'); await h.wait(700);
+  await p.locator('.oe-blk[data-i="0"] .oe-text textarea').fill('Answer briefly and only from the context. If the context does not hold the answer, say so. Request: {{?groundingRequest}} Context: {{?groundingOutput}}'); await h.wait(500);
+  await p.locator('.oe-vtab ui5-input[data-v="groundingRequest"] input').fill('Is there any complaint?'); await h.wait(300);
+  await p.locator('.oe-tl ui5-switch, .oe-mods ui5-switch').first().click(); await h.wait(500);
+  await p.locator('.oe-mi[data-k="grounding"] ui5-switch').click(); await h.wait(500);
+  await p.locator('.oe-gin[data-i="0"] .oe-gsel').click(); await h.wait(300); await p.locator('ui5-option[value="groundingRequest"]').filter({ visible: true }).first().click(); await h.wait(400);
+  await p.locator('.oe-gout input').fill('groundingOutput'); await p.locator('.oe-gout input').press('Tab'); await h.wait(400);
+  await p.locator('.oe-radd').click(); await h.wait(500); await p.locator('ui5-dialog[open] .oe-rcard', { hasText: repo.id }).click(); await h.wait(300); await p.locator('ui5-dialog[open] .ok').click(); await h.wait(500);
+  await h.has('Max Chunks'); await p.locator('.oe-rlim .oe-rln input').fill('10'); await p.locator('.oe-rlim .oe-rln input').press('Tab'); await h.wait(2600);
+  o = await open(); await h.expect(o.length === 1 && o[0] === 'Test the workflow', 'only the run is open: ' + o.join('|'));
+  // the spec carries the search limit
+  await p.locator('.oe-mode [data-m="json"]').click(); await h.wait(600);
+  await h.expect((await p.locator('.oe-code textarea').first().inputValue()).includes('"max_chunk_count": 10'), 'JSON has max_chunk_count');
+  await p.locator('.oe-mode [data-m="form"]').click(); await h.wait(500);
+  await p.locator('#oeRun').click(); await h.wait(3500);
+  await h.hasNot('Error Occurred'); await h.has('east wing');
+  o = await open(); await h.expect(!o.length, 'all steps done, open: ' + o.join('|'));
+});
+
 test('practice: joule challenges, S3 stock skill checks from test mode and deploy, A3 agent asks, confirms, then creates the PR', async (h, p) => {
   await h.fresh('#/practice/area/jsc');
   await h.has('S3 · Material stock availability'); await h.has('A10 · Multi-agent orchestrator');

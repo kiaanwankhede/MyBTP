@@ -63,8 +63,11 @@
     if (e.on.rf) { const r = parse(e.rf); if (r.v) prompt.response_format = r.v; }
     const mods = { prompt_templating: { prompt, model: { name: m.id, params: pEff(e, m), version: m.version } } };
     if (e.on.grounding) {
-      const fl = [{ id: 'filter1', data_repositories: e.g.repos.length ? e.g.repos.slice() : ['*'], data_repository_type: 'vector' }];
-      if (e.g.help) fl.push({ id: 'filter2', data_repositories: ['*'], data_repository_type: 'help.sap.com' });
+      const lim = e.g.lim || {}; const sc = l => l && l.n > 0 ? { search_config: l.k === 'docs' ? { max_document_count: +l.n } : { max_chunk_count: +l.n } } : {};
+      // a search limit belongs to a filter, so repositories with their own limit get a filter each
+      const fl = e.g.repos.some(id => lim[id]) ? e.g.repos.map((id, i) => Object.assign({ id: 'filter' + (i + 1), data_repositories: [id], data_repository_type: 'vector' }, sc(lim[id])))
+        : [{ id: 'filter1', data_repositories: e.g.repos.length ? e.g.repos.slice() : ['*'], data_repository_type: 'vector' }];
+      if (e.g.help) fl.push({ id: 'filter' + (fl.length + 1), data_repositories: ['*'], data_repository_type: 'help.sap.com' });
       mods.grounding = { type: 'document_grounding_service', config: { filters: fl, placeholders: { input: e.g.inputs.slice(), output: e.g.output } } };
     }
     if (e.on.mask) mods.masking = { providers: [{ type: 'sap_data_privacy_integration', method: e.mask.method, entities: e.mask.types.map(t => ({ type: t })), mask_grounding_input: { enabled: !!e.mask.grounding }, allowlist: e.mask.allow.slice() }] };
@@ -109,7 +112,8 @@
     const g = mods.grounding;
     if (g) { const c = g.config || {}; const fl = c.filters || []; const ph = c.placeholders || {};
       d.on.grounding = true; d.g = { inputs: (ph.input && ph.input.length ? ph.input : ['grounding_input_variable_1']).slice(), output: ph.output || 'grounding_output_variable',
-        repos: [].concat(...fl.filter(f => f.data_repository_type !== 'help.sap.com').map(f => f.data_repositories || [])).filter(x => x !== '*'), help: fl.some(f => f.data_repository_type === 'help.sap.com') }; }
+        repos: [].concat(...fl.filter(f => f.data_repository_type !== 'help.sap.com').map(f => f.data_repositories || [])).filter(x => x !== '*'), help: fl.some(f => f.data_repository_type === 'help.sap.com'), lim: {} };
+      fl.forEach(f => { const q = f.search_config || {}; const n = q.max_chunk_count || q.max_document_count; if (n && f.data_repository_type !== 'help.sap.com') (f.data_repositories || []).filter(x => x !== '*').forEach(id => { d.g.lim[id] = { k: q.max_document_count ? 'docs' : 'chunks', n: +n }; }); }); }
     const mk = mods.masking && (mods.masking.providers || mods.masking.masking_providers || [])[0];
     if (mk) { d.on.mask = true; d.mask = { method: mk.method === 'pseudonymization' ? 'pseudonymization' : 'anonymization', types: (mk.entities || []).map(x => x.type).filter(t => O.MASK.some(y => y.k === t)), grounding: !!(mk.mask_grounding_input && mk.mask_grounding_input.enabled), allow: (mk.allowlist || []).slice() }; }
     const fdir = (x, dir) => { const f = filt(); (x && x.filters || []).forEach(y => { const c = y.config || {};
@@ -300,7 +304,7 @@
       ${tplVars(e).includes(e.g.output) ? '' : `<div class="oe-warn"><ui5-icon name="alert"></ui5-icon>Use {{?${esc(e.g.output)}}} in a message of the prompt template, or the retrieved content never reaches the model.</div>`}
       ${sub(`Data Repositories (${repos.length})`, `<span class="oe-swl">SAP Help Repository:</span><ui5-switch class="oe-ghelp" ${e.g.help ? 'checked' : ''} accessible-name="SAP Help Repository"></ui5-switch>${ib('add', 'Add Data Repository', 'oe-radd')}`)}
       <div class="oe-hint">Select the data repositories that you want the grounding module to include for data retrieval. If you don't select any, all available data repositories will be included.</div>
-      <table class="cs-vars oe-vtab oe-rtab"><thead><tr><th>Name</th><th>Default Value</th><th class="x"></th></tr></thead><tbody>${repos.length ? repos.map(r => `<tr><td>${esc(r.name)}</td><td class="mono-ish" title="${esc(r.id)}">${esc(r.id)}</td><td class="x">${ib('decline', 'Remove', 'oe-rdel').replace('class="oe-rdel"', `class="oe-rdel" data-id="${esc(r.id)}"`)}</td></tr>`).join('') : '<tr><td colspan="3" class="cs-novars">No repository defined yet.</td></tr>'}</tbody></table>`;
+      <table class="cs-vars oe-vtab oe-rtab"><thead><tr><th>Name</th><th>Default Value</th><th class="x"></th></tr></thead><tbody>${repos.length ? repos.map(r => { const l = (e.g.lim || {})[r.id] || { k: 'chunks', n: '' }; return `<tr><td>${esc(r.name)}<div class="muted mono-ish" title="Data repository ID">${esc(r.id)}</div></td><td><div class="oe-rlim" data-id="${esc(r.id)}"><ui5-segmented-button class="oe-rlk" accessible-name="Search limit type"><ui5-segmented-button-item data-k="docs" ${l.k === 'docs' ? 'selected' : ''}>Max Document</ui5-segmented-button-item><ui5-segmented-button-item data-k="chunks" ${l.k !== 'docs' ? 'selected' : ''}>Max Chunks</ui5-segmented-button-item></ui5-segmented-button><span>:</span><ui5-input class="oe-rln" type="Number" value="${esc(l.n)}" placeholder="No limit" accessible-name="Search limit"></ui5-input></div></td><td class="x">${ib('decline', 'Remove', 'oe-rdel').replace('class="oe-rdel"', `class="oe-rdel" data-id="${esc(r.id)}"`)}</td></tr>`; }).join('') : '<tr><td colspan="3" class="cs-novars">No repository defined yet.</td></tr>'}</tbody></table>`;
   }
   function secTools(e) {
     const p = parse(e.tools); const err = p.err ? `Invalid JSON: ${p.err}` : !Array.isArray(p.v) ? 'Enter an array of tools.' : p.v.map(t => !t || t.type !== 'function' ? 'Each tool needs "type": "function". Only functions are supported.' : !t.function || !/^[a-zA-Z0-9_-]{1,64}$/.test(t.function.name || '') ? 'Each tool needs a function with a name of up to 64 letters, digits, _ or -.' : '').find(Boolean) || '';
@@ -514,7 +518,10 @@
     const out = $('.oe-gout'); if (out) out.addEventListener('change', () => change(e, () => { e.g.output = out.value.trim() || 'grounding_output_variable'; }));
     const hs = $('.oe-ghelp'); if (hs) hs.addEventListener('change', () => change(e, () => { e.g.help = hs.checked; }));
     const ra = $('.oe-radd'); if (ra) ra.addEventListener('click', () => repoDlg(e));
-    $$('.oe-rdel').forEach(b => b.addEventListener('click', () => change(e, () => { e.g.repos = e.g.repos.filter(x => x !== b.dataset.id); })));
+    $$('.oe-rdel').forEach(b => b.addEventListener('click', () => change(e, () => { e.g.repos = e.g.repos.filter(x => x !== b.dataset.id); if (e.g.lim) e.g.lim[b.dataset.id] = undefined; })));
+    $$('.oe-rlim').forEach(w => { const id = w.dataset.id; const cur = () => { e.g.lim = e.g.lim || {}; return e.g.lim[id] || (e.g.lim[id] = { k: 'chunks', n: 0 }); };
+      $('.oe-rlk', w).addEventListener('selection-change', ev => { cur().k = ev.detail.selectedItems[0].dataset.k; e.dirty = true; persist(); });
+      $('.oe-rln', w).addEventListener('change', ev => { const n = Math.max(0, Math.floor(+ev.target.value || 0)); cur().n = n; if (!n) e.g.lim[id] = undefined; e.dirty = true; persist(); }); });
   }
   function wireMask(e) {
     const x = e.mask;
@@ -723,7 +730,10 @@
       let q = e.g.inputs.map(n => vals[n]).join(' ');
       if (mst && e.mask.grounding) q = O.mask(q, e.mask, mst).text;
       const repos = e.g.repos.length ? e.g.repos.map(repoById).filter(Boolean) : LP.inRg(ai().repos);
-      chunks = O.retrieve(q, repos, e.g.help, 5);
+      const lim = e.g.lim || {};
+      chunks = repos.some(r => lim[r.id]) ? [].concat(...repos.map(r => { const l = lim[r.id]; const cs = O.retrieve(q, [r], false, 1000);
+        if (!l) return cs.slice(0, 5); if (l.k === 'docs') { const ds = [...new Set(cs.map(c => c.doc))].slice(0, l.n); return cs.filter(c => ds.includes(c.doc)); } return cs.slice(0, l.n); }), e.g.help ? O.retrieve(q, [], true, 5) : [])
+        : O.retrieve(q, repos, e.g.help, 5);
       vals[e.g.output] = chunks.map(c => c.text).join('\n');
       inter.grounding = { message: 'grounding result', data: { grounding_query: 'grounding call', grounding_result: vals[e.g.output] } };
     }
