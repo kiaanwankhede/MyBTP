@@ -27,16 +27,28 @@
 
   /* ===================== Prompt LLMs in the generative AI hub ===================== */
   const fm = c => c.scenario === 'foundation-models';
+  // SAP's prompting exercises, with the learner's own text: [title, what the prompt does, check on the prompt text]
+  const PE_TASKS = [
+    ['Summarize a text', 'asks for a summary in at most 30 words of a long text you paste below the instruction (for example a page of an annual report)', /summar/i],
+    ['Answer a question from a context', 'gives a context paragraph and a question, and asks to answer briefly or say "Unsure about answer"', /context/i],
+    ['Classify the sentiment of a review', 'asks for the sentiment of a short product review as one word, positive or negative', /sentiment/i],
+    ['Expand notes into a blog post', 'gives two or three sentences and asks to expand them into a blog post of about 500 words', /expand|blog/i],
+    ['Change the tone', 'rewrites an informal sentence in a corporate, professional tone', /tone|corporate|professional|formal/i],
+    ['Proofread a paragraph', 'asks to proofread and correct a paragraph that you wrote with a few spelling and grammar mistakes', /proofread|correct|spell|grammar/i],
+    ['Do several tasks at once with a JSON answer', 'reads one review and returns JSON with the keys Sentiment, Anger (true or false), Item and Brand, using "unknown" when a value is missing', /json/i],
+    ['Few-shot prompting', 'shows two or three examples of input and expected output first, and then gives a new input in the same form', /example|input:|output:|→|->/i],
+    ['Zero-shot prompting', 'asks for a classification without any example, for example the category of a support e-mail from a fixed list', /classif|categor/i],
+  ];
   PR.tut('ai-core-generative-ai', {
     about: 'Set up SAP AI Core and AI Launchpad, make a model available with a foundation-models configuration and deployment, then prompt it in the Prompt Editor and in Chat (with an image).',
-    learn: ['How the foundation-models scenario turns a configuration into a model deployment', 'Model version "latest" and deprecation dates', 'What frequency penalty, presence penalty, max tokens and temperature do', 'How to ask about an image in Chat'],
+    learn: ['How the foundation-models scenario turns a configuration into a model deployment', 'Model version "latest" and deprecation dates', 'What frequency penalty, presence penalty, max tokens and temperature do', 'Prompting patterns: summary, question answering, classification, expansion, tone, proofreading, several tasks with JSON, few-shot and zero-shot', 'How an administrator deletes the prompt data of a user', 'How to ask about an image in Chat'],
     steps: [
       { t: 'Provision SAP AI Core and AI Launchpad', d: 'In the cockpit run the boosters for SAP AI Core and SAP AI Launchpad (Boosters), or check that the AI-Dev subaccount already has the <b>aicore</b> instance with a service key and the AI Launchpad subscription.', go: '#/cockpit/ga/boosters',
         ok: x => x.did('booster', e => /aicore|ai/.test(e.id)) || x.visited(/^#\/cockpit\/sa\/[^/]+\/instances/) },
       S_WS,
       { t: 'Check the foundation-models scenario', d: 'ML Operations › <b>Scenarios</b>: the scenario <b>foundation-models</b> is there (it comes with the extended plan). In the API console the same list is GET /v2/lm/scenarios.', go: LPH('scenarios'),
         ok: x => x.visited(/^#\/launchpad\/scenarios/) || api(x, 'GET', /scenarios$/, 200) },
-      { t: 'Create a configuration for a model', d: `ML Operations › <b>Configurations › Create</b>: a name, scenario ${code('foundation-models')}, its version, the executable (for GPT models ${code('azure-openai')}), and the input parameters ${code('modelName')} (for example ${code('gpt-4o')}) and ${code('modelVersion')} ${code('latest')}. Review and Create.`,
+      { t: 'Create a configuration for a model', d: `In resource group ${m(L.rg)} open ML Operations › <b>Configurations › Create</b>. <b>1. Enter Name and Executable</b>: Configuration Name ${code('gpt-4o-practice')}, Scenario ${code('foundation-models')}, its version, Executable ${code('azure-openai')}. <b>2. Input Parameters</b>: ${code('modelName')} ${code('gpt-4o')}, ${code('modelVersion')} ${code('latest')}. <b>3. Input Artifacts</b>: none. <b>4. Review</b> and <b>Create</b>.`,
         note: 'With modelVersion latest the deployment moves to new model versions by itself (auto upgrade); a fixed version stops working on its deprecation date.', go: LPH('configs'),
         ok: x => addedCfg(x, c => fm(c) && !!(c.params || {}).modelName).length > 0 },
       { t: 'Deploy it and wait for RUNNING', d: 'In the configuration choose <b>Create Deployment</b>, duration Standard, Review, Create. The status goes from Unknown to Pending to <b>Running</b>.', go: LPH('deployments'),
@@ -45,6 +57,9 @@
         ok: x => x.did('pe-run', () => true) },
       { t: 'Save it and find it again', d: 'Save the prompt (<b>Save Template</b>), then open <b>Prompt Management</b> and find it by name or collection. <b>Create New</b> starts an empty prompt; <b>Select</b> opens a saved one.', go: LPH('prompts'),
         ok: x => (x.added('tpl').length > 0 || x.added('prm').length > 0) && x.visited(/^#\/launchpad\/prompts/) },
+      { t: 'Delete the prompts of a user who left', d: `Generative AI Hub › <b>Administration</b>, tab <b>User Data</b>: type the e-mail ${code('ravi.kumar@example.com')} (a colleague who left the practice team) and press Enter. The user's data is found, so <b>Delete</b> becomes active; choose it and confirm. All prompts that user saved are gone.`,
+        note: 'Do not use your own e-mail here: that deletes the prompts you saved in this tutorial.', go: LPH('admin'), ok: x => x.did('user-data-del', e => e.email !== String((S.me || {}).email || '').toLowerCase()) },
+      ...PE_TASKS.map(([t, d, re]) => ({ t, d: `In the <b>Prompt Editor</b> write a prompt of your own that ${d}, then choose <b>Run</b>.`, go: LPH('prompt-editor'), ok: x => x.did('pe-run', e => re.test(e.text || '')) })),
       { t: 'Ask about an image in Chat', d: 'Generative AI Hub › <b>Chat</b>: pick a model that accepts images (for example GPT-4o), use <b>Add Images or PDFs</b> to upload a photo (the tutorial uses a supermarket shelf of cereal boxes) and ask what products you see.', go: LPH('chat'),
         ok: x => x.did('chat-msg', e => e.images > 0) },
       { t: 'Ask follow-up questions about the same image', d: 'Without uploading again, ask "Group the cereals by their primary ingredients", then about the shelf placement strategy and the box design. The chat keeps the image in its context.', go: LPH('chat'),

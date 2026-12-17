@@ -2540,7 +2540,12 @@ test('practice: ML Ops tutorials, Hello World repository and app, house price tr
   await p.evaluate(() => { PR.start('ai-core-generative-ai'); PR.emit('chat-msg', { model: 'gpt-4o', files: 1, images: 1, text: 'What products do you see?', turn: 1 }); });
   await h.go('#/launchpad/chat'); await h.wait(500);
   for (const q of ['What products do you see on the shelf?', 'Group the cereals by their primary ingredients']) { await p.locator('#chatIn').fill(q); await p.locator('#chatIn').press('Enter'); await h.wait(2500); }
-  r = await item('ai-core-generative-ai'); await h.expect(r.done[8], 'follow-up chat step done: ' + Object.keys(r.done));
+  r = await item('ai-core-generative-ai'); await h.expect(r.done[18], 'follow-up chat step done: ' + Object.keys(r.done));
+  // Administration: delete the prompt data of a colleague
+  await h.go('#/launchpad/admin'); await h.wait(500); await h.tab('User Data'); await h.wait(400);
+  await p.locator('.ad-uid input').fill('ravi.kumar@example.com'); await p.locator('.ad-uid input').press('Enter'); await h.wait(400);
+  await p.locator('.ad-udel').click(); await h.wait(400); await h.ok('Delete'); await h.wait(500);
+  r = await item('ai-core-generative-ai'); await h.expect(r.done[7], 'user data step done: ' + Object.keys(r.done));
 });
 
 test('practice: Process Automation with Document AI, invoice template, annotation, automation test, form link, My Inbox approval', async (h, p) => {

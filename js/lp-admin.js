@@ -221,7 +221,7 @@
       const a = ai(); const e = f.q.toLowerCase();
       if (e === S.me.email.toLowerCase()) a.prompts = [];
       a.userData = (a.userData || []).filter(x => x.email !== e);
-      f.who = f.q; f.q = ''; f.res = 'deleted'; commit('User data deleted');
+      f.who = f.q; f.q = ''; f.res = 'deleted'; commit('User data deleted'); if (window.PR) PR.emit('user-data-del', { email: e });
     }, 'Delete', true));
   }
 
