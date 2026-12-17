@@ -101,8 +101,8 @@
     const runs = v.mode === 'pm' ? `<p class="op-wd">Select a prompt and set of models to evaluate.</p>
         ${row('Select Prompt Template', vh('ev-tpl', v.tpl ? `${v.tpl}` : '', 'Select a prompt template', e.tpl, 'Select Prompt Template'), true, '', e.tpl)}
         ${row('Select Models', vh('ev-models', v.models.map(P.mLabel).join(','), 'Select models', e.models, 'Select Models'), true, 'One run is created for each model. Select two or more models to compare them.', e.models)}`
-      : `<p class="op-wd">Select the orchestration configurations to evaluate. One run is created for each configuration.</p>
-        ${row('Select Configurations', vh('ev-ocs', v.ocs.map(x => x.replace('@', ' ')).join(', '), 'Select orchestration configurations', e.ocs, 'Select Configurations'), true, '', e.ocs)}`;
+      : `<p class="op-wd">Select one or more orchestration configurations to evaluate.</p>
+        ${row('Orchestration Configurations', `<ui5-multi-input class="ev-ocs op-vh" show-value-help-icon placeholder="${v.ocs.length ? '' : 'Select orchestration configurations'}" ${vs(e.ocs)} accessible-name="Orchestration Configurations">${v.ocs.map(k => `<ui5-token slot="tokens" text="${esc(k.split('@')[0])}" data-k="${esc(k)}"></ui5-token>`).join('')}</ui5-multi-input>`, true, 'One run is created for each orchestration configuration.', e.ocs)}`;
     return `${h(1, 'Select Test Input', 'Configure your runs and select a test dataset.')}
       ${sec('Runs', '', seg)}${runs}
       ${sec('Test Dataset', 'Select a test dataset artifact for the selected runs. Your test dataset must contain variable values and can also include ground truth references.')}
@@ -282,13 +282,14 @@
     const val = el => el.value; const rowI = el => +el.closest('[data-i]').dataset.i;
     const hint = () => { const fi = fileInfo(v); let el = $('.op-fhint'); const at = $('.ev-file, .op-file'); if (!at) return; const rowEl = at.closest('.op-frow');
       if (!fi) { if (el) el.remove(); return; } if (!el) { el = document.createElement('div'); el.className = 'op-fhint'; rowEl.after(el); } el.textContent = `${fi.rows} records, columns: ${fi.cols.join(', ')}`; };
-    const vhOpen = (s, fn) => { const el = $(s); if (!el) return; el.addEventListener('click', fn); el.addEventListener('keydown', e => { if (e.key === 'F4' || e.key === 'Enter') fn(); }); };
+    const vhOpen = (s, fn) => { const el = $(s); if (!el) return; el.addEventListener('click', ev => { if (ev.composedPath().some(n => n.tagName === 'UI5-TOKEN')) return; fn(); }); el.addEventListener('keydown', e => { if (e.key === 'F4' || e.key === 'Enter') fn(); }); };
     if (w.kind === 'evaluation') {
       on('.ev-mode', 'selection-change', e => { v.mode = e.detail.selectedItems[0].dataset.v; w.errs = {}; render(); });
       vhOpen('.ev-tpl', () => pickTpl(t => { v.tpl = t.name; v.tplVersion = t.version; w.errs.tpl = ''; render(); }));
       vhOpen('.ev-models', () => pickModels('Select Models', v.models, ks => { v.models = ks; w.errs.models = ''; render(); }));
       vhOpen('.ev-ocs', () => pick({ title: 'Select Orchestration Configurations', noun: 'Configurations', multi: true, selected: v.ocs, cols: ['Name', 'Version', 'Scenario', 'Created On'], empty: 'No orchestration configurations saved. Save one in Orchestration first.',
         rows: (ai().orchCfgs || []).map(c => ({ id: `${c.name}@${c.version}`, text: c.name, cells: [`<b>${esc(c.name)}</b>`, esc(c.version), esc(c.scenario), esc(LP.ts(c.revs[c.revs.length - 1].created))] })), onOk: ids => { v.ocs = ids; w.errs.ocs = ''; render(); } }));
+      { const oi = $('.ev-ocs'); if (oi) { oi.addEventListener('token-delete', e => { e.stopPropagation(); const ts = e.detail.tokens || [e.detail.token]; ts.forEach(t => { v.ocs = v.ocs.filter(k => k !== t.dataset.k); }); render(); }); } }
       vhOpen('.ev-ds', () => pickDataset(P.SC_E, id => { v.ds = id; const a = P.artById(id); if (a && a.files.length === 1) { v.file = a.files[0].path; v.ftype = a.files[0].type; } w.errs.ds = ''; render(); }));
       on('.ev-ft', 'selection-change', e => { v.ftype = e.detail.selectedItems[0].dataset.v; });
       on('.ev-file', 'change', e => { v.file = val(e.target).trim(); const fi = fileInfo(v); if (fi && fi.type !== v.ftype) { v.ftype = fi.type; const sb = $('.ev-ft'); if (sb) [...sb.children].forEach(it => { it.selected = it.dataset.v === v.ftype; }); } hint(); }); on('.ev-file', 'input', e => { v.file = val(e.target); });

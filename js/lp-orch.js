@@ -220,7 +220,7 @@
   function header(e) {
     const c = e.ref && cfgs().find(x => x.cid === e.ref);
     const saveDis = !hasContent(e) ? 'Enter a message in the prompt template first' : '';
-    return `<div class="lp-head oe-head">${crumbs(CR.concat({ label: 'Orchestrations', href: L('orchestration') }, { label: 'Orchestration Details' }))}
+    return `<div class="lp-head oe-head">${crumbs(CR.concat({ label: 'Orchestration', href: L('orchestration') }, { label: 'Orchestration Details' }))}
       <div class="oe-tl"><ui5-button design="Transparent" icon="slim-arrow-left" tooltip="Back" class="oe-back" data-cb="${cb(() => leaveCheck(() => { if (ed().dirty) setEd(c ? draftFrom(c, c.revs.find(r => r.id === e.rev) || head(c)) : blank()); save(); go(L('orchestration')); }))}"></ui5-button>
         <h1 title="${esc(e.name)}">${esc(e.name)}</h1>
         <div class="oe-attrs"><span><span class="l">Version:</span> ${esc(e.version)}</span>${e.scenario ? `<span><span class="l">Scenario:</span> <span class="oe-tok">${esc(e.scenario)}</span></span>` : ''}
@@ -625,7 +625,7 @@
     let errs = {};
     const { d, close } = dialogShell(newVersion ? 'Save New Version' : 'Save Orchestration Configuration', 'sm'); d.classList.add('lp-dlg', 'pe-savedlg', 'lp-cozy', 'oe-savedlg'); d.setAttribute('initial-focus', 'oeSaveTop');
     const draw = () => {
-      const scen = [...new Set(cfgs().map(c => c.scenario).concat(['orchestration', 'foundation-models']))].sort();
+      const scen = [...new Set(cfgs().map(c => c.scenario).concat(['orchestration', 'foundation-models', 'genai-evaluations', 'genai-optimizations']))].sort();
       const hi = c0 ? fam(c0.name, c0.scenario).map(c => c.version).sort(cmpV).pop() : '0.0.1';
       d.innerHTML = `<div class="dlg-content lp-form" id="oeSaveTop" tabindex="-1"><p class="pe-snote">Configuration is stored at tenant level.</p>
         ${newVersion ? `<div class="lpf"><ui5-label>Version</ui5-label><div class="oc-rad"><ui5-radio-button name="oe-ver" value="auto" text="Automatic Versioning (${esc(nextPatch(hi))})" ${v.auto ? 'checked' : ''}></ui5-radio-button><ui5-radio-button name="oe-ver" value="own" text="Enter a Version (SemVer)" ${v.auto ? '' : 'checked'}></ui5-radio-button></div>
