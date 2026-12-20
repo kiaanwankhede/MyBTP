@@ -330,4 +330,76 @@ spec:
     9: [{ cell: `prediction = ai_core_client.rest_client.post(${TFRG}, path="/inference/deployments/" + dep.id + "/v1/predict", body={"text": "The story after the interval had predictable twist-turns."})\nprint(prediction)`, n: 'POST a review to <b>/v1/predict</b>.', n2: 'One class and its confidence: negative.' }],
     10: [{ cell: `logs = ai_core_client.deployment.query_logs(${TFRG}, deployment_id=dep.id)\nfor l in logs.data.result:\n    print(l.msg)`, n: 'The deployment logs...', n2: '<b>Num GPUs Available: 1</b>. 0 would mean no -gpu image or no GPU plan.' }],
     11: [{ cell: `from ai_core_sdk.models import TargetStatus\nr = ai_core_client.deployment.modify(${TFRG}, deployment_id=dep.id, target_status=TargetStatus.STOPPED)\nprint(r.__dict__)`, n: 'Stop it: <b>TargetStatus.STOPPED</b>.' }] };
+  /* ---------- Metaflow setup ---------- */
+  const MFD = '/home/user/projects/metaflow-tutorial', MFX = {};
+  PR.SHOW['ai-core-metaflow-setup'] = {
+    intro: ['BAS (Linux) stands in for your laptop.', 'A venv keeps the packages of this project apart.', '', 'Metaflow looks for its settings under HOME.', '', 'Where Metaflow keeps its data: S3.', 'The S3 datastore needs AWS keys.', 'A flow is a class with steps.', '', ''],
+    0: [{ js: async () => { const r = await fetch('practice/ai-core-metaflow/hellometaflow.py'); if (r.ok) MFX.flow = await r.text(); } },
+      ...space(), { term: `mkdir -p ${MFD}`, cwd: '/home/user/projects', n: 'A folder <b>metaflow-tutorial</b>.' }, { term: `cd ${MFD}` }],
+    1: [{ term: 'python -m venv tutorial_metaflow', n: '<b>python -m venv tutorial_metaflow</b> creates the environment...' },
+      { term: 'source tutorial_metaflow/bin/activate', n: '...and <b>source .../activate</b> switches to it.', n2: 'The prompt now starts with <b>(tutorial_metaflow)</b>.' }],
+    2: [{ term: 'which python', n: '<b>which python</b>...', n2: '...a path inside tutorial_metaflow/bin.' }],
+    3: [{ term: 'export USERNAME=tutorialuser', n: '<b>USERNAME</b> for Metaflow runs...' }, { term: 'export HOME=/root', n: '...and <b>HOME=/root</b>, where it looks for its settings.' }],
+    4: [{ term: 'pip install sap-ai-core-metaflow', n: '<b>pip install sap-ai-core-metaflow</b>: Metaflow plus the SAP AI Core plug-in.', n2: 'Installed.' }],
+    5: [{ term: 'mkdir -p $HOME/.metaflowconfig' }, { term: 'touch $HOME/.metaflowconfig/config.json', n: 'An empty <b>config.json</b> in $HOME/.metaflowconfig...' },
+      { file: '/root/.metaflowconfig/config.json', v: JSON.stringify({ METAFLOW_DATASTORE_SYSROOT_S3: `s3://${B}/metaflow`, METAFLOW_DATATOOLS_SYSROOT_S3: `s3://${B}/metaflow/data`, METAFLOW_DEFAULT_DATASTORE: 's3' }, null, 4), n: `...with the S3 datastore in <b>${B}/metaflow</b>.` }],
+    6: [{ term: 'mkdir -p $HOME/.aws', cwd: MFD }, { file: '/root/.aws/credentials', v: '[default]\naws_access_key_id = AKIAMYBTPPRACTICE01\naws_secret_access_key = practice-secret-key\n', n: '<b>~/.aws/credentials</b>: the practice key, no quotes around the values.' }],
+    7: [{ file: MFD + '/hellometaflow.py', v: () => MFX.flow || '', n: '<b>hellometaflow.py</b>: a FlowSpec with the steps start › hello › end; each @step ends with self.next(...).' }],
+    8: [{ term: `cd ${MFD}` }, { term: 'python hellometaflow.py show', n: '<b>show</b> lists the steps...', n2: 'start => hello => end.' },
+      { term: 'python hellometaflow.py run', n: '...and <b>run</b> runs them.', n2: '"Metaflow says: Hi!", then Done. Its data went to S3.' }],
+    9: [{ term: 'deactivate', n: '<b>deactivate</b> leaves the environment; source .../activate brings it back.' }] };
+  /* ---------- SAP AI Core Toolkit in the editor ---------- */
+  const TC = 'c:ai-core-practice', TS = TC + ':ml:s:learning-datalines';
+  const tn = id => ({ click: typeof id === 'function' ? () => document.querySelector(`.aic-n[data-aic="${id()}"]`) : `.aic-n[data-aic="${id}"]`, after: 500 });
+  const tmore = (id, item, n) => [{ click: typeof id === 'function' ? () => document.querySelector(`.aic-more[data-aicm="${id()}"]`) : `.aic-more[data-aicm="${id}"]`, after: 400 }, { click: { menu: item }, n, after: 500 }];
+  const tf = (name, v, n) => ({ type: `ui5-dialog[open] [name="${name}"]`, v, n });
+  const tok = (b, n) => ({ click: { btn: b, dlg: true }, n, after: 700 });
+  const tkOpen = { click: '.bx-act a[data-side="aicore"]', after: 500 };
+  const cfgId = n => (cfgBy(n) || {}).id;
+  PR.SHOW['ai-core-vs-code-toolkit'] = {
+    pre: PR.SH.PREP.concat([['ai-core-code', [0, 1, 2, 3, 4]]]),
+    intro: ['BAS is VS Code compatible.', 'The toolkit is an extension.', 'Done in the own-code tutorial.', 'One connection per service key.', 'Optional: the repository may be there.', '', '', 'The data goes to S3.', '', '', '', '', '', ''],
+    0: [...space(), { term: `cd ${HC}`, n: 'The folder <b>hello-aicore-code</b> from "Build a House Price Predictor".' }],
+    1: [{ click: '.bx-act a[data-side="ext"]', n: 'Activity bar › <b>Extensions</b>.', after: 600 },
+      { click: '.aic-inst[data-n="SAP AI Core Toolkit"]', n: 'MARKETPLACE: <b>SAP AI Core Toolkit</b> › <b>Install</b>. A new icon joins the activity bar.', after: 700 }],
+    2: [{ term: `docker push docker.io/${DU}/house-price:01`, n: 'The image <b>house-price:01</b> is already built and pushed; pushing again changes nothing.' }],
+    3: [{ ...tkOpen, n: 'Open <b>SAP AI Core Toolkit</b>.' }, { click: '#aicAddConn', n: '<b>Add Connection</b> (+).', after: 600 },
+      { type: 'ui5-dialog[open] [name="key"]', v: () => JSON.stringify(PR.SH.KEY(), null, 2), n: 'Name <b>ai-core-practice</b> and the service key JSON of your SAP AI Core instance.' }, tok('Add', 'Add.')],
+    4: [tn(TC + ':admin'), tn(TC + ':admin:git'), { at: `.aic-n[data-aic="${TC}:admin"]`, n: 'Optional: <b>Admin Operations › GitHub Repositories</b> already lists your repository from Hello World; Register Git Repository is only needed for a new one.' }],
+    5: [...tmore(TC + ':admin:apps', 'Register Application', 'Right-click <b>Applications</b> › <b>Register Application</b>.'),
+      tf('name', 'vscode-house-app', 'Name <b>vscode-house-app</b>, your repository...'), tf('path', 'LearningScenarios', '...path <b>LearningScenarios</b>...'), tf('rev', 'HEAD', '...revision <b>HEAD</b> (upper case).'), tok('Register', 'Register.'),
+      { until: () => (S.ai.apps || []).some(a => a.name === 'vscode-house-app' && a.sync && a.sync.status === 'Synced') }, tn(TC + ':admin:apps'),
+      ...tmore(TC + ':admin:app:vscode-house-app', 'Get Application Status', 'On the application: <b>Get Application Status</b>.'), { at: '.bx-out', opt: true, n: 'The Output view: Synced, with data-pipeline among the resources.' }],
+    6: [...tmore(TC + ':admin:docker', 'Create Docker Credentials', 'Right-click <b>Docker Credentials</b> › <b>Create Docker Credentials</b>.'),
+      tf('user', DU, 'Your Docker user...'), tf('pw', DT, '...and token...'), tf('name', 'dockerlearner01', '...name <b>dockerlearner01</b>.'), tok('Create', 'Create.')],
+    7: [{ js: async () => { const sp = PR.SH.sp0(); const r = await fetch('practice/ai-core-code/train.csv'); if (sp && r.ok) { BAS.fs.write(sp, HC + '/train.csv', await r.text()); save(); render(); } await new Promise(x => setTimeout(x, 500)); } },
+      ...space(), { term: `cd ${HC}` }, { term: 'aws configure set aws_access_key_id AKIAMYBTPPRACTICE01', n: 'The practice AWS key for the CLI...' }, { term: 'aws configure set aws_secret_access_key practice-secret-key' },
+      { term: `aws s3 cp train.csv s3://${B}/${P}/data/train.csv`, n: `...then <b>train.csv</b> to ${P}/data.`, n2: 'Uploaded.' }],
+    8: [{ go: LPH('os'), n: `The toolkit's <b>Register Object Store Creds</b> would answer 409: resource group default already has a secret <b>default</b>. Edit it here instead, so ai://default/data reaches ${P}/data.` },
+      { click: '.aa-tile[data-name="default"] .aa-edit', n: '<b>Edit</b> default.', after: 600 },
+      { type: 'ui5-dialog[open] [data-f="path"]', v: P, n: `Path Prefix <b>${P}</b>.` }, ...kvi('Bucket, endpoint, region and keys.'),
+      { click: { btn: 'Edit', dlg: true }, n: 'Save.', after: 700 }],
+    9: [...space(), tkOpen, tn(TC + ':ml'), tn(TC + ':ml:sc'), tn(TS),
+      ...tmore(TS + ':art', 'Create Artifact', '<b>ML Operations › ML Scenarios › House Price (Tutorial)</b>: right-click Artifacts › <b>Create Artifact</b>.'),
+      tf('name', 'house-price-data', 'Name <b>house-price-data</b>, type dataset, URL ai://default/data.'), tok('Create', 'Create.')],
+    10: [...tmore(TS + ':tc', 'Create Training Configuration', 'Right-click <b>Training Configurations</b> › <b>Create Training Configuration</b>.'),
+      tf('name', 'vscode-house-train', 'Name <b>vscode-house-train</b>, executable data-pipeline...'), tf('p_DT_MAX_DEPTH', '3', '...DT_MAX_DEPTH <b>3</b>...'),
+      { pick: 'ui5-dialog[open] ui5-select[name="in_housedataset"]', v: 'house-price-data', n: '...housedataset = <b>house-price-data</b>.' }, tok('Create', 'Create.')],
+    11: [tn(TS + ':tc'), tn(() => TS + ':c:' + cfgId('vscode-house-train')),
+      ...tmore(() => TS + ':c:' + cfgId('vscode-house-train') + ':ex', 'Start Execution', 'Right-click <b>Executions</b> › <b>Start Execution</b>.'),
+      { until: () => { const e = execOf('vscode-house-train'); return !!e && /COMPLETED|DEAD/.test(e.status || ''); } }, { ...tn(() => TS + ':c:' + cfgId('vscode-house-train') + ':ex'), when: () => !document.querySelector(`.aic-n[data-aic="${TS}:c:${cfgId('vscode-house-train')}:e:${(execOf('vscode-house-train') || {}).id}"]`) },
+      ...tmore(() => TS + ':c:' + cfgId('vscode-house-train') + ':e:' + (execOf('vscode-house-train') || {}).id, 'Check Execution Logs', 'On the execution: <b>Check Execution Logs</b>.'),
+      { at: '.bx-out', opt: true, n: 'The log in the Output view: the training and Test data R2. COMPLETED.' }],
+    12: [...tmore(TS + ':sv', 'Create Serving Configuration', 'Right-click <b>Serving Configurations</b> › <b>Create Serving Configuration</b>.'),
+      tf('name', 'vscode-house-serve', 'Name <b>vscode-house-serve</b>, executable server-pipeline...'), tf('p_greetmessage', 'Hello', '...greetmessage...'),
+      { pick: 'ui5-dialog[open] ui5-select[name="in_housepricemodel"]', v: 'housepricemodel', n: '...housepricemodel = the model of your execution.' }, tok('Create', 'Create.'),
+      tn(TS + ':sv'), tn(() => TS + ':c:' + cfgId('vscode-house-serve')),
+      ...tmore(() => TS + ':c:' + cfgId('vscode-house-serve') + ':dp', 'Start Deployment', 'Right-click <b>Deployments</b> › <b>Start Deployment</b>.'),
+      { until: () => { const d = depOfCfg('vscode-house-serve'); return !!d && /RUNNING|DEAD/.test(d.status || ''); } }, { ...tn(() => TS + ':c:' + cfgId('vscode-house-serve') + ':dp'), when: () => !document.querySelector(`.aic-n[data-aic="${TS}:c:${cfgId('vscode-house-serve')}:d:${(depOfCfg('vscode-house-serve') || {}).id}"]`) },
+      ...tmore(() => TS + ':c:' + cfgId('vscode-house-serve') + ':d:' + (depOfCfg('vscode-house-serve') || {}).id, 'View Deployment Details', 'On the deployment: <b>View Deployment Details</b>.'),
+      { at: '.bx-out', opt: true, n: 'The Output view shows the <b>deploymentUrl</b>.' }],
+    13: [{ go: '#/aicore', n: 'Call it: the <b>AI Core API console</b> (Postman, curl or the API Client work the same).' }, { click: { btn: 'Get token' }, after: 900 },
+      { js: async () => { const s0 = document.querySelector('select'); const o = s0 && [...s0.options].find(x => /House price prediction/.test(x.textContent)); if (o) { s0.value = o.value; s0.dispatchEvent(new Event('change', { bubbles: true })); } await new Promise(r => setTimeout(r, 500)); } },
+      { type: '#apiPath', v: () => `/v2/inference/deployments/${(depOfCfg('vscode-house-serve') || {}).id}/v2/predict`, n: 'POST to <b>/v2/predict</b> of your deployment, header AI-Resource-Group default, the house features as body.' },
+      { click: { btn: 'Send' }, n: 'Send.', after: 1200 }, { at: 'textarea, pre', n: 'The predicted price.' }] };
 })();
