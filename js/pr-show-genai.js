@@ -923,4 +923,23 @@
       ...sendR('3b. Get Scenario Configuration status', 'Status...', '...<b>READY</b>.')],
     9: [...sendR('1. Get predictions', '<b>Get predictions</b>: three cars with "Location": "[PREDICT]", strategy random.', 'Per car: the predicted Location with its confidence; metadata.context_selection says how many rows were retrieved.', 1500)],
     10: STRAT.flatMap(([r, n]) => sendR(r, n, '', 1500)).concat([{ at: '.ap-rb', n: 'Weak retrieval tends towards the most common city, with low confidence.' }]) };
+
+  /* ---------- Prior Labs TabPFN with a LangChain agent (BAS terminal) ---------- */
+  const PLD = '/home/user/projects/prior-labs-agent'; let AGENT = '';
+  const plEnv = () => { const k = KEY(); return `AICORE_AUTH_URL=${String(k.url).replace(/\/oauth\/token$/, '')}/oauth/token\nAICORE_CLIENT_ID=${k.clientid}\nAICORE_CLIENT_SECRET=${k.clientsecret}\nAICORE_BASE_URL=${k.serviceurls.AI_API_URL}\nAICORE_RESOURCE_GROUP=default\nTABPFN_DEPLOYMENT_ID=${(depOf('tabpfn-3.5-plus') || {}).id || ''}\nLLM_MODEL=sap/amazon--nova-lite\n`; };
+  PR.SHOW['ai-core-prior-labs-langgraph'] = {
+    pre: PREP,
+    intro: ['The code needs the key.', 'TabPFN predicts table columns from a few examples, without training.', 'The agent\'s own LLM runs through orchestration.', '', 'A folder and the settings.', 'A virtual environment with LangChain and LiteLLM.', 'SAP\'s 50 training and 10 test rows.', 'A tool that calls TabPFN, and an agent that uses it.', ''],
+    0: viewKey,
+    1: [...deploy('tabpfn-3.5-plus', 'TabPFN-3.5 Plus'), { go: LPH('deployments') }, { at: { text: 'tabpfn', sel: '.ml-tab tbody tr' }, opt: true, n: 'Running. Its <b>deployment id</b> goes into .env below.' }],
+    2: orchCheck,
+    3: space(),
+    4: [{ term: `mkdir -p ${PLD}`, cwd: '/home/user/projects' }, { term: `cd ${PLD}`, n: 'The project folder <b>prior-labs-agent</b>.' },
+      { file: PLD + '/.env', v: plEnv, n: 'The key values, the TabPFN deployment id and the LLM <b>sap/amazon--nova-lite</b> (LiteLLM\'s SAP provider name).' }],
+    5: [{ term: 'python3 -m venv .venv && source .venv/bin/activate', cwd: PLD, n: 'A virtual environment, activated.' },
+      { term: 'pip install --isolated langchain langchain-litellm requests pandas python-dotenv mcp', cwd: PLD, n: 'The packages: LangChain, its LiteLLM bridge, requests, pandas, dotenv.', n2: 'Installed.' }],
+    6: [{ js: async () => { const sp = sp0(); const r = await fetch('practice/prior-labs/payload_data.py'); if (sp && r.ok) { BAS.fs.write(sp, PLD + '/payload_data.py', await r.text()); save(); render(); } const a = await fetch('practice/prior-labs/agent-prior-labs.py'); if (a.ok) AGENT = await a.text(); await new Promise(x => setTimeout(x, 500)); } },
+      { file: PLD + '/payload_data.py', replace: /^$/, v: '', n: '<b>payload_data.py</b> (uploaded with right-click › Upload...): the shipping rows as Python lists.' }],
+    7: [{ file: PLD + '/agent-prior-labs.py', v: () => AGENT, n: '<b>agent-prior-labs.py</b>: the LLM through ChatLiteLLM, a token function, <b>call_tabpfn</b> (one /predict per target with x_train, y_train, x_test), the tool <b>run_tabpfn_predictions</b>, the system prompt, the agent and the evaluation.' }],
+    8: [{ term: 'python agent-prior-labs.py', cwd: PLD, n: 'Run the agent.', n2: 'Each TabPFN call (HTTP 200 for DELAY_DAYS and LATE), the agent\'s logistics report, then <b>MAE</b> and <b>Accuracy</b> against the true values.' }] };
 })();
