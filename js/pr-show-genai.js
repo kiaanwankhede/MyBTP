@@ -468,4 +468,185 @@
       { type: '.oe-ival[data-v="grounding_output_variable"]', v: 'no context', n: 'With grounding off, nothing fills <b>grounding_output_variable</b>, so it becomes a normal required input. Type <b>no context</b>.' }, ...runOe, { at: '.oe-test', n: 'Without grounding the model only knows the job title: generic questions.' }],
     10: [modOn('grounding', 'Grounding ON again.'), ...runOe, { at: '.oe-test', n: 'Now the questions come from the job description in your documents; <b>Trace</b> shows the retrieved chunks.' }],
   };
+
+  /* ---------- evaluation (quickstart, comprehensive, with grounding) ---------- */
+  // a group of actions done only when needed: the condition is read once, at its first action
+  const onlyIf = (fn, acts) => { let ok = false; return acts.map((a, i) => Object.assign({}, a, { when: () => (i === 0 ? (ok = !!fn()) : ok) })); };
+  const rgNow = () => (S.ai || {}).rg || 'default';
+  const hasOs = name => (S.ai.osSecrets || []).some(s => s.name === name && (s.rg || 'default') === rgNow());
+  const osAdd = (name, prefix, why) => onlyIf(() => !hasOs(name), [
+    { go: LPH('os'), n: '<b>SAP AI Core Administration › Object Store Secrets</b> of the selected resource group.' },
+    { click: { btn: 'Add' }, n: '<b>Add</b>.', after: 500 },
+    { type: 'ui5-dialog[open] [data-f="name"]', v: name, n: `Name <b>${name}</b>. ${why}` },
+    ...(prefix ? [{ type: 'ui5-dialog[open] [data-f="path"]', v: prefix, n: `Path Prefix <b>${prefix}</b>: everything this secret writes or reads sits under it in the bucket.` }] : []),
+    { type: 'ui5-dialog[open] .aa-kvi[data-k="bucket"]', v: 'genai-practice-bucket', n: 'Type Amazon S3. Bucket <b>genai-practice-bucket</b>...' },
+    { type: 'ui5-dialog[open] .aa-kvi[data-k="endpoint"]', v: 's3-eu-central-1.amazonaws.com', n: '...its endpoint and region...' },
+    { type: 'ui5-dialog[open] .aa-kvi[data-k="region"]', v: 'eu-central-1' },
+    { type: 'ui5-dialog[open] .aa-kvi[data-k="AWS_ACCESS_KEY_ID"]', v: 'AKIAMYBTPPRACTICE01', n: '...and the practice access keys.' },
+    { type: 'ui5-dialog[open] .aa-kvi[data-k="AWS_SECRET_ACCESS_KEY"]', v: 'practice-secret-key' },
+    { click: 'ui5-dialog[open] ui5-button.ok', n: 'Add.', after: 700 }]);
+  const osShow = name => [{ go: LPH('os') }, { at: () => document.querySelector(`.aa-tile[data-name="${name}"]`) || [...document.querySelectorAll('.aa-tile, .aa-tab tbody tr')].find(e => e.textContent.includes(name)), n: `The secret <b>${name}</b> in the selected resource group.` }];
+  const artAdd = (sub, desc) => [
+    { go: LPH('optimizations?tab=artifacts'), n: '<b>Generative AI Hub › Optimizations</b>, tab <b>Artifacts</b>: datasets and results the jobs use.' },
+    { click: { btn: 'Add' }, n: '<b>Add</b>.', after: 600 },
+    { click: { text: 'Existing URL', sel: 'ui5-dialog[open] ui5-segmented-button-item' }, n: 'Registration Mode <b>Existing URL</b>: the file is in the bucket already, so only a pointer is registered.', after: 400 },
+    { click: 'ui5-dialog[open] .a-scen', n: 'Select Scenario...', after: 400 },
+    { click: { menu: 'genai-evaluations' }, n: '...<b>genai-evaluations</b>.', after: 400 },
+    { type: 'ui5-dialog[open] .a-name', v: 'genai-eval-test-data', n: 'Name <b>genai-eval-test-data</b>.' },
+    { type: 'ui5-dialog[open] .a-desc', v: desc },
+    { pick: 'ui5-dialog[open] .a-os', v: 'genai-data', n: 'Object store <b>genai-data</b>: the secret that points to the bucket.' },
+    { type: 'ui5-dialog[open] .a-sub', v: sub, n: `Sub-folder path <b>${sub}</b>.` },
+    { click: 'ui5-dialog[open] .a-lbl', n: '<b>Add Labels</b>.', after: 400 },
+    { type: 'ui5-dialog[open] .a-lk', v: 'prompt-evaluation', n: 'Label <b>prompt-evaluation</b> = true: the evaluation wizard lists only datasets with it.' },
+    { type: 'ui5-dialog[open] .a-lv', v: 'true' },
+    { at: 'ui5-dialog[open]', n: `The URL is built from both: <b>ai://genai-data/${sub}</b>.` },
+    { click: { btn: 'Add', dlg: true }, n: 'Add.', after: 700 }];
+  const evJob = () => { const j = ((S.ai.op || {}).jobs || []).filter(x => x.kind === 'evaluation' && x.rg === rgNow()); return j[j.length - 1]; };
+  const evStart = [{ go: LPH('optimizations'), n: '<b>Optimizations</b>: the jobs, runs and artifacts of evaluation and prompt optimization.' },
+    { click: { btn: 'Create' }, n: '<b>Create</b>.', after: 600 },
+    { click: 'ui5-dialog[open] .op-tcard[data-k="evaluation"]', n: 'Task type <b>Evaluation</b>.', after: 800 }];
+  const metCard = n => () => [...document.querySelectorAll('.op-mcards.pick .op-mcard')].find(c => { const m = c.querySelector('.op-mname'); return m && m.textContent.trim() === n; });
+  const evDs = (file, num) => [
+    { click: '.ev-ds', n: '<b>Test Dataset</b>: value help.', after: 600 },
+    { click: { text: 'genai-eval-test-data', sel: 'ui5-dialog[open] tr[data-id]' }, n: 'The artifact <b>genai-eval-test-data</b>.', after: 500 },
+    { type: '.ev-file', v: file, n: `File Type CSV, Dataset File <b>${file}</b>.` },
+    ...(num ? [{ type: '.ev-n', v: num, n: `Number of test samples <b>${num}</b>.` }] : [])];
+  const evMets = (mets, why) => [{ click: { btn: 'Next' }, n: '<b>Next</b>: 2. Select Metrics.', after: 700 },
+    ...mets.map((m, i) => ({ click: metCard(m), n: i === 0 ? `${why} <b>${m}</b>...` : `...<b>${m}</b>${i === mets.length - 1 ? '.' : '...'}`, after: 300 }))];
+  const evFinish = mapJson => [{ click: { btn: 'Next' }, n: '<b>Next</b>: 3. Additional Configurations. Repetitions 1; the orchestration deployment of the resource group is filled in.', after: 700 },
+    ...(mapJson ? [{ click: '.ev-mm ui5-segmented-button-item[data-v="json"]', n: '<b>Variable Mappings</b> in JSON.', after: 500 },
+      { type: '.ev-mjson', v: mapJson, n: 'The RAG metrics need a <b>reference</b>; the dataset calls that column <b>answer</b>. Map metric/reference to data/answer, or the job fails with KeyError: \'reference\'.' }] : []),
+    { click: { btn: 'Review' }, n: '<b>Review</b>: 4. everything on one page.', after: 700 },
+    { click: { btn: 'Create' }, n: '<b>Create</b>: the job starts.', after: 1000 }];
+  const execRow = () => { const j = evJob(); const rows = [...document.querySelectorAll('.ml-tab tbody tr')]; return (j && rows.find(r => r.textContent.includes(j.id))) || rows.find(r => r.textContent.includes('genai-evaluation_autogenerated')); };
+  const evExec = [{ go: LPH('executions'), n: '<b>ML Operations › Executions</b>: the job runs as an execution with the configuration <b>genai-evaluation_autogenerated</b>.' },
+    { at: execRow, n: 'Status Unknown, Pending, Running... MyBTP waits until it is <b>Completed</b>.' },
+    { until: () => { const j = evJob(); return !!j && /COMPLETED|DEAD|FAILED/.test(j.status); } },
+    { go: LPH('configs') }, { go: LPH('executions') },
+    { click: execRow, n: '<b>Completed</b>. Open it.', after: 900 }];
+  const evOut = met => [{ at: { text: 'evaluation_result' }, n: 'The process flow: input artifact <b>genai-eval-test-data</b>, outputs <b>evaluation_result</b> (every answer with its scores, in SQLite) and <b>debug_files</b>.' },
+    { js: async () => { const tc = document.querySelector('.ml-tabs'); const t = tc && tc.querySelector('ui5-tab[data-t="metric-m"]'); if (t) tc.dispatchEvent(new CustomEvent('tab-select', { detail: { tab: t } })); await new Promise(r => setTimeout(r, 700)); } },
+    { at: { text: met }, n: '<b>Metric Resource › Metrics</b>: the scores per run as tracking metrics, for example mean and median of each metric.' }];
+  const runRow = name => () => [...document.querySelectorAll('.op-rtab tbody tr')].find(r => r.textContent.includes(name));
+  const evClean = [{ go: LPH('executions'), n: 'Clean up. <b>Executions</b> first: a configuration can\'t be deleted while an execution uses it.' },
+    { click: () => { const r = execRow(); return r && r.querySelector('.ml-ck'); }, n: 'Select your evaluation execution...', after: 300 },
+    { click: '.ml-del', n: '...<b>Delete</b>.', after: 500 },
+    { click: { btn: 'Delete', dlg: true }, n: 'Confirm. The runs stay in Optimizations.', after: 800 }];
+  const cfgClean = [{ go: LPH('configs'), n: '<b>ML Operations › Configurations</b>.' },
+    { click: { text: 'genai-evaluation_autogenerated', sel: '.ml-tab tbody tr' }, n: 'The <b>genai-evaluation_autogenerated</b> of your job.', after: 700 },
+    { click: '.ml-cdel', n: 'No execution uses it now: <b>Delete</b>.', after: 500 },
+    { click: { btn: 'Delete', dlg: true }, n: 'Confirm.', after: 800 }];
+  const orchCheck = [{ go: LPH('deployments'), n: '<b>ML Operations › Deployments</b>: the evaluation calls the models through an <b>orchestration</b> deployment. It must be <b>Running</b>.' },
+    { at: { text: 'orchestration', sel: '.ml-tab tbody tr' }, opt: true, n: 'Here it is, Running.' }];
+  const MQ = 'For the consumer health question below, list what the medicine helps with and its possible side effects: {{?question}}';
+  const qeData = [{ go: LPH('os') }, { js: async () => { PR_QE_PUT(); await new Promise(x => setTimeout(x, 400)); } },
+    { at: '.lp-head, h1', n: 'AI Launchpad has no upload for this. MyBTP put <b>medicalqna_dataset.csv</b> (health questions with reference answers) into <b>s3://genai-practice-bucket/genaiEvaluation/practice/testdata/</b>, as <b>aws s3 cp</b> would.' }];
+  const evIntro = ['', 'The models are called through orchestration.', 'The secret lets SAP AI Core read the bucket.', '', 'An artifact is a named pointer to data.'];
+
+  PR.SHOW['ai-core-genaihub-evaluation'] = {
+    intro: [...evIntro, 'The prompt to evaluate, with a variable for the dataset column.', '', 'One run per model.', '', '', '', 'Clean up.', ''],
+    0: ws('aicore-conn', 'default'), 1: orchCheck, 2: [...osAdd('genai-data', '', 'The evaluation reads the test data through it.'), ...osShow('genai-data')], 3: qeData,
+    4: artAdd('genaiEvaluation/practice', 'Demo artifacts for evaluation flow.'),
+    5: [{ go: LPH('prompts'), n: '<b>Generative AI Hub › Prompt Management</b>.' },
+      { click: { btn: 'Dismiss', dlg: true }, opt: true, n: 'A one-time <b>Information notice</b>. Dismiss it.', after: 500 },
+      { click: '.pm-create', n: '<b>Create</b> opens the Prompt Editor.', after: 900 },
+      { click: { btn: 'Create New', dlg: true }, opt: true, after: 600 },
+      { type: '.pe-blk[data-i="0"] .pe-text', v: MQ, n: 'The User message ends with <b>{{?question}}</b>: the column <b>question</b> of the CSV fills it for each row.' },
+      { click: '.pe-save', n: '<b>Save Template</b>.', after: 800 },
+      { type: 'ui5-dialog[open] ui5-combobox[name="scenario"]', v: 'genai-evaluations', n: 'Scenario <b>genai-evaluations</b>...' },
+      { type: 'ui5-dialog[open] ui5-combobox[name="name"]', v: 'prompt-registry-eval-acc-test', n: '...name <b>prompt-registry-eval-acc-test</b>...' },
+      { type: 'ui5-dialog[open] ui5-combobox[name="version"]', v: '1.0.0', n: '...version <b>1.0.0</b>.' },
+      { click: 'ui5-dialog[open] .ok', n: 'Save.', after: 900 }],
+    6: [{ go: LPH('prompts'), n: 'Back in <b>Prompt Management</b>.' }, { click: { btn: 'Dismiss', dlg: true }, opt: true, after: 500 },
+      { at: { text: 'prompt-registry-eval-acc-test', sel: '.pm-tab tbody tr' }, n: 'Your template: scenario genai-evaluations, version 1.0.0, managed <b>imperative</b> (saved here, not synced from Git).' }],
+    7: [...evStart,
+      { click: '.ev-mode ui5-segmented-button-item[data-v="pm"]', opt: true, after: 400 },
+      { click: '.ev-tpl', n: '1. Select Test Input. Runs <b>Prompt and Model</b>. <b>Select Prompt Template</b>.', after: 600 },
+      { click: { text: 'prompt-registry-eval-acc-test', sel: 'ui5-dialog[open] tr[data-tid]' }, n: 'Your template.', after: 500 },
+      { click: '.ev-models', n: '<b>Select Models</b>: one run per model, so pick two to compare.', after: 600 },
+      { type: 'ui5-dialog[open] .lp-search', v: 'GPT-4o mini' }, { click: () => document.querySelector('ui5-dialog[open] tr[data-id]'), n: '<b>GPT-4o mini</b>...', after: 300 },
+      { type: 'ui5-dialog[open] .lp-search', v: 'Gemini 2.5 Flash' }, { click: () => document.querySelector('ui5-dialog[open] tr[data-id]'), n: '...and <b>Gemini 2.5 Flash</b>.', after: 300 },
+      { click: 'ui5-dialog[open] .ok', after: 500 },
+      ...evDs('testdata/medicalqna_dataset.csv', '20'),
+      ...evMets(['BERT Score', 'Pointwise Answer Relevance', 'Pointwise Correctness', 'Pointwise Instruction Following'], 'A computed metric that compares with the reference answer, and LLM-as-a-judge metrics:'),
+      ...evFinish()],
+    8: evExec, 9: evOut('BERT Score'),
+    10: [{ go: LPH('optimizations'), n: 'Back in <b>Optimizations</b>, tab <b>Runs</b>: one run per model.' },
+      { at: () => { const r = runRow('prompt-registry-eval-acc-test')(); return r && r.querySelector('.op-ck'); }, n: 'Select both runs of your job with their checkboxes.' },
+      { js: async () => { LP.ui.op = LP.ui.op || {}; LP.ui.op.sel = LP.op.runs().filter(r => /prompt-registry-eval-acc-test/.test(r.name)).slice(-2).map(r => r.id); render(); await new Promise(r => setTimeout(r, 500)); } },
+      { click: { btn: 'Compare' }, n: '<b>Compare</b>.', after: 1000 },
+      { at: { text: 'Runs Comparison' }, n: '<b>Runs Comparison</b>: each metric as bars per run, so you see which model did better.' }],
+    11: evClean, 12: cfgClean };
+
+  PR.SHOW['ai-core-genaihub-evaluation-comprehensive'] = {
+    intro: [...evIntro, 'This time the prompt lives in an orchestration configuration.', 'Metrics are computed or judged by an LLM.', '', '', '', '', 'Clean up.', ''],
+    0: ws('aicore-conn', 'default'), 1: orchCheck, 2: [...osAdd('genai-data', '', 'The evaluation reads the test data through it.'), ...osShow('genai-data')], 3: qeData,
+    4: artAdd('genaiEvaluation/practice', 'Demo artifacts for evaluation flow.'),
+    5: [...oeOpen,
+      { click: '.oe-blk[data-i="0"] ui5-segmented-button-item[data-r="system"]', n: 'Make the message a <b>System</b> message.', after: 400 },
+      { type: '.oe-blk[data-i="0"] .oe-text', v: MQ, n: 'The instruction with the variable <b>{{?question}}</b>.' },
+      { at: '#oe-sec-model', n: '<b>Model Configuration</b>: the model that answers.' },
+      { click: '.oe-save', n: '<b>Save</b>.', after: 700 },
+      { type: 'ui5-dialog[open] ui5-input[name="name"]', v: 'evaluation_orchestration_registry', n: 'Name <b>evaluation_orchestration_registry</b>.' },
+      { type: 'ui5-dialog[open] ui5-combobox[name="scenario"]', v: 'genai-evaluations', n: 'Scenario <b>genai-evaluations</b>.' },
+      { click: 'ui5-dialog[open] .ok', n: 'Save it in the orchestration registry.', after: 900 }],
+    6: [{ go: LPH('optimizations?tab=metrics'), n: 'Tab <b>Metric Evaluators</b>: <b>Computed</b> metrics (BERT Score, BLEU, ROUGE, Exact Match, content filters...) and <b>LLM-as-a-judge</b> ones (instruction following, correctness, relevance, conciseness).' },
+      { click: { text: 'BERT Score', sel: '.op-mcard' }, n: 'Open <b>BERT Score</b>: it compares with a reference column, which this dataset has.', after: 900 }],
+    7: [...evStart,
+      { click: '.ev-mode ui5-segmented-button-item[data-v="oc"]', n: 'Runs <b>Orchestration Configuration</b>.', after: 500 },
+      { click: '.ev-ocs', n: '<b>Orchestration Configurations</b>: one run per configuration.', after: 600 },
+      { click: { text: 'evaluation_orchestration_registry', sel: 'ui5-dialog[open] tr[data-id]' }, n: 'Yours.', after: 300 },
+      { click: 'ui5-dialog[open] .ok', after: 500 },
+      ...evDs('testdata/medicalqna_dataset.csv', '20'),
+      ...evMets(['BERT Score', 'Content Filter on Input', 'Pointwise Instruction Following', 'Content Filter on Output'], 'Computed and judge metrics:'),
+      ...evFinish()],
+    8: evExec, 9: evOut('BERT Score'),
+    10: [{ go: LPH('optimizations'), n: '<b>Optimizations</b>, tab <b>Runs</b>.' },
+      { click: runRow('evaluation_orchestration_registry'), n: 'The run of your configuration: the score of each metric, and how often the content filters fired.', after: 900 },
+      { at: '.lp-head, h1', n: 'Select it with runs of other jobs and <b>Compare</b> to see them side by side.' }],
+    11: evClean, 12: cfgClean };
+
+  const repoE = () => (S.ai.repos || []).find(r => r.secret === 'aws-credentials-1' && r.rg === GRG && (r.paths || []).includes('emanual-docs'));
+  const hasGs = () => (S.ai.genericSecrets || []).some(s => s.name === 'aws-credentials-1' && s.rg === GRG && s.repoType === 'S3');
+  const orchIn = rg => (S.ai.deployments || []).some(d => d.rg === rg && d.status === 'RUNNING' && (S.ai.configs || []).some(c => c.id === d.config && c.scenario === 'orchestration'));
+  const RAGT = 'You help owners of this TV. Answer only from the manual text below; if it does not say, reply "The manual does not cover this." Question: {{?topic}} Manual text: {{?groundingOutput}}';
+  PR.SHOW['ai-core-genaihub-evaluation-with-grounding'] = {
+    intro: ['Everything happens in the grounding resource group.', 'Orchestration runs per resource group.', 'Two object store secrets: one for the output, one for the data.', '', 'The pipeline reaches the bucket with this secret.', 'The pipeline embeds the manual.', '', '', 'The configuration to evaluate retrieves from the manual.', 'RAG metrics judge retrieval and answer.', '', '', 'Clean up.'],
+    0: [...onlyIf(() => !(S.ai.rgs || []).some(r => r.id === GRG), rgCreate), ...selGrg],
+    1: [...onlyIf(() => !orchIn(GRG), orchDep), { go: LPH('deployments'), n: `<b>Deployments</b> of ${GRG}: the orchestration deployment is <b>Running</b>.` }],
+    2: [...osAdd('default', 'eval-output', 'The evaluation writes its output artifacts through <b>default</b> (SAP marks it as mandatory).'), ...osAdd('genai-data', '', 'The evaluation reads the test data through it.'), ...osShow('genai-data')],
+    3: [{ go: LPH('os') }, { js: async () => { PR_QG_PUT(); await new Promise(x => setTimeout(x, 400)); } },
+      { at: '.lp-head, h1', n: 'MyBTP put <b>emanual.csv</b> (topic, answer, context) into genaiEvaluation/practice-rag/testdata/ and the TV manual <b>tv-user-manual.txt</b> into emanual-docs/ of the bucket.' }],
+    4: [...onlyIf(() => !hasGs(), genSecret), { go: LPH('generic') }, { at: { text: 'aws-credentials-1', sel: 'tr, .aa-tile' }, n: '<b>aws-credentials-1</b> with both grounding labels.' }],
+    5: [{ go: LPH('grounding'), n: '<b>Grounding Management</b>.' }, { click: '.gr-create', n: '<b>Create</b>.', after: 600 },
+      { pick: 'ui5-dialog[open] .g-type', v: 'S3', n: 'Document Store Type <b>S3</b>.' },
+      { pick: 'ui5-dialog[open] .g-sec', v: 'aws-credentials-1', n: 'Generic secret <b>aws-credentials-1</b>.' },
+      { type: 'ui5-dialog[open] .g-path', v: 'emanual-docs', n: 'Include path <b>emanual-docs</b>: only the manual.' },
+      { click: { btn: 'Create', dlg: true }, n: 'Create starts the pipeline.', after: 1000 }],
+    6: [{ until: () => { const r = repoE(); return !!r && /COMPLETED|Completed|FINISHED/.test(r.status || ''); } }, { go: LPH('grounding') },
+      { at: () => { const r = repoE(); return r && [...document.querySelectorAll('tr, .gr-card, .lp-tile')].find(e => e.textContent.includes(r.id)); }, n: 'Completed: the manual is split into chunks and embedded.' }],
+    7: artAdd('genaiEvaluation/practice-rag', 'Test data for the RAG evaluation.'),
+    8: [...oeOpen,
+      { type: '.oe-blk[data-i="0"] .oe-text', v: RAGT, n: 'The question <b>{{?topic}}</b> (a column of the CSV) and the retrieved text <b>{{?groundingOutput}}</b>.' },
+      advOn, modOn('grounding', '<b>Grounding</b> ON.'),
+      { pick: '.oe-gin[data-i="0"] .oe-gsel', v: 'topic', n: 'Input variable <b>topic</b>: the search query.' },
+      { type: '.oe-gout', v: 'groundingOutput', n: 'Output variable <b>groundingOutput</b>.' },
+      { click: '.oe-radd', n: '<b>Add Data Repository</b>.', after: 600 },
+      { click: () => { const r = repoE(); return r && [...document.querySelectorAll('ui5-dialog[open] .oe-rcard')].find(c => c.textContent.includes(r.id)); }, n: 'The pipeline over the manual.', after: 300 },
+      { click: 'ui5-dialog[open] .ok', after: 600 },
+      { click: '.oe-save', n: '<b>Save</b>.', after: 700 },
+      { type: 'ui5-dialog[open] ui5-input[name="name"]', v: 'rag_eval_orchestration', n: 'Name <b>rag_eval_orchestration</b>.' },
+      { type: 'ui5-dialog[open] ui5-combobox[name="scenario"]', v: 'genai-evaluations', n: 'Scenario <b>genai-evaluations</b>.' },
+      { click: 'ui5-dialog[open] .ok', n: 'Save.', after: 900 }],
+    9: [...evStart,
+      { click: '.ev-mode ui5-segmented-button-item[data-v="oc"]', n: 'Runs <b>Orchestration Configuration</b>.', after: 500 },
+      { click: '.ev-ocs', n: '<b>Orchestration Configurations</b>.', after: 600 },
+      { click: { text: 'rag_eval_orchestration', sel: 'ui5-dialog[open] tr[data-id]' }, n: '<b>rag_eval_orchestration</b>.', after: 300 },
+      { click: 'ui5-dialog[open] .ok', after: 500 },
+      ...evDs('testdata/emanual.csv', ''),
+      ...evMets(['Pointwise RAG Groundedness', 'Pointwise RAG Context Relevance', 'Pointwise RAG Context Precision', 'Pointwise RAG Completeness'], 'The four RAG metrics:'),
+      ...evFinish('{ "metric/reference": "data/answer" }')],
+    10: evExec,
+    11: [...evOut('Pointwise RAG Groundedness'), { at: { text: 'Pointwise RAG Context Relevance' }, n: 'Groundedness: does the answer stick to the retrieved text? Context Relevance and Precision: was the retrieval good? Completeness: did the answer use all it needed?' }],
+    12: [...evClean, ...cfgClean] };
 })();

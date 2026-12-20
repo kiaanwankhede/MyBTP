@@ -153,6 +153,7 @@
 
   /* ---------- the run ---------- */
   async function act(a) {
+    if (a.when && !a.when()) { if (a.n && !RUN.silent) RUN.n--; return; } // a group of actions done only when needed (onlyIf)
     if (RUN.silent && !(a.go || a.click || a.type || a.pick || a.term || a.until || a.js || a.pause || a.file || a.nb || a.cell)) return;
     if (a.go) { const h = typeof a.go === 'function' ? a.go() : a.go; if (location.hash !== h) { location.hash = h; await sleep(RUN.silent ? 600 : 900); } if (a.n) await note(a.at ? await wait(a.at, 4000) : null, a.n); return; }
     if (a.pause) { await sleep(a.pause); return; }
