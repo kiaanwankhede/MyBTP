@@ -106,7 +106,7 @@
   }
   async function type(el, v) {
     el.focus && el.focus(); el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true }));
-    for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; el.value = v.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); if (!RUN.silent) await sleep(RUN.auto ? 45 : 55); }
+    for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; el.value = v.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); if (!RUN.silent) await sleep(Math.min(RUN.auto ? 45 : 55, 3500 / v.length)); }
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
   const val = v => typeof v === 'function' ? v() : v;
@@ -118,6 +118,31 @@
   }
   const termBusy = () => { const sp = curSp(); const t = sp && (sp.terms || []).find(x => x.id === sp.curTerm); return !!(t && t.busy); };
   async function enter(el) { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep(300); for (let i = 0; i < 80 && termBusy(); i++) await sleep(250); await sleep(300); }
+  // BAS editor and notebooks: {file: path, v: text} opens (or creates) a file, types the text and saves it with Ctrl+S;
+  // {nb: path} creates and opens an empty notebook; {cell: code} types into the next empty code cell and runs it
+  const P = v => { const x = val(v); return x.startsWith('/') ? x : '/home/user/projects/' + x; };
+  const curTab = sp => sp && sp.ui.tabs.find(x => x.id === sp.ui.cur);
+  async function openFile(path, init) { const sp = curSp(); if (!sp) return null; if (sp.fs[path] === undefined) { BAS.fs.write(sp, path, init || ''); save(); } BAS.openFile(sp, path); render(); await sleep(700); return sp; }
+  async function fileAct(a) {
+    const path = P(a.file); const sp = await openFile(path); if (!sp) { await note(null, 'Open the dev space first.'); return; }
+    const ed = document.querySelector('#bxEd'); if (!ed) return; await moveTo(ed);
+    const v = val(a.v); if (a.append) { ed.value = ed.value.replace(/\n?$/, '\n'); } const base = a.append ? ed.value : '';
+    if (a.replace) { ed.value = ed.value.replace(a.replace, v); ed.dispatchEvent(new Event('input', { bubbles: true })); }
+    else { ed.focus(); for (let i = 1; i <= v.length; i += Math.max(1, Math.ceil(v.length / 120))) { if (RUN.stop) return; ed.value = base + v.slice(0, i); ed.dispatchEvent(new Event('input', { bubbles: true })); if (!RUN.silent) await sleep(25); } ed.value = base + v; ed.dispatchEvent(new Event('input', { bubbles: true })); }
+    await note(ed, a.n); const e2 = document.querySelector('#bxEd') || ed; e2.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true })); await sleep(500);
+  }
+  async function cellAct(a) {
+    let sp = curSp(); let tb = curTab(sp); if ((!tb || !tb._nb) && RUN.nb) { await openFile(RUN.nb); await sleep(500); sp = curSp(); tb = curTab(sp); } // back to the notebook after editing another file
+    if (!tb || !tb._nb) { await note(null, 'Open the notebook first.'); return; }
+    let i = tb._nb.cells.findIndex(c => c.cell_type === 'code' && !c.source.join('') && c.execution_count == null);
+    if (i < 0) { const add = document.querySelector('[data-nb="addcode"]'); if (add) add.click(); await sleep(500); i = curTab(curSp())._nb.cells.length - 1; }
+    const ta = await wait(`textarea.bx-ci[data-i="${i}"]`, 3000); if (!ta) return; await moveTo(ta);
+    const v = val(a.cell); ta.focus(); for (let k = 1; k <= v.length; k += Math.max(1, Math.ceil(v.length / 120))) { if (RUN.stop) return; ta.value = v.slice(0, k); ta.dispatchEvent(new Event('input', { bubbles: true })); if (!RUN.silent) await sleep(25); } ta.value = v; ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await sleep(450); const run = document.querySelector(`.bx-crun[data-i="${i}"]`); await note(run || ta, a.n, 'act', 'Run'); if (RUN.stop) return; if (run) run.click(); await sleep(400);
+    const k = [...document.querySelectorAll('ui5-menu[open] ui5-menu-item')].find(m => (m.getAttribute('text') || '').includes(a.kernel || 'Pyodide')); if (k) click(k);
+    for (let t = 0; t < 900 && !RUN.stop; t++) { const c = (curTab(curSp()) || {})._nb; const cc = c && c.cells[i]; if (!cc || cc.execution_count != null || (cc.outputs || []).some(o => o.output_type === 'error')) break; await sleep(250); }
+    await sleep(400); if (a.n2) { const o = document.querySelector(`.bx-cell[data-i="${i}"] .bx-outs`) || document.querySelector(`.bx-cell[data-i="${i}"]`); if (o) o.scrollIntoView({ block: 'end' }); await moveTo(o); await note(o, a.n2); }
+  }
   function pick(el, label) {
     const o = [...el.querySelectorAll('ui5-option')].find(x => x.textContent.trim() === label || x.getAttribute('value') === label) || [...el.querySelectorAll('ui5-option')].find(x => x.textContent.includes(label));
     if (!o) return false; [...el.querySelectorAll('ui5-option')].forEach(x => { x.selected = x === o; if (x === o) x.setAttribute('selected', ''); else x.removeAttribute('selected'); });
@@ -126,19 +151,23 @@
 
   /* ---------- the run ---------- */
   async function act(a) {
-    if (RUN.silent && !(a.go || a.click || a.type || a.pick || a.term || a.until || a.js || a.pause)) return;
+    if (RUN.silent && !(a.go || a.click || a.type || a.pick || a.term || a.until || a.js || a.pause || a.file || a.nb || a.cell)) return;
     if (a.go) { const h = typeof a.go === 'function' ? a.go() : a.go; if (location.hash !== h) { location.hash = h; await sleep(RUN.silent ? 600 : 900); } if (a.n) await note(a.at ? await wait(a.at, 4000) : null, a.n); return; }
     if (a.pause) { await sleep(a.pause); return; }
     if (a.until) { for (let i = 0; i < 120 && !RUN.stop && !a.until(); i++) await sleep(250); return; }
     if (a.js) { await a.js(); return; }
+    if (a.file) { await fileAct(a); return; }
+    if (a.nb) { const path = P(a.nb); RUN.nb = path; const sp = await openFile(path, JSON.stringify({ cells: [], metadata: {}, nbformat: 4, nbformat_minor: 5 })); if (sp && a.n) await note(document.querySelector('.bx-nbbar') || null, a.n); return; }
+    if (a.cell) { await cellAct(a); return; }
     if (a.term) { const el = await termInput(a.cwd); if (!el) { await note(null, 'Open the dev space first.'); return; } await moveTo(el); await type(el, val(a.term)); await note(el, a.n, a.n ? 'act' : '', a.n ? 'Run' : ''); await enter(el); if (a.n2) await note(document.querySelector('#bxTerm') || el, a.n2); return; }
-    let el = await wait(a.at || a.click || a.type || a.pick, a.click && a.click.menu && RUN.last ? 2500 : a.timeout);
+    let el = await wait(a.at || a.click || a.type || a.pick, a.click && a.click.menu && RUN.last ? 2500 : a.opt ? 1500 : a.timeout);
     if (!el && a.click && a.click.menu && RUN.last) { click(RUN.last); await sleep(600); el = await wait(a.click, 4000); }
+    if (!el && a.opt) { if (a.n && !RUN.silent) RUN.n--; return; } // optional: only when it is there (a notice that shows once)
     if (!el) { await note(null, `<b>MyBTP could not find the next element</b> (${esc(JSON.stringify(a.at || a.click || a.type || a.pick))}). Do this part yourself, or Exit demo.`); return; }
     await moveTo(el);
     if (a.click) { await note(el, a.n, 'act'); if (RUN.stop) return; RUN.last = el; click(el); await sleep(a.after || 700); }
-    else if (a.type) { await type(el, val(a.v)); await sleep(200); await note(el, a.n); }
-    else if (a.pick) { pick(el, val(a.v)); await sleep(500); await note(a.at2 ? await wait(a.at2, 2000) || el : el, a.n); }
+    else if (a.type) { await type(el, val(a.v)); await sleep(200); await note(el.isConnected ? el : await wait(a.type, 1500) || el, a.n); }
+    else if (a.pick) { pick(el, val(a.v)); await sleep(500); await note(a.at2 ? await wait(a.at2, 2000) || el : (el.isConnected ? el : await wait(a.pick, 1500) || el), a.n); }
     else await note(el, a.n);
   }
   async function run(slug) {
