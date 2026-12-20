@@ -14,7 +14,7 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   const qtyLabel = q => q == null ? '1 shared unit' : q;
   const remaining = k => gaQuota(k) == null ? 'Unlimited' : gaQuota(k) - assignedTotal(k);
   const meIn = sa => sa.users.find(u => u.email === S.me.email);
-  const hasRc = (sa, names) => { const u = meIn(sa); return !!u && u.rcs.some(r => names.includes(r)); };
+  const hasRc = (sa, names) => sa.users.some(u => u.email === S.me.email && (u.rcs || []).some(r => names.includes(r))); // any of your users (SAP ID service or your own identity provider)
   const isEntitled = (sa, tech, plan, kind) => sa.ents.some(e => e.svc === tech && e.plan === plan && entKind(e) === kind);
   const parentName = id => id ? DIR(id).name : S.ga.name + ' (global account)';
 

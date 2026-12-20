@@ -47,9 +47,9 @@
     const W = where(lvl, owner); const key = lvl + (owner.id || 'ga');
     const q = UI.q.toLowerCase();
     const list = owner.users.filter(u => !q || (u.email + ' ' + u.idp + ' ' + u.rcs.join(' ')).toLowerCase().includes(q));
-    const sel = owner.users.find(u => u.email === UI.sel[key]);
+    const sel = owner.users.find(u => UI.sel[key] === u.email + '|' + u.origin) || owner.users.find(u => u.email === UI.sel[key]); // one person can be a user of several identity providers
     const listHtml = table([{ h: 'User Name', f: u => `<b>${esc(u.email)}</b>${u.email === S.me.email ? ' <ui5-tag design="Information" hide-state-icon>You</ui5-tag>' : ''}` }, { h: 'E-Mail', f: u => esc(u.mail || u.email) }, { h: 'Identity Provider', f: u => esc(u.idp) }, ...(sel ? [] : [{ h: 'Role Collections', f: u => u.rcs.length }])],
-      list, { onRow: u => { UI.sel[key] = u.email; render(); }, sel: u => u === sel, empty: 'No users match your search.' });
+      list, { onRow: u => { UI.sel[key] = u.email + '|' + u.origin; render(); }, sel: u => u === sel, empty: 'No users match your search.' });
     const detail = sel ? userDetail(owner, lvl, sel, key) : '';
     const intro = lvl === 'ga' ? 'Global account <b>members</b> are platform users who can work in the cockpit. They come from an identity provider (the default SAP ID service, or your own SAP Cloud Identity Services tenant configured under Trust Configuration). You add them here and give them <b>role collections</b> such as Global Account Administrator.'
       : lvl === 'dir' ? 'Only directories that <b>manage users</b> have their own users. Directory administrators can manage the directory and its subaccounts.'
@@ -79,7 +79,7 @@
       { name: 'idp', label: 'Identity Provider', type: 'select', placeholder: false, options: idps.map(t => t.name), value: idps[0] ? idps[0].name : 'Default identity provider' },
       { name: 'mail', label: 'E-Mail', placeholder: 'Same as the user name if empty', validate: v => !v || mailOk(v) ? '' : 'Enter a valid e-mail address' },
       ...(lvl === 'ga' ? [{ name: 'rc', label: 'Role Collection', type: 'select', placeholder: false, options: ['(none)', ...rcsOf(owner, lvl).map(r => r.name)], value: 'Global Account Viewer', hint: 'You can assign more later.' }] : [])],
-    onSubmit: v => { const idp = idps.find(t => t.name === v.idp) || { origin: 'sap.default' }; owner.users.push({ email: v.email, mail: v.mail || v.email, idp: v.idp, origin: idp.origin, rcs: v.rc && v.rc !== '(none)' ? [v.rc] : [], created: now() }); UI.sel[key] = v.email; commit('User created'); } });
+    onSubmit: v => { const idp = idps.find(t => t.name === v.idp) || { origin: 'sap.default' }; owner.users.push({ email: v.email, mail: v.mail || v.email, idp: v.idp, origin: idp.origin, rcs: v.rc && v.rc !== '(none)' ? [v.rc] : [], created: now() }); UI.sel[key] = v.email + '|' + idp.origin; commit('User created'); } });
   }
   function deleteUser(owner, u, key) {
     const admins = owner.users.filter(x => x.rcs.some(r => /Administrator$/.test(r) && /Global Account|Subaccount|Directory/.test(r)));
