@@ -51,4 +51,55 @@
       { cell: () => HT.code['ml-predict'] || '', n: '...and <b>predict</b> without the label.' }],
     6: [{ go: '#/hana-trial/wb/ml', n: 'The AutoML validation question.' }, { click: 'input[name="htq-ml"][value="PAL_AUTOML_FIT"]', n: '<b>PAL_AUTOML_FIT</b> is the procedure behind fit.', after: 200 }, { click: '#htSubmit-ml', n: 'Submit.', after: 500 }],
     7: [{ go: '#/hana-trial/wb/kc', n: '<b>Knowledge Check</b>.' }, { click: 'input[name="htq-kc"][value="F1_SCORE"]', n: '<b>F1_SCORE</b>.', after: 200 }, { click: '#htSubmit-kc', n: 'Submit.', after: 500 }] };
+  /* ---------- CAP and BAS: MCP adapter, inspector, @agent ---------- */
+  const PP = '/home/user/projects', P1 = PP + '/cap-add-mcp-capabilities', P2 = PP + '/cap-create-agent';
+  const w8 = ms => new Promise(r => setTimeout(r, ms));
+  const stop = n => ({ js: async () => { BAS.stopServer(PR.SH.sp0(), 4004); await w8(500); }, ...(n ? {} : {}) });
+  const ctrlC = n => [{ at: '#bxTIn, .bx-term', n: n || '<b>Ctrl+C</b> stops the server.' }, stop()];
+  const newT = cwd => ({ js: async () => { const sp = PR.SH.sp0(); const t = BAS.term.newTerm(sp, cwd); sp.curTerm = t.id; save(); render(); await w8(600); } });
+  const useT = k => ({ js: async () => { const sp = PR.SH.sp0(); if (sp.terms[k]) { sp.curTerm = sp.terms[k].id; save(); render(); } await w8(400); } });
+  const prev = u => ({ js: async () => { BAS.preview(PR.SH.sp0(), u); await w8(1000); } });
+  const ask = (q, n, n2) => [prev('http://localhost:4004/a2a/catalog'), { type: '#bxAgIn', v: q, n }, { click: '#bxAgSend', n: 'Send.', after: 2000 }, ...(n2 ? [{ at: '.bx-prev, #bxAgIn', n: n2 }] : [])];
+  PR.SHOW['cap-add-mcp-capabilities'] = {
+    intro: ['A tiny CAP bookshop.', 'One annotation marks the service for MCP.', 'The plugin does the work.', 'MCP speaks JSON-RPC over POST.', 'OpenCode is an AI coding agent in the terminal.', '', ''],
+    0: [...space(), { term: `cd ${PP}`, cwd: PP }, { term: 'cds init --add tiny-sample,nodejs cap-add-mcp-capabilities', n: '<b>cds init</b> with the tiny bookshop sample.' }, { term: 'code cap-add-mcp-capabilities/', n: 'Open the project.' }, { term: `cd ${P1}` },
+      { term: 'npm install', n: '<b>npm install</b>...' }, { term: 'cds watch', n: '...and <b>cds watch</b>.', n2: "CatalogService is served at /odata/v4/catalog." }],
+    1: [{ file: P1 + '/srv/cat-service.cds', replace: /^/, v: '@mcp\n', n: '<b>@mcp</b> above the service. Saved: cds watch restarts, but nothing changes yet: the adapter plugin is missing.' }],
+    2: [...ctrlC(), { term: 'npm add @cap-js/mcp', n: '<b>npm add @cap-js/mcp</b>...' }, { term: 'DEBUG=mcp cds watch', n: '...and <b>DEBUG=mcp cds watch</b>.', n2: 'The log: Adapter initialized, the paths /odata/v4/catalog and <b>/mcp/catalog</b>, and "Written OpenCode config".' }],
+    3: [prev('http://localhost:4004/mcp/catalog'), { at: '.bx-prev, body', n: '<b>/mcp/catalog</b> in the preview: "Method not allowed." is right, a browser sends GET but MCP wants POST.' }],
+    4: [...space(), newT(P1), { term: 'opencode', n: 'A <b>second terminal</b> (the server keeps running in the first): <b>opencode</b>.', n2: 'The status line: 1 MCP.' },
+      { term: '/status', n: '<b>/status</b>...', n2: '...cds:CatalogService Connected.' }],
+    5: [{ term: 'what books are authored by Edgar Allan Poe?', n: 'Ask a question.', n2: 'OpenCode calls the <b>describe</b> tool, then <b>query</b> with CQL; the answer lists The Raven and Eleonora.' }],
+    6: [{ term: '/exit', n: 'SAP\'s last question: "Basic YWxpY2U6" in the OpenCode config is Base64 for <b>alice:</b>, the mock user with an empty password. /exit leaves OpenCode.' }] };
+  PR.SHOW['cap-examine-mcp-startup'] = {
+    pre: [['cap-add-mcp-capabilities', [0, 1, 2]]],
+    intro: ['', 'The inspector reads a catalog of servers.', 'A terminal UI for MCP.', '', 'The raw HTTP requests of the start.', 'The JSON-RPC messages.', 'What the model sees of each tool.', '', ''],
+    0: [...space(), useT(0), stop(), { term: `cd ${P1}` }, { term: 'DEBUG=mcp cds watch', n: '<b>DEBUG=mcp cds watch</b>: the MCP endpoint is http://localhost:4004/mcp/catalog.' }],
+    1: [{ file: P1 + '/mcp-servers.json', v: JSON.stringify({ mcpServers: { 'cds-CatalogService': { type: 'streamable-http', url: 'http://localhost:4004/mcp/catalog' } } }, null, 2), n: '<b>mcp-servers.json</b>: one server, type streamable-http, the URL.' }],
+    2: [newT(P1), { term: 'npx @modelcontextprotocol/inspector --tui --catalog mcp-servers.json', n: 'A second terminal: the <b>MCP inspector</b> in TUI mode.', n2: '▶ cds-CatalogService, not connected yet.' }],
+    3: [{ term: 'c', n: '<b>c</b> connects.', n2: 'Info: CatalogService 1.0.0 and the instructions "Always use the describe tool...".' }],
+    4: [{ term: 'n', n: '<b>n</b>: Network.', n2: 'initialize 200, notifications/initialized 202, GET 405, tools/list 200.' }],
+    5: [{ term: 'p', n: '<b>p</b>: Protocol...' }, { term: 'tools/list', n: '...<b>tools/list</b>: two tools, describe and query. No call tool: CatalogService has no actions.' }],
+    6: [{ term: 't', n: '<b>t</b>: Tools.' }, { term: 'describe', n: '<b>describe</b>: its description and input schema...' }, { term: 'query', n: '...and <b>query</b>.' }],
+    7: [{ term: ' ', n: 'Enter on an empty line opens the form.' }, { term: 'select from Books { toupper(title), author }', n: 'A CQL query.', n2: 'The result: rows in TOON format plus structuredContent.' }],
+    8: [{ term: 'q', n: '<b>q</b> quits the inspector.' }, useT(0), ...ctrlC('Ctrl+C stops the CAP server.')] };
+  PR.SHOW['cap-create-agent'] = {
+    intro: ['A second tiny bookshop.', 'The plugin brings LangGraph, A2A and the SAP AI SDK.', '', '', 'An A2A agent card describes the agent.', 'A mock model needs no credentials.'],
+    0: [...space(), useT(0), stop(), { term: `cd ${PP}`, cwd: PP }, { term: 'cds init --add tiny-sample,nodejs cap-create-agent', n: '<b>cds init</b> a new project <b>cap-create-agent</b>.' }, { term: 'code cap-create-agent/' }],
+    1: [{ term: `cd ${P2}` }, { term: 'npm add @cap-js/agents@0.9.8', n: '<b>npm add @cap-js/agents@0.9.8</b>.' }, { term: 'npm info @cap-js/agents dependencies', n: 'Its dependencies...', n2: 'LangChain, LangGraph, deepagents, the A2A SDK, @cap-js/mcp, the SAP Cloud SDK for AI.' }],
+    2: [{ file: P2 + '/srv/cat-service.cds', replace: /^/, v: '@agent\n', n: '<b>@agent</b> above the service.' }],
+    3: [{ term: 'DEBUG=agents cds watch', n: '<b>DEBUG=agents cds watch</b>.', n2: 'CatalogService at <b>/a2a/catalog</b>; the "Failed loading ... settings" lines are the plugin looking for agent settings.' }],
+    4: [prev('http://localhost:4004'), { at: '.bx-prev, body', n: 'The welcome page: under <b>Agents</b> a Preview and an Agent Card.' },
+      { click: { text: 'Agent Card', sel: '.bx-plink' }, n: '<b>Agent Card</b>...', after: 900 }, { at: '.bx-prev, body', n: '...the skill <b>query</b> (Data Query), example "Show me all Books".' }],
+    5: [stop(), { term: 'cds_requires_llm_kind=mock cds watch', n: 'Restart with a <b>mock</b> LLM.', n2: "cds.connect.to 'llm' with the mock implementation." },
+      ...ask('Hello agent', 'The Preview: say hello.', 'A mock response: the plumbing works.')] };
+  PR.SHOW['cap-connect-agent-to-llm'] = {
+    pre: [['cap-create-agent', [0, 1, 2]]],
+    intro: ['Real model: SAP AI Core.', 'Configuration without credentials fails clearly.', 'The key of your SAP AI Core instance.', 'One line, in an environment variable.', ''],
+    0: [...space(), useT(0), stop(), { file: P2 + '/.env', v: 'cds.requires.llm.kind=aicore\ncds.requires.llm.resourceGroup=default\n', n: '<b>.env</b>: the LLM kind <b>aicore</b> and resource group <b>default</b>.' }],
+    1: [{ term: `cd ${P2}` }, { term: 'cds watch', n: '<b>cds watch</b>.', n2: "cds.connect.to 'llm' with kind aicore, resourceGroup 'default'." },
+      ...ask('Show me all Books', 'Ask in the Preview...', '"Could not find service credentials for AI Core": no key yet.')],
+    2: [...space(), stop(), { file: P2 + '/sk.json', v: () => JSON.stringify(PR.SH.KEY(), null, 2), n: '<b>sk.json</b>: the service key of your SAP AI Core instance (downloaded from the cockpit).' }],
+    3: [{ term: `cd ${P2}` }, { term: 'jq -c . sk.json', n: '<b>jq -c</b> makes it one line...' }, { term: 'export AICORE_SERVICE_KEY="$(jq -c . sk.json)"', n: '...for <b>AICORE_SERVICE_KEY</b>.' }, { term: 'echo $AICORE_SERVICE_KEY', n: 'Check it.' }],
+    4: [{ term: 'cds watch', n: 'In the same terminal: <b>cds watch</b>.' }, ...ask('What books are authored by Edgar Allan Poe?', 'Ask again.', 'The agent answers through SAP AI Core: The Raven, Eleonora.')] };
 })();
