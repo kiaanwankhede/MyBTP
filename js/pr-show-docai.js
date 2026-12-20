@@ -88,4 +88,99 @@
     2: ias(AD), 3: iasMail, 4: trust(AD), 5: sub(AD, 'workspace'),
     6: [{ go: '#/document-ai/workspace/home', n: 'The workspace.' }, { js: async () => { DAW.policyDlg(); await w8(500); } }, { at: D, n: 'Authorization policies: <b>Admin</b> may do everything.' }, ok('Apply', 'Apply.', 600)],
     7: [...goApp(AD).slice(0, 2), { click: '#daiWsSwitch', n: 'Switch <b>Workspace</b> on.', after: 900 }, { at: 'body', n: 'The workspace of SAP Document AI.' }] };
+  /* ---------- basic UI: documents, schemas, templates ---------- */
+  const DOCS = '#/document-ai/documents';
+  const doc = n => ((window.DAI && DAI.store().docs) || []).find(d => d.name === n);
+  const ready = n => { const d = doc(n); return !!d && /DONE|CONFIRMED/.test(d.status); };
+  const fld = (kind, o, n) => [{ click: '#daiAdd-' + kind, n: n && (kind === 'h' ? 'Header Fields › <b>Add</b>...' : 'Line Item Fields › <b>Add</b>...'), after: 500 },
+    ...(o.name ? [{ type: '#daiF-name', v: o.name, n: n && `...name <b>${o.name}</b>...` }] : []), ...(o.label ? [{ type: '#daiF-label', v: o.label }] : []),
+    ...(o.type ? [{ pick: '#daiF-type', v: o.type, n: n && `...data type ${o.type}...` }] : []), ...(o.setup ? [{ pick: '#daiF-setup', v: o.setup, n: n && `...setup type <b>${o.setup}</b>...` }] : []),
+    ...(o.ext ? [{ pick: '#daiF-ext', v: o.ext, n: n && `...default extractor <b>${o.ext}</b>...` }] : []), ...(o.desc ? [{ type: '#daiF-desc', v: o.desc, n: n && `...description "${o.desc}": the LLM reads it as a prompt...` }] : []),
+    { click: '#daiFSave', n: n && '...<b>Save</b>.', after: 500 }];
+  const fields = (kind, list, first) => list.flatMap((o, i) => fld(kind, o, i === 0 ? first || true : null));
+  const schemaNew = (name, docType, n) => [{ go: '#/document-ai/schemas', n: '<b>Schema Configuration</b>.' }, { click: '#daiSchCreate', n: '<b>Create</b>...', after: 500 },
+    f('name', name, `...name <b>${name}</b> (no blanks)...`), sel('doc', docType, n || `...document type <b>${docType}</b>.`), ok('Create', 'Create: the schema opens, status DRAFT.', 700)];
+  const activate = [{ click: '#daiSchAct', n: '<b>Activate</b>: DRAFT becomes ACTIVE. Only active schemas can be used for uploads.', after: 600 }];
+  const dropFiles = names => ({ js: async () => { const dz = document.getElementById('daiDrop'); if (!dz) return; const dt = new DataTransfer(); names.forEach(n => dt.items.add(new File(['%PDF-1.4 ' + n], n, { type: 'application/pdf' }))); dz.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); await w8(500); } });
+  const upload = (type, schema, files, tpl, n) => [{ go: DOCS + '/upload', n: 'Document › <b>+</b> (Upload Document).' }, { pick: '#daiUpType', v: type, n: `Document type <b>${type}</b>...` }, { pause: 400 },
+    { pick: '#daiUpSchema', v: schema, n: `...schema <b>${schema}</b>...` }, { pause: 300 }, ...(tpl ? [{ pick: '#daiUpTpl', v: tpl, n: `...template <b>${tpl}</b>...` }, { pause: 300 }] : []),
+    dropFiles(files), { at: '#daiDrop', n: `...drop <b>${files.join(', ')}</b>.` }, { click: '#daiUpConfirm', n: n || '<b>Confirm</b>: PENDING, then DONE.', after: 800 },
+    { until: () => files.every(ready) }, { go: DOCS, n: 'DONE.' }];
+  const openDoc = name => [{ go: DOCS }, { click: { text: name, sel: '.dai-row' }, n: `Open <b>${name}</b>.`, after: 1200 }];
+  const draw = (name, blockKey, field, n) => [{ at: '#daiPage', n: (n || `Drag a box around the text in the preview and assign it to <b>${field}</b>`) + ' (Assign Field, then Apply). MyBTP does it now.' }, { js: async () => { const d = doc(name); const i = d ? d.blocks.findIndex(b => typeof blockKey === 'string' ? b.k === blockKey : blockKey.test(b.t)) : -1; const w = document.querySelector(`.dai-w[data-i="${i}"]`); const pg = document.getElementById('daiPage'); if (!w || !pg) return;
+      w.scrollIntoView({ block: 'center' }); await w8(300); const r = w.getBoundingClientRect(); const o = { bubbles: true, button: 0 };
+      pg.dispatchEvent(new MouseEvent('mousedown', { ...o, clientX: r.left - 2, clientY: r.top - 2 })); await w8(200); window.dispatchEvent(new MouseEvent('mousemove', { ...o, clientX: r.right + 2, clientY: r.bottom + 2 })); await w8(200);
+      window.dispatchEvent(new MouseEvent('mouseup', { ...o, clientX: r.right + 2, clientY: r.bottom + 2 })); await w8(500); } },
+    { pick: '#daiAfField', v: field }, { pause: 300 }, { js: async () => { const b = document.getElementById('daiAfApply'); if (b) b.click(); await w8(500); } }, { at: () => document.querySelector(`.dai-rr .dai-vin[id^="daiV-"]`) && [...document.querySelectorAll('.dai-rr')].find(r => r.textContent.includes(field)) || '#daiPage', n: `<b>${field}</b> has the value and its place on the page.` }];
+  const tplNew = (name, docType, schema) => [{ go: '#/document-ai/templates', n: '<b>Template</b>.' }, { click: '#daiTplAdd', n: '<b>+</b>...', after: 500 }, f('name', name, `...name <b>${name}</b>...`),
+    { when: () => !!document.querySelector(`${D} ui5-select[name="doc"]`), pick: `${D} ui5-select[name="doc"]`, v: docType }, { pause: 300 }, sel('schema', schema, `...document type ${docType}, schema <b>${schema}</b>.`), ok('Create', 'Create...', 700),
+    { click: '#daiTplOk', n: '...OK: the template is DRAFT, without documents.', after: 600 }];
+  const addToTpl = name => [{ click: '#daiAddTpl', n: '<b>Add to template</b>...', after: 500 }, { at: D, n: `...<b>${name}</b>...` }, ok('Add', '...Add.', 600)];
+  const tplAct = name => [{ go: '#/document-ai/templates' }, { click: { text: name, sel: '.dai-row' }, n: `<b>${name}</b>: it learns the layout of its document.`, after: 600 },
+    { js: async () => { for (let i = 0; i < 15; i++) { const b = document.getElementById('daiTplAct'); if (b && !b.disabled && !b.hasAttribute('disabled')) break; await w8(800); render(); } } },
+    { click: '#daiTplAct', n: '<b>Activate</b>: DRAFT becomes ACTIVE.', after: 600 }];
+  const DPRE = [['cp-aibus-dox-free-service-instance', [0, 1, 2, 3]], ['cp-aibus-dox-free-ui-sub', [0, 1, 2, 4, 5, 6, 7]]];
+
+  PR.SHOW['cp-aibus-dox-ui'] = {
+    pre: DPRE,
+    intro: ['The basic UI of SAP Document AI in DocAI-Practice.', 'A schema says which fields to extract.', 'Machine learning gives each value a confidence.', ''],
+    0: upload('Invoice', 'SAP_invoice_schema', ['sample-invoice-3.pdf']),
+    1: [{ go: '#/document-ai/schemas', n: '<b>Schema Configuration</b>: the SAP schemas cannot be edited or deleted.' }, { go: '#/document-ai/schemas/sap-inv', n: '<b>SAP_invoice_schema</b>: header fields and line item fields.' }],
+    2: [...openDoc('sample-invoice-3.pdf'), { at: '#daiPage', n: 'Preview, header fields and line items; the colors show the confidence.' }, { click: '#daiEdit', n: '<b>Edit</b>.', after: 600 },
+      { type: 'ui5-input.dai-vin', v: 'INV-CORRECTED-1', n: 'Correct a value...' }, { click: '#daiSave', n: '...<b>Save</b>.', after: 600 }],
+    3: [{ go: DOCS }, { click: () => { const r = [...document.querySelectorAll('.dai-row')].find(x => x.textContent.includes('sample-invoice-3.pdf')); return r && r.querySelector('ui5-checkbox'); }, n: 'Select the document...', after: 300 },
+      { click: '#daiDel', n: '...<b>Delete</b>...', after: 400 }, ok('OK', '...OK.', 600)] };
+
+  PR.SHOW['cp-aibus-dox-ui-schema'] = {
+    pre: DPRE,
+    intro: ['', 'Your own schema for purchase orders.', 'auto uses the default extractor, manual needs a template.', '', ''],
+    0: [{ go: '#/document-ai/schemas', n: '<b>Schema Configuration</b>: SAP schemas plus your own.' }],
+    1: schemaNew('purchase_order_schema', 'Purchase Order'),
+    2: fields('h', [{ name: 'purchaseOrderNumber', setup: 'auto', ext: 'documentNumber' }, { name: 'grossAmount', type: 'number', setup: 'auto', ext: 'grossAmount' }, { name: 'purchaseOrderStatus', setup: 'manual' }, { name: 'supplierName', label: 'Supplier Name', setup: 'manual' }]),
+    3: fields('l', [{ name: 'description', setup: 'auto', ext: 'description' }, { name: 'quantity', type: 'number', setup: 'auto', ext: 'quantity' }, { name: 'netAmount', type: 'number', setup: 'auto', ext: 'netAmount' }]),
+    4: activate };
+  PR.SHOW['cp-aibus-dox-ui-template'] = {
+    pre: [...DPRE, ['cp-aibus-dox-ui-schema', [1, 2, 3, 4]]],
+    intro: ['A template learns the layout of one sender.', '', '', '', '', ''],
+    0: tplNew('purchase_order_template', 'Purchase Order', 'purchase_order_schema'),
+    1: upload('Purchase Order', 'purchase_order_schema', ['sample-purchase-order-1.pdf'], null, '<b>Confirm</b> without a template.'),
+    2: [...openDoc('sample-purchase-order-1.pdf'), { click: '#daiEdit', n: '<b>Edit</b>.', after: 600 }, ...draw('sample-purchase-order-1.pdf', /Nordlicht/, 'Supplier Name'), { click: '#daiSave', n: '<b>Save</b>.', after: 600 }],
+    3: addToTpl('purchase_order_template'),
+    4: tplAct('purchase_order_template'),
+    5: upload('Purchase Order', 'purchase_order_schema', ['sample-purchase-order-2.pdf'], 'purchase_order_template', '<b>Confirm</b>: the manual fields come from the template layout.') };
+  const POA = [{ name: 'shipperNumber' }, { name: 'fullName' }, { name: 'EIN' }, { name: 'state' }, { name: 'fullAddress' }, { name: 'capacity' }, { name: 'date', type: 'date' }].map(o => ({ ...o, setup: 'manual' }));
+  PR.SHOW['cp-aibus-dox-ui-schema-custom'] = {
+    pre: DPRE,
+    intro: ['', 'Custom documents have no default extractors.', 'Every field is manual: a template finds the values.', ''],
+    0: [{ go: '#/document-ai/schemas', n: '<b>Schema Configuration</b>.' }],
+    1: schemaNew('power_of_attorney_schema', 'Custom', '...document type <b>Custom</b> (OCR engine Document).'),
+    2: fields('h', POA),
+    3: activate };
+  PR.SHOW['cp-aibus-dox-ui-template-custom'] = {
+    pre: [...DPRE, ['cp-aibus-dox-ui-schema-custom', [1, 2, 3]]],
+    intro: ['', 'Without a template the manual fields stay empty.', 'You show it where each value is.', '', '', ''],
+    0: tplNew('power_of_attorney_template', 'Custom', 'power_of_attorney_schema'),
+    1: upload('Custom', 'power_of_attorney_schema', ['sample-power-of-attorney-1.pdf'], null, '<b>Confirm</b>: DONE, but the manual fields are empty.'),
+    2: [...openDoc('sample-power-of-attorney-1.pdf'), { click: '#daiEdit', n: '<b>Edit</b>.', after: 600 }, ...draw('sample-power-of-attorney-1.pdf', /^\d{2}-\d{7}$/, 'EIN', 'Select the EIN in the preview and assign it to <b>EIN</b>'), { click: '#daiSave', n: '<b>Save</b>.', after: 600 }],
+    3: addToTpl('power_of_attorney_template'),
+    4: tplAct('power_of_attorney_template'),
+    5: upload('Custom', 'power_of_attorney_schema', ['sample-power-of-attorney-2.pdf'], 'power_of_attorney_template', '<b>Confirm</b>: the EIN is found at the same place.') };
+  const DN = { h: [{ name: 'deliveryNoteNumber', setup: 'auto' }, { name: 'purchaseOrderNumber', setup: 'auto' }, { name: 'deliveryDate', type: 'date', setup: 'auto' }], l: [{ name: 'materialNumber', setup: 'auto' }, { name: 'quantity', type: 'number', setup: 'auto' }, { name: 'unitOfMeasure', setup: 'auto' }] };
+  PR.SHOW['cp-aibus-dox-ui-gen-ai'] = {
+    pre: DPRE,
+    intro: ['Generative AI extraction: an LLM reads the document.', 'Fields with setup auto and no extractor go to the LLM; name and description are the prompt.', '', '', ''],
+    0: schemaNew('delivery_note_schema', 'Custom'),
+    1: [...fields('h', DN.h), ...fields('l', DN.l)],
+    2: activate,
+    3: [...upload('Custom', 'delivery_note_schema', ['sample-delivery-note.pdf']), ...openDoc('sample-delivery-note.pdf'), { at: '#daiPage', n: 'Header fields and line items from the LLM.' }],
+    4: [...schemaNew('resume_schema', 'Custom', '...a résumé this time.'), ...fields('h', [{ name: 'firstName', setup: 'auto', desc: 'first name of the applicant' }, { name: 'lastName', setup: 'auto' }, { name: 'degree', setup: 'auto' }, { name: 'employer', setup: 'auto', desc: 'latest employer' }, { name: 'jobTitle', setup: 'auto' }]),
+      ...activate, ...upload('Custom', 'resume_schema', ['sample-resume.pdf'])] };
+  PR.SHOW['cp-aibus-dox-ui-gen-ai-std'] = {
+    pre: DPRE,
+    intro: ['Standard documents can mix the pretrained model and the LLM.', 'With an extractor: the pretrained model. Without: the LLM and your description.', '', ''],
+    0: schemaNew('invoice_schema', 'Invoice'),
+    1: fields('h', [{ name: 'total_amount', type: 'number', setup: 'auto', ext: 'grossAmount' }, { name: 'snNumber', setup: 'auto', desc: 'source number' }, { name: 'contact', setup: 'auto', desc: 'contact information (email address)' }, { name: 'taxName', setup: 'auto', ext: 'taxName' }, { name: 'taxAmount', type: 'number', setup: 'auto', ext: 'taxAmount' }]),
+    2: activate,
+    3: [...upload('Invoice', 'invoice_schema', ['sample-invoice-genai.pdf']), ...openDoc('sample-invoice-genai.pdf'), { at: '#daiPage', n: 'total_amount from the pretrained model, snNumber and contact from the LLM.' }] };
+
 })();
