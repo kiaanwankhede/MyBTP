@@ -224,4 +224,67 @@ spec:
       { js: async () => { ['House Price metrics depth 3', 'House Price metrics depth 6'].forEach(nm => { const e = execOf(nm); const c = e && document.querySelector(`.ml-ck[data-id="${e.id}"]`); if (c && !c.checked) { c.checked = true; c.dispatchEvent(new Event('change')); } }); await new Promise(r => setTimeout(r, 700)); } },
       { click: '.ml-vm', n: '<b>View Metrics (2)</b>.', after: 1200 },
       { at: 'body', n: 'Both executions side by side: the table of metric values and a chart. Depth 6 fits the training data more closely; compare Test data R2.' }] };
+  /* ---------- Azure data bucket ---------- */
+  const AZRG = 'azure-practice', AZURI = 'https://mybtppractice.blob.core.windows.net/ai-data';
+  const nsel = (i, f) => ({ js: async () => { const s0 = document.querySelectorAll('#app select, main select, select')[i]; const o = s0 && [...s0.options].find(f); if (o) { s0.value = o.value; s0.dispatchEvent(new Event('change', { bubbles: true })); } await new Promise(r => setTimeout(r, 500)); } });
+  const azBody = () => JSON.stringify({ name: 'default', type: 'azure', pathPrefix: 'house-price', data: { CONTAINER_URI: AZURI, REGION: 'westeurope', CLIENT_ID: '1c2d3e4f-0000-4000-8000-123456789abc', CLIENT_SECRET: 'practice~secret', STORAGE_ACCESS_KEY: 'sv=2024-01-01&sig=abc', TENANT_ID: '9f8e7d6c-0000-4000-8000-abcdefabcdef', SUBSCRIPTION_ID: '0a1b2c3d-0000-4000-8000-0123456789ab' } }, null, 2);
+  const azHas = () => (S.ai.osSecrets || []).some(z => z.name === 'default' && z.rg === AZRG && /azure/i.test(z.type || ''));
+  PR.SHOW['ai-core-azure'] = {
+    intro: ['In the Azure portal you prepare the storage; MyBTP has no Azure portal.', 'SAP uses Postman; MyBTP has its own API console.', '', '', ''],
+    0: [{ at: 'body', n: 'In the <b>Azure portal</b>: a storage account (here <b>mybtppractice</b>) with a container <b>ai-data</b>, an app registration with a client ID and secret, a SAS token, and your tenant and subscription IDs. Nothing to click in MyBTP for this part.' }],
+    1: [{ go: '#/aicore', n: 'The <b>AI Core API console</b> plays Postman here: same calls, same answers.' },
+      { click: { btn: 'Get token' }, n: '<b>Get token</b>: client credentials with the AI Core service key.', after: 900 }],
+    2: onlyIf(() => !(S.ai.rgs || []).some(g => g.id === AZRG), [nsel(0, o => /Create resource group/.test(o.textContent)),
+      { at: 'textarea', n: 'Preset <b>Create resource group</b>: POST /v2/admin/resourceGroups.' },
+      { type: 'textarea', v: JSON.stringify({ resourceGroupId: AZRG }, null, 2), n: `Body: resourceGroupId <b>${AZRG}</b>. The secret named default of resource group default is S3, so Azure gets its own group.` },
+      { click: { btn: 'Send' }, n: 'Send.', after: 1000 }]).concat([{ at: 'pre, textarea', opt: true, n: 'The group is being provisioned.' }]),
+    3: [nsel(1, o => o.textContent === 'POST'), { type: '#apiPath', v: '/v2/admin/objectStoreSecrets', n: 'POST <b>/v2/admin/objectStoreSecrets</b>.' },
+      nsel(2, o => o.textContent === AZRG), { at: () => document.querySelectorAll('select')[2], n: `Header <b>AI-Resource-Group: ${AZRG}</b>.` },
+      { type: 'textarea', v: azBody, n: 'The body: name <b>default</b>, type <b>azure</b>, a pathPrefix, and data with CONTAINER_URI, REGION, CLIENT_ID, CLIENT_SECRET, STORAGE_ACCESS_KEY (the SAS token), TENANT_ID and SUBSCRIPTION_ID. Every placeholder replaced.' },
+      { click: { btn: 'Send' }, n: 'Send.', n2: 'Answer: the secret has been created.', after: 1000 }],
+    4: [nsel(1, o => o.textContent === 'GET'), { type: 'textarea', v: '', n: 'GET with an empty body...' },
+      { click: { btn: 'Send' }, n: '...and the same header lists the secrets of azure-practice.', after: 1000 }, { at: 'pre, .card:last-of-type', opt: true, n: '<b>default</b>, type azure.' }] };
+  /* ---------- own code: house price predictor ---------- */
+  const HC = '/home/user/projects/hello-aicore-code', CF = {};
+  const cf = f => CF[f] || '';
+  const dsecAdd = () => onlyIf(() => !(S.ai.dockerSecrets || []).some(x => x.name === 'credstutorialrepo'), [{ go: LPH('docker'), n: '<b>SAP AI Core Administration › Docker Registry Secrets</b>.' },
+    { click: { btn: 'Add' }, n: '<b>Add</b>.', after: 600 },
+    { type: 'ui5-dialog[open] [data-f="name"]', v: 'credstutorialrepo', n: 'Name <b>credstutorialrepo</b>.' },
+    { type: 'ui5-dialog[open] ui5-textarea[data-f="sec"]', v: () => JSON.stringify({ '.dockerconfigjson': JSON.stringify({ auths: { 'https://index.docker.io': { username: DU, password: DT } } }) }), n: 'The secret: <b>.dockerconfigjson</b> with your Docker user and access token for https://index.docker.io. SAP AI Core does not test it; a wrong one only fails when the image is pulled.' },
+    { click: () => [...document.querySelectorAll('ui5-dialog[open] ui5-button')].filter(b => /^(Add)$/.test(b.textContent.trim())).pop(), n: 'Add.', after: 700 }]);
+  const cfgPlain = (name, sc, scName, ver, ex, exName) => [{ go: LPH('configs'), n: '<b>ML Operations › Configurations › Create</b>.' }, { click: { btn: 'Create' }, after: 900 },
+    { type: '.ml-cname', v: name, n: `Name <b>${name}</b>.` },
+    { pick: '.ml-csc', v: sc, n: `Scenario <b>${scName}</b>.` },
+    { pick: '.ml-cver', v: ver },
+    { pick: '.ml-cex', v: ex, n: `Executable <b>${exName}</b>.` },
+    { click: '.op-wnext', after: 900 }, { click: '.op-wnext', opt: true, after: 900 }, { click: '.op-wnext', opt: true, after: 900 },
+    { click: () => { const b = document.querySelector('.op-wnext'); return b && /Create/.test(b.textContent) ? b : null; }, opt: true, n: 'Review, then <b>Create</b>.', after: 1200 }];
+  PR.SHOW['ai-core-code'] = {
+    pre: [['ai-core-helloworld', [1, 3, 4]]],
+    intro: ['SAP AI Core runs Docker images, not loose files.', '', 'The Dockerfile packs the code.', '', 'Docker Hub holds the image.', 'SAP AI Core needs to pull it.', 'The workflow names the image.', '', '', 'Optional.'],
+    0: [{ js: async () => { for (const f of ['main.py', 'requirements.txt', 'Dockerfile', 'code-pipeline.yaml']) { const r = await fetch('practice/ai-core-code/' + f); if (r.ok) CF[f] = (await r.text()).replace('<YOUR_DOCKER_USERNAME>', DU); } } },
+      ...space(), { term: `mkdir -p ${HC}`, cwd: '/home/user/projects', n: 'A folder <b>hello-aicore-code</b> in MyDevSpace.' }, { term: `cd ${HC}` }],
+    1: [{ file: HC + '/main.py', v: () => cf('main.py'), n: '<b>main.py</b>: loads the California housing data, trains a DecisionTreeRegressor and prints <b>Test Data Score</b>.' },
+      { file: HC + '/requirements.txt', v: () => cf('requirements.txt'), n: '<b>requirements.txt</b>: the libraries it needs.' }],
+    2: [{ file: HC + '/Dockerfile', v: () => cf('Dockerfile'), n: '<b>Dockerfile</b>: FROM python, copy the two files to /app/src, pip install, and open /app for the group 65534. No command: the workflow says what to run.' }],
+    3: [{ term: `docker build --platform linux/amd64 -t docker.io/${DU}/house-price:01 .`, cwd: HC, n: 'Build for <b>linux/amd64</b> with the tag <b>docker.io/learner01/house-price:01</b>. The dot at the end is the folder.', n2: 'Built.' }],
+    4: [{ term: `docker login -u ${DU} -p ${DT}`, n: 'Log in with your Docker user and an access token (Docker Hub › Account Settings › Security).' },
+      { term: `docker push docker.io/${DU}/house-price:01`, n: 'Push the image.', n2: 'Pushed: a digest.' }],
+    5: dsecAdd().concat([{ go: LPH('docker') }, { at: { text: 'credstutorialrepo', sel: 'tr, .aa-tile, li' }, opt: true, n: '<b>credstutorialrepo</b> is there.' }]),
+    6: [...space(), { file: PRJ + '/LearningScenarios/code-pipeline.yaml', v: () => cf('code-pipeline.yaml'), n: '<b>code-pipeline.yaml</b>: executable <b>code-pipeline</b> in scenario <b>learning-code</b> (Code (Tutorial)), <b>imagePullSecrets: credstutorialrepo</b>, your image and the command python /app/src/main.py.' },
+      { term: `cd ${PRJ}` }, { term: 'git add .' }, { term: 'git commit -m "Add code pipeline"' }, { term: 'git push', n: 'Commit and push.' },
+      { go: () => LPH('apps/' + encodeURIComponent(L.gitApp)), n: `<b>Applications › ${L.gitApp}</b>.` }, { click: '.aa-sync', n: '<b>Sync</b> instead of waiting up to 3 minutes.', after: 700 }, closeInfo,
+      { until: () => (S.ai.apps || []).some(ap => ap.sync && (ap.sync.resources || []).some(r => r.id === 'code-pipeline' && r.status === 'Synced')) },
+      { click: '.aa-ref', opt: true, after: 600 }, { at: { text: 'code-pipeline', sel: 'tr, td' }, opt: true, n: 'The resource <b>code-pipeline</b> is Synced.' }],
+    7: [...ws('aicore-conn', 'default'), ...cfgPlain('code-workflow-1', 'learning-code', 'Code (Tutorial)', '1.0', 'code-pipeline', 'House Price (Sklearn Example)')],
+    8: [...runCfg('code-workflow-1', 'COMPLETED: the pull secret let SAP AI Core pull your image.'), tabTo('logs'), { at: '.ml-tabs', n: 'The <b>Logs</b>: "Test Data Score 0.6...". DEAD with ImagePullBackOff would mean a wrong image name or secret.' }],
+    9: onlyIf(() => !(S.ai.schedules || []).some(x => x.name === 'Demo-Schedule'), [{ go: LPH('schedules'), n: 'Optional: <b>Schedules</b> start executions for you.' },
+      { click: 'ui5-button.ml-create', n: '<b>Create</b>.', after: 800 },
+      { click: { text: 'Code (Tutorial)', sel: 'tr' }, n: 'Scenario <b>Code (Tutorial)</b>.', after: 300 }, { click: { btn: 'Next' }, after: 500 },
+      { click: { text: 'code-pipeline', sel: 'tr' }, n: 'The executable.', after: 300 }, { click: { btn: 'Next' }, after: 500 },
+      { click: { text: 'code-workflow-1', sel: 'tr' }, n: 'Configuration <b>code-workflow-1</b>.', after: 300 }, { click: { btn: 'Next' }, after: 600 },
+      { type: '.ml-sname', v: 'Demo-Schedule', n: 'Name <b>Demo-Schedule</b>.' },
+      { click: 'ui5-radio-button.ml-rec', n: '<b>Recurring</b>...', after: 400 },
+      { type: '.ml-cron', v: '0 2 * * *', n: '...with the cron expression <b>0 2 * * *</b>: every night at 02:00 UTC. (One-time takes a date instead.)' },
+      { click: { btn: 'Review' }, after: 500 }, { click: { btn: 'Create' }, n: 'Review, then <b>Create</b>.', after: 900 }]).concat([{ go: LPH('schedules') }, { at: { text: 'Demo-Schedule', sel: 'tr, td' }, opt: true, n: '<b>Demo-Schedule</b> is active. Stop it when you are done.' }]) };
 })();
