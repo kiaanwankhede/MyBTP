@@ -649,4 +649,127 @@
     10: evExec,
     11: [...evOut('Pointwise RAG Groundedness'), { at: { text: 'Pointwise RAG Context Relevance' }, n: 'Groundedness: does the answer stick to the retrieved text? Context Relevance and Precision: was the retrieval good? Completeness: did the answer use all it needed?' }],
     12: [...evClean, ...cfgClean] };
+
+  /* ---------- prompt optimization (AI Launchpad) ---------- */
+  const tabTo = k => ({ js: async () => { const tc = document.querySelector('.ml-tabs'); const t = tc && tc.querySelector(`ui5-tab[data-t="${k}"]`); if (t) tc.dispatchEvent(new CustomEvent('tab-select', { detail: { tab: t } })); await new Promise(r => setTimeout(r, 700)); } });
+  const poJob = () => ((S.ai.op || {}).jobs || []).filter(x => x.kind === 'optimization' && x.cfg.tpl === 'facility-json-template').pop();
+  const FJ = 'Read this facility service e-mail:\n{{?input}}\nReply only with JSON: "urgency" (high, medium or low), "sentiment" (positive, neutral or negative) and "categories" (true or false for each of the ten categories). Nothing else.';
+  PR.SHOW['ai-core-genaihub-prompt-optimization'] = {
+    intro: ['The optimizer calls the models through orchestration.', 'It writes its results through the default secret.', 'The dataset: e-mails with the expected JSON.', 'The prompt to improve.', '', 'From GPT-4o to Gemini 2.5 Pro.', '', 'The optimizer saved a new template.', ''],
+    0: [...ws('aicore-conn', 'default'), ...orchCheck],
+    1: [...osAdd('default', '', 'The optimizer writes its results through <b>default</b>.'), ...osShow('default')],
+    2: [{ go: LPH('optimizations?tab=artifacts'), n: '<b>Optimizations</b>, tab <b>Artifacts</b>.' },
+      { click: { btn: 'Add' }, n: '<b>Add</b>. Registration Mode <b>Upload File</b>: the file goes into the bucket and is registered in one go.', after: 600 },
+      { click: 'ui5-dialog[open] .a-scen', n: 'Select Scenario...', after: 400 },
+      { click: { menu: 'genai-optimizations' }, n: '...<b>genai-optimizations</b>.', after: 400 },
+      { type: 'ui5-dialog[open] .a-name', v: 'facility-train', n: 'Name <b>facility-train</b>.' },
+      { type: 'ui5-dialog[open] .a-desc', v: 'Dataset for facility prompt optimization' },
+      { pick: 'ui5-dialog[open] .a-os', v: 'default', n: 'Object store <b>default</b>...' },
+      { type: 'ui5-dialog[open] .a-sub', v: 'datasets', n: '...sub-folder <b>datasets</b>.' },
+      { js: async () => { const el = document.querySelector('ui5-dialog[open] .a-file'); const txt = window.PY_FILE && PY_FILE('facility-train.json'); if (!el || !txt) return; const f = new File([txt], 'facility-train.json', { type: 'application/json' }); el.value = f.name; el.dispatchEvent(new CustomEvent('change', { detail: { files: [f] } })); await new Promise(r => setTimeout(r, 600)); } },
+      { at: 'ui5-dialog[open] .a-file', n: 'The file <b>facility-train.json</b>: 30 facility e-mails, each with the expected JSON answer (urgency, sentiment, categories).' },
+      { click: { btn: 'Add', dlg: true }, n: 'Add.', after: 800 }],
+    3: [{ go: LPH('prompts'), n: '<b>Prompt Management</b>.' },
+      { click: { btn: 'Dismiss', dlg: true }, opt: true, n: 'A one-time <b>Information notice</b>. Dismiss it.', after: 500 },
+      { click: '.pm-create', n: '<b>Create</b>.', after: 900 },
+      { click: { btn: 'Create New', dlg: true }, opt: true, after: 600 },
+      { type: '.pe-blk[data-i="0"] .pe-text', v: FJ, n: 'The e-mail comes in through <b>{{?input}}</b>, the field name in the dataset. The prompt asks for JSON only, so the metric can compare it.' },
+      { click: '.pe-save', n: '<b>Save Template</b>.', after: 800 },
+      { type: 'ui5-dialog[open] ui5-combobox[name="scenario"]', v: 'genai-optimizations', n: 'Scenario <b>genai-optimizations</b>...' },
+      { type: 'ui5-dialog[open] ui5-combobox[name="name"]', v: 'facility-json-template', n: '...name <b>facility-json-template</b>...' },
+      { type: 'ui5-dialog[open] ui5-combobox[name="version"]', v: '1.0.0', n: '...version <b>1.0.0</b>.' },
+      { click: 'ui5-dialog[open] .ok', n: 'Save.', after: 900 }],
+    4: [{ go: LPH('prompts'), n: 'Back in <b>Prompt Management</b>.' }, { click: { btn: 'Dismiss', dlg: true }, opt: true, after: 500 },
+      { at: { text: 'facility-json-template', sel: '.pm-tab tbody tr' }, n: 'The template: scenario genai-optimizations, version 1.0.0, managed <b>imperative</b>.' }],
+    5: [{ go: LPH('optimizations'), n: '<b>Optimizations</b>.' }, { click: { btn: 'Create' }, n: '<b>Create</b>.', after: 600 },
+      { click: 'ui5-dialog[open] .op-tcard[data-k="optimization"]', n: 'Task type <b>Prompt Optimization</b>.', after: 800 },
+      { click: '.op-tpl', n: '1. Select Test Input. <b>Baseline Prompt</b>.', after: 600 },
+      { click: () => [...document.querySelectorAll('ui5-dialog[open] tr[data-tid]')].find(r => { const n = r.querySelector('.pm-nm'); return n && n.textContent.trim() === 'facility-json-template'; }), n: '<b>facility-json-template</b> 1.0.0.', after: 500 },
+      { click: '.op-origin', n: '<b>Origin Model</b>: the model the prompt was written for. It gives the baseline score.', after: 700 },
+      { click: () => [...document.querySelectorAll('ui5-dialog[open] .mb-card')].find(c => /GPT-4o/.test(c.textContent) && !/mini/i.test(c.textContent)), n: '<b>GPT-4o</b>.', after: 500 },
+      { at: '.op-targets', n: '<b>Selected Models</b>: the models to adapt the prompt for.' },
+      { js: async () => { const el = document.querySelector('.op-targets'); if (el) el.dispatchEvent(new CustomEvent('value-help-trigger')); await new Promise(r => setTimeout(r, 600)); } },
+      { type: 'ui5-dialog[open] .lp-search', v: 'Gemini 2.5 Pro' }, { click: () => document.querySelector('ui5-dialog[open] tr[data-id]'), n: '<b>Gemini 2.5 Pro</b>.', after: 300 },
+      { click: 'ui5-dialog[open] .ok', after: 500 },
+      { click: '.op-ds', n: '<b>Select Dataset</b>.', after: 600 },
+      { click: { text: 'facility-train', sel: 'ui5-dialog[open] tr[data-id]' }, n: '<b>facility-train</b>.', after: 500 },
+      { type: '.op-file', v: 'facility-train.json', n: 'Dataset File <b>facility-train.json</b>.' },
+      { click: { btn: 'Next' }, n: '<b>Next</b>: 2. Select Metric.', after: 700 },
+      { click: { text: 'JSON_Match', sel: '.op-mcards.pick .op-mcard' }, n: '<b>JSON_Match</b>: a computed metric, does the JSON answer match the expected JSON?', after: 400 },
+      { click: { btn: 'Next' }, n: '<b>Next</b>: 3. Additional Configurations.', after: 700 },
+      { at: '.op-tom', n: 'The adapted template gets its own name, <b>facility-json-template-gemini-2_5-pro</b>, version 0.0.1. Few-shot prompting stays off.' },
+      { click: { btn: 'Review' }, n: '<b>Review</b>.', after: 700 },
+      { click: { btn: 'Create' }, n: '<b>Create</b>: the job starts at once.', after: 1000 }],
+    6: [{ go: LPH('executions'), n: '<b>ML Operations › Executions</b>: the job runs with <b>genai-optimizations_autogenerated</b>.' },
+      { until: () => { const j = poJob(); return !!j && /COMPLETED|DEAD|FAILED/.test(j.status); } },
+      { go: LPH('configs') }, { go: LPH('executions') },
+      { click: () => { const j = poJob(); return j && [...document.querySelectorAll('.ml-tab tbody tr')].find(r => r.textContent.includes(j.id)); }, n: '<b>Completed</b>. Open it.', after: 900 },
+      tabTo('logs'), { at: '.ml-tabs', n: '<b>Logs</b>: model mapping, prompt upload, the metric scores and the completed message.' }],
+    7: [{ go: LPH('prompts'), n: 'The optimizer saved the improved prompt as a template.' }, { click: { btn: 'Dismiss', dlg: true }, opt: true, after: 500 },
+      { click: { text: 'facility-json-template-gemini-2_5-pro', sel: '.pm-tab tbody tr' }, n: 'Open <b>facility-json-template-gemini-2_5-pro</b> 0.0.1 and compare it with your own prompt.', after: 900 },
+      { at: '.lp-head, h1', n: 'The adapted prompt: worded for Gemini 2.5 Pro, same variable <b>{{?input}}</b>.' }],
+    8: [{ go: LPH('optimizations'), n: '<b>Optimizations</b>, tab <b>Runs</b>.' },
+      { click: () => { const j = poJob(); const r = j && ((S.ai.op || {}).runs || []).find(x => x.jobId === j.id && !x.parent); return r && [...document.querySelectorAll('.op-rtab tbody tr')].find(t => t.textContent.includes(r.name)); }, n: 'The run of your job.', after: 900 },
+      { at: { text: 'Baseline Scores' }, n: '<b>Baseline Scores</b>: your template with GPT-4o. <b>Optimization Scores</b>: Gemini 2.5 Pro before and after, with a link to the adapted template.' }] };
+
+  /* ---------- prompt optimization for tool calling (BFCL), API Client path ---------- */
+  const F13 = '13_prompt_optimization_tools';
+  const sendIn = (folder, req, n, n2, wait) => [
+    { click: () => { const f = [...document.querySelectorAll('.ap-f')].find(x => x.textContent.includes(folder)); if (f && !document.querySelector(`.ap-r[data-req="${req}"]`)) f.click(); return document.querySelector(`.ap-r[data-req="${req}"]`) || f; }, n: `<b>${req}</b>.`, after: 400 },
+    { click: () => [...document.querySelectorAll(`.ap-r[data-req="${req}"]`)].pop(), after: 300 },
+    { click: '#apSend', n, after: wait || 1000 }, ...(n2 ? [{ at: '.ap-rb', n: n2 }] : [])];
+  const orchUrl = () => { const a = S.ai || {}; const d = (a.deployments || []).find(x => x.rg === 'default' && x.status === 'RUNNING' && ((a.configs || []).find(c => c.id === x.config) || {}).scenario === 'orchestration'); return d ? '{{ai_api_url}}/v2/inference/deployments/' + d.id : ''; };
+  const apicOrch = [...apicPrep.slice(0, 5),
+    { click: { btn: 'Fill', dlg: true }, n: 'Fill: the URLs, client ID and secret come from the key.', after: 500 },
+    { type: evVal('deployment_url'), v: orchUrl, n: '<b>deployment_url</b>: the URL of the orchestration deployment in <b>default</b>; the comparison at the end calls it.' },
+    { click: '#apEnvUse', n: '<b>Save and Activate</b>.', after: 600 },
+    { click: '#apSend', n: '<b>Send</b> get_token: the token goes into the environment for the other requests.', after: 900 }];
+  const bfFiles = [{ at: '#apSend', n: 'SAP has Bruno users run the notebook up to "Local files written." to get four files: train and test goldens, the tool list and the base prompt. MyBTP has them ready, made from <b>BFCL_v3_parallel_multiple_10tools.json</b> the same way.' }];
+  const upOne = (req, f) => [
+    ...sendIn(F13, req, '', '', 1).slice(0, 2),
+    { js: async () => { const inp = document.querySelector('#apBodyFile'); const txt = window.PY_FILE && PY_FILE(f); if (!inp || !txt) return; const dt = new DataTransfer(); dt.items.add(new File([txt], f, { type: 'application/json' })); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 600)); } },
+    { at: '.ap-file, #apBodyFileBtn', n: `Body <b>File / Binary</b>: <b>${f}</b>. The URL path default%2Fdatasets%2Fbfcl-optimizer%2F${f} has every / encoded.` },
+    { click: '#apSend', n: 'Send.', after: 900 }];
+  const bfUp = [...upOne('upload_train', 'bfcl_train.json'), ...upOne('upload_test', 'bfcl_test.json'), ...upOne('upload_tools', 'bfcl_tools.json'), ...upOne('upload_prompt_template', 'bfcl_prompt_template.json'),
+    { at: '.ap-rb', n: 'All four files are in the object store of the secret <b>default</b>, under datasets/bfcl-optimizer.' }];
+  const bfReg = [...sendIn(F13, 'register_artifact', 'Register the folder as dataset artifact <b>bfcl-optimizer-data</b> (scenario genai-optimizations). The script keeps its id in <b>bfcl_artifact_id</b>.'),
+    ...sendIn(F13, 'create_prompt_template', 'The base prompt <b>bfcl-tool-base</b> 0.0.1: just "You are a helpful assistant." and {{?question}}.', 'Created in the prompt registry.')];
+  const bfExec = cfgReq => [...sendIn(F13, cfgReq, 'The configuration: base prompt and model, the target model and the name of the optimized prompt, the metric, train and test files, and the input artifact.'),
+    ...sendIn(F13, 'create_execution', 'Start the optimization as an execution; its id goes into <b>bfcl_execution_id</b>.')];
+  const bfExecId = () => { const c = (S.apic && S.apic.cols || []).find(x => x.name === 'sap-ai-core-mybtp'); const e = c && (c.envs || c.environments || []).find(x => x.name === 'mybtp-practice'); const v = e && e.variables.find(x => x.name === 'bfcl_execution_id'); return v && v.value; };
+  const bfWait = [...sendIn(F13, 'get_execution', 'Ask for the status: <b>PENDING</b> or <b>RUNNING</b> at first.'),
+    { until: () => { const id = bfExecId(); const ex = id && ((S.ai.executions || []).find(x => x.id === id) || (window.ML && ML.jobsIn ? ML.jobsIn('*').find(x => x.id === id) : null)); return !ex || /COMPLETED|DEAD/.test(ex.status || ''); } },
+    { click: '#apSend', n: 'About twenty seconds later, send again: <b>COMPLETED</b>.', after: 1000 }];
+  const optName = custom => custom ? 'bfcl-tool-optimized-custom' : 'bfcl-tool-optimized-gemini25';
+  const optTpl = custom => (S.ai.templates || []).filter(t => t.name === optName(custom)).pop();
+  const bfRead = custom => [...sendIn(F13, 'list_prompt_templates', `List the templates of genai-optimizations: the optimizer added <b>${optName(custom)}</b>.`),
+    ...sendIn(F13, 'get_prompt_template', '', '', 400).slice(0, 2),
+    { type: '#apUrl', v: () => '{{ai_api_url}}/v2/lm/promptTemplates/' + ((optTpl(custom) || {}).id || ''), n: 'Paste its <b>id</b> into the URL.' },
+    { click: '#apSend', n: 'Send.', after: 1000 },
+    { at: '.ap-rb', n: 'spec.template: the new <b>system prompt</b> explains the JSON tool-call format, lists the ten tools and gives an example.' }];
+  const pasteSys = (req, custom) => ({ js: async () => { const ta = document.querySelector('#apBodyJson'); const t = optTpl(custom); const sys = t && (t.messages || []).find(m => m.role === 'system'); if (!ta || !sys) return; ta.value = ta.value.replace('<paste optimized system prompt here>', JSON.stringify(sys.content).slice(1, -1)); ta.dispatchEvent(new Event('input', { bubbles: true })); ta.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 400)); } });
+  const rbEnd = { js: async () => { const rb = document.querySelector('.ap-rb'); if (!rb) return; const t = rb.textContent; const i = t.indexOf('"choices"'); let el = rb; while (el && el.scrollHeight <= el.clientHeight + 4) el = el.parentElement; if (el && i > 0) el.scrollTop = el.scrollHeight * (i / t.length) - 40; await new Promise(r => setTimeout(r, 300)); } };
+  const bfCmp = custom => [...sendIn(F13, 'completion_base', 'The base prompt with gemini-2.5-pro through your orchestration deployment...', '', 1500), rbEnd, { at: '.ap-rb', n: '...answers in prose: no JSON a program could call.' },
+    ...sendIn(F13, 'completion_optimized', '', '', 400).slice(0, 2),
+    pasteSys('completion_optimized', custom), { at: '#apBodyJson', n: 'MyBTP pasted the optimized system prompt into the body (templating_module_config).' },
+    { click: '#apSend', n: 'Send.', after: 1500 }, rbEnd, { at: '.ap-rb', n: 'Now the answer is a JSON object keyed by tool name, for example <b>weather_forecast</b> with location, days and units.' }];
+  const bfPre = [...viewKey]; // step 1
+  const bfBase = custom => ({
+    path: 'bruno', pre: PREP,
+    0: bfPre, 1: [...ws(L.conn, 'default'), ...orchCheck], 2: [...osAdd('default', '', 'The dataset API writes into the object store of the secret named <b>default</b>.'), ...osShow('default')],
+    3: apicOrch, 4: bfFiles, 5: bfUp, 6: bfReg });
+  PR.SHOW['prompt-optimization-tool-calling'] = Object.assign(bfBase(false), {
+    intro: ['The API calls need the key.', 'The comparison runs through orchestration.', 'The dataset API needs the default secret.', 'SAP uses Bruno; MyBTP has the same requests in its API Client.', '', '', '', 'Metric JSON_Match.', '', '', ''],
+    7: bfExec('create_configuration'), 8: bfWait, 9: bfRead(false), 10: bfCmp(false) });
+  PR.SHOW['prompt-optimization-tool-calling-response-formatting'] = Object.assign(bfBase(false), {
+    intro: ['The API calls need the key.', 'The comparison runs through orchestration.', 'The dataset API needs the default secret.', 'SAP uses Bruno; MyBTP has the same requests in its API Client.', '', '', '', 'Metric JSON_Match.', '', '', '', 'A JSON schema forces the shape of the answer.'],
+    7: bfExec('create_configuration'), 8: bfWait, 9: bfRead(false), 10: bfCmp(false),
+    11: [...sendIn(F13, 'completion_response_format', '', '', 400).slice(0, 2), pasteSys('completion_response_format', false),
+      { at: '#apBodyJson', n: 'The same optimized prompt, plus <b>response_format</b> of type json_schema in the templating module.' },
+      { click: '#apSend', n: 'Send.', after: 1500 }, rbEnd, { at: '.ap-rb', n: 'The answer follows the schema exactly: <b>"location":"Tokyo","days":3</b>.' }] });
+  PR.SHOW['prompt-optimization-custom-metric'] = Object.assign(bfBase(true), {
+    intro: ['The API calls need the key.', 'The comparison runs through orchestration.', 'The dataset API needs the default secret.', 'SAP uses Bruno; MyBTP has the same requests in its API Client.', '', '', '', 'Your own LLM-as-a-judge metric.', '', '', '', ''],
+    7: [...sendIn(F13, 'get_metrics', 'The metrics there are: system ones like JSON_Match.'),
+      ...sendIn(F13, 'create_custom_metric', 'Your own metric <b>tool-call-accuracy</b>: gemini-2.5-pro judges each answer with a 5/3/1 rubric, evaluation steps and one example.', 'Created; its id goes into <b>custom_metric_id</b>.')],
+    8: bfExec('create_configuration_custom'), 9: bfWait, 10: bfRead(true), 11: bfCmp(true) });
 })();

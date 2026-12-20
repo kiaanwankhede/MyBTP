@@ -176,13 +176,13 @@
   async function run(slug) {
     const it = PR.items[slug]; const sc = PR.SHOW[slug]; if (!it || !sc) return;
     overlay(); RUN.stop = false;
-    PR.start(slug); document.body.classList.add('sm-demo'); PR.P.open = false; PR.draw(); await sleep(700); // guided: the steps panel stays closed unless the learner ticks Steps
+    PR.start(slug, sc.path); document.body.classList.add('sm-demo'); PR.P.open = false; PR.draw(); await sleep(700); // guided: the steps panel stays closed unless the learner ticks Steps
     if (sc.pre) { // what earlier tutorials made, done quickly without notes
       await note(null, `<b>Preparing the demo</b><p>This tutorial builds on ${sc.pre.map(([s0]) => `"${esc((PR.items[s0] || {}).title || s0)}"`).join(', ')}. MyBTP first does that part quickly in the demo copy.</p>`, 'step', 'Go');
       RUN.k = 0; RUN.n = 0; RUN.silent = true; bub.className = 'sm-bub step'; bub.innerHTML = '<div class="sm-n"><b>Preparing the demo…</b> One moment.</div>'; top(bub); bub.style.left = (innerWidth - bub.offsetWidth) / 2 + 'px'; bub.style.top = '60px';
-      for (const [s0, parts] of sc.pre) { const sc0 = PR.SHOW[s0] || {}; delete PR.P.items[s0]; PR.start(s0); PR.P.open = false; await sleep(600); // its onStart may prepare things (a dev space, files)
+      for (const [s0, parts] of sc.pre) { const sc0 = PR.SHOW[s0] || {}; delete PR.P.items[s0]; PR.start(s0, sc0.path); PR.P.open = false; await sleep(600); // its onStart may prepare things (a dev space, files)
         for (const pi of parts) for (const a of (sc0[pi] || [])) { if (RUN.stop) return; await act(a); } }
-      RUN.silent = false; delete PR.P.items[slug]; PR.start(slug); PR.P.open = false; PR.draw(); await sleep(500);
+      RUN.silent = false; delete PR.P.items[slug]; PR.start(slug, sc.path); PR.P.open = false; PR.draw(); await sleep(500);
     }
     const steps = PR.stepsOf(it, PR.P.items[slug]);
     // one count per Next: the start of each part plus every action that has a note
