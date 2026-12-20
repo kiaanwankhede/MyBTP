@@ -772,4 +772,90 @@
     7: [...sendIn(F13, 'get_metrics', 'The metrics there are: system ones like JSON_Match.'),
       ...sendIn(F13, 'create_custom_metric', 'Your own metric <b>tool-call-accuracy</b>: gemini-2.5-pro judges each answer with a 5/3/1 rubric, evaluation steps and one example.', 'Created; its id goes into <b>custom_metric_id</b>.')],
     8: bfExec('create_configuration_custom'), 9: bfWait, 10: bfRead(true), 11: bfCmp(true) });
+
+  /* ---------- inference observability and batch consumption: SAP's own collections in the API Client ---------- */
+  const selR = (req, n) => ({ click: () => [...document.querySelectorAll('.ap-r')].filter(r => r.dataset.req === req).pop(), n: n || `<b>${req}</b>.`, after: 400 });
+  const sendR = (req, n, n2, wait) => [selR(req), { click: '#apSend', n: n || 'Send.', after: wait || 1000 }, ...(n2 ? [{ at: '.ap-rb', n: n2 }] : [])];
+  const body = (from, to) => ({ js: async () => { const ta = document.querySelector('#apBodyJson'); if (!ta) return; ta.value = ta.value.split(from).join(typeof to === 'function' ? to() : to); ta.dispatchEvent(new Event('input', { bubbles: true })); ta.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 400)); } });
+  const sapCol = label => [{ go: '#/api-client', n: 'The <b>API Client</b> of MyBTP plays the role of Bruno.' },
+    { click: '#apColMenu', n: 'Collections <b>⋯</b>.', after: 500 },
+    { click: { menu: label }, n: `<b>${label}</b>: SAP's collection files, as they are in SAP's GitHub repository.`, after: 900 }];
+  const envFill = n => [{ click: '#apEnvCfg', n: 'Open the <b>environments</b>.', after: 600 },
+    { click: '#apEnvKey', n: n || '<b>Fill from a service key</b> with aicore-practice-key: URLs, client ID and secret.', after: 600 },
+    { click: { btn: 'Fill', dlg: true }, n: 'Fill.', after: 500 },
+    { click: '#apEnvUse', n: '<b>Save and Activate</b>.', after: 600 }];
+  const OBSC = 'FeedbackService Test';
+  const obsCfgId = () => ((S.ai.configs || []).filter(c => c.name === 'orchestration-config').pop() || {}).id || '';
+  const obsDep = () => (S.ai.deployments || []).filter(d => d.config === obsCfgId()).pop();
+  const setHdr = (req, name, v) => ({ js: async () => { const c = (S.apic.cols || []).find(x => x.name === OBSC); const it = c && c.items.find(i => i.name === req); const h = it && it.request.headers.find(x => x.name === name); if (h) { h.value = v; save(); render(); } await new Promise(r => setTimeout(r, 500)); } });
+  PR.SHOW['ai-core-genaihub-inference-observability'] = {
+    path: 'bruno', pre: PREP,
+    intro: ['The API calls need the key.', 'SAP\'s Bruno collection, opened in the API Client.', 'Inferences are stored in your own bucket.', 'Observability works through orchestration.', 'Three headers switch recording on.', '', 'Feedback is stored with the inference.', 'Labels group inferences.', 'Metadata mode keeps no prompts.', 'Delete by label.'],
+    0: viewKey,
+    1: [...sapCol("Open SAP's sample: Inference Observability"), selR('Get token', 'Request <b>Get token</b>.'),
+      ...envFill('<b>Fill from a service key</b>: ai_api_url ends with <b>/v2</b>, resource_group default, and the names SAP\'s requests use (AI_API, resource-group).'),
+      { click: '#apSend', n: 'Send <b>Get token</b>: its script stores the token.', after: 1000 }],
+    2: [selR('Create object store secret', '<b>Create object store secret</b>: name <b>inference-observability</b>, path prefix testing.'),
+      body('<S3_BUCKET_NAME>', 'genai-practice-bucket'), { at: '#apBodyJson', n: 'MyBTP replaced the placeholder with the bucket <b>genai-practice-bucket</b>.' },
+      { click: '#apSend', n: 'Send.', after: 1000 }, { at: '.ap-rb', n: '"secret has been created". A second send would answer 409.' }],
+    3: [...sendR('Create orchestration service configuration', 'A configuration <b>orchestration-config</b> for scenario and executable orchestration.'),
+      selR('Deploy orchestration service'), body('<CONFIGURATION_ID>', obsCfgId), { at: '#apBodyJson', n: 'Its <b>id</b> goes into the body in place of &lt;CONFIGURATION_ID&gt;.' },
+      { click: '#apSend', n: 'Deploy.', after: 1000 },
+      { until: () => { const d = obsDep(); return !!d && d.status === 'RUNNING'; } },
+      ...sendR('Check deployment status', 'A few seconds later: <b>Check deployment status</b>.', '<b>RUNNING</b>; the script stores <b>deploymentUrl</b>.')],
+    4: [selR('Call orchestration service'),
+      { at: '.ap-urlbar', n: 'Three headers switch observability on: <b>ai-inference-observability-persistence-mode: full</b>, a label <b>ext.ai.sap.com/test=true</b>, and <b>ai-object-store-secret-name: inference-observability</b>.' },
+      { click: '#apSend', n: 'Send.', after: 1500 }, { at: '.ap-rb', n: 'The answer; the response header <b>ai-inference-id</b> goes into <b>inferenceId</b>.' }],
+    5: [...sendR('Retrieve one inference', '<b>Retrieve one inference</b>.', 'Model, input and output tokens, latency and, in full mode, the request and response.'),
+      ...sendR('Retrieve all inferences', '<b>Retrieve all inferences</b> of the resource group.')],
+    6: [...sendR('Post feedback to an inference', 'Feedback <b>{"stars": 5}</b>.', '202 "feedback stored."'),
+      ...sendR('Get inference feedback', 'Read it back.', 'An inference keeps every feedback entry.')],
+    7: [...sendR('Post labels to an inference', 'Label <b>ext.ai.sap.com/medium = Mobile</b>.'),
+      ...sendR('Retrieve all inferences with label', 'Filter with <b>labelSelector</b>.', 'Only the labelled inference comes back.')],
+    8: [setHdr('Call orchestration service', 'ai-inference-observability-persistence-mode', 'metadata'), selR('Call orchestration service'),
+      { at: '.ap-urlbar', n: 'MyBTP changed the header to <b>metadata</b>.' }, { click: '#apSend', n: 'Send again.', after: 1500 },
+      ...sendR('Retrieve one inference', 'Retrieve it.', 'No request and no response this time: only the numbers.')],
+    9: [...sendR('Post a delete request', 'Delete everything labelled <b>medium = Mobile</b>: 202 with an id.'),
+      { pause: 4500 }, ...sendR('Get a single delete Request', 'A moment later the delete request is...', '...<b>COMPLETED</b>.'),
+      ...sendR('Retrieve all inferences', 'All inferences again.', 'The labelled one is gone; the metadata one stays.')] };
+
+  const lastBatch = () => (S.ai.batches || [])[(S.ai.batches || []).length - 1];
+  const batchDone = () => { const b = lastBatch(); return !!b && /COMPLETED|FAILED|CANCELLED/.test(b.status); };
+  const setVar = (col, name, v) => ({ js: async () => { const c = (S.apic.cols || []).find(x => x.name === col); const e = c && ((c.envs || []).find(x => x.uid === c.env) || (c.envs || [])[0]); if (!e) return; let x = e.variables.find(y => y.name === name); if (!x) e.variables.push(x = { name, value: '', enabled: true }); x.value = typeof v === 'function' ? v() : v; save(); render(); await new Promise(r => setTimeout(r, 400)); } });
+  const upB = (req, f) => [selR(req),
+    { js: async () => { const inp = document.querySelector('#apBodyFile'); const txt = window.PY_FILE && PY_FILE(f); if (!inp || !txt) return; const dt = new DataTransfer(); dt.items.add(new File([txt], f, { type: 'application/jsonl' })); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 600)); } },
+    { at: '.ap-file, #apBodyFileBtn', n: `Body <b>File / Binary</b>: <b>${f}</b>.` }, { click: '#apSend', n: 'Send.', after: 900 }];
+  const IN = 'ai://<object-store-secret-name>/<input-file-path>/<file-name>.jsonl', OUT = 'ai://<object-store-secret-name>/<output-folder-path>/';
+  PR.SHOW['ai-core-genaihub-batch-consumption'] = {
+    path: 'bruno', pre: PREP,
+    intro: ['The API calls need the key.', 'SAP\'s Bruno collection, opened in the API Client.', 'The batch service reads and writes through this secret.', 'One request per line.', 'SAP leaves the upload to any S3 tool; MyBTP uses AI Core\'s dataset API.', '', 'Batch jobs take minutes to hours in SAP AI Core; seconds here.', '', 'Text, images and structured output in one file.', ''],
+    0: viewKey,
+    1: [...sapCol("Open SAP's sample: Batch Consumption"),
+      { js: async () => { for (let i = 0; i < 8; i++) { const f = [...document.querySelectorAll('.ap-f')].find(x => /^\s*0\d - /.test(x.textContent) && x.querySelector('ui5-icon[name="slim-arrow-right"]')); if (!f) break; f.click(); await new Promise(r => setTimeout(r, 250)); } } },
+      { at: '.ap-side', n: 'Folders 01 to 04: token, secret, batch job, job management.' },
+      selR('Get Token', 'Request <b>Get Token</b>.'), ...envFill('<b>Fill from a service key</b>: also adds <b>AI_AUTH_URL</b>, the name SAP\'s Get Token uses.'),
+      { click: '#apSend', n: 'Send <b>Get Token</b>.', after: 1000 }],
+    2: [selR('Create Object Store Secret'), body('"default"', '"batch-consumption"'), body('<bucket-name>', 'genai-practice-bucket'), body('<s3-endpoint-url>', 's3.eu-central-1.amazonaws.com'), body('<region>', 'eu-central-1'),
+      { at: '#apBodyJson', n: 'MyBTP filled the placeholders: name <b>batch-consumption</b>, bucket <b>genai-practice-bucket</b>, endpoint and region.' },
+      { click: '#apSend', n: 'Send.', after: 1000 }, { at: '.ap-rb', n: '"secret has been created".' }],
+    3: [{ at: '.ap-side', n: 'SAP\'s two example files: <b>input-batch-text.jsonl</b> (three text requests) and <b>input-batch-mixed.jsonl</b> (text, images, structured output). Each line: custom_id, method, url /v1/chat/completions and a body for gpt-4.1.' }],
+    4: [...onlyIf(() => !(S.apic && S.apic.cols || []).some(c => c.name === 'sap-ai-core-mybtp'), [{ click: '#apColMenu', n: 'For the upload MyBTP uses its own sample collection: Collections <b>⋯</b>...', after: 500 }, { click: { menu: 'Add the MyBTP sample: SAP AI Core' }, n: '...<b>Add the MyBTP sample: SAP AI Core</b>.', after: 900 }]),
+      selR('get_token'), ...envFill(), { click: '#apSend', n: 'Send <b>get_token</b>.', after: 900 },
+      { click: () => { const f = [...document.querySelectorAll('.ap-f')].find(x => x.textContent.includes('14_batch_consumption')); return document.querySelector('.ap-r[data-req="upload_input_text"]') ? document.querySelector('.ap-side') : f; }, n: 'Folder <b>14_batch_consumption</b>.', after: 400 },
+      ...upB('upload_input_text', 'input-batch-text.jsonl'), ...upB('upload_input_mixed', 'input-batch-mixed.jsonl'),
+      { at: '.ap-rb', n: 'Both files are in the bucket under <b>batch_input/</b> of the secret batch-consumption.' }],
+    5: [selR('Create Batch Job', '<b>Create Batch Job</b>.'), body(IN, 'ai://batch-consumption/batch_input/input-batch-text.jsonl'), body(OUT, 'ai://batch-consumption/batch_output/'),
+      { at: '#apBodyJson', n: 'input.uri <b>ai://batch-consumption/batch_input/input-batch-text.jsonl</b>, output.uri <b>ai://batch-consumption/batch_output/</b>; type llm-native, azure-openai gpt-4.1.' },
+      { click: '#apSend', n: 'Send.', after: 1000 }, { at: '.ap-rb', n: '201, status <b>PENDING</b>; the script stores BATCH_ID.' }],
+    6: [...sendR('Check Batch Status', '<b>Check Batch Status</b>.', 'PENDING, PREPARING_INPUT, INPUT_PREPARED, IN_PROGRESS, PREPARING_OUTPUT...'),
+      { until: batchDone }, { click: '#apSend', n: 'Send again.', after: 1000 }, { at: '.ap-rb', n: '<b>COMPLETED</b>.' }],
+    7: [setVar('sap-ai-core-mybtp', 'batch_id', () => (lastBatch() || {}).id), ...sendR('get_output', 'MyBTP put the job id into <b>batch_id</b>. <b>get_output</b> reads output.jsonl.', 'One line per request: custom_id, the answer and its status code. Match by custom_id; the order is not guaranteed.')],
+    8: [selR('Create Batch Job'), body('input-batch-text', 'input-batch-mixed'), { at: '#apBodyJson', n: 'Now the mixed file.' },
+      { click: '#apSend', n: 'Send.', after: 1000 }, { until: batchDone }, ...sendR('Check Batch Status', 'Wait for it...', 'COMPLETED.'),
+      setVar('sap-ai-core-mybtp', 'batch_id', () => (lastBatch() || {}).id), ...sendR('get_output', 'Its output.', 'request-4 answers JSON that follows its response_format schema.'),
+      ...sendR('get_errors', 'And <b>get_errors</b>.', 'error.jsonl lists the lines that failed.')],
+    9: [...sendR('Create Batch Job', 'One more job...'), ...sendR('Cancel Batch Job', '...and <b>Cancel</b> it while it runs.'), { pause: 3000 },
+      ...sendR('Check Batch Status', 'Its status...', '...<b>CANCELLED</b>.'),
+      ...sendR('Get Batch Details', '<b>Get Batch Details</b>.'), ...sendR('List Batch Jobs', '<b>List Batch Jobs</b>: all your jobs.'),
+      ...sendR('Delete Batch Job', '<b>Delete Batch Job</b>.', 'Deleted.')] };
 })();
