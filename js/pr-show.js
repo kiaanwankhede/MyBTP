@@ -101,6 +101,8 @@
     if (el.tagName === 'UI5-MENU-ITEM') { const m = el.closest('ui5-menu'); m.dispatchEvent(new CustomEvent('item-click', { detail: { item: el, text: el.getAttribute('text') } })); return; }
     if (el.tagName === 'UI5-LI') { const l = el.closest('ui5-list'); [...l.querySelectorAll('ui5-li')].forEach(x => { x.selected = x === el; }); l.dispatchEvent(new CustomEvent('selection-change', { detail: { selectedItems: [el] } })); l.dispatchEvent(new CustomEvent('item-click', { detail: { item: el } })); return; }
     if (el.tagName === 'UI5-CHECKBOX' || el.tagName === 'UI5-SWITCH') { el.checked = !el.checked; el.dispatchEvent(new Event('change', { bubbles: true })); return; }
+    if (el.tagName === 'UI5-SEGMENTED-BUTTON-ITEM') { const g = el.closest('ui5-segmented-button'); [...g.querySelectorAll('ui5-segmented-button-item')].forEach(x => { x.selected = x === el; }); g.dispatchEvent(new CustomEvent('selection-change', { bubbles: true, detail: { selectedItems: [el], selectedItem: el } })); return; }
+    if (el.tagName === 'UI5-SLIDER') { el.value = el._to != null ? el._to : el.min; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return; }
     if (el.tagName === 'UI5-RADIO-BUTTON') { el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); return; }
     const inner = el.shadowRoot && el.shadowRoot.querySelector('button, [role="button"]'); (inner || el).click();
   }

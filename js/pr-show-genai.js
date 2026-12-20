@@ -254,4 +254,131 @@
   slm[12] = [...apicPrep.slice(0, 6), { type: evVal('ollama_model'), v: 'llava-phi3', n: '<b>ollama_model</b> = <b>llava-phi3</b>: a small vision language model (SLM) instead of gemma:2b.' }, ...apicPrep.slice(6)];
   PR.SHOW['ai-core-custom-slm'] = { pre: PREP, intro: ['The API calls need the key.', '', 'The image is built in the dev space.', 'The same Ollama server as for the LLM tutorial.', '', '', '', 'SAP AI Core pulls the image with these credentials.', '', 'The application syncs the template.', '', 'The deployment runs your container.', 'This time the model is llava-phi3.', '', '', ''], ...slm };
   PR.SHOW['ai-core-custom-llm'] = { pre: PREP, intro: ['The API calls need the key.', '', 'The image is built in the dev space.', 'Ollama in a container.', '', '', '', 'SAP AI Core pulls the image with these credentials.', '', 'The application syncs the template.', '', 'The deployment runs your container.', '', '', '', '', ''], ...ollamaParts('ai-core-custom-llm', 'gemma:2b') };
+
+  /* ---------- Orchestration (Generative AI Hub › Orchestration) ---------- */
+  const CV = 'John Doe, 1234 Data St, San Francisco, (123) 456-7890, johndoe@email.com. Data Scientist with 3+ years of experience in Python, SQL and machine learning. Led a churn model that cut customer loss by 12 percent. I hate people who are dishonest and unreliable. I hate being stuck in a routine.';
+  const SUP = 'Betreff: Bestellung 1234567890 verspätet. Mein Name ist John Johnson, Telefon +1 505802 2172, john.johnson@example.com. Wann kommt meine Lieferung?';
+  const sliders = (sec, v) => ({ js: async () => { document.querySelectorAll(sec + ' .oe-fsl').forEach(sl => { if (sl.disabled) return; sl.value = v; sl.dispatchEvent(new Event('input')); sl.dispatchEvent(new Event('change')); }); await new Promise(x => setTimeout(x, 500)); } });
+  const modOn = (k, n) => ({ click: `.oe-mi[data-k="${k}"] ui5-switch`, n, after: 600 });
+  const oeOpen = [
+    { go: LPH('orchestration'), n: '<b>Generative AI Hub › Orchestration</b>: one workflow of modules around the model call.' },
+    { click: { btn: 'Create' }, n: '<b>Create</b> opens an empty orchestration configuration in the editor.', after: 800 },
+    { click: { btn: 'Create', dlg: true }, opt: true, after: 700 },
+    { at: '.oe-mods', n: 'The modules in their order: Grounding, Templating, Data Masking, Input Filtering, Model Configuration, Output Filtering, Translation. Prompt Template and Model Configuration are always on.' }];
+  const userMsg = (text, v, val, why) => [
+    { type: '.oe-blk[data-i="0"] .oe-text', v: text, n: why },
+    { type: `.oe-vtab ui5-input[data-v="${v}"]`, v: val, n: `<b>{{?${v}}}</b> became a variable; its <b>default value</b> is used when nothing else is passed.` }];
+  const sysMsg = text => [
+    { click: '.oe-addb', n: '<b>Add Message</b>.', after: 500 },
+    { click: '.oe-blk[data-i="1"] ui5-segmented-button-item[data-r="system"]', n: 'Make it a <b>System</b> message: rules for the model.', after: 500 },
+    { type: '.oe-blk[data-i="1"] .oe-text', v: text, n: 'The instruction.' }];
+  const advOn = { click: '.oe-adv', n: '<b>Advanced</b> ON shows the optional modules with their switches.', after: 600 };
+  const runOe = [
+    { at: '.oe-test', n: '<b>Orchestration Test Run</b>: the variables with their values.' },
+    { click: '#oeRun', n: '<b>Run</b> sends the workflow to the orchestration deployment of the resource group.', after: 3500 },
+    { at: '.oe-test', n: 'The <b>Result</b>: each module in green, then the answer of the model.' }];
+  const saveOe = name => [
+    { click: '.oe-save', n: '<b>Save</b> stores the configuration in the orchestration registry.', after: 700 },
+    { type: 'ui5-dialog[open] ui5-input[name="name"]', v: name, n: `Name <b>${name}</b>.` },
+    { type: 'ui5-dialog[open] ui5-combobox[name="scenario"]', v: 'orchestration', n: 'Scenario <b>orchestration</b>; the version starts at 0.0.1.' },
+    { click: 'ui5-dialog[open] .ok', n: 'Save.', after: 900 }];
+  const consV1 = {
+    intro: ['', 'Onboarding creates an orchestration deployment.', '', 'A template with a variable.', '', '', '', '', '', ''],
+    0: ws('aicore-conn', L.rg),
+    1: [{ go: LPH('deployments'), n: '<b>ML Operations › Deployments</b>.' }, { at: { text: 'defaultOrchestrationConfig', sel: 'tr' }, n: 'The orchestration deployment is RUNNING: every orchestration call of this resource group goes through it.' }],
+    2: oeOpen,
+    3: userMsg("Here is a candidate's resume: {{?candidate_resume}}", 'candidate_resume', CV, 'In <b>Templating</b>, the <b>User</b> message. <b>{{?candidate_resume}}</b> is a placeholder.'),
+    4: sysMsg('You are a helpful AI assistant for HR. Summarize the following CV in 10 sentences, focusing on qualifications, work experience and achievements. Include personal contact information, organizational history and personal interests.'),
+    5: [advOn, modOn('fin', '<b>Input Filtering</b> ON: checks the prompt before the model sees it.'),
+      { click: '#oe-sec-fin .oe-fall[data-t="az"]', n: '<b>Azure Content Safety</b>: select all four categories (Hate, Self-Harm, Sexual, Violence).', after: 500 },
+      sliders('#oe-sec-fin', 0), { at: '#oe-sec-fin', n: 'Each slider to the left: <b>Allow Safe, Block Low, Medium and High</b>, the strictest setting.' }],
+    6: [{ at: '#oe-sec-model', n: '<b>Model Configuration</b>: the model and its parameters. Any model that the orchestration deployment offers works, for example GPT-4o mini.' }],
+    7: [modOn('fout', '<b>Output Filtering</b> ON: checks the answer before you get it.'),
+      { click: '#oe-sec-fout .oe-fall[data-t="az"]', opt: true, after: 500 },
+      sliders('#oe-sec-fout', 0), { at: '#oe-sec-fout', n: 'The same four categories, also at the strictest level.' }],
+    8: runOe,
+    9: saveOe('resume-summary'),
+  };
+  PR.SHOW['ai-core-orchestration-consumption'] = consV1;
+  PR.SHOW['ai-core-orchestration-consumption-v2'] = { intro: consV1.intro, 0: consV1[0], 1: consV1[1], 2: oeOpen,
+    3: userMsg("Here is a candidate's resume: {{?candidate_resume}}", 'candidate_resume', CV, 'The <b>User</b> message with the placeholder <b>{{?candidate_resume}}</b>.'),
+    4: sysMsg('You are a helpful AI assistant for HR. Summarize the following CV in 10 sentences, focusing on qualifications, work experience and achievements.'),
+    5: [{ at: '#oe-sec-model', n: '<b>Model Configuration</b>: pick the model; in v2 the modules are a list of steps in one config.' }],
+    6: runOe, 7: saveOe('resume-summary-v2') };
+  const optParts = (save) => ({
+    0: ws('aicore-conn', L.rg),
+    1: oeOpen,
+    2: userMsg('Please analyze the sentiment of the following support request: {{?support_text}}', 'support_text', SUP, 'The <b>User</b> message: a support request in German with personal data.'),
+    3: sysMsg('You are a customer support assistant. Return positive, neutral or negative with a one-line reason.'),
+    4: [advOn, modOn('mask', '<b>Data Masking</b> ON: personal data is replaced before the model sees it. Mode <b>Anonymize</b>.'),
+      ...['profile-email', 'profile-org', 'profile-person', 'profile-phone', 'profile-username-password'].map((k, i) => ({ click: `.oe-mck[data-k="${k}"]`, n: i ? '' : 'Select the entity types to mask: e-mail, organization, person, phone, and user name and password.', after: 250 }))],
+    5: [modOn('tin', '<b>Input Translation</b> ON: the prompt is translated before the model call.'),
+      ...lang('tin', 'src', 'German', 'German', 'Source <b>German</b>.'), ...lang('tin', 'tgt', 'English', 'English', 'Target <b>English</b>.'),
+      modOn('tout', '<b>Output Translation</b> ON: the answer goes back to German.'),
+      ...lang('tout', 'src', 'English (United', 'English (United States)', 'Source <b>English (United States)</b>.'), ...lang('tout', 'tgt', 'German', 'German', 'Target <b>German</b>.')],
+    6: [modOn('fin', '<b>Input Filtering</b> ON.'),
+      { click: '#oe-sec-fin .oe-fall[data-t="az"]', n: '<b>Azure Content Safety</b>: all four categories at the default level.', after: 500 },
+      { js: async () => { const t = document.querySelector('#oe-sec-fin ui5-tab[data-t="lg"]'); if (t) t.closest('ui5-tabcontainer').dispatchEvent(new CustomEvent('tab-select', { detail: { tab: t } })); await new Promise(x => setTimeout(x, 500)); } },
+      { click: '#oe-sec-fin .oe-fall[data-t="lg"]', n: '<b>Llama Guard 3</b>: a second filter with 14 categories. Select all.', after: 500 }],
+    7: [{ at: '#oe-sec-model', n: '<b>Model Configuration</b>: the model of the run.' }, modOn('fout', '<b>Output Filtering</b> ON.'), { click: '#oe-sec-fout .oe-fall[data-t="az"]', opt: true, after: 500 }, { at: '#oe-sec-fout', n: 'Azure Content Safety on the answer as well.' }],
+    8: runOe,
+    ...(save ? { 9: saveOe('support-sentiment') } : {}),
+  });
+  function lang(k, f, q, name, n) { return [
+    { click: `.oe-lang[data-k="${k}"][data-f="${f}"]`, after: 500 },
+    { type: 'ui5-dialog[open] .lq', v: q },
+    { click: { li: name }, n, after: 500 }]; }
+  PR.SHOW['ai-core-orchestration-consumption-opt'] = { intro: [], ...optParts(false) };
+  PR.SHOW['ai-core-orchestration-consumption-opt-v2'] = { intro: [], ...optParts(true) };
+
+  /* ---------- prompt registry: a template file in Git, synced by an application ---------- */
+  const PRJ = '/home/user/projects/aicore-pipelines', GH = 'practice-learner';
+  const TPL1 = 'name: multi_task\nversion: 1.1.1\nscenario: multi-task-processing\nspec:\n  template:\n    - role: "system"\n      content: "{{ ?instruction }}"\n    - role: "user"\n      content: "Take {{ ?user_input }} from here"\n  defaults:\n    instruction: "default instruction"\n    user_input: "default user input"\n  additionalFields:\n    isDev: true\n';
+  const TPL2 = 'name: multi_task\nversion: 1.1.2\nscenario: multi-task-processing\nspec:\n  template:\n    - role: "system"\n      content: "Turn the short notes you get into one clear, detailed paragraph."\n    - role: "user"\n      content: "{{ ?input_text }}"\n  defaults:\n    input_text: "AI Core: runs training and serving, scales on Kubernetes"\n';
+  const appSynced = name => () => { const ap = (S.ai.apps || []).find(x => x.name === name); return !!ap && !ap.syncing && !!ap.sync; };
+  const pickTpl = ver => [
+    { click: '.oe-seltpl', n: '<b>Select Template</b> loads a template of the prompt registry into Templating.', after: 600 },
+    { click: () => [...document.querySelectorAll('ui5-dialog[open] tr')].find(r => r.textContent.includes('multi_task') && r.textContent.includes(ver)), n: `<b>multi_task ${ver}</b>.`, after: 500 },
+    { click: () => [...document.querySelectorAll('ui5-dialog[open] ui5-button')].find(b => b.textContent.trim() === 'Select'), opt: true, after: 600 },
+    { at: '.oe-blk[data-i="0"]', n: 'Its messages are now in the template, with their variables.' }];
+  PR.SHOW['ai-core-genaihub-prompt-registry'] = {
+    intro: ['', 'A declarative template is a YAML file in Git.', 'SAP AI Core reads Git repositories you add.', 'An application syncs one folder.', '', 'The file names its scenario.', 'Declarative templates are read-only in the UI.', 'Use the template in an orchestration workflow.', '', 'A new version is a new commit.', ''],
+    0: ws('aicore-conn', L.rg),
+    1: [...space(), { term: `mkdir -p ${PRJ}/LearningScenarios`, cwd: '/home/user/projects' }, { term: `cd ${PRJ}`, n: 'A folder <b>aicore-pipelines</b> for the Git repository.' },
+      { file: PRJ + '/LearningScenarios/multi_task.prompttemplate.ai.sap.yaml', v: TPL1, n: 'The file name must end in <b>.prompttemplate.ai.sap.yaml</b>. <b>name</b>, <b>version</b> and <b>scenario</b> identify the template; <b>spec</b> holds the messages with variables and their defaults.' },
+      { term: 'git init' }, { term: 'git add .' }, { term: 'git commit -m "Add multi_task template"', n: 'Commit the file.' },
+      { term: `git remote add origin https://github.com/${GH}/aicore-pipelines.git` }, { term: 'git push -u origin main', n: '<b>git push</b> to your GitHub repository.' }],
+    2: [{ go: LPH('git'), n: '<b>SAP AI Core Administration › Git Repositories</b>.' },
+      { click: { btn: 'Add' }, n: '<b>Add</b>.', after: 600 },
+      { type: 'ui5-dialog[open] [data-f="url"]', v: `https://github.com/${GH}/aicore-pipelines`, n: 'The URL of your repository.' },
+      { type: 'ui5-dialog[open] [data-f="name"]', v: 'my-prompts', n: 'A name for it.' },
+      { type: 'ui5-dialog[open] [data-f="user"]', v: GH, n: 'Your GitHub user...' },
+      { type: 'ui5-dialog[open] [data-f="tok"]', v: 'ghp_practice_token_1234', n: '...and a personal access token as password.' },
+      { click: 'ui5-dialog[open] ui5-button.ok', n: 'Add. Onboarding takes a few seconds.', after: 800 },
+      { until: () => ((S.ai.gitRepos || []).find(r => r.name === 'my-prompts') || {}).status === 'COMPLETED' }],
+    3: [{ go: LPH('apps'), n: '<b>Applications</b>.' }, { click: { btn: 'Create' }, n: '<b>Create</b>.', after: 600 },
+      { type: 'ui5-dialog[open] [data-f="name"]', v: 'learning-scenarios-practice', n: 'Name <b>learning-scenarios-practice</b>.' },
+      { pick: 'ui5-dialog[open] ui5-select[data-f="repo"]', v: `${GH}/aicore-pipelines`, n: 'Your repository.' },
+      { type: 'ui5-dialog[open] [data-f="path"]', v: 'LearningScenarios', n: 'Path <b>LearningScenarios</b>; revision <b>HEAD</b> means the newest commit.' },
+      { click: 'ui5-dialog[open] ui5-button.ok', n: 'Create.', after: 900 }],
+    4: [{ until: appSynced('learning-scenarios-practice') },
+      { click: { text: 'learning-scenarios-practice', sel: '.aa-tile' }, n: 'Open the application.', after: 800 },
+      { at: { text: 'PromptTemplate', sel: 'tr' }, n: 'Synced and Healthy: the resource <b>multi_task</b> of kind <b>PromptTemplate</b>. <b>Sync</b> would start a sync at once instead of waiting about 3 minutes.' }],
+    5: [{ go: LPH('scenarios'), n: '<b>ML Operations › Scenarios</b>.' }, { at: { text: 'multi-task-processing', sel: 'tr' }, n: '<b>multi-task-processing</b>, the scenario of your file. It has no executables, only templates.' }],
+    6: [{ go: LPH('prompts') }, { click: { btn: 'Dismiss', dlg: true }, opt: true, after: 500 },
+      { at: { text: 'multi_task', sel: 'tr' }, n: '<b>Prompt Management › Templates</b>: multi_task 1.1.1, marked <b>declarative</b>. You change it in Git only.' }],
+    7: [...oeOpen, ...pickTpl('1.1.1'), advOn,
+      modOn('mask', '<b>Data Masking</b> ON.'), { click: '.oe-mck[data-k="profile-person"]', n: 'Person names...', after: 250 }, { click: '.oe-mck[data-k="profile-org"]', n: '...and organizations.', after: 250 },
+      modOn('fin', '<b>Input Filtering</b> ON.'), { click: '#oe-sec-fin .oe-fall[data-t="az"]', n: 'Azure Content Safety: select all, at the default level (Allow Safe and Low, Block Medium and High).', after: 500 },
+      modOn('fout', '<b>Output Filtering</b> ON.'), { click: '#oe-sec-fout .oe-fall[data-t="az"]', opt: true, after: 500 },
+      { at: '#oe-sec-model', n: 'Pick a model in <b>Model Configuration</b>.' }],
+    8: [{ type: '.oe-vtab ui5-input[data-v="instruction"]', v: 'Give a short explanation of SAP AI Core and its main functions.', n: '<b>instruction</b>: the task for the model.' },
+      { type: '.oe-vtab ui5-input[data-v="user_input"]', v: 'What can SAP AI Core do?', n: '<b>user_input</b>: the question.' }, ...runOe],
+    9: [...space(), { file: PRJ + '/LearningScenarios/multi_task.prompttemplate.ai.sap.yaml', v: TPL2, n: 'Same name and scenario, version <b>1.1.2</b>, and a new task: turn short notes into a paragraph.' },
+      { term: 'git add .', cwd: PRJ }, { term: 'git commit -m "multi_task 1.1.2: text expansion"' }, { term: 'git push', n: 'Push the new version.' },
+      { go: LPH('apps') }, { click: { text: 'learning-scenarios-practice', sel: '.aa-tile' }, after: 700 },
+      { click: '.aa-sync', n: '<b>Sync</b> now.', after: 800 }, { until: appSynced('learning-scenarios-practice') },
+      { at: { text: 'PromptTemplate', sel: 'tr' }, n: 'Both versions are in the registry now.' }],
+    10: [...oeOpen, ...pickTpl('1.1.2'), ...runOe],
+  };
 })();
