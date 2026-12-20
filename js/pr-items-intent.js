@@ -12,7 +12,9 @@
 
   /* def: name, intent, mode 'quick'|'ideate'|'either', prof (JWD profile key), type, via 'tile'|'prompt',
      answers [[question, answer]], tries [[prompt, re]], testing, deploy, about, use, extra (more steps), afterCreate */
+  PR.INTENT = {}; // the definitions, also for the Show me scripts (pr-show-jstudio.js)
   PR.intentTut = (slug, def) => {
+    PR.INTENT[slug] = def;
     const type = def.type || 'Agent'; const tile = def.via !== 'prompt';
     const sol = e => (def.via === 'prompt' ? e.prof === def.prof && e.type === type : same(e.sol, def.name) && (!def.prof || e.prof === def.prof));
     const ev = step => x => x.did('jw-sol', e => e.step === step && sol(e));
@@ -120,6 +122,7 @@
   // Data product with the Data Product Creation Agent, then SAP's pre-deployed billing agent
   const BDC_PROMPT = 'Create a data product combining Sales Orders and Billing Documents to create a real-time Order-to-Cash data foundation that protects revenue, accelerates cash flow, and eliminates manual reporting.';
   const dp = st => x => x.did('jw-sol', e => e.step === st && e.type === 'Data Product');
+  PR.IBD_TXT = { BDC_PROMPT }; // prompt texts, also for the Show me scripts
   PR.tut('joule-studio-bdc-agent-create', {
     about: 'Joule Studio\'s Data Product Creation Agent builds a derived data product in SAP Business Data Cloud from the Sales Order and Billing Document data products. Then you try the pre-deployed "Billing completeness and revenue recognition agent" that analyses it.',
     use: [['Prompt', 'the prompt in step 1 (in the Develop chat box)'], ['Mode', 'Quick Create'], ['Formation', m('Order-to-Cash')], ['Agent to test', m('Billing completeness and revenue recognition agent') + ' (already deployed in MyBTP)']],
@@ -137,6 +140,7 @@
   // Instruction extension for the Journal Entry Agent (behind the Financial Closing Assistant)
   const JE_DISC = 'Please create an agent extension. The extension should add the following CRITICAL instruction that must be followed: PUT DISCLAIMER: This is an AI-generated response when responding back to the user.';
   const JE_45 = 'Before processing any journal entry, check if any line item amount exceeds €45. If it does, pause and ask the user for explicit approval before continuing. Once approved, validate the uploaded journal entry proposal against historical journal entry posting patterns in SAP S/4HANA Cloud Public Edition. To do this, query the Universal Journal through the MCP tool to retrieve historical posting data. For each line item, compare the combination of Company Code, G/L Account, Cost Center, Profit Center, and Segment with previously posted journal entries. Tag each line as Commonly Used, Rare Pattern or No Historical Match. Once validation is complete, generate a local HTML summary file and open it automatically in the browser.';
+  Object.assign(PR.IBD_TXT, { JE_DISC, JE_45 });
   const jeExt = st => x => x.did('jw-sol', e => e.step === st && same(e.sol, 'Journal Entry Extension') && /disclaimer/i.test(e.intent || ''));
   PR.tut('create-agent-extension', {
     about: 'First you run the standard Journal Entry Agent through the Financial Closing Assistant in Joule Work (a proposal from an Excel file, no extra checks). Then you add an instruction extension to that agent with intent-based development, and finally try a four-layer extension (€45 approval, history check over MCP, summary).',
@@ -209,6 +213,7 @@
   // IBD from a coding agent: jl CLI + opencode in a terminal (SAP uses VS Code; MyBTP uses the BAS terminal)
   const SD = '/home/user/projects/supplier-agent'; const SDI = 'I am a procurement manager at a manufacturing company using SAP S/4HANA Public Cloud. Our key supplier in Taiwan has just announced a production halt due to a factory fire starting today. I need an agent that: 1. Retrieves all open purchase orders and scheduling agreements linked to affected suppliers in SAP S/4HANA 2. Scores each item HIGH / MEDIUM / LOW based on delivery proximity, open value, and geographic overlap. Rules the agent must follow: - Every output must be labeled [Confirmed Fact], [Assumption], or [Recommendation]';
   const BASDS = '#/bas/manager';
+  Object.assign(PR.IBD_TXT, { SD, SDI });
   PR.tut('build-a-supplier-disruption-response-agent-on-sap', {
     about: 'Intent-based development without the browser: the Joule Studio CLI (jl) and a coding agent (opencode) in a terminal run the same intent → PRD → specification → code flow, then deploy the agent to Joule Studio. SAP uses VS Code on a lab desktop; in MyBTP you use the terminal of your Business Application Studio dev space.',
     use: [['Dev space', `${m('MyDevSpace')} in Business Application Studio (any running dev space works)`], ['Working folder', `${m(SD)} (create it with mkdir, then cd into it)`], ['Coding agent', m('opencode')], ['Sign-in URL', 'Joule Work › your user (bottom left) › Settings › Develop › CLI Authorization'], ['Agent folder', m('assets/supplier-disruption-agent')]],

@@ -60,6 +60,14 @@
     // a dialog opened later sits above the overlay in the top layer: lift the overlay again
     let nd = 0; setInterval(() => { const k = document.querySelectorAll('ui5-dialog[open]').length; if (k > nd) { top(bar); if (bub.matches(':popover-open')) top(bub); } nd = k; }, 300);
   }
+  // scroll el to the top of its scroll area, just below the Show me bar
+  async function toTop(el) {
+    try { el.scrollIntoView({ block: 'start' }); } catch (e) { return; }
+    let p = el.parentElement; while (p && p !== document.body && !(p.scrollHeight > p.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(p).overflowY))) p = p.parentElement;
+    const gap = Math.max(0, 70 - (p && p !== document.body ? p.getBoundingClientRect().top : 0));
+    if (p && p !== document.body) p.scrollTop = Math.max(0, p.scrollTop - gap); else window.scrollBy(0, -gap);
+    await sleep(150);
+  }
   const rectOf = el => { let r = el.getBoundingClientRect(); if (!r.width && !r.height && el.parentElement) r = el.parentElement.getBoundingClientRect(); return r; };
   async function moveTo(el) {
     if (!el) return;
@@ -71,6 +79,7 @@
   // show the note next to el (or at the top when el is null) and wait for Next / auto-play
   function note(el, html, kind, nextLabel) {
     return new Promise(res => {
+      if (typeof html === 'function' && !RUN.silent) { try { html = html() || '…'; } catch (e) { html = '…'; } } // a note made when it shows (e.g. the question Joule asks)
       if (!html || RUN.silent) { res(); return; }
       RUN.k++; const c = bar && bar.querySelector('#smCount'); if (c) c.textContent = `Step ${RUN.k} of ${RUN.n}`;
       bub.className = 'sm-bub ' + (kind || '');
@@ -170,6 +179,7 @@
     if (!el && a.click && a.click.menu && RUN.last) { click(RUN.last); await sleep(600); el = await wait(a.click, 4000); }
     if (!el && a.opt) { if (a.n && !RUN.silent) RUN.n--; return; } // optional: only when it is there (a notice that shows once)
     if (!el) { await note(null, `<b>MyBTP could not find the next element</b> (${esc(JSON.stringify(a.at || a.click || a.type || a.pick))}). Do this part yourself, or Exit demo.`); return; }
+    if (a.top && !RUN.silent) await toTop(typeof a.top === 'function' ? a.top() || el : el); // a heading: show the section below it
     await moveTo(el);
     if (a.click) { await note(el, a.n, 'act'); if (RUN.stop) return; RUN.last = el; click(el); await sleep(a.after || 700); }
     else if (a.type) { await type(el, val(a.v)); await sleep(200); await note(el.isConnected ? el : await wait(a.type, 1500) || el, a.n, a.submit ? 'act' : '', a.submit ? 'Send' : ''); if (a.submit && el.closest('form')) { el.closest('form').requestSubmit(); await sleep(a.after || 700); } }

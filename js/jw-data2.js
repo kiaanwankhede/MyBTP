@@ -420,6 +420,22 @@
     },
   });
 
+  /* ---------- Journal Entry Agent extensions (create-agent-extension) ---------- */
+  D.add('jeext', {
+    re: /journal entry extension|put disclaimer|exceeds €\s?45/i,
+    title: 'Journal Entry Agent Extension', short: 'company rules for the SAP-delivered Journal Entry Agent',
+    problem: 'The standard Journal Entry Agent turns a file into a journal entry proposal without company rules: no label on AI-generated answers, no approval limit, no comparison with earlier postings and no summary afterwards.',
+    context: 'Journal entries belong to "Record to Report" in SAP\'s reference business architecture. The Journal Entry Agent works with the journal entry APIs of SAP S/4HANA Cloud Public Edition and is called through the Financial Closing Assistant in Joule.',
+    goals: [['Rule applied', 'Every response of the Journal Entry Agent follows the added instruction.'], ['Agent unchanged', 'The SAP-delivered agent stays as it is: the extension is declarative (extension.yaml).'], ['Traceable', 'The instruction is versioned with the extension and visible in the Design view.']],
+    proc: ['Record to Report', [['Close the books (generic)', [['Manage general ledger', ['General Ledger Accounting', 'Journal Entry Processing']]]]]],
+    fit: [['Add a rule to every answer', 'Journal Entry Agent (SAP-delivered), extension point Instruction', '', '', '', '', 'No'], ['Compare with earlier postings', 'Journal Entry Agent, extension point MCP Server', 'sap.s4:apiResource:API_JOURNALENTRYITEMBASIC_SRV:v1', '', '', '', 'Partly'], ['Pause for approval before processing', 'Pre-hook (not offered by this agent)', '', '', '', '', 'Yes']],
+    fitPct: 90, sol: 'Instruction extension for the Journal Entry Agent', solDesc: 'Agent Extension: a declarative extension.yaml that adds instructions (and, where the agent offers it, MCP servers) to the default capability of the Journal Entry Agent.',
+    qs: [{ q: 'What is the business reason for this extension?', multi: true, opts: ['Compliance: AI-generated content must be labelled', 'Audit: every response must be traceable', 'Trust: users must see when a response is AI-generated', 'Other (type it in the chat)'] },
+      { q: 'Should the instruction apply to every response of the agent?', chips: true, opts: ['Yes, to every response', 'Only to journal entry proposals', 'Only to responses that contain amounts'] }],
+    tools: [], base: 'Journal Entry Agent', mcpExt: 'Journal Entry Line Items MCP Server', tests: 12, owner: 'General Ledger Accounting',
+    prompts: ['@Financial Closing Assistant Create Journal Entry Proposal from File'],
+  });
+
   // a pre-deployed solution for the Test step of joule-studio-bdc-agent-create (SAP's Agent Lab has it ready)
   D.seed2 = () => {
     const js = S.js; if (js.seeded2 || !window.JW || !JW._) return; js.seeded2 = 1; const X = JW._;
