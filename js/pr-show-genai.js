@@ -152,4 +152,106 @@
     3: [{ term: () => { const k = KEY(); return `curl -X POST '${String(k.url).replace(/\/oauth\/token$/, '')}/oauth/token?grant_type=client_credentials' -u '${k.clientid}:${k.clientsecret}'`; }, cwd: DIR, n: 'Ask the token server of the key for a token: <b>client credentials</b> grant, with client ID and secret as user and password.', n2: 'The answer holds <b>access_token</b>, valid for 12 hours. The next commands send it as <b>Authorization: Bearer</b>.' }],
     ...Object.fromEntries(G4.map(([q, f, what], i) => [4 + i, [{ term: curl(q, f), cwd: DIR, n: i ? `Same call, other picture (<b>${f}</b>) and question "<b>${q}</b>".` : 'A chat completion to the deployment URL. The message has two <b>content parts</b>: the text, and an <b>image_url</b> with the picture. <b>AI-Resource-Group</b> says where the deployment runs.', n2: what }]])),
   };
+
+  /* ---------- SAP's Streamlit app "Multimodal Intelligent Response Assistant" ---------- */
+  const APPDIR = 'aicore-genai-samples/genai-sample-apps/Multimodal Intelligent Response Assistant';
+  const APP = DIR + '/' + APPDIR;
+  const stIdle = () => { const sp = sp0(); const a = sp && BAS.stApp(sp); return !!a && !a.busy; };
+  // load a sample file of MyBTP (img/practice) into a file input of the app
+  const upload = (sel, f, mime) => ({ js: async () => { const r = await fetch('img/practice/' + f); const b = await r.blob(); const inp = document.querySelector(sel); if (!inp) return; const dt = new DataTransfer(); dt.items.add(new File([b], f, { type: mime })); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(x => setTimeout(x, 800)); for (let i = 0; i < 160 && !stIdle(); i++) await new Promise(x => setTimeout(x, 250)); } });
+  const ask = (q, n) => [{ type: '.stl-chatin input', v: q, submit: true, n: n || 'Ask in the chat input. <b>Send</b> runs main.py again with the question, as Streamlit does on every input.', after: 600 }, { until: stIdle }, { at: () => [...document.querySelectorAll('.stl-chat.a')].pop(), n: 'The answer of gemini-2.5-flash.' }];
+  const clearConv = { click: { text: 'Clear Conversation', sel: '.stl-btn' }, n: '<b>Clear Conversation</b> empties the history, so the next file starts a new context.', after: 900 };
+  PR.SHOW['ai-core-genaihub-multimodal-usage'] = {
+    pre: PREP,
+    intro: ['The app needs the values of the service key.', 'The app runs in your dev space.', 'SAP publishes the app on GitHub.', 'The app lists its Python packages in requirements.txt.', 'The app calls Gemini through the generative AI hub.', 'Tell the app which deployment to use.', 'The SDK reads the credentials from .env.', 'Streamlit serves the app on port 8501.', 'Gemini reads video.', 'Gemini reads audio.', 'Gemini reads images.'],
+    0: viewKey,
+    1: space(),
+    2: [{ term: `mkdir -p ${DIR}` }, { term: `cd ${DIR}`, n: `The practice folder <b>${L.pyDir}</b>.` }, { term: 'git clone https://github.com/SAP-samples/aicore-genai-samples.git', n: `In <b>${L.pyDir}</b>, clone SAP's sample repository.`, n2: 'The repository is copied into the dev space; the app is in <b>genai-sample-apps</b>.' }],
+    3: [{ term: `cd "${APPDIR}"`, n: 'Go into the app folder.' }, { term: 'pip install -r requirements.txt', n: '<b>requirements.txt</b>: streamlit, python-dotenv, Pillow, streamlit-mic-recorder and generative-ai-hub-sdk.', n2: 'Installed.' }],
+    4: deploy('gemini-2.5-flash', 'Gemini 2.5 Flash'),
+    5: [{ go: () => '#/bas/' + DEVID() }, { pause: 1000 },
+      { file: APP + '/main.py', replace: 'Enter Your Model Deployement ID', v: () => (depOf('gemini-2.5-flash') || {}).id, n: 'In <b>main.py</b>, <b>load_model()</b> takes the deployment ID: MyBTP puts in the ID of your gemini-2.5-flash deployment.' },
+      { file: APP + '/main.py', replace: 'gemini-2.0-flash', v: 'gemini-2.5-flash', n: 'And the model name <b>gemini-2.5-flash</b> (2.0 is retired). <b>Ctrl+S</b> saves.' }],
+    6: [{ file: APP + '/.env', v: () => { const k = KEY(); return `AICORE_AUTH_URL="${String(k.url).replace(/\/oauth\/token$/, '')}"\nAICORE_CLIENT_ID="${k.clientid}"\nAICORE_CLIENT_SECRET="${k.clientsecret}"\nAICORE_BASE_URL="${k.serviceurls.AI_API_URL}/v2"\nAICORE_RESOURCE_GROUP="default"\n`; }, n: '<b>.env</b>: python-dotenv loads these five values as environment variables; the generative AI hub SDK reads them from there.' }],
+    7: [{ term: 'streamlit run main.py', cwd: APP, n: '<b>streamlit run main.py</b> starts the app.', n2: 'Streamlit prints its Local URL, and BAS shows <b>A service is listening to port 8501</b>.' },
+      { click: () => [...document.querySelectorAll('.bx-notif ui5-button')].find(b => /New Tab/.test(b.textContent)), opt: true, n: '<b>Open in a New Tab</b>.', after: 1500 },
+      { js: async () => { if (!document.querySelector('.stl-app')) { BAS.preview(sp0(), 'http://localhost:8501/'); render(); } for (let i = 0; i < 40 && !document.querySelector('.stl-app'); i++) await new Promise(x => setTimeout(x, 250)); } },
+      { at: '.stl-app', n: 'The app: a header, <b>Upload Media</b>, the chat input and <b>Record</b>.' }],
+    8: [upload('.stl-app input[type=file]', 'conveyor-dock3.mp4', 'video/mp4'),
+      { at: '.stl-app', n: 'MyBTP uploads <b>conveyor-dock3.mp4</b> (a short clip of a conveyor belt).' },
+      ...ask('Please provide a concise summary of the events taking place in this video.'),
+      ...ask('At what second does the warning light turn red?', 'A follow-up: the history still holds the video.')],
+    9: [clearConv, { until: stIdle }, upload('.stl-app input[type=file][accept^="audio"]', 'support-call.mp3', 'audio/mpeg'),
+      { at: () => [...document.querySelectorAll('.stl-chat.a')].pop() || document.querySelector('.stl-app'), n: '<b>Record</b>: MyBTP has no microphone, so a recording file (<b>support-call.mp3</b>) stands in. The app sends it with its own prompt to answer as in a friendly conversation.' },
+      ...ask('Detect the language.')],
+    10: [clearConv, { until: stIdle }, upload('.stl-app input[type=file]', 'sceneDetection.jpg', 'image/jpeg'),
+      ...ask('Describe what is happening in this image and identify any notable branding or sponsorships visible.', 'Ask about the picture. For an image the app asks Pillow for the MIME type before it sends it.')],
+  };
+
+  /* ---------- your own LLM server (Ollama) on SAP AI Core ---------- */
+  const DU = 'learner01', DT = 'dckr_pat_practice'; // practice Docker Hub user and access token
+  // the text of the first code box of a practice step (SAP's file, as the step shows it)
+  const stepPre = (slug, i) => { const it = PR.items[slug]; const st = PR.stepsOf(it, PR.P.items[slug] || { done: {}, path: null })[i]; const d = document.createElement('div'); d.innerHTML = (st && st.d) || ''; const pr = d.querySelector('pre'); return pr ? pr.textContent.replace(/<YOUR_DOCKER_USER>/g, DU) : ''; };
+  const wsAdmin = p => [{ go: LPH(p) }];
+  const cfgWiz = (name, sc, ex, params) => [
+    { go: LPH('configs'), n: '<b>ML Operations › Configurations</b>.' },
+    { click: { btn: 'Create' }, n: '<b>Create</b>.', after: 900 },
+    { type: '.ml-cname', v: name, n: `Name <b>${name}</b>.` },
+    { pick: '.ml-csc', v: sc, n: `Scenario <b>${sc}</b>: it came from the application sync.` },
+    { pick: '.ml-cver', v: () => { const o = [...document.querySelectorAll('.ml-cver ui5-option')].find(x => x.getAttribute('value')); return o ? o.getAttribute('value') : ''; } },
+    { pick: '.ml-cex', v: ex, n: `Executable <b>${ex}</b>.` },
+    { click: '.op-wnext', n: 'Next.', after: 900 },
+    ...Object.entries(params || {}).map(([k, v]) => ({ type: `[data-p="${k}"]`, v, n: `<b>${k}</b> = ${v}.` })),
+    { click: '.op-wnext', after: 900 }, { click: '.op-wnext', after: 900 },
+    { click: '.op-wnext', n: 'Review, then <b>Create</b>.', after: 1200 }];
+  const depWiz = (cfgName) => [
+    { click: '.ml-cdep', n: '<b>Create Deployment</b> from the configuration.', after: 1000 },
+    { click: '.op-wnext', after: 900 }, { click: '.op-wnext', n: 'Duration <b>Standard</b>, then Review.', after: 900 },
+    { click: '.op-wnext', n: '<b>Create</b>: Unknown, Pending, then Running once the pod has pulled the image.', after: 1200 },
+    { until: () => (S.ai.deployments || []).some(d => d.status === 'RUNNING' && (S.ai.configs || []).some(c => c.id === d.config && c.name === cfgName)) },
+    { go: LPH('deployments'), n: `The deployment of <b>${cfgName}</b> is RUNNING.` }];
+  const apicPrep = [
+    { go: '#/api-client', n: 'The <b>API Client</b> of MyBTP (like Bruno or Postman): collections of requests and environments with variables.' },
+    { click: '#apSample', opt: true, n: 'Add the MyBTP sample collection <b>SAP AI Core</b>.', after: 700 },
+    { click: () => document.querySelector('.ap-r[data-req="get_token"]'), n: 'Select <b>get_token</b>.', after: 400 },
+    { click: '#apEnvCfg', n: 'Open the <b>environments</b>.', after: 600 },
+    { click: '#apEnvKey', n: '<b>Fill from a service key</b> writes the URLs, the client ID and secret, and the URL of your running Ollama deployment into the variables.', after: 600 },
+    { click: { btn: 'Fill', dlg: true }, n: 'Fill.', after: 500 },
+    { click: '#apEnvUse', n: '<b>Save and Activate</b>.', after: 600 },
+    { click: '#apSend', n: '<b>Send</b> get_token: the token goes into the environment for the other requests.', after: 900 }];
+  const send = (req, n, n2) => [
+    { click: () => { const f = [...document.querySelectorAll('.ap-f')].find(x => x.textContent.includes('12_ollama')); if (f && !document.querySelector(`.ap-r[data-req="${req}"]`)) f.click(); return document.querySelector(`.ap-r[data-req="${req}"]`) || f; }, n: `Folder <b>12_ollama</b>, request <b>${req}</b>.`, after: 400 },
+    { click: () => document.querySelector(`.ap-r[data-req="${req}"]`), after: 300 },
+    { click: '#apSend', n, after: 1000 }, { at: '.ap-rb', n: n2 }];
+  const ollamaParts = (slug, model) => ({
+    0: viewKey,
+    1: ws(L.conn, L.rg),
+    2: space(),
+    3: [{ file: '/home/user/projects/custom-llm/Dockerfile', v: () => stepPre(slug, 3), n: 'In <b>~/projects/custom-llm</b>, SAP\'s <b>Dockerfile</b>: Ubuntu, nginx on port 8080 (the port SAP AI Core calls) in front of Ollama on 11434. <b>Ctrl+S</b> saves.' }],
+    4: [{ term: 'cd /home/user/projects/custom-llm' }, { term: `docker login -u ${DU} -p ${DT}`, n: `Log in to Docker Hub with your user (here <b>${DU}</b>) and a personal access token.` }],
+    5: [{ term: `docker build --platform=linux/amd64 -t docker.io/${DU}/ollama:ai-core .`, n: '<b>docker build</b> makes the image from the Dockerfile. <b>linux/amd64</b>: SAP AI Core nodes are amd64.', n2: 'The image is built and tagged.' }],
+    6: [{ term: `docker push docker.io/${DU}/ollama:ai-core`, n: '<b>docker push</b> uploads it to Docker Hub, where SAP AI Core pulls it from.' }],
+    7: [{ go: LPH('docker'), n: '<b>SAP AI Core Administration › Docker Registry Secrets</b>: the credentials SAP AI Core uses to pull your image.' },
+      { click: () => { const t = [...document.querySelectorAll('.aa-tile')].find(x => x.dataset.name === 'docker-registry-secret'); return t ? t.querySelector('.aa-edit') : document.querySelector('.aa-add'); }, n: '<b>docker-registry-secret</b> exists: choose <b>Edit</b>.', after: 700 },
+      { type: 'ui5-dialog[open] ui5-textarea[data-f="sec"]', v: () => JSON.stringify({ '.dockerconfigjson': JSON.stringify({ auths: { 'https://index.docker.io': { username: DU, password: DT } } }) }), n: 'The secret: a <b>.dockerconfigjson</b> with the registry, your user and the access token.' },
+      { click: () => [...document.querySelectorAll('ui5-dialog[open] ui5-button')].filter(b => /^(Edit|Add)$/.test(b.textContent.trim())).pop(), n: 'Save it.', after: 700 }],
+    8: [{ go: LPH('apps'), n: 'The <b>ServingTemplate</b> ollama.yaml lives in Git (practice repository <b>aicore-pipelines</b>, folder <b>ollama</b>). It runs your image with <b>imagePullSecrets: docker-registry-secret</b>.' }],
+    9: [{ go: LPH('apps'), n: '<b>SAP AI Core Administration › Applications</b>: an application syncs templates from a Git folder.' },
+      { click: { btn: 'Create' }, n: '<b>Create</b>.', after: 700 },
+      { type: 'ui5-dialog[open] ui5-input[data-f="name"]', v: 'ollama-app', n: 'Name <b>ollama-app</b>.' },
+      { type: 'ui5-dialog[open] ui5-input[data-f="path"]', v: 'ollama', n: 'Repository URL of aicore-pipelines, path <b>ollama</b>, revision HEAD.' },
+      { click: () => [...document.querySelectorAll('ui5-dialog[open] ui5-button')].filter(b => b.textContent.trim() === 'Create').pop(), n: 'Create. The sync reads the template; scenario <b>ollama</b> appears.', after: 2500 }],
+    10: cfgWiz('ollama', 'ollama', 'ollama'),
+    11: depWiz('ollama'),
+    12: apicPrep,
+    13: send('pull_model', `<b>pull_model</b> asks Ollama in your pod to download <b>${model}</b>.`, 'The layers are downloaded; the answer ends with <b>success</b>.'),
+    14: send('list_models', '<b>list_models</b> (Ollama /api/tags).', `${model} is listed with its size and family.`),
+    15: send('generate_json', '<b>generate_json</b>: <b>format: json</b> makes Ollama return valid JSON, <b>stream: false</b> one answer.', 'The answer is a JSON string.'),
+    16: [...send('chat', 'Ollama\'s <b>/api/chat</b>.', 'A chat answer.'), ...send('openai_chat_completions', 'SAP\'s nginx also forwards <b>/v1/chat/completions</b>, so OpenAI clients work with your deployment.', 'An OpenAI-style answer.')],
+  });
+  const evVal = name => () => { const n = [...document.querySelectorAll('ui5-dialog[open] .ev-n')].find(i => i.value === name); return n ? n.closest('tr').querySelector('.ev-v') : null; };
+  const slm = ollamaParts('ai-core-custom-slm', 'llava-phi3'); delete slm[16];
+  slm[12] = [...apicPrep.slice(0, 6), { type: evVal('ollama_model'), v: 'llava-phi3', n: '<b>ollama_model</b> = <b>llava-phi3</b>: a small vision language model (SLM) instead of gemma:2b.' }, ...apicPrep.slice(6)];
+  PR.SHOW['ai-core-custom-slm'] = { pre: PREP, intro: ['The API calls need the key.', '', 'The image is built in the dev space.', 'The same Ollama server as for the LLM tutorial.', '', '', '', 'SAP AI Core pulls the image with these credentials.', '', 'The application syncs the template.', '', 'The deployment runs your container.', 'This time the model is llava-phi3.', '', '', ''], ...slm };
+  PR.SHOW['ai-core-custom-llm'] = { pre: PREP, intro: ['The API calls need the key.', '', 'The image is built in the dev space.', 'Ollama in a container.', '', '', '', 'SAP AI Core pulls the image with these credentials.', '', 'The application syncs the template.', '', 'The deployment runs your container.', '', '', '', '', ''], ...ollamaParts('ai-core-custom-llm', 'gemma:2b') };
 })();

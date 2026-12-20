@@ -166,7 +166,7 @@
     if (!el) { await note(null, `<b>MyBTP could not find the next element</b> (${esc(JSON.stringify(a.at || a.click || a.type || a.pick))}). Do this part yourself, or Exit demo.`); return; }
     await moveTo(el);
     if (a.click) { await note(el, a.n, 'act'); if (RUN.stop) return; RUN.last = el; click(el); await sleep(a.after || 700); }
-    else if (a.type) { await type(el, val(a.v)); await sleep(200); await note(el.isConnected ? el : await wait(a.type, 1500) || el, a.n); }
+    else if (a.type) { await type(el, val(a.v)); await sleep(200); await note(el.isConnected ? el : await wait(a.type, 1500) || el, a.n, a.submit ? 'act' : '', a.submit ? 'Send' : ''); if (a.submit && el.closest('form')) { el.closest('form').requestSubmit(); await sleep(a.after || 700); } }
     else if (a.pick) { pick(el, val(a.v)); await sleep(500); await note(a.at2 ? await wait(a.at2, 2000) || el : (el.isConnected ? el : await wait(a.pick, 1500) || el), a.n); }
     else await note(el, a.n);
   }
