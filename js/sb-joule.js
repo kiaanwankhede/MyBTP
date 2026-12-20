@@ -650,6 +650,8 @@
         const tz = { cet: '+01:00', cest: '+02:00', utc: 'Z', gmt: 'Z', pst: '-08:00', pdt: '-07:00', est: '-05:00', edt: '-04:00', ist: '+05:30' }[(mm[7] || 'utc').toLowerCase()]; return `${dt}T${pad2(h)}:${mm[5]}:00${tz}`; }
       if (/\btomorrow\b/i.test(t)) { d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); } const inN = /\bin\s+(\d+)\s+(day|week)s?\b/i.exec(t); if (inN) { d.setDate(d.getDate() + +inN[1] * (/week/i.test(inN[2]) ? 7 : 1)); return d.toISOString().slice(0, 10); } }
     if (/time ?type|leave type|absence type/.test(nm)) { const m = /\b(vacation|holiday|annual|sick)\b/i.exec(t); if (m) return /sick/i.test(m[1]) ? 'SICK' : 'VACATION'; }
+    // a carrier name of several words ("the carrier Fly By Night", "carrier: DHL"): the capitalized words after it
+    if (/carrier/.test(nm)) { const m = /\b[Cc]arrier\s*(?:[Nn]ame)?\s*(?:is|=|:|to)?\s*["']?([A-Z][\w&'-]*(?:\s+[A-Z][\w&'-]*)*)/.exec(t); if (m) return m[1]; }
     const after = new RegExp(`(?:${[inp.name, inp.desc].filter(Boolean).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\s*(?:is|=|:|of)?\\s*["']?([\\w@.\\-]+)`, 'i').exec(t);
     if (after && !/^(is|of|the|a|for|in|at)$/i.test(after[1])) return after[1].replace(/[.,;:!?]+$/, '');
     const pair = () => { const re2 = /\b([A-Z][a-z]+)\s+([A-Z][a-z]+)\b/g; let m; while ((m = re2.exec(t))) { if (!/^(Please|The|My|Joule|Badge|Employee|Business|Partner|Community|Can|Could|Would|Will|Thanks|Thank|Hello|Hi|Dear)$/.test(m[1])) return m; } return null; };
@@ -761,12 +763,16 @@
     const cap = ranked[0].c; sel.outputs.selected = cap.a.name; conv.lastCap = cap.a.id;
     if (cap.a.kind === 'Joule Agent') return runAgent(env, cap, text, orch, out, conv);
     const ins = {}; (cap.a.ins || []).forEach(i => { const v = extract(text, i, ins); if (v) ins[i.name] = v; });
+    // Joule keeps the conversation context: values given earlier for the same record (the same first input, such as a shipment ID) fill the missing inputs
+    const mem = (conv.skillMem || {})[cap.a.id]; const k0 = (cap.a.ins || [])[0];
+    if (mem && k0 && ins[k0.name] && String(mem[k0.name]) === String(ins[k0.name])) (cap.a.ins || []).forEach(i => { if (!ins[i.name] && mem[i.name]) ins[i.name] = mem[i.name]; });
     ev(orch.kids, 'Resolving input slots', 'search', { inputs: Object.assign({}, ins) });
     return fill(env, cap, ins, text, orch, out, conv);
   }
   function fill(env, cap, ins, text, orch, out, conv) {
     const need = (cap.a.ins || []).filter(i => i.req && !String(ins[i.name] || '').trim());
     if (need.length) { conv.slot = { cap, ins, need }; out.push({ t: '', html: `<div class="js-bub">Please provide the ${esc((need[0].desc || need[0].name).toLowerCase())}.</div>` }); return { out, root: orch._root || [orch] }; }
+    (conv.skillMem = conv.skillMem || {})[cap.a.id] = Object.assign({}, ins);
     const ctx = startSkill(env, cap.a, ins, null);
     return runSkill(env, cap, ctx, orch, out, conv);
   }
@@ -794,7 +800,9 @@
     const e = resumed && ctx._ev ? ctx._ev : ev(orch.kids, cap.a.name, 'da', { kind: 'Skill', inputs: Object.fromEntries((cap.a.ins || []).map(i => [i.name, ctx.vals[`Skill Inputs › ${i.name}`]])) });
     ctx._ev = e; ctx.ev = e.kids; ctx.out = [];
     const st = runFrames(env, ctx); ctx.out.forEach(o => out.push(o));
-    if (st === 'pause') { conv.confirm = { cap, ctx }; return { out, root: [orch] }; }
+    // a run resumed after a confirmation goes on in the skill node of the earlier turn: the summary of this turn includes it (its actions ran now)
+    const also = resumed ? [e] : [];
+    if (st === 'pause') { conv.confirm = { cap, ctx }; return { out, root: [orch], also }; }
     const outs = finish(env, ctx); e.outputs = outs;
     if (st === 'done' && cap.a.genResp !== false) {
       ev(orch.kids, 'Response generation', 'ai');
@@ -803,7 +811,7 @@
       if (ui) out.push({ t: '', html: ui });
       else if (!ctx.out.length || vals.length) out.push({ t: '', html: `<div class="js-bub">${vals.length ? `${esc(cap.a.name.replace(/([a-z])([A-Z])/g, '$1 $2'))}: ${vals.map(([k, v]) => typeof v === 'object' && v ? `${esc(k)}:${esc(valText(v)).replace(/\n/g, '<br>')}` : `${esc(k)} <b>${esc(v)}</b>`).join(', ')}${vals.some(([, v]) => typeof v === 'object' && v) ? '' : '.'}` : `Done. I ran "${esc(cap.a.name)}".`}</div>` });
     }
-    return { out, root: [orch] };
+    return { out, root: [orch], also };
   }
   const calc = t => { const m = /(-?[\d.]+\s*(?:[-+*/%^]\s*-?[\d.]+\s*)+)/.exec(String(t).replace(/(\d),(\d)/g, '$1$2')); if (!m) return null; try { const v = Function(`"use strict";return (${m[1].replace(/\^/g, '**')})`)(); return { expr: m[1].trim(), v: Math.round(v * 1e6) / 1e6 }; } catch (e) { return null; } };
   /* ---------- agents: tool planning, slot filling, a confirmation gate before writes, reasoning on results ---------- */
@@ -825,8 +833,19 @@
   const rowText = r => Object.entries(r).filter(([k, v]) => scal(v) && !/^(__|altKey|@)/.test(k)).slice(0, 6).map(([k, v]) => `${k}: ${v}`).join(', ');
   const valText = v => Array.isArray(v) ? (v.length ? v.slice(0, 10).map(r => '\n- ' + (r && typeof r === 'object' ? rowText(r) : r)).join('') : ' none') : v && typeof v === 'object' ? (Array.isArray(v.results) ? valText(v.results) : Array.isArray(v.value) ? valText(v.value) : v.d ? valText(v.d) : rowText(v)) : String(v);
   const outText = o => Object.entries(o || {}).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `${k}: ${valText(v)}`).join('\n');
+  /* label rules of agent instructions, such as "the carrier (serviceAgentLbnId) with the label Carrier" or "the creation date (creationDateTime) in local time as MMM DD, YYYY HH:MM ... the label Creation Date":
+     a skill without its own message then answers with these labels instead of its raw outputs */
+  const labelRules = ins => { const out = []; const re = /\((\w+)\)([^.;\n]*?)\blabel\s+["\u201c]?([A-Z]\w*(?:\s+[A-Z]\w*)*)/g; let m; while ((m = re.exec(ins || ''))) out.push({ k: m[1], label: m[3], date: /MMM|YYYY/.test(m[2]) }); return out; };
+  const fmtLocal = iso => { const d = new Date(iso); if (!iso || isNaN(d)) return String(iso || ''); const p = new Intl.DateTimeFormat('en-US', { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).formatToParts(d); const g = t => (p.find(x => x.type === t) || {}).value || ''; return `${g('month')} ${g('day')}, ${g('year')} ${g('hour')}:${g('minute')} ${g('timeZoneName')}`; };
+  const labelText = (o, all, tool) => { const ins = String(all || '').split(/\n+/).filter(l => tool && l.toLowerCase().includes(String(tool).toLowerCase())).join('\n'); const rules = labelRules(ins); if (!rules.length) return ''; // only the rule that names this tool
+    const recs = Object.values(o || {}).flatMap(v => { const l = Array.isArray(v) ? v : v && typeof v === 'object' ? (Array.isArray(v.results) ? v.results : Array.isArray(v.value) ? v.value : [v]) : []; return l; }).filter(r => r && typeof r === 'object' && rules.some(x => x.k in r));
+    if (!recs.length) return ''; const both = /\bsource\b/i.test(ins) && /\bdestination\b/i.test(ins);
+    return recs.slice(0, 5).map(r => { const loc = (re, l) => { const k = Object.keys(r).find(x => re.test(x)); return both && k && r[k] ? [`${l}: ${r[k]}`] : []; };
+      return [...(r.shipmentNo ? [`Shipment ${r.shipmentNo}`] : []), ...rules.filter(x => x.k in r).map(x => `${x.label}: ${x.date ? fmtLocal(r[x.k]) : (r[x.k] === '' || r[x.k] == null ? 'not set' : r[x.k])}`), ...loc(/^(departureLocation|sourceLocation|srcLocation)/i, 'Source Location'), ...loc(/^(arrivalLocation|destinationLocation|destLocation)/i, 'Destination Location')].join('\n'); }).join('\n\n'); };
   const factText = ctx => { const g = {}; Object.entries(ctx.vals || {}).forEach(([k, v]) => { if (/^Skill (Inputs|Metadata|Variables) ›/.test(k) || !scal(v)) return; const [st, ...rest] = k.split(' › '); const f = rest.pop(); if (!f || /^(status ?code|status|headers|code|response|body)$/i.test(f)) return; (g[st] = g[st] || []).push(`${f}: ${v}`); }); return Object.entries(g).map(([st, l]) => `${st}: ${l.slice(0, 8).join(', ')}`).join('\n'); };
   const askAll = x => /\b(table|list(ing)? (only )?the required|all (the )?(required|missing)|required fields)\b/i.test(`${x.instructions || ''}`);
+  // the missing fields at once: as a table with their descriptions when the instructions ask for a table, otherwise as a list
+  const askList = (x, lead, miss) => /\btable\b/i.test(`${x.instructions || ''}`) ? `${lead}\n| Field | Description |\n|---|---|\n${miss.map(i => `| ${i.name} | ${i.desc || i.name} |`).join('\n')}` : `${lead}\n${miss.map(i => `- ${i.desc || i.name}`).join('\n')}`;
   const gateOf = x => /confirm|approv|go-ahead|go ahead|explicit (yes|ok)|only after|wait for/.test(`${x.expertise || ''} ${x.instructions || ''} ${x.context || ''}`.toLowerCase());
   function runAgent(env, cap, text, orch, out, conv, share) {
     conv = conv || {}; share = share || { facts: [], depth: 0, said: new Set() };
@@ -853,7 +872,7 @@
     const noIns = x => { if (x.t.kind !== 'Joule Skill') return false; const r2 = env.arts.find(y => y.id === x.t.ref); return !!r2 && !(r2.ins || []).some(i => i.req); };
     { const keep = sk.filter(x => x.w ? writeIntent || x.t.kind !== 'Joule Skill' : (x.t.kind === 'Documents' ? !strict && (hit(x) || !sk.some(y => y !== x && hit(y)) || ((docAnswer(x.t, text).hits[0] || {}).score || 0) >= 3) : (noIns(x) || strict) && x.t.kind !== 'Calculator' ? hit(x) : true)); sk.length = 0; keep.forEach(x => sk.push(x)); }
     plan.outputs.plan = sk.map(x => x.t.name);
-    const runOne = (t, s, ins, te) => { const ctx = startSkill(env, s, ins, te.kids); runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o; const f = factsOf(ctx, o); f._tool = t.name; f._ins = ins; share.facts.push(f); const txt = ctx.out.map(x => htmlText(x.html)).filter(Boolean).join(' '); if (skillWrites(s)) (conv.toolMem = conv.toolMem || {})[s.id] = Object.assign({}, ins); return { txt: txt || outText(o) || factText(ctx) || `${t.name}: no data found.`, f }; };
+    const runOne = (t, s, ins, te) => { const ctx = startSkill(env, s, ins, te.kids); runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o; const f = factsOf(ctx, o); f._tool = t.name; f._ins = ins; share.facts.push(f); const txt = ctx.out.map(x => htmlText(x.html)).filter(Boolean).join(' '); if (skillWrites(s)) (conv.toolMem = conv.toolMem || {})[s.id] = Object.assign({}, ins); return { txt: txt || labelText(o, a.instructions, t.name) || outText(o) || factText(ctx) || `${t.name}: no data found.`, f }; };
     const writes = []; let ranked = null;
     sk.forEach(({ t }) => {
       if (ask) return;
@@ -901,7 +920,7 @@
       const mem = ((conv.toolMem || {})[w.s.id]) || null; const k0 = (w.s.ins || [])[0];
       if (mem && k0 && ins[k0.name] && String(mem[k0.name]) === String(ins[k0.name])) (w.s.ins || []).forEach(i => { if (!ins[i.name] && mem[i.name]) ins[i.name] = mem[i.name]; });
       const miss = (w.s.ins || []).filter(i => i.req && !ins[i.name]);
-      if (miss.length) { w.te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: (w.owner || a).id, tool: w.t.id, ins, need: miss[0].name, q: miss.length > 1 && askAll(w.owner || a) ? `To ${w.t.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} I need these details:\n${miss.map(i => `- ${i.desc || i.name}`).join('\n')}` : `To ${w.t.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} I need the ${(miss[0].desc || miss[0].name).toLowerCase()}. What is it?` }; }
+      if (miss.length) { w.te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: (w.owner || a).id, tool: w.t.id, ins, need: miss[0].name, q: miss.length > 1 && askAll(w.owner || a) ? askList(w.owner || a, `To ${w.t.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} I need these details:`, miss) : `To ${w.t.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} I need the ${(miss[0].desc || miss[0].name).toLowerCase()}. What is it?` }; }
       else if (gate || (w.owner && gateOf(w.owner))) { w.te.outputs = { waitingForApproval: true }; ask = { kind: 'confirm', agent: (w.owner || a).id, tool: w.t.id, ins, q: `I'm ready to run "${w.t.name}" with ${Object.entries(ins).map(([k, v]) => `${k} ${v}`).join(', ')}. Shall I go ahead? Answer yes or no.` }; }
       else results.push(runOne(w.t, w.s, ins, w.te).txt);
     }
@@ -927,13 +946,13 @@
     const ag = env.arts.find(x => x.id === pd.agent); const t = ag && (ag.tools || []).find(x => x.id === pd.tool); const s = t && env.arts.find(x => x.id === t.ref);
     const owner = caps.find(c => c.a.id === pd.cap) || caps.find(c => c.a.id === pd.agent) || { p: env.p, a: ag };
     const inv = ev(orch.kids, 'Agent invoked', 'person-placeholder'); const age = ev(inv.kids, (owner.a || ag || {}).name || 'Agent', 'person-placeholder', { kind: 'Agent', inputs: { additionalTaskData: text } });
-    const say = msg => { ev(age.kids, 'Final answer', 'accept', { outputs: { answer: msg } }); out.push({ t: '', html: `<div class="js-bub">${esc(msg).replace(/\n/g, '<br>')}</div>` }); return { out, root: [orch], text: msg }; };
+    const say = msg => { ev(age.kids, 'Final answer', 'accept', { outputs: { answer: msg } }); out.push({ t: '', html: `<div class="js-bub">${typeof window.md === 'function' && /^\|.*\|$/m.test(msg) ? window.md(msg) : esc(msg).replace(/\n/g, '<br>')}</div>` }); return { out, root: [orch], text: msg }; };
     if (!s) return say('That request is no longer available. Please ask again.');
     const ins = Object.assign({}, pd.ins);
     if (pd.kind === 'slot') { (s.ins || []).forEach(i => { if (!ins[i.name]) { const v = extract(text, i, ins); if (v) ins[i.name] = v; } }); if (!ins[pd.need]) ins[pd.need] = text.trim().replace(/[.!]$/, ''); ev(age.kids, 'Resolving input slots', 'search', { inputs: Object.assign({}, ins) }); }
     else { const yes = /^(confirm|yes|y|ok|okay|sure|go|go ahead|approve[d]?|do it|please do)\b/i.test(text.trim()); ev(age.kids, yes ? 'Request approved' : 'Request cancelled', yes ? 'accept' : 'decline'); if (!yes) return say(`Okay, I did not run "${t.name}".`); pd.ok = true; }
     const miss = (s.ins || []).filter(i => i.req && !ins[i.name]);
-    if (miss.length) { conv.agentPend = Object.assign({}, pd, { kind: 'slot', ins, need: miss[0].name }); return say(miss.length > 1 && askAll(ag) ? `Thanks. I still need:\n${miss.map(i => `- ${i.desc || i.name}`).join('\n')}` : `Thanks. And the ${(miss[0].desc || miss[0].name).toLowerCase()}?`); }
+    if (miss.length) { conv.agentPend = Object.assign({}, pd, { kind: 'slot', ins, need: miss[0].name }); return say(miss.length > 1 && askAll(ag) ? askList(ag, 'Thanks. I still need:', miss) : `Thanks. And the ${(miss[0].desc || miss[0].name).toLowerCase()}?`); }
     const gate = /confirm|approv|go-ahead|go ahead|explicit (yes|ok)|only after|wait for/.test(`${ag.expertise || ''} ${ag.instructions || ''} ${ag.context || ''}`.toLowerCase());
     if (skillWrites(s) && gate && !pd.ok) { conv.agentPend = Object.assign({}, pd, { kind: 'confirm', ins }); return say(`Please confirm: run "${t.name}" with ${Object.entries(ins).map(([k, v]) => `${k} ${v}`).join(', ')}? Answer yes or no.`); }
     const te = ev(age.kids, `Tool call: ${t.name}`, 'da', { tkind: 'Joule Skill', ref: s.name });
@@ -945,7 +964,7 @@
   /* what a run did, for Practice checks: skills, API calls, tools and the reply */
   J.summ = (root, out) => { const list = []; const w = (es, d) => (es || []).forEach(e => { list.push({ n: e.name, k: e.kind || '', tk: e.tkind || '', ref: e.ref || '', spec: e.spec || '', set: e.set || '', m: e.method || '', code: e.outputs && e.outputs.status, err: e.err || '', d }); w(e.kids, d + 1); }); w(root, 0);
     return { steps: list.slice(0, 40), reply: (out || []).map(o => htmlText(o.html)).join(' ').slice(0, 700) }; };
-  J.emit = (where, p, text, r, conv) => { if (!window.PR) return; const sm = J.summ(r.root, r.out); const sel = ((r.root[0] && r.root[0].kids) || []).find(k => k.name === 'Scenario selection');
+  J.emit = (where, p, text, r, conv) => { if (!window.PR) return; const sm = J.summ([...(r.root || []), ...(r.also || [])], r.out); const sel = ((r.root[0] && r.root[0].kids) || []).find(k => k.name === 'Scenario selection');
     PR.emit('joule', Object.assign({ where, pid: p && p.id, proj: p && p.name, text: String(text).slice(0, 300), sel: sel && sel.outputs ? sel.outputs.selected || '' : '', pend: conv.agentPend ? conv.agentPend.kind : conv.confirm ? 'confirm' : conv.slot ? 'slot' : '' }, sm)); };
 
   /* ---------- deployed capabilities for the Joule assistant ---------- */

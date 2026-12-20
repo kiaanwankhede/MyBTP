@@ -69,11 +69,13 @@
     await sleep(150);
   }
   const rectOf = el => { let r = el.getBoundingClientRect(); if (!r.width && !r.height && el.parentElement) r = el.parentElement.getBoundingClientRect(); return r; };
+  // a target in the top strip of the screen (a site header button) would sit under the Show me bar: the bar moves to the bottom for that note
+  const lift = el => { if (!bar) return; let low = false; if (el && !bar.contains(el)) { const r = rectOf(el); low = r.bottom > 0 && r.top < bar.offsetHeight + 4; } bar.classList.toggle('sm-low', low); };
   async function moveTo(el) {
     if (!el) return;
     // silent runs scroll too: a menu or popover closes at once when its opener is outside the visible area
     if (RUN.silent) { try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* detached */ } return; }
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); await sleep(120);
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); await sleep(120); lift(el);
     const r = rectOf(el); cur.style.left = (r.left + Math.min(r.width / 2, 60)) + 'px'; cur.style.top = (r.top + r.height / 2) + 'px'; top(cur); await sleep(650);
   }
   // show the note next to el (or at the top when el is null) and wait for Next / auto-play
@@ -84,7 +86,8 @@
       RUN.k++; const c = bar && bar.querySelector('#smCount'); if (c) c.textContent = `Step ${RUN.k} of ${RUN.n}`;
       bub.className = 'sm-bub ' + (kind || '');
       bub.innerHTML = `<div class="sm-n">${html}</div><div class="sm-f"><span class="sm-c">Step ${RUN.k} of ${RUN.n}</span><span class="sm-k">${kind === 'act' ? 'MyBTP clicks it when you go on' : ''}</span><button class="sm-next" id="smNext">${nextLabel || 'Next'} ›</button></div>`;
-      top(bub); const bw = bub.offsetWidth, bh = bub.offsetHeight;
+      if (el) { const r0 = rectOf(el); if (r0.bottom < 40 || r0.top > innerHeight - 20) try { el.scrollIntoView({ block: 'center' }); } catch (e) { /* detached */ } } // a page drawn again (after a pick) may have scrolled the target away
+      lift(el); bub.style.left = '0px'; bub.style.top = '0px'; top(bub); const bw = bub.offsetWidth, bh = bub.offsetHeight; // measured at the left edge: its full width, not squeezed at its last place
       let x, y; if (el) { const r = rectOf(el); x = Math.min(Math.max(8, r.left), innerWidth - bw - 8); y = r.bottom + 12; if (y + bh > innerHeight - 8) y = Math.max(52, r.top - bh - 12); bub.dataset.side = y > r.top ? 'below' : 'above'; }
       else { x = (innerWidth - bw) / 2; y = 60; bub.dataset.side = ''; }
       bub.style.left = x + 'px'; bub.style.top = y + 'px';
@@ -183,8 +186,8 @@
     if (a.top && !RUN.silent) await toTop(typeof a.top === 'function' ? a.top() || el : el); // a heading: show the section below it
     await moveTo(el);
     if (a.click) { await note(el, a.n, 'act'); if (RUN.stop) return; RUN.last = el; click(el); await sleep(a.after || 700); }
-    else if (a.type) { await type(el, val(a.v), a.append); await sleep(200); await note(el.isConnected ? el : await wait(a.type, 1500) || el, a.n, a.submit ? 'act' : '', a.submit ? 'Send' : ''); if (a.submit && el.closest('form')) { el.closest('form').requestSubmit(); await sleep(a.after || 700); } }
-    else if (a.pick) { pick(el, val(a.v)); await sleep(500); await note(a.at2 ? await wait(a.at2, 2000) || el : (el.isConnected ? el : await wait(a.pick, 1500) || el), a.n); }
+    else if (a.type) { await type(el, val(a.v), a.append); await sleep(200); const e2 = el.isConnected ? el : await wait(a.type, 1500) || el; if (e2 !== el) await moveTo(e2); await note(e2, a.n, a.submit ? 'act' : '', a.submit ? 'Send' : ''); if (a.submit && el.closest('form')) { el.closest('form').requestSubmit(); await sleep(a.after || 700); } }
+    else if (a.pick) { pick(el, val(a.v)); await sleep(500); const e2 = a.at2 ? await wait(a.at2, 2000) || el : (el.isConnected ? el : await wait(a.pick, 1500) || el); if (e2 !== el) await moveTo(e2); await note(e2, a.n); } // a page drawn again: the cursor follows the new element
     else await note(el, a.n);
   }
   async function run(slug) {
@@ -194,8 +197,11 @@
     if (sc.pre) { // what earlier tutorials made, done quickly without notes
       await note(null, `<b>Preparing the demo</b><p>This tutorial builds on ${sc.pre.map(([s0]) => `"${esc((PR.items[s0] || {}).title || s0)}"`).join(', ')}. MyBTP first does that part quickly in the demo copy.</p>`, 'step', 'Go');
       RUN.k = 0; RUN.n = 0; RUN.silent = true; bub.className = 'sm-bub step'; bub.innerHTML = '<div class="sm-n"><b>Preparing the demo…</b> One moment.</div>'; top(bub); bub.style.left = (innerWidth - bub.offsetWidth) / 2 + 'px'; bub.style.top = '60px';
+      // a percentage in the bubble, so a long preparation does not look stuck
+      const tot = sc.pre.reduce((t, [s0, parts]) => t + parts.reduce((u, pi) => u + ((PR.SHOW[s0] || {})[pi] || []).length, 0), 0); let did = 0;
+      const prog = () => { const m = bub.querySelector('.sm-n'); if (m) m.innerHTML = `<b>Preparing the demo…</b> ${Math.min(99, Math.round(100 * did / Math.max(1, tot)))}%`; };
       for (const [s0, parts] of sc.pre) { const sc0 = PR.SHOW[s0] || {}; delete PR.P.items[s0]; PR.start(s0, sc0.path); PR.P.open = false; await sleep(600); // its onStart may prepare things (a dev space, files)
-        for (const pi of parts) for (const a of (sc0[pi] || [])) { if (RUN.stop) return; await act(a); } }
+        for (const pi of parts) for (const a of (sc0[pi] || [])) { if (RUN.stop) return; await act(a); did++; prog(); } }
       RUN.silent = false; delete PR.P.items[slug]; PR.start(slug, sc.path); PR.P.open = false; PR.draw(); await sleep(500);
     }
     const steps = PR.stepsOf(it, PR.P.items[slug]);

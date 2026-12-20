@@ -4234,6 +4234,7 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .md-t{border-collapse:collapse;margin:.4rem 0;font-size:.95em}
 .md-t th,.md-t td{border:1px solid rgba(0,0,0,.15);padding:.25rem .6rem;text-align:left}
 .md-t th{background:rgba(0,0,0,.04);font-weight:600}
+.js-bub .md-t td:first-child{white-space:nowrap}
 .pr-panel .mono{overflow-wrap:anywhere}
 
 /* ---------- AI Skills Library (skills.cloud.sap) ---------- */
@@ -4754,6 +4755,7 @@ body.pr-shoot ui5-toast { display: none !important; }
 /* ---------- Show me (pr-show.js) ---------- */
 .sm-bar, .sm-cur, .sm-bub { margin: 0; border: 0; padding: 0; overflow: visible; inset: auto; }
 .sm-bar { position: fixed; top: 0; left: 0; right: 0; width: 100%; display: flex; align-items: center; gap: .75rem; padding: .45rem 1rem; background: #1d2d3e; color: #fff; font-size: .85rem; z-index: 99999; box-sizing: border-box; }
+.sm-bar.sm-low { top: auto; bottom: 0; }
 .sm-bar .grow { flex: 1; }
 .sm-bar b { color: #ffd34d; }
 .sm-t { opacity: .8; }

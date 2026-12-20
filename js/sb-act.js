@@ -75,7 +75,8 @@
       const nm = e.names || {}; const ds = e.descs || {};
       out.push({ method: 'GET', path: `/${set}`, name: nm.list || `Get entities from ${set}`, desc: ds.list || `Retrieves ${e.desc}.`, group: set, set, list: true });
       out.push({ method: 'GET', path: byKey, name: nm.key || `Get entity from ${set} by key`, desc: ds.key || `Retrieves ${e.desc} by using ${k}.`, group: set, set, keyP: k });
-      (e.nav || []).forEach(n => out.push({ method: 'GET', path: `${byKey}/${n}`, name: `Get entities from related ${n}`, desc: `Get entities from related ${n}`, group: set, set, keyP: k, list: true }));
+      // a navigation returns the entities of the related set (to_BusinessPartnerAddress: A_BusinessPartnerAddress), when the API defines it
+      (e.nav || []).forEach(n => { const tset = Object.keys(sp.sets).find(x => x !== set && (x === n || x.endsWith(n.replace(/^to_/, '')))); out.push({ method: 'GET', path: `${byKey}/${n}`, name: `Get entities from related ${n}`, desc: `Get entities from related ${n}`, group: set, set, tset, keyP: k, list: true }); });
       out.push({ method: 'POST', path: `/${set}`, name: `Add new entity to ${set}`, desc: `Creates ${e.desc}.`, group: set, set, body: true });
       out.push({ method: 'PATCH', path: byKey, name: `Update entity in ${set}`, desc: `Updates ${e.desc}.`, group: set, set, keyP: k, body: true });
       out.push({ method: 'DELETE', path: byKey, name: `Delete entity from ${set}`, desc: `Deletes ${e.desc}.`, group: set, set, keyP: k });
@@ -88,7 +89,7 @@
     const sp = SPECS[specId]; const set = sp && op.set && sp.sets[op.set];
     const params = []; (op.path.match(/\{(\w+)\}/g) || []).forEach(m => { const k = m.slice(1, -1); params.push({ key: k, in: 'path', type: set && set.keyType === 'integer' ? 'integer' : 'string', label: k, req: true, static: false, value: '', tags: [] }); });
     if (op.method === 'GET' && op.list) (sp && (sp.v4 || sp.cap) ? ['$top', '$skip', '$filter', '$select', '$orderby', '$search', '$count'] : ['$top', '$skip', '$filter', '$orderby', '$select', '$inlinecount']).forEach(k => params.push({ key: k, in: 'query', type: k === '$top' || k === '$skip' ? 'integer' : k === '$count' ? 'boolean' : 'string', label: k, req: false, static: false, value: '', tags: k === '$top' ? ['$top'] : k === '$skip' ? ['$skip'] : k === '$search' ? ['$search'] : [] }));
-    const flds = set ? set.fields.map(f => Object.assign({}, f)) : [];
+    const fset = (sp && op.tset && sp.sets[op.tset]) || set; const flds = fset ? fset.fields.map(f => Object.assign({}, f)) : [];
     const body = op.body ? (op.path === '/createBadge' ? ['status', 'lastname', 'firstname', 'communityId', 'businesspartnerId', 'processInstanceId'].map(k => F(k)) : flds.map(f => Object.assign({}, f))) : [];
     const wrapD = !(sp && (sp.v4 || sp.cap));
     const outBody = op.method === 'DELETE' ? [] : op.list ? [{ key: wrapD ? 'd' : 'value', type: wrapD ? 'object' : 'array', label: wrapD ? 'd' : 'value', children: wrapD ? [{ key: 'results', type: 'array', label: 'results', children: flds }] : flds }] : wrapD ? [{ key: 'd', type: 'object', label: 'd', children: flds }] : flds;

@@ -406,7 +406,7 @@ function form(cfg) {
         ${last ? btn(esc(cfg.submit || 'Create'), submit, cfg.danger ? 'danger' : 'primary') : btn(cfg.nextLabel || 'Next Step', () => { read(); if (validate()) { idx = nextIdx(); draw(); } else draw(); }, 'primary')}
         ${btn('Cancel', close, 'ghost')}
       </div>`;
-    $$('[data-rerender]', d).forEach(el => el.addEventListener('change', () => { read(); if (cfg.onChange) cfg.onChange(v, el.getAttribute('name')); draw(); }));
+    $$('[data-rerender]', d).forEach(el => el.addEventListener('change', () => { read(); if (cfg.onChange) cfg.onChange(v, el.getAttribute('name')); if (cfg.live) Object.assign(v, cfg.live(v, el.getAttribute('name')) || {}); draw(); })); // a choice in a select can fill other fields too (live)
     $$('ui5-file-uploader[data-file]', d).forEach(el => el.addEventListener('change', e => {
       const file = (e.detail && e.detail.files && e.detail.files[0]) || (el.files && el.files[0]); if (!file) return; const r = new FileReader();
       r.onload = () => { read(); const n = el.getAttribute('name'); v[n] = r.result; v[n + '__name'] = file.name; if (cfg.onChange) cfg.onChange(v, n); draw(); }; r.readAsText(file);

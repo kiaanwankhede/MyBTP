@@ -533,4 +533,374 @@
       { at: lastA, n: 'The agent answers from the status table of the guidelines: <b>PCNF Partially Confirmed</b> may be executed.' },
       { at: '.jt-tlb', n: 'Expand the timeline nodes to see how Joule handled the request.' }, { click: '#paStopTest', n: '<b>Stop Testing</b>.', after: 900 }],
   };
+  /* ===================== Joule Studio CodeJam: shipments in SAP Business Network Global Track and Trace (GTT) ===================== */
+  const CJP = `${L.cjproj || 'Logistics Agent'} 001 LE`; // SAP: "Logistics Agent <your user number> <your initials>"
+  const GTR = 'GTTReadService'; const GTW = 'GTTShipment'; const GRQ = 'getReadquery'; const GCS = 'createshipment';
+  const TRK = 'Track Shipment'; const DLY = 'Get Delayed Shipments'; const CRS = 'Create Shipment'; const LOG = 'Agent for Logistics';
+  const SHIP = '91001001LE';
+  const cjArt = art => artH(CJP, art);
+  const txt = el => el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+  const navIt = h => () => document.querySelector(`#sidenav [data-href="${h}"]`);
+  const ctRow = t => () => [...document.querySelectorAll('ui5-table-row')].find(r => vis(r) && r.textContent.includes(t));
+  // the formula editor of a field: its icon › Apply a formula; text is typed, skill content is chosen on the left and lands at the cursor
+  const fxItem = () => [...document.querySelectorAll('ui5-menu[open] ui5-menu-item')].find(m => m.getAttribute('text') === 'Apply a formula') || null;
+  const fxJ = (input, n, n2) => { const icon = () => { const i = input(); return i && i.querySelector('ui5-icon[slot="icon"]'); };
+    return [{ at: icon, n }, { js: async () => { for (let k = 0; k < 3 && !fxItem(); k++) { const ic = icon(); if (!ic) return; ic.scrollIntoView({ block: 'nearest' }); await w8(150); ic.click(); for (let j = 0; j < 10 && !fxItem(); j++) await w8(150); } } },
+      { click: fxItem, n: n2 || '...<b>Apply a formula</b>: the Formula Editor opens.', after: 900 }]; };
+  const jfType = (v, n, append) => ({ type: '#jfTxt', v, n, append });
+  const jfTok = (k, n) => ({ click: `${D} .jfTok[data-k="${k}"]`, n, after: 600 });
+  const jfDone = (n1, n2) => [{ click: '#jfTest', n: n1 || '<b>Check Formula</b>...', after: 700 }, { at: `${D} .jf-test`, n: n2 }, { click: '#jfApply', n: '<b>Apply</b>.', after: 800 }];
+  const jfRes = () => txt(document.querySelector(`${D} .jf-test .mono`));
+  // a variable in a message text area: its link "< > Insert variable" opens the skill content
+  const bindL = (k, group, label, n, n2) => { const lk = () => document.querySelector(`${D} ui5-link.muVar[data-k="${k}"]`); const item = cItem(group, label);
+    return [{ at: lk, n }, { js: async () => { for (let i = 0; i < 3 && !item(); i++) { const l = lk(); if (!l) return; l.click(); for (let j = 0; j < 10 && !item(); j++) await w8(150); } } },
+      { click: item, n: n2 || `...<b>${label}</b> under ${group}.`, after: 700 }]; };
+  // test mode of the project: environment and destination variables, then the chat
+  const testJ = (vars, n) => [{ click: '#paTest', n: n || '<b>Test</b>: the project runs as it is saved, without a release or deployment...', after: 800 },
+    { at: `${D} [name="env"]`, n: 'The test parameters: your <b>Private</b> environment...' },
+    ...vars.map(([k, v], i) => ({ pick: `${D} [name="dv_${k}"]`, v, n: `...${i ? 'and ' : ''}for the destination variable <b>${k}</b> the destination <b>${v}</b>${i === vars.length - 1 ? '.' : '...'}` })),
+    ok('Continue', '<b>Continue</b>: the test chat opens, with the timeline on the right.', 1200)];
+  const yes = n => ({ click: () => { const b = [...document.querySelectorAll('#jtMsgs .js-conf[data-ok]')].filter(vis).pop(); return b && !b.disabled ? b : null; }, n, after: 1800 });
+  const jtEv = re => () => [...document.querySelectorAll('.jt-ev')].filter(vis).reverse().find(e => re.test(e.textContent));
+  // + of a branch of the condition: If is the first branch, Default the last
+  const brPlus = i => () => { const brs = [...document.querySelectorAll('.pe-gw > .pe-brs > .pe-br')]; const br = i < 0 ? brs[brs.length - 1] : brs[i]; return br && [...br.querySelectorAll(':scope > .pe-list > .pe-plus .pe-plusb')].pop(); };
+  // the step name in the side panel
+  const stepName = (v, n) => ({ type: '#jsName', v, n });
+
+  PR.SHOW['joule-studio-codejam-0-overview'] = {
+    intro: ['Joule is SAP\'s AI copilot: it answers in a chat and hands requests to skills and agents.', 'Joule Studio, where skills and agents are built, lives in the SAP Build lobby.', 'What the CodeJam builds, and what the instructors prepared for it.'],
+    0: [{ go: '#/joule', n: '<b>Joule</b> on its own page. In SAP it also opens from the Joule icon in the shell bar of SAP applications and Work Zone sites.' },
+      { click: '#jNew', n: '<b>New Conversation</b>.', after: 600 },
+      ...ask('What can you help me with?', 'Ask Joule what it can do...'),
+      { at: lastMsg('.msg.a'), n: 'Joule lists what it can do for you: a few built-in answers and the skills and agents deployed for you. For each request it picks the one that fits, fills its inputs from the conversation and runs it.' }],
+    1: [{ go: '#/build', n: 'The <b>SAP Build lobby</b>: the projects of this tenant. Joule Studio projects have the type <b>Joule Agent and Skill</b>.' },
+      { at: () => { const r = lobbyRow('CreateBadge'); return r && r.querySelector('.sb-pname'); }, n: '<b>CreateBadge</b> is one: a sample project with a Joule skill.' },
+      { at: '#sbCreate', n: 'A <b>skill</b> runs fixed steps (an API call, a message) in the same order every time. An <b>agent</b> gets a goal and instructions, plans, and picks its tools (skills, documents, MCP servers) to reach it. Both start with <b>Create</b>.' }],
+    2: [{ go: ACT, n: 'Connectors › <b>Actions</b>. The instructors prepared two action projects for the GTT system (SAP Business Network Global Track and Trace)...' },
+      { at: rowLink(GTR), n: `...<b>${GTR}</b> reads shipments (the action ${GRQ})...` },
+      { at: rowLink(GTW), n: `...and <b>${GTW}</b> creates or updates one (${GCS}). Both are published, so skills can use them.` },
+      { go: CT('destinations'), at: ctRow('gttGetService'), n: 'Control Tower › <b>Destinations</b>: <b>gttGetService</b> and <b>gttwriteservice</b> lead to the GTT system.' },
+      { go: CT('document-grounding'), at: ctRow('carrier-rates'), n: 'Control Tower › <b>Document Grounding</b>: <b>carrier-rates</b>, the indexed Carrier Selection Guide with the carrier prices per route.' },
+      { at: 'body', n: `You build three skills (${TRK}, ${DLY}, ${CRS}), then an <b>${LOG}</b> that uses them and the guide. A currency subagent joins later, and the project is released, deployed and used from a Work Zone site.` }],
+  };
+
+  PR.SHOW['joule-studio-codejam-1-build-lobby'] = {
+    intro: ['The SAP Build lobby: the starting point for applications, processes, automations and Joule projects.', 'The areas of SAP Build in the side navigation.', 'The project types that Create offers.', 'A test call of the prepared GTT read action, for the shipment 91001DBW.'],
+    0: [{ go: '#/build', n: 'The <b>SAP Build lobby</b>: all SAP Build projects of this tenant, with their type, status and last change.' },
+      { at: () => { const r = document.querySelector('.sb-row'); return r && r.querySelector('.sb-pname'); }, n: 'Each row is a project. Expand one to see its artifacts and versions; the name opens it.' }],
+    1: [{ go: ACT, at: navIt(ACT), n: 'Connectors › <b>Actions</b>: action projects wrap APIs, so processes and Joule skills can call them.' },
+      { go: '#/build/events', at: navIt('#/build/events'), n: 'Connectors › <b>Events</b>: business events of connected systems, which can start processes.' },
+      { go: '#/build/store', at: navIt('#/build/store'), n: 'The <b>Store</b>: prebuilt content, such as process packages and connectors, to add to your lobby.' },
+      { go: '#/build/monitoring', at: navIt('#/build/monitoring'), n: '<b>Monitoring</b>: running and finished process instances, automation jobs and triggers.' },
+      { go: CT('environments'), at: navIt('#/build/control'), n: '<b>Control Tower</b>: environments, destinations, document grounding and the other settings that administrators manage.' }],
+    2: [{ go: '#/build', n: 'Back in the lobby...' }, { click: '#sbCreate', n: '...<b>Create</b>: what would you like to build?', after: 900 },
+      { at: '[data-k="obj:Application"]', n: '<b>Application</b>: web and mobile apps, with SAP Build Apps or the code-based tools.' },
+      { at: '[data-k="obj:Automated Process"]', n: '<b>Automated Process</b>: processes, decisions and desktop automations.' },
+      { at: '[data-k="obj:Joule Agent and Skill"]', n: '<b>Joule Agent and Skill</b>: Joule Studio, classic edition. The CodeJam uses this one.' },
+      { at: '[data-k="obj:Business Site"]', n: '<b>Business Site</b>: a site in SAP Build Work Zone.' },
+      { click: '#cpCancel', n: '<b>Cancel</b>: the project comes in part 3.', after: 600 }],
+    3: [{ go: actH(GTR), n: `The action project <b>${GTR}</b>, prepared by the instructors...` }, acLi(/getReadquery/, `...its action <b>${GRQ}</b>: a GET on the shipments, with the OData query options as inputs.`),
+      acTab('Test', 'The <b>Test</b> tab...'), { pick: '#tDest', v: 'gttGetService', n: '...the destination <b>gttGetService</b>...' },
+      tIn('$filter', "trackingId eq '91001DBW'", "...and in <b>$filter</b> the condition <b>trackingId eq '91001DBW'</b>."),
+      ...tRun(undefined, '<b>200</b>: the shipment 91001DBW with its locations, dates, carrier and events. In part 3 a Joule skill makes this call with the number from the chat.')],
+  };
+
+  PR.SHOW['joule-studio-codejam-2-private-environment'] = {
+    intro: ['Your private environment: a sandbox where only you test skills and agents.', `A shared environment for a team, ${L.env}: the CodeJam deploys to it in part 9.`],
+    0: [{ go: CT('environments'), n: 'SAP Build › Control Tower › <b>Environments</b>: <b>Public</b> for everyone, shared environments for teams, and a <b>Private</b> environment for each developer.' },
+      { at: () => [...document.querySelectorAll('ui5-button')].find(b => vis(b) && /Private Environment/.test(b.textContent)), n: 'SAP asks you to choose <b>Activate Private Environment</b> once. In MyBTP it is active already: the button reads <b>Private Environment Active</b>.' },
+      { at: ctRow('Private'), n: 'Test mode of a Joule project runs in your private environment. Nobody else sees what you deploy there.' }],
+    1: [...onlyIf(() => !env(L.env), [{ click: { btn: 'Create' }, n: 'A shared environment: <b>Create</b>...', after: 800 },
+        f('name', L.env, `...Environment Name <b>${L.env}</b>: the identifier fills in by itself...`),
+        { pick: `${D} [name="color"]`, v: 'Teal', n: '...a color, to tell it apart in lists...' },
+        f('desc', 'Shared environment for Sales team', '...and a description.'), ok('Create', '<b>Create</b>: you are its first member, with all authorizations.', 900)]),
+      row(L.env, `Open <b>${L.env}</b>...`, 900), { at: '.ct-etabs', n: '...its tabs: Projects, Triggers, Variables, API Keys, Joule and more. Members get authorizations per environment (Administrate, Deploy, Execute...). In part 9 you deploy the logistics project here.' }],
+  };
+
+  PR.SHOW['joule-studio-codejam-3-skill-track'] = {
+    intro: [`A Joule project, ${CJP}, and its first skill, ${TRK}.`, 'One input: the tracking number, which Joule takes from the conversation.', 'A confirmation before the call, and a status message while it runs.',
+      `The read action ${GRQ}, with a destination variable and a formula that filters by the tracking number.`, 'Three outputs, which give Joule the data for its answer.', 'A test in your private environment, in English and in German.'],
+    0: [{ go: '#/build/lobby', n: 'The SAP Build lobby.' }, { click: '#sbCreate', n: '<b>Create</b>...', after: 900 },
+      { click: '[data-k="obj:Joule Agent and Skill"]', n: '...<b>Joule Agent and Skill</b>...', after: 400 }, { click: '#cpNext', n: 'Next.', after: 500 },
+      { type: '#cpName', v: CJP, n: `Name <b>${CJP}</b>: SAP's CodeJam adds your user number and initials, because many people share one tenant...` },
+      { type: '#cpDesc', v: 'Joule skills for GTT shipment management.', n: '...and a description.' },
+      { click: '#cpNext', n: '<b>Review</b>...', after: 500 }, { click: '#cpNext', n: '...<b>Create</b>: the project opens on its Overview.', after: 1500 },
+      ...newJArt('Joule Skill', TRK, 'A skill to track shipments in the GTT System.', '...a description: Joule reads it to decide when the skill fits a request.'),
+      { at: '.pe-flow', n: 'The skill builder: a flow with a <b>Trigger</b> and an <b>End</b>. The <b>+</b> between them adds steps.' }],
+    1: [{ go: cjArt(TRK), n: `The skill <b>${TRK}</b>.` },
+      { click: '.js-trig', n: 'The <b>Trigger</b> opens the side panel with the settings of the skill...', after: 700 },
+      sideTab('Parameters', '...<b>Parameters</b>: Skill Inputs come from the conversation, Skill Outputs go back to it, Skill Variables hold values while the skill runs.'),
+      { click: '#jsCfg_ins', n: '<b>Configure</b> beside Skill Inputs.', after: 700 },
+      ...pRow(0, 'trackingID', 'Tracking Number', '<b>Add Input</b>...'), pCk('.pReq', 0, '...<b>Required</b>: when a request does not name the number, Joule asks for it.'),
+      { click: '#jpApply', n: '<b>Apply</b>.', after: 700 }, closeSide, saveJ()],
+    2: [{ go: cjArt(TRK), n: `The skill <b>${TRK}</b>.` },
+      plusEnd('The <b>+</b> right after the Trigger...'), tileJ('Send Response', '...<b>Send Response</b>: Send Message, Send Status Update or Confirmation Message...'),
+      { click: '.pe-opt[data-opt="Confirmation Message"]', n: '...<b>Confirmation Message</b> (SAP: Send Confirmation Request): the user confirms before the skill goes on.', after: 800 },
+      { click: { btn: 'Open Message Editor' }, n: '<b>Open Message Editor</b>.', after: 900 },
+      { type: `${D} .muF[data-k="title"]`, v: 'Did you want to track this shipment ID?', n: 'Title <b>Did you want to track this shipment ID?</b>...' },
+      ...bindL('text', 'Skill Inputs', 'trackingID', '...the Text: <b>&lt; &gt; Insert variable</b>...', '...the skill input <b>trackingID</b>, so the user sees the number Joule understood.'),
+      { type: `${D} .muF[data-k="ok"]`, v: 'Yes', n: 'Confirm button <b>Yes</b>...' }, { type: `${D} .muF[data-k="no"]`, v: 'No', n: '...Cancel button <b>No</b>.' },
+      { at: `${D} .js-chatprev`, n: 'The <b>Preview</b>.' }, { click: '#muSave', n: '<b>Save</b>.', after: 800 },
+      plusEnd('The <b>+</b> after the confirmation. SAP draws two branches here, Confirm and Cancel; MyBTP keeps one line: the next steps run after <b>Yes</b>, and <b>No</b> ends the skill.'),
+      tileJ('Send Response', '...<b>Send Response</b>...'), { click: '.pe-opt[data-opt="Send Status Update"]', n: '...<b>Send Status Update</b>: a short note while the backend call runs.', after: 800 },
+      { click: { btn: 'Open Message Editor' }, n: '<b>Open Message Editor</b>.', after: 900 },
+      { type: `${D} .muF[data-k="text"]`, v: 'Checking GTT system ...', n: 'Message <b>Checking GTT system ...</b>' }, { click: '#muSave', n: '<b>Save</b>.', after: 800 }, closeSide, saveJ()],
+    3: [{ go: cjArt(TRK), n: `The skill <b>${TRK}</b>.` },
+      plusEnd('The <b>+</b> under the status message...'), tileJ('Call Action', '...<b>Call Action</b>...'),
+      ...browseAct(GRQ, GTR, `...<b>${GRQ}</b> of the project <b>${GTR}</b>: <b>Add</b>. (Filter by the project name when the list is long.)`),
+      { at: '#jsDest', n: `The action is in the flow, and ${GTR} is now a <b>dependency</b> of your project (the cog of the project lists it). General tab: the step needs a <b>destination variable</b>, which each environment sets to a real destination.` },
+      ...newDestVar('GetFromGTT', 'Destination to fetch data from the GTT System', '<b>Create Destination Variable</b>...'),
+      sideTab('Input', '<b>Input</b>: the OData query options of the action...'),
+      ...fxJ(pf('$filter'), '...<b>$filter</b>: its icon...', '...<b>Apply a formula</b>. (Typed straight into the field, the formula would be sent as plain text.)'),
+      jfType('=ConcatenateStrings(["trackingId eq ", ', 'The formula of the tutorial joins its parts with a quote character as the separator...'),
+      jfTok('Skill Inputs › trackingID', '...where SAP has the placeholder &lt;Tracking ID&gt;, choose <b>trackingID</b> under Skill Inputs...'),
+      jfType(', ""], "\'")', '...and close the formula.', true),
+      ...jfDone(undefined, () => `<i>${esc(jfRes())}</i>: the filter you tested in part 1, now with the number from the chat.`),
+      { at: pf('$filter'), n: '$filter holds the formula now (the fx icon edits it).' }, closeSide, saveJ()],
+    4: [{ go: cjArt(TRK), n: `The skill <b>${TRK}</b>.` },
+      { click: '.js-trig', n: 'The <b>Trigger</b>...', after: 700 }, sideTab('Parameters', '...<b>Parameters</b>...'),
+      { click: '#jsCfg_outs', n: '...<b>Configure</b> beside Skill Outputs: what the skill gives back to Joule (or to an agent).', after: 700 },
+      ...pRow(0, 'gttstatus', 'Status', '<b>Add Output</b>, three times...'), ...pRow(1, 'destinationcity', 'Destination City'), ...pRow(2, 'json', 'JSON'),
+      { pick: `${D} .pType[data-i="2"]`, v: 'Any', n: '...Type <b>Any</b> for json, the whole result. The other two are Strings.' },
+      { click: '#jpApply', n: '<b>Apply</b>. The End step has an error now: the outputs have no values yet.', after: 700 }, closeSide, saveJ(),
+      { click: '.js-end', n: 'The <b>End</b>: each output gets its value...', after: 700 },
+      ...bindJ(pf('destinationcity'), GRQ, 'arrivalLocationId', '...destinationcity...', '...<b>arrivalLocationId</b> of the shipment...'),
+      ...bindJ(pf('gttstatus'), GRQ, 'eventStatus_code', '...gttstatus...', '...<b>eventStatus_code</b> (SAP: under plannedEvents)...'),
+      ...bindJ(pf('json'), GRQ, 'results', '...json...', '...and <b>results</b>, the whole result.'), closeSide, saveJ()],
+    5: [{ go: cjArt(TRK), n: `The skill <b>${TRK}</b>.` }, ...testJ([['GetFromGTT', 'gttGetService']]),
+      ...tSend('Track Shipment', 'Enter <b>Track Shipment</b>...'),
+      { at: lastA, n: () => `The skill needs a tracking number, so Joule asks: <i>${esc(txt(lastA()))}</i>` },
+      ...tSend('91001DBW', 'Answer <b>91001DBW</b>...'),
+      { at: lastA, n: 'Your confirmation message, with the number Joule understood.' }, yes('<b>Yes</b>...'),
+      { at: lastA, n: 'The status message showed, then the action ran: Joule designed this answer from the outputs gttstatus, destinationcity and json.' },
+      { click: jtEv(/Track Shipment/), n: 'The <b>Timeline</b>: the skill node...', after: 700 },
+      { at: '.jt-det', n: '...its details: the input it got and the data that came back from GTT.' },
+      ...tSend('I want to track the shipment 91001DBW', 'Now in one sentence: <b>I want to track the shipment 91001DBW</b>...'), yes('...<b>Yes</b>...'),
+      { at: lastA, n: 'The same shipment. In SAP the layout can differ from run to run, because Joule writes the answer each time.' },
+      ...tSend('Ich möchte die Sendung 91001DBW verfolgen.', 'Joule understands other languages too: the same request in German...'), yes('...<b>Yes</b>: the buttons keep the words you gave them...'),
+      { at: lastA, n: 'Joule found the number in the German sentence. SAP answers in the language of your browser.' },
+      { click: '#paStopTest', n: '<b>Stop Testing</b>.', after: 900 }],
+  };
+
+  PR.SHOW['joule-studio-codejam-4-skill-delayed'] = {
+    pre: [['joule-studio-codejam-3-skill-track', [0, 1, 2, 3, 4]]],
+    intro: [`A second skill in ${CJP}: ${DLY}.`, `The same read action, ${GRQ}, with a filter for delayed shipments.`, 'One output: the list of delayed shipments.', 'A test: which shipments are late?'],
+    0: [{ go: PJH(CJP), n: `The project <b>${CJP}</b> from part 3, on its Overview.` },
+      ...newJArt('Joule Skill', DLY, 'A skill to get all delayed shipments from the GTT system', '...a description: it tells Joule that this skill is about delayed shipments.')],
+    1: [{ go: cjArt(DLY), n: `The skill <b>${DLY}</b>. It needs no inputs: it always asks GTT for all delayed shipments.` },
+      plusEnd('The <b>+</b> right under the Trigger...'), tileJ('Call Action', '...<b>Call Action</b>...'),
+      { click: `.pe-opt[data-opt="${GRQ}"]`, n: `...<b>${GRQ}</b> is under Available Actions now, because you used it before.`, after: 1000 },
+      { pick: '#jsDest', v: 'GetFromGTT', n: 'Destination Variable: reuse <b>GetFromGTT</b> from the first skill. Same action, same backend, another filter.' },
+      sideTab('Input', '<b>Input</b>...'), ...fxJ(pf('$filter'), '...<b>$filter</b>...', '...<b>Apply a formula</b>.'),
+      jfType('=ConcatenateStrings(["delayStatus eq ", true, ""], "")', 'The formula of the tutorial: <b>delayStatus eq true</b>, built from its parts.'),
+      ...jfDone(undefined, () => `<i>${esc(jfRes())}</i>: only shipments that GTT marks as delayed.`), closeSide, saveJ()],
+    2: [{ go: cjArt(DLY), n: `The skill <b>${DLY}</b>.` },
+      { click: '.js-trig', n: 'The <b>Trigger</b>...', after: 700 }, sideTab('Parameters', '...<b>Parameters</b>...'), { click: '#jsCfg_outs', n: '...<b>Configure</b> beside Skill Outputs.', after: 700 },
+      ...pRow(0, 'json', 'JSON', '<b>Add Output</b>...'), { pick: `${D} .pType[data-i="0"]`, v: 'Any', n: '...Type <b>Any</b>...' }, pCk('.pReq', 0, '...<b>Required</b>...'), pCk('.pList', 0, '...and <b>List</b>: several shipments.'),
+      { click: '#jpApply', n: '<b>Apply</b>.', after: 700 }, closeSide,
+      { click: '.js-end', n: 'The <b>End</b>...', after: 700 }, ...bindJ(pf('json'), GRQ, 'results', '...json...', `...<b>results</b> of ${GRQ}: the list of shipments.`), closeSide, saveJ()],
+    3: [{ go: cjArt(DLY), n: `The skill <b>${DLY}</b>.` }, ...testJ([['GetFromGTT', 'gttGetService']], '<b>Test</b>: the parameters are filled from your last test...'),
+      ...tSend('I would like to find all the delayed shipments', 'Ask for <b>all the delayed shipments</b>...'),
+      { at: lastA, n: `Joule chose ${DLY} over ${TRK} by their descriptions, ran it without a question (it has no inputs) and listed the delayed shipments.` },
+      { click: '#paStopTest', n: '<b>Stop Testing</b>.', after: 900 }],
+  };
+
+  const CRD = 'A skill to create shipment or update shipment with ONLY carrier name. During update only carrier is required.';
+  const GTT_APP = 'https://store-content-dev.gtt-flp-lbnplatform.cfapps.eu10.hana.ondemand.com/cp.portal/site?sap-language=en#Shipment-track?sap-ui-app-id-hint=com.sap.gtt.app.sts';
+  const MT = `${D} .muF[data-k="text"]`;
+  // an illustrated message: title, text with skill inputs in it, illustration, and the View Shipment button
+  const illMsg = (parts, ill, n0) => [{ click: '#jsMsgEd', n: n0 || '<b>Open Message Editor</b>.', after: 900 },
+    { pick: '#muType', v: 'Illustrated Message', n: 'Message Type <b>Illustrated Message</b>...' },
+    { type: `${D} .muF[data-k="title"]`, v: 'Success', n: '...Title <b>Success</b>...' },
+    ...parts.flatMap(([t, k], i) => [...(t ? [{ type: MT, v: t, append: i > 0, n: i ? '...' : '...and the Text...' }] : []), ...(k ? bindJ(MT, 'Skill Inputs', k, 'The <b>&lt;&gt;</b> icon of the field...', `...the skill input <b>${k}</b>...`) : [])]),
+    { pick: '#muIll', v: ill, n: `Illustration <b>${ill}</b>...` },
+    { click: '#muAddBtn', n: '<b>Add Button</b>...', after: 600 }, { pick: `${D} .muBK[data-i="0"]`, v: 'URL Navigation', n: '...<b>URL Navigation</b>...' },
+    { type: `${D} .muBT[data-i="0"]`, v: 'View Shipment', n: '...titled <b>View Shipment</b>...' }, { type: `${D} .muBC[data-i="0"]`, v: GTT_APP, n: '...with the address of the GTT app of the CodeJam (only the instructors can open it).' },
+    { at: `${D} .js-chatprev`, n: 'The <b>Preview</b>: the inputs show as placeholders until the skill runs.' }, { click: '#muSave', n: '<b>Save</b>.', after: 800 }];
+  PR.SHOW['joule-studio-codejam-5-skill-create'] = {
+    pre: [['joule-studio-codejam-3-skill-track', [0, 1, 2, 3, 4]], ['joule-studio-codejam-4-skill-delayed', [0, 1, 2]]],
+    intro: [`A third skill, ${CRS}: five inputs from the chat and one output.`, `The write action ${GCS} with a new destination variable, PostToGTT, and the inputs mapped to its fields.`, 'The End step returns the shipment ID.',
+      'A condition: without a carrier the shipment is new, with a carrier it is an update. Each branch sends its own message.', 'A test: create a shipment, track it, then give it a carrier.'],
+    0: [{ go: PJH(CJP), n: `The project <b>${CJP}</b>.` },
+      ...newJArt('Joule Skill', CRS, CRD, '...a description that also tells Joule how updates work: only the carrier is needed then.'),
+      { click: '.js-trig', n: 'The <b>Trigger</b>...', after: 700 }, sideTab('Parameters', '...<b>Parameters</b>...'), { click: '#jsCfg_ins', n: '...<b>Configure</b> beside Skill Inputs.', after: 700 },
+      ...pRow(0, 'shipmentid', 'Shipment ID', '<b>Add Input</b>, five times...'), pCk('.pReq', 0, '...<b>Required</b>.'),
+      ...pRow(1, 'srclocation', 'Source Location'), pCk('.pReq', 1, '...<b>Required</b>.'), ...pRow(2, 'destlocation', 'Destination Location'), pCk('.pReq', 2, '...<b>Required</b>.'),
+      ...pRow(3, 'datetime', 'Pick up Date - Convert this into ISO 8601'), pCk('.pReq', 3, '...<b>Required</b>. The description is an instruction too: Joule turns the date the user writes into ISO 8601.'),
+      ...pRow(4, 'carrier', 'Carrier Name'), { click: '#jpApply', n: '<b>Apply</b>. The carrier stays optional. Every input is a String.', after: 700 },
+      { click: '#jsCfg_outs', n: '<b>Configure</b> beside Skill Outputs...', after: 700 }, ...pRow(0, 'Created Shipment Id', 'Created Shipment Id', '<b>Add Output</b>...'), pCk('.pReq', 0, '...String, <b>Required</b>.'),
+      { click: '#jpApply', n: '<b>Apply</b>.', after: 700 }, closeSide, saveJ()],
+    1: [{ go: cjArt(CRS), n: `The skill <b>${CRS}</b>.` }, plusEnd('The <b>+</b> between Trigger and End...'), tileJ('Call Action', '...<b>Call Action</b>...'),
+      ...browseAct(GCS, GTW, `...<b>${GCS}</b> of the project <b>${GTW}</b>: <b>Add</b>.`),
+      ...newDestVar('PostToGTT', 'Destination to create shipment in the GTT System', 'It writes through another destination: <b>Create Destination Variable</b>...'),
+      sideTab('Input', '<b>Input</b>: the fields of the shipment...'),
+      ...bindJ(pf('actualBusinessTimestamp'), 'Skill Inputs', 'datetime', '...actualBusinessTimestamp...', '...the skill input <b>datetime</b>...'),
+      ...fxJ(pf('altKey'), '...altKey...', '...<b>Apply a formula</b>...'),
+      jfType('=ConcatenateStrings(["xri://sap.com/id:LBN#10020007892:EWWCLNT220:FT1_SHIPMENT:", ', 'The alternative key of GTT: a fixed prefix of the CodeJam system...'),
+      jfTok('Skill Inputs › shipmentid', '...then the skill input <b>shipmentid</b>...'), jfType('], "")', '...and no separator.', true), ...jfDone(undefined, () => `<i>${esc(jfRes())}</i>`),
+      ...bindJ(pf('arrivalLocationId'), 'Skill Inputs', 'destlocation', '...arrivalLocationId...', '...<b>destlocation</b>...'),
+      ...bindJ(pf('departureLocationId'), 'Skill Inputs', 'srclocation', '...departureLocationId...', '...<b>srclocation</b>...'),
+      { type: pf('plannedArrivalDateTime'), v: '2026-03-31T16:30:00+02:00', n: '...plannedArrivalDateTime: a fixed value, <b>2026-03-31T16:30:00+02:00</b>...' },
+      ...bindJ(pf('plannedDepartureDateTime'), 'Skill Inputs', 'datetime', '...plannedDepartureDateTime...', '...<b>datetime</b>...'),
+      ...bindJ(pf('serviceAgentLbnId'), 'Skill Inputs', 'carrier', '...serviceAgentLbnId, the carrier...', '...<b>carrier</b>...'),
+      ...bindJ(pf('shipmentNo'), 'Skill Inputs', 'shipmentid', '...and shipmentNo...', '...<b>shipmentid</b>.'), closeSide, saveJ()],
+    2: [{ go: cjArt(CRS), n: `The skill <b>${CRS}</b>.` }, { click: '.js-end', n: 'The <b>End</b>...', after: 700 },
+      ...bindJ(pf('Created Shipment Id'), 'Skill Inputs', 'shipmentid', '...Created Shipment Id...', '...the skill input <b>shipmentid</b>: the ID that was created or updated.'), closeSide, saveJ()],
+    3: [{ go: cjArt(CRS), n: `The skill <b>${CRS}</b>.` }, plusEnd('The <b>+</b> after the action...'), tileJ('Check Condition', '...<b>Check Condition</b>.'),
+      stepName('Is Carrier ID Empty?', 'Step Name <b>Is Carrier ID Empty?</b>'),
+      { click: '.pe-side ui5-link.jsCond', n: '<b>Open Condition Editor</b> for the If branch...', after: 800 },
+      { pick: `${D} .cdL[data-i="0"]`, v: 'Skill Inputs › carrier', n: '...the skill input <b>carrier</b>...' },
+      { pick: `${D} .cdOp[data-i="0"]`, v: 'is empty', n: '...<b>is empty</b>: no value to compare with.' }, { click: '#cdApply', n: '<b>Apply</b>.', after: 800 }, closeSide,
+      { at: '.pe-gw', n: 'Two paths: <b>If</b> runs when the request has no carrier (a new shipment), <b>Default</b> otherwise (an update).' },
+      { click: brPlus(0), n: 'The <b>+</b> in the If branch...', after: 600 }, tileJ('Send Response', '...<b>Send Response</b>...'),
+      { click: '.pe-opt[data-opt="Send Message"]', n: '...<b>Send Message</b>: your own message instead of the one Joule would write.', after: 800 },
+      stepName('Create Shipment Message', 'Step Name <b>Create Shipment Message</b>.'),
+      ...illMsg([['Shipment Id ', 'shipmentid'], [' created successfully in GTT']], 'Success High Five'), closeSide,
+      { click: brPlus(-1), n: 'The <b>+</b> in the Default branch...', after: 600 }, tileJ('Send Response', '...<b>Send Response</b>...'),
+      { click: '.pe-opt[data-opt="Send Message"]', n: '...<b>Send Message</b>.', after: 800 }, stepName('Update Shipment Message', 'Step Name <b>Update Shipment Message</b>.'),
+      ...illMsg([['Carrier ', 'carrier'], [' has been updated for Shipment ', 'shipmentid']], 'Success Check Mark'), closeSide, saveJ()],
+    4: [{ go: cjArt(CRS), n: `The skill <b>${CRS}</b>.` }, ...testJ([['GetFromGTT', 'gttGetService'], ['PostToGTT', 'gttwriteservice']], '<b>Test</b>: the new variable PostToGTT joins the parameters...'),
+      ...tSend('Hello Joule, Could you please assist me in creating a Shipment?', 'Ask Joule to <b>create a shipment</b>...'),
+      { at: lastA, n: () => `${CRS} needs its required inputs, so Joule asks: <i>${esc(txt(lastA()))}</i>` },
+      ...tSend(`Shipment ID: ${SHIP} Source Location: SFO Destination Location: NYC Pick-up Date and Time: December 15, 2025 5:00:00 PM CET`, `All details in one message, with your own ID <b>${SHIP}</b> (91001, your user number and your initials)...`),
+      { at: lastA, n: 'No carrier, so the If branch ran: your <b>Create Shipment Message</b>, with the illustration and the View Shipment button. Joule turned the date into ISO 8601.' },
+      ...tSend(`Track the shipment ${SHIP}`, 'Check it with the first skill...'), yes('...<b>Yes</b>...'),
+      { at: lastA, n: 'GTT has the new shipment: SFO to NYC, no carrier yet.' },
+      ...tSend(`Update the Shipment ID: ${SHIP} with the carrier Fly By Night. All other values remain the same.`, 'Now give it a carrier...'),
+      { at: lastA, n: 'A carrier, so the Default branch ran: your <b>Update Shipment Message</b>. Joule took the other values from the conversation, and GTT updated the shipment, because its number exists.' },
+      { click: '#paStopTest', n: '<b>Stop Testing</b>.', after: 900 }],
+  };
+
+  /* ---------- CodeJam 6 to 10: the agent, its test, the currency subagent, release and deployment, Work Zone ---------- */
+  const LEXP = 'Creates and updates shipments, looks up tracking details, finds delayed shipments, and offers carrier options based on the company Carrier Selection Guide.';
+  const LCAR1 = '2. Suggest Carrier Options: when the user asks for carriers, use the document tool "Carrier Selection Guide" and show all carrier options as a simple table with only the carrier name and the price. Let the user pick a carrier, then ask for the shipment ID and update the shipment with the tool "Create Shipment"; all other values of the shipment stay the same.';
+  const LCAR2 = '2. Suggest Carrier Options: when the user asks for carriers, use the document tool "Carrier Selection Guide" and show all carrier options as a simple table with only the carrier name and the price. When the user wants the prices in another currency than USD, use the agent tool "Convert currencies" and show two price columns, one in USD and one in the other currency. Let the user pick a carrier, then ask for the shipment ID and update the shipment with the tool "Create Shipment"; all other values of the shipment stay the same.';
+  const LINS = car => ['You handle logistics requests about shipments and carriers. Decide from each request which tool fits, and use it on your own according to these rules.',
+    '1. Create Shipment: when the user wants a new shipment or gives shipment details, use the tool "Create Shipment". If required details are missing, list only the required fields as a table with their descriptions and ask for them; do not ask for the carrier. Show the message the tool returns after a create or an update.',
+    car,
+    '3. Track Shipment: when the user wants tracking information, use the tool "Track Shipment". Show the carrier (serviceAgentLbnId) with the label Carrier, the creation date (creationDateTime) in local time as MMM DD, YYYY HH:MM with the time zone and the label Creation Date, then the source and the destination location.',
+    '4. Delayed Shipments: when the user asks for delayed shipments, use the tool "Get Delayed Shipments" right away and show its output as it is.',
+    '5. Tool selection: the user can ask for these things in any order, for example track first and create later.'].join('\n');
+  const LCTX = 'Be professional, clear and polite. Keep answers short and exact, without vague wording. If something is missing or unclear, ask the user instead of guessing. You support shipment creation, carrier selection and delivery tracking, so work efficiently and reliably. Show carrier options as a table the user can choose from.';
+  const CSG = 'Carrier Selection Guide';
+  const CSGD = 'Internal guide for choosing the cheapest carrier from the costs in the document: a table of all possible carriers for each source and destination location.';
+  const abOn = () => onlyIf(() => !agentOn(), [{ go: CT('ai-agent-builder-activation'), n: 'Agents need the <b>AI agent builder</b> (in the CodeJam the instructors switch it on): Control Tower › AI Agent Builder Activation...' },
+    { click: '.ct-sw ui5-switch', n: '...switch it on...', after: 600 }, { click: '#tAcc', n: '...accept the terms...', after: 300 }, { click: '#tOk', n: '...<b>Accept</b>.', after: 800 }]);
+  const nodeMore = name => () => { const nd = [...document.querySelectorAll('.pe-node')].find(e => txt(e.querySelector('.pe-nn')) === name); return nd && nd.querySelector('.pe-more'); };
+  const swOn = sel => () => { const s = typeof sel === 'function' ? sel() : document.querySelector(sel); return !!s && !!s.checked; };
+  const jaSave = n => ({ click: '#jaSave', n: n || '<b>Save</b>.', after: 800 });
+  const VARS = [['GetFromGTT', 'gttGetService'], ['PostToGTT', 'gttwriteservice']];
+  const CJ_SKILLS = [['joule-studio-codejam-3-skill-track', [0, 1, 2, 3, 4]], ['joule-studio-codejam-4-skill-delayed', [0, 1, 2]], ['joule-studio-codejam-5-skill-create', [0, 1, 2, 3]]];
+  const CJ_AGENT = [...CJ_SKILLS, ['joule-studio-codejam-6-agent', [0, 1, 2, 3, 4, 5, 6, 7]]];
+
+  PR.SHOW['joule-studio-codejam-6-agent'] = {
+    pre: CJ_SKILLS,
+    intro: [`An agent in ${CJP}: ${LOG}.`, 'Expertise, instructions and context: what the agent knows, what it does with which tool, and how it talks.', 'The models: one plans and picks the tools, one writes the answer.',
+      'The three skills as tools.', `Document grounding as a tool: the ${CSG} with the carrier prices.`, 'Joule may reformat what the agent answers.', 'The skills may only be called by the agent now.', `${TRK} loses its messages: a confirmation fails when an agent calls the skill.`],
+    0: [...abOn(), { go: PJH(CJP), n: `The project <b>${CJP}</b> with its three skills, on the Overview.` },
+      ...newJArt('Joule Agent', LOG, 'An agent to create OR update OR track shipments in GTT system, as well as to offer carrier options for shipments', '...a description: Joule reads it to decide when the agent fits a request.'),
+      { at: '.ja-head', n: 'The agent builder: Expertise and Instructions, Model Settings, MCP Servers, Tools and Agent Output.' }],
+    1: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` },
+      { type: '#ja_expertise', v: LEXP, n: '<b>Expertise</b>: the field of knowledge of the agent, which shapes its tone and scope...' },
+      { type: '#ja_instructions', v: LINS(LCAR1), n: '...<b>Instructions</b>, the most important part: one rule for each task, with the tool in double quotes. Missing details are asked for as a table, without the carrier...' },
+      { type: '#ja_context', v: LCTX, n: '...and <b>Additional Context</b>: the tone, and how to show carrier options.' }, jaSave()],
+    2: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` },
+      { pick: '#jaProv', v: 'OpenAI', n: '<b>Model Settings</b>: LLM Provider <b>OpenAI</b>...' },
+      { pick: '#jaBase', v: 'GPT-41', n: '...Response model: the CodeJam uses GPT-4o, which is no longer offered; <b>GPT-41</b> is the closest...' }, { pick: '#jaAdv', v: 'GPT-41', n: '...and the same for the Planning model.' },
+      { at: '#jaBk', n: '<b>Enable Backup LLM Provider</b> stays <b>off</b>. The Agent Execution Steps keep their defaults.' }, jaSave()],
+    3: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` }, { click: '#jaAddTool', n: 'Tools › <b>Add Tool</b>...', after: 500 }, { click: { menu: 'Joule Skill' }, n: '...<b>Joule Skill</b>...', after: 700 },
+      ...[0, 1, 2].map(i => ({ click: skillCk(i), n: i ? undefined : '...select all three skills...', after: 250 })), ok('Add', '...<b>Add</b>.', 700),
+      { at: () => document.querySelector('#ja-3'), n: 'The skills are tools of the agent now: it picks them by their descriptions.' }, jaSave()],
+    4: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` }, { click: '#jaAddTool', n: '<b>Add Tool</b>...', after: 500 }, { click: { menu: 'Documents' }, n: '...<b>Documents</b>: document grounding.', after: 700 },
+      f('name', CSG, `Tool name <b>${CSG}</b>...`), { type: `${D} [name="desc"]`, v: CSGD, n: '...a description: the agent reads it to decide when to search the document...' },
+      { pick: `${D} [name="da"]`, v: 'carrier-rates', n: '...and the document analysis <b>carrier-rates</b> (SAP: the resource group of the instructors, such as AI163). AI Core has chunked and indexed the guide from the object store.' },
+      ok('Add', '<b>Add</b>.', 700), { at: () => document.querySelector('#ja-3'), n: `Four tools: three skills and the ${CSG}.` }, jaSave()],
+    5: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` },
+      { at: '#jaInt', n: 'At the bottom, under Agent Output: <b>Allow Joule to interpret the output of the agent</b>. On, Joule may reformat the answer of the agent; off, it shows the answer as it is.' },
+      { at: '#jaInt', n: 'A new agent has it <b>on</b> already, as the CodeJam wants: leave it on.' }, jaSave()],
+    6: [...[TRK, DLY, CRS].flatMap((sk, i) => [{ go: cjArt(sk), n: i ? `Now <b>${sk}</b>...` : `The skill <b>${sk}</b>...` }, { click: '.js-trig', n: '...its <b>Trigger</b>...', after: 700 }, sideTab('General', i ? undefined : '...<b>General</b>...'),
+      { click: trigSw(1), when: swOn(trigSw(1)), n: '...turn off <b>Allow skill to be started directly by a user</b>: Joule only reaches it through the agent, which can work on its output.', after: 500 },
+      closeSide, saveJ()])],
+    7: [{ go: cjArt(TRK), n: `The skill <b>${TRK}</b>. A skill with a confirmation fails when an agent calls it, so the two messages go.` },
+      { click: nodeMore(GRQ), n: `The <b>…</b> of the action ${GRQ}...`, after: 500 }, { click: { menu: 'Move Up' }, n: '...<b>Move Up</b>...', after: 700 },
+      { click: nodeMore(GRQ), n: '...once more...', after: 500 }, { click: { menu: 'Move Up' }, n: '...<b>Move Up</b>: the action comes right after the Trigger.', after: 700 },
+      { click: nodeMore('Confirmation Message'), n: 'The <b>…</b> of the confirmation...', after: 500 }, { click: { menu: 'Delete' }, n: '...<b>Delete</b>.', after: 700 },
+      { click: nodeMore('Send Status Update'), n: 'The same for the status message...', after: 500 }, { click: { menu: 'Delete' }, n: '...<b>Delete</b>.', after: 700 },
+      { at: '.pe-flow', n: `Trigger, ${GRQ}, End: the outputs keep their values.` }, saveJ()],
+  };
+
+  PR.SHOW['joule-studio-codejam-7-test-agent'] = {
+    pre: CJ_AGENT,
+    intro: ['Test mode with the agent: a new shipment in a short conversation.', `Carrier suggestions from the ${CSG}.`, 'An update of the carrier.', 'Tracking, and the list of delayed shipments.'],
+    0: [{ go: PJH(CJP), n: `The project <b>${CJP}</b>, saved. The skills can only be reached through ${LOG} now.` },
+      ...testJ([['PostToGTT', 'gttwriteservice'], ['GetFromGTT', 'gttGetService']]),
+      ...tSend('Hello Joule, Could you please assist me in creating a Shipment ?', 'Ask for help with <b>a new shipment</b>...'),
+      { at: lastA, n: `The agent picked ${CRS} and asks for all required fields at once: a table with their descriptions, without the carrier, as its instructions say.` },
+      ...tSend(`Shipment ID: ${SHIP} Source Location: SFO Destination Location: NYC Pick-up Date and Time: December 15, 2025 5:00:00 PM CET`, `The details, with your own shipment ID <b>${SHIP}</b>...`),
+      { at: lastA, n: `The agent ran ${CRS} and shows the message of the skill: the shipment is in GTT.` },
+      { click: jtEv(new RegExp(LOG)), n: 'The <b>Timeline</b>: the agent node...', after: 700 }, { at: '.jt-det', n: '...the task it got and what it worked with. The nodes below it are its planning and its tool calls.' }],
+    1: [...tSend('Suggest the best carriers from SFO to NYC', 'Ask for <b>carriers from SFO to NYC</b>...'),
+      { at: lastA, n: `The agent searched the ${CSG} (document grounding) and shows the carriers with their prices in USD as a table.` }],
+    2: [...tSend(`Update the Shipment ID ${SHIP} with the carrier DHL. All other values remain the same`, 'Choose <b>DHL</b> for your shipment...'),
+      { at: lastA, n: `The agent called ${CRS} again, with the carrier and the values from the conversation: your update message.` }],
+    3: [...tSend(`I want to track the shipment ${SHIP}`, 'Track it...'), { at: lastA, n: 'Tracking data from GTT: the carrier DHL, the creation date, source and destination.' },
+      ...tSend('I would like to find all the delayed shipments', '...and list the <b>delayed shipments</b>.'), { at: lastA, n: `The agent called ${DLY} and passed its output on as it is.` },
+      { click: '#paStopTest', n: '<b>Stop Testing</b>.', after: 900 }],
+  };
+
+  const CUR = L.cjCur || 'Agent for Converting Currencies'; const MCPD = L.cjMcp || 'cap-mcp-convert-currency';
+  const CEXP = 'Converts an amount from one currency into another, and is preferred over any other way of converting currencies.';
+  const CINS = 'When asked to convert currencies, use the tool get_latest_base_currency of the MCP server.';
+  const CCTX = 'Show each conversion as a table: the currency codes as column headers and the amounts as row values.';
+  PR.SHOW['joule-studio-codejam-8-subagent-mcp'] = {
+    pre: CJ_AGENT,
+    intro: [`A second agent in ${CJP}: ${CUR}.`, 'Its expertise, instructions and context: convert with the MCP server, and show a table.', `The MCP server of the instructors (destination ${MCPD}) as its tool.`,
+      `The currency agent becomes a tool of ${LOG}: a subagent.`, `${LOG} learns when to call it.`, 'A test: carriers with their prices in euros.'],
+    0: [{ go: PJH(CJP), n: `The project <b>${CJP}</b>, on its Overview.` },
+      ...newJArt('Joule Agent', CUR, 'An agent for converting currencies and show the value of one currency in another currency', '...a description: the logistics agent reads it to decide when to call this one.')],
+    1: [{ go: cjArt(CUR), n: `The agent <b>${CUR}</b>.` },
+      { type: '#ja_expertise', v: CEXP, n: '<b>Expertise</b>: currency conversion, ahead of any other way to convert...' },
+      { type: '#ja_instructions', v: CINS, n: '...<b>Instructions</b>: which tool of the MCP server to use...' },
+      { type: '#ja_context', v: CCTX, n: '...and <b>Additional Context</b>: show a table.' }, jaSave()],
+    2: [{ go: cjArt(CUR), n: `The agent <b>${CUR}</b>.` }, { click: '#jaAddMcp', n: 'MCP Servers › <b>Add MCP Server</b>...', after: 700 },
+      f('name', 'Currency Conversions', 'Name <b>Currency Conversions</b>...'), { type: `${D} [name="desc"]`, v: 'Use this MCP server for converting currencies', n: '...a description for the agent...' },
+      { pick: `${D} [name="dest"]`, v: MCPD, n: `...and the destination <b>${MCPD}</b>: a CAP application of the instructors that works as an MCP server.` },
+      ok('Add', '<b>Add</b>: MyBTP asks the server for its tools.', 1000), { at: () => document.querySelector('#ja-2'), n: 'Currency Conversions with its tool <b>get_latest_base_currency</b>, which returns current exchange rates.' }, jaSave()],
+    3: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` }, { click: '#jaAddTool', n: 'Tools › <b>Add Tool</b>...', after: 500 }, { click: { menu: 'Joule Agent' }, n: '...<b>Joule Agent</b>...', after: 700 },
+      { pick: `${D} [name="ref"]`, v: CUR, n: `...<b>${CUR}</b>: its description comes along.` }, ok('Add', '<b>Add</b>.', 700),
+      { at: () => document.querySelector('#ja-3'), n: `${CUR} is a tool of ${LOG} now. A subagent can no longer be called on its own.` }, jaSave()],
+    4: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` },
+      { type: '#ja_instructions', v: LINS(LCAR2), n: 'In <b>Instructions</b> the rule Suggest Carrier Options gets a new sentence: for prices in another currency, use the agent tool "Convert currencies" and show a USD column next to the converted one. The other rules stay as they are.' }, jaSave()],
+    5: [{ go: PJH(CJP), n: `The project <b>${CJP}</b>.` }, ...testJ([['PostToGTT', 'gttwriteservice'], ['GetFromGTT', 'gttGetService']]),
+      ...tSend('Suggest the best carriers from SFO to NYC, and show prices in euros', 'Ask for <b>carriers from SFO to NYC, with prices in euros</b>...'),
+      { at: lastA, n: 'A table with the price in USD from the guide and the price in EUR, at the rate the MCP server returned today.' },
+      { click: jtEv(new RegExp(CUR)), n: `The <b>Timeline</b>: ${LOG} searched the guide, then called <b>${CUR}</b>...`, after: 700 }, { at: '.jt-det', n: '...the subagent got the task with the prices.' },
+      { click: jtEv(/get_latest_base_currency|Currency Conversions/), n: '...which called the MCP server...', after: 700 }, { at: '.jt-det', n: '...and got the exchange rates of today.' },
+      { click: '#paStopTest', n: '<b>Stop Testing</b>.', after: 900 }],
+  };
+
+  PR.SHOW['joule-studio-codejam-9-release-deploy'] = {
+    pre: [['joule-studio-codejam-2-private-environment', [1]], ...CJ_AGENT, ['joule-studio-codejam-8-subagent-mcp', [0, 1, 2, 3, 4]]],
+    intro: ['A release: version 1.0.0 of the whole project, frozen.', `A deployment of that version to the shared environment ${L.env}, with the two destinations.`, 'Joule of the shared environment, with your agent in it.'],
+    0: [...releaseJ(CJP, `The project <b>${CJP}</b>: everything is saved.`)],
+    1: [...deployJ(VARS, '<b>Deploy</b> (SAP: Show project version first)...'), { at: 'body', n: () => { const p = PJ(CJP); const v = p && (p.versions || []).slice(-1)[0]; return `Version <b>${v ? v.v : '1.0.0'}</b> is ${v ? esc(v.state) : 'deployed'} in <b>${L.env}</b>.`; } }],
+    2: [{ go: envH(L.env), n: `Control Tower › Environments › <b>${L.env}</b> (not the private one)...` },
+      { at: '.ct-etabs', n: `...the <b>Projects</b> tab lists ${CJP}.` },
+      ...launchJ(`The <b>Joule</b> tab: the Joule Studio projects of this environment.`),
+      ...ask(`I want to track the shipment 91001DBW`, 'Try a logistics request...'),
+      { at: lastMsg('.msg.a'), n: `Joule of ${L.env} handed it to ${LOG}, which tracked the shipment in GTT.` },
+      { go: envH(L.env, 'joule'), at: 'ui5-button[tooltip="Joule Settings"]', n: '<b>Joule Settings</b> decide whether the projects of this environment also reach the production Joule of all its users. The CodeJam leaves that alone: in real life a test environment keeps it off and a production environment turns it on.' }],
+  };
+
+  PR.SHOW['joule-studio-codejam-10-wz'] = {
+    pre: [['joule-studio-codejam-2-private-environment', [1]], ...CJ_AGENT, ['joule-studio-codejam-9-release-deploy', [0, 1]]],
+    intro: ['Your deployed agent in a Work Zone site: open the site, open Joule, ask.'],
+    0: [{ go: '#/workzone', n: 'SAP Build Work Zone › <b>Site Directory</b>.' },
+      { click: () => { const t = [...document.querySelectorAll('.wz-stile, .wz-site, [data-site]')].find(e => /Employee Hub/.test(e.textContent)); return t && t.querySelector('.wzGo'); }, n: 'The site <b>Employee Hub</b>: <b>Go to site</b>.', after: 1200 },
+      { at: '#wzsJoule', n: 'The site has Joule turned on (Site Settings › Joule), so the icon is in the header.' },
+      { click: '#wzsJoule', n: 'Open <b>Joule</b>...', after: 900 },
+      ...ask('I want to track the shipment 91001DBW', '...and ask <b>I want to track the shipment 91001DBW</b>.'),
+      { at: lastMsg('.msg.a'), n: `Joule in the site answered with your deployed ${LOG}: the shipment from GTT. SAP's own page for this part is still a placeholder; this is the closest flow.` }],
+  };
+
 })();
