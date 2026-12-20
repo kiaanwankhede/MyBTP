@@ -774,7 +774,8 @@
     8: bfExec('create_configuration_custom'), 9: bfWait, 10: bfRead(true), 11: bfCmp(true) });
 
   /* ---------- inference observability and batch consumption: SAP's own collections in the API Client ---------- */
-  const selR = (req, n) => ({ click: () => [...document.querySelectorAll('.ap-r')].filter(r => r.dataset.req === req).pop(), n: n || `<b>${req}</b>.`, after: 400 });
+  // the request by name (or name prefix with a trailing *); folders are opened one per poll until it shows
+  const selR = (req, n) => ({ click: () => { const m = req.endsWith('*') ? (r => r.dataset.req.startsWith(req.slice(0, -1))) : (r => r.dataset.req === req); const el = [...document.querySelectorAll('.ap-r')].filter(m).pop(); if (el) return el; const f = document.querySelector('.ap-f ui5-icon[name="slim-arrow-right"]'); if (f) f.closest('.ap-f').click(); return null; }, n: n || `<b>${req.replace(/\*$/, '')}</b>.`, after: 400 });
   const sendR = (req, n, n2, wait) => [selR(req), { click: '#apSend', n: n || 'Send.', after: wait || 1000 }, ...(n2 ? [{ at: '.ap-rb', n: n2 }] : [])];
   const body = (from, to) => ({ js: async () => { const ta = document.querySelector('#apBodyJson'); if (!ta) return; ta.value = ta.value.split(from).join(typeof to === 'function' ? to() : to); ta.dispatchEvent(new Event('input', { bubbles: true })); ta.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 400)); } });
   const sapCol = label => [{ go: '#/api-client', n: 'The <b>API Client</b> of MyBTP plays the role of Bruno.' },
@@ -821,7 +822,7 @@
 
   const lastBatch = () => (S.ai.batches || [])[(S.ai.batches || []).length - 1];
   const batchDone = () => { const b = lastBatch(); return !!b && /COMPLETED|FAILED|CANCELLED/.test(b.status); };
-  const setVar = (col, name, v) => ({ js: async () => { const c = (S.apic.cols || []).find(x => x.name === col); const e = c && ((c.envs || []).find(x => x.uid === c.env) || (c.envs || [])[0]); if (!e) return; let x = e.variables.find(y => y.name === name); if (!x) e.variables.push(x = { name, value: '', enabled: true }); x.value = typeof v === 'function' ? v() : v; save(); render(); await new Promise(r => setTimeout(r, 400)); } });
+  const setVar = (col, name, v) => ({ js: async () => { const cs = S.apic.cols || []; const c = col ? cs.find(x => x.name === col) : cs[cs.length - 1]; const e = c && ((c.envs || []).find(x => x.uid === c.env) || (c.envs || [])[0]); if (!e) return; let x = e.variables.find(y => y.name === name); if (!x) e.variables.push(x = { name, value: '', enabled: true }); x.value = typeof v === 'function' ? v() : v; save(); render(); await new Promise(r => setTimeout(r, 400)); } });
   const upB = (req, f) => [selR(req),
     { js: async () => { const inp = document.querySelector('#apBodyFile'); const txt = window.PY_FILE && PY_FILE(f); if (!inp || !txt) return; const dt = new DataTransfer(); dt.items.add(new File([txt], f, { type: 'application/jsonl' })); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 600)); } },
     { at: '.ap-file, #apBodyFileBtn', n: `Body <b>File / Binary</b>: <b>${f}</b>.` }, { click: '#apSend', n: 'Send.', after: 900 }];
@@ -858,4 +859,68 @@
       ...sendR('Check Batch Status', 'Its status...', '...<b>CANCELLED</b>.'),
       ...sendR('Get Batch Details', '<b>Get Batch Details</b>.'), ...sendR('List Batch Jobs', '<b>List Batch Jobs</b>: all your jobs.'),
       ...sendR('Delete Batch Job', '<b>Delete Batch Job</b>.', 'Deleted.')] };
+
+  /* ---------- SAP RPT-1 (SAP's collection with a parquet file) ---------- */
+  const rptCfg = () => ((S.ai.configs || []).filter(c => /sap-rpt-1-small/.test(JSON.stringify(c))).pop() || {}).id;
+  const rptDep = () => (S.ai.deployments || []).filter(d => d.config === rptCfg()).pop();
+  PR.SHOW['ai-core-genaihub-sap-rpt-model-usage'] = {
+    path: 'bruno', pre: PREP,
+    intro: ['The API calls need the key.', 'SAP\'s Bruno collection, with its data folder.', 'RPT-1 runs as your own deployment of a foundation model.', 'One table in, predictions out: no training.'],
+    0: viewKey,
+    1: [...sapCol("Open SAP's sample: SAP RPT-1"), selR('get_token', 'Request <b>get_token</b>.'),
+      ...envFill('<b>Fill from a service key</b> into environment sap-rpt-1-payment-transactions: baseUrl (without /v2), authUrl, clientId, clientSecret, resourceGroup default.'),
+      { click: '#apSend', n: 'Send: the script stores <b>bearerToken</b>.', after: 1000 }],
+    2: [...sendR('create_configuration', '<b>create_configuration</b>: model <b>sap-rpt-1-small</b>, executable aicore-sap, scenario foundation-models.'),
+      setVar(null, 'configurationId', rptCfg), selR('create_deployment', 'MyBTP put its id into <b>configurationId</b>. Now <b>create_deployment</b>.'),
+      { click: '#apSend', n: 'Send.', after: 1000 }, setVar(null, 'deploymentId', () => (rptDep() || {}).id),
+      { until: () => { const d = rptDep(); return !!d && d.status === 'RUNNING'; } },
+      { go: LPH('deployments') }, { at: { text: 'RUNNING', sel: '.ml-tab tbody tr' }, opt: true, n: 'The id went into <b>deploymentId</b>; in AI Launchpad the deployment is now <b>Running</b>.' },
+      { go: '#/api-client' }],
+    3: [selR('predict_parquet', '<b>predict_parquet</b>.'),
+      { at: '.ap-urlbar', n: 'Body <b>Multipart Form</b>: prediction_config (Days Late as regression, Risk Score as classification), index_column <b>Transaction ID</b>, and the file <b>payment_transactions.parquet</b>.' },
+      { click: '#apSend', n: 'Send.', after: 1800 },
+      { at: '.ap-rb', n: 'metadata: 22 columns, 31 rows to predict, 62 predictions; then per Transaction ID the predicted Days Late and Risk Score with confidence.' }] };
+
+  /* ---------- tabular AI orchestration (SAP's TabularAI collection, data lake, Context Registry) ---------- */
+  const bodyRe = (re, to) => ({ js: async () => { const ta = document.querySelector('#apBodyJson'); if (!ta) return; ta.value = ta.value.replace(re, typeof to === 'function' ? to() : to); ta.dispatchEvent(new Event('input', { bubbles: true })); ta.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 400)); } });
+  const tabCfg = () => ((S.ai.configs || []).filter(c => c.scenario === 'tabular-orchestration' || /tabular/.test(c.scenarioId || '')).pop() || (S.ai.configs || []).slice(-1)[0] || {}).id;
+  const hdlRow = { click: () => [...document.querySelectorAll('#hcTbl tr')].find(r => r.textContent.includes('genai-practice-hdl')), n: 'The instance <b>genai-practice-hdl</b>: type Data Lake, Files.', after: 900 };
+  const STRAT = [['2. Get predictions - numRows*', '<b>numRows</b> below the model limit: 100 context rows.'], ['3. Get predictions - numRows (above*', '<b>numRows</b> 100,000: above the model limit, a 400.'], ['4. Get predictions - topK', '<b>topK</b>: three candidates per cell.'],
+    ['6. Get predictions - heuristic', '<b>heuristic</b>.'], ['7. Get predictions - auto', '<b>auto</b>: the service picks.'], ['8. Get predictions - none (with context)', '<b>none</b>, with context given in the request.'], ['9. Get predictions - none (with no context)', '<b>none</b> and no context: a 400.']];
+  PR.SHOW['ai-core-tabular-ai-orchestration'] = {
+    path: 'bruno', pre: PREP,
+    intro: ['The API calls need the key.', 'SAP\'s TabularAI collection.', 'A virtual deployment points to the tabular orchestration.', 'The Context Registry reads tables from your data lake.', 'The data lake and its file of one million used cars.', '', 'The data lake must trust SAP AI Core.', 'SAP\'s sample path is wrong for this lake.', '', 'Predict a missing column from similar rows.', 'How the context rows are chosen changes the answer.'],
+    0: viewKey,
+    1: [...sapCol("Open SAP's sample: Tabular AI"), selR('GET Bearer Token', 'Request <b>GET Bearer Token</b>.'),
+      ...envFill('<b>Fill from a service key</b> into environment test-env1: clientid, clientsecret, auth_url, ai_api_url.'),
+      setVar(null, 'test_prefix', 'genai-practice'), setVar(null, 'modelName', 'sap-rpt-1.5-large'),
+      { at: '#apEnvCfg', n: 'MyBTP also set <b>test_prefix</b> = genai-practice and added <b>modelName</b> = sap-rpt-1.5-large (the prediction requests use it).' },
+      selR('GET Bearer Token'), { click: '#apSend', n: 'Send: the script stores <b>bearer_token</b>.', after: 1000 }],
+    2: [...sendR('1. GET Scenario - tabular-orchestration', 'The scenario <b>tabular-orchestration</b>.'), ...sendR('2. GET Executables*', 'Its executables.'),
+      ...sendR('3. POST Create Configuration', '<b>Create Configuration</b>.'),
+      selR('4. POST Create Virtual Deployment'), bodyRe(/"configurationId": "[^"]*"/, () => `"configurationId": "${tabCfg()}"`),
+      { at: '#apBodyJson', n: 'SAP\'s body holds a fixed id: MyBTP put your configuration id in.' }, { click: '#apSend', n: 'Create the <b>virtual deployment</b>.', after: 1000 },
+      { pause: 9000 }, ...sendR('5. GET Virtual Deployment status', 'Its status...', '...<b>RUNNING</b>.')],
+    3: [selR('1. Register Data Destination', '<b>Register Data Destination</b>.'), bodyRe(/"host": "28de[^"]*"/, () => `"host": "${window.HDL ? HDL.host(HDL.ensure()[0]) : ''}"`),
+      { at: '#apBodyJson', n: 'The active <b>host</b> becomes the Files REST API endpoint of your data lake (the commented hosts are SAP\'s).' },
+      { click: '#apSend', n: 'Send: 202.', after: 1000 }, { pause: 2500 }, ...sendR('1b. Get Data Destination status', 'Status...', '...<b>READY</b>.')],
+    4: [{ go: '#/hana-cloud/instances', n: '<b>SAP HANA Cloud Central</b>.' }, hdlRow,
+      { at: '#hdlHost', n: 'The <b>Files REST API Endpoint</b> (the host used above). Under Files lies <b>/github-pipeline/used-cars-1m.csv</b>: a million used cars, 11 columns.' }],
+    5: [{ go: '#/api-client' }, ...sendR('2. Register Tabular Artifact', '<b>Register Tabular Artifact</b>.'), { pause: 2500 },
+      ...sendR('2b. Get Tabular Artifact status', 'Its status...', '...<b>401</b>: the data lake does not know SAP AI Core yet. The error names the <b>Subject DN</b> (CN=default, OU=..., OU=SAP AI Core...).')],
+    6: [{ go: '#/hana-cloud/instances' }, hdlRow, { click: '#hcManage', n: '<b>Manage Configuration</b>.', after: 700 },
+      { click: '#hdlAddAuth', n: '<b>Authorizations › Add Authorization</b>.', after: 400 },
+      { type: () => [...document.querySelectorAll('.hdl-pat')].pop(), v: 'CN=default, OU=*, OU=SAP AI Core, O=SAP SE, L=Walldorf, C=DE', n: 'Pattern: the Subject DN from the error, with * for the part that changes. Role user.' },
+      { click: '#hdlSave', n: 'Save.', after: 3500 },
+      { go: '#/api-client' }, ...sendR('2b. Get Tabular Artifact status', 'Check the artifact again...', '...now <b>400</b>: SAP\'s body points to /used-cars/used-cars-1m.csv, but the file is under /github-pipeline/.')],
+    7: [selR('Delete Tabular Artifact', 'In Others: <b>Delete Tabular Artifact</b>.'),
+      { type: '#apUrl', v: () => (document.querySelector('#apUrl') || {}).value.replace('preprodeu20-platform-test-2607a-ta', '{{test_prefix}}-platform-test-ta'), n: 'The name in the URL becomes <b>{{test_prefix}}-platform-test-ta</b>.' },
+      { click: '#apSend', n: 'Delete the wrong artifact.', after: 1000 },
+      selR('2. Register Tabular Artifact'), bodyRe('/used-cars/used-cars-1m.csv', '/github-pipeline/used-cars-1m.csv'),
+      { at: '#apBodyJson', n: '"path" now <b>/github-pipeline/used-cars-1m.csv</b>.' }, { click: '#apSend', n: 'Register again.', after: 1000 }, { pause: 2500 },
+      ...sendR('2b. Get Tabular Artifact status', 'Status...', '...<b>REGISTERED</b>.')],
+    8: [...sendR('3. Register Scenario Configurations', '<b>Register Scenario Configurations</b> with your artifact.'), { pause: 2500 },
+      ...sendR('3b. Get Scenario Configuration status', 'Status...', '...<b>READY</b>.')],
+    9: [...sendR('1. Get predictions', '<b>Get predictions</b>: three cars with "Location": "[PREDICT]", strategy random.', 'Per car: the predicted Location with its confidence; metadata.context_selection says how many rows were retrieved.', 1500)],
+    10: STRAT.flatMap(([r, n]) => sendR(r, n, '', 1500)).concat([{ at: '.ap-rb', n: 'Weak retrieval tends towards the most common city, with low confidence.' }]) };
 })();
