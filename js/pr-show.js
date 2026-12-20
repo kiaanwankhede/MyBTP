@@ -57,16 +57,18 @@
     bar.querySelector('#smSteps').addEventListener('change', e => { PR.P.open = e.target.checked; PR.draw(); });
     bar.querySelector('#smExit').addEventListener('click', () => PR.showExit());
     top(bar);
+    // a dialog opened later sits above the overlay in the top layer: lift the overlay again
+    let nd = 0; setInterval(() => { const k = document.querySelectorAll('ui5-dialog[open]').length; if (k > nd) { top(bar); if (bub.matches(':popover-open')) top(bub); } nd = k; }, 300);
   }
   const rectOf = el => { let r = el.getBoundingClientRect(); if (!r.width && !r.height && el.parentElement) r = el.parentElement.getBoundingClientRect(); return r; };
   async function moveTo(el) {
-    if (!el) return; el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); await sleep(120);
+    if (!el || RUN.silent) return; el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); await sleep(120);
     const r = rectOf(el); cur.style.left = (r.left + Math.min(r.width / 2, 60)) + 'px'; cur.style.top = (r.top + r.height / 2) + 'px'; top(cur); await sleep(650);
   }
   // show the note next to el (or at the top when el is null) and wait for Next / auto-play
   function note(el, html, kind, nextLabel) {
     return new Promise(res => {
-      if (!html) { res(); return; }
+      if (!html || RUN.silent) { res(); return; }
       RUN.k++; const c = bar && bar.querySelector('#smCount'); if (c) c.textContent = `Step ${RUN.k} of ${RUN.n}`;
       bub.className = 'sm-bub ' + (kind || '');
       bub.innerHTML = `<div class="sm-n">${html}</div><div class="sm-f"><span class="sm-c">Step ${RUN.k} of ${RUN.n}</span><span class="sm-k">${kind === 'act' ? 'MyBTP clicks it when you go on' : ''}</span><button class="sm-next" id="smNext">${nextLabel || 'Next'} ›</button></div>`;
@@ -74,8 +76,8 @@
       let x, y; if (el) { const r = rectOf(el); x = Math.min(Math.max(8, r.left), innerWidth - bw - 8); y = r.bottom + 12; if (y + bh > innerHeight - 8) y = Math.max(52, r.top - bh - 12); bub.dataset.side = y > r.top ? 'below' : 'above'; }
       else { x = (innerWidth - bw) / 2; y = 60; bub.dataset.side = ''; }
       bub.style.left = x + 'px'; bub.style.top = y + 'px';
-      const go = () => { bub.querySelector('#smNext').onclick = null; RUN.next = null; res(); };
-      bub.querySelector('#smNext').onclick = go; RUN.next = go;
+      const go = e => { if (e && e.stopPropagation) e.stopPropagation(); bub.querySelector('#smNext').onclick = null; RUN.next = null; try { bub.hidePopover(); } catch (x) { /* no popover API */ } res(); };
+      bub.querySelector('#smNext').onclick = go; bub.onclick = e => e.stopPropagation(); bub.onmousedown = e => e.stopPropagation(); RUN.next = go;
       if (RUN.auto) { const words = bub.textContent.split(/\s+/).length; setTimeout(() => { if (RUN.next === go) go(); }, Math.max(2600, words * 280)); }
     });
   }
@@ -91,7 +93,7 @@
     if (t.btn) return [...scope.querySelectorAll('ui5-button')].filter(vis).find(b => b.textContent.trim().replace(/\s+/g, ' ') === t.btn || b.getAttribute('tooltip') === t.btn) || [...scope.querySelectorAll('ui5-button')].filter(vis).find(b => b.textContent.includes(t.btn)) || null;
     if (t.menu) return [...document.querySelectorAll('ui5-menu[open] ui5-menu-item')].find(m => m.getAttribute('text') === t.menu) || null;
     if (t.li) return [...scope.querySelectorAll(`${t.list || ''} ui5-li`)].filter(vis).find(l => l.textContent.trim().startsWith(t.li)) || null;
-    if (t.text) return [...scope.querySelectorAll(t.sel || '*')].filter(vis).find(e => e.textContent.trim().replace(/\s+/g, ' ').includes(t.text)) || null;
+    if (t.text) { const has = e => e.textContent.replace(/\s+/g, ' ').includes(t.text); const all = [...scope.querySelectorAll(t.sel || 'body *')].filter(e => vis(e) && has(e)); return (t.sel ? all[0] : all.find(e => ![...e.children].some(has))) || null; }
     return null;
   }
   async function wait(t, ms) { for (let i = 0; i < (ms || 8000) / 150; i++) { if (RUN.stop) return null; const el = find(t); if (el) return el; await sleep(150); } return null; }
@@ -104,9 +106,18 @@
   }
   async function type(el, v) {
     el.focus && el.focus(); el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true }));
-    for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; el.value = v.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); await sleep(RUN.auto ? 45 : 55); }
+    for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; el.value = v.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); if (!RUN.silent) await sleep(RUN.auto ? 45 : 55); }
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
+  const val = v => typeof v === 'function' ? v() : v;
+  const curSp = () => { const m = /^#\/bas\/([^/?]+)/.exec(location.hash); return m && S.build && (S.build.devSpaces || []).find(x => x.id === decodeURIComponent(m[1])); };
+  async function termInput(cwd) { // the input line of the current terminal (a new terminal in cwd when there is none)
+    const sp = curSp(); if (!sp) return null;
+    if (!document.querySelector('#bxTIn') || cwd && !(sp.terms || []).some(t => t.id === sp.curTerm)) { const t = BAS.term.newTerm(sp, cwd || '/home/user/projects'); sp.curTerm = t.id; sp.ui.panelOpen = true; sp.ui.panel = 'terminal'; save(); render(); await sleep(400); }
+    return document.querySelector('#bxTIn');
+  }
+  const termBusy = () => { const sp = curSp(); const t = sp && (sp.terms || []).find(x => x.id === sp.curTerm); return !!(t && t.busy); };
+  async function enter(el) { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep(300); for (let i = 0; i < 80 && termBusy(); i++) await sleep(250); await sleep(300); }
   function pick(el, label) {
     const o = [...el.querySelectorAll('ui5-option')].find(x => x.textContent.trim() === label || x.getAttribute('value') === label) || [...el.querySelectorAll('ui5-option')].find(x => x.textContent.includes(label));
     if (!o) return false; [...el.querySelectorAll('ui5-option')].forEach(x => { x.selected = x === o; if (x === o) x.setAttribute('selected', ''); else x.removeAttribute('selected'); });
@@ -114,31 +125,41 @@
   }
 
   /* ---------- the run ---------- */
+  async function act(a) {
+    if (RUN.silent && !(a.go || a.click || a.type || a.pick || a.term || a.until || a.js || a.pause)) return;
+    if (a.go) { const h = typeof a.go === 'function' ? a.go() : a.go; if (location.hash !== h) { location.hash = h; await sleep(RUN.silent ? 600 : 900); } if (a.n) await note(a.at ? await wait(a.at, 4000) : null, a.n); return; }
+    if (a.pause) { await sleep(a.pause); return; }
+    if (a.until) { for (let i = 0; i < 120 && !RUN.stop && !a.until(); i++) await sleep(250); return; }
+    if (a.js) { await a.js(); return; }
+    if (a.term) { const el = await termInput(a.cwd); if (!el) { await note(null, 'Open the dev space first.'); return; } await moveTo(el); await type(el, val(a.term)); await note(el, a.n, a.n ? 'act' : '', a.n ? 'Run' : ''); await enter(el); if (a.n2) await note(document.querySelector('#bxTerm') || el, a.n2); return; }
+    let el = await wait(a.at || a.click || a.type || a.pick, a.click && a.click.menu && RUN.last ? 2500 : a.timeout);
+    if (!el && a.click && a.click.menu && RUN.last) { click(RUN.last); await sleep(600); el = await wait(a.click, 4000); }
+    if (!el) { await note(null, `<b>MyBTP could not find the next element</b> (${esc(JSON.stringify(a.at || a.click || a.type || a.pick))}). Do this part yourself, or Exit demo.`); return; }
+    await moveTo(el);
+    if (a.click) { await note(el, a.n, 'act'); if (RUN.stop) return; RUN.last = el; click(el); await sleep(a.after || 700); }
+    else if (a.type) { await type(el, val(a.v)); await sleep(200); await note(el, a.n); }
+    else if (a.pick) { pick(el, val(a.v)); await sleep(500); await note(a.at2 ? await wait(a.at2, 2000) || el : el, a.n); }
+    else await note(el, a.n);
+  }
   async function run(slug) {
     const it = PR.items[slug]; const sc = PR.SHOW[slug]; if (!it || !sc) return;
     overlay(); RUN.stop = false;
     PR.start(slug); document.body.classList.add('sm-demo'); PR.P.open = false; PR.draw(); await sleep(700); // guided: the steps panel stays closed unless the learner ticks Steps
+    if (sc.pre) { // what earlier tutorials made, done quickly without notes
+      await note(null, `<b>Preparing the demo</b><p>This tutorial builds on ${sc.pre.map(([s0]) => `"${esc((PR.items[s0] || {}).title || s0)}"`).join(', ')}. MyBTP first does that part quickly in the demo copy.</p>`, 'step', 'Go');
+      RUN.k = 0; RUN.n = 0; RUN.silent = true; bub.className = 'sm-bub step'; bub.innerHTML = '<div class="sm-n"><b>Preparing the demo…</b> One moment.</div>'; top(bub); bub.style.left = (innerWidth - bub.offsetWidth) / 2 + 'px'; bub.style.top = '60px';
+      for (const [s0, parts] of sc.pre) { const sc0 = PR.SHOW[s0] || {}; delete PR.P.items[s0]; PR.start(s0); PR.P.open = false; await sleep(600); // its onStart may prepare things (a dev space, files)
+        for (const pi of parts) for (const a of (sc0[pi] || [])) { if (RUN.stop) return; await act(a); } }
+      RUN.silent = false; delete PR.P.items[slug]; PR.start(slug); PR.P.open = false; PR.draw(); await sleep(500);
+    }
     const steps = PR.stepsOf(it, PR.P.items[slug]);
     // one count per Next: the start of each part plus every action that has a note
-    RUN.k = 0; RUN.n = steps.reduce((t, s0, si) => t + 1 + (sc[si] || []).filter(a => a.n).length, 0);
+    RUN.k = 0; RUN.n = steps.reduce((t, s0, si) => t + 1 + (sc[si] || []).reduce((u, a) => u + (a.n ? 1 : 0) + (a.n2 ? 1 : 0), 0), 0);
     for (let si = 0; si < steps.length && !RUN.stop; si++) {
       drawBar(it, si, steps.length, steps[si]);
       await note(null, `<b>Part ${si + 1} of ${steps.length}: ${esc(steps[si].t)}</b>${sc.intro && sc.intro[si] ? `<p>${sc.intro[si]}</p>` : ''}`, 'step', 'Start');
-      for (const a of (sc[si] || [])) {
-        if (RUN.stop) return;
-        if (a.go) { const h = typeof a.go === 'function' ? a.go() : a.go; if (location.hash !== h) { location.hash = h; await sleep(900); } if (a.n) await note(a.at ? await wait(a.at, 4000) : null, a.n); continue; }
-        if (a.pause) { await sleep(a.pause); continue; }
-        if (a.until) { for (let i = 0; i < 120 && !RUN.stop && !a.until(); i++) await sleep(250); continue; }
-        if (a.js) { await a.js(); continue; }
-        const el = await wait(a.at || a.click || a.type || a.pick, a.timeout);
-        if (!el) { await note(null, `<b>MyBTP could not find the next element</b> (${esc(JSON.stringify(a.at || a.click || a.type || a.pick))}). Do this part yourself, or Exit demo.`); continue; }
-        await moveTo(el);
-        if (a.click) { await note(el, a.n, 'act'); if (RUN.stop) return; click(el); await sleep(a.after || 700); }
-        else if (a.type) { await type(el, a.v); await sleep(200); await note(el, a.n); }
-        else if (a.pick) { pick(el, a.v); await sleep(500); await note(a.at2 ? await wait(a.at2, 2000) || el : el, a.n); }
-        else await note(el, a.n);
-      }
-      await sleep(600); PR.check();
+      for (const a of (sc[si] || [])) { if (RUN.stop) return; await act(a); }
+      await sleep(600); { const r = PR.P.items[slug]; if (steps[si].manual && r && !r.done[si]) { r.done[si] = new Date().toISOString(); PR.saveP(); } } PR.check();
     }
     if (!RUN.stop) { bub.className = 'sm-bub'; bub.innerHTML = `<div class="sm-n"><b>Done.</b> That was the whole tutorial. Press Start to do it yourself in your own MyBTP: Exit demo first; your own data comes back.</div><div class="sm-f"><span class="grow"></span><button class="sm-next" id="smEnd">Exit demo</button></div>`; top(bub);
       bub.style.left = (innerWidth - bub.offsetWidth) / 2 + 'px'; bub.style.top = '60px'; bub.querySelector('#smEnd').onclick = () => PR.showExit(); }
