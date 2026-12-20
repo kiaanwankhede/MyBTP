@@ -743,12 +743,20 @@
     const sc0 = c => score(text, c.a.name, c.a.desc + ' ' + (c.a.ins || []).map(i => i.desc).join(' '));
     // An agent that has a skill as a tool wraps it: the agent competes with the skill's score and wins a tie, so its instructions (confirmation, reasoning) apply.
     const capScore = (c, d) => { let s = sc0(c); if (c.a.kind === 'Joule Agent' && d < 3) (c.a.tools || []).forEach(t => { const k = caps.find(x => x.a.id === t.ref); if (k && (t.kind === 'Joule Skill' || t.kind === 'Joule Agent')) s = Math.max(s, capScore(k, d + 1) + 0.5); else if (t.kind !== 'Calculator') s = Math.max(s, score(text, t.name, t.desc || '') + (t.kind === 'Documents' && docAnswer(t, text).hits.length ? 2 : 0)); }); return s; };
-    const ranked = caps.filter(c => c.a.kind !== 'Joule Skill' || c.a.direct !== false).map(c => ({ c, s: capScore(c, 0) })).sort((x, y) => y.s - x.s);
+    // Words of the request that fit only one candidate (its texts, or those of its tools) decide between candidates that share the common
+    // words, as an LLM reading the descriptions would: "policy" picks the agent about maintenance policies, not the one that checks orders.
+    // They only order candidates that fit anyway (s >= 2), so they never turn an unrelated request into a match.
+    const pool = caps.filter(c => c.a.kind !== 'Joule Skill' || c.a.direct !== false);
+    const capTxt = (c, d) => `${c.a.name} ${c.a.desc || ''} ${(c.a.ins || []).map(i => i.desc || '').join(' ')}` + (c.a.kind === 'Joule Agent' && d < 3 ? (c.a.tools || []).map(t => { const k = caps.find(x => x.a.id === t.ref); return ' ' + (k && (t.kind === 'Joule Skill' || t.kind === 'Joule Agent') ? capTxt(k, d + 1) : `${t.name} ${t.desc || ''}`); }).join('') : '');
+    const txts = pool.map(c => capTxt(c, 0).toLowerCase()); const qw = [...new Set(words(text).map(w => stm(w).replace(/y$/, '')).filter(w => w.length > 3))];
+    const own = i => qw.filter(w => txts[i].includes(w) && txts.filter(t => t.includes(w)).length === 1).length;
+    const key = x => x.s + (x.s >= 2 ? x.b : 0);
+    const ranked = pool.map((c, i) => ({ c, s: capScore(c, 0), b: pool.length > 1 ? 2 * own(i) : 0 })).sort((x, y) => key(y) - key(x));
     // nothing fits: a question goes to an agent grounded in documents, which can say that the documents do not cover it
-    if ((!ranked.length || ranked[0].s < 2) && /\?\s*$|^(what|how|when|where|who|which|is|are|can|do|does)\b/i.test(text.trim())) { const g = ranked.find(x => x.c.a.kind === 'Joule Agent' && (x.c.a.tools || []).some(t => t.kind === 'Documents')); if (g) g.s = 2; ranked.sort((x, y) => y.s - x.s); }
+    if ((!ranked.length || ranked[0].s < 2) && /\?\s*$|^(what|how|when|where|who|which|is|are|can|do|does)\b/i.test(text.trim())) { const g = ranked.find(x => x.c.a.kind === 'Joule Agent' && (x.c.a.tools || []).some(t => t.kind === 'Documents')); if (g) g.s = 2; ranked.sort((x, y) => key(y) - key(x)); }
     // a follow-up that fits nothing else ("Thanks, I meant John") stays with the skill of the previous turn when it fills that skill's inputs
-    if (conv.lastCap && (!ranked.length || ranked[0].s < 2)) { const r = ranked.find(x => x.c.a.id === conv.lastCap); if (r && (r.c.a.ins || []).some(i => extract(text, i, {}))) { r.s = 2; r.follow = true; ranked.sort((x, y) => y.s - x.s); } }
-    sel.outputs = { candidates: ranked.slice(0, 3).map(x => `${x.c.a.name} (${x.s}${x.follow ? ', follow-up' : ''})`) };
+    if (conv.lastCap && (!ranked.length || ranked[0].s < 2)) { const r = ranked.find(x => x.c.a.id === conv.lastCap); if (r && (r.c.a.ins || []).some(i => extract(text, i, {}))) { r.s = 2; r.follow = true; ranked.sort((x, y) => key(y) - key(x)); } }
+    sel.outputs = { candidates: ranked.slice(0, 3).map(x => `${x.c.a.name} (${key(x)}${x.follow ? ', follow-up' : ''})`) };
     if (!ranked.length || ranked[0].s < 2) { sel.outputs.selected = 'none'; reply('', '<div class="js-bub">Sorry, I cannot help you with that.</div>'); return { out, root, none: true }; }
     const cap = ranked[0].c; sel.outputs.selected = cap.a.name; conv.lastCap = cap.a.id;
     if (cap.a.kind === 'Joule Agent') return runAgent(env, cap, text, orch, out, conv);

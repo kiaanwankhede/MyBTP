@@ -1157,7 +1157,7 @@ test('build actions: API sources, add actions, parameters, test with variants, o
   await p.locator('.tIn[data-k="BusinessPartner"] input').fill('1003764'); await p.locator('#tRun').click(); await h.wait(400); await h.has('200: OK'); await h.has('John');
   // input parameter side panel: type change warning, then a custom header parameter
   await h.tab('Input'); await p.locator('ui5-table-row', { hasText: 'BusinessPartner' }).first().click(); await h.wait(400); await h.has('Mandatory');
-  await p.locator('#prmAdd').click(); await h.wait(300); await h.fill('key', 'x-csrf-token'); await h.select('in', 'header'); await h.check('static', true); await h.fill('value', 'fetch'); await h.ok('Add');
+  await p.locator('#prmAdd').click(); await h.wait(300); await h.has('Available Fields', 'dlg'); await h.tab('New Field'); await h.fill('key', 'x-csrf-token'); await h.select('in', 'header'); await h.check('static', true); await h.fill('value', 'fetch'); await h.ok('Add');
   s = await h.state(); await h.expect(s.build.actions.find(a => a.id === 'ap-bp').acts[0].input.params.some(q => q.key === 'x-csrf-token' && q.static), 'header parameter added');
   // release 1.0.1, settings
   await p.locator('#acRelease').click(); await h.wait(300); await h.fill('v', '1.0.0'); await h.ok('Release'); await h.has('This version exists', 'dlg');
