@@ -69,7 +69,7 @@ spec:
     8: runExec,
     9: [...space(), { file: HWF, replace: /print\('[^']*'\)/, v: "print('Hello again, this is my own pipeline')", n: 'Your own greeting in the print...' },
       { file: HWF, replace: /ai\.sap\.com\/version: "[^"]*"/, v: 'ai.sap.com/version: "2.0"', n: '...and version <b>2.0</b>.' },
-      { term: 'git add .', cwd: PRJ }, { term: 'git commit -m "New greeting"' }, { term: 'git push', n: 'Commit and push.' },
+      { term: `cd ${PRJ}` }, { term: 'git add .' }, { term: 'git commit -m "New greeting"' }, { term: 'git push', n: 'Commit and push.' },
       { go: () => LPH('apps/' + encodeURIComponent(L.gitApp)) }, { click: '.aa-sync', n: '<b>Sync</b> now instead of waiting up to three minutes.', after: 700 }, closeInfo,
       { until: () => { const t = (S.ai.gitTpls || {})['first-pipeline']; return appSynced(L.gitApp)() && !!t && /2\.0/.test(JSON.stringify(t)); } }],
     10: [{ go: LPH('configs') }, { click: { text: 'hello-pipeline-conf', sel: '.ml-tab tbody tr' }, n: '<b>hello-pipeline-conf</b> now shows version 2.0, taken from the executable.', after: 800 },
@@ -138,4 +138,90 @@ spec:
       { go: LPH('aimodels'), n: '<b>Models</b>: one housepricemodel per execution; its process flow links back to the execution.' }],
     11: [{ go: LPH('schedules'), n: 'Optional: <b>Schedules</b> run a configuration at a set time or on a cron expression. Skipped here.' }],
     12: [...space(), { term: () => `aws s3 ls s3://${B}/${P}/model/${(execOf('House Price January 1') || {}).id}/housepricemodel/`, cwd: HP, n: 'The model folder of the January execution.', n2: '<b>model.pkl</b>, written through the secret default.' }] };
+
+  /* ---------- deploy the house price model ---------- */
+  const tplVer = ex => (window.ML && ML.TPL && ML.TPL[ex] || {}).ver || '1.0';
+  const modelOf = cfgName => { const e = execOf(cfgName); return e && (e.outIds || [])[0]; };
+  const cfgWithArt = (name, ex, params, slot, artId, artNote) => [{ go: LPH('configs'), n: '<b>Configurations › Create</b>.' }, { click: { btn: 'Create' }, after: 900 },
+    { type: '.ml-cname', v: name, n: `Name <b>${name}</b>.` },
+    { pick: '.ml-csc', v: 'learning-datalines', n: 'Scenario <b>House Price (Tutorial)</b>.' },
+    { pick: '.ml-cver', v: () => tplVer(ex) },
+    { pick: '.ml-cex', v: ex, n: `Executable <b>${ex}</b>.` },
+    { click: '.op-wnext', after: 900 },
+    ...Object.entries(params).map(([k, v]) => ({ type: `[data-p="${k}"]`, v, n: `<b>${k}</b> = ${v}.` })),
+    { click: '.op-wnext', after: 900 },
+    { pick: () => { const id = artId(); return id && document.querySelector(`.ml-asg[data-asg="${id}"]`); }, v: slot, n: artNote },
+    { click: '.op-wnext', after: 900 }, { click: '.op-wnext', n: 'Review, then <b>Create</b>.', after: 1200 }];
+  const depOfCfg = n => { const c = cfgBy(n); return c && (S.ai.deployments || []).filter(d => d.config === c.id).pop(); };
+  const hpDep = () => depOfCfg('House Price Predictor Jan') || (S.ai.deployments || []).filter(d => { const c = (S.ai.configs || []).find(x => x.id === d.config); return c && c.executable === 'server-pipeline'; }).pop();
+  PR.SHOW['ai-core-deploy'] = {
+    pre: [['ai-core-data', [1, 3, 4, 5, 6, 7, 8, 9, 10]]],
+    intro: ['', '', 'A serving executable answers requests.', 'The model is an input artifact.', 'A deployment runs it with a URL.', '', 'Update swaps the model, the URL stays.', 'A running deployment costs money.', ''],
+    0: [{ at: 'body', n: 'In SAP\'s code a small <b>Flask</b> app loads /mnt/models/model.pkl and answers <b>POST /v2/predict</b> with a price (and GET /v2/greet).' }],
+    1: ws('aicore-conn', 'default'),
+    2: [{ go: LPH('scenarios/learning-datalines'), n: '<b>Scenarios › House Price (Tutorial)</b>.' },
+      { click: { text: 'server-pipeline', sel: '.ml-tab tbody tr, tr' }, opt: true, n: 'The executable <b>server</b> (server-pipeline): parameter <b>greetmessage</b>, input artifact <b>housepricemodel</b>.', after: 900 }],
+    3: cfgWithArt('House Price Predictor Jan', 'server-pipeline', { greetmessage: 'Hi AI Core Server' }, 'housepricemodel', () => modelOf('House Price January 1'), 'The model of your <b>House Price January 1</b> execution (find it by its ID) goes to <b>housepricemodel</b>.'),
+    4: [{ go: LPH('configs') }, { click: { text: 'House Price Predictor Jan', sel: '.ml-tab tbody tr' }, n: 'Open the configuration.', after: 800 }, ...PR.SH.depWiz('House Price Predictor Jan'),
+      { click: () => { const d = hpDep(); return d && [...document.querySelectorAll('.ml-tab tbody tr')].find(r => r.textContent.includes(d.id)); }, n: 'Open it: the <b>deployment URL</b>.', after: 900 }],
+    5: [{ go: '#/aicore', n: 'The <b>AI Core API console</b> of MyBTP.' }, { click: { btn: 'Get token' }, n: '<b>Get token</b> with the service key.', after: 900 },
+      { js: async () => { const s0 = document.querySelector('select'); const o = s0 && [...s0.options].find(x => /House price prediction/.test(x.textContent)); if (o) { s0.value = o.value; s0.dispatchEvent(new Event('change', { bubbles: true })); } await new Promise(r => setTimeout(r, 500)); } },
+      { at: 'textarea', n: 'The preset <b>House price prediction</b>: POST with the house features (MedInc 8.3252, HouseAge 41, ...).' },
+      { type: '#apiPath', v: () => `/v2/inference/deployments/${(hpDep() || {}).id}/v2/predict`, n: 'Your deployment ID in the path.' },
+      { click: { btn: 'Send' }, n: 'Send.', after: 1200 }, { at: 'textarea, pre', n: 'The answer is the price in units of 100,000 USD.' }],
+    6: [...cfgWithArt('House Price Predictor Feb', 'server-pipeline', { greetmessage: 'Hi AI Core Server' }, 'housepricemodel', () => modelOf('House Price February 1'), 'This time the model of <b>House Price February 1</b>.'),
+      { go: () => LPH('deployments/' + (hpDep() || {}).id), n: 'Your deployment.' },
+      { click: '.ml-dupd', n: '<b>Update</b>.', after: 700 },
+      { click: { text: 'House Price Predictor Feb', sel: 'ui5-dialog[open] tr[data-id]' }, n: '<b>House Price Predictor Feb</b>.', after: 300 },
+      { click: { btn: 'Update', dlg: true }, n: 'Update: same URL, new model.', after: 1000 },
+      { until: () => { const d = hpDep(); const c = cfgBy('House Price Predictor Feb'); return !!d && !!c && d.config === c.id && d.status === 'RUNNING'; } }],
+    7: [{ go: () => LPH('deployments/' + (hpDep() || {}).id) }, tabTo('scaling'), { at: '.ml-tabs', n: 'Before stopping: <b>Scaling</b> shows min, max and running replicas...' }, tabTo('resources'), { at: '.ml-tabs', n: '...and <b>Resources</b> the resource plan (starter).' }, { click: '.ml-dstop', n: '<b>Stop</b>.', after: 600 },
+      { click: () => [...document.querySelectorAll('ui5-dialog[open] ui5-button')].find(b => /^(OK|Stop)$/.test(b.textContent.trim())), n: 'Confirm.', after: 1000 }],
+    8: [{ at: '.ml-tabs, .lp-head', n: 'A stopped deployment can\'t restart: deploy the configuration again for a new URL.' }] };
+
+  /* ---------- metrics ---------- */
+  const HM = '/home/user/projects/house-price-metrics', DU = 'learner01', DT = 'dckr_pat_practice';
+  const PF = {}; const pf = f => PF[f] || '';
+  const mcfg = () => cfgBy('House Price (Jan) metrics');
+  const mExec = () => { const c = mcfg(); return c && (S.ai.executions || []).filter(e => e.config === c.id).pop(); };
+  PR.SHOW['ai-core-metrics'] = {
+    pre: [['ai-core-helloworld', [1, 3, 4]], ['ai-core-data', [1, 3, 4, 5, 6]]],
+    intro: ['The training code logs metrics.', 'A new image with that code.', 'A workflow that runs the new image.', '', '', 'Metrics, custom info and tags.', ''],
+    0: [{ js: async () => { for (const f of ['main.py', 'requirements.txt', 'Dockerfile', 'hello-metrics.yaml']) { const r = await fetch('practice/ai-core-metrics/' + f); if (r.ok) PF[f] = (await r.text()).replace('<YOUR_DOCKER_USERNAME>', DU); } } },
+      ...space(), { term: `mkdir -p ${HM}`, cwd: '/home/user/projects' }, { term: `cd ${HM}` },
+      { file: HM + '/main.py', v: () => pf('main.py'), n: '<b>main.py</b>: a <b>Tracking()</b> connection; <b>log_metrics</b> for N_observations, the R2 of each fold (with a step) and Test data R2 (labelled with the model name); <b>set_custom_info</b> for the feature importance; <b>set_tags</b> at the end.' },
+      { file: HM + '/requirements.txt', v: () => pf('requirements.txt'), n: '<b>ai-core-sdk</b> joins the requirements.' }],
+    1: [{ file: HM + '/Dockerfile', v: () => pf('Dockerfile'), n: 'The Dockerfile.' },
+      { term: `docker build --platform linux/amd64 -t docker.io/${DU}/house-price:04 .`, cwd: HM, n: 'Build <b>house-price:04</b>.', n2: 'Built.' },
+      { term: `docker login -u ${DU} -p ${DT}`, n: 'Log in to Docker Hub.' },
+      { term: `docker push docker.io/${DU}/house-price:04`, n: 'Push it.', n2: 'Pushed.' }],
+    2: [{ file: PRJ + '/LearningScenarios/hello-metrics.yaml', v: () => pf('hello-metrics.yaml'), n: '<b>hello-metrics.yaml</b>: executable <b>house-metrics-train</b> (name training-metrics, version 2.0), your image, and <b>imagePullSecrets: credstutorialrepo</b>.' },
+      { term: `cd ${PRJ}` }, { term: 'git add .' }, { term: 'git commit -m "metrics workflow"' }, { term: 'git push', n: 'Commit and push.' },
+      ...onlyIf(() => !(S.ai.dockerSecrets || []).some(x => x.name === 'credstutorialrepo'), [{ go: LPH('docker'), n: 'The workflow pulls with <b>credstutorialrepo</b>: add that Docker registry secret.' },
+        { click: { btn: 'Add' }, after: 600 },
+        { type: 'ui5-dialog[open] [data-f="name"]', v: 'credstutorialrepo', n: 'Name <b>credstutorialrepo</b>.' },
+        { type: 'ui5-dialog[open] ui5-textarea[data-f="sec"]', v: () => JSON.stringify({ '.dockerconfigjson': JSON.stringify({ auths: { 'https://index.docker.io': { username: DU, password: DT } } }) }), n: 'Your Docker user and token as .dockerconfigjson.' },
+        { click: () => [...document.querySelectorAll('ui5-dialog[open] ui5-button')].filter(b => /^(Add)$/.test(b.textContent.trim())).pop(), n: 'Add.', after: 700 }]),
+      { go: () => LPH('apps/' + encodeURIComponent(L.gitApp)) }, { click: '.aa-sync', n: '<b>Sync</b> learning-scenarios-practice.', after: 700 }, closeInfo,
+      { until: () => !!(window.ML && ML.TPL && ML.TPL['house-metrics-train']) }],
+    3: ws('aicore-conn', 'default'),
+    4: [...cfgWithArt('House Price (Jan) metrics', 'house-metrics-train', { DT_MAX_DEPTH: '3' }, 'housedataset', () => (artOf('House Price Dataset 101', 'ai://mys3/data/jan') || {}).id, '<b>House Price Dataset 101</b> for housedataset.'),
+      { go: LPH('configs') }, { click: { text: 'House Price (Jan) metrics', sel: '.ml-tab tbody tr' }, after: 800 },
+      { click: '.ml-cexe', n: '<b>Create Execution</b>.', after: 1000 },
+      { until: () => { const e = mExec(); return !!e && /COMPLETED|DEAD/.test(e.status || ''); } }],
+    5: [{ go: LPH('configs') }, { go: () => LPH('executions/' + (mExec() || {}).id), n: 'The completed execution.' }, tabTo('metric-m'),
+      { at: '.ml-tabs', n: '<b>Metric Resource › Metrics</b>: N_observations, the fold R2 values by step, Test data R2. Custom Info and Tags are next to it.' },
+      { go: () => LPH('aimodels/' + ((mExec() || {}).outIds || [])[0]), n: 'The model <b>housepricemodel</b>: its Metrics tab lists the metrics labelled with its name.' },
+      { js: async () => { const t = [...document.querySelectorAll('ui5-tab')].find(x => /Metrics/.test(x.getAttribute('text') || '')); const tc = t && t.closest('ui5-tabcontainer'); if (tc) tc.dispatchEvent(new CustomEvent('tab-select', { detail: { tab: t } })); await new Promise(r => setTimeout(r, 600)); } }],
+    6: [...[3, 6].flatMap(d => {
+        const nm = 'House Price metrics depth ' + d;
+        return [...cfgWithArt(nm, 'house-metrics-train', { DT_MAX_DEPTH: String(d) }, 'housedataset', () => (artOf('House Price Dataset 101', 'ai://mys3/data/jan') || {}).id, `Optional: a second run with DT_MAX_DEPTH <b>${d}</b>, same dataset.`),
+          { go: LPH('configs') }, { click: { text: nm, sel: '.ml-tab tbody tr' }, after: 800 },
+          { click: '.ml-cexe', n: '<b>Create Execution</b>.', after: 1000 },
+          { until: () => { const e = execOf(nm); return !!e && /COMPLETED|DEAD/.test(e.status || ''); } }];
+      }),
+      { go: LPH('executions'), n: '<b>Executions</b>: select the two new runs.' },
+      { js: async () => { ['House Price metrics depth 3', 'House Price metrics depth 6'].forEach(nm => { const e = execOf(nm); const c = e && document.querySelector(`.ml-ck[data-id="${e.id}"]`); if (c && !c.checked) { c.checked = true; c.dispatchEvent(new Event('change')); } }); await new Promise(r => setTimeout(r, 700)); } },
+      { click: '.ml-vm', n: '<b>View Metrics (2)</b>.', after: 1200 },
+      { at: 'body', n: 'Both executions side by side: the table of metric values and a chart. Depth 6 fits the training data more closely; compare Test data R2.' }] };
 })();
