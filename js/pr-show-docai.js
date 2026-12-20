@@ -112,6 +112,7 @@
       pg.dispatchEvent(new MouseEvent('mousedown', { ...o, clientX: r.left - 2, clientY: r.top - 2 })); await w8(200); window.dispatchEvent(new MouseEvent('mousemove', { ...o, clientX: r.right + 2, clientY: r.bottom + 2 })); await w8(200);
       window.dispatchEvent(new MouseEvent('mouseup', { ...o, clientX: r.right + 2, clientY: r.bottom + 2 })); await w8(500); } },
     { pick: '#daiAfField', v: field }, { pause: 300 }, { js: async () => { const b = document.getElementById('daiAfApply'); if (b) b.click(); await w8(500); } }, { at: () => document.querySelector(`.dai-rr .dai-vin[id^="daiV-"]`) && [...document.querySelectorAll('.dai-rr')].find(r => r.textContent.includes(field)) || '#daiPage', n: `<b>${field}</b> has the value and its place on the page.` }];
+  PR.SH.daiDraw = draw; // also used by the Build Process Automation demos (pr-show-spadox.js)
   const tplNew = (name, docType, schema) => [{ go: '#/document-ai/templates', n: '<b>Template</b>.' }, { click: '#daiTplAdd', n: '<b>+</b>...', after: 500 }, f('name', name, `...name <b>${name}</b>...`),
     { when: () => !!document.querySelector(`${D} ui5-select[name="doc"]`), pick: `${D} ui5-select[name="doc"]`, v: docType }, { pause: 300 }, sel('schema', schema, `...document type ${docType}, schema <b>${schema}</b>.`), ok('Create', 'Create...', 700),
     { click: '#daiTplOk', n: '...OK: the template is DRAFT, without documents.', after: 600 }];

@@ -62,7 +62,10 @@
   }
   const rectOf = el => { let r = el.getBoundingClientRect(); if (!r.width && !r.height && el.parentElement) r = el.parentElement.getBoundingClientRect(); return r; };
   async function moveTo(el) {
-    if (!el || RUN.silent) return; el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); await sleep(120);
+    if (!el) return;
+    // silent runs scroll too: a menu or popover closes at once when its opener is outside the visible area
+    if (RUN.silent) { try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* detached */ } return; }
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); await sleep(120);
     const r = rectOf(el); cur.style.left = (r.left + Math.min(r.width / 2, 60)) + 'px'; cur.style.top = (r.top + r.height / 2) + 'px'; top(cur); await sleep(650);
   }
   // show the note next to el (or at the top when el is null) and wait for Next / auto-play

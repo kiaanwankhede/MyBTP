@@ -241,7 +241,7 @@
     form({ title: io === 'in' ? (x ? 'Edit Input Parameter' : 'Create Input Parameter') : (x ? 'Edit Output Parameter' : 'Create Output Parameter'), size: 'sm', values: x ? { name: x.name, desc: x.desc, type: x.type, list: x.list, same: x.same } : { type: 'String' },
       fields: [...(io === 'out' && a.inputs.length ? [{ name: 'same', label: 'Same as Input', type: 'switch' }] : []),
         { name: 'name', label: 'Name', req: true, type: 'select', show: v => v.same, options: a.inputs.map(i => i.name) },
-        { name: 'name', label: 'Name', req: true, show: v => !v.same, validate: v => dts(p).some(d => d.name === v) ? 'Use a name that is different from the data type names' : !/^[A-Za-z_]\w*$/.test(v) ? 'Use letters, digits and underscores' : io === 'in' && a.inputs.some(i => i !== x && i.name === v) ? 'This name exists' : '' },
+        { name: 'name', label: 'Name', req: true, show: v => !v.same, validate: v => dts(p).some(d => d.name === v) ? 'Use a name that is different from the data type names' : !/^[A-Za-z_][\w ]*$/.test(v) ? 'Use letters, digits, spaces and underscores' : io === 'in' && a.inputs.some(i => i !== x && i.name === v) ? 'This name exists' : '' },
         { name: 'desc', label: 'Description' }, { name: 'type', label: 'Type', type: 'select', placeholder: false, show: v => !v.same, options: types },
         { name: 'list', label: 'List', type: 'checkbox', show: v => !v.same, hint: io === 'out' ? 'Select List to model a decision table with All Match hit policy. Not possible with a basic type.' : 'A list input can be used in table cells, for example AVG(Employees, Age).' }],
       submit: x ? 'Save' : 'Create', onSubmit: v => {
