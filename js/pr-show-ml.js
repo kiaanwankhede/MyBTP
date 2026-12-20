@@ -402,4 +402,43 @@ spec:
       { js: async () => { const s0 = document.querySelector('select'); const o = s0 && [...s0.options].find(x => /House price prediction/.test(x.textContent)); if (o) { s0.value = o.value; s0.dispatchEvent(new Event('change', { bubbles: true })); } await new Promise(r => setTimeout(r, 500)); } },
       { type: '#apiPath', v: () => `/v2/inference/deployments/${(depOfCfg('vscode-house-serve') || {}).id}/v2/predict`, n: 'POST to <b>/v2/predict</b> of your deployment, header AI-Resource-Group default, the house features as body.' },
       { click: { btn: 'Send' }, n: 'Send.', after: 1200 }, { at: 'textarea, pre', n: 'The predicted price.' }] };
+  /* ---------- Template wizard (@sap/ai-core generator) ---------- */
+  const MR = '/home/user/projects/movie-rec/template';
+  const nbTab = () => { const sp = PR.SH.sp0(); const tb = sp && sp.ui && sp.ui.tabs.find(x => x.id === sp.ui.cur); return tb && tb._nb; };
+  const runCell = (i, n, n2) => [{ at: `.bx-cell[data-i="${i}"]`, n },
+    { js: async () => { const w = ms => new Promise(r => setTimeout(r, ms)); const c0 = document.querySelector(`.bx-cell[data-i="${i}"]`); if (c0) c0.scrollIntoView({ block: 'center' }); const b = document.querySelector(`.bx-crun[data-i="${i}"]`); if (b) b.click(); await w(400);
+      const k = [...document.querySelectorAll('ui5-menu[open] ui5-menu-item')].find(m => /Pyodide/.test(m.getAttribute('text') || '')); if (k) k.closest('ui5-menu').dispatchEvent(new CustomEvent('item-click', { detail: { item: k, text: k.getAttribute('text') } }));
+      for (let t = 0; t < 600; t++) { const nb = nbTab(); const c = nb && nb.cells[i]; if (!c || c.execution_count != null || (c.outputs || []).some(o => o.output_type === 'error')) break; await w(250); } await w(300); } },
+    ...(n2 ? [{ at: `.bx-cell[data-i="${i}"]`, n: n2 }] : [])];
+  const setCell = (i, f) => ({ js: async () => { const nb = nbTab(); if (nb && nb.cells[i]) { nb.cells[i].source = f(nb.cells[i].source.join('')).split(/(?<=\n)/); nb.cells[i].outputs = []; nb.cells[i].execution_count = null; render(); } await new Promise(r => setTimeout(r, 400)); } });
+  PR.SHOW['ai-core-template-wizard'] = {
+    pre: PR.SH.PREP.concat([['ai-core-helloworld', [1, 3, 4]]]),
+    intro: ['The Template Wizard is the Application Wizard of VS Code.', 'Generators are npm packages.', 'The generator asks a few questions and writes the project.', 'Two files that only you can fill.', 'The generated notebook drives everything.', '', '', ''],
+    0: [...space(), { term: 'cd /home/user/projects', cwd: '/home/user/projects', n: 'MyDevSpace, folder <b>projects</b>.' }],
+    1: [{ js: async () => { BAS.wizardOpen(PR.SH.sp0()); await new Promise(r => setTimeout(r, 700)); } }, { at: '#aicExploreGens', n: 'F1 › <b>Open Template Wizard</b>. No AI Core generator yet.' },
+      { click: '#aicExploreGens', n: '<b>Explore and Install Generators</b>.', after: 600 },
+      { type: 'ui5-dialog[open] ui5-input', v: 'ai core', n: 'Search <b>ai core</b>.' },
+      { click: '.aic-gen[data-n="@sap/ai-core"] .aic-ginst', n: '<b>@sap/ai-core</b> › Install.', after: 800 }],
+    2: [{ js: async () => { document.querySelectorAll('ui5-dialog[open]').forEach(d => { d.open = false; }); await new Promise(r => setTimeout(r, 300)); } },
+      { click: { text: 'AI Core', sel: '.bx-gen' }, n: 'The new generator <b>AI Core</b>...', after: 300 }, { click: '#bxWNext', n: '...Start.', after: 500 },
+      { click: '.aic-pt[data-t="sample"]', n: 'Project type <b>AI core sample project</b>.', after: 300 }, { click: '#bxWNext', after: 500 }, { click: '#bxWNext', opt: true, after: 400 },
+      { type: '#aicGName', v: 'movie-rec', n: 'Project name <b>movie-rec</b> (version 1.0.0)...' }, { type: '#aicGSc', v: 'movie-rec-practice', n: '...scenario ID <b>movie-rec-practice</b>, resource plans starter.' },
+      { click: '#bxWNext', after: 500 }, { at: { text: 'Movie Recommendation', sel: '*' }, opt: true, n: 'The sample <b>Movie Recommendation</b>.' }, { click: '#bxWNext', after: 500 },
+      { type: '#aicGUser', v: DU, n: `Docker registry docker.io, user <b>${DU}</b>.` }, { click: '#bxWNext', n: '<b>Finish</b>: the generator writes the project.', after: 1000 },
+      { term: 'ls movie-rec/template movie-rec/template/pipelines', cwd: '/home/user/projects', n: 'Templates, Dockerfiles and a notebook.' }],
+    3: [{ file: MR + '/pipelines/ai-core_creds.json', v: () => JSON.stringify(PR.SH.KEY(), null, 2), n: '<b>ai-core_creds.json</b>: the service key of your SAP AI Core instance.' },
+      { file: MR + '/pipelines/S3_creds.json', v: JSON.stringify({ AWS_ACCESS_KEY_ID: 'AKIAMYBTPPRACTICE01', AWS_SECRET_ACCESS_KEY: 'practice-secret-key', bucket: B, region: 'eu-central-1', path_prefix: 'movie-rec' }, null, 2), n: `<b>S3_creds.json</b>: the practice AWS key, bucket ${B}, region eu-central-1.` }],
+    4: [{ js: async () => { BAS.openFile(PR.SH.sp0(), MR + '/pipelines/AI-core-sdk-notebook.ipynb'); await new Promise(r => setTimeout(r, 1200)); } },
+      setCell(1, () => `resource_group = "default"\nscenario_id = "movie-rec-practice"\ngit_repo_url = "https://github.com/${GH}/aicore-pipelines"\napplication_name = "movie-rec-app"\napp_path = "movie-rec/template/workflows"\nobject_store_secret = "movie-os"\n`),
+      ...runCell(1, '<b>AI-core-sdk-notebook.ipynb</b>: first the variables (resource group, scenario, your repository, application movie-rec-app).'),
+      setCell(2, t => /pip install/.test(t) ? t : '!pip install ai-core-sdk\n' + t), ...runCell(2, 'The client from ai-core_creds.json.'),
+      ...runCell(3, 'The object store secret from S3_creds.json.', 'Created (a 409 from earlier exercises would be fine too).')],
+    5: [{ js: async () => { const sp = PR.SH.sp0(); if (sp) { Object.keys(sp.fs).filter(f => f.startsWith(MR + '/workflows/')).forEach(f => BAS.fs.write(sp, PRJ + '/movie-rec/template/workflows/' + f.slice(MR.length + 11), sp.fs[f])); save(); render(); } await new Promise(r => setTimeout(r, 500)); } },
+      { term: `cd ${PRJ}`, n: 'The folder <b>movie-rec/template/workflows</b> is copied into your repository <b>aicore-pipelines</b> (drag and drop in the Explorer)...' }, { term: 'git add .' }, { term: 'git commit -m "movie-rec templates"' }, { term: 'git push', n: '...then commit and push.' },
+      ...runCell(4, `<b>applications.create</b>: movie-rec-app on the folder movie-rec/template/workflows of your repository.`), { pause: 4500 },
+      ...runCell(5, 'The status...', '<b>Synced</b>: movie-rec-training and the serving template.')],
+    6: [...runCell(6, 'Training: a configuration and an execution.'), { until: () => (S.ai.executions || []).some(e => { const c = (S.ai.configs || []).find(x => x.id === e.config); return c && c.executable === 'movie-rec-training' && /COMPLETED|DEAD/.test(e.status); }) },
+      ...runCell(7, 'Its status...', '<b>COMPLETED</b>.')],
+    7: [...runCell(8, 'Serving: a configuration with the movie model and a deployment.'), { pause: 7000 },
+      ...runCell(9, 'Its status...', '<b>RUNNING</b>.'), ...runCell(10, 'The last cell: POST /v1/predict with user_id 42 and top_n 5.', 'Five recommended movies.')] };
 })();
