@@ -51,8 +51,9 @@
   }
   function drawBar(it, si, n, st) {
     bar.innerHTML = `<b>Show me</b><span class="sm-t">${esc(it.title)}</span><span class="sm-s">Step ${si + 1} of ${n}: ${esc(st.t)}</span><span class="grow"></span>
-      <label class="sm-auto"><input type="checkbox" id="smAuto" ${RUN.auto ? 'checked' : ''}> Auto-play</label><button class="sm-x" id="smExit">Exit demo</button>`;
+      <label class="sm-auto" title="Show the tutorial steps on the right"><input type="checkbox" id="smSteps" ${PR.P.open ? 'checked' : ''}> Steps</label><label class="sm-auto"><input type="checkbox" id="smAuto" ${RUN.auto ? 'checked' : ''}> Auto-play</label><button class="sm-x" id="smExit">Exit demo</button>`;
     bar.querySelector('#smAuto').addEventListener('change', e => { RUN.auto = e.target.checked; if (RUN.auto && RUN.next) { const f = RUN.next; RUN.next = null; f(); } });
+    bar.querySelector('#smSteps').addEventListener('change', e => { PR.P.open = e.target.checked; PR.draw(); });
     bar.querySelector('#smExit').addEventListener('click', () => PR.showExit());
     top(bar);
   }
@@ -114,7 +115,7 @@
   async function run(slug) {
     const it = PR.items[slug]; const sc = PR.SHOW[slug]; if (!it || !sc) return;
     overlay(); RUN.stop = false;
-    PR.start(slug); PR.P.open = true; PR.draw(); await sleep(700);
+    PR.start(slug); document.body.classList.add('sm-demo'); PR.P.open = false; PR.draw(); await sleep(700); // guided: the steps panel stays closed unless the learner ticks Steps
     const steps = PR.stepsOf(it, PR.P.items[slug]);
     for (let si = 0; si < steps.length && !RUN.stop; si++) {
       drawBar(it, si, steps.length, steps[si]);
