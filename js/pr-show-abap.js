@@ -249,5 +249,78 @@
     6: vask('Which ABAP generators are available?', 'The agent called <b>abap_generators-list_generators</b> on S4D_100.'),
     7: [...vask('Create the class ZCL_MCP_HELLO in package ZOTHER', 'ZOTHER is not in the allowlist: refused.'), ...vask('Create the class ZCL_MCP_HELLO in package $TMP', 'In $TMP it works: class ZCL_MCP_HELLO.')] };
 
+  /* ---------- MDK with MCP (Cline in BAS, MDK client phone) ---------- */
+  const KEYF = PR.SH.KEY; const sp0 = PR.SH.sp0;
+  const MCPJ = '{\n  "mcpServers": {\n    "mdk-mcp": {\n      "type": "stdio",\n      "command": "mdk-mcp",\n      "args": ["--schema-version", "26.6"]\n    }\n  }\n}\n';
+  const RULES = '- Do not create a .service.metadata file.\n- Do not create .xml files in the Services folder.\n- Leave .project.json unchanged.\n- When I ask how to do something or for suggestions, answer only: do not add or change files in my project.\n';
+  const clOpen = { click: '.bx-act a[data-side="cline"]', n: 'Open <b>Cline</b> in the activity bar.', after: 500 };
+  const approveAll = { js: async () => { for (let i = 0, idle = 0; i < 40 && idle < 4; i++) { await w8(700); const b = [...document.querySelectorAll('.clApprove')].find(x => x.offsetParent); if (b) { idle = 0; b.scrollIntoView({ block: 'center' }); await w8(300); b.click(); } else idle++; } } };
+  const clAsk = (q, n, n2) => [{ type: '#clIn', v: q, n: n || 'Send this task to the agent.' }, enter('#clIn'), { pause: 1200 }, approveAll, { at: () => [...document.querySelectorAll('#clMsgs > *')].pop() || document.getElementById('clMsgs'), n: n2 || 'The agent answered.' }];
+  const P = {
+    create: 'Generate an MDK offline project that shows customers, products, sales order headers and sales order items. I also want to create, change and delete records locally.',
+    deploy: 'Deploy the project and show the onboarding QR code.',
+    explain: 'Explain this line: let result = clientAPI.actionResults.AppUpdate.data;',
+    media: 'Business users should upload media files to the back end, but each file may be at most 2 MB. Check the documentation and suggest how to do this.',
+    offline: 'How does an offline app work on a mobile device?',
+    enh: 'Change the main page to a bottom bar with an icon for each item, and remove the com_sap... section header, the page caption and the Sync option. Also regenerate the sales order list page: show the order ID, the customer name, the price with its currency, a styled status (add style classes if needed) and the date with the DT (date time) formatter. Then validate and deploy the project.',
+    cap: 'On the sales order list page the caption is only text. I want it to also show the total number of sales orders, for example Sales Orders (total count).' };
+  const ext = name => [{ type: '#aicExtQ', v: name.toLowerCase(), n: `MARKETPLACE: search <b>${name}</b>...` }, { click: `.aic-inst[data-n="${name}"]`, n: `...<b>${name}</b> › Install.`, after: 700 }];
+  PR.SHOW['cp-mobile-dev-kit-mcp-setup'] = {
+    intro: ['SAP\'s tutorial uses VS Code on your machine; MyBTP uses the same extensions in BAS.', 'The MCP server gives the agent MDK templates, docs and the MDK CLI.', 'The MDK editor brings the Mobile App Editor.', 'Cline is the agent (the MCP host).', 'Cline needs an LLM: a model deployed in SAP AI Core.', 'Cline starts mdk-mcp as a local stdio server.', 'Rules keep the agent away from files it must not touch.'],
+    0: [...space(), { term: 'mdk-mcp --version', cwd: '/home/user/projects', n: 'A terminal: <b>mdk-mcp</b> is not installed yet.' }],
+    1: [{ term: 'npm install -g @sap/mdk-mcp-server', n: '<b>npm install -g @sap/mdk-mcp-server</b>: the MDK MCP server as a global command.' }, { term: 'mdk-mcp --version', n: 'Version 0.9.4.' }, { term: 'cf --version', n: 'The Cloud Foundry CLI is already in the dev space.' }],
+    2: [{ click: '.bx-act a[data-side="ext"]', n: 'Activity bar › <b>Extensions</b>.', after: 500 }, ...ext('SAP Mobile Development Kit Editor')],
+    3: ext('Cline'),
+    4: [clOpen, { at: '.cl-set, #clCont', n: '"How will you use Cline?"' }, { click: 'input[name="clMode"][value="byok"]', n: '<b>Bring my own API key</b>...', after: 200 }, { click: '#clCont', n: '...Continue.', after: 500 },
+      nsel('#clProv', 'sap'), { at: '#clProv', n: 'API Provider <b>SAP AI Core</b>.' },
+      { type: '#clCid', v: () => KEYF().clientid, n: 'From the AI Core service key: <b>clientid</b>...' }, { type: '#clCsec', v: () => KEYF().clientsecret, n: '...<b>clientsecret</b>...' },
+      { type: '#clBase', v: () => KEYF().serviceurls.AI_API_URL, n: '...Base URL = <b>serviceurls.AI_API_URL</b>...' }, { type: '#clAuth', v: () => KEYF().url, n: '...Auth URL = <b>url</b>...' }, { type: '#clRg', v: 'default', n: '...resource group <b>default</b>.' },
+      { click: '#clFetch', n: '<b>Refresh models</b>: the models of RUNNING deployments.', after: 700 }, { at: '#clModel', n: 'Pick a model.' }, { click: '#clDone', n: '<b>Done</b>.', after: 500 }],
+    5: [{ click: '#clMcpBtn', n: 'Below the prompt box: <b>Manage MCP Servers</b>...', after: 400 }, { click: '#clMcpSet', n: '...<b>Settings</b>...', after: 400 }, { click: '#clCfgMcp', n: '...<b>Configure MCP Servers</b>: it opens cline_mcp_settings.json.', after: 600 },
+      { file: '/home/user/.cline/data/settings/cline_mcp_settings.json', v: MCPJ, n: 'Register <b>mdk-mcp</b> as a stdio server with schema version 26.6, save.' },
+      clOpen, ...onlyIf(() => !document.querySelector('.cl-mcp'), [{ click: '#clMcpBtn', after: 300 }, { click: '#clMcpSet', after: 400 }]),
+      { at: '.cl-mcp', n: '<b>mdk-mcp</b> has a green dot and lists its tools: mdk-create, mdk-gen, mdk-manage, mdk-docs.' }, { click: '.cl-mcph ui5-button', n: 'Done.', after: 400 }],
+    6: [{ click: '#clRulesBtn', n: '<b>Manage Cline Rules &amp; Workflows</b>...', after: 400 }, { type: '#clRuleName', v: 'AGENTS.md', n: '...rule name <b>AGENTS.md</b>...' }, { click: '#clRuleAdd', n: '...<b>+</b>.', after: 600 },
+      { file: '/home/user/projects/.clinerules/AGENTS.md', v: RULES, n: 'Four rules in your own words, save.' }] };
+
+  const SETUP = ['cp-mobile-dev-kit-mcp-setup', [0, 1, 2, 3, 4, 5, 6]];
+  const APPP = ['cp-mobile-dev-kit-mcp-app', [0, 1, 2, 3, 4, 5, 6, 7, 8]];
+  const devTab = '#/mdk-client';
+  PR.SHOW['cp-mobile-dev-kit-mcp-app'] = {
+    pre: [SETUP],
+    intro: ['An empty folder becomes the MDK project.', 'The Mobile App Editor works in your Cloud Foundry space.', 'SAP Mobile Services app with the ESPM sample service.', 'This writes .service.metadata for the agent.', 'One prompt, the agent calls mdk-create.', 'mdk-manage validates, deploys and shows a QR code.', 'The MDK client on the phone.', 'Offline: changes wait in a queue.', ''],
+    0: [...space(), { term: 'mkdir -p ~/projects/mdk-demo && cd ~/projects/mdk-demo', cwd: '/home/user/projects', n: 'A new folder <b>mdk-demo</b>.' }],
+    1: [{ term: 'cf login -a https://api.cf.eu10-004.hana.ondemand.com --sso', n: '<b>cf login --sso</b> with the API endpoint of AI-Dev.' }, { term: () => sp0().passcode, n: 'The temporary code: org acme-learning_ai-dev, space dev are targeted.' }],
+    2: [{ js: async () => { BAS.palette(sp0()); await w8(400); } }, { type: '#bxPalIn', v: '>MDK: Open Mobile App Editor', n: 'Command palette › <b>MDK: Open Mobile App Editor</b>.' }, enter('#bxPalIn'), { pause: 600 },
+      { click: '#meNew', n: '<b>Create New</b>.', after: 400 }, { type: '#meName', v: 'SAP MDK App', n: 'Application Name <b>SAP MDK App</b>...' }, { type: '#meId', v: 'myapp.mdk.demo', n: '...ID <b>myapp.mdk.demo</b>, security XSUAA...' },
+      { click: '#meEspm', n: '...<b>Add Mobile Sample OData ESPM</b>.', after: 200 }, { click: '#meCreate', n: '<b>Create App</b>.', after: 700 },
+      { js: async () => { for (let i = 0; i < 20 && !/com\.sap\.edm\.sampleservice\.v4/.test((document.querySelector('.me') || {}).textContent || ''); i++) { await w8(1000); const r = [...document.querySelectorAll('.me a')].find(a => a.textContent.trim() === 'Refresh'); if (r) r.click(); } } },
+      { at: '.me', n: 'State <b>Started</b>, destination com.sap.edm.sampleservice.v4.' }],
+    3: [nsel('#meFolder', '/home/user/projects/mdk-demo'), { at: '#meFolder', n: 'Project folder <b>~/projects/mdk-demo</b>...' }, { click: '#meAdd', n: '...<b>Add App to Project</b>: it writes .service.metadata.', after: 600 }],
+    4: [clOpen, ...clAsk(P.create, 'One prompt for the whole app.', 'Approved <b>mdk-create</b>: Application.app, Pages, Actions, Services in mdk-demo.')],
+    5: clAsk(P.deploy, 'Deploy with a QR code.', '<b>mdk-manage</b> validated and deployed; the QR code is also in .build/qrcode.svg.'),
+    6: [{ go: devTab, n: 'The <b>MDK client</b> on the phone.' }, { click: '#mdScan', n: '<b>Scan</b>...', after: 400 }, { click: '.md-qr[data-app="myapp.mdk.demo"]', n: '...the QR code of SAP MDK App.', after: 400 },
+      { click: '#mdAgree', n: '<b>Agree</b>.', after: 300 }, { click: '#mdStart', n: '<b>Start</b>.', after: 300 }, { click: '#mdLogon', n: 'Log on.', after: 300 }, { click: '#mdAllow', n: '<b>Allow</b>.', after: 300 },
+      { type: '#mdPass', v: '24682468', n: 'A passcode of 8 or more digits...' }, { click: '#mdPassNext', after: 300 }, { type: '#mdPass', v: '24682468', n: '...confirm it.' }, { click: '#mdPassNext', after: 2500 }, { at: '.md-scr', n: 'The offline store is ready: the Main page lists the entity sets.' }],
+    7: [{ click: { text: 'Customers', sel: '.md-row' }, n: '<b>Customers</b>.', after: 400 }, { click: '.md-cell', n: 'A customer...', after: 400 }, { click: '.md-ab-Edit', n: '...<b>Edit</b>.', after: 400 },
+      { type: '#mdF-City', v: 'Nagpur', n: 'City <b>Nagpur</b>...' }, { click: '.md-ab-Save', n: '...<b>Save</b>: offline, the change waits in the request queue.', after: 500 }],
+    8: [{ at: '#mdBack', n: 'Back to the Main page.' }, { js: async () => { for (let i = 0; i < 4 && !document.querySelector('.md-ab-UserMenu'); i++) { const b = document.getElementById('mdBack'); if (!b) break; b.click(); await w8(700); } } }, { at: '.md-info', n: '1 change not synced.' },
+      { click: '.md-ab-UserMenu', n: 'User menu...', after: 300 }, { click: { text: 'Sync Changes', sel: '.md-mi' }, n: '...<b>Sync Changes</b>.', after: 2200 }, { at: '.md-scr', n: 'Uploaded to the back end.' }] };
+
+  const toCline = [{ go: '#/bas/manager' }, { go: () => '#/bas/' + sp0().id, n: 'Back in the dev space.' }, { pause: 1200 }, clOpen];
+  PR.SHOW['cp-mobile-dev-kit-mcp-enhance'] = {
+    pre: [SETUP, APPP],
+    intro: ['The agent knows your project through the MCP server.', 'mdk-docs reads the MDK documentation.', '', 'mdk-gen rewrites the pages; mdk-manage deploys.', 'The phone takes a new version.', '', 'A rule calls clientAPI.count().', ''],
+    0: [...space(), clOpen, ...clAsk(P.explain, 'A line from Rules/Application/AppUpdateSuccess.js.', 'The explanation of actionResults.AppUpdate.')],
+    1: clAsk(P.media, 'A documentation question.', 'Approved <b>mdk-docs</b>: a Form Cell Attachment control with a size limit.'),
+    2: clAsk(P.offline, 'A concept question.', 'Offline store, request queue, sync.'),
+    3: clAsk(P.enh, 'Rebuild the main page and the sales order list.', 'mdk-docs, mdk-gen, then mdk-manage validate and deploy.'),
+    4: [{ go: devTab, n: 'The phone.' }, { click: '#mdNow', n: '<b>New Version Available!</b> › <b>Now</b>.', after: 1800 }, { at: '.md-bn', n: 'A bottom navigation.' }],
+    5: [{ click: { text: 'Sales Orders', sel: '.md-bn a' }, n: '<b>Sales Orders</b>: order ID, customer, price with currency, date and a colored status.', after: 500 }],
+    6: [...toCline, ...clAsk(P.cap, 'The caption with the total count.', 'A rule SalesOrderHeaders_ListCaption.js bound to Caption, deployed.')],
+    7: [{ go: devTab, n: 'The phone.' }, { pause: 500 },
+      ...onlyIf(() => !document.querySelector('#mdNow'), [{ click: '.md-ab-UserMenu', after: 300 }, { click: { text: 'Check for Updates', sel: '.md-mi' }, n: 'User menu › <b>Check for Updates</b>.', after: 1700 }]),
+      { click: '#mdNow', n: '<b>Now</b>.', after: 1800 }, { click: { text: 'Sales Orders', sel: '.md-bn a' }, n: '<b>Sales Orders</b>...', after: 500 }, { at: '.md-bar', n: '...caption "Sales Orders (12)".' }] };
+
   PR.SH.abap = { f, sel, ok, chk, enter, cmd, up, row, D, w8, SAH, akey, newInst, binding, strustImport, oauthClient, cfgCheck, hasInst };
 })();
