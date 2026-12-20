@@ -381,4 +381,88 @@
       { at: { text: 'PromptTemplate', sel: 'tr' }, n: 'Both versions are in the registry now.' }],
     10: [...oeOpen, ...pickTpl('1.1.2'), ...runOe],
   };
+
+  /* ---------- grounding: resource group, documents, generic secret, data repository, grounding module ---------- */
+  const GRG = L.rgG; // grounding-practice
+  const rgCreate = [
+    { go: LPH('rgs'), n: '<b>SAP AI Core Administration › Resource Groups</b>.' },
+    { click: { btn: 'Create' }, n: '<b>Create</b>.', after: 600 },
+    { type: 'ui5-dialog[open] [data-f="id"]', v: GRG, n: `Resource Group ID <b>${GRG}</b> (unique in the tenant).` },
+    { click: 'ui5-dialog[open] .aa-ladd', n: 'Add a label.', after: 400 },
+    { type: () => [...document.querySelectorAll('ui5-dialog[open] .aa-lk')].pop(), v: 'document-grounding', n: 'Key <b>document-grounding</b>...' },
+    { click: () => [...document.querySelectorAll('ui5-dialog[open] .aa-lsw')].pop(), n: '...value <b>true</b>: only resource groups with this label can use grounding.', after: 300 },
+    { click: 'ui5-dialog[open] ui5-button.ok', n: 'Create. Provisioning takes a few seconds.', after: 800 },
+    { until: () => { const r = (S.ai.rgs || []).find(x => x.id === GRG); return !!r && (!r.status || /PROVISIONED|Provisioned/.test(r.status)); } }];
+  const selGrg = [{ go: LPH('workspaces'), n: `Switch to the resource group <b>${GRG}</b>.` }, { click: { text: 'aicore-conn', sel: '#connTiles > *' }, after: 900 }, { click: { text: GRG, sel: '#rgTiles > *' }, n: `<b>${GRG}</b>: everything below lives in it.`, after: 1000 }];
+  const orchDep = [...cfgWiz('orchestration-grounding', 'orchestration', 'orchestration'), ...depWiz('orchestration-grounding')];
+  const docs = [{ go: LPH('generic'), n: 'The grounding pipeline reads documents from your S3 bucket.' },
+    { js: async () => { PR_GR_PUT(); await new Promise(x => setTimeout(x, 400)); } },
+    { at: '.lp-head, h1', n: 'MyBTP put the two practice documents (facility requests and service feedback) into <b>s3://genai-practice-bucket/facility-docs/</b>, as <b>aws s3 cp</b> would from a terminal.' }];
+  const AWS = { access_key_id: 'AKIAMYBTPPRACTICE01', secret_access_key: 'practice-secret-key', bucket: 'genai-practice-bucket', host: 's3-eu-central-1.amazonaws.com', region: 'eu-central-1', url: 'https://s3-eu-central-1.amazonaws.com', username: 'practice', authentication: 'NoAuthentication', description: 'AWS S3 credentials for document grounding', type: 'HTTP', proxyType: 'Internet' };
+  const label = (k, v, n) => [{ click: 'ui5-dialog[open] .aa-ladd', after: 300 },
+    { type: () => [...document.querySelectorAll('ui5-dialog[open] .aa-ltab tr[data-i] .aa-lk')].pop(), v: k, n },
+    { type: () => [...document.querySelectorAll('ui5-dialog[open] .aa-ltab tr[data-i] .aa-lv')].pop(), v }];
+  const genSecret = [{ go: LPH('generic'), n: `<b>Generic Secrets</b> at resource group level (${GRG}).` },
+    { click: { btn: 'Add' }, n: '<b>Add</b>.', after: 500 },
+    { type: 'ui5-dialog[open] [data-f="name"]', v: 'aws-credentials-1', n: 'Name <b>aws-credentials-1</b>.' },
+    { type: 'ui5-dialog[open] .aa-code', v: JSON.stringify(AWS, null, 1), n: 'The secret: the practice AWS keys, bucket, host and region as JSON. SAP AI Core stores the values encoded.' },
+    ...label('document-grounding', 'true', 'Label <b>document-grounding</b> = true...'), ...label('documentRepositoryType', 'S3', '...and <b>documentRepositoryType</b> = S3.'),
+    { click: 'ui5-dialog[open] ui5-button.ok', n: 'Add.', after: 600 }];
+  const repoOf = () => (S.ai.repos || []).find(r => r.secret === 'aws-credentials-1' && r.rg === GRG);
+  const dataRepo = [{ go: LPH('grounding'), n: '<b>Generative AI Hub › Grounding Management</b>: data repositories made by pipelines.' },
+    { click: '.gr-create', n: '<b>Create</b>.', after: 600 },
+    { at: 'ui5-dialog[open]', n: 'Embedding model: keep <b>Text Embedding 3 Large</b>.' },
+    { pick: 'ui5-dialog[open] .g-type', v: 'S3', n: 'Document Store Type <b>S3</b>.' },
+    { pick: 'ui5-dialog[open] .g-sec', v: 'aws-credentials-1', n: 'The generic secret <b>aws-credentials-1</b>: bucket, region and keys come from it.' },
+    { type: 'ui5-dialog[open] .g-path', v: 'facility-docs', n: 'Include path <b>facility-docs</b>: only these documents are read.' },
+    { click: { btn: 'Create', dlg: true }, n: 'Create starts the pipeline.', after: 1000 }];
+  const waitRepo = [{ until: () => { const r = repoOf(); return !!r && /COMPLETED|Completed/.test(r.status || ''); } },
+    { go: LPH('grounding') }, { at: () => { const r = repoOf(); return r && [...document.querySelectorAll('tr, .gr-card, .lp-tile')].find(e => e.textContent.includes(r.id)); }, n: 'The pipeline is <b>Completed</b>: the documents are split into chunks and embedded.' }];
+  const grTpl = [{ type: '.oe-blk[data-i="0"] .oe-text', v: 'Answer briefly and only from the context. If the context does not hold the answer, say so. Request: {{?groundingRequest}} Context: {{?groundingOutput}}', n: 'A user message with two variables: the question <b>groundingRequest</b> and the retrieved text <b>groundingOutput</b>.' },
+    { type: '.oe-vtab ui5-input[data-v="groundingRequest"]', v: 'Is there any complaint?', n: 'Default value of groundingRequest: <b>Is there any complaint?</b>' }];
+  const grMod = [advOn, modOn('grounding', '<b>Grounding</b> ON.'),
+    { pick: '.oe-gin[data-i="0"] .oe-gsel', v: 'groundingRequest', n: '<b>Input variable</b>: groundingRequest is the search query.' },
+    { type: '.oe-gout', v: 'groundingOutput', n: '<b>Output variable</b>: the chunks found go into groundingOutput.' },
+    { click: '.oe-radd', n: '<b>Add Data Repository</b>.', after: 600 },
+    { click: () => { const r = repoOf(); return r && [...document.querySelectorAll('ui5-dialog[open] .oe-rcard')].find(c => c.textContent.includes(r.id)); }, n: 'Your pipeline collection.', after: 300 },
+    { click: 'ui5-dialog[open] .ok', after: 600 },
+    { type: '.oe-rlim .oe-rln', v: '10', n: '<b>Max Chunks</b> 10: at most ten pieces of text go into the prompt.' }];
+  const grounding = {
+    intro: ['', 'Grounding needs its own labelled resource group.', '', 'Orchestration runs per resource group.', '', 'The secret tells the pipeline how to reach the bucket.', 'The pipeline embeds the documents.', '', '', '', '', '', ''],
+    0: ws('aicore-conn', L.rg), 1: rgCreate, 2: selGrg, 3: orchDep, 4: docs, 5: genSecret, 6: dataRepo, 7: waitRepo, 8: oeOpen,
+    9: [...grTpl, ...grMod], 10: [{ at: '.oe-blk[data-i="0"]', n: 'The template: the request, and the context that grounding fills in. The model must answer only from that context.' }], 11: [{ at: '#oe-sec-model', n: '<b>Model Configuration</b>: a model of the orchestration deployment.' }],
+    12: [...runOe, { at: '.oe-test', n: 'The answer names the complaints from your documents (the skipped east-wing windows, the rooftop noise).' }] };
+  PR.SHOW['ai-core-orchestration-grounding'] = grounding;
+  PR.SHOW['ai-core-orchestration-grounding-v2'] = grounding;
+
+  // the job-description variant: SharePoint as document store, default variable names, a run without and with grounding
+  const b64 = t => btoa(t);
+  const SP = { url: b64('https://acme.sharepoint.com'), clientId: b64('practice-client-id'), clientSecret: b64('practice-client-secret'), tokenServiceURL: b64('https://login.microsoftonline.com/practice/oauth2/v2.0/token'), user: b64('hr.bot@acme.example'), password: b64('practice-password') };
+  const spRepo = () => (S.ai.repos || []).find(r => r.secret === L.gsec && r.rg === GRG);
+  const jdTpl = 'Generate five interview questions for this job description: {{?grounding_input_variable_1}} Use only this context: {{?grounding_output_variable}}';
+  PR.SHOW['ai-core-orchestration-grounding-jd'] = {
+    intro: ['', 'Grounding needs its own labelled resource group.', '', 'Orchestration runs per resource group.', 'The secret tells the pipeline how to reach SharePoint.', 'The pipeline embeds the documents.', '', '', '', 'First without grounding...', '...then with it.'],
+    0: ws('aicore-conn', L.rg), 1: rgCreate, 2: selGrg, 3: orchDep,
+    4: [{ go: LPH('generic'), n: `<b>Generic Secrets</b> at resource group level (${GRG}).` }, { click: { btn: 'Add' }, n: '<b>Add</b>.', after: 500 },
+      { type: 'ui5-dialog[open] [data-f="name"]', v: L.gsec, n: `Name <b>${L.gsec}</b>.` },
+      { type: 'ui5-dialog[open] .aa-code', v: JSON.stringify(SP, null, 1), n: 'SharePoint credentials as JSON, each value <b>base64</b> encoded: site URL, client ID and secret, token service URL, user and password (practice values).' },
+      ...label('ext.ai.sap.com/document-grounding', 'true', 'Label <b>ext.ai.sap.com/document-grounding</b> = true.'),
+      { click: 'ui5-dialog[open] ui5-button.ok', n: 'Add.', after: 600 }],
+    5: [{ go: LPH('grounding'), n: '<b>Grounding Management</b>.' }, { click: '.gr-create', n: '<b>Create</b>.', after: 600 },
+      { pick: 'ui5-dialog[open] .g-type', v: 'MSSharePoint', n: 'Document Store Type <b>MSSharePoint</b>.' },
+      { pick: 'ui5-dialog[open] .g-sec', v: L.gsec, n: `Generic secret <b>${L.gsec}</b>.` },
+      { click: { btn: 'Create', dlg: true }, n: 'Create starts the pipeline.', after: 1000 }],
+    6: [{ until: () => { const r = spRepo(); return !!r && /COMPLETED|Completed|FINISHED/.test(r.status || ''); } }, { go: LPH('grounding') },
+      { at: () => { const r = spRepo(); return r && [...document.querySelectorAll('tr, .gr-card, .lp-tile')].find(e => e.textContent.includes(r.id)); }, n: 'Completed: all documents are indexed.' }],
+    7: oeOpen,
+    8: [{ type: '.oe-blk[data-i="0"] .oe-text', v: jdTpl, n: 'The user message uses both default grounding variables: the question goes in <b>grounding_input_variable_1</b>, the chunks come back in <b>grounding_output_variable</b>.' },
+      { type: '.oe-vtab ui5-input[data-v="grounding_input_variable_1"]', v: 'Data Scientist', n: 'The question: the job title.' },
+      advOn, modOn('grounding', '<b>Grounding</b> ON.'),
+      { pick: '.oe-gin[data-i="0"] .oe-gsel', v: 'grounding_input_variable_1', opt: true },
+      { click: '.oe-radd', n: '<b>Add Data Repository</b>.', after: 600 },
+      { click: () => { const r = spRepo(); return r && [...document.querySelectorAll('ui5-dialog[open] .oe-rcard')].find(c => c.textContent.includes(r.id)); }, n: 'Your SharePoint collection.', after: 300 },
+      { click: 'ui5-dialog[open] .ok', after: 600 }],
+    9: [modOn('grounding', 'Switch <b>Grounding</b> OFF for a moment.'), ...runOe, { at: '.oe-test', n: 'Without grounding the model only knows the job title: generic questions.' }],
+    10: [modOn('grounding', 'Grounding ON again.'), ...runOe, { at: '.oe-test', n: 'Now the questions come from the job description in your documents; <b>Trace</b> shows the retrieved chunks.' }],
+  };
 })();
