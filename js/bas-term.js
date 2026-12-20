@@ -90,7 +90,7 @@
   const T = BAS.term = {};
   T.table = rows => { const w = rows[0].map((_, i) => Math.max(...rows.map(r => String(r[i] || '').length))); return rows.map(r => r.map((c, i) => i === r.length - 1 ? c : String(c).padEnd(w[i])).join('   ').trimEnd()).join('\n'); };
   T.newTerm = (sp, cwd) => { const t = { id: 't' + uid(), cwd: cwd || PROJ, lines: [], busy: null, ask: null, hist: [], title: 'bash' }; sp.terms = sp.terms || []; sp.terms.push(t); sp.curTerm = t.id; return t; };
-  const print = (sp, t, s, c) => { String(s).split('\n').forEach(l => t.lines.push({ t: l, c: c || '' })); if (t.lines.length > 1500) t.lines.splice(0, t.lines.length - 1500); BAS.refreshTerm && BAS.refreshTerm(sp, t); };
+  const print = (sp, t, s, c) => { BAS.lastPrint = Date.now(); String(s).split('\n').forEach(l => t.lines.push({ t: l, c: c || '' })); if (t.lines.length > 1500) t.lines.splice(0, t.lines.length - 1500); BAS.refreshTerm && BAS.refreshTerm(sp, t); };
   T.print = print;
   T.prompt = (sp, t) => `${t.venv ? '(' + t.venv.split('/').pop() + ') ' : ''}user: ${t.cwd === PROJ ? 'projects' : t.cwd.startsWith(PROJ + '/') ? t.cwd.slice(PROJ.length + 1).split('/').pop() : t.cwd === HOME ? '~' : t.cwd.split('/').pop() || '/'} $ `;
   const later = (fn, ms) => setTimeout(fn, ms);

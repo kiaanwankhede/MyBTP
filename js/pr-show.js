@@ -1,0 +1,142 @@
+/* "Show me": a guided run of a practice tutorial on the real MyBTP screens. A cursor moves to each button or field,
+   types the exact values and clicks, and a note bubble next to the element explains what it is and why this value.
+   The learner reads it and presses Next (or Space); Auto-play runs on by itself. Each tutorial's script is in
+   PR.SHOW[slug]: one list of actions per practice step.
+   The demo runs in a fresh MyBTP (the seed): the learner's own data and progress are kept aside in localStorage
+   'mybtp-demo' and come back on Exit (also after a reload). Nothing is synced to GitHub while a demo runs. */
+'use strict';
+(function () {
+  if (!window.PR) return;
+  PR.SHOW = PR.SHOW || {};
+  const BK = 'mybtp-demo'; const KEEP = [BK, 'notes-hl-token', 'btp-dummy-nolearn'];
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const bk = () => { try { return JSON.parse(localStorage.getItem(BK) || 'null'); } catch (e) { return null; } };
+  PR.demo = () => !!bk();
+  if (window.PRS) { const ch0 = PRS.changed; PRS.changed = () => { if (!PR.demo()) ch0(); }; }
+
+  /* ---------- start and end ---------- */
+  PR.showStart = slug => {
+    if (!PR.SHOW[slug]) return;
+    confirmDlg('Show me', `<p>MyBTP will do this tutorial for you, step by step, in a <b>fresh demo copy</b> of MyBTP. A note explains each click and each value; press <b>Next</b> (or Space) to go on.</p><p>Your own work and practice progress are kept aside and come back when you choose <b>Exit demo</b>.</p>`, () => {
+      const keys = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!KEEP.includes(k)) keys[k] = localStorage.getItem(k); }
+      localStorage.setItem(BK, JSON.stringify({ keys, slug, back: location.hash, phase: 'start' }));
+      Object.keys(keys).forEach(k => localStorage.removeItem(k));
+      location.hash = '#/practice/item/' + slug; location.reload();
+    }, 'Start demo');
+  };
+  PR.showExit = () => {
+    const b = bk(); if (!b) return; RUN.stop = true;
+    for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (!KEEP.includes(k)) localStorage.removeItem(k); }
+    Object.entries(b.keys).forEach(([k, v]) => localStorage.setItem(k, v)); localStorage.removeItem(BK);
+    location.hash = b.back || '#/practice'; location.reload();
+  };
+  // after the reload: start the run, or (a reload in the middle of a run) give the learner's data back
+  window.addEventListener('load', () => setTimeout(() => {
+    const b = bk(); if (!b) return;
+    if (b.phase !== 'start') { toast('The demo was interrupted. Your own MyBTP is back.'); PR.showExit(); return; }
+    b.phase = 'run'; localStorage.setItem(BK, JSON.stringify(b)); run(b.slug);
+  }, 900));
+
+  /* ---------- overlay: bar, cursor, bubble (top layer, so they stay above dialogs) ---------- */
+  const RUN = { stop: false, auto: false, next: null };
+  let bar, cur, bub;
+  const top = el => { try { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } catch (e) { /* no popover API */ } };
+  function overlay() {
+    if (bar) return;
+    const mk = (cls, html) => { const e = document.createElement('div'); e.className = cls; e.setAttribute('popover', 'manual'); e.innerHTML = html || ''; document.body.appendChild(e); return e; };
+    bar = mk('sm-bar'); cur = mk('sm-cur', '<svg viewBox="0 0 24 24" width="28" height="28"><path d="M4 2l15 11-7 1 4 8-3 1-4-8-5 5z" fill="#fff" stroke="#111" stroke-width="1.5" stroke-linejoin="round"/></svg>');
+    bub = mk('sm-bub');
+    document.addEventListener('keydown', e => { if (!RUN.next) return; if (e.code === 'Space' && !/INPUT|TEXTAREA/.test((document.activeElement || {}).tagName || '') && !(document.activeElement || {}).shadowRoot) { e.preventDefault(); const f = RUN.next; RUN.next = null; f(); } });
+    cur.style.left = innerWidth / 2 + 'px'; cur.style.top = innerHeight / 2 + 'px';
+  }
+  function drawBar(it, si, n, st) {
+    bar.innerHTML = `<b>Show me</b><span class="sm-t">${esc(it.title)}</span><span class="sm-s">Step ${si + 1} of ${n}: ${esc(st.t)}</span><span class="grow"></span>
+      <label class="sm-auto"><input type="checkbox" id="smAuto" ${RUN.auto ? 'checked' : ''}> Auto-play</label><button class="sm-x" id="smExit">Exit demo</button>`;
+    bar.querySelector('#smAuto').addEventListener('change', e => { RUN.auto = e.target.checked; if (RUN.auto && RUN.next) { const f = RUN.next; RUN.next = null; f(); } });
+    bar.querySelector('#smExit').addEventListener('click', () => PR.showExit());
+    top(bar);
+  }
+  const rectOf = el => { let r = el.getBoundingClientRect(); if (!r.width && !r.height && el.parentElement) r = el.parentElement.getBoundingClientRect(); return r; };
+  async function moveTo(el) {
+    if (!el) return; el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); await sleep(120);
+    const r = rectOf(el); cur.style.left = (r.left + Math.min(r.width / 2, 60)) + 'px'; cur.style.top = (r.top + r.height / 2) + 'px'; top(cur); await sleep(650);
+  }
+  // show the note next to el (or at the top when el is null) and wait for Next / auto-play
+  function note(el, html, kind, nextLabel) {
+    return new Promise(res => {
+      if (!html) { res(); return; }
+      bub.className = 'sm-bub ' + (kind || '');
+      bub.innerHTML = `<div class="sm-n">${html}</div><div class="sm-f"><span class="sm-k">${kind === 'act' ? 'MyBTP clicks it when you go on' : ''}</span><button class="sm-next" id="smNext">${nextLabel || 'Next'} ›</button></div>`;
+      top(bub); const bw = bub.offsetWidth, bh = bub.offsetHeight;
+      let x, y; if (el) { const r = rectOf(el); x = Math.min(Math.max(8, r.left), innerWidth - bw - 8); y = r.bottom + 12; if (y + bh > innerHeight - 8) y = Math.max(52, r.top - bh - 12); bub.dataset.side = y > r.top ? 'below' : 'above'; }
+      else { x = (innerWidth - bw) / 2; y = 60; bub.dataset.side = ''; }
+      bub.style.left = x + 'px'; bub.style.top = y + 'px';
+      const go = () => { bub.querySelector('#smNext').onclick = null; RUN.next = null; res(); };
+      bub.querySelector('#smNext').onclick = go; RUN.next = go;
+      if (RUN.auto) { const words = bub.textContent.split(/\s+/).length; setTimeout(() => { if (RUN.next === go) go(); }, Math.max(2600, words * 280)); }
+    });
+  }
+
+  /* ---------- finding and acting on elements (UI5 components handle clicks inside their shadow DOM) ---------- */
+  const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 || r.height > 0 || el.tagName === 'UI5-MENU-ITEM'; };
+  const inDlg = () => { const d = [...document.querySelectorAll('ui5-dialog[open]')]; return d[d.length - 1] || null; };
+  // target: CSS selector, {btn: text, dlg}, {li: text, list}, {menu: text}, {text: string, sel}, or a function
+  function find(t) {
+    if (typeof t === 'function') return t();
+    if (typeof t === 'string') return [...document.querySelectorAll(t)].find(vis) || null;
+    const scope = t.dlg ? inDlg() : document; if (!scope) return null;
+    if (t.btn) return [...scope.querySelectorAll('ui5-button')].filter(vis).find(b => b.textContent.trim().replace(/\s+/g, ' ') === t.btn || b.getAttribute('tooltip') === t.btn) || [...scope.querySelectorAll('ui5-button')].filter(vis).find(b => b.textContent.includes(t.btn)) || null;
+    if (t.menu) return [...document.querySelectorAll('ui5-menu[open] ui5-menu-item')].find(m => m.getAttribute('text') === t.menu) || null;
+    if (t.li) return [...scope.querySelectorAll(`${t.list || ''} ui5-li`)].filter(vis).find(l => l.textContent.trim().startsWith(t.li)) || null;
+    if (t.text) return [...scope.querySelectorAll(t.sel || '*')].filter(vis).find(e => e.textContent.trim().replace(/\s+/g, ' ').includes(t.text)) || null;
+    return null;
+  }
+  async function wait(t, ms) { for (let i = 0; i < (ms || 8000) / 150; i++) { if (RUN.stop) return null; const el = find(t); if (el) return el; await sleep(150); } return null; }
+  function click(el) {
+    if (el.tagName === 'UI5-MENU-ITEM') { const m = el.closest('ui5-menu'); m.dispatchEvent(new CustomEvent('item-click', { detail: { item: el, text: el.getAttribute('text') } })); return; }
+    if (el.tagName === 'UI5-LI') { const l = el.closest('ui5-list'); [...l.querySelectorAll('ui5-li')].forEach(x => { x.selected = x === el; }); l.dispatchEvent(new CustomEvent('selection-change', { detail: { selectedItems: [el] } })); l.dispatchEvent(new CustomEvent('item-click', { detail: { item: el } })); return; }
+    if (el.tagName === 'UI5-CHECKBOX' || el.tagName === 'UI5-SWITCH') { el.checked = !el.checked; el.dispatchEvent(new Event('change', { bubbles: true })); return; }
+    if (el.tagName === 'UI5-RADIO-BUTTON') { el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); return; }
+    const inner = el.shadowRoot && el.shadowRoot.querySelector('button, [role="button"]'); (inner || el).click();
+  }
+  async function type(el, v) {
+    el.focus && el.focus(); el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true }));
+    for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; el.value = v.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); await sleep(RUN.auto ? 45 : 55); }
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function pick(el, label) {
+    const o = [...el.querySelectorAll('ui5-option')].find(x => x.textContent.trim() === label || x.getAttribute('value') === label) || [...el.querySelectorAll('ui5-option')].find(x => x.textContent.includes(label));
+    if (!o) return false; [...el.querySelectorAll('ui5-option')].forEach(x => { x.selected = x === o; if (x === o) x.setAttribute('selected', ''); else x.removeAttribute('selected'); });
+    el.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { selectedOption: o } })); return true;
+  }
+
+  /* ---------- the run ---------- */
+  async function run(slug) {
+    const it = PR.items[slug]; const sc = PR.SHOW[slug]; if (!it || !sc) return;
+    overlay(); RUN.stop = false;
+    PR.start(slug); PR.P.open = true; PR.draw(); await sleep(700);
+    const steps = PR.stepsOf(it, PR.P.items[slug]);
+    for (let si = 0; si < steps.length && !RUN.stop; si++) {
+      drawBar(it, si, steps.length, steps[si]);
+      await note(null, `<b>Step ${si + 1}: ${esc(steps[si].t)}</b>${sc.intro && sc.intro[si] ? `<p>${sc.intro[si]}</p>` : ''}`, 'step', 'Start step');
+      for (const a of (sc[si] || [])) {
+        if (RUN.stop) return;
+        if (a.go) { const h = typeof a.go === 'function' ? a.go() : a.go; if (location.hash !== h) { location.hash = h; await sleep(900); } if (a.n) await note(a.at ? await wait(a.at, 4000) : null, a.n); continue; }
+        if (a.pause) { await sleep(a.pause); continue; }
+        if (a.until) { for (let i = 0; i < 120 && !RUN.stop && !a.until(); i++) await sleep(250); continue; }
+        if (a.js) { await a.js(); continue; }
+        const el = await wait(a.at || a.click || a.type || a.pick, a.timeout);
+        if (!el) { await note(null, `<b>MyBTP could not find the next element</b> (${esc(JSON.stringify(a.at || a.click || a.type || a.pick))}). Do this part yourself, or Exit demo.`); continue; }
+        await moveTo(el);
+        if (a.click) { await note(el, a.n, 'act'); if (RUN.stop) return; click(el); await sleep(a.after || 700); }
+        else if (a.type) { await type(el, a.v); await sleep(200); await note(el, a.n); }
+        else if (a.pick) { pick(el, a.v); await sleep(500); await note(a.at2 ? await wait(a.at2, 2000) || el : el, a.n); }
+        else await note(el, a.n);
+      }
+      await sleep(600); PR.check();
+    }
+    if (!RUN.stop) { bub.className = 'sm-bub'; bub.innerHTML = `<div class="sm-n"><b>Done.</b> That was the whole tutorial. Press Start to do it yourself in your own MyBTP: Exit demo first; your own data comes back.</div><div class="sm-f"><span class="grow"></span><button class="sm-next" id="smEnd">Exit demo</button></div>`; top(bub);
+      bub.style.left = (innerWidth - bub.offsetWidth) / 2 + 'px'; bub.style.top = '60px'; bub.querySelector('#smEnd').onclick = () => PR.showExit(); }
+  }
+  PR.showRun = run;
+})();

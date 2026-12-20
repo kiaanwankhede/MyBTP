@@ -146,7 +146,10 @@
     steps.forEach((s, i) => {
       if (r.done[i] || s.manual || !s.ok) return;
       let ok = false; try { ok = !!s.ok(x); } catch (e) { ok = false; }
-      if (ok) { r.done[i] = new Date().toISOString(); changed = true; if (r.openStep === i) delete r.openStep; if (!manual) toast(`Step done: ${s.t}`); }
+      if (ok) { r.done[i] = new Date().toISOString(); changed = true; if (r.openStep === i) delete r.openStep;
+        if (window.__stepDone) { // the picture: the terminal when the step's action printed there, else the app
+          const term = /^#\/bas\/(?!manager)/.test(location.hash) && window.BAS && Date.now() - (BAS.lastPrint || 0) < 4000 && document.querySelector('.bx-panel #bxTerm') ? '.bx-panel' : '';
+          document.body.classList.add('pr-shoot'); Promise.resolve(window.__stepDone(id, i, r.path || '', term)).finally(() => document.body.classList.remove('pr-shoot')); } else if (!manual) toast(`Step done: ${s.t}`); } // __stepDone: picture capture by the tests (SHOTS=1)
     });
     if (steps.length && steps.every((s, i) => r.done[i])) { r.st = 'done'; r.fin = new Date().toISOString(); changed = true; setTimeout(() => toast(`${it.kind === 'tutorial' ? 'Tutorial' : 'Challenge'} complete: ${it.title}`), 400); }
     if (changed) { r.u = Date.now(); PR.saveP(); }
@@ -373,7 +376,7 @@
     const startBtn = st === 'active' ? btn('Continue', () => { PR.resume(it.id); const i = steps.findIndex((s, n) => !r.done[n]); const s = steps[i]; if (s && typeof s.go === 'string') go(s.go); }, 'primary') + btn('Start Again', () => PR.start(it.id, ($('#prPath') || {}).value), 'ghost')
       : btn(st === 'done' ? 'Do It Again' : 'Start', () => PR.start(it.id, ($('#prPath') || {}).value), 'primary');
     return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: AREA(it.area).t, href: `#/practice/area/${it.area}` }, { label: it.title }])}
-      ${head(esc(it.title), startBtn + (r ? btn('Reset', () => PR.reset(it.id), 'ghost') : ''), `${it.kind === 'tutorial' ? 'SAP tutorial' : 'Challenge'} · ${esc(AREA(it.area).t)}${it.mins ? ` · about ${it.mins} min` : ''}`)}
+      ${head(esc(it.title), startBtn + (PR.SHOW && PR.SHOW[it.id] && !(PR.demo && PR.demo()) ? btn('Show Me', () => PR.showStart(it.id), 'ghost') : '') + (r ? btn('Reset', () => PR.reset(it.id), 'ghost') : ''), `${it.kind === 'tutorial' ? 'SAP tutorial' : 'Challenge'} · ${esc(AREA(it.area).t)}${it.mins ? ` · about ${it.mins} min` : ''}`)}
       <div class="grid2"><div class="card">
         ${it.kind === 'tutorial' ? `<p>${it.about || ''}</p><p><a href="${esc(it.url)}" target="_blank" rel="noopener">Open the tutorial on developers.sap.com</a> for the full text and pictures. The steps here are MyBTP's short form of it.</p>` : `<p><b>Goal.</b> ${it.goal}</p>${it.about ? `<p>${it.about}</p>` : ''}${it.book ? `<p>From your notes: <a href="${esc(it.book.url)}" target="_blank" rel="noopener">${esc(it.book.t)}</a>. Try it first; the panel has hints when you need them.</p>` : ''}`}
         ${it.learn ? `<h3>You will learn</h3><ul>${it.learn.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
