@@ -287,4 +287,47 @@ spec:
       { click: 'ui5-radio-button.ml-rec', n: '<b>Recurring</b>...', after: 400 },
       { type: '.ml-cron', v: '0 2 * * *', n: '...with the cron expression <b>0 2 * * *</b>: every night at 02:00 UTC. (One-time takes a date instead.)' },
       { click: { btn: 'Review' }, after: 500 }, { click: { btn: 'Create' }, n: 'Review, then <b>Create</b>.', after: 900 }]).concat([{ go: LPH('schedules') }, { at: { text: 'Demo-Schedule', sel: 'tr, td' }, opt: true, n: '<b>Demo-Schedule</b> is active. Stop it when you are done.' }]) };
+  /* ---------- TensorFlow GPU serving (SDK notebook) ---------- */
+  const TFD = '/home/user/projects/tf-byod', TFX = {};
+  const b64 = buf => { let s0 = ''; const u = new Uint8Array(buf); for (let k = 0; k < u.length; k += 0x8000) s0 += String.fromCharCode.apply(null, u.subarray(k, k + 0x8000)); return btoa(s0); };
+  const tfLoad = { js: async () => {
+    for (const f of ['model.h5', 'max_pad_len.txt', 'label_encoded_classes.npy', 'tokens.json']) { const r = await fetch('practice/ai-core-tf/' + f); if (r.ok) TFX['model/' + f] = /\.(h5|npy)$/.test(f) ? '\u0001b64:' + b64(await r.arrayBuffer()) : await r.text(); }
+    for (const f of ['Dockerfile', 'requirements.txt', 'serve.py', 'tf_template.py', 'serving_executable.yaml']) { const r = await fetch('practice/ai-core-tf/' + f); if (r.ok) TFX[f] = (await r.text()).replace('YOUR_DOCKER_USER_NAME', DU); } } };
+  const tfPut = (keys) => ({ js: async () => { const sp = PR.SH.sp0(); if (sp) { keys.forEach(([f, to]) => BAS.fs.write(sp, to, TFX[f] || '')); save(); render(); } await new Promise(r => setTimeout(r, 500)); } });
+  const TFRG = 'resource_group="tf-demo"';
+  PR.SHOW['ai-core-tensorflow-byod'] = {
+    pre: PR.SH.PREP.concat([['ai-core-helloworld', [1, 3, 4]]]),
+    intro: ['Each tutorial on GPUs gets its own resource group.', 'SAP AI Core reads models from your object store.', 'A secret whose path prefix ends above the model folder.', 'A serving template from your repository.', 'The files become an artifact.', 'A -gpu base image.', 'The template pulls with docker-registry-secret.', '', '', '', 'Is the GPU there?', 'GPUs cost: stop when done.'],
+    0: [tfLoad, ...space(), { term: `mkdir -p ${TFD}/model ${TFD}/infer`, cwd: '/home/user/projects', n: 'A folder <b>tf-byod</b> with <b>model</b> and <b>infer</b>.' },
+      { file: TFD + '/creds.json', v: () => JSON.stringify(PR.SH.KEY(), null, 2), n: '<b>creds.json</b>: the service key of your SAP AI Core instance.' },
+      { nb: TFD + '/tf-byod.ipynb', n: 'The notebook <b>tf-byod.ipynb</b>.' },
+      { cell: '!pip install ai-core-sdk', n: '<b>pip install ai-core-sdk</b>. The kernel picker: Python (Pyodide).' },
+      { cell: 'import json\nfrom ai_core_sdk.ai_core_v2_client import AICoreV2Client\nk = json.load(open("creds.json"))\nai_core_client = AICoreV2Client(base_url=k["serviceurls"]["AI_API_URL"] + "/v2", auth_url=k["url"] + "/oauth/token", client_id=k["clientid"], client_secret=k["clientsecret"])\nresponse = ai_core_client.resource_groups.create("tf-demo")\nprint(response.__dict__)', n: 'A client from the key, then <b>resource_groups.create("tf-demo")</b>.', n2: 'tf-demo is being provisioned.' },
+      { pause: 4000 }],
+    1: [tfPut(['max_pad_len.txt', 'label_encoded_classes.npy', 'tokens.json', 'model.h5'].map(f => ['model/' + f, TFD + '/model/' + f])),
+      { term: `cd ${TFD}` }, { term: 'ls model', n: 'The four model files are in <b>model</b> (uploaded in the Explorer): model.h5, tokens.json, max_pad_len.txt, label_encoded_classes.npy.' },
+      { term: 'aws configure set aws_access_key_id AKIAMYBTPPRACTICE01', n: 'The practice AWS key for the CLI (skip if you set it up in the data tutorial)...' }, { term: 'aws configure set aws_secret_access_key practice-secret-key' }, { term: 'aws configure set region eu-central-1' },
+      { term: `aws s3 cp model s3://${B}/movie-clf/model/ --recursive`, n: `Copy them to <b>s3://${B}/movie-clf/model/</b>.`, n2: 'Uploaded.' }],
+    2: [{ cell: `response = ai_core_client.object_store_secrets.create(${TFRG}, type="S3", name="my-s3-secret1", path_prefix="movie-clf", endpoint="s3.eu-central-1.amazonaws.com", bucket="${B}", region="eu-central-1", data={"AWS_ACCESS_KEY_ID": "AKIAMYBTPPRACTICE01", "AWS_SECRET_ACCESS_KEY": "practice-secret-key"})\nprint(response.__dict__)`, n: 'Object store secret <b>my-s3-secret1</b> in tf-demo, path prefix <b>movie-clf</b>: ai://my-s3-secret1/model then means movie-clf/model.' }],
+    3: [tfPut([['serving_executable.yaml', PRJ + '/tutorial-tf-text-clf/serving_executable.yaml']]),
+      { file: PRJ + '/tutorial-tf-text-clf/serving_executable.yaml', v: () => TFX['serving_executable.yaml'] || '', n: '<b>serving_executable.yaml</b> in the folder <b>tutorial-tf-text-clf</b>: scenario tf-text-clf, resource plan <b>infer.s</b> (a GPU), the input artifact modelArtifact as STORAGE_URI, your image.' },
+      { term: `cd ${PRJ}` }, { term: 'git add .' }, { term: 'git commit -m "TF serving"' }, { term: 'git push', n: 'Commit and push.' },
+      { cell: `response = ai_core_client.applications.create(application_name="tf-clf-app", repository_url="https://github.com/${GH}/aicore-pipelines", path="tutorial-tf-text-clf", revision="HEAD")\nprint(response.__dict__)`, n: 'Application <b>tf-clf-app</b> for that folder.' },
+      { pause: 4500 },
+      { cell: 's = ai_core_client.applications.get_status(application_name="tf-clf-app")\nprint(s.sync_status, [r.name for r in s.sync_ressources_status])', n: 'Its status...', n2: '<b>Synced</b>: tf-text-clf-serve.' }],
+    4: [{ cell: `from ai_api_client_sdk.models.artifact import Artifact\nartifact = ai_core_client.artifact.create(${TFRG}, name="tf-txt-clf-model", kind=Artifact.Kind.MODEL, url="ai://my-s3-secret1/model", scenario_id="tf-text-clf", description="Review Classification Model")\nprint(artifact.__dict__)`, n: 'Register the files as the model <b>tf-txt-clf-model</b>, URL <b>ai://my-s3-secret1/model</b>.', n2: 'Its id is kept in <b>artifact</b>.' }],
+    5: [...space(), tfPut(['Dockerfile', 'requirements.txt', 'serve.py', 'tf_template.py'].map(f => [f, TFD + '/infer/' + f])),
+      { file: TFD + '/infer/Dockerfile', v: () => TFX.Dockerfile || '', n: 'The <b>Dockerfile</b> starts FROM tensorflow/tensorflow:2.10.0-<b>gpu</b>-jupyter; serve.py answers POST /v1/predict.' },
+      { term: `cd ${TFD}/infer` }, { term: `docker build -t docker.io/${DU}/movie-review-clf-serve:0.0.1 .`, n: 'Build...', n2: 'Built.' },
+      { term: `docker login -u ${DU} -p ${DT}` }, { term: `docker push docker.io/${DU}/movie-review-clf-serve:0.0.1`, n: '...and push.', n2: 'Pushed.' }],
+    6: [{ go: LPH('docker'), n: '<b>Docker Registry Secrets</b>: the template uses <b>docker-registry-secret</b>.' },
+      { click: '.aa-tile[data-name="docker-registry-secret"] .aa-edit', n: '<b>Edit</b> it.', after: 600 },
+      { type: 'ui5-dialog[open] ui5-textarea[data-f="sec"]', v: () => JSON.stringify({ '.dockerconfigjson': JSON.stringify({ auths: { 'https://index.docker.io': { username: DU, password: DT } } }) }), n: 'Your Docker user and token.' },
+      { click: () => [...document.querySelectorAll('ui5-dialog[open] ui5-button')].filter(b => /^(Edit)$/.test(b.textContent.trim())).pop(), n: 'Save.', after: 700 }],
+    7: [...space(), { cell: `from ai_api_client_sdk.models.input_artifact_binding import InputArtifactBinding\nconf = ai_core_client.configuration.create(name="TF-clf-serve-conf", ${TFRG}, scenario_id="tf-text-clf", executable_id="tf-text-clf-serve", input_artifact_bindings=[InputArtifactBinding(key="modelArtifact", artifact_id=artifact.id)])\nprint(conf.__dict__)`, n: 'Configuration <b>TF-clf-serve-conf</b>: modelArtifact = your artifact.' }],
+    8: [{ cell: `dep = ai_core_client.deployment.create(${TFRG}, configuration_id=conf.id)\nprint(dep.id)`, n: 'Start the deployment.' }, { pause: 7000 },
+      { cell: `d = ai_core_client.deployment.get(${TFRG}, deployment_id=dep.id)\nprint(d.status, d.status_details)`, n: 'Its status...', n2: '<b>RUNNING</b>.' }],
+    9: [{ cell: `prediction = ai_core_client.rest_client.post(${TFRG}, path="/inference/deployments/" + dep.id + "/v1/predict", body={"text": "The story after the interval had predictable twist-turns."})\nprint(prediction)`, n: 'POST a review to <b>/v1/predict</b>.', n2: 'One class and its confidence: negative.' }],
+    10: [{ cell: `logs = ai_core_client.deployment.query_logs(${TFRG}, deployment_id=dep.id)\nfor l in logs.data.result:\n    print(l.msg)`, n: 'The deployment logs...', n2: '<b>Num GPUs Available: 1</b>. 0 would mean no -gpu image or no GPU plan.' }],
+    11: [{ cell: `from ai_core_sdk.models import TargetStatus\nr = ai_core_client.deployment.modify(${TFRG}, deployment_id=dep.id, target_status=TargetStatus.STOPPED)\nprint(r.__dict__)`, n: 'Stop it: <b>TargetStatus.STOPPED</b>.' }] };
 })();
