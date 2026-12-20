@@ -942,4 +942,7 @@
       { file: PLD + '/payload_data.py', replace: /^$/, v: '', n: '<b>payload_data.py</b> (uploaded with right-click › Upload...): the shipping rows as Python lists.' }],
     7: [{ file: PLD + '/agent-prior-labs.py', v: () => AGENT, n: '<b>agent-prior-labs.py</b>: the LLM through ChatLiteLLM, a token function, <b>call_tabpfn</b> (one /predict per target with x_train, y_train, x_test), the tool <b>run_tabpfn_predictions</b>, the system prompt, the agent and the evaluation.' }],
     8: [{ term: 'python agent-prior-labs.py', cwd: PLD, n: 'Run the agent.', n2: 'Each TabPFN call (HTTP 200 for DELAY_DAYS and LATE), the agent\'s logistics report, then <b>MAE</b> and <b>Accuracy</b> against the true values.' }] };
+
+  // shared with the scripts of the other paths (pr-show-ml.js ...)
+  PR.SH = { LPH, ws, space, viewKey, KEY, CFG, PREP, cfgWiz, depWiz, onlyIf, tabTo, osAdd, osShow, appSynced, sp0, termText, PRJ, GH, DIR, orchCheck, sapCol, envFill, selR, sendR, body, bodyRe, setVar, putFile, nbStart, pip, depOf, deploy, upload };
 })();
