@@ -1146,7 +1146,8 @@ test('build actions: API sources, add actions, parameters, test with variants, o
   let s = await h.state(); let x = s.build.actions.find(a => a.name === 'tutorial_Badge'); await h.expect(x && x.acts.length === 2 && x.acts.some(a => a.path === '/createBadge'), 'two actions added');
   // test createBadge
   await p.locator('.ac-li', { hasText: 'createBadge' }).click(); await h.wait(400); await h.tab('Test'); await h.wait(300);
-  await p.locator('.tBody[data-k="lastname"] input').fill('Doe'); await p.locator('#tRun').click(); await h.wait(500); await h.has('201: Created'); await h.has('CREATED');
+  await p.locator('.tBody[data-k="lastname"] input').fill('Doe'); await p.locator('#tRun').click(); await h.wait(500); await h.has('201: Created'); await h.has('"badgeId"');
+  { const st = await h.state(); await h.expect((st.build.badges || []).length === 3 && st.build.badges[2].lastname === 'Doe' && st.build.badges[2].status === 'NEW' && st.build.badges[2].badgeId > 0, 'badge request stored with a badge number'); }
   await h.btn('Generate Output'); s = await h.state(); x = s.build.actions.find(a => a.name === 'tutorial_Badge'); await h.expect(x.acts.find(a => a.path === '/createBadge').outputs['201'].body.some(f => f.key === 'status'), 'output generated');
   // save a test variant
   await p.locator('#tVar').click(); await h.wait(300); await h.menu('Save As'); await h.fill('n', 'Doe badge'); await h.ok('Save'); s = await h.state();

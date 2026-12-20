@@ -118,9 +118,10 @@
     if (el.tagName === 'UI5-RADIO-BUTTON') { el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); return; }
     const inner = el.shadowRoot && el.shadowRoot.querySelector('button, [role="button"]'); (inner || el).click();
   }
-  async function type(el, v) {
-    el.focus && el.focus(); el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true }));
-    for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; el.value = v.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); if (!RUN.silent) await sleep(Math.min(RUN.auto ? 45 : 55, 3500 / v.length)); }
+  // append: type after the text already in the field (for example after a variable inserted from a menu)
+  async function type(el, v, append) {
+    const base = append ? String(el.value || '') : ''; el.focus && el.focus(); el.value = base; el.dispatchEvent(new Event('input', { bubbles: true }));
+    for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; el.value = base + v.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); if (!RUN.silent) await sleep(Math.min(RUN.auto ? 45 : 55, 3500 / v.length)); }
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
   const val = v => typeof v === 'function' ? v() : v;
@@ -182,7 +183,7 @@
     if (a.top && !RUN.silent) await toTop(typeof a.top === 'function' ? a.top() || el : el); // a heading: show the section below it
     await moveTo(el);
     if (a.click) { await note(el, a.n, 'act'); if (RUN.stop) return; RUN.last = el; click(el); await sleep(a.after || 700); }
-    else if (a.type) { await type(el, val(a.v)); await sleep(200); await note(el.isConnected ? el : await wait(a.type, 1500) || el, a.n, a.submit ? 'act' : '', a.submit ? 'Send' : ''); if (a.submit && el.closest('form')) { el.closest('form').requestSubmit(); await sleep(a.after || 700); } }
+    else if (a.type) { await type(el, val(a.v), a.append); await sleep(200); await note(el.isConnected ? el : await wait(a.type, 1500) || el, a.n, a.submit ? 'act' : '', a.submit ? 'Send' : ''); if (a.submit && el.closest('form')) { el.closest('form').requestSubmit(); await sleep(a.after || 700); } }
     else if (a.pick) { pick(el, val(a.v)); await sleep(500); await note(a.at2 ? await wait(a.at2, 2000) || el : (el.isConnected ? el : await wait(a.pick, 1500) || el), a.n); }
     else await note(el, a.n);
   }

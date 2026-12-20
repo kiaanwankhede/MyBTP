@@ -95,7 +95,7 @@ const Joule = {
   /* ---------------- full-page Joule ---------------- */
   Products.joule = { title: 'Joule', homeHash: '#/joule', page: () => {
     Joule.ctx = 'site';
-    return { full: true, html: `<div style="max-width:860px;margin:0 auto;height:100%;display:flex;flex-direction:column;padding:12px 16px">${learn('This is Joule on its own page (in real life: Joule Work, or Joule inside SAP apps and Work Zone sites). It knows only simple rules plus the skills and agents you deploy from Joule Studio.')}<div class="chat card" style="flex:1;min-height:0;padding:0">${Joule.bodyHtml(true)}</div></div>`, after: () => { const m = $('#jMsgs'); if (m) m.scrollTop = m.scrollHeight; $('#jIn')?.focus(); } };
+    return { full: true, html: `<div style="max-width:860px;margin:0 auto;height:100%;display:flex;flex-direction:column;padding:12px 16px">${learn('This is Joule on its own page (in real life: Joule Work, or Joule inside SAP apps and Work Zone sites). It knows only simple rules plus the skills and agents you deploy from Joule Studio.')}<div class="ct-lh" style="margin:4px 0"><b>Joule</b><span class="grow"></span><ui5-button id="jNew" icon="add" design="Transparent" data-cb="${cb(() => { Joule.msgs = []; Joule.jconv = {}; render(); })}">New Conversation</ui5-button></div><div class="chat card" style="flex:1;min-height:0;padding:0">${Joule.bodyHtml(true)}</div></div>`, after: () => { const m = $('#jMsgs'); if (m) m.scrollTop = m.scrollHeight; $('#jIn')?.focus(); } };
   } };
 
   /* The new Joule Studio (Joule Work: Conversations, Spaces, Develop) is in jw-work.js and jw-dev.js. */

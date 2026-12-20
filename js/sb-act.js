@@ -18,7 +18,7 @@
   const F = (k, t = 'string', l) => ({ key: k, type: t, label: l || k });
   const SPECS = {
     bp: { title: 'API_BUSINESS_PARTNER', key: 'BusinessPartner', sets: {
-      A_BusinessPartner: { key: 'BusinessPartner', desc: 'business partner general data', fields: [F('BusinessPartner'), F('FirstName'), F('LastName'), F('BusinessPartnerFullName'), F('BusinessPartnerCategory'), F('CreationDate', 'date')],
+      A_BusinessPartner: { key: 'BusinessPartner', desc: 'business partner general data', names: { list: 'Retrieves business partner general data.', key: 'Retrieves business partner data by using business partner number.' }, descs: { list: 'Retrieves general data fields of all the business partner records available in the system.', key: 'Retrieves the general data fields of the business partner record by using business partner number.' }, fields: [F('BusinessPartner'), F('FirstName'), F('LastName'), F('BusinessPartnerFullName'), F('BusinessPartnerCategory'), F('CreationDate', 'date')],
         nav: ['to_BusinessPartnerAddress', 'to_BusinessPartnerBank', 'to_BuPaIdentification', 'to_BusinessPartnerRole', 'to_BusinessPartnerTax', 'to_Supplier', 'to_BusinessPartnerContact'] },
       A_BusinessPartnerAddress: { key: 'AddressID', desc: 'business partner addresses', fields: [F('BusinessPartner'), F('AddressID'), F('StreetName'), F('PostalCode'), F('CityName'), F('Country')] },
       A_BusinessPartnerBank: { key: 'BankIdentification', desc: 'business partner bank details', fields: [F('BusinessPartner'), F('BankIdentification'), F('BankCountryKey'), F('BankName'), F('IBAN')] } } },
@@ -34,12 +34,47 @@
     SalesOrder: '4500017123', SalesOrderType: 'OR', SoldToParty: '17100001', TotalNetAmount: 12500, TransactionCurrency: 'USD', OverallSDProcessStatus: 'A', SalesOrderItem: '10', Material: 'TG11', RequestedQuantity: 5, NetAmount: 2500,
     CustomerID: 'ALFKI', CompanyName: 'Alfreds Futterkiste', ContactName: 'Maria Anders', City: 'Berlin', OrderID: 10643, OrderDate: '1997-08-25T00:00:00Z', ShipCity: 'Berlin', Freight: 29.46, ProductID: 1, ProductName: 'Chai', UnitPrice: 18, UnitsInStock: 39, Discontinued: false,
     ID: '6f1c2b0e-1d1a-4c4e-9d2b-3c1e2f6a7b80', status: 'NEW', badgeId: 'B-1003764', lastname: 'Doe', firstname: 'John', communityId: 'C123', businesspartnerId: '1003764', processInstanceId: '' };
+  // the tutorial's mock business partner service (destination S4HANA_MOCK and other destinations that are not practice systems):
+  // a few employees, so that $filter, $orderby, $top and reads by key give real answers. Like SAP's mock: John Doe 1003764,
+  // Jane Roe 1003765 and three more Johns.
+  const MOCK = { bp: { A_BusinessPartner: [['1003764', 'John', 'Doe', '2024-03-14'], ['1003765', 'Jane', 'Roe', '2024-03-14'], ['1003766', 'John', 'Smith', '2024-05-02'], ['1003767', 'John', 'Lara', '2024-06-17'],
+    ['1003768', 'John', 'Price', '2024-09-30'], ['1003769', 'Maria', 'Garcia', '2025-01-08'], ['1003770', 'Peter', 'Miller', '2025-02-21']]
+    .map(([BusinessPartner, FirstName, LastName, CreationDate]) => ({ BusinessPartner, FirstName, LastName, BusinessPartnerFullName: `${FirstName} ${LastName}`, BusinessPartnerCategory: '1', CreationDate })) } };
+  /* OData $filter: comparisons (eq, ne, gt, ge, lt, le) joined with and, or and not, in parentheses where needed. Returns a test for
+     one row and throws "Invalid filter expression ..." for anything else. Strings compare without case, numbers as numbers. */
+  function odataFilter(src) {
+    const s = String(src || '').trim(); const toks = []; const re = /\s*(?:(\()|(\))|'((?:[^']|'')*)'|datetime'([^']*)'|(-?\d+(?:\.\d+)?)(?![\w.])|([A-Za-z_][\w/]*))/y;
+    while (re.lastIndex < s.length) {
+      const at = re.lastIndex; const m = re.exec(s); if (!m) throw new Error(`Invalid filter expression at "${s.slice(at).trim().slice(0, 40)}"`);
+      if (m[1]) toks.push({ t: '(' }); else if (m[2]) toks.push({ t: ')' }); else if (m[3] !== undefined) toks.push({ t: 'lit', v: m[3].replace(/''/g, "'") });
+      else if (m[4] !== undefined) toks.push({ t: 'lit', v: m[4] }); else if (m[5] !== undefined) toks.push({ t: 'lit', v: +m[5] });
+      else { const l = m[6].toLowerCase(); toks.push(['and', 'or', 'not'].includes(l) ? { t: l } : ['eq', 'ne', 'gt', 'ge', 'lt', 'le'].includes(l) ? { t: 'op', v: l } : l === 'true' || l === 'false' ? { t: 'lit', v: l === 'true' } : l === 'null' ? { t: 'lit', v: null } : { t: 'id', v: m[6] }); }
+    }
+    let p = 0; const peek = () => toks[p];
+    const need = (t, what) => { const k = toks[p]; if (!k || k.t !== t) throw new Error(`Invalid filter expression: ${what} expected`); p++; return k; };
+    const cmp = (x, op, v) => { if (x === undefined) return false; let a, b; if (typeof v === 'number') { a = +x; b = v; } else if (v === null) { a = x == null ? '' : String(x); b = ''; } else { a = String(x).toLowerCase(); b = String(v).toLowerCase(); }
+      return { eq: a === b, ne: a !== b, gt: a > b, ge: a >= b, lt: a < b, le: a <= b }[op]; };
+    function factor() { const k = peek(); if (k && k.t === 'not') { p++; const f = factor(); return r => !f(r); } if (k && k.t === '(') { p++; const e = expr(); need(')', 'a closing parenthesis'); return e; }
+      const id = need('id', 'a property name').v; const op = need('op', 'an operator (eq, ne, gt, ge, lt or le)').v; const v = need('lit', 'a value').v; return r => cmp(r[id], op, v); }
+    function term() { let f = factor(); while (peek() && peek().t === 'and') { p++; const g = factor(), h = f; f = r => h(r) && g(r); } return f; }
+    function expr() { let f = term(); while (peek() && peek().t === 'or') { p++; const g = term(), h = f; f = r => h(r) || g(r); } return f; }
+    if (!toks.length) return () => true; const fn = expr(); if (p < toks.length) throw new Error('Invalid filter expression: "and" or "or" expected between two conditions'); return fn;
+  }
+  SB.odataFilter = odataFilter;
+  // the badge requests of the badge service: two from other learners at first, like the shared service of the tutorial
+  SB.badges = () => { const b = S.build; if (!b.badges) b.badges = [
+    { createdAt: '2025-09-08T09:33:18.444Z', createdBy: 'anonymous', modifiedAt: '2025-09-08T09:33:18.444Z', modifiedBy: 'anonymous', ID: '123e4567-e89b-12d3-a456-426614174000', badgeId: 34, firstname: 'Jane', lastname: 'Smith', businesspartnerId: 'BP002', communityId: 'C002', processInstanceId: 'P002', status: 'Submitted' },
+    { createdAt: '2025-10-21T14:02:51.120Z', createdBy: 'anonymous', modifiedAt: '2025-10-21T14:02:51.120Z', modifiedBy: 'anonymous', ID: 'a4f56af3-0648-4332-9b11-e6a6b83e94fd', badgeId: 987431, firstname: 'John', lastname: 'Doe', businesspartnerId: '1003764', communityId: 'john.doe@bestrunsap.com', processInstanceId: '', status: 'NEW' }]; return b.badges; };
+  SB.badgeNo = () => { const used = new Set(SB.badges().map(x => +x.badgeId)); let n; do { n = 10000 + Math.floor(Math.random() * 990000); } while (used.has(n)); return n; };
+  SB.uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
   function opsOf(specId) {
     const sp = SPECS[specId]; if (!sp) return []; const out = [];
     Object.entries(sp.sets).forEach(([set, e]) => {
       const k = `${e.key}`; const byKey = sp.v4 ? `/${set}(${e.keyType === 'integer' ? `{${k}}` : `'{${k}}'`})` : `/${set}('{${k}}')`;
-      out.push({ method: 'GET', path: `/${set}`, name: `Get entities from ${set}`, desc: `Retrieves ${e.desc}.`, group: set, set, list: true });
-      out.push({ method: 'GET', path: byKey, name: `Get entity from ${set} by key`, desc: `Retrieves ${e.desc} by using ${k}.`, group: set, set, keyP: k });
+      // SAP API summaries where the API has them (API_BUSINESS_PARTNER), else the names that SAP Build gives OData operations
+      const nm = e.names || {}; const ds = e.descs || {};
+      out.push({ method: 'GET', path: `/${set}`, name: nm.list || `Get entities from ${set}`, desc: ds.list || `Retrieves ${e.desc}.`, group: set, set, list: true });
+      out.push({ method: 'GET', path: byKey, name: nm.key || `Get entity from ${set} by key`, desc: ds.key || `Retrieves ${e.desc} by using ${k}.`, group: set, set, keyP: k });
       (e.nav || []).forEach(n => out.push({ method: 'GET', path: `${byKey}/${n}`, name: `Get entities from related ${n}`, desc: `Get entities from related ${n}`, group: set, set, keyP: k, list: true }));
       out.push({ method: 'POST', path: `/${set}`, name: `Add new entity to ${set}`, desc: `Creates ${e.desc}.`, group: set, set, body: true });
       out.push({ method: 'PATCH', path: byKey, name: `Update entity in ${set}`, desc: `Updates ${e.desc}.`, group: set, set, keyP: k, body: true });
@@ -52,7 +87,7 @@
   function mkAction(op, specId) {
     const sp = SPECS[specId]; const set = sp && op.set && sp.sets[op.set];
     const params = []; (op.path.match(/\{(\w+)\}/g) || []).forEach(m => { const k = m.slice(1, -1); params.push({ key: k, in: 'path', type: set && set.keyType === 'integer' ? 'integer' : 'string', label: k, req: true, static: false, value: '', tags: [] }); });
-    if (op.method === 'GET' && op.list) ['$top', '$skip', '$filter', '$select', '$orderby', '$search', '$count'].forEach(k => params.push({ key: k, in: 'query', type: k === '$top' || k === '$skip' ? 'integer' : k === '$count' ? 'boolean' : 'string', label: k, req: false, static: false, value: '', tags: k === '$top' ? ['$top'] : k === '$skip' ? ['$skip'] : k === '$search' ? ['$search'] : [] }));
+    if (op.method === 'GET' && op.list) (sp && (sp.v4 || sp.cap) ? ['$top', '$skip', '$filter', '$select', '$orderby', '$search', '$count'] : ['$top', '$skip', '$filter', '$orderby', '$select', '$inlinecount']).forEach(k => params.push({ key: k, in: 'query', type: k === '$top' || k === '$skip' ? 'integer' : k === '$count' ? 'boolean' : 'string', label: k, req: false, static: false, value: '', tags: k === '$top' ? ['$top'] : k === '$skip' ? ['$skip'] : k === '$search' ? ['$search'] : [] }));
     const flds = set ? set.fields.map(f => Object.assign({}, f)) : [];
     const body = op.body ? (op.path === '/createBadge' ? ['status', 'lastname', 'firstname', 'communityId', 'businesspartnerId', 'processInstanceId'].map(k => F(k)) : flds.map(f => Object.assign({}, f))) : [];
     const wrapD = !(sp && (sp.v4 || sp.cap));
@@ -233,8 +268,8 @@
   function inputTab(x, a, ro) {
     U.psel = U.psel || []; U.bsel = U.bsel || [];
     const prm = a.input.params;
-    return `<div class="ac-sec"><div class="ct-lh"><h4>Parameter</h4><span class="grow"></span><ui5-button design="Transparent" id="prmAdd" ${ro ? 'disabled' : ''} data-cb="${cb(() => addParamDlg(a))}">Add</ui5-button><ui5-button design="Transparent" ${ro || !U.psel.length ? 'disabled' : ''} data-cb="${cb(() => { a.input.params = prm.filter(p => !U.psel.includes(p.key) || p.in === 'path'); U.psel = []; commit('Removed (path parameters stay)'); })}">Remove</ui5-button></div>` +
-      table([{ h: '', w: '2.5rem', f: p => chkCell(U.psel, p.key) }, { h: 'Key', f: p => `<b>${esc(p.key)}</b>${p.req ? '<span class="sb-err">*</span>' : ''}` }, { h: 'Parameter', f: p => esc(p.in) }, { h: 'Type', f: p => esc(p.type) }, { h: 'Label', f: p => esc(p.label) }, { h: 'Static', f: p => p.static ? 'Yes' : 'No' }, { h: 'Value', f: p => esc(p.value || '') }, { h: 'API Format', f: p => esc(p.fmt || '') }, { h: 'Tags', f: p => esc((p.tags || []).join(', ')) }, { h: '', w: '2rem', f: () => '<ui5-icon name="slim-arrow-right"></ui5-icon>' }],
+    return `<div class="ac-sec"><div class="ct-lh"><h4>Parameter</h4><span class="grow"></span><ui5-button design="Transparent" id="prmAdd" ${ro ? 'disabled' : ''} data-cb="${cb(() => addParamDlg(x, a))}">Add</ui5-button><ui5-button design="Transparent" ${ro || !U.psel.length ? 'disabled' : ''} data-cb="${cb(() => { a.input.params = prm.filter(p => !U.psel.includes(p.key) || p.in === 'path'); U.psel = []; commit('Removed (path parameters stay)'); })}">Remove</ui5-button></div>` +
+      table([{ h: '', w: '2.5rem', f: p => chkCell(U.psel, p.key) }, { h: 'Key', f: p => `<b>${esc(p.key)}</b>${p.req ? '<span class="sb-err">*</span>' : ''}` }, { h: 'Parameter', f: p => esc(p.in) }, { h: 'Type', f: p => esc(p.type) }, { h: 'Label', f: p => esc(p.label) }, { h: 'Static', f: p => p.static ? 'Yes' : 'No' }, { h: 'Value', f: p => p.key === '$filter' && p.value ? `<i title="${esc(p.value)}">Conditions Applied</i>` : esc(p.value || '') }, { h: 'API Format', f: p => esc(p.fmt || '') }, { h: 'Tags', f: p => esc((p.tags || []).join(', ')) }, { h: '', w: '2rem', f: () => '<ui5-icon name="slim-arrow-right"></ui5-icon>' }],
         prm, { onRow: p => { U.panel = { kind: 'param', key: p.key }; render(); }, empty: 'No Data' }) + '</div>' +
       (['POST', 'PUT', 'PATCH'].includes(a.method) ? `<div class="ac-sec"><div class="ct-lh"><h4>Body</h4><span class="grow"></span><ui5-button design="Transparent" ${ro ? 'disabled' : ''} end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, [{ label: 'Field', fn: () => fieldDlg(a.input.body) }, { label: 'Fields from Sample JSON', fn: () => sampleDlg(a.input.body) }]))}">Add</ui5-button><ui5-button design="Transparent" ${ro || !U.bsel.length ? 'disabled' : ''} id="bodyRemove" data-cb="${cb(() => { const rm = l => l.filter(f => !U.bsel.includes(f.key)).map(f => f.children ? Object.assign(f, { children: rm(f.children) }) : f); a.input.body = rm(a.input.body); U.bsel = []; commit('Removed'); })}">Remove</ui5-button></div>` +
         bodyTable(a.input.body, U.bsel, f => { U.panel = { kind: 'in', key: f.key }; render(); }, true) + '</div>' : '');
@@ -267,21 +302,108 @@
       <ui5-label>Label:</ui5-label><ui5-input id="spLabel" value="${esc(f.label)}" ${ro ? 'readonly' : ''} data-chg="${cb(el => { set('label', el.value); render(); })}"></ui5-input>
       <ui5-label>Description:</ui5-label><ui5-textarea placeholder="Enter Description" value="${esc(f.desc || '')}" ${ro ? 'readonly' : ''} data-chg="${cb(el => set('desc', el.value))}"></ui5-textarea>
       ${isIn ? `<ui5-label>Static:</ui5-label><ui5-switch ${f.static ? 'checked' : ''} ${ro ? 'disabled' : ''} text-on="YES" text-off="NO" data-chg="${cb(el => { set('static', el.checked); render(); })}"></ui5-switch>
-      <ui5-label>${f.static ? 'Value' : 'Default Value (for tests)'}:</ui5-label><ui5-input id="spVal" value="${esc(f.value || '')}" ${ro ? 'readonly' : ''} placeholder="\${OtherParam} refers to another parameter" data-chg="${cb(el => { set('value', el.value); render(); })}"></ui5-input>
+      ${P.kind === 'param' && f.key === '$filter' ? `<ui5-label>Value:</ui5-label><ui5-input id="spFilter" readonly value="${f.value ? 'Conditions Applied' : ''}" placeholder="Choose to open the Condition Editor" ${ro ? '' : `data-cb="${cb(() => filterDlg(x, a, f))}"`}><ui5-icon slot="icon" name="value-help"></ui5-icon></ui5-input>${f.value ? `<div class="mono small ac-fx">${esc(f.value)}</div>` : ''}`
+        : `<ui5-label>${f.static ? 'Value' : 'Default Value (for tests)'}:</ui5-label><ui5-input id="spVal" value="${esc(f.value || '')}" ${ro ? 'readonly' : ''} placeholder="\${OtherParam} refers to another parameter" data-chg="${cb(el => { set('value', el.value); render(); })}"></ui5-input>`}
       <ui5-label>Max Length:</ui5-label><ui5-input type="Number" value="${esc(f.max || '')}" ${ro ? 'readonly' : ''} data-chg="${cb(el => set('max', el.value))}"></ui5-input>
       ${f.type === 'string' && f.in !== 'header' ? `<ui5-checkbox text="Handle Special Characters" ${f.esc ? 'checked' : ''} ${ro ? 'disabled' : ''} data-chg="${cb(el => set('esc', el.checked))}"></ui5-checkbox>` : ''}` : ''}
       ${/date/.test(f.type) ? `<ui5-label>API Format:</ui5-label><ui5-select ${ro ? 'disabled' : ''} data-chg="${cb(el => { set('fmt', el.selectedOption.value); render(); })}">${['', 'yyyy-MM-dd', 'yyyyMMdd', 'dd.MM.yyyy', "yyyy-MM-dd'T'HH:mm:ss", '/Date(ms)/'].map(o => `<ui5-option value="${o}" ${o === (f.fmt || '') ? 'selected' : ''}>${o || 'Default'}</ui5-option>`).join('')}</ui5-select>` : ''}
       <ui5-label>Tags:</ui5-label><ui5-multi-combobox ${ro ? 'disabled' : ''} id="spTags">${(isIn ? ['$search', '$top', '$skip', '$at', '$from', '$to'] : ['array']).map(t => `<ui5-mcb-item text="${t}" ${(f.tags || []).includes(t) ? 'selected' : ''}></ui5-mcb-item>`).join('')}</ui5-multi-combobox>
-      ${P.kind === 'param' && f.key === '$filter' ? `<ui5-button icon="value-help" ${ro ? 'disabled' : ''} data-cb="${cb(() => filterDlg(f))}">Condition Editor</ui5-button>` : ''}</aside>`;
+      </aside>`;
   }
-  function filterDlg(f) {
-    form({ title: 'Condition Editor', intro: 'Build the $filter condition. Values are validated before they are applied (OData URI conventions).', values: { p: '', op: 'eq', val: '' },
-      fields: [{ name: 'p', label: 'Property', req: true }, { name: 'op', label: 'Operator', type: 'select', placeholder: false, options: [{ v: 'eq', l: 'equal (eq)' }, { v: 'ne', l: 'not equal (ne)' }, { v: 'gt', l: 'greater than (gt)' }, { v: 'ge', l: 'greater or equal (ge)' }, { v: 'lt', l: 'less than (lt)' }, { v: 'le', l: 'less or equal (le)' }] }, { name: 'val', label: 'Value', req: true }],
-      submit: 'Apply', onSubmit: v => { const lit = /^-?\d+(\.\d+)?$|^(true|false)$/.test(v.val) ? v.val : `'${v.val.replace(/'/g, "''")}'`; f.value = `${v.p} ${v.op} ${lit}`; commit('Filter condition set: ' + f.value); } });
+  /* $filter › Value: SAP Build's "Apply Filters". Condition Editor: groups of conditions (Column, Condition, Criteria). A condition
+     after the first one, an inner group and a further group join what comes before with And or Or. Text Expression: the $filter
+     text itself. Criteria can name another input field of the action as ${Key}, such as a custom field FirstName. */
+  const CONDS = [['eq', 'equal to'], ['ne', 'not equal to'], ['gt', 'greater than'], ['ge', 'greater than or equal to'], ['lt', 'less than'], ['le', 'less than or equal to']];
+  function filterDlg(x, a, f) {
+    const sp = SPECS[a.spec]; const set = sp && a.set && sp.sets[a.set]; const v2 = !(sp && (sp.v4 || sp.cap));
+    const leaf = []; const walkF = l => (l || []).forEach(y => { if (y.children) walkF(y.children); else if (!leaf.some(z => z.key === y.key)) leaf.push(y); });
+    walkF(set ? set.fields : (a.outputs[a.out] || {}).body);
+    const typeOf = c => (leaf.find(y => y.key === c) || {}).type || 'string';
+    const refs = a.input.params.filter(q => !q.key.startsWith('$')).map(q => '${' + q.key + '}');
+    const cond = () => ({ c: '', o: 'eq', v: '' }); const grp = () => ({ join: 'and', items: [cond()] });
+    const st = f.cond ? JSON.parse(JSON.stringify(f.cond)) : { mode: f.value ? 'Text Expression' : 'Condition Editor', groups: [grp()] };
+    if (st.text === undefined) st.text = f.value || '';
+    const lit = (c, v) => { const t = typeOf(c); if (/^\$\{\w+\}$/.test(v) && /^(number|integer|boolean)$/.test(t)) return v; if (/^(number|integer)$/.test(t) && /^-?\d+(\.\d+)?$/.test(v)) return v;
+      if (t === 'boolean' && /^(true|false)$/i.test(v)) return v.toLowerCase(); if (/date/.test(t) && v2) return `datetime'${v}'`; return `'${String(v).replace(/'/g, "''")}'`; };
+    const join = parts => parts.filter(([e]) => e).map(([e, j], k) => (k ? ` ${j} ` : '') + e).join('');
+    const exG = g => { const e = join(g.items.map(i => [i.items ? exG(i) : i.c && String(i.v).trim() !== '' ? `${i.c} ${i.o} ${lit(i.c, String(i.v).trim())}` : '', i.join || 'and'])); return e ? `(${e})` : ''; };
+    const exAll = () => join(st.groups.map(g => [exG(g), g.join || 'and']));
+    const at = path => path.split('.').reduce((o, k) => o[k], st);
+    const prune = g => { g.items = g.items.filter(i => !i.items || (prune(i), i.items.length)); };
+    const { d, close } = dialogShell('Apply Filters', 'wide'); let err = '';
+    const joinSel = (p, j) => `<ui5-select class="afJoin" data-p="${p}" accessible-name="And or Or"><ui5-option value="and" ${j !== 'or' ? 'selected' : ''}>And</ui5-option><ui5-option value="or" ${j === 'or' ? 'selected' : ''}>Or</ui5-option></ui5-select>`;
+    const rows = (g, path, depth, label, first) => g.items.map((it, k) => {
+      const ip = `${path}.items.${k}`;
+      if (it.items) return rows(it, ip, depth + 1, 'Inner Group', k === 0) + `<tr class="af-links"><td></td><td colspan="4" style="padding-left:${depth + 1}rem"><ui5-link class="afAddC" data-p="${ip}">Add Condition</ui5-link></td></tr>`;
+      const type = k === 0 ? `${first ? '' : joinSel(path, g.join)}<b>${label}</b>` : joinSel(ip, it.join);
+      return `<tr><td class="af-type" style="padding-left:${depth}rem">${type}</td>
+        <td><ui5-select class="afCol" data-p="${ip}" accessible-name="Column"><ui5-option value="" ${it.c ? '' : 'selected'}>Select</ui5-option>${leaf.map(y => `<ui5-option value="${esc(y.key)}" ${y.key === it.c ? 'selected' : ''}>${esc(y.key)}</ui5-option>`).join('')}</ui5-select></td>
+        <td><ui5-select class="afCond" data-p="${ip}" accessible-name="Condition">${CONDS.map(([o, l]) => `<ui5-option value="${o}" ${o === it.o ? 'selected' : ''}>${l}</ui5-option>`).join('')}</ui5-select></td>
+        <td><ui5-combobox class="afCrit" data-p="${ip}" value="${esc(it.v)}" placeholder="Value or \${Field}" accessible-name="Criteria">${refs.map(r => `<ui5-cb-item text="${esc(r)}"></ui5-cb-item>`).join('')}</ui5-combobox></td>
+        <td><ui5-button design="Transparent" icon="delete" class="afDel" data-p="${ip}" tooltip="Delete"></ui5-button></td></tr>`;
+    }).join('');
+    const draw = () => {
+      const tm = st.mode === 'Text Expression';
+      d.innerHTML = `<div class="dlg-content af"><div class="af-top"><span class="grow"></span>${seg(['Condition Editor', 'Text Expression'], st.mode, m => { if (m === st.mode) return; if (m === 'Text Expression') st.text = exAll() || st.text; st.mode = m; err = ''; draw(); })}<span class="grow"></span>${tm ? '' : '<ui5-button id="afAddG" design="Transparent">Add Group</ui5-button>'}</div>
+        ${tm ? `<ui5-textarea id="afText" class="mono" rows="4" growing value="${esc(st.text)}" placeholder="FirstName eq '\${FirstName}' and LastName ne 'Doe'"></ui5-textarea><div class="hint">OData $filter syntax: eq, ne, gt, ge, lt, le joined with and, or, not and parentheses. Text values in single quotes; \${Field} is replaced by the value of that input field.</div>`
+          : `<table class="af-t"><thead><tr><th>Type</th><th>Column</th><th>Condition</th><th>Criteria</th><th></th></tr></thead><tbody>${st.groups.map((g, gi) => rows(g, `groups.${gi}`, 0, 'Group', gi === 0) + `<tr class="af-links"><td></td><td colspan="4"><ui5-link class="afAddC" data-p="groups.${gi}">Add Condition</ui5-link></td></tr><tr class="af-links"><td colspan="5"><ui5-link class="afAddIG" data-p="groups.${gi}">Add Inner Group</ui5-link></td></tr>`).join('')}</tbody></table>
+          <div class="small af-prev">$filter: <span class="mono" id="afPrev">${esc(exAll()) || '<i>no condition yet</i>'}</span></div>`}
+        ${err ? `<ui5-message-strip design="Negative" hide-close-button>${esc(err)}</ui5-message-strip>` : ''}</div>
+        <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" id="afOk">OK</ui5-button><ui5-button design="Transparent" id="afX">Cancel</ui5-button></div>`;
+      const prev = () => { const e = $('#afPrev', d); if (e) e.innerHTML = esc(exAll()) || '<i>no condition yet</i>'; };
+      $$('.afCol', d).forEach(el => el.addEventListener('change', () => { at(el.dataset.p).c = el.selectedOption.value; prev(); }));
+      $$('.afCond', d).forEach(el => el.addEventListener('change', () => { at(el.dataset.p).o = el.selectedOption.value; prev(); }));
+      $$('.afJoin', d).forEach(el => el.addEventListener('change', () => { at(el.dataset.p).join = el.selectedOption.value; prev(); }));
+      $$('.afCrit', d).forEach(el => ['input', 'change'].forEach(t => el.addEventListener(t, () => { at(el.dataset.p).v = el.value; prev(); })));
+      $$('.afDel', d).forEach(el => el.addEventListener('click', () => { const sg = el.dataset.p.split('.'); const k = +sg.pop(); sg.pop(); at(sg.join('.')).items.splice(k, 1); st.groups.forEach(prune); st.groups = st.groups.filter(g => g.items.length); if (!st.groups.length) st.groups.push(grp()); draw(); }));
+      $$('.afAddC', d).forEach(el => el.addEventListener('click', () => { at(el.dataset.p).items.push(cond()); draw(); }));
+      $$('.afAddIG', d).forEach(el => el.addEventListener('click', () => { at(el.dataset.p).items.push(grp()); draw(); }));
+      const ag = $('#afAddG', d); if (ag) ag.addEventListener('click', () => { st.groups.push(grp()); draw(); });
+      const ta = $('#afText', d); if (ta) ta.addEventListener('input', () => { st.text = ta.value; });
+      $('#afX', d).addEventListener('click', close);
+      $('#afOk', d).addEventListener('click', () => {
+        if (ta) st.text = ta.value;
+        const bad = []; const chk = g => g.items.forEach(i => { if (i.items) chk(i); else if (!!i.c !== (String(i.v).trim() !== '')) bad.push(i); }); if (!st.mode.startsWith('Text')) st.groups.forEach(chk);
+        if (bad.length) { err = 'Complete each condition: select a column and enter a criteria (or delete the condition).'; draw(); return; }
+        const ex = st.mode === 'Text Expression' ? st.text.trim() : exAll();
+        try { odataFilter(ex.replace(/\$\{\w+\}/g, '0')); } catch (e) { err = e.message; draw(); return; }
+        f.value = ex; if (ex) f.cond = JSON.parse(JSON.stringify(st)); else delete f.cond; a.changed = true; x.updated = Date.now(); close(); commit(ex ? 'Conditions applied: ' + ex : 'Filter removed');
+      });
+    };
+    draw();
   }
-  function addParamDlg(a) {
-    form({ title: 'Add New Field', values: { in: 'query', type: 'string' }, fields: [{ name: 'key', label: 'Key', req: true, validate: k => a.input.params.some(p => p.key === k) ? 'This key exists' : '' }, { name: 'in', label: 'Parameter', type: 'select', placeholder: false, options: ['query', 'header', 'path'] }, { name: 'type', label: 'Type', type: 'select', placeholder: false, options: ['string', 'number', 'integer', 'boolean', 'date', 'date-time'] }, { name: 'label', label: 'Label' }, { name: 'static', label: 'Static', type: 'checkbox' }, { name: 'value', label: 'Value' }],
-      submit: 'Add', onSubmit: v => { if (v.in === 'path' && !a.path.includes(`{${v.key}}`)) return `Add {${v.key}} to the endpoint first`; a.input.params.push({ key: v.key, in: v.in, type: v.type, label: v.label || v.key, static: v.static, value: v.value, req: v.in === 'path', tags: [] }); commit('Parameter added'); } });
+  /* Input › Parameter › Add: SAP Build's "Add New Field". Available Fields: parameters of the API operation that the action no longer
+     has. New Field: a field of your own. A custom field is not sent to the API; other values use it as ${Key} (for example in $filter). */
+  function addParamDlg(x, a) {
+    const o = availOf(x).find(y => y.method === a.method && y.path === a.path);
+    const avail = o ? mkAction(o, o.spec || x.spec).input.params.filter(p => !a.input.params.some(q => q.key === p.key)) : [];
+    const { d, close } = dialogShell('Add New Field', 'sm');
+    const v = { tab: 'Available Fields', sel: [], key: '', req: false, in: 'custom', type: 'string', label: '', static: false, value: '', desc: '', max: '' }; let err = {};
+    const read = () => $$('[name]', d).forEach(el => { const n = el.getAttribute('name'); v[n] = el.tagName === 'UI5-SWITCH' ? !!el.checked : el.tagName === 'UI5-SELECT' ? el.selectedOption.value : el.value; });
+    const fld = (n, label, html, req) => `<div class="field"><ui5-label ${req ? 'required' : ''} show-colon>${label}</ui5-label>${html}</div>`;
+    const inp = (n, ph, type) => `<ui5-input name="${n}" ${type ? `type="${type}"` : ''} value="${esc(v[n])}" placeholder="${esc(ph || '')}" ${err[n] ? 'value-state="Negative"' : ''}>${err[n] ? `<div slot="valueStateMessage">${esc(err[n])}</div>` : ''}</ui5-input>`;
+    const sel = (n, opts) => `<ui5-select name="${n}">${opts.map(t => `<ui5-option value="${t}" ${t === v[n] ? 'selected' : ''}>${t}</ui5-option>`).join('')}</ui5-select>`;
+    const sw = n => `<ui5-switch name="${n}" ${v[n] ? 'checked' : ''} text-on="YES" text-off="NO"></ui5-switch>`;
+    const draw = () => {
+      d.innerHTML = tabsCb(['Available Fields', 'New Field'], v.tab, t => { if (v.tab === 'New Field') read(); v.tab = t; err = {}; draw(); }) + `<div class="dlg-content anf">${v.tab === 'Available Fields'
+        ? (avail.length ? avail.map(p => `<div class="ac-ar"><ui5-checkbox class="anfAv" data-k="${esc(p.key)}" ${v.sel.includes(p.key) ? 'checked' : ''}></ui5-checkbox><div><div class="mono">${esc(p.key)}</div><div class="small muted">${esc(p.in)} · ${esc(p.type)}</div></div></div>`).join('')
+          : '<div class="sb-none">No Data: every field of the API operation is in the action. Choose <b>New Field</b> to add a field of your own.</div>')
+        : fld('key', 'Key', inp('key'), true) + fld('req', 'Mandatory', sw('req')) + fld('in', 'Parameter', sel('in', ['custom', 'query', 'header', 'path'])) + fld('type', 'Type', sel('type', ['string', 'number', 'integer', 'boolean', 'date', 'date-time']), true)
+          + fld('label', 'Label', inp('label')) + fld('static', 'Static', sw('static')) + fld('value', 'Value', inp('value', 'Enter Value'))
+          + fld('desc', 'Description', `<ui5-textarea name="desc" rows="3" placeholder="Enter Description" value="${esc(v.desc)}"></ui5-textarea>`) + fld('max', 'Max Length', inp('max', 'e.g.: 20', 'Number'))
+          + '<div class="hint">A <b>custom</b> field is not sent to the API. Other values of the action can use it as ${Key}, for example the Criteria of $filter.</div>'}</div>
+        <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" id="anfAdd">Add</ui5-button><ui5-button design="Transparent" id="anfX">Cancel</ui5-button></div>`;
+      $$('.anfAv', d).forEach(c => c.addEventListener('change', () => { v.sel = c.checked ? [...v.sel, c.dataset.k] : v.sel.filter(k => k !== c.dataset.k); }));
+      $('#anfX', d).addEventListener('click', close);
+      $('#anfAdd', d).addEventListener('click', () => {
+        if (v.tab === 'Available Fields') { if (!v.sel.length) { toast('Select at least one field, or choose New Field'); return; } a.input.params.push(...avail.filter(p => v.sel.includes(p.key))); close(); commit(`${v.sel.length} field${v.sel.length > 1 ? 's' : ''} added`); return; }
+        read(); err = {}; const k = v.key.trim();
+        if (!k) err.key = 'Enter a value'; else if (a.input.params.some(p => p.key === k)) err.key = 'This key exists'; else if (v.in === 'path' && !a.path.includes(`{${k}}`)) err.key = `Add {${k}} to the endpoint first`;
+        if (Object.keys(err).length) { draw(); return; }
+        a.input.params.push({ key: k, in: v.in, type: v.type, label: v.label.trim() || k, desc: v.desc, max: v.max, static: v.static, value: v.value, req: v.in === 'path' || v.req, tags: [] }); close(); commit(`Field ${k} added`);
+      });
+    };
+    draw();
   }
   function fieldDlg(list) {
     form({ title: 'Add Field', size: 'sm', values: { type: 'string' }, fields: [{ name: 'key', label: 'Key', req: true, validate: k => list.some(f => f.key === k) ? 'This key exists' : '' }, { name: 'type', label: 'Type', type: 'select', placeholder: false, options: ['string', 'number', 'integer', 'boolean', 'date', 'date-time', 'object', 'array'] }, { name: 'label', label: 'Label' }], submit: 'Add', onSubmit: v => { list.push({ key: v.key, type: v.type, label: v.label || v.key, ...(['object', 'array'].includes(v.type) ? { children: [] } : {}) }); commit('Field added'); } });
@@ -336,6 +458,46 @@
     const sp = SPECS[a.spec]; const set = sp && a.set && sp.sets[a.set];
     // the practice S/4HANA and SuccessFactors systems answer from their own data (js/sb-s4.js)
     if (SB.s4Run) { const r = SB.s4Run(x, a, set, vals, body, T); if (r) return Object.assign({ req, warn: '' }, r, { body: r.body !== undefined ? r.body : JSON.stringify(r.json, null, 2) }); }
+    // the tutorial's mock business partner service: reads by key and lists with $filter, $orderby, $skip, $top and $inlinecount; the
+    // records carry the fields of the action's output (the fields you removed there are not returned)
+    const mock = set && (MOCK[a.spec] || {})[a.set];
+    if (mock && a.method === 'GET' && !/\/to_\w+$/.test(a.path)) {
+      const keep = new Set(); const walkO = l => (l || []).forEach(f => { if (f.children) walkO(f.children); else keep.add(f.key); }); walkO((a.outputs[a.out] || {}).body);
+      const cut = r => keep.size && [...keep].some(k => k in r) ? Object.fromEntries(Object.entries(r).filter(([k]) => keep.has(k))) : Object.assign({}, r);
+      const ok = j => ({ code: 200, text: 'OK', req, body: JSON.stringify(j, null, 2), json: j, warn: '' });
+      const bad = (code, text, msg) => ({ code, text, req, body: JSON.stringify({ error: { code: String(code), message: { lang: 'en', value: msg } } }, null, 2), warn: '' });
+      const kp = a.input.params.find(p => p.in === 'path');
+      if (kp) { const r = mock.find(y => String(y[set.key]) === String(vals[kp.key])); return r ? ok({ d: cut(r) }) : bad(404, 'Not Found', `Resource not found for segment '${a.set}'`); }
+      let rows; try { rows = mock.filter(odataFilter(vals.$filter)); } catch (e) { return bad(400, 'Bad Request', e.message); }
+      const n = rows.length;
+      if (vals.$orderby) { const [k, dir] = String(vals.$orderby).trim().split(/\s+/); rows = rows.slice().sort((p, q) => (p[k] > q[k] ? 1 : p[k] < q[k] ? -1 : 0) * (/desc/i.test(dir || '') ? -1 : 1)); }
+      const skip = +vals.$skip || 0; rows = rows.slice(skip, vals.$top ? skip + +vals.$top : undefined);
+      return ok({ d: Object.assign(vals.$inlinecount === 'allpages' ? { __count: String(n) } : {}, { results: rows.map(cut) }) });
+    }
+    // the tutorial's badge service keeps its badge requests (S.build.badges, shown in the Badge Requests app #/badges):
+    // createBadge adds one with a new badge number, the Badges reads list them, PATCH changes one and DELETE removes it
+    if (a.spec === 'badge' && set && set === sp.sets.Badges) {
+      const st = SB.badges(); const kp = a.input.params.find(p => p.in === 'path'); const id = kp ? vals[kp.key] : '';
+      const ok = (code, j) => ({ code, text: code === 201 ? 'Created' : 'OK', req, body: JSON.stringify(j, null, 2), json: j, warn: '' });
+      const nf = () => ({ code: 404, text: 'Not Found', req, body: JSON.stringify({ error: { code: '404', message: `No entity found for key ${id} in Badges` } }, null, 2), warn: '' });
+      const now = new Date().toISOString(); const FL = ['status', 'lastname', 'firstname', 'communityId', 'businesspartnerId', 'processInstanceId'];
+      if (a.path === '/createBadge') {
+        const r = { createdAt: now, createdBy: 'anonymous', modifiedAt: now, modifiedBy: 'anonymous', ID: SB.uuid(), badgeId: SB.badgeNo() };
+        FL.forEach(k => { r[k] = body[k] !== undefined ? String(body[k]) : ''; }); if (!r.status) r.status = 'NEW';
+        st.push(r); save(); return ok(201, Object.assign({ '@odata.context': '$metadata#BadgeService.return_BadgeService_Badges' }, r));
+      }
+      if (a.method === 'GET' && !id) {
+        let rows; try { rows = st.filter(odataFilter(vals.$filter)); } catch (e) { return { code: 400, text: 'Bad Request', req, body: JSON.stringify({ error: { code: '400', message: e.message } }, null, 2), warn: '' }; }
+        const n = rows.length; if (vals.$orderby) { const [k, dir] = String(vals.$orderby).trim().split(/\s+/); rows = rows.slice().sort((p, q) => (p[k] > q[k] ? 1 : p[k] < q[k] ? -1 : 0) * (/desc/i.test(dir || '') ? -1 : 1)); }
+        const skip = +vals.$skip || 0; rows = rows.slice(skip, vals.$top ? skip + +vals.$top : undefined);
+        if (vals.$select) { const ks = String(vals.$select).split(',').map(x => x.trim()); rows = rows.map(r => Object.fromEntries(Object.entries(r).filter(([k]) => ks.includes(k) || k === 'ID'))); }
+        return ok(200, Object.assign({ '@odata.context': '$metadata#Badges' }, vals.$count === 'true' ? { '@odata.count': n } : {}, { value: rows }));
+      }
+      const r = st.find(y => y.ID === id); if (!r) return nf();
+      if (a.method === 'DELETE') { st.splice(st.indexOf(r), 1); save(); return { code: 204, text: 'No Content', req, body: '' }; }
+      if (a.method === 'PATCH' || a.method === 'PUT') { FL.concat('badgeId').forEach(k => { if (body[k] !== undefined) r[k] = k === 'badgeId' ? +body[k] : String(body[k]); }); r.modifiedAt = now; save(); }
+      return ok(200, Object.assign({ '@odata.context': '$metadata#Badges/$entity' }, r));
+    }
     if (!set) { if (a.method === 'DELETE') return { code: 204, text: 'No Content', req, body: '' }; const j = { status: 'ok', received: body, path }; return { code: a.method === 'POST' ? 201 : 200, text: a.method === 'POST' ? 'Created' : 'OK', req, body: JSON.stringify(j, null, 2), json: j }; }
     const rec = o => Object.fromEntries(set.fields.map(f => [f.key, o[f.key] !== undefined && o[f.key] !== '' ? (['number', 'integer'].includes(f.type) ? +o[f.key] : o[f.key]) : sample[f.key] !== undefined ? sample[f.key] : '']));
     const keyV = vals[set.key] || vals[a.input.params.find(p => p.in === 'path') ? a.input.params.find(p => p.in === 'path').key : ''];
@@ -344,7 +506,7 @@
     let data; const v4 = sp.v4 || sp.cap;
     if (a.method === 'GET' && /\/to_|\/Orders$|\/to_Item$/.test(a.path)) { const n = Math.min(+vals.$top || 2, 5); data = Array.from({ length: n }, (_, i) => ({ BusinessPartner: keyV, info: `${a.path.split('/').pop()} ${i + 1}` })); data = v4 ? { value: data } : { d: { results: data } }; }
     else if (a.method === 'GET' && !keyV) { const n = Math.min(+vals.$top || 3, 10); const rows = Array.from({ length: n }, (_, i) => { const r = rec({}); const k = set.key; r[k] = typeof r[k] === 'number' ? r[k] + i + (+vals.$skip || 0) : String(r[k]).replace(/\d+$/, m => String(+m + i + (+vals.$skip || 0))); return r; }); data = v4 ? { ...(vals.$count === 'true' ? { '@odata.count': 91 } : {}), value: rows } : { d: { results: rows } }; }
-    else { const r = rec(Object.assign({}, body, keyV ? { [set.key]: keyV } : {})); if (a.path === '/createBadge') { r.ID = sample.ID; r.status = 'CREATED'; } data = v4 ? r : { d: r }; }
+    else { const r = rec(Object.assign({}, body, keyV ? { [set.key]: keyV } : {})); data = v4 ? r : { d: r }; }
     const out = (a.outputs[a.out] || { body: [] }).body; const top = Object.keys(data); const miss2 = out.filter(f => f.req && !top.includes(f.key));
     const code = a.method === 'POST' ? 201 : 200;
     return { code, text: code === 201 ? 'Created' : 'OK', req, body: JSON.stringify(data, null, 2), json: data, warn: miss2.length ? `Failed to validate received response against output schema defined in action metadata: # required key [${miss2[0].key}] not found` : '' };

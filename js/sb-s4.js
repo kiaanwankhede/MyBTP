@@ -92,14 +92,8 @@
     lead: { 'M-1001': ['Fastenal Europe', 5, 0.42], 'M-2002': ['Gates Distribution', 12, 38.5], 'M-3003': ['FilterTech', 9, 64], 'M-4004': ['SKF Direct', 14, 27.8], 'M-5005': ['Gearworks Ltd', 28, 410] },
   };
   const iso = d => d;
-  /* ---------- OData $filter: Field eq 'x' and Field gt 3 (and only) ---------- */
-  function filt(rows, f) {
-    if (!f) return rows; const parts = String(f).split(/\s+and\s+/i); const conds = [];
-    for (const p of parts) { const m = /^\s*\(?\s*(\w+)\s+(eq|ne|gt|ge|lt|le)\s+(?:'([^']*)'|(-?[\d.]+)|(true|false)|datetime'([^']*)')\s*\)?\s*$/i.exec(p); if (!m) return { err: `Invalid filter expression: ${p.trim()}` };
-      conds.push({ k: m[1], op: m[2].toLowerCase(), v: m[3] !== undefined ? m[3] : m[4] !== undefined ? +m[4] : m[5] !== undefined ? m[5] === 'true' : m[6] }); }
-    return rows.filter(r => conds.every(c => { const x = r[c.k]; if (x === undefined) return false; const a = typeof c.v === 'number' ? +x : String(x).toLowerCase(); const b = typeof c.v === 'number' ? c.v : String(c.v).toLowerCase();
-      return { eq: a === b, ne: a !== b, gt: a > b, ge: a >= b, lt: a < b, le: a <= b }[c.op]; }));
-  }
+  /* ---------- OData $filter (and, or, not, parentheses): the parser of the actions module ---------- */
+  function filt(rows, f) { if (!f) return rows; try { return rows.filter(SB.odataFilter(f)); } catch (e) { return { err: e.message }; } }
   const rowsOf = (spec, set) => {
     const me = (S.me && S.me.email) || 'learner@example.com';
     if (spec === 'bp' && set === 'A_BusinessPartner') return D.bp.map(r => { const o = Object.assign({}, r); delete o.roles; delete o.addr; return o; });

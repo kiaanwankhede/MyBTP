@@ -20,7 +20,10 @@
   const TYPES = ['String', 'Number', 'Boolean', 'Date', 'DateTime'];
   const OPS = ['is equal to', 'is not equal to', 'contains', 'does not contain', 'is greater than', 'is less than', 'is empty', 'is not empty'];
   const MTYPES = ['Text', 'Illustrated Message', 'List', 'Card'];
-  const ILLUS = { 'Before Search': 'BeforeSearch', 'No Data': 'NoData', 'No Entries': 'NoEntries', 'No Search Results': 'NoSearchResults', 'Success Screen': 'SuccessScreen', 'Success Check Mark': 'SuccessCheckMark', 'Unable To Load': 'UnableToLoad', 'Error Screen': 'ErrorScreen', 'Empty List': 'EmptyList', 'Tent': 'Tent', 'Balloon Sky': 'BalloonSky', 'Simple Task': 'SimpleTask' };
+  // the illustrations of the SAP Fiori set (all of them are in vendor/ui5.js), named like the Illustration list of the message editor: "Add People"
+  // the badge app of SAP's tutorial (an SAP Build Apps app on a launchpad): MyBTP opens its own Badge Requests app #/badges
+  const BADGE_APP = /launchpad\.cfapps\.[a-z0-9]+\.hana\.ondemand\.com\/buildapps/i;
+  const ILLUS = Object.fromEntries('Achievement AddPeople BalloonSky BeforeSearch Calculator ChartArea ChartBar ChartBPMNFlow ChartDoughnut ChartFlow ChartOrg CodePlaceholder Company Compass Components Connection DragFilesToUpload EmptyCalendar EmptyContentPane EmptyList ErrorScreen ExternalLink Fingerprint Handshake Help KeyTask Lock Mission NoActivities NoApplications NoChartData NoData NoEntries NoFilterResults NoFlows NoNotifications NoSavedItems NoSearchResults NoTasks NoUsers PageNotFound Radar ReloadScreen RoadMap SearchFolder Secrets Services Settings SimpleBalloon SimpleCheckMark SimpleConnection SimpleEmptyDoc SimpleEmptyList SimpleMagnifier SimpleNotFoundMagnifier SimpleTask Success SuccessCheckMark SuccessHighFive SuccessScreen Survey Systems Teams Tent Tools Tutorials UnableToLoad UploadToCloud'.split(' ').map(n => [n.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2'), n]));
   const STATES = ['None', 'Positive', 'Critical', 'Negative', 'Information'];
   const PROV = { Google: ['Google Gemini 25 Flash', 'Google Gemini 25 Pro', 'Google Gemini 25 Flash Lite'], OpenAI: ['GPT-41 Mini', 'GPT-41', 'GPT-5 Minimal', 'GPT-5 Low', 'GPT-5 Auto', 'GPT-5 Mini Low'], Anthropic: ['Anthropic Claude 45 Haiku', 'Anthropic Claude 45 Sonnet', 'Anthropic Claude 4 Sonnet'] };
   const PLAN_DEF = { Google: 'Google Gemini 25 Pro', OpenAI: 'GPT-5 Auto', Anthropic: 'Anthropic Claude 45 Sonnet' };
@@ -110,8 +113,12 @@
   const actOf = s => { const x = actProj(s.cfg.proj); return x && (x.acts || []).find(y => y.id === s.cfg.act); };
   const flat = (fields, pre = '') => (fields || []).flatMap(f => f.children && f.children.length ? flat(f.children, pre + f.key + '.') : [{ k: pre + f.key, t: f.type }]);
   const resultFields = ac => { const body = (ac.outputs[ac.out] || { body: [] }).body; const top = body.length === 1 && body[0].children && body[0].children.length ? (body[0].children.length === 1 && body[0].children[0].children ? body[0].children[0].children : body[0].children) : body; return flat(top); };
+  const isListAct = ac => ((ac.outputs[ac.out] || { body: [] }).body).some(f => f.type === 'array' || (f.children || []).some(c => c.type === 'array'));
   const actInputs = ac => [...ac.input.params.filter(x => !x.static && !x.key.startsWith('$')).map(x => ({ key: x.key, req: x.req, t: x.type })), ...ac.input.params.filter(x => x.key === '$filter' || x.key === '$top').map(x => ({ key: x.key, req: false, t: x.type })), ...flat(ac.input.body).map(f => ({ key: f.k, req: false, t: f.t }))];
-  const libProcs = () => B().projects.filter(x => x.type === 'Process' && (x.versions || []).length).flatMap(x => ((x.versions.at(-1).snap) || x.artifacts).filter(a => a.kind === 'Process').map(a => ({ p: x, a, v: x.versions.at(-1) })));
+  // Joule Studio lists the processes of the library: the latest version of a process project that was published to the library
+  // (lobby › project › Versions › … › Publish to Library), not every released one
+  const pubV = x => (x.versions || []).slice().reverse().find(v => v.pub);
+  const libProcs = () => B().projects.filter(x => x.type === 'Process' && pubV(x)).flatMap(x => { const v = pubV(x); return (v.snap || x.artifacts).filter(a => a.kind === 'Process').map(a => ({ p: x, a, v })); });
   const libAutos = () => B().projects.filter(x => ['Process', 'Automation'].includes(x.type) && (x.versions || []).length).flatMap(x => ((x.versions.at(-1).snap) || x.artifacts).filter(a => a.kind === 'Automation').map(a => ({ p: x, a, v: x.versions.at(-1) })));
   const procIO = a => ({ ins: ((a.vars || {}).inputs || []).map(i => ({ key: i.name, req: i.req, t: i.type })), outs: ((a.vars || {}).outputs || []).map(i => ({ k: i.name, t: i.type })) });
   const autoIO = a => ({ ins: ((a.io || {}).in || []).map(i => ({ key: i.name, req: !!i.req, t: i.type })), outs: ((a.io || {}).out || []).map(i => ({ k: i.name, t: i.type })) });
@@ -122,7 +129,7 @@
     return null;
   };
   const stepIO = (p, s) => {
-    if (s.type === 'Call Action') { const ac = actOf(s); return ac ? { ins: actInputs(ac), outs: [...resultFields(ac), { k: 'Status Code', t: 'number' }] } : { ins: [], outs: [] }; }
+    if (s.type === 'Call Action') { const ac = actOf(s); return ac ? { ins: actInputs(ac), outs: [...(isListAct(ac) ? [{ k: 'results', t: 'list' }] : []), ...resultFields(ac), { k: 'Status Code', t: 'number' }] } : { ins: [], outs: [] }; }
     const r = refOf(p, s); if (!r) return { ins: [], outs: [] };
     if (s.type === 'Run Process') { const io = procIO(r.a); return { ins: io.ins, outs: s.cfg.wait ? io.outs : [] }; }
     if (s.type === 'Run Automation') { const io = autoIO(r.a); return { ins: io.ins, outs: s.cfg.wait ? io.outs : [] }; }
@@ -329,10 +336,26 @@
       return [{ html: `<div class="js-browse"><ui5-link id="jsBrowse" data-cb="${cb(() => actionLib(p, a, false, insert))}"><ui5-icon name="sys-find"></ui5-icon> Browse All Actions</ui5-link><ui5-link data-cb="${cb(() => actionLib(p, a, true, insert))}"><ui5-icon name="sys-find"></ui5-icon> Browse All RFC Actions</ui5-link></div><ui5-input id="jsAq" class="pa-wide" placeholder="Search" value="${esc(U.smart.q2 || '')}" data-chg="${cb(el => { U.smart.q2 = el.value; render(); })}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input>` }, { head: 'Available Actions' },
         ...(acts.length ? acts.slice(0, 6).map(({ x, ac }) => ({ l: ac.name, d: `${ac.method} · ${x.name}`, i: ['connected', 'pink'], fn: () => addAction(p, x, ac, insert) })) : [{ html: illus('NoData', 'No Action Available Yet', 'Start by creating a Blank Action', `<ui5-button data-cb="${cb(() => go(H('actions')))}">Create</ui5-button>`, 'Spot') }])];
     }
-    if (t === 'Run Process') { const l = libProcs(); return l.length ? l.map(({ p: x, a: pr, v }) => ({ l: pr.name, d: `Project ${x.name} · ${v.v}`, i: ['chev', 'teal'], fn: () => { PA.addDep(p, { name: x.name, version: v.v, type: 'Business Process', desc: x.desc }); insert(mk('Run Process', pr.name, { ref: pr.id, wait: false, map: {} })); } })) : [{ html: illus('NoData', 'No processes yet', 'Release a business process project first. Released processes are listed here.', '', 'Spot') }]; }
+    if (t === 'Run Process') { const l = libProcs(); return l.length ? [{ html: `<div class="js-browse"><ui5-link id="jsBrowseP" data-cb="${cb(() => procLib(p, insert))}"><ui5-icon name="sys-find"></ui5-icon> Browse All Processes</ui5-link></div>` }, { head: 'Processes' },
+      ...l.slice(0, 6).map(o => ({ l: o.a.name, d: `Project ${o.p.name} · ${o.v.v}`, i: ['chev', 'teal'], fn: () => addProc(p, o, insert) }))] : [{ html: illus('NoData', 'No processes in the library', 'Release and deploy a process project, then publish it in the lobby: the project\'s Versions tab › … › Publish to Library.', '', 'Spot') }]; }
     if (t === 'Run Automation') { const l = libAutos(); return l.length ? l.map(({ p: x, a: au, v }) => ({ l: au.name, d: `Project ${x.name} · ${v.v}`, i: ['action-settings', 'yellow'], fn: () => { PA.addDep(p, { name: x.name, version: v.v, type: 'Business Process', desc: x.desc }); insert(mk('Run Automation', au.name, { ref: au.id, wait: false, map: {} })); } })) : [{ html: illus('NoData', 'No automations yet', 'Release a project with an automation first.', '', 'Spot') }]; }
     if (t === 'Launch Joule Skill') { const l = p.artifacts.filter(x => x.kind === 'Joule Skill' && x.id !== a.id); return l.length ? l.map(sk => ({ l: sk.name, d: sk.desc, i: ['da', 'purple'], fn: () => insert(mk('Launch Joule Skill', sk.name, { ref: sk.id, map: {} })) })) : [{ html: illus('NoEntries', 'No other skills', 'Create another Joule skill in this project first.', '', 'Spot') }]; }
     return [];
+  }
+  function addProc(p, o, insert) { PA.addDep(p, { name: o.p.name, version: o.v.v, type: 'Business Process', desc: o.p.desc }); insert(mk('Run Process', o.a.name, { ref: o.a.id, wait: false, map: {} })); }
+  // Browse All Processes: the processes published to the library, with a search
+  function procLib(p, insert) {
+    let q = ''; const { d, close } = dialogShell('Browse library', 'wide');
+    const draw = () => {
+      const l = libProcs().filter(o => !q || (o.a.name + ' ' + o.p.name + ' ' + (o.p.desc || '')).toLowerCase().includes(q.toLowerCase()));
+      d.innerHTML = `<div class="ac-row"><ui5-input id="plQ" class="pa-wide" value="${esc(q)}" placeholder="Search"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div><div class="small" style="margin:.5rem 0"><b>Processes (${l.length})</b></div>
+        <div class="pe-lib">${l.map((o, i) => `<div class="pe-li js-pli">${ico('chev', 'teal', 'md')}<div class="grow"><b>${esc(o.a.name)}</b>${o.a.desc ? `<div class="small">${esc(o.a.desc)}</div>` : ''}<div class="small muted">Project: ${esc(o.p.name)} · Version ${esc(o.v.v)}</div></div><ui5-button class="plAdd" data-i="${i}">Add</ui5-button></div>`).join('') || illus('NoData', 'No processes', 'Publish a process to the library first.', '', 'Spot')}</div>
+        <div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="plX">Close</ui5-button></div>`;
+      $('#plQ', d).addEventListener('change', e => { q = e.target.value; draw(); });
+      $$('.plAdd', d).forEach(el => el.addEventListener('click', () => { close(); addProc(p, l[+el.dataset.i], insert); }));
+      $('#plX', d).addEventListener('click', close);
+    };
+    draw();
   }
   function addAction(p, x, ac, insert) { PA.addDep(p, { name: x.name, version: x.pubV || '1.0.0', type: 'Actions', desc: x.desc }); const s = mk('Call Action', ac.name, { proj: x.id, act: ac.id, dest: '', map: {} }); insert(s); }
   function actionLib(p, a, rfc, insert) {
@@ -390,7 +413,7 @@
       submit: 'Save', onSubmit: x => { a.starter = { title: x.title, desc: x.desc, prompt: x.prompt }; done(p, a, 'Conversation starter saved'); } });
   }
   function paramDlg(p, a, k) {
-    const rows = a[k].map(v => Object.assign({}, v)); const types = [...TYPES, ...p.artifacts.filter(x => x.kind === 'Data Type').map(x => x.name), ...(B().actions || []).filter(x => x.status === 'Published').flatMap(x => (x.acts || []).map(ac => `${PA.identOf(ac.name)}_${ac.out}_output_schema`)).slice(0, 12)];
+    const rows = a[k].map(v => Object.assign({}, v)); const types = [...TYPES, 'Any', ...p.artifacts.filter(x => x.kind === 'Data Type').map(x => x.name), ...(B().actions || []).filter(x => x.status === 'Published').flatMap(x => (x.acts || []).map(ac => `${PA.identOf(ac.name)}_${ac.out}_output_schema`)).slice(0, 12)];
     const T = { ins: ['Inputs', 'Add Input', 'Some inputs might be bound to other skills and deleting them can cause errors.'], outs: ['Outputs', 'Add Output', 'Some outputs might be bound to other skills and deleting them can cause errors.'], vars: ['Variables', 'Add Variable', 'Variables can be changed by Set Variables activities.'] }[k];
     const { d, close } = dialogShell(`Configure Skill ${T[0]}`, 'xl');
     const cols = k === 'ins' ? 'js-pg-i' : k === 'outs' ? 'js-pg-o' : 'js-pg-v';
@@ -540,7 +563,7 @@
     const foot = btns ? `<div class="js-mbtns">${btns}</div>` : '';
     if (m.type === 'Status') return `<div class="js-card js-status"><div class="js-bar"></div><ui5-icon name="accept"></ui5-icon> ${tx(m.text || 'Status message')}</div>`;
     if (m.type === 'Confirm') return `<div class="js-card"><b>${tx(m.title || 'Title')}</b><div>${tx(m.text || 'Text')}</div><div class="js-mbtns"><ui5-button class="js-conf" data-ok="1" design="Emphasized" ${live ? '' : 'disabled'}>${esc(m.ok || 'Confirm')}</ui5-button><ui5-button class="js-conf" ${live ? '' : 'disabled'}>${esc(m.no || 'Cancel')}</ui5-button></div></div>`;
-    if (m.type === 'Illustrated Message') return `<div class="js-card js-ill"><ui5-illustrated-message name="${ILLUS[m.illus] || 'BeforeSearch'}" design="Dot" title-text="${esc(r(m.title))}" subtitle-text="${esc(r(m.text))}"></ui5-illustrated-message>${foot}</div>`;
+    if (m.type === 'Illustrated Message') return `<div class="js-card js-ill"><ui5-illustrated-message name="${ILLUS[m.illus] || 'BeforeSearch'}" design="Dialog" title-text="${esc(r(m.title))}" subtitle-text="${esc(r(m.text))}"></ui5-illustrated-message>${foot}</div>`;
     const img = m.img ? `<span class="js-img"><ui5-icon name="${{ Avatar: 'person-placeholder', Product: 'product', Document: 'document', Badge: 'badge' }[m.img] || 'product'}"></ui5-icon></span>` : '';
     if (m.type === 'Card') { const sec = (m.sections || [])[0]; return `<div class="js-card"><div class="js-ch">${img}<div class="grow"><b>${tx(m.title || 'Title')}</b><div class="small">${tx(m.text || '')}</div></div>${m.status ? `<ui5-tag design="${{ Positive: 'Positive', Critical: 'Critical', Negative: 'Negative', Information: 'Information' }[m.state] || 'Neutral'}">${esc(r(m.status))}</ui5-tag>` : ''}</div>${m.desc ? `<div class="small">${tx(m.desc)}</div>` : ''}${sec ? `<div class="js-sec">${sec.title ? `<b>${tx(sec.title)}</b>` : ''}${(sec.attrs || []).map(x => `<div class="js-kv"><span>${esc(x.label)}</span><span>${tx(x.value)}</span></div>`).join('')}</div>` : ''}${foot}</div>`; }
     if (m.type === 'List') {
@@ -580,13 +603,18 @@
   };
   function toolDlg(p, a, kind, then) {
     const fields = [];
-    if (kind === 'Documents') { const das = (B().docAnalyses || []).filter(d => /ready|completed/i.test(d.status)).map(d => d.name); fields.push({ name: 'desc', label: 'Description', type: 'textarea', req: true, placeholder: 'Enter a description' }, { name: 'da', label: 'Document Analysis', type: 'select', req: true, options: das, hint: das.length ? 'Document analyses are maintained in the control tower.' : 'There is no ready document analysis. Add one in Control Tower > Document Grounding.' }); }
-    if (kind === 'Joule Skill') fields.push({ name: 'ref', label: 'Joule Skill', type: 'select', req: true, options: p.artifacts.filter(x => x.kind === 'Joule Skill' && !a.tools.some(t => t.ref === x.id)).map(x => ({ v: x.id, l: x.name })) }, { name: 'desc', label: 'Description', type: 'textarea', req: true, hint: 'Defaults to the skill description.' });
+    if (kind === 'Documents') { const das = (B().docAnalyses || []).filter(d => /ready|completed/i.test(d.status)).map(d => d.name); fields.push({ name: 'name', label: 'Tool name', req: true, placeholder: 'Enter a name' }, { name: 'desc', label: 'Description', type: 'textarea', req: true, placeholder: 'Enter a description' }, { name: 'da', label: 'Document Analysis', type: 'select', req: true, options: das, hint: das.length ? 'Document analyses are maintained in the control tower.' : 'There is no ready document analysis. Add one in Control Tower > Document Grounding.' }); }
+    // Joule skills: select one or more skills of the project; each becomes a tool with the skill description (the agent reads it to pick the tool)
+    if (kind === 'Joule Skill') { const sk = p.artifacts.filter(x => x.kind === 'Joule Skill' && !a.tools.some(t => t.ref === x.id));
+      form({ title: 'Add Joule Skills', size: 'sm', intro: '<ui5-message-strip design="Information" hide-close-button>The agent uses the description of each skill to decide when to call it.</ui5-message-strip>',
+        fields: [{ name: 'refs', label: `Joule skills of ${p.name}`, type: 'checks', req: true, options: sk.map(x => ({ v: x.id, l: x.name, d: x.desc })) }], submit: 'Add',
+        onSubmit: x => { x.refs.forEach(id => { const ref = p.artifacts.find(y => y.id === id); if (ref) a.tools.push({ id: uid('t'), kind, name: ref.name, desc: ref.desc || '', ref: id, da: '' }); }); then(); } });
+      return; }
     if (kind === 'Joule Agent') fields.push({ name: 'ref', label: 'Joule Agent', type: 'select', req: true, options: p.artifacts.filter(x => x.kind === 'Joule Agent' && x.id !== a.id).map(x => ({ v: x.id, l: x.name })) }, { name: 'desc', label: 'Description', type: 'textarea', req: true });
     if (kind === 'Calculator') fields.push({ name: 'desc', label: 'Description', type: 'textarea', req: true, value: 'Performs mathematical operations: + - * / % ^, comparisons, and, or, abs, ceil, floor, round, trunc, sqrt, cbrt, exp.' });
     form({ title: 'Add Tool', size: 'sm', intro: '<ui5-message-strip design="Information" hide-close-button>The tool description helps the Agent understand how and when to use the tool.</ui5-message-strip>', fields, submit: 'Add',
       live: (x, n) => n === 'ref' && kind !== 'Documents' ? { desc: (p.artifacts.find(y => y.id === x.ref) || {}).desc || '' } : null,
-      onSubmit: x => { const ref = p.artifacts.find(y => y.id === x.ref); a.tools.push({ id: uid('t'), kind, name: ref ? ref.name : kind === 'Documents' ? x.da : 'Calculator', desc: x.desc, ref: x.ref || '', da: x.da || '' }); then(); } });
+      onSubmit: x => { const ref = p.artifacts.find(y => y.id === x.ref); a.tools.push({ id: uid('t'), kind, name: ref ? ref.name : kind === 'Documents' ? (x.name || x.da) : 'Calculator', desc: x.desc, ref: x.ref || '', da: x.da || '' }); then(); } });
   }
   function mcpDlg(p, a, then) {
     const dests = (B().dests || []).map(d => d.name);
@@ -601,7 +629,8 @@
   const score = (text, name, desc) => { const w = words(text).map(stm); const n = String(name || '').toLowerCase(); const dsc = String(desc || '').toLowerCase(); return (n && text.toLowerCase().includes(n) ? 6 : 0) + w.filter(x => n.includes(x)).length * 2 + w.filter(x => dsc.includes(x)).length; };
   /* fill skill inputs from the user's words */
   const pad2 = n => String(n).padStart(2, '0');
-  const htmlText = h => String(h || '').replace(/(?:title|subtitle)-text="([^"]*)"/g, ' $1. ').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').replace(/\s+\./g, '.').trim();
+  // a tag with title-text / subtitle-text (an illustrated message) is replaced by those texts, so the reply keeps them
+  const htmlText = h => String(h || '').replace(/<[^>]*?(?:title|subtitle)-text="[^"]*"[^>]*>/g, tag => ' ' + [...tag.matchAll(/(?:title|subtitle)-text="([^"]*)"/g)].map(m => m[1] + '. ').join('') + ' ').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').replace(/\s+\./g, '.').trim();
   function extract(text, inp, already) {
     const t = String(text); const nm = (inp.name + ' ' + (inp.desc || '')).toLowerCase(); const used = Object.values(already || {}).map(String);
     const free = list => (list || []).find(x => !used.includes(String(x)));
@@ -623,7 +652,9 @@
     if (/time ?type|leave type|absence type/.test(nm)) { const m = /\b(vacation|holiday|annual|sick)\b/i.exec(t); if (m) return /sick/i.test(m[1]) ? 'SICK' : 'VACATION'; }
     const after = new RegExp(`(?:${[inp.name, inp.desc].filter(Boolean).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\s*(?:is|=|:|of)?\\s*["']?([\\w@.\\-]+)`, 'i').exec(t);
     if (after && !/^(is|of|the|a|for|in|at)$/i.test(after[1])) return after[1].replace(/[.,;:!?]+$/, '');
-    if (/name/.test(nm)) { const re = /(?:[Mm]y name is|I am|I'm|[Nn]amed|[Nn]ame is|[Ff]or|[Gg]reet|[Hh]ello|[Hh]i)\s+([A-ZÄÖÜ][a-zäöüß]+)/g; let m; while ((m = re.exec(t))) { if (!/^(Me|My|The|Employee|Badge|Order|Status|Community|Customer|User|Joule)$/.test(m[1])) return m[1]; } }
+    const pair = () => { const re2 = /\b([A-Z][a-z]+)\s+([A-Z][a-z]+)\b/g; let m; while ((m = re2.exec(t))) { if (!/^(Please|The|My|Joule|Badge|Employee|Business|Partner|Community|Can|Could|Would|Will|Thanks|Thank|Hello|Hi|Dear)$/.test(m[1])) return m; } return null; };
+    if (/last ?name|surname|family name/.test(nm)) { const m = pair(); if (m) return m[2]; }
+    if (/name/.test(nm)) { const re = /\b(?:[Mm]y name is|I am|I'm|[Nn]amed|[Nn]ame is|[Cc]alled|[Ff]or|[Ii]f|[Cc]heck|[Ff]ind|[Gg]reet|[Hh]ello|[Hh]i)\s+([A-ZÄÖÜ][a-zäöüß]+)/g; let m; while ((m = re.exec(t))) { if (!/^(Me|My|The|Employee|Badge|Order|Status|Community|Customer|User|Joule|System|There|This|That|It)$/.test(m[1])) return m[1]; } const m2 = /first ?name|^name\b/.test(nm) && pair(); if (m2) return m2[1]; }
     if (/mail/.test(nm)) { const m = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(t); if (m) return m[0]; }
     // an ID right after the words of the input ("sales order 12345", "business partner 10100001"), so two IDs in one message go to the right inputs
     const phr = [inp.name.replace(/([a-z])([A-Z])/g, '$1 $2'), inp.desc || ''].map(x => x.toLowerCase().replace(/\b(id|number|no|key|the|of|a)\b/g, ' ').replace(/[^a-z ]/g, ' ').trim().replace(/\s+/g, ' ')).filter(x => x.length > 2);
@@ -634,7 +665,7 @@
     if (/track|shipment|id\b|number/.test(nm)) { const v = free(t.match(/\b\d{3,}[A-Z]{1,6}\b|\b[A-Z]{1,4}\d{4,}\b/g)); if (v) return v; }
     if (/order|partner|supplier|vendor|customer|employee|document|requisition/.test(nm)) { const v = free(t.match(/\b\d{5,10}\b/g)); if (v) return v; }
     if (/id|number|no\b|key/.test(nm)) { const nums = t.match(/\b[A-Z]{3,6}\b|\b\d{3,}\b/g) || []; const v = free(nums); if (v) return v; }
-    if (/status/.test(nm)) { const m = /\b(requested|approved|rejected|active|inactive|open|closed|created)\b/i.exec(t); if (m) return m[1].toUpperCase(); }
+    if (/status/.test(nm)) { const m = /\b[Ss]tatus\s*(?:is|=|:|of|to)?\s*["']?([A-Z][A-Z_]{1,}|[Ll]ost|[Ss]tolen|[Nn]ew|[Dd]amaged|[Ee]xpired|[Bb]locked)\b/.exec(t) || /\b(requested|approved|rejected|active|inactive|open|closed|created|lost|stolen)\b/i.exec(t); if (m) return m[1].toUpperCase(); }
     return '';
   }
   /* run a skill: frames is a stack of {list, i}; a Confirmation Message pauses it */
@@ -670,7 +701,11 @@
       }
       if (s.type === 'Run Process' || s.type === 'Run Automation') {
         const r = refOf(p, s); const vals = mapIn(); const e = ev(ctx.ev, s.name, s.type === 'Run Process' ? 'process' : 'action-settings', { kind: s.type, inputs: vals });
-        if (r) { const id = guid(); B().instances = B().instances || []; B().instances.unshift({ id, name: r.a.name, subject: r.a.name, status: c.wait ? 'Completed' : 'Running', env: env.envName || 'Private', started: Date.now(), by: ME(), project: r.p.name, version: (r.v || {}).v || '1.0.0', def: `${r.p.name.toLowerCase()}.${r.a.name.replace(/\W+/g, '').toLowerCase()}`, ctx: { startEvent: vals }, logs: [{ t: s.type === 'Run Process' ? 'Workflow Started' : 'Automation Started', at: Date.now(), by: 'Joule' }], tasks: [], completed: c.wait ? Date.now() + 2e3 : null, root: id, parent: '', kind: s.type === 'Run Process' ? 'Process' : 'Automation', bk: '' }); e.outputs = { instanceId: id };
+        if (r) { const id = guid(); B().instances = B().instances || [];
+          // a process without user tasks (for example only a Send Mail step) runs to its end at once; one with forms or approvals waits for them
+          const stepsOf2 = l => (l || []).flatMap(x => [x, ...Object.values(x.outs || {}).flatMap(o => stepsOf2(Array.isArray(o) ? o : o.steps || []))]); const st2 = stepsOf2(r.a.steps); const human = st2.some(x => ['Form', 'Approval'].includes(x.type)); const done2 = c.wait || (s.type === 'Run Process' && !human);
+          const mails = s.type === 'Run Process' ? st2.filter(x => x.type === 'Mail').map(x => ({ t: `${x.name}: mail sent to ${String((x.cfg || {}).to || '').replace(/\$\{([^}]+)\}/g, (m0, k) => vals[k.split(' › ').pop()] || k)}`, at: Date.now() + 1e3, by: 'System' })) : [];
+          B().instances.unshift({ id, name: r.a.name, subject: r.a.name, status: done2 ? 'Completed' : 'Running', env: env.envName || 'Private', started: Date.now(), by: ME(), project: r.p.name, version: (r.v || {}).v || '1.0.0', def: `${r.p.name.toLowerCase()}.${r.a.name.replace(/\W+/g, '').toLowerCase()}`, ctx: { startEvent: vals }, logs: [{ t: s.type === 'Run Process' ? 'Workflow Started' : 'Automation Started', at: Date.now(), by: 'Joule' }, ...mails, ...(done2 ? [{ t: s.type === 'Run Process' ? 'Workflow Completed' : 'Automation Completed', at: Date.now() + 2e3, by: 'System' }] : [])], tasks: [], completed: done2 ? Date.now() + 2e3 : null, root: id, parent: '', kind: s.type === 'Run Process' ? 'Process' : 'Automation', bk: '' }); e.outputs = { instanceId: id };
           const io = s.type === 'Run Process' ? procIO(r.a) : autoIO(r.a); if (c.wait) io.outs.forEach(o => { ctx.vals[`${s.name} › ${o.k}`] = /num/i.test(o.t) ? 1 : /bool/i.test(o.t) ? true : `${o.k} value`; }); save(); }
         else e.err = 'Not found';
         continue;
@@ -711,9 +746,11 @@
     const ranked = caps.filter(c => c.a.kind !== 'Joule Skill' || c.a.direct !== false).map(c => ({ c, s: capScore(c, 0) })).sort((x, y) => y.s - x.s);
     // nothing fits: a question goes to an agent grounded in documents, which can say that the documents do not cover it
     if ((!ranked.length || ranked[0].s < 2) && /\?\s*$|^(what|how|when|where|who|which|is|are|can|do|does)\b/i.test(text.trim())) { const g = ranked.find(x => x.c.a.kind === 'Joule Agent' && (x.c.a.tools || []).some(t => t.kind === 'Documents')); if (g) g.s = 2; ranked.sort((x, y) => y.s - x.s); }
-    sel.outputs = { candidates: ranked.slice(0, 3).map(x => `${x.c.a.name} (${x.s})`) };
+    // a follow-up that fits nothing else ("Thanks, I meant John") stays with the skill of the previous turn when it fills that skill's inputs
+    if (conv.lastCap && (!ranked.length || ranked[0].s < 2)) { const r = ranked.find(x => x.c.a.id === conv.lastCap); if (r && (r.c.a.ins || []).some(i => extract(text, i, {}))) { r.s = 2; r.follow = true; ranked.sort((x, y) => y.s - x.s); } }
+    sel.outputs = { candidates: ranked.slice(0, 3).map(x => `${x.c.a.name} (${x.s}${x.follow ? ', follow-up' : ''})`) };
     if (!ranked.length || ranked[0].s < 2) { sel.outputs.selected = 'none'; reply('', '<div class="js-bub">Sorry, I cannot help you with that.</div>'); return { out, root, none: true }; }
-    const cap = ranked[0].c; sel.outputs.selected = cap.a.name;
+    const cap = ranked[0].c; sel.outputs.selected = cap.a.name; conv.lastCap = cap.a.id;
     if (cap.a.kind === 'Joule Agent') return runAgent(env, cap, text, orch, out, conv);
     const ins = {}; (cap.a.ins || []).forEach(i => { const v = extract(text, i, ins); if (v) ins[i.name] = v; });
     ev(orch.kids, 'Resolving input slots', 'search', { inputs: Object.assign({}, ins) });
@@ -725,6 +762,26 @@
     const ctx = startSkill(env, cap.a, ins, null);
     return runSkill(env, cap, ctx, orch, out, conv);
   }
+  /* Joule's generated response for one output with records, like the cards SAP's Joule generates: one record as an object card
+     ("Employee Information" with its fields), several as a list card whose rows open a detail card, none as a short answer. */
+  const humanK = k => String(k).replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+  const singK = k => { const h = humanK(k); return /ies$/.test(h) ? h.slice(0, -3) + 'y' : /[^s]s$/.test(h) ? h.slice(0, -1) : h; };
+  const recName = r => { const f = Object.keys(r).find(k => /^first_?name$/i.test(k)); const l = Object.keys(r).find(k => /^last_?name$/i.test(k)); if (f && l && r[f]) return `${r[f]} ${r[l] || ''}`.trim();
+    const n = Object.keys(r).find(k => /full_?name|^name$|description/i.test(k)); if (n && r[n]) return String(r[n]); const v = Object.values(r).find(x => typeof x === 'string' && x); return v || 'Record'; };
+  const kvs = (r, skip) => Object.entries(r).filter(([k, v]) => scal(v) && !/^(__|@)/.test(k) && !(skip || []).includes(k)).map(([k, v]) => `<div class="jg-kv"><span>${esc(humanK(k))}</span><b>${esc(v)}</b></div>`).join('');
+  function genUI(a, vals, ctx) {
+    const recs = v => { const l = Array.isArray(v) ? v : v && typeof v === 'object' ? (Array.isArray(v.results) ? v.results : Array.isArray(v.value) ? v.value : null) : null; return l && l.every(r => r && typeof r === 'object' && !Array.isArray(r)) ? l : null; };
+    const lists = vals.filter(([, v]) => recs(v)); if (lists.length !== 1 || vals.length > 1 && vals.some(([, v]) => !recs(v) && typeof v === 'object')) return '';
+    const [k, v] = lists[0]; const l = recs(v); const one = singK(k);
+    const asked = Object.entries(ctx.vals).filter(([x, y]) => /^Skill Inputs ›/.test(x) && scal(y)).map(([x, y]) => `${humanK(x.split(' › ')[1])} ${y}`).join(', ');
+    const more = vals.filter(([x, y]) => x !== k && scal(y)).map(([x, y]) => `${esc(humanK(x))} <b>${esc(y)}</b>`).join(', ');
+    if (!l.length) return `<div class="js-bub">I could not find any ${esc(humanK(k).toLowerCase())}${asked ? ` for ${esc(asked)}` : ''}.${more ? ' ' + more + '.' : ''}</div>`;
+    const nameKeys = r => Object.keys(r).filter(x => /^(first|last)_?name$|full_?name/i.test(x));
+    if (l.length === 1) { const r = l[0]; return `<div class="js-card jg-card"><b class="jg-t">${esc(one)} Information</b><div class="small muted">${esc(humanK(a.name))}</div><div class="small">Details of the ${esc(one.toLowerCase())} ${esc(recName(r))}.</div>${kvs(r)}${more ? `<div class="small">${more}</div>` : ''}</div>`; }
+    const shown = l.slice(0, 20);
+    return `<div class="jg-lc"><div class="js-card jg-list"><b class="jg-t">${esc(one)} List</b>${shown.map((r, i) => `<div class="jg-li ${i ? '' : 'on'}" data-i="${i}">${esc(recName(r))}</div>`).join('')}${l.length > shown.length ? `<div class="small muted">and ${l.length - shown.length} more</div>` : ''}</div>
+      <div class="js-card jg-dets">${shown.map((r, i) => `<div class="jg-det" data-i="${i}" ${i ? 'hidden' : ''}><b class="jg-t">${esc(recName(r))}</b>${kvs(r, nameKeys(r))}</div>`).join('')}</div></div>${more ? `<div class="js-bub">${more}</div>` : ''}`;
+  }
   function runSkill(env, cap, ctx, orch, out, conv, resumed) {
     const e = resumed && ctx._ev ? ctx._ev : ev(orch.kids, cap.a.name, 'da', { kind: 'Skill', inputs: Object.fromEntries((cap.a.ins || []).map(i => [i.name, ctx.vals[`Skill Inputs › ${i.name}`]])) });
     ctx._ev = e; ctx.ev = e.kids; ctx.out = [];
@@ -734,7 +791,9 @@
     if (st === 'done' && cap.a.genResp !== false) {
       ev(orch.kids, 'Response generation', 'ai');
       const vals = Object.entries(outs).filter(([, v]) => v !== '' && v != null);
-      if (!ctx.out.length || vals.length) out.push({ t: '', html: `<div class="js-bub">${vals.length ? `${esc(cap.a.name.replace(/([a-z])([A-Z])/g, '$1 $2'))}: ${vals.map(([k, v]) => typeof v === 'object' && v ? `${esc(k)}:${esc(valText(v)).replace(/\n/g, '<br>')}` : `${esc(k)} <b>${esc(v)}</b>`).join(', ')}${vals.some(([, v]) => typeof v === 'object' && v) ? '' : '.'}` : `Done. I ran "${esc(cap.a.name)}".`}</div>` });
+      const ui = genUI(cap.a, vals, ctx);
+      if (ui) out.push({ t: '', html: ui });
+      else if (!ctx.out.length || vals.length) out.push({ t: '', html: `<div class="js-bub">${vals.length ? `${esc(cap.a.name.replace(/([a-z])([A-Z])/g, '$1 $2'))}: ${vals.map(([k, v]) => typeof v === 'object' && v ? `${esc(k)}:${esc(valText(v)).replace(/\n/g, '<br>')}` : `${esc(k)} <b>${esc(v)}</b>`).join(', ')}${vals.some(([, v]) => typeof v === 'object' && v) ? '' : '.'}` : `Done. I ran "${esc(cap.a.name)}".`}</div>` });
     }
     return { out, root: [orch] };
   }
@@ -901,8 +960,12 @@
     const hasAgent = p.artifacts.some(a => a.kind === 'Joule Agent');
     if (hasAgent && !(B().agentBuilder || {}).on) { infoDlg(`Test of ${p.name}`, `<p>Testing Joule agents needs the AI agent builder. An administrator switches it on in Control Tower &gt; AI Agent Builder Activation.</p><ui5-button design="Emphasized" data-cb="${cb(() => { $$('ui5-dialog').forEach(d => d.open = false); go(H('control/ai-agent-builder-activation')); })}">Open Control Tower</ui5-button>`); return; }
     const envs = B().envs.filter(e => e.type !== 'Public');
-    form({ title: `Test of ${p.name}`, size: 'sm', fields: [{ name: 'env', label: 'Environment', type: 'select', req: true, value: (envs.find(e => e.type === 'Private') || envs[0] || {}).id, options: envs.map(e => ({ v: e.id, l: e.name })), hint: 'The project is deployed to this environment for testing. Joule artifacts cannot be tested in the Public environment.' }], submit: 'Continue',
-      onSubmit: x => { const e = B().envs.find(y => y.id === x.env); J.tests[p.id] = { env: e.name, snap: JSON.parse(JSON.stringify(p.artifacts)), msgs: [], runs: [], conv: {}, sel: null, view: 'Timeline', key: false, log: [{ at: new Date().toLocaleTimeString(), t: `Test deployment to ${e.name} finished` }], started: Date.now() }; go(H(`project/${p.id}/test`)); } });
+    // the test parameters: the environment, and a destination of that environment for each destination variable of the project
+    const dvars = (p.envVars || []).filter(x => x.type === 'Destination'); const envName = id => (B().envs.find(e => e.id === id) || {}).name;
+    const destsIn = id => (B().dests || []).filter(dd => (dd.envs || []).includes('All Environments') || (dd.envs || []).includes(envName(id))).map(dd => dd.name);
+    form({ title: `Test of ${p.name}`, size: 'sm', fields: [{ name: 'env', label: 'Environment', type: 'select', req: true, value: (envs.find(e => e.type === 'Private') || envs[0] || {}).id, options: envs.map(e => ({ v: e.id, l: e.name })), hint: 'The project is deployed to this environment for testing. Joule artifacts cannot be tested in the Public environment.' },
+      ...dvars.map(x => { const l0 = destsIn((envs.find(e => e.type === 'Private') || envs[0] || {}).id); const def = l0.find(n => n.toLowerCase() === x.ident.toLowerCase()) || (l0.length === 1 ? l0[0] : ''); return { name: 'dv_' + x.ident, label: x.ident, type: 'select', value: def, placeholder: 'Select a destination', options: v => destsIn(v.env), hint: x.desc ? `${x.desc}. Destinations of the environment (Control Tower › Destinations).` : 'Destinations of the environment (Control Tower › Destinations).' }; })], submit: 'Continue',
+      onSubmit: x => { const e = B().envs.find(y => y.id === x.env); const vars = Object.fromEntries(dvars.map(d => [d.ident, x['dv_' + d.ident]])); J.tests[p.id] = { env: e.name, vars, snap: JSON.parse(JSON.stringify(p.artifacts)), msgs: [], runs: [], conv: {}, sel: null, view: 'Timeline', key: false, log: [{ at: new Date().toLocaleTimeString(), t: `Test deployment to ${e.name} finished${dvars.length ? ` (${dvars.map(d => `${d.ident} = ${vars[d.ident]}`).join(', ')})` : ''}` }], started: Date.now() }; go(H(`project/${p.id}/test`)); } });
   };
   J.stopTest = p => { delete J.tests[p.id]; go(H('project/' + p.id)); toast('Testing stopped'); };
   J.testPage = p => {
@@ -922,7 +985,7 @@
     const T = J.tests[p.id]; text = String(text || '').trim(); if (!T || !text) return;
     T.msgs.push({ r: 'u', t: text });
     const caps = T.snap.filter(a => a.kind === 'Joule Skill' || a.kind === 'Joule Agent').map(a => ({ p, a }));
-    const env = { p, arts: T.snap, envName: T.env, vars: {}, mode: 'test' };
+    const env = { p, arts: T.snap, envName: T.env, vars: T.vars || {}, mode: 'test' };
     let r; try { r = respond(env, caps, text, T.conv); } catch (e) { r = { out: [{ html: `<div class="js-bub">Something went wrong: ${esc(e.message)}</div>` }], root: [] }; }
     r.out.forEach(o => T.msgs.push({ r: 'a', html: o.html, confirm: o.confirm })); try { J.emit('test', p, text, r, T.conv); } catch (e) { console.error(e); }
     T.runs.push({ text, root: r.root }); const kids = (r.root[0] && r.root[0].kids) || []; const lastSkill = kids.find(k => k.kind === 'Skill' || k.name === 'Agent invoked') || kids.slice(-1)[0];
@@ -930,12 +993,13 @@
     T.log.push({ at: new Date().toLocaleTimeString(), t: `"${text}": ${r.root.length ? (r.root[0].kids.find(k => k.name === 'Scenario selection') || { outputs: {} }).outputs.selected || 'continued' : 'no scenario'}`, err: r.none });
     render();
   };
+  document.addEventListener('click', e => { const li = e.target.closest('.jg-li'); if (!li) return; const c = li.closest('.jg-lc'); $$('.jg-li', c).forEach(x => x.classList.toggle('on', x === li)); $$('.jg-det', c).forEach(x => { x.hidden = x.dataset.i !== li.dataset.i; }); });
   /* confirmation buttons and postback buttons inside test and Joule messages */
   document.addEventListener('click', e => {
     const c = e.target.closest('.js-conf'); const b = e.target.closest('.js-mbtn');
     if (!c && !b) return; const tp = location.hash.match(/project\/([^/]+)\/test/); const send = t => { if (tp && J.tests[tp[1]]) J.testSend(PA.P(tp[1]), t); else if (typeof Joule !== 'undefined') Joule.send(t); };
     if (c) { if (c.disabled) return; send(c.dataset.ok ? 'Confirm' : 'Cancel'); return; }
-    const k = b.dataset.kind; if (k === 'Postback') send(b.dataset.cfg || b.dataset.title); else if (k === 'URL Navigation') { if (/^https?:\/\//.test(b.dataset.cfg)) window.open(b.dataset.cfg, '_blank', 'noopener'); else toast('Enter a URL that starts with https://'); } else toast(`Cross-product navigation to ${b.dataset.cfg || 'the target app'} (an SAP application, not part of this dummy)`);
+    const k = b.dataset.kind; if (k === 'Postback') send(b.dataset.cfg || b.dataset.title); else if (k === 'URL Navigation') { const u = b.dataset.cfg || ''; if (/^#\//.test(u)) go(u); else if (BADGE_APP.test(u)) go('#/badges'); else if (/^https?:\/\//.test(u)) window.open(u, '_blank', 'noopener'); else toast('Enter a URL that starts with https://'); } else toast(`Cross-product navigation to ${b.dataset.cfg || 'the target app'} (an SAP application, not part of this dummy)`);
   });
 
   /* ---------- vibe coding: the Joule button in the top left of the project ---------- */
