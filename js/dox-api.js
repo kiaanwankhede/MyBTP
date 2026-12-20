@@ -213,7 +213,7 @@
     const authed = !!SW.auth;
     const op = o => { const k = opKey(o); const open = SW.open[k]; const tr = SW.tryOn[k]; const vals = SW.vals[k] = SW.vals[k] || {}; const res = SW.res[k];
       const pRow = pa => { const v = vals[pa.n] != null ? vals[pa.n] : (pa.ex || ''); const dis = tr ? '' : 'disabled';
-        const inp = pa.type === 'file' ? (tr ? `<input type="file" class="sw-file" data-op="${esc(k)}" data-p="${pa.n}" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff"> <span class="small">${esc(SW.files[k] ? SW.files[k].name : '')}</span>` : '<span class="muted small">file</span>')
+        const inp = pa.type === 'file' ? (tr ? `<input type="file" class="sw-file" data-op="${esc(k)}" data-p="${pa.n}" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff"> <span class="small sw-fname">${esc(SW.files[k] ? SW.files[k].name : '')}</span>` : '<span class="muted small">file</span>')
           : pa.en ? `<select class="sw-in" data-op="${esc(k)}" data-p="${pa.n}" ${dis}>${pa.en.map(x => `<option ${String(v) === x ? 'selected' : ''} value="${x}">${x || '--'}</option>`).join('')}</select>`
           : pa.in === 'body' || pa.n === 'options' ? `<textarea class="sw-in sw-body mono" data-op="${esc(k)}" data-p="${pa.n}" rows="${Math.min(14, String(v).split('\n').length + 1)}" ${tr ? '' : 'readonly'}>${esc(v)}</textarea>`
           : `<input class="sw-in" data-op="${esc(k)}" data-p="${pa.n}" value="${esc(v)}" placeholder="${esc(pa.n)}" ${dis}>`;
@@ -288,7 +288,9 @@
       <div class="wb-bar"><ui5-button design="Transparent" icon="nav-back" data-cb="${cb(() => history.back())}"></ui5-button><ui5-button design="Transparent" icon="refresh" id="wbReload" data-cb="${cb(() => { delete VIEW[url]; render(); })}"></ui5-button>
       <input id="wbAddr" class="wb-addr" value="${esc(url)}" placeholder="Search or type a URL" spellcheck="false"><ui5-button design="Transparent" icon="navigation-right-arrow" id="wbGo" data-cb="${cb(() => nav($('#wbAddr').value))}"></ui5-button></div>
       <div class="wb-body">${body}</div></div>`,
-      after: () => { const a = $('#wbAddr'); if (a) a.onkeydown = e => { if (e.key === 'Enter') nav(a.value); }; } };
+      after: () => { const a = $('#wbAddr'); if (a) a.onkeydown = e => { if (e.key === 'Enter') nav(a.value); };
+        // a redraw makes new file inputs: give them the chosen file back, so they show its name like a browser does
+        document.querySelectorAll('.sw-file').forEach(el => { const f = SW.files[el.dataset.op]; if (!f) return; try { const dt = new DataTransfer(); dt.items.add(f); el.files = dt.files; const n = el.nextElementSibling; if (n && n.classList.contains('sw-fname')) n.textContent = ''; } catch (e) { /* the name stays next to the input */ } }); } };
   }
   Products.web = { title: 'Web Browser', homeHash: '#/web', page };
   if (typeof SWITCH !== 'undefined') SWITCH.splice(SWITCH.length - 2, 0, { t: 'Web Browser', s: 'Token URLs, Swagger UI', i: 'internet-browser', h: '#/web' });
