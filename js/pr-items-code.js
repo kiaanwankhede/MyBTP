@@ -147,6 +147,7 @@ Becker Haustechnik GmbH, Berlin
   Object.assign(FILES, { 'medicalqna_dataset.csv': () => [['question', 'reference']].concat(MEDQ).map(r => r.map(csvQ).join(',')).join('\n') + '\n',
     'emanual.csv': () => [['topic', 'answer', 'context']].concat(EMANUAL).map(r => r.map(csvQ).join(',')).join('\n') + '\n', 'facility-train.json': facilityJson, 'requirements.txt': () => REQS });
   window.PY_FILE = name => FILES[name] ? FILES[name]() : null;
+  window.PY_FILE = name => (FILES[name] ? FILES[name]() : '');
   window.PY_SAMPLE = name => { const f = FILES[name]; if (!f) return; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([f()], { type: /\.csv$/.test(name) ? 'text/csv' : /\.json$/.test(name) ? 'application/json' : 'text/plain' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); if (typeof toast === 'function') toast(`Downloaded ${name}`); };
   const SM = f => `<a href="#" onclick="PY_SAMPLE('${f}');return false">${f}</a>`;
 
