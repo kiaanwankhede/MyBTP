@@ -35,7 +35,8 @@
   const SAH = p => `#/cockpit/sa/sa-ai/${p}`;
 
   // AI-Dev needs the SAP AI Launchpad role collection for all resource groups (added to the catalog after the seed)
-  const ensureRc = () => { try { const s = sa(); if (!s.rcs || s.rcs.some(r => r.name === 'ailaunchpad_allow_all_resourcegroups')) return; s.rcs.push({ name: 'ailaunchpad_allow_all_resourcegroups', desc: 'Access to all resource groups of the connected SAP AI Core instances', roles: ['ailaunchpad_allow_all_resourcegroups'], fromApp: 'ai-launchpad' }); save(); } catch (e) { /* not loaded yet */ } };
+  const RC_DESC = { ailaunchpad_allow_all_resourcegroups: 'Access to all resource groups of the connected SAP AI Core instances', ailaunchpad_genai_manager: 'Generative AI hub apps without administration', ailaunchpad_aicore_admin_editor: 'SAP AI Core administration apps', ailaunchpad_connections_editor: 'Create and edit connections to SAP AI Core', ailaunchpad_mloperations_editor: 'ML Operations apps' };
+  const ensureRc = () => { try { const s = sa(); if (!s.rcs) return; const miss = RCS.filter(n => !s.rcs.some(r => r.name === n)); if (!miss.length) return; miss.forEach(n => s.rcs.push({ name: n, desc: RC_DESC[n] || n, roles: [n], fromApp: 'ai-launchpad' })); save(); } catch (e) { /* not loaded yet */ } };
   window.addEventListener('hashchange', () => { if (/^#\/(cockpit|practice)/.test(location.hash)) ensureRc(); });
   setTimeout(ensureRc, 0);
 
