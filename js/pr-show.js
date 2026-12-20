@@ -38,7 +38,7 @@
   }, 900));
 
   /* ---------- overlay: bar, cursor, bubble (top layer, so they stay above dialogs) ---------- */
-  const RUN = { stop: false, auto: false, next: null };
+  const RUN = { stop: false, auto: false, next: null, k: 0, n: 0, part: '' };
   let bar, cur, bub;
   const top = el => { try { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } catch (e) { /* no popover API */ } };
   function overlay() {
@@ -50,7 +50,8 @@
     cur.style.left = innerWidth / 2 + 'px'; cur.style.top = innerHeight / 2 + 'px';
   }
   function drawBar(it, si, n, st) {
-    bar.innerHTML = `<b>Show me</b><span class="sm-t">${esc(it.title)}</span><span class="sm-s">Step ${si + 1} of ${n}: ${esc(st.t)}</span><span class="grow"></span>
+    RUN.part = `Part ${si + 1} of ${n}: ${esc(st.t)}`;
+    bar.innerHTML = `<b>Show me</b><span class="sm-s" id="smCount">Step ${RUN.k + 1} of ${RUN.n}</span><span class="sm-t">${esc(it.title)} · ${RUN.part}</span><span class="grow"></span>
       <label class="sm-auto" title="Show the tutorial steps on the right"><input type="checkbox" id="smSteps" ${PR.P.open ? 'checked' : ''}> Steps</label><label class="sm-auto"><input type="checkbox" id="smAuto" ${RUN.auto ? 'checked' : ''}> Auto-play</label><button class="sm-x" id="smExit">Exit demo</button>`;
     bar.querySelector('#smAuto').addEventListener('change', e => { RUN.auto = e.target.checked; if (RUN.auto && RUN.next) { const f = RUN.next; RUN.next = null; f(); } });
     bar.querySelector('#smSteps').addEventListener('change', e => { PR.P.open = e.target.checked; PR.draw(); });
@@ -66,8 +67,9 @@
   function note(el, html, kind, nextLabel) {
     return new Promise(res => {
       if (!html) { res(); return; }
+      RUN.k++; const c = bar && bar.querySelector('#smCount'); if (c) c.textContent = `Step ${RUN.k} of ${RUN.n}`;
       bub.className = 'sm-bub ' + (kind || '');
-      bub.innerHTML = `<div class="sm-n">${html}</div><div class="sm-f"><span class="sm-k">${kind === 'act' ? 'MyBTP clicks it when you go on' : ''}</span><button class="sm-next" id="smNext">${nextLabel || 'Next'} ›</button></div>`;
+      bub.innerHTML = `<div class="sm-n">${html}</div><div class="sm-f"><span class="sm-c">Step ${RUN.k} of ${RUN.n}</span><span class="sm-k">${kind === 'act' ? 'MyBTP clicks it when you go on' : ''}</span><button class="sm-next" id="smNext">${nextLabel || 'Next'} ›</button></div>`;
       top(bub); const bw = bub.offsetWidth, bh = bub.offsetHeight;
       let x, y; if (el) { const r = rectOf(el); x = Math.min(Math.max(8, r.left), innerWidth - bw - 8); y = r.bottom + 12; if (y + bh > innerHeight - 8) y = Math.max(52, r.top - bh - 12); bub.dataset.side = y > r.top ? 'below' : 'above'; }
       else { x = (innerWidth - bw) / 2; y = 60; bub.dataset.side = ''; }
@@ -117,9 +119,11 @@
     overlay(); RUN.stop = false;
     PR.start(slug); document.body.classList.add('sm-demo'); PR.P.open = false; PR.draw(); await sleep(700); // guided: the steps panel stays closed unless the learner ticks Steps
     const steps = PR.stepsOf(it, PR.P.items[slug]);
+    // one count per Next: the start of each part plus every action that has a note
+    RUN.k = 0; RUN.n = steps.reduce((t, s0, si) => t + 1 + (sc[si] || []).filter(a => a.n).length, 0);
     for (let si = 0; si < steps.length && !RUN.stop; si++) {
       drawBar(it, si, steps.length, steps[si]);
-      await note(null, `<b>Step ${si + 1}: ${esc(steps[si].t)}</b>${sc.intro && sc.intro[si] ? `<p>${sc.intro[si]}</p>` : ''}`, 'step', 'Start step');
+      await note(null, `<b>Part ${si + 1} of ${steps.length}: ${esc(steps[si].t)}</b>${sc.intro && sc.intro[si] ? `<p>${sc.intro[si]}</p>` : ''}`, 'step', 'Start');
       for (const a of (sc[si] || [])) {
         if (RUN.stop) return;
         if (a.go) { const h = typeof a.go === 'function' ? a.go() : a.go; if (location.hash !== h) { location.hash = h; await sleep(900); } if (a.n) await note(a.at ? await wait(a.at, 4000) : null, a.n); continue; }

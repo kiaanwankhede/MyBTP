@@ -5037,6 +5037,7 @@ test('practice: Show me guided demo (provisioning tutorial in a demo copy, own d
   await h.go('#/practice/item/ai-core-launchpad-provisioning'); await h.btn('Show Me'); await h.ok('Start demo'); await h.wait(3000);
   for (let i = 0; i < 150 && !(await p.locator('#smEnd').count()); i++) { if (await p.locator('#smNext').count()) { const t = await p.locator('.sm-bub').innerText(); await h.expect(!/could not find/.test(t), 'element missing: ' + t.slice(0, 200)); await p.locator('#smNext').click(); } await h.wait(700); }
   await h.expect(await p.locator('#smEnd').count() === 1, 'demo reached the end');
+  const cnt = await p.locator('#smCount').innerText(); const m = /Step (\d+) of (\d+)/.exec(cnt); await h.expect(m && m[1] === m[2], 'step counter counts every Next: ' + cnt);
   const done = await p.evaluate(() => Object.keys(PR.P.items['ai-core-launchpad-provisioning'].done).length); await h.expect(done === 7, 'all 7 steps done in the demo, got ' + done);
   await p.locator('#smEnd').click(); await h.wait(2500);
   await h.expect(await p.evaluate(() => S.subaccounts.find(s => s.name === 'AI-Dev').desc === 'MY OWN WORK' && !S.subaccounts.some(s => s.name === 'GenAI-Practice') && !localStorage.getItem('mybtp-demo')), 'own data restored');
