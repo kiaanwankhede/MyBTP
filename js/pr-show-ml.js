@@ -74,4 +74,68 @@ spec:
       { until: () => { const t = (S.ai.gitTpls || {})['first-pipeline']; return appSynced(L.gitApp)() && !!t && /2\.0/.test(JSON.stringify(t)); } }],
     10: [{ go: LPH('configs') }, { click: { text: 'hello-pipeline-conf', sel: '.ml-tab tbody tr' }, n: '<b>hello-pipeline-conf</b> now shows version 2.0, taken from the executable.', after: 800 },
       { click: '.ml-cexe', n: '<b>Create Execution</b> again.', after: 1000 }, ...openExec.slice(0, 3), tabTo('logs'), { at: '.ml-tabs', n: 'The logs show your new greeting.' }] };
+
+  /* ---------- house price data: S3 upload with the AWS CLI, secrets, datasets, trainings ---------- */
+  const HP = '/home/user/projects/house-price', B = 'genai-practice-bucket', P = 'example-dataset/house-price-toy';
+  const KEYS = [['bucket', B], ['endpoint', 's3-eu-central-1.amazonaws.com'], ['region', 'eu-central-1'], ['AWS_ACCESS_KEY_ID', 'AKIAMYBTPPRACTICE01'], ['AWS_SECRET_ACCESS_KEY', 'practice-secret-key']];
+  const kvi = (first) => KEYS.map(([k, v], i) => ({ type: `ui5-dialog[open] .aa-kvi[data-k="${k}"]`, v, ...(i === 0 ? { n: first } : {}) }));
+  const artOf = (name, url) => (S.ai.artifacts || []).filter(a => a.name === name && a.url === url).pop();
+  const regDs = (name, mon) => [{ go: LPH('datasets/new'), n: '<b>ML Operations › Datasets › Add</b>: a wizard.' },
+    { click: () => [...document.querySelectorAll('tr[data-cb]')].find(t => t.textContent.includes('learning-datalines')), n: 'Scenario <b>House Price (Tutorial)</b>.', after: 300 },
+    { click: '.op-wnext', after: 800 },
+    { type: '.ml-aname', v: name, n: `Name <b>${name}</b>.` }, { type: '.ml-adsc', v: `House prices of ${mon === 'jan' ? 'January' : 'February'}` },
+    { click: '.op-wnext', after: 800 },
+    { type: '.ml-aurl', v: 'ai://mys3/data/' + mon, n: `URL <b>ai://mys3/data/${mon}</b>: the secret mys3, then the folder below its path prefix (the folder, not the file).` },
+    { click: '.op-wnext', after: 800 }, { click: '.op-wnext', n: 'No labels. Review.', after: 800 },
+    { click: '.op-wnext', n: '<b>Add</b>.', after: 1000 }];
+  const cfgArt = (name, depth, dsName, mon) => [{ go: LPH('configs'), n: '<b>Configurations › Create</b>.' }, { click: { btn: 'Create' }, after: 900 },
+    { type: '.ml-cname', v: name, n: `Name <b>${name}</b>.` },
+    { pick: '.ml-csc', v: 'learning-datalines', n: 'Scenario <b>House Price (Tutorial)</b>.' },
+    { pick: '.ml-cver', v: () => (window.ML && ML.TPL && ML.TPL['data-pipeline'] || {}).ver || '2.0', n: 'The version that has the data pipeline.' },
+    { pick: '.ml-cex', v: 'data-pipeline', n: 'Executable <b>training</b> (data-pipeline).' },
+    { click: '.op-wnext', after: 900 },
+    { type: '[data-p="DT_MAX_DEPTH"]', v: depth, n: `<b>DT_MAX_DEPTH</b> = ${depth}: how deep the decision tree may grow.` },
+    { click: '.op-wnext', after: 900 },
+    { pick: () => { const a = artOf(dsName, 'ai://mys3/data/' + mon); return a && document.querySelector(`.ml-asg[data-asg="${a.id}"]`); }, v: 'housedataset', n: `In Available Artifacts your <b>${dsName}</b> (the newest one, on ai://mys3) goes to <b>housedataset</b>.` },
+    { click: '.op-wnext', after: 900 }, { click: '.op-wnext', n: 'Review, then <b>Create</b>.', after: 1200 }];
+  const cfgBy = n => (S.ai.configs || []).filter(c => c.name === n).pop();
+  const execOf = n => { const c = cfgBy(n); return c && (S.ai.executions || []).filter(e => e.config === c.id).pop(); };
+  const runCfg = (n, what) => [{ go: LPH('configs') }, { click: { text: n, sel: '.ml-tab tbody tr' }, n: `Open <b>${n}</b>.`, after: 800 },
+    { click: '.ml-cexe', n: '<b>Create Execution</b>.', after: 1000 },
+    { until: () => { const e = execOf(n); return !!e && /COMPLETED|DEAD/.test(e.status || ''); } },
+    { go: LPH('configs') }, { go: () => LPH('executions/' + (execOf(n) || {}).id), n: what || 'Completed.' }];
+  PR.SHOW['ai-core-data'] = {
+    intro: ['', '', 'The executable says what it needs.', 'The AWS CLI in the dev space.', 'The data goes to S3 first.', 'A secret with a path prefix.', 'Datasets point to folders.', 'A configuration fills the placeholders.', 'Models are written through the secret named default.', '', 'Same code, other data.', '', 'The model file in S3.'],
+    0: [{ at: 'body', n: 'In SAP\'s code, <b>main.py</b> reads /app/data/train.csv and the variable DT_MAX_DEPTH and saves model.pkl to /app/model. The workflow maps the input artifact <b>housedataset</b> to /app/data, the parameter to the variable, and /app/model to the output <b>housepricemodel</b>.' }],
+    1: ws('aicore-conn', 'default'),
+    2: [{ go: LPH('scenarios/learning-datalines'), n: '<b>Scenarios › House Price (Tutorial)</b>.' },
+      { click: { text: 'data-pipeline', sel: '.ml-tab tbody tr, tr' }, opt: true, n: 'The executable <b>training</b> (data-pipeline).', after: 900 },
+      { at: '.ml-tabs, .lp-head', n: 'Its tabs: <b>Parameters</b> DT_MAX_DEPTH, <b>Input Artifacts</b> housedataset, <b>Output Artifacts</b> housepricemodel.' }],
+    3: [...space(), { term: `mkdir -p ${HP}`, cwd: '/home/user/projects' }, { term: `cd ${HP}` },
+      { term: 'aws configure set aws_access_key_id AKIAMYBTPPRACTICE01', n: 'The access key...' }, { term: 'aws configure set aws_secret_access_key practice-secret-key', n: '...the secret key...' },
+      { term: 'aws configure set region eu-central-1', n: '...and the region. (SAP runs the interactive aws configure; it writes the same files.)' },
+      { term: 'aws s3 ls', n: 'List the buckets.', n2: '<b>genai-practice-bucket</b> is there.' }],
+    4: [{ js: async () => { const sp = PR.SH.sp0(); const r = await fetch('practice/ai-core-code/train.csv'); if (sp && r.ok) { BAS.fs.write(sp, HP + '/train.csv', await r.text()); save(); render(); } await new Promise(x => setTimeout(x, 500)); } },
+      { term: `ls`, cwd: HP, n: '<b>train.csv</b> is in the folder (dragged into the Explorer).' },
+      { term: `aws s3 cp train.csv s3://${B}/${P}/data/jan/train.csv`, n: 'Upload it for <b>January</b>...' },
+      { term: `aws s3 cp train.csv s3://${B}/${P}/data/feb/train.csv`, n: '...and for <b>February</b>.' },
+      { term: `aws s3 ls s3://${B}/${P}/data/`, n: 'List the folder.', n2: 'Two folders, <b>jan/</b> and <b>feb/</b>.' }],
+    5: onlyIf(() => !(S.ai.osSecrets || []).some(x => x.name === 'mys3' && (x.rg || 'default') === 'default'), [{ go: LPH('os'), n: '<b>Object Store Secrets</b> of default.' },
+      { click: { btn: 'Add' }, n: '<b>Add</b>.', after: 500 },
+      { type: 'ui5-dialog[open] [data-f="name"]', v: 'mys3', n: 'Name <b>mys3</b>.' },
+      { type: 'ui5-dialog[open] [data-f="path"]', v: P, n: `Path Prefix <b>${P}</b>: ai://mys3/data/jan then means ${P}/data/jan in the bucket.` },
+      ...kvi('Bucket, endpoint, region and the two keys.'),
+      { click: 'ui5-dialog[open] ui5-button.ok', n: 'Add.', after: 700 }]).concat([{ go: LPH('os') }, { at: '.aa-tile[data-name="mys3"]', opt: true, n: '<b>mys3</b>.' }]),
+    6: [...regDs('House Price Dataset 101', 'jan'), ...regDs('House Price Dataset 201', 'feb'), { go: LPH('datasets') }, { at: { text: 'House Price Dataset 201', sel: '.ml-tab tbody tr' }, n: 'Both datasets; the older ones of the same names point to ai://default.' }],
+    7: cfgArt('House Price January 1', '3', 'House Price Dataset 101', 'jan'),
+    8: [{ go: LPH('os'), n: 'Output models always go through the secret named <b>default</b>. The practice one points at another bucket.' },
+      { click: () => { const t = document.querySelector('.aa-tile[data-name="default"]'); return t && t.querySelector('.aa-edit'); }, n: '<b>Edit</b> it.', after: 600 },
+      { type: 'ui5-dialog[open] [data-f="path"]', v: P + '/model', n: `Path Prefix <b>${P}/model</b>.` },
+      ...kvi('Your bucket and keys.'),
+      { click: { btn: 'Edit', dlg: true }, n: 'Save.', after: 700 }],
+    9: runCfg('House Price January 1', 'The execution. Logs: train.csv downloaded from S3, the training, the model uploaded. Completed.').concat([tabTo('logs'), { at: '.ml-tabs', n: 'The <b>Logs</b>. The output <b>housepricemodel</b> is now under ML Operations › Models.' }]),
+    10: [...cfgArt('House Price February 1', '5', 'House Price Dataset 201', 'feb'), ...runCfg('House Price February 1', 'February: Completed. You now have two models.'),
+      { go: LPH('aimodels'), n: '<b>Models</b>: one housepricemodel per execution; its process flow links back to the execution.' }],
+    11: [{ go: LPH('schedules'), n: 'Optional: <b>Schedules</b> run a configuration at a set time or on a cron expression. Skipped here.' }],
+    12: [...space(), { term: () => `aws s3 ls s3://${B}/${P}/model/${(execOf('House Price January 1') || {}).id}/housepricemodel/`, cwd: HP, n: 'The model folder of the January execution.', n2: '<b>model.pkl</b>, written through the secret default.' }] };
 })();
