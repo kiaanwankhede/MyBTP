@@ -2101,6 +2101,41 @@ test('integration suite: iflow simulation with start and end point', async (h, p
   await p.locator('.if-simm.env').last().click(); await h.wait(300); await p.locator('#ifSheetTabs a', { hasText: 'Body' }).click(); await h.wait(200);
   await h.expect((await p.locator('#ifSimBody').innerText()).includes('"status":"OK"'), 'message content after the request reply');
 });
+test('integration suite api management: proxy from URL, quota and assign message policies, test console, debug', async (h, p) => {
+  await isSetup(h, p);
+  await h.go('#/integration-suite/design/apis'); await h.wait(500); await h.has('Northwind');
+  await p.locator('#isApCreate').click(); await h.wait(500);
+  await p.locator('ui5-dialog[open] ui5-radio-button[name="src"][value="url"]').click(); await h.wait(300);
+  await h.fill('url', 'https://services.odata.org/V2/Northwind/Northwind.svc'); await h.fill('name', 'NorthwindOrders'); await h.wait(200);
+  await h.ok('Create'); await h.wait(700); await h.has('/northwindorders');
+  // policy designer: Quota in the ProxyEndpoint PreFlow, Assign Message on the outgoing response
+  await h.btn('Policies'); await h.wait(500); await p.locator('#isPolEdit').click(); await h.wait(400);
+  await p.locator('details.is-ppg summary', { hasText: 'Traffic Management Policies' }).click(); await h.wait(200);
+  await p.locator('.is-ppadd[data-pol="Quota"]').click(); await h.wait(400); await h.ok('Add'); await h.wait(400);
+  await p.locator('.is-pfi', { hasText: 'PostFlow' }).first().click(); await h.wait(300);
+  await p.locator('details.is-ppg summary', { hasText: 'Mediation Policies' }).click(); await h.wait(200);
+  await p.locator('.is-ppadd[data-pol="Assign Message"]').click(); await h.wait(400); await h.select('stream', 'Outgoing Response'); await h.ok('Add'); await h.wait(400);
+  const xml = await p.locator('#isPolXml').inputValue(); await p.locator('#isPolXml').fill(xml.replace('type="request">request', 'type="response">response')); await h.wait(150);
+  await p.locator('#isPolUpdate').click(); await h.wait(500);
+  let s = await h.state(); let ap = s.is.apim.proxies.find(x => x.name === 'NorthwindOrders');
+  await h.expect(ap.ep.proxy.pre.req.includes('quota') && ap.ep.proxy.post.resp.includes('assignMessage') && /type="response"/.test(ap.pol.assignMessage.xml), 'policies saved in their flows');
+  await h.go('#/integration-suite/design/apis/api/NorthwindOrders'); await h.wait(500); await p.locator('#isApDeploy').click(); await h.wait(600);
+  // debug session, then calls from the test console
+  await h.go('#/integration-suite/design/apis/api/NorthwindOrders/debug'); await h.wait(500); await p.locator('#apDbgStart').click(); await h.wait(400); await h.has('Debugging');
+  await p.locator('#apDbgTest').click(); await h.wait(600); await h.has('API Test Console');
+  const url = (await p.locator('#apTcUrl').evaluate(e => e.value)).replace(/\/$/, '') + '/Orders?$format=json&$top=2';
+  await p.locator('#apTcUrl input').fill(url); await h.wait(150);
+  for (let i = 0; i < 3; i++) { await p.locator('#apTcSend').click(); await h.wait(350); await h.has('200 OK'); }
+  await h.has('"OrderID": 10265'); await p.locator('#apTcR-Headers').click(); await h.wait(250); await h.has('x-added-by');
+  await p.locator('#apTcSend').click(); await h.wait(350); await h.has('429 Too Many Requests'); await p.locator('#apTcR-Body').click(); await h.wait(250); await h.has('QuotaViolation');
+  s = await h.state(); const calls = s.is.apim.calls.filter(c => c.api === 'NorthwindOrders').map(c => c.st);
+  await h.expect(calls.join() === '200,200,200,429', 'four calls counted: ' + calls.join());
+  await p.locator('#apTcDebug').click(); await h.wait(600); await h.has('Transactions (4)');
+  await p.locator('.amt-dt').first().click(); await h.wait(300); await h.has('policies.ratelimit.QuotaViolation');
+  await p.locator('.amt-dt').last().click(); await h.wait(300); await h.has('quota (Quota)'); await h.has('assignMessage (Assign Message)'); await h.has('services.odata.org');
+  await p.locator('.amt-ds', { hasText: 'quota (Quota)' }).click(); await h.wait(300); await h.has('ratelimit.quota.used.count');
+  await p.locator('#apDbgStop').click(); await h.wait(400); await h.has('Session stopped');
+});
 
 /* ---------- SAP HANA Cloud ---------- */
 async function dbxLogin(h, p) {

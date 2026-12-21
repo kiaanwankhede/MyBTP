@@ -91,7 +91,13 @@
     // six weeks of seeded traffic so that Monitor › APIs is not empty (marked seed: true)
     let r = 7; const rnd = () => { r = (r * 9301 + 49297) % 233280; return r / 233280; };
     const paths = ['/Customers', '/Orders', '/Products', '/Employees'];
-    for (let h = 24 * 40; h > 0; h--) { const n = Math.floor(rnd() * (h % 24 > 7 && h % 24 < 19 ? 3 : 1.2)); for (let k = 0; k < n; k++) { const x = rnd(); const st = x < .06 ? 429 : x < .09 ? 500 : x < .11 ? 404 : 200; A0.calls.push({ t: new Date(t - h * 3600e3 + rnd() * 3600e3).toISOString(), api: 'Northwind', app: '', verb: 'GET', path: paths[Math.floor(rnd() * 4)], st, ms: Math.round(120 + rnd() * 380 + (st === 500 ? 900 : 0)), tms: Math.round(90 + rnd() * 300), err: st === 429 ? 'policy' : st >= 500 ? 'target' : st === 404 ? 'target' : '', errName: st === 429 ? 'SpikeArrestViolation' : '', seed: true }); } }
+    // user agents of the seeded callers (browsers, Postman, scripts): the Usage page of the analytics groups them
+    const UAS = [[30, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'], [10, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15'], [5, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'], [20, 'PostmanRuntime/7.42.0'], [15, 'python-requests/2.32.3'], [10, 'axios/1.7.7'], [10, 'curl/8.5.0']];
+    const ua = () => { let v = rnd() * 100; for (const [w, s] of UAS) { v -= w; if (v < 0) return s; } return UAS[0][1]; };
+    for (let h = 24 * 40; h > 0; h--) { const n = Math.floor(rnd() * (h % 24 > 7 && h % 24 < 19 ? 3 : 1.2)); for (let k = 0; k < n; k++) { const x = rnd(); const st = x < .06 ? 429 : x < .09 ? 500 : x < .11 ? 404 : 200; const path = paths[Math.floor(rnd() * 4)]; const pol = st === 429;
+      const tms = pol ? 0 : Math.round(90 + rnd() * 260 + (st === 500 ? 900 : 0)); const ms = pol ? Math.round(12 + rnd() * 30) : tms + Math.round(25 + rnd() * 90);
+      A0.calls.push({ t: new Date(t - h * 3600e3 + rnd() * 3600e3).toISOString(), api: 'Northwind', app: '', verb: 'GET', path, st, ms, tms, err: pol ? 'policy' : st >= 500 || st === 404 ? 'target' : '', errName: pol ? 'SpikeArrestViolation' : '', ua: ua(), turl: pol ? '' : 'https://services.odata.org:443/V2/Northwind/Northwind.svc' + path, prov: 'Northwind', seed: true }); } }
+    A0.calls.sort((a, b) => a.t < b.t ? -1 : 1);
     return A0;
   }
   const A = IS.apim = () => { const s = D(); if (!s.apim) s.apim = seed(); return s.apim; };
@@ -125,8 +131,9 @@
       mon.children.push({ label: 'APIs', href: H('monitor', 'apis') });
     }
     if (ci) { const mon = find('Monitor'); if (mon) mon.children.push({ label: 'Inspect', href: H('monitor', 'inspect') }); }
-    if (ap) items.push({ label: 'Engage', icon: 'customer', href: H('engage') });
-    if (ci || ap) items.push({ label: 'Settings', icon: 'settings', children: [{ label: 'Integrations', href: H('settings', 'integrations') }] });
+    // Engage opens the Developer Hub (one entry for it when API Management is active)
+    if (ap) { const dh = items.findIndex(x => x.label === 'Developer Hub'); if (dh >= 0) items.splice(dh, 1); items.push({ label: 'Engage', icon: 'customer', href: H('devhub') }); }
+    if (ci || ap) { const st = find('Settings'); const it = { label: 'Integrations', href: H('settings', 'integrations') }; if (st) { st.children.unshift(it); items.splice(items.indexOf(st), 1); items.push(st); } else items.push({ label: 'Settings', icon: 'settings', children: [it] }); }
   });
   const noApim = () => `<div class="is-pad">${illus('NoActivities', 'API Management is not active', 'Activate the capability "Manage APIs" on the Home page (Add Capabilities) to design, configure and test APIs.', `<ui5-button design="Emphasized" data-cb="${cb(() => go(H('home')))}">Go to Home</ui5-button>`)}</div>`;
   IS.noApim = noApim;
@@ -357,6 +364,7 @@
       } };
   }
   const polIcon = t => ({ VerifyAPIKey: 'key', OAuthV2: 'shield', BasicAuthentication: 'locked', AccessControl: 'visits', SpikeArrest: 'trend-up', Quota: 'measure', ResponseCache: 'database', AssignMessage: 'edit', RaiseFault: 'error', KeyValueMapOperations: 'key-user-settings', Javascript: 'syntax', Script: 'syntax', JSONToXML: 'switch-views', XMLToJSON: 'switch-views', ExtractVariables: 'filter', ServiceCallout: 'outgoing-call', MessageLogging: 'document-text', JSONThreatProtection: 'shield', XMLThreatProtection: 'shield', RegularExpressionProtection: 'shield', StatisticsCollector: 'line-chart' }[t] || 'puzzle');
+  IS.polIcon = polIcon;
   const usedAnywhere = (m, n) => ['proxy', 'target'].some(ep => { const e = m.ep[ep]; return [e.pre, e.post, ...e.cond].some(f => f.req.includes(n) || f.resp.includes(n)); });
   function addPolicyDlg(m, label, fl) {
     const [tag, xml] = Object.values(POL).find(g => g[label])[label];
