@@ -125,7 +125,7 @@
   const s8 = () => arts('Joule Skill').find(({ a }) => has(a, 'Run Process') || has(a, 'Run Automation'));
   PR.chal('joule-s8', { area: 'jsc', title: 'S8 · Badge request through an automation', level: 'Advanced', book: BOOK_S,
     goal: '"Request a building badge for employee 00204588." Start an SAP Build Process Automation process or automation and confirm the submission.',
-    about: 'You need a released and deployed process or automation, for example the badge process from the SAP tutorial "Run an automated process from a Joule skill" (your notes, chapter 9).',
+    about: 'You need a released, deployed and published process or automation. Your notes (chapter 9) use the badge process of the SAP tutorial "Run an automated process from a Joule skill"; that one reports lost badges, so the Show me demo builds a small request process of its own, RequestBuildingBadge.',
     hints: ['Use Run Process or Run Automation instead of Call Action.', 'Add the step from the library, map the employee ID to its input, switch "Wait for Output Result" off.', 'The process runs asynchronously, so the reply confirms the submission: "Your badge request for {EmployeeID} was submitted." Stretch: accept several employees.'],
     steps: [{ t: 'Skill with a Run Process or Run Automation step', d: 'Pick the deployed badge process or automation from the library.', go: BUILD, ok: () => !!s8() },
       { t: 'The process starts and the user gets a confirmation', d: 'Test it. A new instance appears in Monitoring.', go: BUILD, ok: x => ran(x, e => (e.steps || []).some(s => /Run (Process|Automation)/.test(s.k) && !s.err) && ok(e)) },
@@ -149,9 +149,9 @@
     goal: '"What\'s our mileage reimbursement rate?" Answer only from the company\'s policy documents, and say "not covered" for anything outside them.',
     about: 'In Joule Studio classic, grounded documents are attached as a Documents tool of an agent, so in MyBTP this one is a small agent with only that tool. The practice policies (leave, travel and expenses, code of conduct) are behind destination POLICY_DOCS_S3.',
     hints: ['First ground the documents in Control Tower, then give an agent a Documents tool and nothing else.',
-      `Control Tower › <b>Document Grounding › Add</b>: AI Core destination ${code('AICORE_DOC_GROUNDING')}, object store destination ${code('POLICY_DOCS_S3')}; wait until it is Ready. Activate the AI agent builder if needed.`,
+      `Control Tower › <b>Document Grounding › Add</b>: AI Core destination ${code('AICORE_DOC_GROUNDING')}, object store destination ${code('POLICY_DOCS_S3')}; wait until it is Completed. Activate the AI agent builder if needed.`,
       'Create an agent "Policy Q&A": instructions "Answer briefly from the policy documents only, quote the relevant line, and say it is not covered in the policy for anything else." Add Tools › Documents with your document analysis.'],
-    steps: [{ t: 'Document analysis ready', d: 'Control Tower › Document Grounding shows your analysis as Ready.', go: CT('document-grounding'), ok: () => (B().docAnalyses || []).some(d => d.status === 'Ready') },
+    steps: [{ t: 'Document analysis ready', d: 'Control Tower › Document Grounding shows your analysis of POLICY_DOCS_S3 as Completed.', go: CT('document-grounding'), ok: () => (B().docAnalyses || []).some(d => d.os === 'POLICY_DOCS_S3' && /^(Ready|Completed)$/.test(d.status)) },
       { t: 'Agent with a Documents tool', d: 'An agent whose tools include Documents.', go: BUILD, ok: () => !!docAgent() },
       { t: 'The answer comes from the policy', d: 'Test: "What is our mileage reimbursement rate?" The answer quotes 0.30 EUR per kilometre.', go: BUILD, ok: x => ran(x, e => (e.steps || []).some(s => s.tk === 'Documents') && /0[.,]30/.test(e.reply)) },
       { t: 'Outside the policy: "not covered"', d: 'Ask something the policies do not cover, for example the canteen menu.', go: BUILD, ok: x => ran(x, e => (e.steps || []).some(s => s.tk === 'Documents') && /not covered/i.test(e.reply)) },
@@ -254,7 +254,7 @@
       a1: ['S4H_BUSINESS_PARTNER', 'S4H_SALES_ORDER'], a2: ['S4H_MATERIAL_STOCK'], a3: ['S4H_PURCHASE_REQUISITION'], a4: ['S4H_MATERIAL_STOCK', 'S4H_PURCHASE_REQUISITION'], a5: ['SFSF_TIME_OFF'], a6: ['S4H_AP_OPEN_ITEMS'], a7: [], a8: ['S4H_MAINTENANCE_ORDER', 'S4H_MATERIAL_STOCK', 'S4H_PURCHASE_REQUISITION'], a9: ['S4H_MATERIAL_STOCK', 'SUPPLIER_LEAD_TIMES_MCP'], a10: ['S4H_MATERIAL_STOCK', 'S4H_PURCHASE_REQUISITION'] };
     Object.entries(D).forEach(([k, l]) => { const it = PR.items['joule-' + k]; if (!it) return;
       it.use = [['Joule project', `${m('Joule Practice')} (one project for all S1 to S10 and A1 to A10)`], ['Destinations', l.length ? l.map(m).join(', ') + ' (cockpit Build-Dev › Connectivity › Destinations; action projects start from OData Destinations › the same name)' : 'none for this one'],
-        ...(k === 's8' || k === 'a7' ? [['Process to run', `the deployed badge process ${m('SendEmailToSecurity')} from the tutorial "Consume an Automated Process in a Joule Skill", or a process of your own`]] : []),
-        ...(k === 's10' || k === 'a5' ? [['Document analysis', `${m('hr-policies')}: create it once in Control Tower › Document Grounding (it reads the practice policies: leave, travel, code of conduct) and wait for Ready; A5 reuses it`]] : [])]; });
+        ...(k === 's8' || k === 'a7' ? [['Process to run', `${m('RequestBuildingBadge')} in the process project ${m('BuildingBadgeRequests')}: one required input EmployeeID and an email to facilities@example.com, released, deployed to Joule-Practice and published to the library (S8 builds it; A7 reuses S8). Any other deployed and published process works too`]] : []),
+        ...(k === 's10' || k === 'a5' ? [['Document analysis', `${m('hr-policies')}: create it once in Control Tower › Document Grounding with AI Core destination ${m('AICORE_DOC_GROUNDING')} and object store destination ${m('POLICY_DOCS_S3')} (it reads the practice policies: leave, travel, code of conduct) and wait for Completed; A5 reuses it`]] : [])]; });
   })();
 })();

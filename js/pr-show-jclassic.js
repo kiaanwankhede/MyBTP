@@ -223,7 +223,7 @@
       { at: '#jsDest', n: 'The step needs a <b>destination variable</b>: at deployment it is set to a destination of the environment.' },
       ...newDestVar('S4HANA_MOCK', 'BusinessPartner API'),
       sideTab('Input', '<b>Input</b>: the inputs of the action...'), ...bindJ(pf('FirstName'), 'Skill Inputs', 'FirstName', '...FirstName: its icon opens the skill content...', '...the skill input <b>FirstName</b>.'),
-      { at: '#jsIn0', n: 'Its value is now ${Skill Inputs › FirstName}. $filter and $top stay empty: the condition of the action does the filtering.' },
+      { at: '#jsIn0', n: 'Its value is now ${Skill Inputs › FirstName}. The query options ($top, $filter, $select) stay empty: the condition of the action does the filtering.' },
       sideTab('Output', '<b>Output</b>: <b>results</b> is the whole list; BusinessPartner, FirstName and LastName are the fields of one record.'),
       closeSide, { click: '.js-end', n: 'The <b>End</b>: the skill outputs get their values here...', after: 700 },
       ...bindJ(pf('Employees'), N_LIST, 'results', '...Employees: its icon...', `...<b>results</b> of the action step, the whole list.`), saveJ()],
@@ -539,7 +539,7 @@
   const TRK = 'Track Shipment'; const DLY = 'Get Delayed Shipments'; const CRS = 'Create Shipment'; const LOG = 'Agent for Logistics';
   const SHIP = '91001001LE';
   const cjArt = art => artH(CJP, art);
-  const txt = el => el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+  const txt = el => el ? ((el.innerText || '').trim() ? el.innerText : el.textContent).replace(/\s+/g, ' ').trim() : ''; // innerText keeps a space for <br>
   const navIt = h => () => document.querySelector(`#sidenav [data-href="${h}"]`);
   const ctRow = t => () => [...document.querySelectorAll('ui5-table-row')].find(r => vis(r) && r.textContent.includes(t));
   // the formula editor of a field: its icon › Apply a formula; text is typed, skill content is chosen on the left and lands at the cursor
@@ -903,4 +903,8 @@
       { at: lastMsg('.msg.a'), n: `Joule in the site answered with your deployed ${LOG}: the shipment from GTT. SAP's own page for this part is still a placeholder; this is the closest flow.` }],
   };
 
+  // the helpers, for the challenge demos S1-S10 and A1-A10 (pr-show-jchal.js)
+  PR.SH.jc = { D, f, ok, row, tab, w8, vis, CT, env, envH, ctDest, addCtDest, PP, PPH, PAH, mbType, mbChip, ACT, actP, actH, newActProj, aaCk, aaAll, acLi, acTab, acCk, acOpen, tIn, tBody, tRun, relPub,
+    PJ, PJH, newJProj, newJArt, sideTab, closeSide, saveJ, trigSw, setSw, pRow, pCk, plusEnd, tileJ, browseAct, newDestVar, pf, cItem, bindJ, releaseJ, deployJ, deployJ0, launchJ, ask, lastMsg,
+    artH, agentOn, skillCk, txt, fxJ, jfType, jfTok, jfDone, jfRes, bindL, testJ, yes, jtEv, brPlus, stepName, tSend, lastA, nodeMore, swOn, jaSave };
 })();

@@ -517,6 +517,12 @@
   SB.indexAnalysis = async (a, dest, t) => {
     const log = (x, ok, dt) => a.log.push({ t: x, at: t + (dt || 0), ok });
     a.log = [a.log[0], { t: 'Checking Resource Group grounding status...', at: t + 2e3, ok: true }, { t: `Resource group ${a.rg || 'grounding'} is provisioned.`, at: t + 3e3, ok: true }];
+    // the practice policies of the Joule challenges (destination POLICY_DOCS_S3): MyBTP's own policy documents, already split into sections
+    if (dest && /acme-hr-policies/.test(dest.url || '')) {
+      const O = typeof LP !== 'undefined' && LP.orch; a.docs = ['leave-policy.pdf', 'travel-policy.pdf', 'code-of-conduct.pdf'].filter(n => O && O.DOCS && O.DOCS[n]); a.chunks = Object.fromEntries(a.docs.map(n => [n, O.DOCS[n]]));
+      log('1 Pipeline(s) found for resource group ' + (a.rg || 'grounding'), true, 4e3);
+      log(`Indexed ${a.docs.length} document(s) from bucket acme-hr-policies${a.docs.length ? ': ' + a.docs.join(', ') : ''}`, a.docs.length > 0, 5e3);
+      log('1 Pipeline status: COMPLETED', true, 6e3); a.status = a.docs.length ? 'Completed' : 'Error'; return; }
     const pr = Object.fromEntries(((dest && dest.props) || []).map(x => [x.k, x.v])); const f = (dest && dest.f) || {}; const bucket = pr.bucket;
     const K = BAS && BAS.awsKeys ? BAS.awsKeys() : {}; const k = K[f.clientId];
     if (!dest || !bucket || !k || k.secret !== f.clientSecret || k.bucket !== bucket) {

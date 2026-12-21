@@ -114,7 +114,7 @@
   const flat = (fields, pre = '') => (fields || []).flatMap(f => f.children && f.children.length ? flat(f.children, pre + f.key + '.') : [{ k: pre + f.key, t: f.type }]);
   const resultFields = ac => { const body = (ac.outputs[ac.out] || { body: [] }).body; const top = body.length === 1 && body[0].children && body[0].children.length ? (body[0].children.length === 1 && body[0].children[0].children ? body[0].children[0].children : body[0].children) : body; return flat(top); };
   const isListAct = ac => ((ac.outputs[ac.out] || { body: [] }).body).some(f => f.type === 'array' || (f.children || []).some(c => c.type === 'array'));
-  const actInputs = ac => [...ac.input.params.filter(x => !x.static && !x.key.startsWith('$')).map(x => ({ key: x.key, req: x.req, t: x.type })), ...ac.input.params.filter(x => x.key === '$filter' || x.key === '$top').map(x => ({ key: x.key, req: false, t: x.type })), ...flat(ac.input.body).map(f => ({ key: f.k, req: false, t: f.t }))];
+  const actInputs = ac => [...ac.input.params.filter(x => !x.static && !x.key.startsWith('$')).map(x => ({ key: x.key, req: x.req, t: x.type })), ...ac.input.params.filter(x => ['$top', '$filter', '$select'].includes(x.key)).map(x => ({ key: x.key, req: false, t: x.type })), ...flat(ac.input.body).map(f => ({ key: f.k, req: false, t: f.t }))];
   // Joule Studio lists the processes of the library: the latest version of a process project that was published to the library
   // (lobby › project › Versions › … › Publish to Library), not every released one
   const pubV = x => (x.versions || []).slice().reverse().find(v => v.pub);
@@ -420,7 +420,7 @@
     const draw = () => {
       d.innerHTML = `<ui5-message-strip design="Information" hide-close-button>${T[2]}</ui5-message-strip><div class="js-ph"><b>${T[0]}</b><span class="grow"></span><ui5-button id="jpAdd">${T[1]}</ui5-button></div>
         <div class="js-pg ${cols} head"><span>Name <i class="pe-req">*</i></span>${k === 'vars' ? '<span>Type <i class="pe-req">*</i></span><span>Initial Value</span>' : `<span>Identifier <i class="pe-req">*</i></span><span>Description <i class="pe-req">*</i></span>${k === 'outs' ? '<span>Type <i class="pe-req">*</i></span>' : ''}<span>Required</span>${k === 'outs' ? '<span>List</span>' : ''}`}<span></span></div>
-        ${rows.map((r, i) => `<div class="js-pg ${cols}"><ui5-input class="pName" data-i="${i}" value="${esc(r.name)}" placeholder="Name" ${r._t && !r.name.trim() ? 'value-state="Negative"' : ''}></ui5-input>${k === 'vars' ? `<ui5-select class="pType" data-i="${i}">${TYPES.map(t => `<ui5-option ${r.type === t ? 'selected' : ''}>${t}</ui5-option>`).join('')}</ui5-select><ui5-input class="pInit" data-i="${i}" value="${esc(r.init || '')}"></ui5-input>`
+        ${rows.map((r, i) => `<div class="js-pg ${cols}"><ui5-input class="pName" data-i="${i}" value="${esc(r.name)}" placeholder="Name" ${r._t && !r.name.trim() ? 'value-state="Negative"' : ''}></ui5-input>${k === 'vars' ? `<ui5-select class="pType" data-i="${i}">${TYPES.map(t => `<ui5-option value="${t}" ${r.type === t ? 'selected' : ''}>${t}</ui5-option>`).join('')}</ui5-select><ui5-input class="pInit" data-i="${i}" value="${esc(r.init || '')}"></ui5-input>`
           : `<ui5-input class="pId" data-i="${i}" value="${esc(r.ident || '')}" placeholder="Id"></ui5-input><ui5-input class="pDesc" data-i="${i}" value="${esc(r.desc || '')}" placeholder="Description" ${r._t && !String(r.desc || '').trim() ? 'value-state="Negative"' : ''}></ui5-input>${k === 'outs' ? `<ui5-select class="pType" data-i="${i}">${types.map(t => `<ui5-option value="${esc(t)}" ${r.type === t ? 'selected' : ''}>${esc(t)}</ui5-option>`).join('')}</ui5-select>` : ''}<ui5-checkbox class="pReq" data-i="${i}" ${r.req ? 'checked' : ''}></ui5-checkbox>${k === 'outs' ? `<ui5-checkbox class="pList" data-i="${i}" ${r.list ? 'checked' : ''}></ui5-checkbox>` : ''}`}<ui5-button design="Transparent" icon="delete" class="pDel" data-i="${i}" tooltip="Delete"></ui5-button></div>`).join('') || `<div class="js-empty"><b>No ${T[0].toLowerCase()} have been added yet.</b></div>`}
         <div id="jpErr" class="sb-err"></div><div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" id="jpApply">Apply</ui5-button><ui5-button design="Transparent" id="jpX">Cancel</ui5-button></div>`;
       const on = (c, ev, fn) => $$(c, d).forEach(el => el.addEventListener(ev, () => fn(rows[+el.dataset.i], el)));
@@ -742,15 +742,17 @@
       return fill(env, sl.cap, sl.ins, text, orch, out, conv);
     }
     const sel = ev(orch.kids, 'Scenario selection', 'split');
-    const sc0 = c => score(text, c.a.name, c.a.desc + ' ' + (c.a.ins || []).map(i => i.desc).join(' '));
+    // abbreviations an LLM reads as words: "I need a PR" is about a purchase requisition
+    const stx = String(text).replace(/\bPRs?\b/g, 'purchase requisition').replace(/\bPOs?\b/g, 'purchase order');
+    const sc0 = c => score(stx, c.a.name, c.a.desc + ' ' + (c.a.ins || []).map(i => i.desc).join(' '));
     // An agent that has a skill as a tool wraps it: the agent competes with the skill's score and wins a tie, so its instructions (confirmation, reasoning) apply.
-    const capScore = (c, d) => { let s = sc0(c); if (c.a.kind === 'Joule Agent' && d < 3) (c.a.tools || []).forEach(t => { const k = caps.find(x => x.a.id === t.ref); if (k && (t.kind === 'Joule Skill' || t.kind === 'Joule Agent')) s = Math.max(s, capScore(k, d + 1) + 0.5); else if (t.kind !== 'Calculator') s = Math.max(s, score(text, t.name, t.desc || '') + (t.kind === 'Documents' && docAnswer(t, text).hits.length ? 2 : 0)); }); return s; };
+    const capScore = (c, d) => { let s = sc0(c); if (c.a.kind === 'Joule Agent' && d < 3) (c.a.tools || []).forEach(t => { const k = caps.find(x => x.a.id === t.ref); if (k && (t.kind === 'Joule Skill' || t.kind === 'Joule Agent')) s = Math.max(s, capScore(k, d + 1) + 0.5); else if (t.kind !== 'Calculator') s = Math.max(s, score(stx, t.name, t.desc || '') + (t.kind === 'Documents' && docAnswer(t, text).hits.length ? 2 : 0)); }); return s; };
     // Words of the request that fit only one candidate (its texts, or those of its tools) decide between candidates that share the common
     // words, as an LLM reading the descriptions would: "policy" picks the agent about maintenance policies, not the one that checks orders.
     // They only order candidates that fit anyway (s >= 2), so they never turn an unrelated request into a match.
     const pool = caps.filter(c => c.a.kind !== 'Joule Skill' || c.a.direct !== false);
     const capTxt = (c, d) => `${c.a.name} ${c.a.desc || ''} ${(c.a.ins || []).map(i => i.desc || '').join(' ')}` + (c.a.kind === 'Joule Agent' && d < 3 ? (c.a.tools || []).map(t => { const k = caps.find(x => x.a.id === t.ref); return ' ' + (k && (t.kind === 'Joule Skill' || t.kind === 'Joule Agent') ? capTxt(k, d + 1) : `${t.name} ${t.desc || ''}`); }).join('') : '');
-    const txts = pool.map(c => capTxt(c, 0).toLowerCase()); const qw = [...new Set(words(text).map(w => stm(w).replace(/y$/, '')).filter(w => w.length > 3))];
+    const txts = pool.map(c => capTxt(c, 0).toLowerCase()); const qw = [...new Set(words(stx).map(w => stm(w).replace(/y$/, '')).filter(w => w.length > 3))];
     const own = i => qw.filter(w => txts[i].includes(w) && txts.filter(t => t.includes(w)).length === 1).length;
     const key = x => x.s + (x.s >= 2 ? x.b : 0);
     const ranked = pool.map((c, i) => ({ c, s: capScore(c, 0), b: pool.length > 1 ? 2 * own(i) : 0 })).sort((x, y) => key(y) - key(x));
@@ -867,7 +869,9 @@
     const cnt = {}; [...(a.tools || []), ...mcpTools].forEach(t => new Set(nameW(t)).forEach(w => { cnt[w] = (cnt[w] || 0) + 1; }));
     const hit = x => nameW(x.t).some(w => cnt[w] === 1 && tw.has(w));
     const verbs = (tx.toLowerCase().match(/\b(create|update|change|delete|cancel|raise|add|request|report|order|book|submit)\b/g) || []);
-    const writeIntent = verbs.length > 0 && sk.some(x => x.w && verbs.some(v => `${x.t.name} ${x.t.desc || ''}`.toLowerCase().includes(v)));
+    // "I need a PR for ..." asks for the change too: a wish (need, want, would like) that names what a write tool makes
+    const wish = /\b(need|want|would like|i'd like)\b/i.test(tx) && sk.some(x => { if (!x.w) return false; const obj = String(x.t.name).toLowerCase().replace(/\b(create|update|change|delete|cancel|raise|add|request|report|order|book|submit)\w*\b/g, ' ').replace(/\s+/g, ' ').trim(); return obj.length > 3 && tx.toLowerCase().includes(obj); });
+    const writeIntent = wish || (verbs.length > 0 && sk.some(x => x.w && verbs.some(v => `${x.t.name} ${x.t.desc || ''}`.toLowerCase().includes(v))));
     const strict = writeIntent && !/\b(if|when|unless|whether)\b/i.test(tx);
     const noIns = x => { if (x.t.kind !== 'Joule Skill') return false; const r2 = env.arts.find(y => y.id === x.t.ref); return !!r2 && !(r2.ins || []).some(i => i.req); };
     { const keep = sk.filter(x => x.w ? writeIntent || x.t.kind !== 'Joule Skill' : (x.t.kind === 'Documents' ? !strict && (hit(x) || !sk.some(y => y !== x && hit(y)) || ((docAnswer(x.t, text).hits[0] || {}).score || 0) >= 3) : (noIns(x) || strict) && x.t.kind !== 'Calculator' ? hit(x) : true)); sk.length = 0; keep.forEach(x => sk.push(x)); }
