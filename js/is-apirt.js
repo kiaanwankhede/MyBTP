@@ -149,7 +149,7 @@
   const tpl = (s, get) => String(s || '').replace(/\{([\w.\-]+)\}/g, (x, k) => { const v = get(k); return v === undefined || v === null ? '' : String(v); });
   const fault = (status, faultstring, errorcode, extra) => Object.assign({ status, faultstring, errorcode }, extra || {});
   const keyApps = () => { const out = (A().apps || []).map(a => ({ name: a.title || a.name, key: a.key, secret: a.secret, products: a.products || [], dev: a.dev || IS.me(), status: a.status || 'Approved' }));
-    const dh = IS.st().dh; if (dh && dh.subs) dh.subs.filter(s => s.apimProd && s.status === 'Active').forEach(s => out.push({ name: s.name, key: s.key, secret: s.secret, products: [s.apimProd], dev: IS.me(), status: 'Approved', sub: s.id })); return out; };
+    const dh = IS.st().dh; if (dh && dh.subs) dh.subs.filter(s => s.apimProd && s.status === 'Active').forEach(s => out.push({ name: s.name, key: s.key, secret: s.secret, products: s.apimProds || [s.apimProd], dev: s.dev || IS.me(), status: 'Approved', sub: s.id })); return out; };
   IS.apKeyApps = keyApps;
   const prodOf = (app, p) => (A().products || []).find(pr => app.products.includes(pr.name) && pr.published !== false && (pr.apis || []).includes(p.name));
   const b64u = s => btoa(unescape(encodeURIComponent(s))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');

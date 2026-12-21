@@ -4879,3 +4879,9 @@ body.sm-demo .pr-launch { display: none !important; }
 .bl-row.an-drill{cursor:pointer}.bl-row.an-drill:hover .bl-lab{color:#0064d9;text-decoration:underline}
 @media (max-width:1300px){.an-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:1000px){.an-grid{grid-template-columns:1fr}.an-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Integration Suite › Engage: applications and API products in the Developer Hub (is-apeng.js) */
+.amt-cred{display:grid;grid-template-columns:10rem 1fr;gap:.5rem;align-items:center;margin:.25rem 0}
+.amt-credv,.is-fv{display:flex;align-items:center;gap:.25rem;word-break:break-all;min-height:2rem}
+.dh-try{transition:none}.dh-try.on{border-color:#0064d9;box-shadow:0 0 0 1px #0064d9}.dh-tryp{margin-top:.625rem;border-top:1px solid #eee;padding-top:.625rem}
+.dh-card[data-kind="apim"]{border-left:3px solid #0064d9}
+#dhTryApp{width:20rem}
