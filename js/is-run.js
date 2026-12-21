@@ -243,6 +243,7 @@
     // headers that set MPL attributes (SAP Help "Headers and Exchange Properties Provided by the Integration Framework")
     msg.sender = x.h.SAP_Sender || (model.parts.find(p => p.kind === 's') || {}).name || ''; msg.receiver = x.h.SAP_Receiver || x.receiver || ''; msg.mtype = x.h.SAP_MessageType || ''; msg.appId = x.h.SAP_ApplicationID || ''; msg.custom = x.p.SAP_MessageProcessingLogCustomStatus || '';
     msg.dur = Math.max(5, x.clock) + Math.floor(Math.random() * 40); msg.end = new Date(t0 + msg.dur).toISOString();
+    msg.size = Math.max(String(req.body === undefined ? '' : req.body).length, String(x.body || '').length); // largest payload seen (Inspect: memory, temporary storage)
     if (!o.sim) { S2.msgs.unshift(msg); if (S2.msgs.length > 400) S2.msgs.length = 400; if (a.rt) { a.rt.last = msg.end; } save(); }
     return { msg, body: x.body, headers: x.h, props: x.p, code: msg.status === 'Completed' ? Number(x.h.CamelHttpResponseCode || 200) : (msg.code || 500), result, trace: msg.trace };
   }

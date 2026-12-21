@@ -143,6 +143,7 @@
     if (!w.tech.trim()) w.tech = techOf(w.name);
     if (!/^[A-Za-z0-9_.]+$/.test(w.tech)) return toast('The technical name can contain only letters, numbers, dots and underscores');
     if (!w.desc.trim()) return toast('Enter a short description');
+    const tagErr = IS.pkgTagCheck ? IS.pkgTagCheck(w) : ''; if (tagErr) return toast(tagErr);
     if (!p) { if (pkgs().some(x => x.tech === w.tech)) return toast('A package with this technical name already exists'); pkgs().push(w); IS.ui.newPkg = null; IS.ui.newTab = null; commit('Package saved'); go(H('design', 'integrations', w.id, 'artifacts')); return; }
     Object.assign(p, { name: w.name, desc: w.desc, version: w.version, vendor: w.vendor, overview: w.overview, docs: w.docs, tags: w.tags }); touch(p);
     IS.ui.pkgEdit = null; IS.ui.pkgW = null; commit('Package saved');
@@ -196,7 +197,7 @@
         { name: 'file', label: 'File', type: 'file', accept: '.json,.zip', req: true, show: v => v.how === 'upload', hint: 'An integration flow you downloaded before (JSON in this dummy; a real tenant uses .zip archives).' },
         { name: 'name', label: 'Name', req: true, validate: IS.nameCheck },
         { name: 'aid', label: 'ID', req: true, hint: 'Unique across the tenant. Filled from the name; spaces become underscores.', validate: x => /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(x) ? (IS.allArts().some(a => a.aid === x) ? 'An artifact with this ID already exists in the tenant' : '') : 'The ID can contain letters, numbers, underscores, dots and hyphens' },
-        { name: 'profile', label: 'Runtime Profile', type: 'select', placeholder: false, value: 'Cloud Integration', options: ['Cloud Integration', 'Edge Integration Cell'], show: v => v.how === 'create' },
+        { name: 'profile', label: 'Runtime Profile', type: 'select', placeholder: false, value: IS.defaultProfile ? IS.defaultProfile() : 'Cloud Integration', options: IS.runtimeProfiles ? IS.runtimeProfiles() : ['Cloud Integration', 'Edge Integration Cell'], show: v => v.how === 'create', hint: 'The target runtime. It decides which adapters and steps the editor offers. Tenant administrators enable profiles and set the default in Settings › Integrations.' },
         { name: 'desc', label: 'Description', type: 'textarea', rows: 2 },
         { name: 'snd', label: 'Sender', placeholder: 'SAP S/4HANA, SAP SuccessFactors, …', show: v => v.how === 'create', hint: 'Sender systems. Separate several with commas.' },
         { name: 'rcv', label: 'Receiver', placeholder: 'SAP S/4HANA, Salesforce, …', show: v => v.how === 'create', hint: 'Receiver systems. Separate several with commas.' },
@@ -219,7 +220,7 @@
   function metadata(p, a) {
     const edit = IS.canDesign() && p.mode === 'Editable';
     form({ title: TYPES[a.type][0] + ' Details', size: '', fields: [{ name: 'name', label: 'Name', value: a.name, req: true, validate: IS.nameCheck }, { name: 'aid', label: 'ID', type: 'readonly', value: a.aid }, { name: 'ver', label: 'Version', type: 'readonly', value: a.draft ? `Draft (based on ${a.version})` : a.version }, { name: 'desc', label: 'Description', type: 'textarea', rows: 3, value: a.desc },
-      ...(a.type === 'IntegrationFlow' ? [{ name: 'snd', label: 'Sender', value: (a.senders || []).join(', ') }, { name: 'rcv', label: 'Receiver', value: (a.receivers || []).join(', ') }, { name: 'prof', label: 'Runtime Profile', type: 'readonly', value: a.profile || 'Cloud Integration' }] : []),
+      ...(a.type === 'IntegrationFlow' ? [{ name: 'snd', label: 'Sender', value: (a.senders || []).join(', ') }, { name: 'rcv', label: 'Receiver', value: (a.receivers || []).join(', ') }, { name: 'prof', label: 'Runtime Profile', type: 'readonly', value: IS.profOf ? IS.profOf(a) : a.profile || 'Cloud Integration' }] : []),
       { name: 'cr', label: 'Created', type: 'readonly', value: `${a.by} · ${fmtDate(a.created)}` }, { name: 'ch', label: 'Modified', type: 'readonly', value: `${a.changedBy} · ${fmtDate(a.changed)}` }],
       submit: edit ? 'Save' : 'Close', onSubmit: v => { if (!edit) return; a.name = v.name; a.desc = v.desc; if (a.type === 'IntegrationFlow') { a.senders = v.snd.split(',').map(x => x.trim()).filter(Boolean); a.receivers = v.rcv.split(',').map(x => x.trim()).filter(Boolean); } touch(p, a); commit('Metadata saved'); } });
   }
@@ -261,7 +262,7 @@
     const mc = (k, label, opts) => `<div class="is-fr"><ui5-label show-colon>${label}</ui5-label>${edit ? `<ui5-multi-combobox data-tag="${k}" placeholder="Select">${opts.map(o => `<ui5-mcb-item text="${esc(o)}" ${(w.tags[k] || []).includes(o) ? 'selected' : ''}></ui5-mcb-item>`).join('')}</ui5-multi-combobox>` : `<span>${esc((w.tags[k] || []).join(', ') || '-')}</span>`}</div>`;
     const products = [...new Set(['SAP S/4HANA', 'SAP S/4HANA Cloud', 'SAP SuccessFactors Employee Central', 'SAP Ariba', 'SAP Concur', 'SAP Commerce Cloud', 'SAP Field Service Management', 'SAP Integration Suite', ...(w.tags.product || [])])];
     return `<div class="is-form" id="isPkTags"><div class="is-fr"><ui5-label show-colon>Keywords</ui5-label>${edit ? `<ui5-input data-tag="keywords" value="${esc(w.tags.keywords || '')}" placeholder="Comma-separated keywords"></ui5-input>` : `<span>${esc(w.tags.keywords || '-')}</span>`}</div>
-      ${mc('product', 'Product', products)}${mc('country', 'Country/Region', IS.TAGS.country)}${mc('industry', 'Industry', IS.TAGS.industry)}${mc('lob', 'Line of Business', IS.TAGS.lob)}</div>`;
+      ${mc('product', 'Product', products)}${mc('country', 'Country/Region', IS.TAGS.country)}${mc('industry', 'Industry', IS.TAGS.industry)}${mc('lob', 'Line of Business', IS.TAGS.lob)}${IS.customTagFields ? IS.customTagFields(w, edit) : ''}</div>`;
   }
 
   /* ---------- value mapping and script collection editors ---------- */

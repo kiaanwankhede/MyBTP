@@ -2137,6 +2137,94 @@ test('integration suite api management: proxy from URL, quota and assign message
   await p.locator('#apDbgStop').click(); await h.wait(400); await h.has('Session stopped');
 });
 
+async function isInspectSeed(p) { // a deployed flow that writes a local and a global data store with Required for JDBC, plus four messages
+  await p.evaluate(() => {
+    const st = IS.st(); const t = new Date().toISOString();
+    const pk = { id: 'pk_ins', name: 'Inspect Demo', tech: 'InspectDemo', desc: 'Flows for Inspect', version: '1.0.0', vendor: '', overview: '', mode: 'Editable', created: t, by: IS.me(), changed: t, changedBy: IS.me(), arts: [], docs: [], tags: { keywords: '', product: [], country: [], industry: [], lob: [] } };
+    st.pkgs.push(pk);
+    const a = IS.newArt(pk, { name: 'Order Persist', aid: 'Order_Persist', desc: 'Stores orders' }); const m = IS.tplModel('https-cm', 'Order Persist');
+    const ip = m.pools.find(x => x.kind === 'ip'); ip.trans = 'Required for JDBC';
+    [['Write order', 'OrderStore', 'Integration Flow'], ['Write audit', 'AuditGlobal', 'Global']].forEach(([name, ds, vis], i) => { const id = 'nw' + i; m.nodes[id] = { id, t: 'dsWrite', cfg: { name, ds, vis, entry: '${property.SAP_MessageProcessingLogID}' } }; ip.seq.splice(ip.seq.length - 1, 0, id); });
+    a.model = m; a.draft = false; a.rt = { status: 'Started', ver: '1.0.0', at: new Date(Date.now() - 3 * 3600e3).toISOString(), by: IS.me(), endpoint: IS.endpoint(a), snap: IS.mergeExt(a) };
+    for (let i = 0; i < 4; i++) IS.run(a, { body: JSON.stringify({ order: { id: i + 1 } }) });
+    save();
+  });
+}
+const toastText = p => p.evaluate(() => [...document.querySelectorAll('ui5-toast')].map(t => t.textContent).join(' '));
+test('integration suite inspect: resource tiles, database connections, top consumers, show messages', async (h, p) => {
+  await isSetup(h, p); await isInspectSeed(p);
+  await h.go('#/integration-suite/monitor/inspect'); await h.wait(800);
+  await h.has('Connections'); await h.has('Monitoring Storage'); await h.has('Temporary Storage'); await h.has('Integration Flows');
+  const lv = await p.evaluate(() => IS.inspectTiles().connections.lv);
+  await h.expect(lv === 'crit', 'two data store writes with Required for JDBC make the connections tile critical, got ' + lv);
+  await p.locator('#insRec').click(); await h.wait(500); await h.has('Database connections', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  await p.locator('#insT-connections').click(); await h.wait(800); await h.has('Database Connection Usage'); await h.has('Connection Attempts');
+  await p.locator('#insAgg').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'Maximum' }).filter({ visible: true }).last().click(); await h.wait(700);
+  await p.locator('#insMain .chart-svg').first().locator('path[data-ci]').last().click(); await h.wait(500);
+  const pop = (await p.locator('#insPop').innerText()).replace(/\s+/g, ' ');
+  await h.expect(/Critical/.test(pop) && /Failed/i.test(pop), 'bar popover shows the level and the failed attempts: ' + pop);
+  await p.locator('#insPop a.ins-act', { hasText: 'Inspect Top Consumers' }).click(); await h.wait(900);
+  await h.expect(/monitor\/inspect\/connections\/top/.test(p.url()), 'top consumers page'); await h.has('Order Persist');
+  await p.locator('#insHeat1 tbody tr').first().locator('td[data-ci]').last().click(); await h.wait(500);
+  await p.locator('#insCellPop a.ins-act', { hasText: 'Show Messages' }).click(); await h.wait(1200);
+  await h.expect(/messages/.test(p.url()) && /time=custom/.test(p.url()) && /art=Order_Persist/.test(p.url()), 'messages filtered by the flow and the hour: ' + p.url());
+  await h.has('Messages (4)');
+});
+test('integration suite settings: runtime profiles, PO system, custom tags, malware scanner, design guidelines', async (h, p) => {
+  await isSetup(h, p); await isInspectSeed(p);
+  await h.go('#/integration-suite/settings/integrations'); await h.wait(600); await h.has('Runtime Profiles'); await h.has('SAP Process Orchestration 7.5 SP31');
+  // runtime profiles: enable a PO profile, make Edge Integration Cell the default
+  await p.locator('#cisEdit').click(); await h.wait(400);
+  await p.locator('.cis-on[data-p="SAP Process Orchestration 7.5 SP31"]').click(); await h.wait(500);
+  await p.locator('.cis-def[value="Edge Integration Cell"]').click(); await h.wait(200); await p.locator('#cisSave').click(); await h.wait(500);
+  let s = await h.state(); await h.expect(s.is.ciset.prof.def === 'Edge Integration Cell' && s.is.ciset.prof.on['SAP Process Orchestration 7.5 SP31'] === true, 'profiles saved');
+  // PO system: saving creates the destination in the subaccount; the test needs a Cloud Connector mapping
+  await p.locator('#cisTabs a[data-k="system"]').click(); await h.wait(400); await p.locator('#cisSysAdd').click(); await h.wait(500);
+  await h.fill('name', 'PO75'); await h.fill('dAddr', 'https://po75-virtual:443'); await h.fill('dUser', 'PI_TECH'); await h.fill('dPw', 'Secret1!'); await h.fill('dPw2', 'Secret1!'); await h.ok('Save'); await h.wait(400);
+  await h.expect(await p.evaluate(() => (IS.access().sa.dests || []).some(d => d.name === 'PO_PO75_DIR' && d.proxy === 'OnPremise' && d.url === 'https://po75-virtual:443')), 'destination PO_PO75_DIR created');
+  await p.locator('#cisSysTest').click(); await h.wait(500); await h.has('not exposed in the Cloud Connector', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  // new flows get the default profile; a PO profile reports steps it doesn't support
+  await h.go('#/integration-suite/design/integrations/pk_ins/artifacts'); await h.wait(500);
+  if (await p.locator('#isPkEdit').count()) { await p.locator('#isPkEdit').click(); await h.wait(400); }
+  await p.locator('#isArtAdd').click(); await h.wait(300); await h.menu('Integration Flow'); await h.wait(400);
+  await h.expect((await h.dlg().locator('ui5-select[name="profile"]').evaluate(e => e.selectedOption && e.selectedOption.textContent.trim())) === 'Edge Integration Cell', 'default profile preselected');
+  await h.select('profile', 'SAP Process Orchestration 7.5 SP31'); await h.fill('name', 'PO Orders'); await h.wait(200); await h.ok('Add and Open in Editor'); await h.wait(900);
+  s = await h.state(); await h.expect(s.is.pkgs.find(x => x.id === 'pk_ins').arts.some(a => a.name === 'PO Orders' && a.profile === 'SAP Process Orchestration 7.5 SP31'), 'flow uses the PO profile');
+  const probs = await p.evaluate(() => { const a = IS.allArts().find(x => x.name === 'PO Orders'); const m = JSON.parse(JSON.stringify(a.model)); const ip = m.pools.find(x => x.kind === 'ip'); m.nodes.g1 = { id: 'g1', t: 'groovy', cfg: { name: 'Enrich', file: 'enrich.groovy', fn: 'processData' } }; m.res.script['enrich.groovy'] = 'def x = 1'; ip.seq.splice(1, 0, 'g1'); return IS.problems(m, a).map(x => x.msg); });
+  await h.expect(probs.some(x => x.includes("Groovy Script isn't supported by the runtime profile SAP Process Orchestration 7.5 SP31")), 'unsupported step reported: ' + probs.join(' | '));
+  // custom tag: mandatory, with permitted values; checked when a package is saved
+  await h.go('#/integration-suite/settings/integrations'); await h.wait(500); await p.locator('#cisTabs a[data-k="tags"]').click(); await h.wait(400);
+  await p.locator('#cisEdit').click(); await h.wait(400); await p.locator('#cisTagAdd').click(); await h.wait(400);
+  await p.locator('.cis-tn input').first().fill('Department'); await p.locator('.cis-tv input').first().fill('HR, Finance, Sales'); await p.locator('#cisSave').click(); await h.wait(500);
+  await h.go('#/integration-suite/design/integrations/pk_ins/tags'); await h.wait(500); if (await p.locator('#isPkEdit').count()) { await p.locator('#isPkEdit').click(); await h.wait(400); }
+  await p.locator('#isPkSave').click(); await h.wait(400); await h.expect((await toastText(p)).includes('mandatory tag Department'), 'mandatory tag checked');
+  await p.locator('ui5-combobox[data-tag="ct:Department"] input').fill('Marketing'); await h.wait(200); await p.locator('#isPkSave').click(); await h.wait(400); await h.expect((await toastText(p)).includes('not a permitted value'), 'permitted values checked');
+  await p.locator('ui5-combobox[data-tag="ct:Department"] input').fill('Finance'); await h.wait(200); await p.locator('#isPkSave').click(); await h.wait(600);
+  s = await h.state(); await h.expect(s.is.pkgs.find(x => x.id === 'pk_ins').tags['ct:Department'] === 'Finance', 'custom tag saved on the package');
+  // malware scanner: an upload with the EICAR test string is blocked
+  await h.go('#/integration-suite/settings/integrations'); await h.wait(500); await p.locator('#cisTabs a[data-k="malware"]').click(); await h.wait(400);
+  await p.locator('#cisEdit').click(); await h.wait(400); await p.locator('#cisMwSw').click(); await h.wait(400); await p.locator('#cisSave').click(); await h.wait(500);
+  await h.go('#/integration-suite/design/integrations/pk_ins/documents'); await h.wait(500); if (await p.locator('#isPkEdit').count()) { await p.locator('#isPkEdit').click(); await h.wait(400); }
+  await p.locator('#isDocAdd').click(); await h.wait(300); await h.menu('File');
+  await h.dlg().locator('ui5-file-uploader[name="f"] input[type="file"]').setInputFiles({ name: 'readme.txt', mimeType: 'text/plain', buffer: Buffer.from('Test file: EICAR-STANDARD-ANTIVIRUS-TEST-FILE') }); await h.wait(400);
+  await h.ok('Add'); await h.has('Malware detected in readme.txt', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  // design guidelines: deactivate one in Settings; run, analyse and skip in the editor
+  await h.go('#/integration-suite/settings/integrations'); await h.wait(500); await p.locator('#cisTabs a[data-k="dg"]').click(); await h.wait(400);
+  await p.locator('#cisEdit').click(); await h.wait(400); await p.locator('.cis-dg[data-id="names"]').click(); await h.wait(200); await p.locator('#cisSave').click(); await h.wait(500);
+  s = await h.state(); await h.expect(s.is.ciset.dg.names === false, 'guideline deactivated');
+  const art = s.is.pkgs.find(x => x.id === 'pk_ins').arts.find(a => a.aid === 'Order_Persist');
+  await h.go(`#/integration-suite/design/integrations/pk_ins/art/${art.id}`); await h.wait(700);
+  await p.locator('#ifShMax').click(); await h.wait(400); await p.locator('#ifSheetTabs a', { hasText: 'Design Guidelines' }).click(); await h.wait(400);
+  await p.locator('#ifDgRun').click(); await h.wait(600);
+  await h.has('Handle errors in an exception subprocess'); await h.hasNot('Give flow steps meaningful names');
+  await p.locator('tr[data-dg="esp"] a.if-dgan').click(); await h.wait(400); await h.has('No exception subprocess: Integration Process', 'dlg'); await p.keyboard.press('Escape'); await h.wait(300);
+  await p.locator('tr[data-dg="esp"] ui5-switch.if-dgskip').click(); await h.wait(400);
+  await h.fill('reason', 'Errors go back to the caller by design'); await h.check('ok'); await h.ok('Skip'); await h.wait(500);
+  s = await h.state(); const a2 = s.is.pkgs.find(x => x.id === 'pk_ins').arts.find(a => a.aid === 'Order_Persist');
+  await h.expect(a2.dgSkip && a2.dgSkip.esp && a2.dgSkip.esp.reason === 'Errors go back to the caller by design' && a2.dgLast.rows.some(r => r.id === 'trans' && r.app && r.ok), 'skip and last run stored');
+  await h.has('The integration flow complies with all applicable design guidelines.');
+});
+
 /* ---------- SAP HANA Cloud ---------- */
 async function dbxLogin(h, p) {
   await h.go('#/hana-cloud/instances/hana-genai'); await h.wait(600);

@@ -17,7 +17,7 @@
 
   /* ---------- templates ---------- */
   IS.tplModel = (key, name) => {
-    const m = { v: 1, nodes: {}, pools: [], parts: [], chans: [], res: { script: {}, xsd: {}, wsdl: {}, mmap: {}, xsl: {} }, ext: {}, cfg: { nsmap: '', mpl: 'Info', allowed: '', session: 'None', retEx: false } };
+    const m = { v: 1, nodes: {}, pools: [], parts: [], chans: [], res: { script: {}, xsd: {}, wsdl: {}, mmap: {}, xsl: {} }, ext: {}, cfg: { nsmap: '', mpl: 'All Events', allowed: '', session: 'None', retEx: false } };
     const snd = { id: nid('p'), kind: 's', name: 'Sender' }; const rcv = { id: nid('p'), kind: 'r', name: 'Receiver' };
     const ip = { id: nid('ip'), kind: 'ip', name: 'Integration Process', trans: 'Not Required', seq: [], esp: null };
     m.parts.push(snd, rcv); m.pools.push(ip);
@@ -71,6 +71,11 @@
     m.chans.filter(c => ['HTTPS', 'SOAP 1.x', 'SAP RM', 'IDoc', 'ProcessDirect', 'XI', 'AS2'].includes(c.adapter) && m.parts.some(p => p.id === c.from && p.kind === 's')).forEach(c => { const other = IS.allArts().find(x => x !== a && x.rt && x.model && x.model.chans.some(z => z.adapter === c.adapter && z.cfg.addr === c.cfg.addr && x.model.parts.some(p => p.id === z.from))); if (other && c.cfg.addr) err(`The address ${c.cfg.addr} is already used by the deployed integration flow ${other.name}`, { k: 'chan', id: c.id }, `${c.adapter} channel`); });
     const used = new Set((JSON.stringify(m.nodes) + JSON.stringify(m.chans)).match(/\{\{[A-Za-z0-9_.-]+\}\}/g) || []);
     [...used].map(x => x.slice(2, -2)).forEach(k => { if (!m.ext[k]) err(`Externalized parameter ${k} has no default value`, null, 'Integration Flow'); });
+    // runtime profile (Settings > Integrations > Runtime Profiles): unsupported components, disabled profile
+    const prof = (m.cfg && m.cfg.profile) || (a && a.profile) || 'Cloud Integration'; const caps = IS.profileCaps ? IS.profileCaps(prof) : null;
+    if (caps) { Object.values(m.nodes).forEach(n => { if (ST[n.t] && ST[n.t].shape === 'task' && !caps.steps.includes(n.t)) err(`${ST[n.t].l} isn't supported by the runtime profile ${prof}`, { k: 'node', id: n.id }, n.cfg.name); });
+      m.chans.forEach(c => { if (!caps.adapters.includes(c.adapter)) err(`The ${c.adapter} adapter isn't supported by the runtime profile ${prof}`, { k: 'chan', id: c.id }, `${c.adapter} channel`); }); }
+    if (IS.profileEnabled && !IS.profileEnabled(prof)) warn(`The runtime profile ${prof} is disabled in Settings › Integrations. Select an enabled profile on the Runtime Configuration tab.`, null, 'Integration Flow');
     return P;
   }
   IS.problems = problems;
@@ -268,7 +273,7 @@
     else if (s.k === 'part' && m.parts.find(x => x.id === s.id)) { const pt = m.parts.find(x => x.id === s.id); title = pt.kind === 's' ? 'Sender' : 'Receiver'; path = 'p.' + pt.id; tabs = [['General', NAMEF]]; }
     else if (s.k === 'pool' && m.pools.find(x => x.id === s.id)) { const pl = m.pools.find(x => x.id === s.id); title = pl.kind === 'ip' ? 'Integration Process' : 'Local Integration Process'; path = 'pool.' + pl.id; tabs = [['General', NAMEF], ['Processing', [{ k: 'trans', l: 'Transaction Handling', t: 'select', o: ['Not Required', 'Required for JDBC', 'Required for JMS'] }]]]; }
     else if (s.k === 'branch' && m.nodes[s.node]) { const r = m.nodes[s.node]; title = 'Route'; path = `b.${r.id}.${s.id}`; tabs = [['General', NAMEF], ['Processing', r.t === 'router' ? [{ k: 'etype', l: 'Expression Type', t: 'select', o: ['XML', 'Non-XML'] }, { k: 'cond', l: 'Condition', t: 'text', show: c => !c.def }, { k: 'def', l: 'Default Route', t: 'check' }] : [{ k: 'def', l: 'Default Branch', t: 'check' }]]]; }
-    else { U().ifSel = null; tabs = [['Runtime Configuration', [{ k: '_prof', t: 'info', html: kv([['Runtime Profile', esc(a.profile || 'Cloud Integration')]]) }, { k: 'nsmap', l: 'Namespace Mapping', t: 'text', ph: 'xmlns:ns0=https://example.com/order' }, { k: 'mpl', l: 'Message Processing Log', t: 'select', o: ['None', 'Info', 'Debug', 'Error'] }, { k: 'allowed', l: 'Allowed Header(s)', t: 'text', ph: 'Header1|Header2 or *' }, { k: 'session', l: 'HTTP Session Reuse', t: 'select', o: ['None', 'On Integration Flow', 'On Exchange'] }]], ['Error Configuration', [{ k: 'retEx', l: 'Return Exception to Sender', t: 'check' }, { k: '_h', t: 'info', html: '<p class="muted small">Not recommended: internal details of the runtime can be exposed. When deselected, the sender gets an error template with the message processing log ID.</p>' }]], ['References', 'refs'], ['Externalized Parameters', 'ext'], ['Problems', 'problems'], ['Deployment Status', 'deploy'], ['Design Guidelines', 'dg']]; }
+    else { U().ifSel = null; tabs = [['Runtime Configuration', [{ k: 'profile', l: 'Runtime Profile', t: 'select', o: IS.runtimeProfiles ? IS.runtimeProfiles(m.cfg.profile || IS.profOf(a)) : ['Cloud Integration', 'Edge Integration Cell'] }, { k: '_pw', t: 'info', html: profWarn(m, a) }, { k: 'nsmap', l: 'Namespace Mapping', t: 'text', ph: 'xmlns:ns0=https://example.com/order' }, { k: 'mpl', l: 'Message Processing Log', t: 'select', o: ['All Events', 'Error Events', 'No Logging'] }, { k: 'allowed', l: 'Allowed Header(s)', t: 'text', ph: 'Header1|Header2 or *' }, { k: 'session', l: 'HTTP Session Reuse', t: 'select', o: ['None', 'On Integration Flow', 'On Exchange'] }]], ['Error Configuration', [{ k: 'retEx', l: 'Return Exception to Sender', t: 'check' }, { k: '_h', t: 'info', html: '<p class="muted small">Not recommended: internal details of the runtime can be exposed. When deselected, the sender gets an error template with the message processing log ID.</p>' }]], ['References', 'refs'], ['Externalized Parameters', 'ext'], ['Problems', 'problems'], ['Deployment Status', 'deploy'], ['Design Guidelines', 'dg']]; }
     const tabNames = tabs.map(t => t[0]); let cur = U().sheetTab && tabNames.includes(U().sheetTab) ? U().sheetTab : tabNames[0];
     const cfg = target(m, path) || {};
     const t = tabs.find(x => x[0] === cur); let body = '';
@@ -300,23 +305,100 @@
   }
   function deployView(p, a) {
     const r = a.rt;
-    return r ? kv([['Runtime Profile', esc(a.profile || 'Cloud Integration')], ['Deployed By', esc(r.by)], ['Deployed On', fmtDate(r.at)], ['Deployment Status', 'Deployed'], ['Deployed Version', esc(r.ver)], ['Runtime Status', `<ui5-tag design="${r.status === 'Started' ? 'Positive' : r.status === 'Error' ? 'Negative' : 'Information'}" id="ifRtStatus">${esc(r.status)}</ui5-tag>`], ...(r.endpoint ? [['Endpoint', `<span class="mono small">${esc(r.endpoint)}</span>`]] : [])]) + (IS.pages['monitor/integrations'] ? `<p><a href="${H('monitor', 'integrations', 'content', a.aid)}" id="ifToMonitor">Navigate to Monitor Integration Content</a></p>` : '')
-      : kv([['Runtime Profile', esc(a.profile || 'Cloud Integration')], ['Deployment Status', 'Not Deployed']]);
+    return r ? kv([['Runtime Profile', esc(IS.profOf ? IS.profOf(a) : a.profile || 'Cloud Integration')], ['Deployed By', esc(r.by)], ['Deployed On', fmtDate(r.at)], ['Deployment Status', 'Deployed'], ['Deployed Version', esc(r.ver)], ['Runtime Status', `<ui5-tag design="${r.status === 'Started' ? 'Positive' : r.status === 'Error' ? 'Negative' : 'Information'}" id="ifRtStatus">${esc(r.status)}</ui5-tag>`], ...(r.endpoint ? [['Endpoint', `<span class="mono small">${esc(r.endpoint)}</span>`]] : [])]) + (IS.pages['monitor/integrations'] ? `<p><a href="${H('monitor', 'integrations', 'content', a.aid)}" id="ifToMonitor">Navigate to Monitor Integration Content</a></p>` : '')
+      : kv([['Runtime Profile', esc(IS.profOf ? IS.profOf(a) : a.profile || 'Cloud Integration')], ['Deployment Status', 'Not Deployed']]);
   }
-  const DG = [['Guideline: Keep readability in mind', 'Low', m => Object.keys(m.nodes).length <= 25, 'Split integration flows with more than 25 steps into local integration processes or several flows (ProcessDirect).'],
-    ['Guideline: Use exception subprocesses', 'Medium', m => m.pools.filter(p => p.kind === 'ip').every(p => p.esp), 'Add an exception subprocess to handle errors in each integration process.'],
-    ['Guideline: Don\'t use deprecated authentication', 'High', m => !m.chans.some(c => c.cfg.authn === 'Basic' && !c.cfg.cred), 'Basic authentication needs a deployed User Credentials artifact.'],
-    ['Guideline: Name your steps', 'Low', m => !Object.values(m.nodes).some(n => ST[n.t].shape === 'task' && n.cfg.name === ST[n.t].l), 'Give steps meaningful names instead of the default names.'],
-    ['Guideline: Return no exception details to sender', 'High', m => !m.cfg.retEx, 'Keep Return Exception to Sender deselected.']];
+  const profWarn = (m, a) => { const pr = m.cfg.profile || IS.profOf(a); return IS.profileEnabled && !IS.profileEnabled(pr) ? `<ui5-message-strip design="Critical" hide-close-button id="ifProfOff">The runtime profile ${esc(pr)} is disabled in Settings › Integrations › Runtime Profiles. Select an enabled profile.</ui5-message-strip>` : ''; };
+
+  /* ---------- design guidelines ----------
+     SAP Help "Design Guidelines" (Settings › Integrations), "Design Guidelines View", "Integration Flow Design Guidelines".
+     Each guideline: app(m) = applicable to this flow, check(m) = { ok, exp (expected), act (actual) } for Analyse. */
+  const tasksOf = m => Object.values(m.nodes).filter(n => ST[n.t] && ST[n.t].shape === 'task' && findSeq(m, n.id));
+  const rcvCh = m => m.chans.filter(c => m.parts.some(p => p.id === c.to));
+  const sndCh = m => m.chans.filter(c => m.parts.some(p => p.id === c.from));
+  const scriptsOf = m => tasksOf(m).filter(n => ST[n.t].script);
+  const scriptSrc = (m, n) => { const f = String(n.cfg.file || ''); return f.startsWith('global:') ? '' : String((m.res.script || {})[f] || ''); };
+  const addrOf = (m, c) => String(c.cfg.addr || c.cfg.url || '').replace(/\{\{([^}]+)\}\}/g, (x, k) => (m.ext[k] || {}).def || x);
+  const chName = (m, c) => { const p = m.parts.find(x => x.id === c.to || x.id === c.from); return p ? `${p.name} (${c.adapter})` : c.adapter; };
+  const nNames = list => list.map(n => n.cfg.name).join(', ');
+  const DB_STEPS = ['dsWrite', 'dsGet', 'dsSelect', 'dsDelete', 'writeVars', 'persist', 'aggregator', 'idemCall'];
+  const R = (ok, exp, act) => ({ ok: !!ok, exp, act });
+  const pw = c => /Basic|Password/.test(c.cfg.authn || '');
+  IS.DG = [
+    { id: 'steps', cat: 'Keep Readability in Mind', name: 'Limit the number of steps in an integration flow', sev: 'Low', tip: 'More than 25 flow steps make a flow hard to read and to change. Move parts into local integration processes, or split the flow into several flows that call each other with ProcessDirect.',
+      app: () => true, check: m => { const n = tasksOf(m).length; return R(n <= 25, 'At most 25 flow steps', `${n} flow steps`); } },
+    { id: 'names', cat: 'Keep Readability in Mind', name: 'Give flow steps meaningful names', sev: 'Low', tip: 'Rename steps that still have their default name, for example Content Modifier, so that others see what each step does without opening it.',
+      app: m => tasksOf(m).length > 0, check: m => { const d = tasksOf(m).filter(n => n.cfg.name === ST[n.t].l || (n.cfg.type && n.cfg.name === n.cfg.type)); return R(!d.length, 'Every step has a name that says what it does', d.length ? `Default names: ${nNames(d)}` : 'All steps have their own names'); } },
+    { id: 'esp', cat: 'Handle Errors Gracefully', name: 'Handle errors in an exception subprocess', sev: 'Medium', tip: 'Add an exception subprocess to each integration process, so that errors are caught and handled in a controlled way, for example logged, answered with an error message or sent to an alert channel.',
+      app: m => m.pools.some(p => p.kind === 'ip'), check: m => { const miss = m.pools.filter(p => p.kind === 'ip' && !p.esp); return R(!miss.length, 'An exception subprocess in every integration process', miss.length ? `No exception subprocess: ${miss.map(p => p.name).join(', ')}` : 'Every integration process has one'); } },
+    { id: 'retex', cat: 'Apply the Highest Security Standards', name: 'Return no exception details to the sender', sev: 'High', tip: 'Deselect Return Exception to Sender on the Error Configuration tab. The sender then gets an error template with the message processing log ID instead of internal details of the runtime.',
+      app: m => sndCh(m).length > 0, check: m => R(!m.cfg.retEx, 'Return Exception to Sender: deselected', `Return Exception to Sender: ${m.cfg.retEx ? 'selected' : 'deselected'}`) },
+    { id: 'cred', cat: 'Apply the Highest Security Standards', name: 'Keep passwords in User Credentials artifacts', sev: 'High', tip: 'A receiver channel that logs on with user and password needs the name of a deployed User Credentials artifact (Monitor › Security Material) in Credential Name. Never put a password into the flow itself.',
+      app: m => rcvCh(m).some(pw), check: m => { const bad = rcvCh(m).filter(c => pw(c) && !String(c.cfg.cred || '').trim()); return R(!bad.length, 'A credential name in every channel with user and password authentication', bad.length ? `No credential name: ${bad.map(c => chName(m, c)).join(', ')}` : 'Every such channel names a credential'); } },
+    { id: 'https', cat: 'Apply the Highest Security Standards', name: 'Call receivers on the internet over HTTPS', sev: 'High', tip: 'Use https:// addresses for receivers on the internet, so that messages are encrypted in transit. http:// is fine only for on-premise systems reached through the Cloud Connector (Proxy Type On-Premise).',
+      app: m => rcvCh(m).some(c => /^https?:\/\//i.test(addrOf(m, c)) && c.cfg.proxy !== 'On-Premise'), check: m => { const bad = rcvCh(m).filter(c => /^http:\/\//i.test(addrOf(m, c)) && c.cfg.proxy !== 'On-Premise'); return R(!bad.length, 'https:// addresses for receivers on the internet', bad.length ? `http:// used by: ${bad.map(c => `${chName(m, c)} ${addrOf(m, c)}`).join(', ')}` : 'All internet receivers use https://'); } },
+    { id: 'csrf', cat: 'Apply the Highest Security Standards', name: 'Keep CSRF protection on for HTTPS senders', sev: 'Medium', tip: 'Select CSRF Protected in HTTPS sender channels. Callers then fetch an X-CSRF-Token first (GET with the header X-CSRF-Token: Fetch), which protects the endpoint against cross-site request forgery.',
+      app: m => sndCh(m).some(c => c.adapter === 'HTTPS'), check: m => { const bad = sndCh(m).filter(c => c.adapter === 'HTTPS' && c.cfg.csrf === false); return R(!bad.length, 'CSRF Protected: selected', bad.length ? `CSRF Protected deselected: ${bad.map(c => chName(m, c)).join(', ')}` : 'CSRF Protected is selected'); } },
+    { id: 'headers', cat: 'Apply the Highest Security Standards', name: 'Allow only the headers you need', sev: 'Medium', tip: 'Avoid the wildcard * in Allowed Header(s) on the Runtime Configuration tab. List the headers the flow needs, separated by |, so that no unwanted headers are processed.',
+      app: m => !!String(m.cfg.allowed || '').trim(), check: m => R(!String(m.cfg.allowed).split('|').some(h => h.trim() === '*'), 'Named headers, for example SAP_ApplicationID|Accept', `Allowed Header(s): ${m.cfg.allowed}`) },
+    { id: 'trans', cat: 'Run an Integration Flow Under Well-Defined Boundary Conditions', name: 'Use transaction handling only where it is needed', sev: 'Medium', tip: 'An open transaction holds a database connection (JDBC) or a JMS session for as long as the process runs. Choose Required for JDBC only with data store, variable, persist or aggregator steps, Required for JMS only with JMS adapters, and Not Required otherwise.',
+      app: m => m.pools.some(p => p.trans && p.trans !== 'Not Required'), check: m => { const db = Object.values(m.nodes).some(n => DB_STEPS.includes(n.t)); const jms = m.chans.some(c => c.adapter === 'JMS'); const bad = m.pools.filter(p => (p.trans === 'Required for JDBC' && !db) || (p.trans === 'Required for JMS' && !jms)); return R(!bad.length, 'Transaction handling only with steps or adapters that need it', bad.length ? bad.map(p => `${p.name}: ${p.trans} without ${p.trans === 'Required for JMS' ? 'a JMS adapter' : 'a database step'}`).join('; ') : 'Transaction handling fits the steps'); } },
+    { id: 'timeout', cat: 'Run an Integration Flow Under Well-Defined Boundary Conditions', name: 'Limit how long the flow waits for receivers', sev: 'Low', tip: 'Keep Timeout (in ms) of receiver channels at 300000 (5 minutes) or less, so that a slow receiver can\'t block the worker threads of the tenant.',
+      app: m => rcvCh(m).some(c => c.cfg.timeout !== undefined && c.cfg.timeout !== ''), check: m => { const bad = rcvCh(m).filter(c => c.cfg.timeout !== undefined && c.cfg.timeout !== '' && !(+c.cfg.timeout > 0 && +c.cfg.timeout <= 300000)); return R(!bad.length, 'Timeout (in ms) from 1 to 300000', bad.length ? bad.map(c => `${chName(m, c)}: ${c.cfg.timeout} ms`).join(', ') : 'All timeouts are within the limit'); } },
+    { id: 'extaddr', cat: 'Relax Dependencies to External Components', name: 'Externalize the addresses of receivers', sev: 'Low', tip: 'Externalize the address of each receiver channel (Externalize icon next to the field), so that it can be set per tenant with Configure, without editing the flow.',
+      app: m => rcvCh(m).some(c => c.cfg.addr || c.cfg.url), check: m => { const bad = rcvCh(m).filter(c => (c.cfg.addr || c.cfg.url) && !/^\{\{.+\}\}$/.test(String(c.cfg.addr || c.cfg.url))); return R(!bad.length, 'Addresses as externalized parameters, for example {{Receiver_Address}}', bad.length ? `Fixed address: ${bad.map(c => chName(m, c)).join(', ')}` : 'All receiver addresses are externalized'); } },
+    { id: 'scripts', cat: 'Use Scripting Appropriately', name: 'Prefer standard steps to scripts', sev: 'Low', tip: 'Scripts are harder to maintain and to test than standard steps. Use a Content Modifier, a converter or a mapping where you can, and keep to at most 3 script steps.',
+      app: m => scriptsOf(m).length > 0, check: m => { const n = scriptsOf(m).length; return R(n <= 3, 'At most 3 script steps', `${n} script steps`); } },
+    { id: 'scriptlog', cat: 'Use Scripting Appropriately', name: 'Don\'t write payloads to the log in scripts', sev: 'Medium', tip: 'messageLog.addAttachmentAsString stores the message body with the message processing log: it fills the monitoring storage and can expose personal data. Remove it, or set the log level Trace for a short time instead.',
+      app: m => scriptsOf(m).length > 0, check: m => { const bad = scriptsOf(m).filter(n => /addAttachmentAsString/.test(scriptSrc(m, n))); return R(!bad.length, 'No payload attachments in the message processing log', bad.length ? `addAttachmentAsString in: ${nNames(bad)}` : 'No script writes the payload to the log'); } },
+  ];
+  const dgOn = g => !IS.dgActive || IS.dgActive(g.id);
+  const dgEmit = (act, a, o) => { if (window.PR) PR.emit('is-dg', Object.assign({ act, art: a.name, aid: a.aid }, o || {})); };
+  function dgRun(m, a) {
+    const rows = IS.DG.filter(dgOn).map(g => { const app = !!g.app(m); const r = app ? g.check(m) : null; return { id: g.id, app, ok: r ? r.ok : null, exp: r ? r.exp : '', act: r ? r.act : '' }; });
+    a.dgLast = { at: now(), by: IS.me(), ver: a.version + (a.draft ? ' (Draft)' : ''), rows }; U().dgRan = a.id;
+    const skip = a.dgSkip || {}; dgEmit('run', a, { applicable: rows.filter(r => r.app).map(r => r.id), notCompliant: rows.filter(r => r.app && !r.ok && !skip[r.id]).map(r => r.id) });
+    commit('Design guidelines executed');
+  }
+  function dgAnalyse(a, g, r) {
+    dgEmit('analyse', a, { id: g.id });
+    infoDlg(`Analysis: ${g.name}`, `${kv([['Category', esc(g.cat)], ['Severity', esc(g.sev)], ['Expected', esc(r.exp)], ['Actual', `<b>${esc(r.act)}</b>`]])}<h4>How to comply</h4><p id="ifDgTip">${esc(g.tip)}</p><p class="muted small">Change the integration flow and choose Execute Guidelines again, or skip the guideline with a reason (Skipped Status).</p>`);
+  }
+  function dgSkipDlg(a, g) {
+    const s = (a.dgSkip || {})[g.id]; render(); // the switch keeps the stored state until the dialog is confirmed
+    if (!s) form({ title: 'Skip Design Guideline', size: 'sm', intro: `Skip <b>${esc(g.name)}</b> for the integration flow ${esc(a.name)}. The compliance report shows the skip, your reason and your user.`,
+      fields: [{ name: 'reason', label: 'Reason', type: 'textarea', rows: 3, req: true }, { name: 'ok', label: 'I confirm that this integration flow doesn\'t need to comply with this design guideline.', type: 'checkbox' }], submit: 'Skip',
+      onSubmit: v => { if (!String(v.reason || '').trim()) return 'Enter a reason.'; if (!v.ok) return 'Give your consent to skip the design guideline.'; a.dgSkip = a.dgSkip || {}; a.dgSkip[g.id] = { reason: v.reason.trim(), by: IS.me(), at: now() }; dgEmit('skip', a, { id: g.id }); commit('Design guideline skipped'); return undefined; } });
+    else form({ title: 'Revert Skip', size: 'sm', intro: `Apply <b>${esc(g.name)}</b> to ${esc(a.name)} again. ${esc(s.by)} skipped it on ${esc(fmtDate(s.at))}: ${esc(s.reason)}`,
+      fields: [{ name: 'ok', label: 'I confirm that the design guideline applies to this integration flow again.', type: 'checkbox' }], submit: 'Revert',
+      onSubmit: v => { if (!v.ok) return 'Give your consent to revert the skip.'; delete a.dgSkip[g.id]; dgEmit('revert', a, { id: g.id }); commit('Skip reverted'); return undefined; } });
+  }
+  function dgReport(a) {
+    const L = a.dgLast; if (!L) return; const skip = a.dgSkip || {}; const q = v => `"${String(v === undefined || v === null ? '' : v).replace(/"/g, '""')}"`;
+    const lines = [['Integration Flow', a.name], ['ID', a.aid], ['Version', L.ver], ['Executed On', L.at], ['Executed By', L.by], [], ['Design Guideline', 'Category', 'Severity', 'Applicability', 'Compliance', 'Skipped', 'Reason for Skipping', 'Skipped By', 'Expected', 'Actual']];
+    L.rows.forEach(r => { const g = IS.DG.find(x => x.id === r.id); if (!g) return; const s = skip[r.id]; lines.push([g.name, g.cat, g.sev, r.app ? 'Applicable' : 'Not Applicable', r.app ? (r.ok ? 'Compliant' : 'Not Compliant') : '', r.app && !r.ok ? (s ? 'Yes' : 'No') : '', s ? s.reason : '', s ? s.by : '', r.exp, r.act]); });
+    const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([lines.map(l => l.map(q).join(',')).join('\n')], { type: 'text/csv' })); el.download = `${a.aid}_DesignGuidelinesReport.csv`; el.click();
+    dgEmit('report', a); toast('Compliance report downloaded');
+  }
   function dgView(m, a) {
-    const ran = U().dgRan === a.id;
-    return `<div class="is-ctb"><ui5-button design="Emphasized" id="ifDgRun" data-cb="${cb(() => { U().dgRan = a.id; render(); })}">Execute Guidelines</ui5-button></div>${ran ? `<table class="is-tbl" id="ifDgTbl"><tr><th>Design Guideline</th><th>Severity</th><th>Applicability</th><th>Compliance</th><th>Action</th></tr>${DG.map(([n, sv, f, tip]) => { const ok = f(m); return `<tr><td>${esc(n)}</td><td>${sv}</td><td>Applicable</td><td><ui5-tag design="${ok ? 'Positive' : 'Negative'}">${ok ? 'Compliant' : 'Not Compliant'}</ui5-tag></td><td class="small">${ok ? '' : esc(tip)}</td></tr>`; }).join('')}</table>` : '<p class="muted">Choose Execute Guidelines to check the integration flow against the design guidelines enabled in your tenant.</p>'}`;
+    const act = IS.DG.filter(dgOn); const L = a.dgLast; const skip = a.dgSkip || {};
+    const bar = `<div class="is-ctb"><ui5-button design="Emphasized" id="ifDgRun" ${act.length ? '' : 'disabled'} data-cb="${cb(() => dgRun(m, a))}">Execute Guidelines</ui5-button><ui5-button design="Transparent" icon="download" id="ifDgReport" ${L ? '' : 'disabled'} data-cb="${cb(() => dgReport(a))}">Download Report</ui5-button><span class="grow"></span>${L ? `<span class="muted small" id="ifDgLast">Last run ${esc(fmtDate(L.at))} by ${esc(L.by)} (version ${esc(L.ver)})</span>` : ''}</div>`;
+    if (!act.length) return `${bar}<p class="muted" id="ifDgNone">No design guidelines are active in this tenant. A tenant administrator activates them in Settings › Integrations › Design Guidelines.</p>`;
+    if (!L) return `${bar}<p class="muted">Choose Execute Guidelines to check the integration flow against the ${act.length} design guidelines that are active in your tenant. Only the guidelines that apply to this flow are checked.</p>`;
+    const rows = L.rows.filter(r => IS.DG.some(g => g.id === r.id)); const appl = rows.filter(r => r.app); const bad = appl.filter(r => !r.ok); const open = bad.filter(r => !skip[r.id]);
+    const sum = `<ui5-message-strip design="${open.length ? 'Negative' : 'Positive'}" hide-close-button id="ifDgSum">${open.length ? `${plural(open.length, 'applicable design guideline')} ${open.length === 1 ? 'is' : 'are'} not compliant.` : 'The integration flow complies with all applicable design guidelines.'} ${appl.length} of ${rows.length} applicable, ${appl.length - bad.length} compliant${bad.length - open.length ? `, ${bad.length - open.length} skipped` : ''}.</ui5-message-strip>`;
+    const row = r => { const g = IS.DG.find(x => x.id === r.id); const s = skip[r.id]; const nc = r.app && !r.ok;
+      return `<tr data-dg="${r.id}"><td>${esc(g.name)}<div class="muted small">${esc(g.cat)}</div></td><td>${esc(g.sev)}</td><td>${r.app ? 'Applicable' : 'Not Applicable'}</td><td>${r.app ? `<ui5-tag design="${r.ok ? 'Positive' : 'Negative'}">${r.ok ? 'Compliant' : 'Not Compliant'}</ui5-tag>` : '-'}</td>
+        <td>${nc ? `<div class="if-dgsk"><ui5-switch class="if-dgskip" data-id="${r.id}" ${s ? 'checked' : ''} accessible-name="Skipped" data-cb="${cb(() => dgSkipDlg(a, g))}"></ui5-switch><span>${s ? 'Yes' : 'No'}</span>${s ? `<ui5-icon name="hint" class="if-dginfo" data-id="${r.id}" title="${esc(`Skipped by ${s.by} on ${fmtDate(s.at)}. Reason: ${s.reason}`)}" data-cb="${cb(() => infoDlg('Skipped Design Guideline', kv([['Design Guideline', esc(g.name)], ['Skipped By', esc(s.by)], ['Skipped On', esc(fmtDate(s.at))], ['Reason', esc(s.reason)]])))}"></ui5-icon>` : ''}</div>` : ''}</td>
+        <td>${nc ? `<a class="if-dgan" data-id="${r.id}" data-cb="${cb(() => dgAnalyse(a, g, r))}">Analyse</a>` : ''}</td></tr>`; };
+    return `${bar}${sum}<table class="is-tbl" id="ifDgTbl"><tr><th>Design Guideline</th><th>Severity</th><th>Applicability</th><th>Compliance</th><th>Skipped Status</th><th>Action</th></tr>${rows.map(row).join('')}</table>`;
   }
 
   /* ---------- page ---------- */
   IS.iflowPage = (p, a, ctx) => {
     const dev = IS.canDesign(); const editable = p.mode === 'Editable'; const edit = U().ifEdit === a.id;
     if (!a.model) a.model = IS.tplModel('empty', a.name);
+    const mc = a.model.cfg = a.model.cfg || {}; if (!mc.profile) mc.profile = a.profile || 'Cloud Integration'; if (!['All Events', 'Error Events', 'No Logging'].includes(mc.mpl)) mc.mpl = { None: 'No Logging', Error: 'Error Events' }[mc.mpl] || 'All Events';
     if (edit && (!U().ifW || U().ifWid !== a.id)) { U().ifW = clone(a.model); U().ifWid = a.id; }
     const m = edit ? U().ifW : a.model;
     const acts = edit ? B('Save', () => saveIflow(p, a, false), 'Emphasized', 'id="ifSave"') + B('Save as version', () => saveIflow(p, a, true), 'Transparent', 'id="ifSaveV"') + B('Deploy', () => { saveIflow(p, a, false, true); IS.deploy(p, a); }, 'Transparent', 'id="ifDeploy"') + B('Cancel', cancelEdit, 'Transparent', 'id="ifCancel"')
@@ -329,7 +411,7 @@
   };
   function cancelEdit() { const a = IS.art(U().ifEdit); const changed = a && U().ifW && JSON.stringify(U().ifW) !== JSON.stringify(a.model); const fin = () => { U().ifEdit = null; U().ifW = null; U().ifSel = null; U().place = null; U().conn = null; render(); }; if (changed) confirmDlg('Cancel', 'Discard your unsaved changes?', fin, 'Discard'); else fin(); }
   function saveIflow(p, a, asVersion, quiet) {
-    const fin = (v, c) => { a.model = clone(U().ifW); if (v) { a.version = v; a.versions.push({ v, at: now(), by: IS.me(), comment: c, model: clone(a.model) }); a.draft = false; } else a.draft = true; IS.touch(p, a); U().ifEdit = null; U().ifW = null; U().place = null; U().conn = null; if (quiet) save(); else commit(v ? `Version ${v} saved` : 'Integration flow saved'); };
+    const fin = (v, c) => { a.model = clone(U().ifW); if (a.model.cfg && a.model.cfg.profile) a.profile = a.model.cfg.profile; if (v) { a.version = v; a.versions.push({ v, at: now(), by: IS.me(), comment: c, model: clone(a.model) }); a.draft = false; } else a.draft = true; IS.touch(p, a); U().ifEdit = null; U().ifW = null; U().place = null; U().conn = null; if (quiet) save(); else commit(v ? `Version ${v} saved` : 'Integration flow saved'); };
     if (asVersion) form({ title: 'Save as Version', size: 'sm', fields: [{ name: 'v', label: 'Version', value: IS.bump(a.version), req: true, validate: x => /^\d+\.\d+\.\d+$/.test(x) ? (a.versions.some(z => z.v === x) ? 'This version already exists' : '') : 'Use the format major.minor.micro, for example 1.0.1' }, { name: 'c', label: 'Comment', type: 'textarea', rows: 2 }], submit: 'OK', onSubmit: v => fin(v.v, v.c) });
     else fin(null);
   }
