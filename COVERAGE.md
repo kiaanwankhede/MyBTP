@@ -151,6 +151,17 @@ Tests: `node tests/flows.js [filter]` (79 tests). The filter is any part of a te
 | Data Stores, Variables, Message Queues, Number Ranges, System Log Files, Message Locks, Designtime Artifact Locks | …/datastores, variables, queues, numberranges, logs, msglocks, artlocks | is-store.js | From SAP Help | Manage Stores, Access Logs, Manage Locks pages | – | integration suite monitor: trace… |
 | Integration flow simulation (start and end point on sequence flows, simulation input, simulation response, message content per flow) | editor | is-iflow.js | From SAP Help | Simulation of an Integration Flow | – | integration suite: iflow simulation… |
 
+## SAP Integration Suite (part 2b: API Management, Inspect, Settings)
+
+| Screen | Route | Code | Status | Sources | Compare | Test |
+|---|---|---|---|---|---|---|
+| Design › APIs: API proxies (from an API provider, a URL or the OData catalog), policy designer (flows, policy catalog, XML, scripts), revisions, products, policy templates; Configure › APIs (API providers, key value maps, certificates) | #/integration-suite/design/apis, …/configure/apis | is-apim.js | From SAP Help | API Management: API proxies, policies, products, policy templates, API providers, key value maps | – | integration suite api management |
+| API proxy runtime with its policies, Test › APIs (API Test Console), Debug viewer (transactions, policy steps, flow variables) | …/test/apis, …/design/apis/api/<name>/debug | is-apirt.js | From SAP Help | Test Console, Debug an API Proxy | – | integration suite api management |
+| Monitor › APIs analytics (traffic, errors, latency, top APIs and applications, custom reports) | #/integration-suite/monitor/apis | is-apian.js | From SAP Help | Analyze APIs | – | – |
+| Engage: API products in the Developer Hub, applications with key and secret, API reference with Try it out | #/integration-suite/devhub | is-apeng.js | From SAP Help | Developer Hub | – | practice: Integration Suite MCP |
+| Monitor › Inspect: resource tiles with Recommendations, usage pages (database connections, data store, transactions, monitoring storage, memory, temporary storage, content size, integration flows), top consumers with heat maps, per flow and per data store pages, custom time range | #/integration-suite/monitor/inspect/… | is-ciinsp.js | From SAP Help | Inspect (Cloud Integration operations) | – | integration suite inspect |
+| Settings › Integrations: Runtime Profiles, System (SAP Process Orchestration with destinations and Test Connection), Custom Tags, Malware Scanner, Design Guidelines (activate, export, import); flow editor: runtime profile, Design Guidelines view (Execute, Analyse, Skip, Download Report) | #/integration-suite/settings/integrations | is-cisettings.js, is-iflow.js | From SAP Help | Integration Settings, Runtime Profiles, Creating Custom Tags, Malware Scanner, Design Guidelines, Design Guidelines View | – | integration suite settings |
+
 ## SAP HANA Cloud: Cloud Central, Database Explorer, vector engine
 
 | Screen / feature | Route | File | Status | Sources |
@@ -172,7 +183,7 @@ Tests: `node tests/flows.js [filter]` (79 tests). The filter is any part of a te
 
 ## Not built yet
 
-- SAP Integration Suite part 2b (API Management, Settings, Inspect).
+- SAP Integration Suite: content transport settings.
 - Business Application Studio: Java runtime, Fiori generator, debugger, Storyboard and graphical CDS modeler, SQL console tab.
 - Database Explorer: the statement help side panel (Statement/Syntax, Tables and Views), groups, SQL debugger, graph viewer; HANA Cloud Central: alerts, plugins, data products, usage monitoring pages.
 - The on-premise Cloud Connector administration UI (to connect a new Cloud Connector yourself).

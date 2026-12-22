@@ -211,7 +211,8 @@
       drawBar(it, si, steps.length, steps[si]);
       await note(null, `<b>Part ${si + 1} of ${steps.length}: ${esc(steps[si].t)}</b>${sc.intro && sc.intro[si] ? `<p>${sc.intro[si]}</p>` : ''}`, 'step', 'Start');
       for (const a of (sc[si] || [])) { if (RUN.stop) return; await act(a); }
-      await sleep(600); { const r = PR.P.items[slug]; if (steps[si].manual && r && !r.done[si]) { r.done[si] = new Date().toISOString(); PR.saveP(); } } PR.check();
+      // manual steps, and optional steps the demo only shows, end done (as Mark as Done would)
+      await sleep(600); PR.check(); { const r = PR.P.items[slug]; if ((steps[si].manual || steps[si].optional) && r && !r.done[si]) { r.done[si] = new Date().toISOString(); PR.saveP(); } } PR.check();
     }
     if (!RUN.stop) { bub.className = 'sm-bub'; bub.innerHTML = `<div class="sm-n"><b>Done.</b> That was the whole tutorial. Press Start to do it yourself in your own MyBTP: Exit demo first; your own data comes back.</div><div class="sm-f"><span class="grow"></span><button class="sm-next" id="smEnd">Exit demo</button></div>`; top(bub);
       bub.style.left = (innerWidth - bub.offsetWidth) / 2 + 'px'; bub.style.top = '60px'; bub.querySelector('#smEnd').onclick = () => PR.showExit(); }

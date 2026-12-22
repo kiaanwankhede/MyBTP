@@ -2881,7 +2881,8 @@ test('practice: House price data, train.csv uploaded with the AWS CLI, secrets m
   await h.expect(await p.evaluate(ids => ids.every(id => S.ai.executions.find(e => e.id === id).status === 'COMPLETED'), [e1, e2]), 'both trainings completed');
   await term(`aws s3 ls s3://${B}/${P}/model/${e1}/housepricemodel/`);
   await h.expect(await p.evaluate(([B, P, id]) => !!AIC.os.get(B, P + '/model/' + id + '/housepricemodel/model.pkl'), [B, P, e1]), 'model.pkl in S3');
-  open = await prOpen(p, HD); await h.expect(open.length === 1 && /Understand/.test(open[0]), 'only the manual step open: ' + open);
+  // the optional schedule step stays open: this test makes no schedule (the launchpad's sample schedules no longer tick it)
+  open = await prOpen(p, HD); await h.expect(open.length === 2 && open.every(t => /Understand|\(optional\)/.test(t)), 'only the manual step and the optional schedule open: ' + open);
 });
 
 test('practice: ML Ops tutorials, Hello World repository and app, house price training, prediction in the API console, metrics compare, prompt LLMs chat', async (h, p) => {
@@ -4301,14 +4302,16 @@ test('practice: AI Core with your own code (house price Docker image, Metaflow v
   const R = (m, u, b, rg) => p.evaluate(([m, u, b, t, rg]) => { const r = AIC.request({ method: m, url: u, headers: { authorization: 'Bearer ' + t, 'ai-resource-group': rg || 'default' }, body: b }); return { st: r.status, b: r.body }; }, [m, K.serviceurls.AI_API_URL + u, b, tok, rg]);
   const st = await R('GET', '/v2/admin/applications/learning-scenarios-app/status'); await h.expect(st.st === 200 && st.b.syncResourcesStatus.some(x => x.name === 'code-pipeline'), 'application status lists code-pipeline: ' + JSON.stringify(st.b).slice(0, 200));
   const c = await R('POST', '/v2/lm/configurations', { name: 'code-workflow-1', scenarioId: 'learning-code', executableId: 'code-pipeline' }); await h.expect(c.st === 201, 'configuration code-workflow-1');
-  const e1 = await R('POST', '/v2/lm/executions', { configurationId: c.b.id }); await h.wait(9000);
-  const g1 = await R('GET', '/v2/lm/executions/' + e1.b.id); await h.expect(g1.b.status === 'DEAD', 'no pull secret: DEAD, got ' + JSON.stringify([e1, g1]).slice(0, 400));
+  // executions advance on a timer: poll for the final status instead of one fixed wait (a slow machine lags behind)
+  const final = async (id, st, ms) => { let g; const t0 = Date.now(); do { await h.wait(1000); g = await R('GET', '/v2/lm/executions/' + id); } while (g.b.status !== st && Date.now() - t0 < ms); return g; };
+  const e1 = await R('POST', '/v2/lm/executions', { configurationId: c.b.id }); await h.wait(7000);
+  const g1 = await final(e1.b.id, 'DEAD', 15000); await h.expect(g1.b.status === 'DEAD', 'no pull secret: DEAD, got ' + JSON.stringify([e1, g1]).slice(0, 400));
   const bad = await R('POST', '/v2/admin/dockerRegistrySecrets', { name: 'credstutorialrepo', data: { '.dockerconfigjson': '{"auths":' } }); await h.expect(bad.st === 400, 'invalid dockerconfigjson rejected');
   const ds = await R('POST', '/v2/admin/dockerRegistrySecrets', { name: 'credstutorialrepo', data: { '.dockerconfigjson': JSON.stringify({ auths: { 'https://index.docker.io': { username: 'learner01', password: 'dckr_pat_practice' } } }) } }); await h.expect(ds.st === 202, 'docker secret via API');
   await h.expect((await R('GET', '/v2/admin/dockerRegistrySecrets')).b.resources.some(x => x.name === 'credstutorialrepo'), 'listed');
   await h.go('#/launchpad/executions'); await h.wait(500);
-  const e2 = await R('POST', '/v2/lm/executions', { configurationId: c.b.id }); await h.wait(18500);
-  const g2 = await R('GET', '/v2/lm/executions/' + e2.b.id); await h.expect(g2.b.status === 'COMPLETED', 'with the secret: COMPLETED, got ' + g2.b.status);
+  const e2 = await R('POST', '/v2/lm/executions', { configurationId: c.b.id }); await h.wait(15000);
+  const g2 = await final(e2.b.id, 'COMPLETED', 20000); await h.expect(g2.b.status === 'COMPLETED', 'with the secret: COMPLETED, got ' + g2.b.status);
   const lg = await R('GET', '/v2/lm/executions/' + e2.b.id + '/logs'); await h.expect(/Test Data Score 0\.\d+/.test(JSON.stringify(lg.b)), 'Test Data Score in the logs');
   await h.go('#/launchpad/scenarios'); await h.wait(500);
   let open = await prDone(p, 'ai-core-code'); await h.expect(open.length === 1 && /Schedule/.test(open[0]), 'ai-core-code done except the optional schedule, open: ' + open);

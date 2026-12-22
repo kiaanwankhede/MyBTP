@@ -70,7 +70,11 @@
   };
   const safe = f => { try { return f() || []; } catch (e) { return []; } };
   PR.COL = COL;
-  PR.snap = () => Object.fromEntries(Object.entries(COL).map(([k, f]) => [k, safe(f).map(x => x[0])]));
+  // sample data that an app adds the first time it opens (launchpad configurations, prompts, jobs; SAP Build content)
+  // goes into the start snapshot too: otherwise it counts as "added" when that app first opens after the start, and
+  // a step such as "Save the configuration" turns done without the learner doing it
+  const seedApps = () => { let n = 0; [window.LP && LP.ensure, window.SB && SB.ensure].forEach(f => { if (f) try { f(); n++; } catch (e) { /* app state not ready */ } }); if (n && typeof save === 'function') save(); };
+  PR.snap = () => { seedApps(); return Object.fromEntries(Object.entries(COL).map(([k, f]) => [k, safe(f).map(x => x[0])])); };
   PR.all = k => safe(COL[k]).map(x => x[1]);
 
   /* ---------- items ---------- */

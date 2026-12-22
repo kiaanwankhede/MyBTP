@@ -56,7 +56,8 @@ window.PR_SHOTS = {
   "img/steps/ai-core-orchestration-consumption/6.jpg",
   "img/steps/ai-core-orchestration-consumption/7.jpg",
   "img/steps/ai-core-orchestration-consumption/8.jpg",
-  "img/steps/ai-core-orchestration-consumption/9.jpg"
+  "img/steps/ai-core-orchestration-consumption/9.jpg",
+  "img/steps/ai-core-orchestration-consumption/10.jpg"
  ],
  "ai-core-genaihub-prompt-registry": [
   "img/steps/ai-core-genaihub-prompt-registry/1.jpg",
@@ -105,15 +106,15 @@ window.PR_SHOTS = {
  "joule-studio-codejam-1-build-lobby": [
   "img/steps/joule-studio-codejam-1-build-lobby/1.jpg",
   "img/steps/joule-studio-codejam-1-build-lobby/2.jpg",
-  null,
+  "img/steps/joule-studio-codejam-1-build-lobby/3.jpg",
   "img/steps/joule-studio-codejam-1-build-lobby/4.jpg"
  ],
  "joule-studio-codejam-3-skill-track": [
   "img/steps/joule-studio-codejam-3-skill-track/1.jpg",
   "img/steps/joule-studio-codejam-3-skill-track/2.jpg",
-  null,
+  "img/steps/joule-studio-codejam-3-skill-track/3.jpg",
   "img/steps/joule-studio-codejam-3-skill-track/4.jpg",
-  null,
+  "img/steps/joule-studio-codejam-3-skill-track/5.jpg",
   "img/steps/joule-studio-codejam-3-skill-track/6.jpg"
  ],
  "joule-studio-codejam-7-test-agent": [
@@ -133,9 +134,12 @@ window.PR_SHOTS = {
   "img/steps/joule-studio-codejam-6-agent/8.jpg"
  ],
  "joulestudio-agent-create": [
-  null,
-  null,
-  "img/steps/joulestudio-agent-create/3.jpg"
+  "img/steps/joulestudio-agent-create/1.jpg",
+  "img/steps/joulestudio-agent-create/2.jpg",
+  "img/steps/joulestudio-agent-create/3.jpg",
+  "img/steps/joulestudio-agent-create/4.jpg",
+  "img/steps/joulestudio-agent-create/5.jpg",
+  "img/steps/joulestudio-agent-create/6.jpg"
  ],
  "get-productive-with-joule-work-for-financial-closing-advisor": [
   "img/steps/get-productive-with-joule-work-for-financial-closing-advisor/1.jpg",
@@ -171,33 +175,34 @@ window.PR_SHOTS = {
   "img/steps/ai-core-data/13.jpg"
  ],
  "ai-core-deploy": [
-  null,
+  "img/steps/ai-core-deploy/1.jpg",
   "img/steps/ai-core-deploy/2.jpg",
   "img/steps/ai-core-deploy/3.jpg",
   "img/steps/ai-core-deploy/4.jpg",
   "img/steps/ai-core-deploy/5.jpg",
   "img/steps/ai-core-deploy/6.jpg",
   "img/steps/ai-core-deploy/7.jpg",
-  "img/steps/ai-core-deploy/8.jpg"
+  "img/steps/ai-core-deploy/8.jpg",
+  "img/steps/ai-core-deploy/9.jpg"
  ],
  "ai-core-generative-ai": [
-  null,
+  "img/steps/ai-core-generative-ai/1.jpg",
   "img/steps/ai-core-generative-ai/2.jpg",
-  null,
-  null,
-  null,
-  null,
-  null,
+  "img/steps/ai-core-generative-ai/3.jpg",
+  "img/steps/ai-core-generative-ai/4.jpg",
+  "img/steps/ai-core-generative-ai/5.jpg",
+  "img/steps/ai-core-generative-ai/6.jpg",
+  "img/steps/ai-core-generative-ai/7.jpg",
   "img/steps/ai-core-generative-ai/8.jpg",
-  null,
-  null,
-  null,
-  null,
-  null,
-  null,
-  null,
-  null,
-  null,
+  "img/steps/ai-core-generative-ai/9.jpg",
+  "img/steps/ai-core-generative-ai/10.jpg",
+  "img/steps/ai-core-generative-ai/11.jpg",
+  "img/steps/ai-core-generative-ai/12.jpg",
+  "img/steps/ai-core-generative-ai/13.jpg",
+  "img/steps/ai-core-generative-ai/14.jpg",
+  "img/steps/ai-core-generative-ai/15.jpg",
+  "img/steps/ai-core-generative-ai/16.jpg",
+  "img/steps/ai-core-generative-ai/17.jpg",
   "img/steps/ai-core-generative-ai/18.jpg",
   "img/steps/ai-core-generative-ai/19.jpg"
  ],
@@ -232,13 +237,15 @@ window.PR_SHOTS = {
   "img/steps/spa-dox-run-process/2.jpg",
   "img/steps/spa-dox-run-process/3.jpg",
   "img/steps/spa-dox-run-process/4.jpg",
-  "img/steps/spa-dox-run-process/5.jpg"
+  "img/steps/spa-dox-run-process/5.jpg",
+  "img/steps/spa-dox-run-process/6.jpg"
  ],
  "cp-aibus-dox-ui-gen-ai": [
   "img/steps/cp-aibus-dox-ui-gen-ai/1.jpg",
   "img/steps/cp-aibus-dox-ui-gen-ai/2.jpg",
   "img/steps/cp-aibus-dox-ui-gen-ai/3.jpg",
-  "img/steps/cp-aibus-dox-ui-gen-ai/4.jpg"
+  "img/steps/cp-aibus-dox-ui-gen-ai/4.jpg",
+  "img/steps/cp-aibus-dox-ui-gen-ai/5.jpg"
  ],
  "cp-aibus-dox-ui-schema-custom": [
   "img/steps/cp-aibus-dox-ui-schema-custom/1.jpg",
@@ -647,7 +654,8 @@ window.PR_SHOTS = {
   "img/steps/ai-core-metrics/3.jpg",
   "img/steps/ai-core-metrics/4.jpg",
   "img/steps/ai-core-metrics/5.jpg",
-  "img/steps/ai-core-metrics/6.jpg"
+  "img/steps/ai-core-metrics/6.jpg",
+  "img/steps/ai-core-metrics/7.jpg"
  ],
  "ai-core-azure": [
   null,
@@ -665,7 +673,8 @@ window.PR_SHOTS = {
   "img/steps/ai-core-code/6.jpg",
   "img/steps/ai-core-code/7.jpg",
   "img/steps/ai-core-code/8.jpg",
-  "img/steps/ai-core-code/9.jpg"
+  "img/steps/ai-core-code/9.jpg",
+  "img/steps/ai-core-code/10.jpg"
  ],
  "ai-core-metaflow-setup": [
   "img/steps/ai-core-metaflow-setup/1.jpg",
@@ -696,9 +705,9 @@ window.PR_SHOTS = {
  "ai-core-vs-code-toolkit": [
   "img/steps/ai-core-vs-code-toolkit/1.jpg",
   "img/steps/ai-core-vs-code-toolkit/2.jpg",
-  null,
+  "img/steps/ai-core-vs-code-toolkit/3.jpg",
   "img/steps/ai-core-vs-code-toolkit/4.jpg",
-  null,
+  "img/steps/ai-core-vs-code-toolkit/5.jpg",
   "img/steps/ai-core-vs-code-toolkit/6.jpg",
   "img/steps/ai-core-vs-code-toolkit/7.jpg",
   "img/steps/ai-core-vs-code-toolkit/8.jpg",
@@ -747,7 +756,7 @@ window.PR_SHOTS = {
   "img/steps/abap-islm-setup-oauth/3.jpg",
   "img/steps/abap-islm-setup-oauth/4.jpg",
   "img/steps/abap-islm-setup-oauth/5.jpg",
-  null,
+  "img/steps/abap-islm-setup-oauth/6.jpg",
   "img/steps/abap-islm-setup-oauth/7.jpg",
   "img/steps/abap-islm-setup-oauth/8.jpg",
   "img/steps/abap-islm-setup-oauth/9.jpg",
@@ -890,5 +899,325 @@ window.PR_SHOTS = {
   "img/steps/cp-mobile-dev-kit-mcp-enhance/6.jpg",
   "img/steps/cp-mobile-dev-kit-mcp-enhance/7.jpg",
   "img/steps/cp-mobile-dev-kit-mcp-enhance/8.jpg"
+ ],
+ "joulestudio-skill-environment-setup": [
+  "img/steps/joulestudio-skill-environment-setup/1.jpg",
+  "img/steps/joulestudio-skill-environment-setup/2.jpg",
+  "img/steps/joulestudio-skill-environment-setup/3.jpg"
+ ],
+ "joulestudio-skill-action-create": [
+  "img/steps/joulestudio-skill-action-create/1.jpg",
+  "img/steps/joulestudio-skill-action-create/2.jpg",
+  "img/steps/joulestudio-skill-action-create/3.jpg",
+  "img/steps/joulestudio-skill-action-create/4.jpg",
+  "img/steps/joulestudio-skill-action-create/5.jpg"
+ ],
+ "joulestudio-skill-action-filter": [
+  "img/steps/joulestudio-skill-action-filter/1.jpg",
+  "img/steps/joulestudio-skill-action-filter/2.jpg",
+  "img/steps/joulestudio-skill-action-filter/3.jpg",
+  "img/steps/joulestudio-skill-action-filter/4.jpg",
+  "img/steps/joulestudio-skill-action-filter/5.jpg",
+  "img/steps/joulestudio-skill-action-filter/6.jpg",
+  "img/steps/joulestudio-skill-action-filter/7.jpg"
+ ],
+ "joulestudio-skill-create": [
+  "img/steps/joulestudio-skill-create/1.jpg",
+  "img/steps/joulestudio-skill-create/2.jpg",
+  "img/steps/joulestudio-skill-create/3.jpg",
+  "img/steps/joulestudio-skill-create/4.jpg",
+  "img/steps/joulestudio-skill-create/5.jpg",
+  "img/steps/joulestudio-skill-create/6.jpg",
+  "img/steps/joulestudio-skill-create/7.jpg"
+ ],
+ "joulestudio-skill-process": [
+  "img/steps/joulestudio-skill-process/1.jpg",
+  "img/steps/joulestudio-skill-process/2.jpg",
+  "img/steps/joulestudio-skill-process/3.jpg",
+  "img/steps/joulestudio-skill-process/4.jpg",
+  "img/steps/joulestudio-skill-process/5.jpg",
+  "img/steps/joulestudio-skill-process/6.jpg",
+  "img/steps/joulestudio-skill-process/7.jpg"
+ ],
+ "joule-studio-codejam-0-overview": [
+  "img/steps/joule-studio-codejam-0-overview/1.jpg",
+  "img/steps/joule-studio-codejam-0-overview/2.jpg",
+  "img/steps/joule-studio-codejam-0-overview/3.jpg"
+ ],
+ "joule-studio-codejam-2-private-environment": [
+  "img/steps/joule-studio-codejam-2-private-environment/1.jpg",
+  "img/steps/joule-studio-codejam-2-private-environment/2.jpg"
+ ],
+ "joule-studio-codejam-4-skill-delayed": [
+  "img/steps/joule-studio-codejam-4-skill-delayed/1.jpg",
+  "img/steps/joule-studio-codejam-4-skill-delayed/2.jpg",
+  "img/steps/joule-studio-codejam-4-skill-delayed/3.jpg",
+  "img/steps/joule-studio-codejam-4-skill-delayed/4.jpg"
+ ],
+ "joule-studio-codejam-5-skill-create": [
+  "img/steps/joule-studio-codejam-5-skill-create/1.jpg",
+  "img/steps/joule-studio-codejam-5-skill-create/2.jpg",
+  "img/steps/joule-studio-codejam-5-skill-create/3.jpg",
+  "img/steps/joule-studio-codejam-5-skill-create/4.jpg",
+  "img/steps/joule-studio-codejam-5-skill-create/5.jpg"
+ ],
+ "joule-studio-codejam-9-release-deploy": [
+  "img/steps/joule-studio-codejam-9-release-deploy/1.jpg",
+  "img/steps/joule-studio-codejam-9-release-deploy/2.jpg",
+  "img/steps/joule-studio-codejam-9-release-deploy/3.jpg"
+ ],
+ "joule-studio-codejam-10-wz": [
+  "img/steps/joule-studio-codejam-10-wz/1.jpg"
+ ],
+ "cp-aibus-dox-service-instance": [
+  "img/steps/cp-aibus-dox-service-instance/1.jpg",
+  "img/steps/cp-aibus-dox-service-instance/2.jpg",
+  "img/steps/cp-aibus-dox-service-instance/3.jpg",
+  "img/steps/cp-aibus-dox-service-instance/4.jpg"
+ ],
+ "cp-aibus-dox-free-ui-sub": [
+  "img/steps/cp-aibus-dox-free-ui-sub/1.jpg",
+  "img/steps/cp-aibus-dox-free-ui-sub/2.jpg",
+  "img/steps/cp-aibus-dox-free-ui-sub/3.jpg",
+  "img/steps/cp-aibus-dox-free-ui-sub/4.jpg",
+  "img/steps/cp-aibus-dox-free-ui-sub/5.jpg",
+  "img/steps/cp-aibus-dox-free-ui-sub/6.jpg",
+  "img/steps/cp-aibus-dox-free-ui-sub/7.jpg",
+  "img/steps/cp-aibus-dox-free-ui-sub/8.jpg"
+ ],
+ "cp-aibus-dox-ui-sub": [
+  "img/steps/cp-aibus-dox-ui-sub/1.jpg",
+  "img/steps/cp-aibus-dox-ui-sub/2.jpg",
+  "img/steps/cp-aibus-dox-ui-sub/3.jpg",
+  "img/steps/cp-aibus-dox-ui-sub/4.jpg",
+  "img/steps/cp-aibus-dox-ui-sub/5.jpg",
+  "img/steps/cp-aibus-dox-ui-sub/6.jpg"
+ ],
+ "cp-aibus-doc-ai-workspace": [
+  "img/steps/cp-aibus-doc-ai-workspace/1.jpg",
+  "img/steps/cp-aibus-doc-ai-workspace/2.jpg",
+  "img/steps/cp-aibus-doc-ai-workspace/3.jpg",
+  "img/steps/cp-aibus-doc-ai-workspace/4.jpg",
+  "img/steps/cp-aibus-doc-ai-workspace/5.jpg",
+  "img/steps/cp-aibus-doc-ai-workspace/6.jpg",
+  "img/steps/cp-aibus-doc-ai-workspace/7.jpg",
+  "img/steps/cp-aibus-doc-ai-workspace/8.jpg"
+ ],
+ "cp-aibus-dox-ui": [
+  "img/steps/cp-aibus-dox-ui/1.jpg",
+  "img/steps/cp-aibus-dox-ui/2.jpg",
+  "img/steps/cp-aibus-dox-ui/3.jpg",
+  "img/steps/cp-aibus-dox-ui/4.jpg"
+ ],
+ "cp-aibus-dox-ui-schema": [
+  "img/steps/cp-aibus-dox-ui-schema/1.jpg",
+  "img/steps/cp-aibus-dox-ui-schema/2.jpg",
+  "img/steps/cp-aibus-dox-ui-schema/3.jpg",
+  "img/steps/cp-aibus-dox-ui-schema/4.jpg",
+  "img/steps/cp-aibus-dox-ui-schema/5.jpg"
+ ],
+ "cp-aibus-dox-ui-template": [
+  "img/steps/cp-aibus-dox-ui-template/1.jpg",
+  "img/steps/cp-aibus-dox-ui-template/2.jpg",
+  "img/steps/cp-aibus-dox-ui-template/3.jpg",
+  "img/steps/cp-aibus-dox-ui-template/4.jpg",
+  "img/steps/cp-aibus-dox-ui-template/5.jpg",
+  "img/steps/cp-aibus-dox-ui-template/6.jpg"
+ ],
+ "cp-aibus-dox-ui-gen-ai-std": [
+  "img/steps/cp-aibus-dox-ui-gen-ai-std/1.jpg",
+  "img/steps/cp-aibus-dox-ui-gen-ai-std/2.jpg",
+  "img/steps/cp-aibus-dox-ui-gen-ai-std/3.jpg",
+  "img/steps/cp-aibus-dox-ui-gen-ai-std/4.jpg"
+ ],
+ "ai-launchpad-provisioning": [
+  "img/steps/ai-launchpad-provisioning/1.jpg",
+  "img/steps/ai-launchpad-provisioning/2.jpg",
+  "img/steps/ai-launchpad-provisioning/3.jpg",
+  "img/steps/ai-launchpad-provisioning/4.jpg",
+  "img/steps/ai-launchpad-provisioning/5.jpg",
+  "img/steps/ai-launchpad-provisioning/6.jpg"
+ ],
+ "joule-s1": [
+  "img/steps/joule-s1/1.jpg",
+  "img/steps/joule-s1/2.jpg",
+  "img/steps/joule-s1/3.jpg",
+  "img/steps/joule-s1/4.jpg",
+  "img/steps/joule-s1/5.jpg",
+  "img/steps/joule-s1/6.jpg"
+ ],
+ "joule-s2": [
+  "img/steps/joule-s2/1.jpg",
+  "img/steps/joule-s2/2.jpg",
+  "img/steps/joule-s2/3.jpg",
+  "img/steps/joule-s2/4.jpg",
+  "img/steps/joule-s2/5.jpg"
+ ],
+ "joule-s4": [
+  "img/steps/joule-s4/1.jpg",
+  "img/steps/joule-s4/2.jpg",
+  "img/steps/joule-s4/3.jpg",
+  "img/steps/joule-s4/4.jpg"
+ ],
+ "joule-s5": [
+  "img/steps/joule-s5/1.jpg",
+  "img/steps/joule-s5/2.jpg",
+  "img/steps/joule-s5/3.jpg",
+  "img/steps/joule-s5/4.jpg"
+ ],
+ "joule-s6": [
+  "img/steps/joule-s6/1.jpg",
+  "img/steps/joule-s6/2.jpg",
+  "img/steps/joule-s6/3.jpg",
+  "img/steps/joule-s6/4.jpg"
+ ],
+ "joule-s7": [
+  "img/steps/joule-s7/1.jpg",
+  "img/steps/joule-s7/2.jpg",
+  "img/steps/joule-s7/3.jpg",
+  "img/steps/joule-s7/4.jpg",
+  "img/steps/joule-s7/5.jpg"
+ ],
+ "joule-s8": [
+  "img/steps/joule-s8/1.jpg",
+  "img/steps/joule-s8/2.jpg",
+  "img/steps/joule-s8/3.jpg"
+ ],
+ "joule-s9": [
+  "img/steps/joule-s9/1.jpg",
+  "img/steps/joule-s9/2.jpg",
+  "img/steps/joule-s9/3.jpg",
+  "img/steps/joule-s9/4.jpg",
+  "img/steps/joule-s9/5.jpg"
+ ],
+ "joule-s10": [
+  "img/steps/joule-s10/1.jpg",
+  "img/steps/joule-s10/2.jpg",
+  "img/steps/joule-s10/3.jpg",
+  "img/steps/joule-s10/4.jpg",
+  "img/steps/joule-s10/5.jpg"
+ ],
+ "joule-a1": [
+  "img/steps/joule-a1/1.jpg",
+  "img/steps/joule-a1/2.jpg",
+  "img/steps/joule-a1/3.jpg",
+  "img/steps/joule-a1/4.jpg"
+ ],
+ "joule-a2": [
+  "img/steps/joule-a2/1.jpg",
+  "img/steps/joule-a2/2.jpg",
+  "img/steps/joule-a2/3.jpg",
+  "img/steps/joule-a2/4.jpg"
+ ],
+ "joule-a4": [
+  "img/steps/joule-a4/1.jpg",
+  "img/steps/joule-a4/2.jpg",
+  "img/steps/joule-a4/3.jpg",
+  "img/steps/joule-a4/4.jpg",
+  "img/steps/joule-a4/5.jpg"
+ ],
+ "joule-a5": [
+  "img/steps/joule-a5/1.jpg",
+  "img/steps/joule-a5/2.jpg",
+  "img/steps/joule-a5/3.jpg",
+  "img/steps/joule-a5/4.jpg"
+ ],
+ "joule-a6": [
+  "img/steps/joule-a6/1.jpg",
+  "img/steps/joule-a6/2.jpg",
+  "img/steps/joule-a6/3.jpg",
+  "img/steps/joule-a6/4.jpg"
+ ],
+ "joule-a7": [
+  "img/steps/joule-a7/1.jpg",
+  "img/steps/joule-a7/2.jpg",
+  "img/steps/joule-a7/3.jpg",
+  "img/steps/joule-a7/4.jpg",
+  "img/steps/joule-a7/5.jpg"
+ ],
+ "joule-a8": [
+  "img/steps/joule-a8/1.jpg",
+  "img/steps/joule-a8/2.jpg",
+  "img/steps/joule-a8/3.jpg",
+  "img/steps/joule-a8/4.jpg",
+  "img/steps/joule-a8/5.jpg"
+ ],
+ "joule-a9": [
+  "img/steps/joule-a9/1.jpg",
+  "img/steps/joule-a9/2.jpg",
+  "img/steps/joule-a9/3.jpg",
+  "img/steps/joule-a9/4.jpg"
+ ],
+ "joule-a10": [
+  "img/steps/joule-a10/1.jpg",
+  "img/steps/joule-a10/2.jpg",
+  "img/steps/joule-a10/3.jpg",
+  "img/steps/joule-a10/4.jpg",
+  "img/steps/joule-a10/5.jpg"
+ ],
+ "ai-core-genaihub-provisioning": [
+  "img/steps/ai-core-genaihub-provisioning/1.jpg",
+  "img/steps/ai-core-genaihub-provisioning/2.jpg",
+  "img/steps/ai-core-genaihub-provisioning/3.jpg",
+  "img/steps/ai-core-genaihub-provisioning/4.jpg",
+  "img/steps/ai-core-genaihub-provisioning/5.jpg"
+ ],
+ "ai-core-setup": [
+  "img/steps/ai-core-setup/1.jpg",
+  "img/steps/ai-core-setup/2.jpg",
+  "img/steps/ai-core-setup/3.jpg",
+  "img/steps/ai-core-setup/4.jpg",
+  "img/steps/ai-core-setup/5.jpg",
+  "img/steps/ai-core-setup/6.jpg"
+ ],
+ "ai-core-orchestration-consumption-v2": [
+  "img/steps/ai-core-orchestration-consumption-v2/1.jpg",
+  "img/steps/ai-core-orchestration-consumption-v2/2.jpg",
+  "img/steps/ai-core-orchestration-consumption-v2/3.jpg",
+  "img/steps/ai-core-orchestration-consumption-v2/4.jpg",
+  "img/steps/ai-core-orchestration-consumption-v2/5.jpg",
+  "img/steps/ai-core-orchestration-consumption-v2/6.jpg",
+  "img/steps/ai-core-orchestration-consumption-v2/7.jpg",
+  "img/steps/ai-core-orchestration-consumption-v2/8.jpg"
+ ],
+ "ai-core-orchestration-consumption-opt-v2": [
+  "img/steps/ai-core-orchestration-consumption-opt-v2/1.jpg",
+  "img/steps/ai-core-orchestration-consumption-opt-v2/2.jpg",
+  "img/steps/ai-core-orchestration-consumption-opt-v2/3.jpg",
+  "img/steps/ai-core-orchestration-consumption-opt-v2/4.jpg",
+  "img/steps/ai-core-orchestration-consumption-opt-v2/5.jpg",
+  "img/steps/ai-core-orchestration-consumption-opt-v2/6.jpg",
+  "img/steps/ai-core-orchestration-consumption-opt-v2/7.jpg",
+  "img/steps/ai-core-orchestration-consumption-opt-v2/8.jpg",
+  "img/steps/ai-core-orchestration-consumption-opt-v2/9.jpg",
+  "img/steps/ai-core-orchestration-consumption-opt-v2/10.jpg"
+ ],
+ "ai-core-orchestration-grounding-v2": [
+  "img/steps/ai-core-orchestration-grounding-v2/1.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/2.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/3.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/4.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/5.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/6.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/7.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/8.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/9.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/10.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/11.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/12.jpg",
+  "img/steps/ai-core-orchestration-grounding-v2/13.jpg"
+ ],
+ "ai-core-orchestration-grounding-jd": [
+  "img/steps/ai-core-orchestration-grounding-jd/1.jpg",
+  "img/steps/ai-core-orchestration-grounding-jd/2.jpg",
+  "img/steps/ai-core-orchestration-grounding-jd/3.jpg",
+  "img/steps/ai-core-orchestration-grounding-jd/4.jpg",
+  "img/steps/ai-core-orchestration-grounding-jd/5.jpg",
+  "img/steps/ai-core-orchestration-grounding-jd/6.jpg",
+  "img/steps/ai-core-orchestration-grounding-jd/7.jpg",
+  "img/steps/ai-core-orchestration-grounding-jd/8.jpg",
+  "img/steps/ai-core-orchestration-grounding-jd/9.jpg",
+  "img/steps/ai-core-orchestration-grounding-jd/10.jpg",
+  "img/steps/ai-core-orchestration-grounding-jd/11.jpg"
  ]
 };

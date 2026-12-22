@@ -6,7 +6,11 @@
 (function () {
   if (!window.PR) return;
   const SH = () => window.PR_SHOTS || {};
-  PR.shot = (slug, i) => (SH()[slug] || [])[i] || null;
+  // pictures are taken on the screen path of a tutorial: its only path, or SAP AI Launchpad (lp) / the UI (ui) of one with
+  // several paths. A code path (Python, Bruno, curl...) has other steps at the same numbers, so it shows none.
+  const picPath = slug => { const it = PR.items[slug]; if (!it || !it.paths) return true; const r = PR.P.items[slug] || {};
+    const pth = it.paths[r.path] ? r.path : Object.keys(it.paths)[0]; return pth === 'lp' || pth === 'ui'; };
+  PR.shot = (slug, i) => (picPath(slug) && (SH()[slug] || [])[i]) || null;
   const HL = slug => { PR.P.hl = PR.P.hl || {}; return PR.P.hl[slug] || (PR.P.hl[slug] = { star: {}, marks: [] }); };
   PR.isStar = (slug, i) => !!(((PR.P.hl || {})[slug] || {}).star || {})[i];
   PR.toggleStar = (slug, i) => { const x = HL(slug); x.star[i] = !x.star[i]; PR.saveP(); refresh(); };
@@ -28,7 +32,7 @@
 
   // the "Guide with pictures" card of a tutorial page
   PR.guideHtml = (it, steps) => {
-    const shots = SH()[it.id]; const h = (PR.P.hl || {})[it.id] || { star: {}, marks: [] };
+    const shots = SH()[it.id]; const onPath = picPath(it.id); const h = (PR.P.hl || {})[it.id] || { star: {}, marks: [] };
     const step = (s, i) => { const src = PR.shot(it.id, i); const on = !!(h.star || {})[i];
       return `<li class="prg-step ${on ? 'star' : ''}" data-i="${i}"><div class="prg-h"><span class="prg-n">${i + 1}</span><b>${esc(s.t)}</b><span class="grow"></span>
           <ui5-button design="Transparent" icon="${on ? 'favorite' : 'unfavorite'}" tooltip="${on ? 'Important: click to unmark' : 'Mark this step as important'}" class="prg-star" data-cb="${cb(() => PR.toggleStar(it.id, i))}"></ui5-button></div>
@@ -36,7 +40,7 @@
         ${src ? `<img class="prg-img" loading="lazy" src="${esc(src)}" alt="Step ${i + 1}: ${esc(s.t)}" data-cb="${cb(() => PR.zoom(src, `Step ${i + 1}: ${s.t}`))}">` : ''}</li>`; };
     return `<div class="card prg" id="prGuide"><div class="prg-top"><h3 style="margin:0">Guide with pictures</h3><span class="grow"></span>
         <ui5-button design="Transparent" icon="favorite-list" data-cb="${cb(() => go('#/practice/highlights'))}">My Highlights</ui5-button></div>
-      <p class="small muted">${shots ? 'The pictures are MyBTP screens with the names of this exercise. Click a picture to enlarge it.' : 'Pictures for this tutorial are not taken yet.'} Select text in a step and choose <b>Highlight</b> to keep it; the star marks a whole step as important. Your highlights are saved with your practice progress.</p>
+      <p class="small muted">${shots && onPath ? 'The pictures are MyBTP screens with the names of this exercise. Click a picture to enlarge it.' : shots ? 'The pictures show the SAP AI Launchpad way of this tutorial; switch to that path to see them.' : 'Pictures for this tutorial are not taken yet.'} Select text in a step and choose <b>Highlight</b> to keep it; the star marks a whole step as important. Your highlights are saved with your practice progress.</p>
       <ol class="prg-list">${steps.map(step).join('')}</ol></div>`;
   };
   // marks in every highlightable step text inside a root (tutorial page or side panel); a click on a mark removes it
