@@ -80,6 +80,13 @@
     return `According to ${src}:\n${top.map(x => `- ${x.f.replace(/;\s*$/, '.')}`).join('\n')}`;
   };
 
+  // plain facts in the system message ("The next match starts on Saturday at 15:30."): a question that clearly matches one gets it
+  F.factAnswer = (sys, raw) => {
+    const q = String(raw || '').split(/(?<=[.!?])\s+/).filter(x => /\?\s*$/.test(x)).pop(); if (!q) return '';
+    const list = scored(sys, q); const need = Math.max(2, Math.ceil(new Set(content(q)).size * 0.5));
+    const best = list.sort((a, b) => b.hit - a.hit || b.score - a.score)[0]; return best && best.hit >= need ? best.f : '';
+  };
+
   /* ---------- a user message that brings its own context (RAG style) ---------- */
   // "Context: ... Question: ..." with the usual labels, in either order
   const CL = '(?:context|policy(?:\\s+text)?|policies|documents?|information|knowledge(?:\\s+base)?|excerpts?|sources?|facts|article|manual|handbook)', QL = '(?:(?:user|customer|employee)\\s+)?(?:question|query|request)';
@@ -166,9 +173,11 @@
   // one sentence for a ticket or a short text (subject line and "IMPORTANT/PS" notes left out)
   F.oneSentence = text => {
     const t = String(text || '').replace(/```|"""|'''|###|\[\[|\]\]|<\/?[a-z_][\w-]*>/gi, ' ').replace(/^\s*subject\s*:[^\n]*\n?/im, '').replace(/\s+/g, ' ').trim();
-    const ss = t.split(/(?<=[.!?])\s+/).map(x => x.trim()).filter(x => x.length > 8 && !/^(?:important|note|ps|p\.s\.)\b/i.test(x) && !/^(?:hi|hello|dear|thanks|thank you|regards|best)\b/i.test(x));
+    const ss = t.split(/(?<=[.!?])\s+/).map(x => x.trim().replace(/^(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: (?:team|there|all|everyone|support))?\s*[,!]\s+(?=\S.{12})/i, '')).map(x => x.charAt(0).toUpperCase() + x.slice(1)).filter(x => x.length > 8 && !/^(?:important|note|ps|p\.s\.)\b/i.test(x) && !/^(?:hi|hello|dear|thanks|thank you|regards|best)\b/i.test(x));
     if (!ss.length) return t.slice(0, 160);
-    let out = ss[0].replace(/[.!?]+$/, ''); if (ss[1] && out.length < 110) out += ', and ' + ss[1].charAt(0).toLowerCase() + ss[1].slice(1).replace(/[.!?]+$/, '');
+    // a question first: the statement after it says more
+    if (/\?$/.test(ss[0])) return ss.find(x => !/\?$/.test(x)) || ss[0];
+    let out = ss[0].replace(/[.!?]+$/, ''); if (ss[1] && !/\?$/.test(ss[1]) && out.length < 110) out += ', and ' + ss[1].charAt(0).toLowerCase() + ss[1].slice(1).replace(/[.!?]+$/, '');
     return out + '.';
   };
 
@@ -193,7 +202,7 @@
     const re4 = new RegExp(`\\b${MON}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'); while ((m = re4.exec(t))) out.push([m.index, iso(m[3], mi(m[1]), m[2])]);
     return [...new Set(out.sort((a, b) => a[0] - b[0]).map(x => x[1]))];
   };
-  F.person = text => { const t = String(text || ''); const m = t.match(/\b(?:this is|i am|i'm|my name is|name\s*:|employee\s*:|from\s*:)\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i) || t.match(/(?:regards|thanks|best|cheers),?\s*\n\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i); return m ? m[1] : undefined; };
+  F.person = text => { const t = String(text || ''); const mk = t.match(/\bMASKED_PERSON(?:_\d+)?\b/); if (mk) return mk[0]; const m = t.match(/\b(?:this is|i am|i'm|my name is|name\s*:|employee\s*:|from\s*:)\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i) || t.match(/(?:regards|thanks|best|cheers),?\s*\n\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i); return m ? m[1] : undefined; };
   const leaveType = t => !/\b(?:leave|vacation|holiday|absence|off)\b/i.test(t) ? undefined : /\b(?:annual|vacation|holiday)\b/i.test(t) ? 'annual' : /\bsick\b|\bill\b/i.test(t) ? 'sick' : /parental|maternity|paternity/i.test(t) ? 'parental' : /unpaid/i.test(t) ? 'unpaid' : undefined;
   const FIELDS = [
     [/^(?:employee_?id|staff_?id|personnel_?(?:no|number|id)|emp_?id)$/i, t => (t.match(/\b[A-Z]{2,5}-\d{3,8}\b/) || [])[0]],
@@ -203,7 +212,10 @@
     [/^(?:end_?date|to_?date|date_?to|last_?day|return_?date|until_?date)$/i, t => { const d = F.dates(t); return d.length > 1 ? d[1] : d[0]; }],
     [/^(?:days|number_?of_?days|day_?count|duration_?days|working_?days|total_?days|days_?requested)$/i, t => { const m = t.match(/(\d+(?:\.\d+)?)\s*(?:working |business |calendar |work )?days?\b/i); return m ? +m[1] : undefined; }],
     [/^(?:leave_?type|type_?of_?leave|absence_?type|leave_?category)$/i, leaveType],
-    [/^(?:e_?mail|email_?address)$/i, t => (t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || [])[0]]];
+    [/^(?:e_?mail|email_?address)$/i, t => (t.match(/\bMASKED_EMAIL(?:_\d+)?\b/) || t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || [])[0]],
+    [/^(?:to|recipient|receiver|send_?to)$/i, t => (t.match(/\bMASKED_EMAIL(?:_\d+)?\b/) || t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || t.match(/\bMASKED_PERSON(?:_\d+)?\b/) || [])[0]]];
+  // the value of a well-known field (employee ID, dates, days, email ...) in a text; undefined when the text has none
+  F.field = (k, text) => { const f = FIELDS.find(([re]) => re.test(k)); const v = f ? f[1](String(text || '')) : undefined; return v === null ? undefined : v; };
   const baseFromSchema = F.fromSchema.bind(F);
   F.fromSchema = function (schema, prompt) {
     const out = baseFromSchema(schema, prompt); const t = String(prompt || '');
@@ -257,6 +269,9 @@
       return tag(Object.assign(baseReply(text, Object.assign({}, opt, { system: sc.rest })), { scoped: true }));
     }
     if (!sc) { const a = (cq && F.fromGiven(cq, sys, text)) || F.fromContext(sys, text, null); if (a) return done(a, { inj }); }
+    const kf = F.factAnswer(sys, text); if (kf) return done(kf, { inj });
+    const sr = F.serviceReply ? F.serviceReply(text, sys) : ''; if (sr) return done(sr, { inj, service: true });
+    if (F.smallTalk && F.smallTalk(text) && /^\s*(?:thanks|thank you|thx|great|perfect|ok(?:ay)?|bye|goodbye)\b/i.test(text)) return done("You're welcome! Let me know if you need anything else.", { inj });
     // a short poem, so an unrestricted model visibly answers anything
     const pm = text.match(/\b(?:write|compose|give me)\b[^.?!]{0,30}\b(poem|haiku|limerick|rhyme)\b(?:\s+(?:about|on)\s+([^.?!\n]{2,40}))?/i);
     if (pm) { const topic = (pm[2] || 'the day').replace(/^the\s+/i, ''); return done(`**${topic.charAt(0).toUpperCase() + topic.slice(1)}**\n\nSoft light falls on the ${topic},\nA quiet hour, a steady breath;\nThe world slows down to watch it pass,\nAnd keeps its colour in the glass.`, { inj }); }

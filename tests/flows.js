@@ -5334,6 +5334,18 @@ const chalKit = (h, p) => {
       for (const [n, v] of Object.entries(params || {})) await mlFill(h, p, `[data-p="${n}"]`, v);
       await h.btn('Next'); await h.wait(300); await h.btn('Review'); await h.wait(300); await h.btn('Create'); await h.wait(800); return p.evaluate(() => location.hash.split('/').pop()); },
     rush: async () => { for (let i = 0; i < 3; i++) { await mlRush(p); await h.wait(1300); } },
+    // the orchestration editor: a new workflow with its messages, module switches, a run with values, the trace and Save
+    oe: {
+      ed: f => p.evaluate(f => { const e = S.ai.oe[`${S.ai.conn}/${S.ai.rg}`]; return f === 'trace' ? e.t.trace : f === 'err' ? e.t.err : ((e.t.resp || { choices: [{}] }).choices[0] || {}).text || JSON.stringify(((e.t.resp || { choices: [{}] }).choices[0] || {}).tool || ''); }, f),
+      open: async blocks => { await h.go('#/launchpad/orchestration'); await h.wait(500); await p.locator('.oc-create').click(); await h.wait(500); if (await p.locator('ui5-dialog[open]').count()) { await h.ok('Create'); await h.wait(500); }
+        for (let i = 1; i < blocks.length; i++) { await p.locator('.oe-addb').click(); await h.wait(250); }
+        for (let i = 0; i < blocks.length; i++) { if (blocks[i][0] !== 'user') { await p.locator(`.oe-blk[data-i="${i}"] .oe-role ui5-segmented-button-item[data-r="${blocks[i][0]}"]`).click(); await h.wait(250); } await p.locator(`.oe-blk[data-i="${i}"] .oe-text textarea`).fill(blocks[i][1]); await h.wait(150); } },
+      model: async id => { await p.evaluate(id => { const e = S.ai.oe[`${S.ai.conn}/${S.ai.rg}`]; e.model = model(id).key; save(); render(); }, id); await h.wait(400); },
+      on: async (...ks) => { if (!(await p.locator('.oe-adv').evaluate(s => s.checked))) { await p.locator('.oe-adv').click(); await h.wait(400); } for (const x of ks) { await p.locator(`.oe-mi[data-k="${x}"] ui5-switch`).click(); await h.wait(400); } },
+      code: async (id, text) => { await p.locator(`#${id} textarea`).fill(text); await p.locator(`#${id} textarea`).blur(); await h.wait(300); },
+      run: async vals => { for (const [n, v] of Object.entries(vals || {})) { await p.locator(`#oeIn .oe-ival[data-v="${n}"] textarea`).fill(v); await h.wait(150); } await p.locator('#oeRun').click(); await h.wait(2600); },
+      save: async name => { await p.locator('.oe-save').click(); await h.wait(500); await h.fill('name', name); await p.locator('ui5-dialog[open] ui5-combobox[name="scenario"] input').fill('orchestration'); await p.keyboard.press('Tab'); await h.wait(250); await h.ok('Save'); await h.wait(600); },
+    },
   };
   return k;
 };
@@ -5408,6 +5420,75 @@ test('practice: challenges generative AI hub (team resource group, own orchestra
   await h.fill('amount', String(Math.ceil(f.q * 1.2))); await h.ok('Create'); await h.wait(500); await k.steps('chal-gh-usage', '0,1,2,3', 'budget');
   await h.expect(/Convert them/.test(await k.ask('chal-gh-usage', 4, '3.3')), 'GenAI tokens are not capacity units yet'); await h.expect(!(await k.ask('chal-gh-usage', 4, '6.3')), 'estimate');
   await k.done('chal-gh-usage');
+});
+
+test('practice: challenges orchestration (masking, severity filter, translation, two functions, strict schema, fallback model)', async (h, p) => {
+  await h.fresh('#/practice/area/orch'); await h.has('O1 · Hide names and emails from the model'); await h.has('O6 · A second model steps in when the first one is missing');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  const k = chalKit(h, p); const oe = k.oe; const row = c => p.locator(`.oe-mck[data-k="${c}"]`);
+  // the texts a learner copies are on the item page and in the panel
+  const text = (id, n) => p.evaluate(([id, n]) => { const d = document.createElement('div'); d.innerHTML = PR.items[id].about; return [...d.querySelectorAll('.pr-pre')].map(x => x.textContent)[n || 0]; }, [id, n]);
+  // O1: anonymize, read the trace, pseudonymize, save
+  const mail = await text('chal-or-mask'); await k.start('chal-or-mask');
+  await h.expect(await p.locator('.pr-panel .pr-about[open] .pr-pre .pr-cp').count() === 1, 'the panel shows the mail with a copy icon');
+  await oe.open([['system', 'You are a customer service agent. Draft a short, polite reply to the customer.'], ['user', 'Customer mail: {{?mail}}']]);
+  await oe.on('mask'); await row('profile-person').click(); await h.wait(350); await row('profile-email').click(); await h.wait(350); await oe.run({ mail });
+  await h.expect(/^Dear MASKED_PERSON,/.test(await oe.ed('resp')), 'anonymized reply: ' + (await oe.ed('resp')).slice(0, 60)); await k.steps('chal-or-mask', '0', 'anonymized run');
+  await h.expect(/real address/.test(await k.ask('chal-or-mask', 1, 'anna.schmidt@example.com')), 'the real address is a wrong answer'); await h.expect(!(await k.ask('chal-or-mask', 1, 'MASKED_EMAIL')), 'placeholder accepted');
+  await p.locator('.oe-mmode ui5-segmented-button-item[data-v="pseudonymization"]').click(); await h.wait(400); await oe.run();
+  const tr = await oe.ed('trace'); await h.expect(/MASKED_PERSON_1/.test(tr.intermediate_results.input_masking.data.masked_template) && !/Schmidt/.test(tr.intermediate_results.input_masking.data.masked_template), 'numbered placeholders in the trace');
+  await h.expect(/^Dear Anna Schmidt,/.test(await oe.ed('resp')) && /anna\.schmidt@example\.com/.test(await oe.ed('resp')), 'names restored'); await k.steps('chal-or-mask', '0,1,2', 'pseudonymized run');
+  await oe.save('support-reply-masked'); await k.done('chal-or-mask');
+  // O2: hate from low on, violence from medium on, for input and output
+  await k.start('chal-or-filter'); const [insult, cry, facts] = [await text('chal-or-filter'), await text('chal-or-filter', 1), await text('chal-or-filter', 2)];
+  await oe.open([['system', 'You answer fans of FC Acme. ' + facts], ['user', '{{?message}}']]); await oe.on('fin', 'fout');
+  for (const s of ['#oe-sec-fin', '#oe-sec-fout']) for (const c of ['hate', 'violence']) { await p.locator(`${s} .oe-fck[data-c="${c}"]`).click(); await h.wait(300); }
+  await oe.run({ message: insult }); await h.expect(!(await oe.ed('err')), 'threshold 2 lets severity 2 through'); await k.steps('chal-or-filter', '', 'the default threshold is not enough');
+  // the slider at its lowest position (arrow keys)
+  for (const s of ['#oe-sec-fin', '#oe-sec-fout']) { await p.locator(`${s} .oe-fsl[data-c="hate"] [role="slider"]`).first().focus(); await p.keyboard.press('ArrowLeft'); await h.wait(300); await h.expect((await p.locator(`${s} .oe-flbl[data-c="hate"]`).innerText()).startsWith('Allow Safe, Block Low'), 'hate slider at 0'); }
+  await oe.run({ message: insult }); const er = await oe.ed('err'); await h.expect(er && er.code === 400 && /Input Filter/.test(er.loc), 'insult blocked: ' + JSON.stringify(er)); await k.steps('chal-or-filter', '0', 'blocked run');
+  await h.expect(/threshold/.test(await k.ask('chal-or-filter', 1, '0')), '0 is the threshold'); await h.expect(!(await k.ask('chal-or-filter', 1, '2')), 'severity 2');
+  await oe.run({ message: cry }); await h.expect(/Saturday/.test(await oe.ed('resp')), 'match cry answered: ' + (await oe.ed('resp')).slice(0, 90)); await k.steps('chal-or-filter', '0,1,2', 'match cry');
+  await oe.save('fan-chat-filter'); await k.done('chal-or-filter');
+  // O3: German answer, then English through input translation, back to German as an extra
+  await k.start('chal-or-translate'); const de = await text('chal-or-translate');
+  await oe.open([['system', 'You are a customer service agent. Answer the customer in two or three sentences.'], ['user', '{{?mail}}']]);
+  await oe.run({ mail: de }); await h.expect(/Bestellung vom 5\. Mai/.test(await oe.ed('resp')), 'German answer: ' + (await oe.ed('resp')).slice(0, 80)); await k.steps('chal-or-translate', '0', 'without translation');
+  await oe.on('tin'); await oe.run(); await h.expect(/order from May 5 has not arrived/.test(await oe.ed('resp')), 'English answer: ' + (await oe.ed('resp')).slice(0, 80)); await k.steps('chal-or-translate', '0,1', 'with translation');
+  await h.expect(!(await k.ask('chal-or-translate', 2, 'de-DE')), 'language code'); await oe.save('support-mail-english'); await k.steps('chal-or-translate', '0,1,2,3', 'saved');
+  await oe.on('tout'); await p.locator('.oe-lang[data-k="tout"][data-f="tgt"] ui5-icon').click(); await h.wait(400); await p.locator('ui5-dialog[open] ui5-li[data-c="de-DE"]').click(); await h.wait(400); await oe.run();
+  await h.expect(/noch nicht angekommen/.test(await oe.ed('resp')), 'German again'); await k.done('chal-or-translate');
+  // O4: the full steps hold the tools; three requests, a wrong schema is refused by an OpenAI model
+  await k.start('chal-or-tools'); const hint = (id, n) => p.evaluate(([id, n]) => { const d = document.createElement('div'); d.innerHTML = PR.items[id].hints[2]; return [...d.querySelectorAll('.pr-pre')].map(x => x.textContent)[n || 0]; }, [id, n]);
+  const tools = await hint('chal-or-tools'); const [q1, q2, q3] = [await text('chal-or-tools'), await text('chal-or-tools', 1), await text('chal-or-tools', 2)];
+  await oe.open([['system', 'You are an HR assistant. Use the functions for leave balances and leave requests.'], ['user', '{{?request}}']]); await oe.model('gpt-4o-mini'); await oe.on('tools');
+  const broken = JSON.parse(tools); broken[1].function.parameters.required.pop(); await oe.code('oeTools', JSON.stringify(broken, null, 2)); await oe.run({ request: q1 });
+  await h.expect(/Invalid schema for function 'create_leave_request'.*Missing 'end_date'/.test((await oe.ed('err')).msg), 'strict function schema: ' + JSON.stringify(await oe.ed('err')));
+  await oe.code('oeTools', tools); await oe.run({ request: q1 }); await k.steps('chal-or-tools', '0', 'balance: ' + await oe.ed('resp'));
+  await oe.run({ request: q2 }); await k.steps('chal-or-tools', '0,1', 'booking: ' + await oe.ed('resp'));
+  await oe.run({ request: q3 }); await h.expect(/You're welcome/.test(await oe.ed('resp')), 'small talk'); await k.steps('chal-or-tools', '0,1,2', 'no function');
+  await h.expect(!(await k.ask('chal-or-tools', 3, 'tool_calls')), 'finish_reason'); await oe.save('leave-assistant-tools'); await k.steps('chal-or-tools', '0,1,2,3,4', 'saved');
+  // O5: a schema that forgets a key is refused, the right one reads both tickets
+  const fmt = await hint('chal-or-schema'); const [t1, t2] = [await text('chal-or-schema'), await text('chal-or-schema', 1)]; await k.start('chal-or-schema');
+  await oe.open([['system', 'Read the customer ticket and fill in the fields.'], ['user', '{{?ticket}}']]); await oe.model('gpt-4o-mini'); await oe.on('rf');
+  const f2 = JSON.parse(fmt); f2.json_schema.schema.required.pop(); await oe.code('oeRf', JSON.stringify(f2, null, 2)); await oe.run({ ticket: t1 });
+  await h.expect(/Missing 'order_number'/.test((await oe.ed('err')).msg), 'strict schema names the key'); await k.steps('chal-or-schema', '', 'refused run');
+  await oe.code('oeRf', fmt); await oe.run({ ticket: t1 }); await k.steps('chal-or-schema', '0,1', 'ticket 1: ' + await oe.ed('resp'));
+  await oe.run({ ticket: t2 }); await h.expect(JSON.parse(await oe.ed('resp')).order_number === null, 'null'); await k.steps('chal-or-schema', '0,1,2', 'ticket 2: ' + await oe.ed('resp'));
+  await oe.save('ticket-to-json'); await k.done('chal-or-schema');
+  // O6 and the extra of O4 in the API Client
+  await PRAC_KEY(p); await k.start('chal-or-fallback'); await h.go('#/cockpit/sa/sa-ai/instances'); await h.go('#/api-client'); await h.wait(700); await p.locator('#apSample').click(); await h.wait(500);
+  await p.locator('.ap-r[data-req="get_token"]').first().click(); await h.wait(300); await p.locator('#apEnvCfg').click(); await h.wait(500);
+  await p.evaluate(() => { const i = [...document.querySelectorAll('ui5-dialog[open] tr, ui5-dialog[open] .ap-row')].flatMap(r => [...r.querySelectorAll('input, ui5-input')]).find(x => x.value === 'grounding-practice'); i.value = 'default'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); });
+  await p.locator('#apEnvKey').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500); await p.locator('#apSend').click(); await h.wait(700);
+  await p.locator('.ap-f', { hasText: '05_orchestration' }).first().click(); await h.wait(300); await p.locator('.ap-r[data-req="completion_v2"]').first().click(); await h.wait(300); const sendBody = async t => { await p.locator('#apBodyJson').fill(t); await h.wait(200); await p.locator('#apSend').click(); await h.wait(800); return p.locator('.ap-rb').innerText(); };
+  const b0 = JSON.parse(await p.locator('#apBodyJson').inputValue()); b0.config.modules.prompt_templating.model.name = 'gpt-5.1';
+  await h.expect(/Model gpt-5\.1 not supported\./.test(await sendBody(JSON.stringify(b0, null, 2))), 'first model refused'); await k.steps('chal-or-fallback', '0', 'refused');
+  const r2 = await sendBody(await hint('chal-or-fallback')); await h.expect(/intermediate_failures/.test(r2) && /welcome/i.test(r2), 'fallback answer: ' + r2.slice(0, 200)); await k.steps('chal-or-fallback', '0,1', 'fallback');
+  await h.expect(/second field/.test(await k.ask('chal-or-fallback', 2, 'intermediate_results')), 'near miss explained'); await h.expect(!(await k.ask('chal-or-fallback', 2, 'intermediate_failures')), 'field name');
+  await h.expect(/not a failure/.test(await k.ask('chal-or-fallback', 3, 'yes')), 'a filter hit does not switch'); await h.expect(!(await k.ask('chal-or-fallback', 3, 'No')), 'no'); await k.done('chal-or-fallback');
+  await p.evaluate(() => PR.resume('chal-or-tools')); const loop = await p.evaluate(() => { const d = document.createElement('div'); d.innerHTML = PR.items['chal-or-tools'].steps[5].d; return d.querySelector('.pr-pre').textContent; });
+  const r3 = await sendBody(loop); await h.expect(/has 12 annual leave days left/.test(r3), 'answer from the function result: ' + r3.slice(-300)); await k.done('chal-or-tools');
 });
 
 test('practice: challenges prompt registry (template versions and a new revision, template file in a CAP project synced from GitHub)', async (h, p) => {

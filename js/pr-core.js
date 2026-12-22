@@ -237,6 +237,11 @@
   const askBox = (it, r, s, i, done) => { const a = (r.ask || {})[i] || {}; const lbl = esc(String(s.askl || 'Your answer')); const txt = f => { try { return typeof f === 'function' ? f() : f || ''; } catch (e) { return ''; } };
     return `<div class="pr-ask"><div class="pr-askq">${txt(s.ask)}</div>${done ? (a.a ? `<div class="pr-aska"><b>Your answer</b> ${esc(a.a)}</div>` : '') + (s.why ? `<div class="pr-askw">${txt(s.why)}</div>` : '')
       : `<div class="pr-askr"><ui5-input class="pr-askin" data-i="${i}" placeholder="${esc(s.askph || 'Type your answer')}" accessible-name="${lbl}" ${a.bad ? 'value-state="Negative"' : ''}></ui5-input><ui5-button design="Default" data-pr="ask:${i}">Check Answer</ui5-button></div>${a.bad ? `<div class="pr-askbad">${esc(a.bad)}</div>` : ''}`}</div>`; };
+  // a challenge's background and sample texts, also in the panel: they are needed on the screens (open until the first step is done)
+  const aboutOpen = {};
+  const aboutBox = (it, n) => it.kind === 'challenge' && it.about ? `<details class="pr-about" data-id="${esc(it.id)}" ${aboutOpen[it.id] != null ? (aboutOpen[it.id] ? 'open' : '') : n ? '' : 'open'}><summary><ui5-icon name="notes"></ui5-icon>${/pr-pre/.test(it.about) ? 'Background and texts to copy' : 'Background'}</summary><div>${it.about}</div></details>` : '';
+  PR.copyIcons = root => root.querySelectorAll('.pr-pre').forEach(x => { if (x.querySelector('.pr-cp')) return; const i = document.createElement('ui5-icon'); i.setAttribute('name', 'copy'); i.setAttribute('interactive', ''); i.setAttribute('title', 'Copy'); i.setAttribute('accessible-name', 'Copy this text'); i.className = 'pr-cp';
+    i.addEventListener('click', e => { e.stopPropagation(); copy(x.textContent); }); x.appendChild(i); });
   PR.draw = () => {
     ensureDom();
     const id = PR.P.active; const it = id && PR.items[id];
@@ -274,6 +279,7 @@
       <div class="pr-pb">
         ${r.st === 'done' ? `<ui5-message-strip design="Positive" hide-close-button>Done on ${esc(fmtDate(r.fin))}. Well done.</ui5-message-strip>` : ''}
         ${it.goal ? `<div class="pr-goal"><b>Goal</b> ${it.goal}</div>` : ''}
+        ${aboutBox(it, nDone)}
         ${it.intro && r.st !== 'done' && !nDone ? `<div class="pr-intro"><b>Before you start</b> ${it.intro}</div>` : ''}
         ${hints}
         <ol class="pr-steps">${steps.map(step).join('')}</ol>
@@ -284,7 +290,8 @@
         <ui5-button design="Transparent" icon="reset" tooltip="Reset this item" data-pr="reset"></ui5-button>
         ${r.st === 'done' ? '<ui5-button design="Transparent" icon="decline" tooltip="Close this item" data-pr="leave"></ui5-button>' : ''}</div>
       <div class="pr-sync small muted">${window.PRS ? PRS.statusText() : ''}</div>`;
-    if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; panel.querySelectorAll('.pr-askin').forEach(f => { const v = typed[`${id}|${f.dataset.i}`]; if (v) f.value = v; }); if (PR.marksIn) PR.marksIn(panel); }
+    if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; panel.querySelectorAll('.pr-askin').forEach(f => { const v = typed[`${id}|${f.dataset.i}`]; if (v) f.value = v; }); if (PR.marksIn) PR.marksIn(panel); PR.copyIcons(panel);
+      panel.querySelectorAll('.pr-about').forEach(d => d.addEventListener('toggle', () => { aboutOpen[d.dataset.id] = d.open; })); }
   };
   PR.forceDraw = () => { lastHtml = ''; PR.draw(); };
   setInterval(() => { if (PR.P.active && !document.hidden) PR.check(); }, 2000);
@@ -416,7 +423,7 @@
       if (kind === 'path') { const pa = PATHS.find(x => x.id === id); if (pa) return pathPage(pa); }
       if (kind === 'area') { const a = PR_AREAS.find(x => x.id === id); if (a) return areaPage(a); }
       if (kind === 'highlights' && PR.highlightsPage) return PR.highlightsPage();
-      if (kind === 'item') { const it = PR.items[id]; if (it) return { html: itemPage(it), after: () => PR.guideAfter && PR.guideAfter(it) }; return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: id }])}${illus('NoData', 'Not in MyBTP yet', 'This tutorial is planned. Read it on SAP\'s site meanwhile.', `<ui5-button data-cb="${cb(() => window.open(PR.url(id), '_blank', 'noopener'))}">Open SAP's Tutorial</ui5-button>`)}`; }
+      if (kind === 'item') { const it = PR.items[id]; if (it) return { html: itemPage(it), after: () => { PR.copyIcons(document.getElementById('app')); if (PR.guideAfter) PR.guideAfter(it); } }; return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: id }])}${illus('NoData', 'Not in MyBTP yet', 'This tutorial is planned. Read it on SAP\'s site meanwhile.', `<ui5-button data-cb="${cb(() => window.open(PR.url(id), '_blank', 'noopener'))}">Open SAP's Tutorial</ui5-button>`)}`; }
       if (kind === 'sync' && window.PRS) return PRS.page();
       return home();
     },

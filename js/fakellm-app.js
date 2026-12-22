@@ -1,0 +1,157 @@
+/* Practice model, answers for applications: replies to customer mails that use the facts of the mail (name, order, date,
+   problem), the same replies in German, Spanish, French and Hindi (output translation, or a customer who writes in that
+   language), labels and empty fields in structured output, tool choice, and the answer after a tool result.
+   Loads after fakellm-pe.js, which calls F.serviceReply before the general rules. */
+'use strict';
+(function () {
+  const F = FakeLLM;
+
+  /* ---------- what a customer message is about ---------- */
+  const KIND = [
+    ['damage', /\b(?:broken|damaged|cracked|defect\w*|scratched|smashed|torn)\b/i],
+    ['billing', /\b(?:charged|overcharged|invoiced?|refund|billed|billing|payment|credit card)\b/i],
+    ['late', /\b(?:not (?:yet )?arrived|not arrived yet|hasn[’']t arrived|never arrived|still waiting|delayed?|where is my (?:order|parcel|package|delivery)|should have (?:been here|arrived|come)|not been delivered|when (?:it|they) will be delivered)\b/i],
+    ['access', /\b(?:log ?in|sign in|password|locked)\b/i]];
+  const LABEL = { damage: /damag|broken|defect|quality|return/i, billing: /bill|payment|invoice|refund|financ|charge/i, late: /deliver|shipping|shipment|late|logistic|delay/i, access: /access|login|account|password|auth/i };
+  F.issueOf = t => (KIND.find(([, re]) => re.test(String(t || ''))) || [''])[0];
+  // the enum value that fits a text: by its topic, or the "other" label when no topic fits; undefined = no idea
+  F.enumFor = (en, t) => {
+    const hit = KIND.filter(([, re]) => re.test(t)).map(([k]) => en.find(v => LABEL[k].test(String(v)))).find(v => v !== undefined); if (hit !== undefined) return hit;
+    if (/\b(?:ship|deliver)(?:s|ed|ing)?\b/i.test(t)) { const d = en.find(v => LABEL.late.test(String(v)) && !/late|delay/i.test(String(v))); if (d !== undefined) return d; }
+    return en.find(v => /^(?:other|general|misc|question|inquiry|enquiry|none)/i.test(String(v)));
+  };
+
+  /* ---------- replies: every sentence exists in five languages, so a reply can be translated as a whole ---------- */
+  const MON = { en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+    de: ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'],
+    es: ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'],
+    fr: ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'],
+    hi: ['जनवरी', 'फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून', 'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर'] };
+  const day = (dt, l) => { const mon = MON[l][dt.m]; return l === 'en' ? `${mon} ${dt.d}` : l === 'de' ? `${dt.d}. ${mon}` : l === 'es' ? `${dt.d} de ${mon}` : `${dt.d} ${mon}`; };
+  // the order as the reply names it: number and date when the customer gave them
+  const REF = { en: o => `order${o.no ? ` ${o.no}` : ''}${o.dt ? ` from ${day(o.dt, 'en')}` : ''}`, de: o => `Bestellung${o.no ? ` ${o.no}` : ''}${o.dt ? ` vom ${day(o.dt, 'de')}` : ''}`,
+    es: o => `pedido${o.no ? ` ${o.no}` : ''}${o.dt ? ` del ${day(o.dt, 'es')}` : ''}`, fr: o => `commande${o.no ? ` ${o.no}` : ''}${o.dt ? ` du ${day(o.dt, 'fr')}` : ''}`, hi: o => `${o.dt ? `${day(o.dt, 'hi')} का ` : ''}ऑर्डर${o.no ? ` ${o.no}` : ''}` };
+  const REF_RE = 'order(?: (?<no>[A-Z0-9-]*\\d[A-Z0-9-]*))?(?: from (?<mon>[A-Z][a-z]+) (?<d>\\d{1,2}))?';
+  const refOf = g => ({ no: g.no || '', dt: g.mon ? { m: MON.en.indexOf(g.mon), d: +g.d } : null });
+  const S = {
+    dear: { re: /^Dear (?<n>.+),$/, en: x => `Dear ${x.n},`, de: x => `Guten Tag ${x.n},`, es: x => `Hola, ${x.n}:`, fr: x => `Bonjour ${x.n},`, hi: x => `नमस्ते ${x.n},` },
+    dearX: { re: /^Dear customer,$/, en: () => 'Dear customer,', de: () => 'Sehr geehrte Kundin, sehr geehrter Kunde,', es: () => 'Estimado cliente:', fr: () => 'Chère cliente, cher client,', hi: () => 'प्रिय ग्राहक,' },
+    thanks: { re: /^Thank you for your message\.$/, en: () => 'Thank you for your message.', de: () => 'Vielen Dank für Ihre Nachricht.', es: () => 'Gracias por su mensaje.', fr: () => 'Merci pour votre message.', hi: () => 'आपके संदेश के लिए धन्यवाद।' },
+    late: { re: new RegExp(`^We are sorry that your ${REF_RE} has not arrived yet\\.$`), en: x => `We are sorry that your ${REF.en(x.o)} has not arrived yet.`, de: x => `Es tut uns leid, dass Ihre ${REF.de(x.o)} noch nicht angekommen ist.`, es: x => `Lamentamos que su ${REF.es(x.o)} todavía no haya llegado.`, fr: x => `Nous sommes désolés que votre ${REF.fr(x.o)} ne soit pas encore arrivée.`, hi: x => `हमें खेद है कि आपका ${REF.hi(x.o)} अभी तक नहीं पहुँचा है।` },
+    damage: { re: new RegExp(`^We are sorry that your ${REF_RE} arrived damaged\\.$`), en: x => `We are sorry that your ${REF.en(x.o)} arrived damaged.`, de: x => `Es tut uns leid, dass Ihre ${REF.de(x.o)} beschädigt angekommen ist.`, es: x => `Lamentamos que su ${REF.es(x.o)} haya llegado dañado.`, fr: x => `Nous sommes désolés que votre ${REF.fr(x.o)} soit arrivée endommagée.`, hi: x => `हमें खेद है कि आपका ${REF.hi(x.o)} टूटा हुआ पहुँचा।` },
+    billing: { re: /^We are sorry about the wrong charge on your account\.$/, en: () => 'We are sorry about the wrong charge on your account.', de: () => 'Es tut uns leid, dass Ihr Konto falsch belastet wurde.', es: () => 'Lamentamos el cargo incorrecto en su cuenta.', fr: () => 'Nous sommes désolés pour le débit erroné sur votre compte.', hi: () => 'आपके खाते पर ग़लत शुल्क के लिए हमें खेद है।' },
+    access: { re: /^We are sorry that you cannot sign in\.$/, en: () => 'We are sorry that you cannot sign in.', de: () => 'Es tut uns leid, dass Sie sich nicht anmelden können.', es: () => 'Lamentamos que no pueda iniciar sesión.', fr: () => 'Nous sommes désolés que vous ne puissiez pas vous connecter.', hi: () => 'हमें खेद है कि आप साइन इन नहीं कर पा रहे हैं।' },
+    doLate: { re: /^We are checking the delivery with the carrier and will send you the tracking link and a new delivery date within 24 hours\.$/, en: () => 'We are checking the delivery with the carrier and will send you the tracking link and a new delivery date within 24 hours.', de: () => 'Wir prüfen die Lieferung mit dem Versanddienst und senden Ihnen innerhalb von 24 Stunden den Link zur Sendungsverfolgung und einen neuen Liefertermin.', es: () => 'Estamos revisando la entrega con el transportista y le enviaremos el enlace de seguimiento y una nueva fecha de entrega en un plazo de 24 horas.', fr: () => 'Nous vérifions la livraison avec le transporteur et vous enverrons le lien de suivi et une nouvelle date de livraison sous 24 heures.', hi: () => 'हम कूरियर के साथ डिलीवरी की जाँच कर रहे हैं और 24 घंटे के भीतर आपको ट्रैकिंग लिंक और नई डिलीवरी तारीख़ भेजेंगे।' },
+    doDamage: { re: /^We will send you a replacement free of charge within three working days\.$/, en: () => 'We will send you a replacement free of charge within three working days.', de: () => 'Wir senden Ihnen innerhalb von drei Werktagen kostenlos Ersatz.', es: () => 'Le enviaremos un reemplazo sin coste en un plazo de tres días laborables.', fr: () => 'Nous vous enverrons gratuitement un remplacement sous trois jours ouvrables.', hi: () => 'हम तीन कार्य दिवसों के भीतर आपको मुफ़्त में बदला हुआ सामान भेजेंगे।' },
+    doBilling: { re: /^Our billing team is checking the payment and will refund the wrong amount within five working days\.$/, en: () => 'Our billing team is checking the payment and will refund the wrong amount within five working days.', de: () => 'Unsere Buchhaltung prüft die Zahlung und erstattet den falschen Betrag innerhalb von fünf Werktagen.', es: () => 'Nuestro equipo de facturación está revisando el pago y le reembolsará el importe incorrecto en un plazo de cinco días laborables.', fr: () => 'Notre service de facturation vérifie le paiement et remboursera le montant erroné sous cinq jours ouvrables.', hi: () => 'हमारी बिलिंग टीम भुगतान की जाँच कर रही है और पाँच कार्य दिवसों के भीतर ग़लत राशि वापस कर देगी।' },
+    askBilling: { re: /^Our billing team is checking the payment and will write to you within two working days\.$/, en: () => 'Our billing team is checking the payment and will write to you within two working days.', de: () => 'Unsere Buchhaltung prüft die Zahlung und schreibt Ihnen innerhalb von zwei Werktagen.', es: () => 'Nuestro equipo de facturación está revisando el pago y le escribirá en un plazo de dos días laborables.', fr: () => 'Notre service de facturation vérifie le paiement et vous écrira sous deux jours ouvrables.', hi: () => 'हमारी बिलिंग टीम भुगतान की जाँच कर रही है और दो कार्य दिवसों के भीतर आपको लिखेगी।' },
+    doAccess: { re: /^Please reset your password with the "Forgot password" link on the sign-in page, and write to us again if that does not help\.$/, en: () => 'Please reset your password with the "Forgot password" link on the sign-in page, and write to us again if that does not help.', de: () => 'Bitte setzen Sie Ihr Passwort über den Link „Passwort vergessen“ auf der Anmeldeseite zurück und schreiben Sie uns erneut, wenn das nicht hilft.', es: () => 'Restablezca su contraseña con el enlace «¿Ha olvidado su contraseña?» de la página de inicio de sesión y vuelva a escribirnos si no funciona.', fr: () => 'Veuillez réinitialiser votre mot de passe avec le lien « Mot de passe oublié » de la page de connexion et nous récrire si cela ne suffit pas.', hi: () => 'कृपया साइन-इन पेज पर “पासवर्ड भूल गए” लिंक से पासवर्ड रीसेट करें और इससे मदद न मिले तो हमें फिर लिखें।' },
+    doOther: { re: /^We are looking into your request and will get back to you within 24 hours\.$/, en: () => 'We are looking into your request and will get back to you within 24 hours.', de: () => 'Wir prüfen Ihr Anliegen und melden uns innerhalb von 24 Stunden bei Ihnen.', es: () => 'Estamos revisando su solicitud y le responderemos en un plazo de 24 horas.', fr: () => 'Nous examinons votre demande et reviendrons vers vous sous 24 heures.', hi: () => 'हम आपके अनुरोध की जाँच कर रहे हैं और 24 घंटे के भीतर आपको उत्तर देंगे।' },
+    mail: { re: /^We will send the next update to (?<m>\S+)\.$/, en: x => `We will send the next update to ${x.m}.`, de: x => `Die nächste Nachricht senden wir an ${x.m}.`, es: x => `Enviaremos la próxima actualización a ${x.m}.`, fr: x => `Nous enverrons la prochaine mise à jour à ${x.m}.`, hi: x => `अगली सूचना हम ${x.m} पर भेजेंगे।` },
+    bye: { re: /^Kind regards,$/, en: () => 'Kind regards,', de: () => 'Mit freundlichen Grüßen', es: () => 'Atentamente,', fr: () => 'Cordialement,', hi: () => 'सादर,' },
+    team: { re: /^Your support team$/, en: () => 'Your support team', de: () => 'Ihr Support-Team', es: () => 'Su equipo de soporte', fr: () => 'Votre équipe de support', hi: () => 'आपकी सहायता टीम' } };
+  const say = (k, l, x) => (S[k][l] || S[k].en)(x || {});
+
+  // name, email, order number and order date in a customer message (masked values stay as they are)
+  const WHO = { sys: /\b(?:customer (?:service|support|care)|support agent|service agent|support team|help ?desk agent)\b/i,
+    ask: /\b(?:draft|write|compose|prepare|create|give|send)s?\b[^.\n]{0,50}\b(?:reply|replies|answer|response)\b|\b(?:reply|replies|respond|answer)s?\b[^.\n]{0,40}\b(?:customers?|clients?|senders?|mails?|e-?mails?|messages?|tickets?)\b/i,
+    not: /\b(?:sentiment|classif\w+|categor\w+|summar\w+|extract|translate|json|label|urgency)\b/i };
+  F.caseOf = text => {
+    const t = String(text || ''); const mon = MON.en.join('|');
+    const n = (t.match(/\bMASKED_PERSON(?:_\d+)?\b/) || [])[0] || F.person(t) || (t.match(/\b(?:[Rr]egards|[Tt]hanks|[Tt]hank you|[Ss]incerely|[Gg]rüßen),?\s+([A-Z][a-z]+(?: [A-Z][a-zäöüß'-]+){1,2})\b/) || [])[1];
+    const d1 = t.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${mon})\\b`)); const d2 = t.match(new RegExp(`\\b(${mon})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`));
+    const dt = d1 ? { d: +d1[1], m: MON.en.indexOf(d1[2]) } : d2 ? { d: +d2[2], m: MON.en.indexOf(d2[1]) } : null;
+    return { n, m: (t.match(/\bMASKED_EMAIL(?:_\d+)?\b/) || t.match(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/) || [])[0], o: { no: F.orderNo(t) || '', dt }, k: F.issueOf(t) };
+  };
+  F.orderNo = t => (String(t || '').match(/\b(?:sales order|order|bestellung|purchase order|PO)\s*(?:number|no\.?|nr\.?)?\s*(?:is\s+|ist\s+)?[#:]?\s*([A-Z]{0,4}-?\d{4,10})\b/i) || [])[1];
+  // a reply to the customer, or '' when nothing asks for one
+  F.serviceReply = (text, sys) => {
+    const s = String(sys || ''); const raw = String(text || ''); const instr = `${s}\n${raw.split('\n')[0].slice(0, 200)}`;
+    if (WHO.not.test(instr) || !(WHO.ask.test(instr) || WHO.sys.test(s))) return '';
+    const O = window.LP && LP.orch; const src = O && O.detect ? O.detect(raw) : 'en-US'; const en = O && O.toEnglish && !/^en/.test(src) ? O.toEnglish(raw, src) : raw;
+    const c = F.caseOf(en); if (!c.k && !WHO.ask.test(instr)) return '';
+    const want = (instr.match(/\b(?:answer|reply|respond|write)\w*\b[^.\n]{0,40}\bin (english|german|spanish|french|hindi)\b/i) || [])[1];
+    const l = want ? { english: 'en', german: 'de', spanish: 'es', french: 'fr', hindi: 'hi' }[want.toLowerCase()] : MON[src.slice(0, 2)] ? src.slice(0, 2) : 'en';
+    const noRefund = /\b(?:never|do not|don't)\b[^.\n]{0,20}\bpromise\b[^.\n]{0,20}\brefund/i.test(instr);
+    const ref = c.k === 'late' || c.k === 'damage' ? c.k : c.k === 'billing' || c.k === 'access' ? c.k : 'thanks';
+    const act = c.k === 'late' ? 'doLate' : c.k === 'damage' ? 'doDamage' : c.k === 'billing' ? (noRefund ? 'askBilling' : 'doBilling') : c.k === 'access' ? 'doAccess' : 'doOther';
+    const short = /\b(?:one|two|three|[1-3])(?:\s+(?:or|to)\s+(?:two|three|four|[2-4]))?\s+(?:short\s+)?sentences?\b/i.test(instr);
+    const body = [ref === 'thanks' ? '' : 'thanks', ref, act].filter(Boolean).filter((k, i, a) => !(short && /\bone (?:short )?sentence\b/i.test(instr)) || i === a.length - 1).map(k => say(k, l, c));
+    if (c.m && !short && (/e-?mail address/i.test(instr) || /\b(?:send|write|reply|answer)\b[^.\n]{0,40}\bto\s+(?:MASKED_EMAIL|[\w.+-]+@)/i.test(en))) body.push(say('mail', l, c));
+    if (short) return body.join(' ');
+    const sign = (instr.match(/\b[Ss]ign (?:as|with)\s+(?:the name\s+)?([A-Z][\w'-]+(?: [A-Z][\w'-]+){0,2})/) || [])[1];
+    return [c.n ? say('dear', l, c) : say('dearX', l), body.join(' '), `${say('bye', l)}\n${sign || say('team', l)}`].join('\n\n');
+  };
+  // whole replies in the other languages: output translation, or "translate this" in a prompt
+  const baseTranslate = F.translate.bind(F);
+  F.translate = (text, lang) => {
+    const l = String(lang || '').slice(0, 2); const done = baseTranslate(text, lang); if (done || l === 'en' || !MON[l]) return done;
+    let hit = 0;
+    const one = s => { const t = s.trim(); for (const k of ['dearX', ...Object.keys(S).filter(x => x !== 'dearX')]) { const m = t.match(S[k].re); if (m) { hit++; const g = m.groups || {}; return S[k][l](Object.assign({ o: refOf(g) }, g)); } } return s; };
+    const out = String(text || '').split('\n').map(line => line.trim() ? line.split(/(?<=[.!?])\s+/).map(one).join(' ') : line).join('\n');
+    return hit ? out : null;
+  };
+
+  /* ---------- structured output: topic labels, order numbers, empty fields and short summaries ---------- */
+  const NULLABLE = s => (Array.isArray(s && s.type) && s.type.includes('null')) || !!(s && (s.anyOf || []).some(x => x.type === 'null'));
+  const baseSchema = F.fromSchema.bind(F);
+  // sys is separate, so label names listed in the instructions don't count as words of the message
+  F.fromSchema = function (schema, prompt, sys) {
+    const all = sys ? `${prompt}\n${sys}` : String(prompt || ''); if (typeof BFCL !== 'undefined' && schema && BFCL.fromSchema(schema, all)) return baseSchema(schema, all);
+    const text = String(prompt || '').trim() ? String(prompt) : all; const out = baseSchema(schema, text);
+    const fix = (s, v) => {
+      if (!s || !s.properties || !v || typeof v !== 'object' || Array.isArray(v)) return v;
+      Object.entries(s.properties).forEach(([k, ps]) => {
+        if (ps && ps.properties) { v[k] = fix(ps, v[k]); return; }
+        const en = ps && (ps.enum || ((ps.anyOf || []).find(x => x.enum) || {}).enum);
+        if (en) { if (/category|type|topic|label|queue|department|team|reason|issue/i.test(k)) { const e = F.enumFor(en, text); if (e !== undefined) v[k] = e; } return; }
+        if (/^(?:order_?(?:number|no|nr|id)?|sales_?order(?:_?(?:number|id))?)$/i.test(k)) { const o = F.orderNo(text) || (sys && F.orderNo(sys)); const ty = [].concat(ps.type || 'string').find(y => y !== 'null'); v[k] = o ? (/number|integer/.test(ty) ? +o.replace(/\D/g, '') : o) : NULLABLE(ps) ? null : /number|integer/.test(ty) ? 0 : 'N/A'; return; }
+        if (/summary/i.test(k) && typeof v[k] === 'string' && text.length > 60) { v[k] = F.oneSentence(text); return; }
+        if (/^sample /.test(String(v[k])) && NULLABLE(ps)) v[k] = null;
+      });
+      return v;
+    };
+    return fix(schema, out);
+  };
+
+  // "strict": true on OpenAI models: every object lists all its keys in required and forbids others, or the model refuses the request
+  F.strictErr = (kind, name, schema, mdl) => {
+    const m = typeof model === 'function' && mdl ? model(mdl) : null; if (!schema || !m || !/OpenAI/i.test(m.provider || '')) return '';
+    const walk = (s, ctx) => {
+      if (!s || typeof s !== 'object') return ''; const at = `Invalid schema for ${kind} '${name}': In context=(${ctx.map(c => `'${c}'`).join(', ')}${ctx.length === 1 ? ',' : ''}), `;
+      if (s.properties) {
+        if (s.additionalProperties !== false) return `${at}'additionalProperties' is required to be supplied and to be false.`;
+        const miss = Object.keys(s.properties).find(k => !(Array.isArray(s.required) ? s.required : []).includes(k)); if (miss) return `${at}'required' is required to be supplied and to be an array including every key in properties. Missing '${miss}'.`;
+        for (const [k, v] of Object.entries(s.properties)) { const e = walk(v, ctx.concat('properties', k)); if (e) return e; }
+      }
+      return s.items ? walk(s.items, ctx.concat('items')) : '';
+    };
+    return walk(schema, []);
+  };
+  F.strictErrs = (tools, rf, mdl) => (tools || []).map(t => (t || {}).function || {}).filter(f => f.strict === true).map(f => F.strictErr('function', f.name, f.parameters, mdl)).find(Boolean) || (rf && rf.strict === true ? F.strictErr('response_format', rf.name, rf.schema, mdl) : '') || '';
+
+  /* ---------- tools ---------- */
+  // thanks and greetings need no tool
+  F.smallTalk = t => /^\s*(?:thanks|thank you|thx|great|perfect|ok(?:ay)?|hi|hello|hey|good (?:morning|evening|night)|bye|goodbye)\b[^?\d]{0,60}$/i.test(t) && !/\b(?:get|create|book|show|check|find|list|request|cancel|update|send|order|what|how|which|when|where|please)\b/i.test(t);
+  const WRITE = /^(?:create|add|book|submit|request|post|open|raise|file|register|cancel|delete|remove|update|change|approve|reject|send|schedule|reserve)[_-]/i;
+  F.writes = name => WRITE.test(String(name || ''));
+  // more points for a tool that writes when the user asks for an action, and for a reading tool when the user asks a question
+  F.toolIntent = (name, t) => {
+    const acts = /\b(?:book|create|submit|apply for|file|raise|open|request|cancel|delete|remove|update|change|approve|reject|send|schedule|reserve|add|post|register)\b/i.test(t); const asks = /\b(?:how many|how much|what|which|when|where|who|is there|do i have|does .{1,40} have|left|remaining|balance|status)\b/i.test(t);
+    return WRITE.test(name) ? (acts && !/^\s*(?:how many|how much|what|which|when|where|who)\b/i.test(t) ? 2 : -99) : asks && !acts ? 1 : 0;
+  };
+  // the answer when the results of the tools are back
+  F.toolAnswer = (prompt, done) => {
+    if (done.length !== 1) return ''; const q = String(prompt || '').trim().replace(/[?.!\s]+$/, ''); let v = done[0].r;
+    try { v = JSON.parse(v); } catch (e) { /* plain text */ }
+    const num = typeof v === 'number' ? v : typeof v === 'string' && /^\s*\d+(?:\.\d+)?\s*$/.test(v) ? +v : v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v).filter(([k, x]) => typeof x === 'number' && !/id$/i.test(k)).map(x => x[1]).pop() : undefined;
+    let m; const Cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+    if (num !== undefined) {
+      if ((m = q.match(/^how many (.+?) (?:does|do|did) (.+?) (?:still )?have(?: (left|available|remaining|in stock))?$/i))) return `${Cap(m[2])} has ${num} ${m[1]}${m[3] ? ` ${m[3]}` : ''}.`;
+      if ((m = q.match(/^how many (.+?) (?:are|is) (.+)$/i))) return `There ${num === 1 ? 'is' : 'are'} ${num} ${m[1]} ${m[2]}.`;
+    }
+    const ok = v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+    if (ok && (ok.request_id || ok.id) && WRITE.test(done[0].n)) return `Done: ${done[0].n.replace(/^[a-z]+[_-]/i, '').replace(/[_-]+/g, ' ')} ${ok.request_id || ok.id} is created${ok.status ? ` with status ${ok.status}` : ''}.`;
+    return '';
+  };
+})();

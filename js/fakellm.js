@@ -92,19 +92,26 @@ const FakeLLM = {
     return facts.slice(0, n).map((f, i) => `${/\d/.test(marker) ? `${i + 1}.` : marker === '•' ? '-' : marker} ${f}`).join('\n');
   },
   // tool calling: if the prompt matches a tool's name or description, the model asks for that tool instead of answering
-  toolCalls(prompt, tools) {
+  // opt.ask = the user's question, in an agent loop where prompt also holds the results so far; opt.done = definitions of the tools that already ran
+  toolCalls(prompt, tools, opt = {}) {
     const p = String(prompt || '').toLowerCase(); const STOP = ['with', 'from', 'that', 'this', 'tool', 'call', 'function', 'given', 'into', 'about', 'your', 'returns', 'return', 'check', 'gets'];
+    if (FakeLLM.smallTalk && FakeLLM.smallTalk(String(prompt || ''))) return null;
     const best = tools.map(t => { const f = t.function || {}; const words = `${String(f.name || '').replace(/[_-]+/g, ' ')} ${f.description || ''}`.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3 && !STOP.includes(w));
-      return { f, hit: [...new Set(words)].filter(w => p.includes(w) || p.includes(w.replace(/(ies|s)$/, ''))).length }; }).filter(x => x.hit).sort((a, b) => b.hit - a.hit)[0];
+      const n = [...new Set(words)].filter(w => p.includes(w) || p.includes(w.replace(/(ies|s)$/, ''))).length;
+      // after a tool that wrote something, a reading tool runs only when the question has words of its own for it
+      if (n && opt.ask && FakeLLM.writes && (opt.done || []).some(d => FakeLLM.writes(d.name)) && !FakeLLM.writes(f.name)) { const seen = (opt.done || []).map(d => `${String(d.name).replace(/[_-]+/g, ' ')} ${d.description || ''}`).join(' ').toLowerCase(); const q = String(opt.ask).toLowerCase(); if (!words.some(w => q.includes(w) && !seen.includes(w))) return { f, hit: 0 }; }
+      return { f, hit: n && (tools.length > 1 || opt.ask) && FakeLLM.toolIntent ? Math.max(0, n + FakeLLM.toolIntent(String(f.name || ''), String(opt.ask || p))) : n }; }).filter(x => x.hit).sort((a, b) => b.hit - a.hit)[0];
     if (!best) return null;
     const props = (best.f.parameters && best.f.parameters.properties) || {}; const nums = String(prompt).match(/\d+(?:\.\d+)?/g) || []; const quoted = (String(prompt).match(/"([^"]+)"|'([^']+)'/g) || []).map(s => s.slice(1, -1));
     const args = {};
     Object.entries(props).forEach(([k, s]) => {
+      const known = !s.enum && FakeLLM.field ? FakeLLM.field(k, prompt) : undefined; // employee IDs, dates, days, names, emails
       if (s.enum) args[k] = s.enum.find(v => p.includes(String(v).toLowerCase())) ?? s.enum[0];
+      else if (known !== undefined) args[k] = s.type === 'integer' || s.type === 'number' ? +known : String(known);
       else if (s.type === 'integer' || s.type === 'number') { const n = nums.shift(); if (n != null) args[k] = s.type === 'integer' ? parseInt(n, 10) : +n; }
       else if (s.type === 'boolean') args[k] = /\b(yes|true|urgent|express)\b/.test(p);
       else { const q = quoted.shift(); const id = /id$|number|code/i.test(k) ? nums.shift() : null; const place = (String(prompt).match(/\b(?:in|at|for|to)\s+([A-Z][a-zA-Z]+)/) || [])[1];
-        const codeLike = (String(prompt).match(/\b([A-Z][A-Z0-9-]*\d[A-Z0-9-]*)\b/) || [])[1]; const QW = /^(How|What|Which|Who|Where|When|Why|Can|Could|Please|Show|Tell|Give|Get|Is|Are|Do|Does|The|I|My)$/;
+        const codeLike = (String(prompt).match(/\b([A-Z][A-Z0-9-]*\d[A-Z0-9-]*)\b/) || [])[1]; const QW = /^(How|What|Which|Who|Where|When|Why|Can|Could|Please|Show|Tell|Give|Get|Is|Are|Do|Does|The|I|My|Send|Create|Book|Write|Draft|Add|Update|Cancel|Open|Find|List|Check|Calculate|Request|Hello|Dear|Thanks)$/;
         const cap = (String(prompt).match(/\b[A-Z][a-zA-Z0-9-]{2,}\b/g) || []).find(w => !QW.test(w));
         args[k] = q || id || (/(city|location|place|destination)/i.test(k) && place) || codeLike || cap || ''; }
     });

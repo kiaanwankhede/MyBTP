@@ -452,7 +452,6 @@
     const rr = $('.oe-rfreset'); if (rr) rr.addEventListener('click', () => change(e, () => { e.rf = J(RF_NEW); }));
     // validation messages for tools and response format refresh when the editor loses focus
     $$('#oeTools textarea, #oeRf textarea').forEach(t => t.addEventListener('change', () => redraw()));
-    $$('.oe-lang').forEach(i => $('ui5-icon', i).addEventListener('click', () => langDlg(e, i.dataset.k, i.dataset.f)));
     $$('.oe-lang').forEach(i => i.addEventListener('click', () => langDlg(e, i.dataset.k, i.dataset.f)));
     if (e.on.mask) wireMask(e);
     ['fin', 'fout'].forEach(k => { if (e.on[k]) wireFilter(e, k); });
@@ -719,7 +718,9 @@
     const e = ed(); if (busy || runDis(e)) return;
     const m = cur(e); const od = LP.orchDeployment(); const rid = guid(); const inter = {}; const created = Math.floor(Date.now() / 1000);
     e.t.resp = null; e.t.err = null; e.t.trace = null;
-    const evt = ok => { if (window.PR) PR.emit('orch-run', { ok, rg: ai().rg, model: e.model, on: Object.assign({}, e.on), roles: e.blocks.filter(b => b.content.trim()).map(b => b.role), text: tplText(e).slice(0, 4000), vars: Object.keys(e.defaults || {}), mask: e.mask, fin: e.fin, fout: e.fout, tin: e.tin, tout: e.tout, repos: e.g.repos.length, name: e.name, code: ok ? 200 : (e.t.err || {}).code }); };
+    const evt = ok => { if (window.PR) PR.emit('orch-run', { ok, rg: ai().rg, model: e.model, on: Object.assign({}, e.on), roles: e.blocks.filter(b => b.content.trim()).map(b => b.role), text: tplText(e).slice(0, 4000), vars: Object.keys(e.defaults || {}), mask: e.mask, fin: e.fin, fout: e.fout, tin: e.tin, tout: e.tout, repos: e.g.repos.length, name: e.name, code: ok ? 200 : (e.t.err || {}).code, loc: (e.t.err || {}).loc || '',
+      resp: ok ? String(e.t.resp.choices[0].text || '').slice(0, 900) : '', calls: ok ? (e.t.resp.choices[0].tool || []).map(c => ({ n: c.function.name, a: String(c.function.arguments).slice(0, 300) })) : [], tools: e.on.tools ? [].concat(parse(e.tools).v || []).map(t => ((t || {}).function || {}).name).filter(Boolean) : [],
+      rf: e.on.rf ? String(e.rf).slice(0, 1500) : '', user: String(([].concat(inter.templating || []).filter(x => x.role === 'user').pop() || {}).content || '').slice(0, 900), masked: ((inter.input_masking || {}).data || {}).masked_template ? String(inter.input_masking.data.masked_template).slice(0, 1500) : '', src: ((inter.input_translation || {}).data || {}).source_language || '', sev: Object.values((inter.input_filtering || {}).data || {})[0] || null }); };
     const fail = (code, loc, msg) => { e.t.err = { code, loc, msg }; setTimeout(() => evt(false), 0); e.t.trace = { request_id: rid, code, message: `${code} - ${loc}: ${msg}`, location: loc, intermediate_results: inter }; e.t.nodes = 'error'; return show(e); };
     if (!od) return fail(404, 'Orchestration', `No running deployment for the scenario orchestration in resource group ${ai().rg}.`);
     if (sizeOf(e) > LIMIT) return fail(413, 'Templating', 'The request is larger than 5.00 MB across all inputs.');
@@ -756,12 +757,13 @@
     const prompt = li >= 0 ? msgs[li].content : ''; const history = msgs.filter((x, i) => i !== li && x.role !== 'system').map(x => ({ role: x.role, content: x.content }));
     const eff = pEff(e, m); const n = Math.max(1, Math.min(4, +eff.n || 1));
     const tools = e.on.tools ? (parse(e.tools).v || []) : []; const rf = e.on.rf ? parse(e.rf).v : null;
+    const bad = FakeLLM.strictErrs([].concat(tools), rf && rf.json_schema, m.key); if (bad) return fail(400, 'LLM Module', bad);
     const choices = []; let cut = false;
     for (let i = 0; i < n; i++) {
       const calls = tools.length && prompt ? FakeLLM.toolCalls(prompt, tools) : null;
       if (calls) { calls.forEach(c => { c.id = m.provider === 'Anthropic' ? `toolu_bdrk_${rnd(24)}` : `call_${rnd(24)}`; }); choices.push({ tool: calls, finish: 'tool_calls' }); continue; }
       let text; let json = false;
-      if (rf && rf.type === 'json_schema' && rf.json_schema) { text = J(FakeLLM.fromSchema(rf.json_schema.schema, prompt + '\n' + sys)); json = true; }
+      if (rf && rf.type === 'json_schema' && rf.json_schema) { text = J(FakeLLM.fromSchema(rf.json_schema.schema, prompt, sys)); json = true; }
       else if (rf && rf.type === 'json_object') { text = J(FakeLLM.fromSchema(FakeLLM.jsonWords(sys + ' ' + prompt) || FakeLLM.jsonExample(sys) || { type: 'object', properties: { answer: { type: 'string' } } }, prompt)); json = true; }
       else if (e.on.grounding && O.vars(tplText(e)).includes(e.g.output)) text = grounded(prompt, chunks);
       else text = FakeLLM.reply(prompt, { model: m.key, system: sys, history, grounded: e.on.grounding }).text;
@@ -777,7 +779,7 @@
     if (e.on.fout) { const res = choices.map(c => c.tool ? { blocked: null } : O.filter(c.text, e.fout, 'output'));
       inter.output_filtering = { message: res.every(r => r.blocked) ? 'Content filtered due to safety violations.' : 'Output filter passed successfully.', data: { choices: res.map((r, i) => ({ index: i, [e.fout.azSel.length ? 'azure_content_safety' : 'llama_guard_3_8b']: r.blocked ? r.blocked.cats : (r.az || {}) })) } };
       if (res.every(r => r.blocked)) return fail(400, 'Filtering Module - Output Filter', 'Content filtered due to safety violations. Model returned a result violating the safety threshold. Please modify the prompt and try again.'); }
-    if (mst && e.mask.method === 'pseudonymization') { choices.forEach(c => { if (!c.tool) c.text = O.unmask(c.text, mst); }); inter.output_unmasking = choices.map((c, i) => ({ index: i, message: msgOf(c), finish_reason: c.finish })); }
+    if (mst && e.mask.method === 'pseudonymization') { choices.forEach(c => { if (!c.tool) c.text = O.unmask(c.text, mst); else c.tool = c.tool.map(t => Object.assign({}, t, { function: Object.assign({}, t.function, { arguments: O.unmask(t.function.arguments, mst) }) })); }); inter.output_unmasking = choices.map((c, i) => ({ index: i, message: msgOf(c), finish_reason: c.finish })); }
     if (e.on.tout) { let ok = true; choices.forEach(c => { if (c.tool) return; const r = O.translateOut(c.text, e.tout.tgt); if (!r.ok) ok = false; c.text = r.text; });
       inter.output_translation = { message: ok ? `Output of LLM is translated successfully to ${e.tout.tgt}.` : `Output kept in its language: this practice tenant has no ${O.langName(e.tout.tgt)} translation for this text.`, data: { source_language: e.tout.src || 'en-US', target_language: e.tout.tgt } }; }
     const final = { id: llm.id, object: 'chat.completion', created, model: llm.model, system_fingerprint: '', choices: choices.map((c, i) => ({ index: i, message: msgOf(c), finish_reason: c.finish })), usage: llm.usage };

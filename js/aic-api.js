@@ -218,9 +218,9 @@
         const names = {}; msgs.forEach(m => (m.tool_calls || []).forEach(c => { names[c.id] = (c.function || {}).name; }));
         const done = msgs.filter(m => m.role === 'tool').map(m => ({ n: names[m.tool_call_id] || m.name || 'tool', r: ctext(m) }));
         const left = tools.filter(t => !done.some(d => d.n === (t.function || {}).name));
-        const next = left.length && FakeLLM.toolCalls ? FakeLLM.toolCalls(done.map(d => d.r).join(' ') + ' ' + userQ, left) : null;
+        const next = left.length && FakeLLM.toolCalls ? FakeLLM.toolCalls(done.map(d => d.r).join(' ') + ' ' + userQ, left, { ask: userQ, done: tools.map(t => t.function || {}).filter(f => done.some(d => d.n === f.name)) }) : null;
         if (next) { message = { role: 'assistant', content: null, tool_calls: next }; finish = 'tool_calls'; }
-        else message = { role: 'assistant', content: (window.TABAI && TABAI.report && TABAI.report(done, userQ, sys)) || `Here is what I found for "${userQ.slice(0, 120)}":\n\n${done.map(d => `- ${d.n}: ${d.r.slice(0, 600)}`).join('\n')}` };
+        else message = { role: 'assistant', content: (window.TABAI && TABAI.report && TABAI.report(done, userQ, sys)) || (FakeLLM.toolAnswer && FakeLLM.toolAnswer(userQ, done)) || `Here is what I found for "${userQ.slice(0, 120)}":\n\n${done.map(d => `- ${d.n}: ${d.r.slice(0, 600)}`).join('\n')}` };
       }
       const lastU = [...msgs].reverse().find(m => m.role === 'user'); const media = lastU && FakeLLM.mediaParts ? FakeLLM.mediaParts(lastU.content) : [];
       if (!message && media.length) { const seen = FakeLLM.media(media, userQ, mname); if (seen) message = { role: 'assistant', content: seen }; }
@@ -707,16 +707,17 @@
     // the model
     const sys = msgs.filter(m => m.role === 'system').map(m => m.content).join('\n'); let li = -1; msgs.forEach((m, i) => { if (m.role === 'user') li = i; });
     const prompt = li >= 0 ? msgs[li].content : ''; const history = msgs.filter((m, i) => i !== li && m.role !== 'system');
+    const bad = FakeLLM.strictErrs(n.tools, n.rf && n.rf.json_schema, n.model); if (bad) return fail(400, 'LLM Module', bad);
     let text; let calls = null; const rawAll = (n.hist || []).concat(n.tmpl || []); const lastRaw = rawAll[rawAll.length - 1] || {};
     if (lastRaw.role === 'tool') { // an agent loop: the tool results are in; call a tool that is still missing, or answer from the results
       const names = {}; rawAll.forEach(m => (m.tool_calls || []).forEach(c => { names[c.id] = (c.function || {}).name; }));
       const done = rawAll.filter(m => m.role === 'tool').map(m => ({ n: names[m.tool_call_id] || m.name || 'tool', r: content(m.content) }));
       const left = n.tools.filter(t => !done.some(d => d.n === (t.function || {}).name));
-      calls = left.length && FakeLLM.toolCalls ? FakeLLM.toolCalls(done.map(d => d.r).join(' ') + ' ' + prompt, left) : null;
-      if (!calls) text = (window.TABAI && TABAI.report && TABAI.report(done, prompt, sys)) || `Here is what I found for "${String(prompt).slice(0, 120)}":\n\n${done.map(d => `- ${d.n}: ${String(d.r).slice(0, 600)}`).join('\n')}`;
+      calls = left.length && FakeLLM.toolCalls ? FakeLLM.toolCalls(done.map(d => d.r).join(' ') + ' ' + prompt, left, { ask: prompt, done: n.tools.map(t => t.function || {}).filter(f => done.some(d => d.n === f.name)) }) : null;
+      if (!calls) text = (window.TABAI && TABAI.report && TABAI.report(done, prompt, sys)) || (FakeLLM.toolAnswer && FakeLLM.toolAnswer(prompt, done)) || `Here is what I found for "${String(prompt).slice(0, 120)}":\n\n${done.map(d => `- ${d.n}: ${String(d.r).slice(0, 600)}`).join('\n')}`;
     } else calls = n.tools.length && prompt && FakeLLM.toolCalls ? FakeLLM.toolCalls(prompt, n.tools) : null;
     if (!calls && text == null) {
-      if (n.rf && n.rf.type === 'json_schema' && FakeLLM.fromSchema) text = J(FakeLLM.fromSchema(n.rf.json_schema.schema, prompt + '\n' + sys));
+      if (n.rf && n.rf.type === 'json_schema' && FakeLLM.fromSchema) text = J(FakeLLM.fromSchema(n.rf.json_schema.schema, prompt, sys));
       else if (n.g && chunks.length && o.vars(J(n.tmpl)).includes(n.g.output)) { const c = chunks[0]; text = `According to the provided context, ${c.text.replace(/^Section [\d.]+(?: [A-Za-z ]+)?:\s*/, '')}${chunks.length > 1 ? `\n\nRelated: ${chunks[1].text}` : ''}`; }
       else if (n.g && !chunks.length) text = 'The provided context does not contain information about this request.';
       else if (omedia.length && FakeLLM.media(omedia, prompt, n.model)) text = FakeLLM.media(omedia, prompt, n.model);
@@ -727,6 +728,7 @@
     const fo = fcfg('output');
     if (fo && text) { const r = o.filter(text, fo, 'output'); if (r.blocked) { text = ''; finish = 'content_filter'; inter.output_filtering = { message: 'Content filtered due to safety violations.', data: { choices: [{ index: 0, [r.blocked.by]: r.blocked.cats }] } }; } else inter.output_filtering = { message: 'Output filter passed successfully.', data: { choices: [{ index: 0, azure_content_safety: r.az }] } }; }
     if (mst && mst.method === 'pseudonymization' && text) text = o.unmask(text, mst);
+    if (mst && mst.method === 'pseudonymization' && calls) calls = calls.map(c => Object.assign({}, c, { function: Object.assign({}, c.function, { arguments: o.unmask((c.function || {}).arguments, mst) }) }));
     if (tout && tout.target_language && text && o.translateOut) { const r = o.translateOut(text, tout.target_language); text = r.text; inter.output_translation = { message: r.ok ? `Output of LLM is translated successfully to ${tout.target_language}.` : `Output kept in its language: no ${tout.target_language} translation for this text in the practice tenant.` }; }
     const msg = calls ? { role: 'assistant', content: '', tool_calls: calls.map(c => Object.assign({ id: `call_${uid()}${uid()}`.slice(0, 29), type: 'function' }, c)) } : { role: 'assistant', content: text };
     const ptoks = Math.max(1, Math.round(J(msgs).length / 4)); const ctoks = Math.max(1, Math.round((text || '').length / 4));

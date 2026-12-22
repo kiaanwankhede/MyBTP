@@ -394,9 +394,10 @@
     const sys = msgs.filter(x => x.role === 'system').map(x => x.content).join('\n');
     const hist = msgs.filter((x, i) => i !== li && x.role !== 'system').map(x => ({ role: x.role, content: x.content }));
     const tools = e.tools.map(s => JSON.parse(s)); const rf = e.rf.trim() ? JSON.parse(e.rf) : null;
+    const strict = FakeLLM.strictErrs(tools, rf, m.key); if (strict) return fail(400, strict, 'LLM Module');
     let r, meta = {}; const calls = tools.length && prompt ? FakeLLM.toolCalls(prompt, tools) : null;
     if (calls) r = { toolCalls: calls };
-    else if (rf) r = { text: J(FakeLLM.fromSchema(rf.schema, prompt + '\n' + sys)), json: true };
+    else if (rf) r = { text: J(FakeLLM.fromSchema(rf.schema, prompt, sys)), json: true };
     else {
       const x = FakeLLM.reply(prompt, { model: m.key, system: sys, history: hist, fmt: true, files: last ? (last.files || []).map(f => Object.assign({ url: FILES[f.id] }, f)) : [] }); r = { text: x.text }; meta = x;
       const vals = pvals(e, m); const capT = vals.max_tokens ?? vals.max_output_tokens ?? vals.max_completion_tokens;
