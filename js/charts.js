@@ -10,6 +10,8 @@ const fmtNum = (n, d = 0) => Number(n || 0).toLocaleString('en-US', { minimumFra
 const fmtCompact = n => { const a = Math.abs(n); return a >= 1e6 ? fmtNum(n / 1e6, 1) + 'M' : a >= 1e4 ? fmtNum(n / 1e3, 0) + 'K' : a > 0 && a < 1 ? String(+n.toPrecision(2)) : fmtNum(n, a < 10 && n % 1 ? 1 : 0); };
 // every label up to 14 points, then every second one, and never more than about 16
 const labelStep = n => (n <= 14 ? 1 : Math.max(2, Math.ceil(n / 16)));
+// the same for a chart with pw pixels for its labels: a slim chart shows fewer of them
+const labelEvery = (n, pw) => Math.max(labelStep(n), Math.ceil(n / Math.max(1, Math.floor(pw / 46))));
 const niceMax = v => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; };
 
 /* chart tooltip: one floating box, filled from data-tip on the hovered mark */
@@ -48,24 +50,29 @@ function columnChart(o) {
         g += `<path d="${colPath(cx - bw / 2, y1, h, bw, s === top)}" fill="${est ? `url(#${id}${si})` : s.color}" data-ci="${i}" data-si="${si}" data-tip="<b>${esc(lab)}</b>${est ? ' (estimated)' : ''}<br>${esc(s.name)}: ${fmt(v)}<br>Total: ${fmt(tot(i))}"/>`; acc += v; });
     } else series.forEach((s, si) => { const v = s.values[i] || 0; const x = cx - (bw * groups + 2 * (groups - 1)) / 2 + si * (bw + 2);
       g += `<path d="${colPath(x, y(v), T + ph - y(v), bw, true)}" fill="${est ? `url(#${id}${si})` : s.color}" data-ci="${i}" data-si="${si}" data-tip="<b>${esc(lab)}</b>${est ? ' (estimated)' : ''}<br>${esc(s.name)}: ${fmt(v)}"/><rect x="${cx - band / 2}" y="${T}" width="${band}" height="${ph}" fill="transparent" data-ci="${i}" data-tip="<b>${esc(lab)}</b>${est ? ' (estimated)' : ''}<br>${series.map(z => `${esc(z.name)}: ${fmt(z.values[i] || 0)}`).join('<br>')}" style="pointer-events:${si === 0 ? 'all' : 'none'}"/>`; });
-    if (i % labelStep(n) === 0) g += `<text x="${cx}" y="${H - 8}" class="tick" text-anchor="middle">${esc(lab)}</text>`;
+    if (i % labelEvery(n, pw) === 0) g += `<text x="${cx}" y="${H - 8}" class="tick" text-anchor="middle">${esc(lab)}</text>`;
   });
   (o.refs || []).forEach(r => { const yy = y(r.value); g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" class="ref"/><text x="${W - R + 6}" y="${yy + 4}" class="reflab">${esc(r.name)} ${o.money ? '€' : ''}${fmtCompact(r.value)}</text>`; });
   g += `<line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" class="axis"/>`;
   return chartFrame(o, `<svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="${esc(o.title || 'Chart')}">${g}</svg>`, series, fmt);
 }
-/* lines({ labels, series, refs, unit, money, area, dots }) - 2px lines, end dot (dots: a bullet on every point), optional 10% area wash */
+/* lines({ labels, series, refs, unit, money, area, dots, ymax, noEnd }) - 2px lines, end dot (dots: a bullet on every point), optional 10% area wash.
+   A value null is a gap: nothing was measured there. ymax: a fixed top, such as 100 for percent. noEnd: no values at the line ends, for lines that end close together */
 function lineChart(o) {
-  const W = o.width || 1100, H = o.height || 260, L = 56, R = 130, T = 14, B = 28;
+  const W = o.width || 1100, H = o.height || 260, L = 56, R = o.noEnd && !(o.refs || []).length ? 16 : 130, T = 14, B = 28;
   const n = o.labels.length; const pw = W - L - R; const ph = H - T - B;
   const series = o.series.map((s, i) => ({ ...s, color: s.color || CHART_COLORS[i % CHART_COLORS.length] }));
-  let max = niceMax(Math.max(...series.flatMap(s => s.values), ...(o.refs || []).map(r => r.value), 0) * 1.05); if (o.int) max = Math.max(4, Math.ceil(max / 4) * 4);
+  let max = niceMax(Math.max(...series.flatMap(s => s.values), ...(o.refs || []).map(r => r.value), 0) * 1.05); if (o.int) max = Math.max(4, Math.ceil(max / 4) * 4); if (o.ymax) max = o.ymax;
   const x = i => L + (n === 1 ? pw / 2 : pw / (n - 1) * i); const y = v => T + ph - v / max * ph;
-  const fmt = v => (o.money ? '€' : '') + fmtNum(v, o.money ? 2 : (v % 1 ? 1 : 0)) + (o.unit && !o.money ? ' ' + o.unit : '');
+  const fmt = v => (v === null ? '—' : (o.money ? '€' : '') + fmtNum(v, o.money ? 2 : (v % 1 ? 1 : 0)) + (o.unit && !o.money ? ' ' + o.unit : ''));
   let g = '';
   for (let k = 0; k <= 4; k++) { const v = max / 4 * k; g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 6}" y="${y(v) + 4}" class="tick" text-anchor="end">${o.money ? '€' : ''}${fmtCompact(v)}</text>`; }
   (o.refs || []).forEach(r => { const yy = y(r.value); g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" class="ref"/><text x="${W - R + 6}" y="${yy + 4}" class="reflab">${esc(r.name)} ${o.money ? '€' : ''}${fmtCompact(r.value)}</text>`; });
   series.forEach(s => {
+    if (s.values.includes(null)) { // each run of measured points is a line of its own, a single point is a dot
+      const runs = []; s.values.forEach((v, i) => { if (v === null) return; if (i && s.values[i - 1] !== null) runs[runs.length - 1].push(i); else runs.push([i]); }); const end = runs.length ? runs[runs.length - 1].slice(-1)[0] : -1;
+      runs.forEach(l => { if (l.length > 1) g += `<polyline points="${l.map(i => `${x(i)},${y(s.values[i])}`).join(' ')}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; l.forEach(i => { if (o.dots || l.length === 1 || i === end) g += `<circle cx="${x(i)}" cy="${y(s.values[i])}" r="4" fill="${s.color}" stroke="#fff" stroke-width="2"/>`; }); }); return;
+    }
     const pts = s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ');
     if (o.area) g += `<polygon points="${x(0)},${y(0)} ${pts} ${x(n - 1)},${y(0)}" fill="${s.color}" opacity=".1"/>`;
     const solidTo = o.estFrom != null ? Math.max(0, o.estFrom - 1) : n - 1;
@@ -73,10 +80,10 @@ function lineChart(o) {
     if (o.estFrom != null && solidTo < n - 1) g += `<polyline points="${s.values.slice(solidTo).map((v, i) => `${x(i + solidTo)},${y(v)}`).join(' ')}" fill="none" stroke="${s.color}" stroke-width="2" stroke-dasharray="4 3"/>`;
     if (o.dots) s.values.forEach((v, i) => { if (i < n - 1) g += `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${s.color}" stroke="#fff" stroke-width="2"/>`; }); // bullets on every point (Inspect)
     const li = n - 1; g += `<circle cx="${x(li)}" cy="${y(s.values[li])}" r="4" fill="${s.color}" stroke="#fff" stroke-width="2"/>`;
-    if (series.length <= 4) g += `<text x="${x(li) + 8}" y="${y(s.values[li]) + 4}" class="endlab">${fmtCompact(s.values[li])}</text>`;
+    if (series.length <= 4 && !o.noEnd) g += `<text x="${x(li) + 8}" y="${y(s.values[li]) + 4}" class="endlab">${fmtCompact(s.values[li])}</text>`;
   });
   o.labels.forEach((lab, i) => { g += `<rect x="${x(i) - pw / n / 2}" y="${T}" width="${pw / n}" height="${ph}" fill="transparent" data-ci="${i}" data-tip="<b>${esc(lab)}</b>${o.estFrom != null && i >= o.estFrom ? ' (estimated)' : ''}<br>${series.map(s => `${esc(s.name)}: ${fmt(s.values[i])}`).join('<br>')}"/>`;
-    if (i % labelStep(n) === 0) g += `<text x="${x(i)}" y="${H - 8}" class="tick" text-anchor="middle">${esc(lab)}</text>`; });
+    if (i % labelEvery(n, pw) === 0) g += `<text x="${x(i)}" y="${H - 8}" class="tick" text-anchor="middle">${esc(lab)}</text>`; });
   g += `<line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" class="axis"/>`;
   return chartFrame(o, `<svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="${esc(o.title || 'Chart')}">${g}</svg>`, series, fmt);
 }
@@ -118,7 +125,7 @@ function chartFrame(o, svg, series, fmt) {
   const key = o.key || o.title || 'chart'; const asTable = CHART_VIEW[key] === 'table';
   const legend = (series.length > 1 || o.legend) && !o.noLegend ? `<div class="chart-legend">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
   const estKey = o.estFrom != null && o.estFrom < o.labels.length ? `<span class="chart-est"><i></i>Estimated (not yet billed)</span>` : '';
-  const tbl = `<div class="tablewrap"><table class="plain"><thead><tr><th>${esc(o.xName || 'Month')}</th>${series.map(s => `<th>${esc(s.name)}</th>`).join('')}${o.stacked && series.length > 1 ? '<th>Total</th>' : ''}</tr></thead><tbody>${o.labels.map((l, i) => `<tr><td>${esc(l)}${o.estFrom != null && i >= o.estFrom ? ' (est.)' : ''}</td>${series.map(s => `<td>${fmt(s.values[i] || 0)}</td>`).join('')}${o.stacked && series.length > 1 ? `<td>${fmt(series.reduce((a, s) => a + (s.values[i] || 0), 0))}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+  const tbl = `<div class="tablewrap"><table class="plain"><thead><tr><th>${esc(o.xName || 'Month')}</th>${series.map(s => `<th>${esc(s.name)}</th>`).join('')}${o.stacked && series.length > 1 ? '<th>Total</th>' : ''}</tr></thead><tbody>${o.labels.map((l, i) => `<tr><td>${esc(l)}${o.estFrom != null && i >= o.estFrom ? ' (est.)' : ''}</td>${series.map(s => `<td>${fmt(s.values[i] === null ? null : s.values[i] || 0)}</td>`).join('')}${o.stacked && series.length > 1 ? `<td>${fmt(series.reduce((a, s) => a + (s.values[i] || 0), 0))}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
   return `<div class="chart">${o.noSwitch ? '' : `<div class="chart-tools"><ui5-segmented-button accessible-name="Chart or table">
       <ui5-segmented-button-item icon="vertical-bar-chart" tooltip="Chart" ${asTable ? '' : 'selected'} data-cb="${cb(() => { CHART_VIEW[key] = 'chart'; render(); })}"></ui5-segmented-button-item>
       <ui5-segmented-button-item icon="table-view" tooltip="Table" ${asTable ? 'selected' : ''} data-cb="${cb(() => { CHART_VIEW[key] = 'table'; render(); })}"></ui5-segmented-button-item></ui5-segmented-button></div>`}

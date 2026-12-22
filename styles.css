@@ -2957,6 +2957,18 @@ body:not(.pr-open) .jwg-chat .jwk-log{padding-right:2.1rem}.jwk-col{width:min(42
 .jwp-msg.jwm-bad{border-color:#f0a5a5;background:#fff5f5}.jwp-msg.jwm-bad>ui5-icon{color:#aa0808}.jwm-dep h4,.jwm-ver h4{font-size:.8125rem;font-weight:700;margin:.9rem 0 .25rem}.jwm-dep .jwp-rb p,.jwm-ver .jwp-rb p{margin:.25rem 0 .6rem;line-height:1.5}.jwm-dep .jwp-rb .jwp-rb{padding-left:1rem}
 .jwm-logs .jw-catbar{gap:.75rem}.jwp-url{margin:0 0 .6rem}
 
+/* Manage: monitoring, traces */
+.jwg-bh{container-type:inline-size}.jwg-bh>ui5-button,.jwg-bh>.jwg-seg{flex:none}.jwg-bt{min-width:4rem}@container (max-width:35rem){#jwmRef{display:none}.jwg-bt{min-width:2.5rem}}
+.jwm-w{container-type:inline-size}.jwm-kp{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:.25rem}.jwm-kp .jw-kpi{display:flex;flex-direction:column;gap:.15rem}.jwm-kp .jw-kpi small{color:#556b82}.jwm-kp .jw-kpi small:first-child{font-weight:600}.jwm-kp .jw-kpi div{font-size:1.625rem;font-weight:300;line-height:1.3}
+.jwm-chs{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}.jwm-chs.two{grid-template-columns:repeat(2,minmax(0,1fr))}.jwm-chs.two .full{grid-column:1/-1}.jwm-ch{border:1px solid #e5e8ec;border-radius:.5rem;padding:.75rem 1rem;min-width:0}.jwm-ch h4{margin:0;font-size:.9375rem;font-weight:600}.jwm-ch>p{margin:.1rem 5rem 0 0}.jwm-ch .chart-tools{margin:-2.1rem 0 .5rem}
+.jwm-dl{list-style:none;margin:0 0 1rem;padding:0;font-size:.875rem}.jwm-dl li{padding:.2rem 0}.jwm-dl .mono{margin:0 .4rem}.jwm-read{margin:.25rem 0 .5rem;padding-left:1.1rem;font-size:.875rem;line-height:1.5}.jwm-read li{margin:.25rem 0}
+.jwp-msg.jwm-pr{border-color:#c3d7ee;background:#f3f8fe;margin-top:1.25rem}.jwp-msg.jwm-pr>ui5-icon{color:#0057d2}
+.jwm-tr tbody tr{cursor:pointer}.jwm-tr tbody tr:hover{background:#f5f8fb}.jwm-tr td:nth-child(n+4),.jwm-tr td:nth-child(2){white-space:nowrap}.jwm-tr th:nth-child(5),.jwm-tr th:nth-child(6),.jwm-tr td:nth-child(5),.jwm-tr td:nth-child(6){text-align:right}.jwm-tr .mono{white-space:nowrap;color:#0057d2}.jwm-tx{max-width:0;width:45%}.jwm-tx span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.jwm-tx small{display:none;color:#556b82}
+.jwm-kp .jw-kpi div{white-space:nowrap}@container (max-width:26rem){.jwm-kp{gap:.5rem}.jwm-kp .jw-kpi{padding:.5rem .6rem}.jwm-kp .jw-kpi div{font-size:1.25rem}.jwm-tr th:first-child,.jwm-tr td:first-child{display:none}}
+@container (max-width:44rem){.jwm-tr th:nth-child(2),.jwm-tr td:nth-child(2),.jwm-tr th:nth-child(5),.jwm-tr td:nth-child(5),.jwm-tr th:nth-child(6),.jwm-tr td:nth-child(6){display:none}.jwm-tx{width:75%}.jwm-tx small{display:block}}
+.jwm-back{display:inline-flex;align-items:center;gap:.25rem;font-size:.875rem}.jwm-back ui5-icon{width:.8rem;height:.8rem}.jwm-th{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-top:.75rem}
+.jwm-qa{display:grid;gap:.75rem;margin:.75rem 0 1rem;font-size:.875rem}.jwm-qa>div{border:1px solid #e5e8ec;border-radius:.5rem;padding:.6rem .9rem;min-width:0}.jwm-qa>div:first-child{background:#f5f6f7}.jwm-qa>div>b:first-child{display:block;font-size:.75rem;color:#556b82}.jwm-qa p{margin:.15rem 0 0;line-height:1.5;overflow-wrap:anywhere}.jwm-qa .jw-md{overflow-x:auto}
+.jwm-tv{height:33rem;border:1px solid #d9dde2;border-radius:.5rem;overflow:hidden;display:flex;margin-bottom:1rem}.jwm-tv .jwt{border-left:0}
 /* less room: practice panel open, small window, phone */
 body.pr-open .jwg-side{width:12.5rem}body.pr-open .jwg-chat{width:19rem}
 /* the page of an application that Joule makes from the intent */

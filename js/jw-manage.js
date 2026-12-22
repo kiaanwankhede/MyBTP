@@ -25,7 +25,7 @@ window.JWM = (function () {
 
   /* ---------- deployments: words, colours and the four steps ---------- */
   const top = s => (s.deploys || [])[0] || null; const word = d => (d.status === 'Progressing' ? 'In Progress' : d.done === 'Failed' ? 'Failed' : 'Completed');
-  const HUE = { Completed: 'green', Running: 'green', Failed: 'red', 'In Progress': 'blue', 'Deploying…': 'blue' }; const MARK = { green: 'sys-enter-2', red: 'error', blue: 'pending', grey: 'stop' };
+  const HUE = { Completed: 'green', Complete: 'green', Running: 'green', Successful: 'green', Passed: 'green', Failed: 'red', Error: 'red', Waiting: 'blue', 'In Progress': 'blue', 'Deploying…': 'blue' }; const MARK = { green: 'sys-enter-2', red: 'error', blue: 'pending', grey: 'stop' };
   const state = (t, tip) => `<span class="jw-tag jwm-tag ${HUE[t] || 'grey'}" ${tip ? `title="${esc(tip)}"` : ''}>${I(MARK[HUE[t] || 'grey'])} ${esc(t)}</span>`;
   // each step with its state and the time that it took
   const steps = d => { const end = JWL.STEPS.map(n => { const l = (d.log || []).filter(x => x[2] === n).pop(); return l ? new Date(l[0]).getTime() : 0; }); const at = d.step || 0; const st = i => (d.done === 'Failed' ? (i < at ? 'ok' : i === at ? 'bad' : 'off') : d.status === 'Progressing' ? (i < at ? 'ok' : i === at ? 'busy' : 'off') : 'ok'); return JWL.STEPS.map((n, i) => { const a = i ? end[i - 1] : new Date(d.at).getTime(); return { n, st: st(i), ms: /^(ok|bad)$/.test(st(i)) && a && end[i] >= a ? end[i] - a : null }; }); };
