@@ -265,8 +265,8 @@
     },
     authz(p, c) {
       if (c.up && p.trustMcp) return null; // the MCP server has already checked the agent
-      const key = !!c.sub && hasArt(c.sub, c.a.id); const raw = (c.claims || {})[p.scopeKey || 'scope']; const own = Array.isArray(raw) ? raw : String(raw || '').split(/\s+/); const sc = (p.scopes || []).some(x => own.includes(x));
-      const need = `the scope ${(p.scopes || []).join(' or ')}`; const noKey = c.sub ? `The product of the subscription ${c.sub.name} does not contain ${c.a.name}.` : `The client has no Developer Hub subscription for ${c.a.name}.`;
+      const known = !!c.sub && credsOf(c.sub).some(x => x.key === c.cid); const key = known && hasArt(c.sub, c.a.id); const raw = (c.claims || {})[p.scopeKey || 'scope']; const own = Array.isArray(raw) ? raw : String(raw || '').split(/\s+/); const sc = (p.scopes || []).some(x => own.includes(x));
+      const need = `the scope ${(p.scopes || []).join(' or ')}`; const noKey = c.sub && !known ? 'The credential of this token was deleted in the Developer Hub.' : c.sub ? `The product of the subscription ${c.sub.name} does not contain ${c.a.name}.` : `The client has no Developer Hub subscription for ${c.a.name}.`;
       if (p.mode === 'scope' ? sc : p.mode === 'key' ? key : p.mode === 'scope-and-key' ? sc && key : sc || key) return null;
       return bad(403, p.mode === 'scope' || (p.mode === 'scope-and-key' && key) ? 'insufficient_scope' : 'forbidden', p.mode === 'scope' || (p.mode === 'scope-and-key' && key) ? `The token does not carry ${need}. Tokens of Developer Hub credentials carry a developer key, no scope.` : p.mode === 'scope-or-key' ? `${noKey} The token does not carry ${need} either.` : noKey);
     },
@@ -430,8 +430,24 @@
   const credsOf = M.credsOf = s => s.creds || [{ id: 'c1', key: s.key, secret: s.secret, at: s.at }];
   const prodsOf = M.prodsOf = s => (s.prods || [s.prod]).map(id => DH().products.find(p => p.id === id)).filter(Boolean);
   const hasArt = (s, id) => prodsOf(s).some(p => p.status !== 'Draft' && p.arts.includes(id));
-  const reqStatus = M.reqStatus = r => { if (r.status === 'Running' && tnow() - r.t > 5000) { r.status = 'Success'; const pr = DH().products.find(x => x.id === r.prod); if (pr) { pr.status = 'Published'; pr.pubAt = now(); emit('dh-product', { act: 'published', name: pr.name, arts: pr.arts.map(id => (IS.art(id) || {}).name) }); } save(); } return r.status; };
-  const subStatus = M.subStatus = s => { if (s.status === 'Provisioning' && tnow() - s.t > 4000) { s.status = 'Active'; emit('dh-sub', { act: 'active', name: s.name, kind: s.kind }); save(); } return s.status; };
+  // publishing and updating a product run in the background; they fail when an artifact is not deployed any more. A published product is changed in a draft copy (pr.draft)
+  const reqStatus = M.reqStatus = r => {
+    if (r.status !== 'Running' || tnow() - r.t < 5000) return r.status; const pr = DH().products.find(x => x.id === r.prod); r.end = now();
+    if (!pr) Object.assign(r, { status: 'Failed', why: ['The product was deleted before the request was finished.'] });
+    else {
+      const d = pr.draft || pr; const arts = (d.arts || []).map(id => IS.art(id) || { id, name: ((d.meta || {})[id] || {}).name || id }); const gone = arts.filter(a => !a.rt || a.rt.status !== 'Started');
+      if (gone.length) { Object.assign(r, { status: 'Failed', why: gone.map(a => `${a.name} is not deployed on the Integration Cell.`) }); if (r.act !== 'update') { if (pr.draft) delete pr.draft.busy; else pr.status = 'Draft'; } }
+      else { r.status = 'Success'; const meta = IS.dv ? Object.fromEntries(arts.map(a => [a.id, IS.dv.meta(a)])) : {};
+        if (r.act === 'update') { d.meta = meta; d.modAt = now(); emit('dh-product', { act: 'updated', name: pr.name }); }
+        else { if (pr.draft) { Object.assign(pr, pr.draft); delete pr.draft; delete pr.busy; } Object.assign(pr, { status: 'Published', pubAt: now(), modAt: now(), meta }); emit('dh-product', { act: 'published', name: pr.name, arts: arts.map(a => a.name) }); } }
+    }
+    save(); return r.status; };
+  // new credentials, deleted credentials and a new owner take a moment as well
+  const subJob = s => { const j = s.job; if (!j || tnow() - j.t < 2500) return; delete s.job; s.modAt = now();
+    if (j.act === 'add') s.creds = credsOf(s).concat(Object.assign(j.cred, { at: now() })); else if (j.act === 'delete') s.creds = credsOf(s).filter(c => c.id !== j.id); else if (j.act === 'renew') Object.assign(s, { key: j.key, secret: j.secret }); else s.dev = j.to;
+    if (s.creds) Object.assign(s, { key: s.creds[0].key, secret: s.creds[0].secret });
+    emit('dh-sub', { act: { add: 'credential-added', delete: 'credential-deleted', renew: 'credential-renewed', owner: 'owner-changed' }[j.act], name: s.name, kind: s.kind, n: credsOf(s).length }); save(); };
+  const subStatus = M.subStatus = s => { if (s.status === 'Provisioning' && tnow() - s.t > 4000) { s.status = 'Active'; emit('dh-sub', { act: 'active', name: s.name, kind: s.kind }); save(); } subJob(s); return s.job && s.job.act === 'owner' ? 'Changing Owner' : s.status; };
   M.tick = () => { DH().reqs.forEach(reqStatus); DH().subs.forEach(subStatus); };
 
   /* ---------- runtime: hosts and tokens ---------- */
@@ -453,7 +469,7 @@
   function token(req, path, q, headers) {
     if (!/\/oauth\/token$/.test(path)) return { status: 404, body: 'Not Found' };
     const f = Object.assign({}, q, typeof req.body === 'string' ? formOf(req.body) : (req.body || {})); let cid = f.client_id, sec = f.client_secret; const ba = /^Basic\s+(.+)$/i.exec(headers.authorization || ''); if (ba) { try { const x = atob(ba[1]); const i = x.indexOf(':'); cid = decodeURIComponent(x.slice(0, i)); sec = decodeURIComponent(x.slice(i + 1)); } catch (e) { /* not base64: wrong credentials */ } }
-    if (f.grant_type !== 'client_credentials') return { status: 400, body: { error: 'unsupported_grant_type', error_description: 'Use grant_type=client_credentials' } };
+    DH().subs.forEach(subStatus); if (f.grant_type !== 'client_credentials') return { status: 400, body: { error: 'unsupported_grant_type', error_description: 'Use grant_type=client_credentials' } };
     const s = DH().subs.find(x => credsOf(x).some(c => c.key === cid && c.secret === sec)); if (!s || subStatus(s) !== 'Active') return { status: 401, body: { error: 'unauthorized', error_description: 'Bad credentials' } };
     const t0 = Math.floor(tnow() / 1000); const tok = M.jwt({ client_id: cid, cid, azp: cid, scope: ['uaa.resource'], iss: `https://${tokHost()}/oauth/token`, iat: t0, exp: t0 + 3599 }); const T = DH().tokens;
     Object.keys(T).forEach(k => { if (T[k].exp < tnow()) delete T[k]; }); Object.keys(T).slice(0, -60).forEach(k => delete T[k]); T[tok] = { sub: s.id, key: cid, scopes: ['uaa.resource'], exp: tnow() + 3600000 }; save();

@@ -258,6 +258,11 @@
   }
   const viewMenu = (el, cv) => showMenu(el, [{ label: 'Rename', icon: 'edit', fn: () => renameView(cv) }, { label: 'Delete', icon: 'delete', fn: () => confirmDlg('Delete Custom View', `Delete the custom view ${esc(cv.name)} and its ${cv.charts.length} charts?`, () => { A().views = A().views.filter(x => x !== cv); UI().page = 'overview'; commit('Custom view deleted'); }, 'Delete') }]);
 
+  // the selects that switch the chart type
+  const wireCharts = () => $$('.an-ctype').forEach(s => s.addEventListener('change', () => { UI().ct[s.dataset.key] = s.selectedOption.value; render(); }));
+  // also used by My Workspace in the Developer Hub (is-apeng.js) and by the analysis of the MCP servers (is-mcpan.js)
+  IS.an = { DAY, UI, TZS, dayOf, dayKeys, weekKey, dLabel, mLabel, rowsOf, avg, groupBy, top, seriesOf, chart, kpi, wireCharts };
+
   IS.pages['monitor/apis'] = () => {
     if (!IS.active('apim')) return IS.noApim();
     const u = UI(); const tz = u.tz; const all = rowsOf(tz); const views = A().views || [];
@@ -274,7 +279,7 @@
       after: () => {
         const tzs = $('#anTz'); if (tzs) tzs.addEventListener('change', () => { u.tz = tzs.selectedOption.value; render(); });
         const as = $('#anApiSel'); if (as) as.addEventListener('change', () => { u.api = as.selectedOption.value; render(); });
-        $$('.an-ctype').forEach(s => s.addEventListener('change', () => { u.ct[s.dataset.key] = s.selectedOption.value; render(); }));
+        wireCharts();
         $$('.an-msel').forEach(s => s.addEventListener('change', () => { u.ct['m:' + s.dataset.ch] = s.selectedOption.value; render(); }));
         wireSlider();
         if (window.PR) PR.emit('ap-analytics', { act: 'open', page: u.page, tz });

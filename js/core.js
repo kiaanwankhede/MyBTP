@@ -92,7 +92,7 @@ function render() {
   const sub = P.sub ? (typeof P.sub === 'function' ? P.sub(ctx) : P.sub) : '';
   const jctx = typeof P.joule === 'function' ? P.joule(ctx) : P.joule;
   document.title = (page.title || titleBits) === 'MyBTP' ? 'MyBTP' : (page.title || titleBits) + ' · MyBTP';
-  document.body.dataset.shell = P.shell || 'classic';
+  document.body.dataset.shell = (typeof P.shell === 'function' ? P.shell(ctx) : P.shell) || 'classic';
   const key = JSON.stringify([ctx.product, titleBits, sub, !!jctx, nav && navSig(nav)]);
   if (key !== shellKey || !$('#shell')) { shellKey = key; buildShell(P, ctx, nav, titleBits, sub, jctx); }
   else if (nav) selectNav(nav, ctx);
@@ -323,12 +323,13 @@ function menuBtn(label, items, cls = '') {
 
 /* ---------------- dialogs ----------------
    form({ title, size, steps:[{ title, fields:[...] } | { title, review:true } | { title, html:(v)=>str }], fields (one step), submit, onSubmit(v) -> error string | void })
-   field: { name, label, type: text|textarea|select|checkbox|switch|number|password|radio|checks|seg|help|html|file|readonly|month, options, value, req, hint, show(v), validate(value, v), placeholder, cls }
+   field: { name, label, type: text|textarea|rich|select|checkbox|switch|number|password|radio|checks|seg|help|html|file|readonly|month, options, value, req, hint, show(v), validate(value, v), placeholder, cls }
+   max = greatest length of a text field: the number of characters left is shown below it (maxTip: text of the info icon next to it); rich = formatted text, see js/rte.js
    seg = segmented button; help = value help: pick(v, set) opens its own dialog; a radio field with inline: true puts the options side by side
    Drawn as a ui5-dialog. Several steps are shown with a Fiori wizard step bar, like "Create Instance or Subscription".
    wizard: true   step bar that shows only the steps reached so far, number and title above the content (SAP Integration Suite)
    full: true     full-screen icon in the header; nextLabel: text of the button Next Step
-   submit2        a second button on the last step; onSubmit gets its text as third argument
+   submit2        a second button on the last step (submit2First: in front of the main one); onSubmit gets its text as third argument
    after(d, v, draw)  runs after each drawing of the step (of the dialog, when it has only one); draw() shows it again */
 const DLG_W = { '': '36rem', wide: '48rem', xl: '64rem', sm: '28rem' };
 function dialogShell(title, size, onClose) {
@@ -349,6 +350,7 @@ function form(cfg) {
   const optList = f => (typeof f.options === 'function' ? f.options(v) : f.options || []).map(o => typeof o === 'object' ? o : { v: o, l: o });
   const vs = f => errs[f.name] ? ` value-state="Negative"` : '';
   const vsMsg = f => errs[f.name] ? `<div slot="valueStateMessage">${esc(errs[f.name])}</div>` : '';
+  const left = f => `${f.max - String((f.type === 'rich' && v[f.name + '__html']) || v[f.name] || '').length} characters remaining`;
   const fieldHtml = f => {
     if (f.show && !f.show(v)) return '';
     const val = v[f.name]; const id = 'f_' + f.name;
@@ -356,7 +358,7 @@ function form(cfg) {
     let input = '';
     switch (f.type) {
       case 'html': return `<div class="field ${f.cls || ''}">${lab}${typeof f.html === 'function' ? f.html(v) : f.html}${errs[f.name] ? `<div class="errmsg">${esc(errs[f.name])}</div>` : ''}</div>`;
-      case 'textarea': input = `<ui5-textarea id="${id}" name="${f.name}" placeholder="${esc(f.placeholder || '')}" rows="${f.rows || 4}" ${f.readonly ? 'readonly' : ''} growing growing-max-rows="${Math.max(f.rows || 4, 12)}" class="${f.mono ? 'mono' : ''}" value="${esc(val)}"${vs(f)}>${vsMsg(f)}</ui5-textarea>`; break;
+      case 'textarea': input = `<ui5-textarea id="${id}" name="${f.name}" placeholder="${esc(f.placeholder || '')}" rows="${f.rows || 4}" ${f.max ? `maxlength="${f.max}"` : ''} ${f.readonly ? 'readonly' : ''} growing growing-max-rows="${Math.max(f.rows || 4, 12)}" class="${f.mono ? 'mono' : ''}" value="${esc(val)}"${vs(f)}>${vsMsg(f)}</ui5-textarea>`; break;
       case 'select': {
         const opts = optList(f); const has = opts.some(o => String(o.v) === String(val));
         input = `<ui5-select id="${id}" name="${f.name}" data-rerender="1"${vs(f)}>${f.placeholder !== false ? `<ui5-option value="" ${!has ? 'selected' : ''}>${esc(f.placeholder || 'Select an option')}</ui5-option>` : ''}${opts.map(o => `<ui5-option value="${esc(o.v)}" ${String(o.v) === String(val) ? 'selected' : ''} ${o.disabled ? `data-disabled="1" additional-text="${esc(typeof o.disabled === 'string' ? o.disabled : 'Not available')}"` : ''} ${o.icon ? `icon="${o.icon}"` : ''}>${esc(o.l)}</ui5-option>`).join('')}${vsMsg(f)}</ui5-select>`; break;
@@ -368,15 +370,16 @@ function form(cfg) {
       case 'file': input = `<ui5-file-uploader id="${id}" name="${f.name}" accept="${esc(f.accept || '')}" placeholder="${esc(val ? (f.fileLabel ? f.fileLabel(v) : v[f.name + '__name'] || 'file loaded') : 'No file chosen')}" data-file="1">${cfg.wizard ? '' : '<ui5-button icon="upload">Browse…</ui5-button>'}</ui5-file-uploader>${val && !cfg.wizard ? `<div class="hint">Loaded: ${esc(f.fileLabel ? f.fileLabel(v) : v[f.name + '__name'] || 'file')}</div>` : ''}`; break;
       case 'help': input = `<ui5-input id="${id}" name="${f.name}" value="${esc(val)}" placeholder="${esc(f.placeholder || '')}" ${f.typing ? '' : 'readonly'}${vs(f)} data-vh="1"><ui5-icon slot="icon" name="value-help" tooltip="${esc(f.tip || 'Show Value Help')}" interactive data-cb="${cb(() => pickValue(f))}"></ui5-icon>${vsMsg(f)}</ui5-input>`; break;
       case 'seg': input = `<ui5-segmented-button id="${id}" name="${f.name}" data-seg="1" accessible-name="${esc(f.label || f.name)}">${optList(f).map(o => `<ui5-segmented-button-item data-v="${esc(o.v)}" ${String(o.v) === String(val) ? 'selected' : ''}>${esc(o.l)}</ui5-segmented-button-item>`).join('')}</ui5-segmented-button>`; break;
+      case 'rich': input = RTE.html(f.name, v[f.name + '__html'] || esc(val).replace(/\n/g, '<br>'), f.label); break;
       case 'readonly': input = `<div class="ro">${esc(typeof f.value === 'function' ? f.value(v) : val)}</div>`; break;
       case 'date': input = `<ui5-date-picker id="${id}" name="${f.name}" value-format="yyyy-MM-dd" display-format="medium" value="${esc(val)}" style="width:100%"${vs(f)}>${vsMsg(f)}</ui5-date-picker>`; break;
       case 'month': input = `<input class="native" id="${id}" name="${f.name}" type="month" value="${esc(val)}">`; break;
       default: {
         const T = { number: 'Number', password: 'Password', email: 'Email', url: 'URL', tel: 'Tel' }[f.type] || 'Text';
-        input = `<ui5-input id="${id}" name="${f.name}" type="${T}" value="${esc(val)}" placeholder="${esc(f.placeholder || '')}" ${f.readonlyIf && f.readonlyIf(v) ? 'readonly' : ''} ${f.type === 'password' ? '' : 'show-clear-icon'}${vs(f)}>${vsMsg(f)}</ui5-input>`;
+        input = `<ui5-input id="${id}" name="${f.name}" type="${T}" value="${esc(val)}" placeholder="${esc(f.placeholder || '')}" ${f.max ? `maxlength="${f.max}"` : ''} ${f.readonlyIf && f.readonlyIf(v) ? 'readonly' : ''} ${f.type === 'password' ? '' : 'show-clear-icon'}${vs(f)}>${vsMsg(f)}</ui5-input>`;
       }
     }
-    return `<div class="field ${f.cls || ''} ${errs[f.name] ? 'err' : ''}">${lab}${input}${f.hint ? `<div class="hint">${f.hint}</div>` : ''}${errs[f.name] && !/^(text|textarea|select|number|password|email|url|tel|date|undefined)$/.test(String(f.type)) ? `<div class="errmsg">${esc(errs[f.name])}</div>` : ''}</div>`;
+    return `<div class="field ${f.cls || ''} ${errs[f.name] ? 'err' : ''}">${lab}${input}${f.max ? `<div class="fcount"><span data-count="${f.name}">${left(f)}</span>${f.maxTip ? `<ui5-icon name="hint" tooltip="${esc(f.maxTip)}" show-tooltip></ui5-icon>` : ''}</div>` : ''}${f.hint ? `<div class="hint">${f.hint}</div>` : ''}${errs[f.name] && !/^(text|textarea|select|number|password|email|url|tel|date|undefined)$/.test(String(f.type)) ? `<div class="errmsg">${esc(errs[f.name])}</div>` : ''}</div>`;
   };
   // a field with a value help (type 'help'): f.pick(v, set) opens its dialog and hands over the chosen values
   const pickValue = f => { read(); f.pick(v, o => { Object.assign(v, o); if (cfg.live) Object.assign(v, cfg.live(v, f.name) || {}); delete errs[f.name]; draw(); }); };
@@ -396,6 +399,7 @@ function form(cfg) {
       else if (tag === 'UI5-SEGMENTED-BUTTON') { const o = el.selectedItems && el.selectedItems[0]; if (o) v[n] = o.dataset.v; }
       else if (tag === 'UI5-SELECT') { const o = el.selectedOption; v[n] = o && !o.dataset.disabled ? (o.getAttribute('value') ?? '') : ''; }
       else if (tag === 'UI5-FILE-UPLOADER') { /* handled on change */ }
+      else if (el.dataset.rich) { v[n + '__html'] = RTE.clean($('.rte-b', el).innerHTML); v[n] = RTE.text(v[n + '__html']); }
       else if (tag === 'INPUT' && el.type === 'checkbox') v[n] = el.checked;
       else if (tag === 'INPUT' && el.type === 'radio') { if (el.checked) v[n] = el.value; }
       else if (tag === 'INPUT' && el.type === 'file') { /* handled on change */ }
@@ -426,7 +430,8 @@ function form(cfg) {
     d.innerHTML = `${cfg.full ? `<div slot="header" class="dlg-fh"><b>${esc(cfg.title)}</b><ui5-button design="Transparent" class="dlg-full" icon="${wide ? 'exit-full-screen' : 'full-screen'}" tooltip="${wide ? 'Exit Full Screen' : 'Full Screen'}" data-cb="${cb(() => { read(); wide = !wide; d.classList.toggle('dlg-wide', wide); draw(); })}"></ui5-button></div>` : ''}${stepBar}<div class="dlg-content">${cfg.wizard ? `<h3 class="wiz-h">${pos + 1}. ${esc(s.title)}</h3>` : ''}${cfg.intro && idx === 0 ? `<p class="muted small" style="margin-top:0">${cfg.intro}</p>` : ''}${body}<div id="formErr"></div></div>
       <div slot="footer" class="dlg-foot">
         ${prevIdx() !== undefined ? btn('Previous', () => { read(); idx = prevIdx(); draw(); }, cfg.wizard ? 'ghost' : '') : ''}
-        ${last ? btn(esc(cfg.submit || 'Create'), () => submit(), cfg.danger ? 'danger' : 'primary') + (cfg.submit2 ? btn(esc(cfg.submit2), () => submit(cfg.submit2), 'ghost') : '') : btn(cfg.nextLabel || 'Next Step', () => { read(); if (validate()) { idx = nextIdx(); draw(); } else draw(); }, 'primary')}
+        ${last && cfg.submit2 && cfg.submit2First ? btn(esc(cfg.submit2), () => submit(cfg.submit2), 'ghost') : ''}
+        ${last ? btn(esc(cfg.submit || 'Create'), () => submit(), cfg.danger ? 'danger' : 'primary') + (cfg.submit2 && !cfg.submit2First ? btn(esc(cfg.submit2), () => submit(cfg.submit2), 'ghost') : '') : btn(cfg.nextLabel || 'Next Step', () => { read(); if (validate()) { idx = nextIdx(); draw(); } else draw(); }, 'primary')}
         ${btn('Cancel', close, 'ghost')}
       </div>`;
     $$('[data-rerender],[data-seg]', d).forEach(el => el.addEventListener(el.dataset.seg ? 'selection-change' : 'change', () => { read(); if (cfg.onChange) cfg.onChange(v, el.getAttribute('name')); if (cfg.live) Object.assign(v, cfg.live(v, el.getAttribute('name')) || {}); draw(); })); // a choice in a select can fill other fields too (live)
@@ -436,6 +441,7 @@ function form(cfg) {
     }));
     if (cfg.wizard) $$('ui5-file-uploader[data-file]', d).forEach(el => { const n = el.getAttribute('name'); if (v[n]) el._selectedFilesNames = [v[n + '__name'] || 'file']; }); // the chosen file as a token, like in Integration Suite
     if (cfg.live) $$('ui5-input', d).forEach(el => el.addEventListener('input', () => { read(); const upd = cfg.live(v, el.getAttribute('name')) || {}; Object.entries(upd).forEach(([k, val]) => { v[k] = val; const t = $(`[name="${k}"]`, d); if (t) t.value = val; }); }));
+    $$('.rte', d).forEach(RTE.wire);
     // a field marked as wrong turns normal again as soon as it is changed
     $$('[value-state="Negative"]', d).forEach(el => ['input', 'change'].forEach(ev => el.addEventListener(ev, () => { el.removeAttribute('value-state'); delete errs[el.getAttribute('name')]; }, { once: true })));
     if (s.after) s.after(d, v, draw);
@@ -448,6 +454,7 @@ function form(cfg) {
     if (res !== false) close();
   };
   draw();
+  d.addEventListener('input', () => { const c = $$('[data-count]', d); if (c.length) { read(); c.forEach(el => { el.textContent = left(allFields().find(f => f.name === el.dataset.count)); }); } });
   return { close, values: v, redraw: draw, el: d };
 }
 function confirmDlg(title, text, onYes, yesLabel = 'OK', danger = false) {

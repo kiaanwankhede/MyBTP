@@ -180,6 +180,13 @@
     { name: 'APIManagement.SelfService.Administrator', desc: 'API Management: complete onboarding and access the API settings.' },
     { name: 'APIPortal.Administrator', desc: 'API Management: create and manage APIs, products and policies.' },
     { name: 'AuthGroup.SelfService.Admin', desc: 'Developer Hub: onboard and access Developer Hub.' },
+    { name: 'AuthGroup.API.Admin', desc: 'Developer Hub: manage users, access, governance settings and the subscriptions of all developers.' },
+    { name: 'AuthGroup.APIPortalRegistration', desc: 'Developer Hub: approve and change API Management connections.' },
+    { name: 'AuthGroup.Content.Admin', desc: 'Developer Hub: create and publish products, manage content and domain categories.' },
+    { name: 'AuthGroup.Site.Admin', desc: 'Developer Hub: change the look with the Site Editor and manage notifications.' },
+    { name: 'AuthGroup.ContentAuthor', desc: 'Developer Hub: write content for the catalog.' },
+    { name: 'AuthGroup.API.ApplicationDeveloper', desc: 'Developer Hub: search the catalog, subscribe to products and test APIs.' },
+    { name: 'AuthGroup.External.Reviewer', desc: 'Developer Hub: review registrations and subscriptions outside of the hub.' },
   ];
 
   /* ---------- prepackaged content (Discover > Integrations). Names partly from SAP; contents guessed. ---------- */

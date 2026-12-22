@@ -68,7 +68,7 @@
     return [
       { icon: 'sys-help', text: 'Help', fn: el => showMenu(el, [['Working with the Home Page', 'working-with-sap-integration-suite-home'], ['Activating and Managing Capabilities', 'activating-and-managing-capabilities'], ['Creating an Integration Package', 'creating-integration-package'], ['Overview of Integration Flow Editor', 'overview-of-integration-flow-editor']].map(([l, s]) => ({ label: l, icon: 'sys-help', fn: () => window.open('https://help.sap.com/docs/integration-suite/sap-integration-suite/' + s, '_blank') }))) },
       { icon: 'headset', text: 'Get Support', fn: supportDlg },
-      { icon: 'world', text: 'Explore our Ecosystem', fn: el => showMenu(el, [{ label: 'SAP Business Accelerator Hub', icon: 'action', fn: () => window.open('https://api.sap.com/', '_blank') }, { label: 'BTP Cockpit', icon: 'it-system', fn: () => go('#/cockpit') }]) },
+      { icon: 'world', text: 'Navigation Links', fn: el => showMenu(el, [{ label: 'SAP Business Accelerator Hub', icon: 'action', fn: () => window.open('https://api.sap.com/', '_blank') }, { label: 'SAP BTP Cockpit', icon: 'it-system', fn: () => go('#/cockpit') }, ...(IS.active('ci') || IS.active('apim') ? [{ label: 'Developer Hub', icon: 'source-code', fn: () => go(H('devhub')) }] : []), ...(IS.dv && IS.dv.compOn() ? [{ label: 'API Composition Navigator', icon: 'explorer', fn: () => go(H('devhub', 'graph')) }] : [])]) },
       { icon: 'marketing-campaign', text: 'News and Announcements', fn: newsPop },
     ];
   }
@@ -173,5 +173,7 @@
     if (typeof inner === 'string') inner = { html: inner };
     return { full: true, cls: 'is-pg ' + (inner.cls || ''), title: (inner.title || 'Home') + ' - SAP Integration Suite', html: inner.html, after: inner.after };
   }
-  Products['integration-suite'] = { title: 'Integration Suite', shell: 'is', homeHash: H('home'), page, nav, shellItems, profileMenu };
+  // the Developer Hub (is-mcpdh.js) is a page of its own: its bar replaces the shell bar and the side navigation
+  const hub = ctx => ctx.parts[0] === 'devhub' && !IS.access().err && (IS.active('ci') || IS.active('apim'));
+  Products['integration-suite'] = { title: 'Integration Suite', shell: ctx => (hub(ctx) ? 'dh' : 'is'), homeHash: H('home'), page, nav: ctx => (hub(ctx) ? null : nav()), shellItems, profileMenu };
 })();

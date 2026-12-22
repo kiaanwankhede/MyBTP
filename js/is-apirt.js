@@ -423,7 +423,8 @@
   /* ===================================================== Test › APIs (API Test Console) ===================================================== */
   const prettyXml = s => { let pad = 0; return String(s).replace(/>\s*</g, '>\n<').split('\n').map(l => { if (/^<\/\w/.test(l)) pad = Math.max(0, pad - 1); const o = '  '.repeat(pad) + l; if (/^<\w[^>]*[^/]>$/.test(l) && !/<\/\w[^>]*>$/.test(l) && !/^<\?/.test(l)) pad++; return o; }).join('\n'); };
   const pretty = (b, ct) => { const s = String(b || ''); if (/json/i.test(ct || '') || /^\s*[{[]/.test(s)) { try { return JSON.stringify(JSON.parse(s), null, 2); } catch (e) { /* not JSON */ } } if (/xml/i.test(ct || '') || /^\s*</.test(s)) return prettyXml(s); return s; };
-  const tcOf = p => { const u = UI(); if (!u.tc || u.tc.api !== p.name) { const r0 = p.res[0]; u.tc = { api: p.name, url: IS.apiUrl(p) + (r0 ? r0.path : ''), res: r0 ? r0.id : '', auth: 'None', user: '', pwd: '', method: 'GET', headers: [], params: [], body: '', resp: null, rtab: 'Body' }; } return u.tc; };
+  const tcUrl = p => (p.cell ? p.url : IS.apiUrl(p)); // APIs of the Integration Cell bring their address along
+  const tcOf = p => { const u = UI(); if (!u.tc || u.tc.api !== p.name) { const r0 = p.res[0]; u.tc = { api: p.name, url: tcUrl(p) + (r0 ? r0.path : ''), res: r0 ? r0.id : '', auth: 'None', user: '', pwd: '', method: 'GET', headers: [], params: [], body: '', resp: null, rtab: 'Body' }; } return u.tc; };
   const VERBS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
   function sendTc(p) {
     const t = UI().tc; readTc(); let url = t.url.trim(); const ps = t.params.filter(r => r.k); const enc = v => encodeURIComponent(v).replace(/%24/g, '$').replace(/%2C/gi, ',');
@@ -440,13 +441,13 @@
     $$('.amt-tch').forEach(e => { const r = t[e.dataset.l][+e.dataset.i]; if (r) r[e.dataset.f] = e.value; }); }
   const kvRows = (t, l, label, addLabel) => `<div class="amt-tcs"><div class="is-ctb"><h4>${label}</h4><span class="grow"></span>${B(addLabel, () => { readTc(); t[l].push({ k: '', v: '' }); render(); }, 'Transparent', `icon="add" id="apTcAdd-${l}"`)}</div>
     ${t[l].length ? `<table class="is-tbl amt-kv"><tr><th>${l === 'headers' ? 'Header' : 'Parameter'}</th><th>Value</th><th></th></tr>${t[l].map((r, i) => `<tr><td><ui5-input class="amt-tch" data-l="${l}" data-i="${i}" data-f="k" value="${esc(r.k)}" placeholder="${l === 'headers' ? 'APIKey' : '$format'}"></ui5-input></td><td><ui5-input class="amt-tch" data-l="${l}" data-i="${i}" data-f="v" value="${esc(r.v)}" placeholder="${l === 'headers' ? 'value' : 'json'}"></ui5-input></td><td class="is-act"><ui5-button design="Transparent" icon="delete" data-cb="${cb(() => { readTc(); t[l].splice(i, 1); render(); })}"></ui5-button></td></tr>`).join('')}</table>` : `<p class="muted small">No ${l === 'headers' ? 'request headers' : 'URL parameters'}.</p>`}</div>`;
-  IS.pages['test/apis'] = ctx => {
-    if (!IS.active('apim')) return IS.noApim();
-    const all = A().proxies; const q = (UI().tq || '').toLowerCase(); const list = all.filter(p => !q || (p.name + p.title).toLowerCase().includes(q));
-    const sel = IS.proxy(IS.ui.apTest || '') || all.find(p => p.status === 'Deployed') || all[0]; if (sel) IS.ui.apTest = sel.name;
+  // the console of Test › APIs and of the Test Environment in the Developer Hub (o.hub)
+  IS.apConsole = (all, o = {}) => {
+    const q = (UI().tq || '').toLowerCase(); const list = all.filter(p => !q || (p.name + p.title).toLowerCase().includes(q));
+    const sel = all.find(p => p.name === IS.ui.apTest || p.id === IS.ui.apTest) || all.find(p => p.status === 'Deployed') || all[0]; if (sel) IS.ui.apTest = sel.name;
     const left = `<div class="is-card amt-tcl"><h3>APIs (${list.length})</h3><ui5-input id="apTcQ" class="is-search" placeholder="Search" value="${esc(UI().tq || '')}" show-clear-icon><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input>
       <div class="amt-tcapis">${list.map(p => `<a class="amt-tca ${sel && sel.name === p.name ? 'on' : ''}" data-api="${esc(p.name)}" data-cb="${cb(() => { IS.ui.apTest = p.name; render(); })}"><b>${esc(p.title || p.name)}</b><span class="muted small">${esc(p.base)} · ${p.status === 'Deployed' ? 'Deployed' : 'Not deployed'}</span></a>`).join('') || '<div class="is-empty">No APIs</div>'}</div></div>`;
-    if (!sel) return { title: 'API Test Console', html: `<div class="is-page">${IS.objHead([], 'API Test Console', 'lab', '', 'Test the runtime behavior of your API proxies')}<div class="amt-tc">${left}<div class="is-card"><div class="is-empty">Create an API proxy on Design › APIs first.</div></div></div></div>` };
+    if (!sel) return { html: `<div class="amt-tc">${left}<div class="is-card"><div class="is-empty">Create an API proxy on Design › APIs first.</div></div></div>`, after: null };
     const t = tcOf(sel); const res = sel.res.find(r => r.id === t.res); const meths = res ? (sel.stype === 'ODATA' ? ['GET', 'POST', 'PUT', 'DELETE'] : res.methods) : VERBS;
     const r = t.resp; const ct = r ? (hget(r.headers, 'content-type') || '') : '';
     const respTabs = ['Body', 'Body (Raw)', 'Headers', 'Cookies'];
@@ -458,8 +459,8 @@
           : t.rtab === 'Cookies' ? (cookies.length ? `<table class="is-tbl"><tr><th>Cookie</th></tr>${cookies.map(c => `<tr><td class="mono">${esc(c)}</td></tr>`).join('')}</table>` : '<p class="muted small">The response sets no cookies.</p>')
           : t.rtab === 'Body (Raw)' ? `<div class="is-ctb"><span class="grow"></span>${B('Use as Request', () => { readTc(); t.body = r.body; if (!['POST', 'PUT', 'PATCH'].includes(t.method)) t.method = 'POST'; render(); }, 'Transparent', 'id="apTcUse"')}</div><textarea class="is-xml amt-raw" id="apTcRaw" readonly>${esc(r.body)}</textarea>`
           : `<pre class="amt-body" id="apTcBodyOut">${esc(pretty(r.body, ct))}</pre>`}`;
-    const html = `<div class="is-page">${IS.objHead([], 'API Test Console', 'lab', '', 'Test the runtime behavior of your API proxies')}<div class="amt-tc">${left}
-      <div class="is-card amt-tcr">${learn(`The console sends real calls through the <b>deployed</b> proxy: the policies run, the call is counted on <b>Monitor › APIs</b>, and with a debug session it appears in the <b>Debug</b> viewer. ${sel.status === 'Deployed' ? '' : '<b>This API is not deployed</b>: calls return "Unable to identify proxy".'}`, 'docs')}
+    const html = `<div class="amt-tc">${left}
+      <div class="is-card amt-tcr">${o.hub ? '<h3>API Test Console</h3>' : learn(`The console sends real calls through the <b>deployed</b> proxy: the policies run, the call is counted on <b>Monitor › APIs</b>, and with a debug session it appears in the <b>Debug</b> viewer. ${sel.status === 'Deployed' ? '' : '<b>This API is not deployed</b>: calls return "Unable to identify proxy".'}`, 'docs')}
         <div class="amt-tcrow"><ui5-label show-colon>URL</ui5-label><ui5-input id="apTcUrl" value="${esc(t.url)}"></ui5-input></div>
         <div class="amt-tcrow2">${sel.res.length ? `<div><ui5-label show-colon>Resource</ui5-label><ui5-select id="apTcRes">${sel.res.map(x2 => `<ui5-option value="${x2.id}" ${x2.id === t.res ? 'selected' : ''}>${esc(x2.path)}</ui5-option>`).join('')}</ui5-select></div>` : ''}
           <div><ui5-label show-colon>Authentication</ui5-label><ui5-select id="apTcAuth"><ui5-option value="None" ${t.auth === 'None' ? 'selected' : ''}>None</ui5-option><ui5-option value="Basic" ${t.auth === 'Basic' ? 'selected' : ''}>Basic Authentication</ui5-option></ui5-select></div>
@@ -467,15 +468,17 @@
         <div class="amt-verbs" id="apTcVerbs">${VERBS.map(v => `<ui5-toggle-button class="amt-vb" data-v="${v}" ${t.method === v ? 'pressed' : ''} ${meths.includes(v) ? '' : 'disabled'} data-cb="${cb(() => { readTc(); t.method = v; render(); })}">${v}</ui5-toggle-button>`).join('')}</div>
         ${kvRows(t, 'headers', 'Headers', 'Add Request Headers')}${kvRows(t, 'params', 'URL Params', 'Add URL Params')}
         ${['POST', 'PUT', 'PATCH'].includes(t.method) ? `<div class="amt-tcs"><h4>Request Body</h4><textarea class="is-xml amt-rb" id="apTcBody" spellcheck="false" placeholder='{ "name": "value" }'>${esc(t.body)}</textarea></div>` : ''}
-        <div class="is-ctb amt-tcsend">${B('Send', () => sendTc(sel), 'Emphasized', 'id="apTcSend" icon="paper-plane"')}<span class="grow"></span>${B('Launch API Viewer', () => go(IS.AP('api', encodeURIComponent(sel.name), 'debug')), 'Transparent', 'id="apTcViewer"')}${B('Debug', () => go(IS.AP('api', encodeURIComponent(sel.name), 'debug')), 'Transparent', 'id="apTcDebug" icon="syntax"')}</div>
-        <div class="amt-tcs amt-resp"><h4>Response</h4>${respHtml}</div></div></div></div>`;
-    return { title: 'API Test Console', html, after: () => {
+        <div class="is-ctb amt-tcsend">${B('Send', () => sendTc(sel), 'Emphasized', 'id="apTcSend" icon="paper-plane"')}<span class="grow"></span>${sel.cell ? '' : B('Launch API Viewer', () => go(IS.AP('api', encodeURIComponent(sel.name), 'debug')), 'Transparent', 'id="apTcViewer"')}${o.hub ? '' : B('Debug', () => go(IS.AP('api', encodeURIComponent(sel.name), 'debug')), 'Transparent', 'id="apTcDebug" icon="syntax"')}</div>
+        <div class="amt-tcs amt-resp"><h4>Response</h4>${respHtml}</div></div></div>`;
+    return { html, after: () => {
       const qi = $('#apTcQ'); if (qi) qi.addEventListener('input', () => { clearTimeout(qi._t); qi._t = setTimeout(() => { UI().tq = qi.value; render(); const n = $('#apTcQ'); n && n.focus(); }, 300); });
-      const rs = $('#apTcRes'); if (rs) rs.addEventListener('change', () => { readTc(); const x2 = sel.res.find(z => z.id === rs.selectedOption.value); if (x2) { t.res = x2.id; t.url = IS.apiUrl(sel) + x2.path; if (sel.stype !== 'ODATA' && !x2.methods.includes(t.method)) t.method = x2.methods[0] || 'GET'; } render(); });
+      const rs = $('#apTcRes'); if (rs) rs.addEventListener('change', () => { readTc(); const x2 = sel.res.find(z => z.id === rs.selectedOption.value); if (x2) { t.res = x2.id; t.url = tcUrl(sel) + x2.path; if (sel.stype !== 'ODATA' && !x2.methods.includes(t.method)) t.method = x2.methods[0] || 'GET'; } render(); });
       const au = $('#apTcAuth'); if (au) au.addEventListener('change', () => { readTc(); t.auth = au.selectedOption.value; render(); });
       const ui = $('#apTcUrl'); if (ui) ui.addEventListener('keydown', e => { if (e.key === 'Enter') sendTc(sel); });
     } };
   };
+  IS.pages['test/apis'] = () => { if (!IS.active('apim')) return IS.noApim(); const c = IS.apConsole(A().proxies);
+    return { title: 'API Test Console', html: `<div class="is-page">${IS.objHead([], 'API Test Console', 'lab', '', 'Test the runtime behavior of your API proxies')}${c.html}</div>`, after: c.after }; };
 
   /* ===================================================== Debug viewer ===================================================== */
   const SICON = { flow: 'hint', cond: 'decision', state: 'process', target: 'outgoing-call', error: 'error', exec: 'accept' };
