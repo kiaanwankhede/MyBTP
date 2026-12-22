@@ -165,7 +165,7 @@ window.JWA = (function () {
     }
   };
   const call = (t, h) => {
-    const x = { k: t.stage, name: h.name, wf: h.wf, fail: h.fail === 'CONTINUE' ? 'CONTINUE' : 'FAIL', to: Math.max(1, +h.to || 60), t0: Date.now(), st: 'running' }; t.log.push(x); t.hook = x; const s = JWF.sol(t.ext); const o = t.out || {};
+    const x = { k: t.stage, name: h.name, wf: h.wf, fail: h.fail === 'CONTINUE' ? 'CONTINUE' : 'FAIL', to: Math.max(1, +h.to || 60), t0: Date.now(), st: 'running' }; if (h.stop === false) x.pass = true; t.log.push(x); t.hook = x; const s = JWF.sol(t.ext); const o = t.out || {};
     if (t.depth > 3) { x.run = 0; answered(t, { status: 500, body: { message: 'The hook calls the same agent again and again' } }); return; }
     const r = JWF.start(s, h.wf, { body: JWW.hookBody({ hook: t.stage, agent: t.agent, contextId: t.ctx, user: t.user, text: t.text, entry: t.entry, data: t.data, response: t.stage === 'post' ? { text: plain(o.md), data: o.data || {} } : undefined }), by: t.agent, label: `${KIND[t.stage]} of ${t.agent}`, call: { k: 'hook', turn: t.id }, depth: t.depth + 1 });
     if (t.hook !== x) return; x.run = r.id; if (r.out) answered(t, r.out); else touch(t);
@@ -174,8 +174,8 @@ window.JWA = (function () {
   const answered = (t, o) => {
     const x = t.hook; if (!x) return; delete t.hook; x.ms = Date.now() - x.t0; const b = Array.isArray(o.body) ? o.body[0] || {} : N.isObj(o.body) ? o.body : {}; if (o.status >= 400) { failed(t, x, 'failed', `${b.node ? `${b.node}: ` : ''}${b.detail || b.message || `status ${o.status}`}`); return; } x.st = 'ok';
     if (x.k === 'pre') {
-      if (b.shortCircuit === true) { x.st = 'stop'; t.out = { md: asText(b.message) || 'I stopped here, because a pre-hook ended this run.', html: b.html ? JWF.clean(asText(b.html)) : '', stop: true, data: {} }; finish(t); return; }
-      if (o.silent) x.note = 'The workflow ended without an answer, so the agent went on.'; else if (b.shortCircuit === undefined) x.note = 'The answer has no shortCircuit, so the agent went on.'; else if (typeof b.shortCircuit !== 'boolean') x.note = `shortCircuit is the text “${asText(b.shortCircuit)}”, not true or false, so the agent went on.`;
+      if (b.shortCircuit === true && x.pass) x.note = 'The hook wanted to stop the agent, but canShortCircuit is false, so the agent went on.'; else if (b.shortCircuit === true) { x.st = 'stop'; t.out = { md: asText(b.message) || 'I stopped here, because a pre-hook ended this run.', html: b.html ? JWF.clean(asText(b.html)) : '', stop: true, data: {} }; finish(t); return; }
+      if (x.note) { /* said above */ } else if (o.silent) x.note = 'The workflow ended without an answer, so the agent went on.'; else if (b.shortCircuit === undefined) x.note = 'The answer has no shortCircuit, so the agent went on.'; else if (typeof b.shortCircuit !== 'boolean') x.note = `shortCircuit is the text “${asText(b.shortCircuit)}”, not true or false, so the agent went on.`;
       if (N.isObj(b.input) && typeof b.input.text === 'string') { t.text = b.input.text; x.note = 'The hook changed the message for the agent.'; }
     } else if (!o.silent) { const said = asText(b.message).trim(); if (said && said !== plain(t.out.md).trim()) { t.out.md = said; x.note = 'The hook changed the answer.'; } if (b.html) { t.out.html = (t.out.html || '') + JWF.clean(asText(b.html)); x.note = 'The hook added a report to the answer.'; } } else x.note = 'The workflow ended without an answer. The answer of the agent stays as it is.';
     t.i++; go(t);

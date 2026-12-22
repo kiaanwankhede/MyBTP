@@ -60,6 +60,8 @@ window.JW = window.JW || {};
   const SHORT = { 'Data Product': 'Data Product', 'AI Agent': 'AI Agent', 'n8n Workflow': 'n8n Workflow', 'Agent Extension': 'Agent Extension', 'BTP Extension (CAP + React)': 'BTP Extension', 'Agent Skill': 'Agent Skill', 'Custom Data Fields': 'Custom Data Fields' };
   function tags(s) { const c = {}; (s.assets || []).forEach(a => { c[TAG[a.kind]] = (c[TAG[a.kind]] || 0) + 1; }); return Object.entries(c).map(([k, n]) => `<span class="jw-tag">${n} ${esc(k)}${n > 1 && !/Extension$/.test(k) ? 's' : ''}</span>`).join(''); }
   const prof = s => D.P[s.prof] || D.P.gen;
+  // node names of a workflow: of the learner's version, or of the draft that Joule will write
+  const flowNames = (s, a) => JWW.names((s.flows || {})[a.name] || JWW.draft(s, a.name));
 
   function newSolution(v) {
     const s = { id: uid('sol'), v2: 1, name: v.name.trim(), type: v.type, intent: v.intent.trim(), quick: !!v.quick, created: now(), updated: now(), prof: D.pick(v.intent + ' ' + v.name), phase: 0, chat: [], files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] } };
@@ -99,7 +101,7 @@ window.JW = window.JW || {};
     const p = prof(s); const d = idea(s); const ag = s.assets.find(a => a.kind === 'AI Agent'); const tools = p.tools || [];
     const arch = s.assets.map(a => {
       if (a.kind === 'AI Agent') return `### \`${a.name}\` (AI Agent)\n- Python agent (LangGraph) that speaks the A2A protocol; agent card at \`/.well-known/agent.json\`\n- LLM \`sap/anthropic--claude-4.5-sonnet\` through the generative AI hub in SAP AI Core\n- Tools: ${tools.map(t => '`' + t[0] + '`').join(', ') || 'see the specification'}\n- ${(p.mcp || []).length ? 'MCP servers, one per SAP API found in the intent: ' + p.mcp.map(m => `${m[0]} (${(m[2] || []).map(x => '`' + x + '`').join(', ')})`).join(', ') : 'Data: simulated business data under `app/data/` (no MCP server for these APIs in this landscape yet)'}\n- Reasoning loop: understand the request, call the tools, reason over the results, answer with the rationale`;
-      if (a.kind === 'n8n Workflow') return `### \`${a.name}\` (n8n Workflow)\n- Nodes: ${(p.n8n || ['Webhook', 'Code', 'Respond to Webhook']).join(' → ')}`;
+      if (a.kind === 'n8n Workflow') return `### \`${a.name}\` (n8n Workflow)\n- Nodes: ${flowNames(s, a).join(' → ')}`;
       if (a.kind === 'Agent Extension') return `### \`${a.name}\` (Agent Extension)\n- Declarative \`extension.yaml\` on ${baseName(s)}: ${[extHook(s) ? 'a post-hook that calls the n8n workflow' : '', 'extra instructions', extMcp(s) ? 'the MCP server ' + extMcp(s) : ''].filter(Boolean).join(', ')}. The agent itself is not changed.`;
       return `### \`${a.name}\` (${SHORT[a.kind] || a.kind})\n- CAP service with a web UI, deployed to SAP BTP, Cloud Foundry runtime`;
     }).join('\n\n');
@@ -118,7 +120,7 @@ window.JW = window.JW || {};
   function specSections(a, s) {
     const n = a.name; const p = prof(s);
     if (a.kind === 'AI Agent') return [['Basic Setup', ['Read the project input: `product-requirements-document.md` and `intent.md`', `Bootstrap agent code in \`assets/${n}/\` using skill \`sap-agent-bootstrap\` (invoke from inside \`assets/${n}/\`, use copy commands — do NOT create files manually)`, 'Install dependencies, validate the agent starts and responds at `/.well-known/agent.json`']], [s.prof === 'gen' ? 'Data Access Layer' : `Simulated ${s.prof === 'hr' ? 'HCM' : 'Business'} Data Layer`, [`Create \`assets/${n}/app/data/\` directory`, `Create \`assets/${n}/app/data/${p.data || 'records.json'}\` with realistic records`, 'Create a `data_loader.py` module with typed accessors']], ['Tools Implementation', p.tools.map(t => `Create \`assets/${n}/app/tools/${t[0].replace(/-/g, '_')}.py\` (${t[1]}; ${t[2]})`)], ['Agent Wiring', ['Register all tools in `agent.py`', 'Write the system prompt in `prompt_section` decorators', 'Add runtime skills: ' + (p.skills || ['domain-guidance']).map(x => '`' + x + '`').join(', ')]], ['Business Step Instrumentation', ['Add milestone logs M1–M5 with OpenTelemetry spans at every key step']], ['Testing', ['Write unit tests for every tool in `tests/`', 'Run `pytest` with coverage; target ≥ 70%', 'Generate `test_report.json`']]];
-    if (a.kind === 'n8n Workflow') return [['Basic Setup', ['Read `product-requirements-document.md` and `intent.md`', `Create \`assets/${n}/workflows/\` and \`asset.yaml\``]], ['Trigger', [`Add the ${(p.n8n || ['Webhook'])[0]} node`]], ['Workflow Nodes', (p.n8n || []).slice(1).map(x => `Add node: ${x}`)], ['Error Handling', ['Add a global error handler and failed-run logging']], ['Testing', ['Execute the workflow with sample payloads', 'Validate the n8n JSON against the schema']]];
+    if (a.kind === 'n8n Workflow') return [['Basic Setup', ['Read `product-requirements-document.md` and `intent.md`', `Create \`assets/${n}/workflows/\` and \`asset.yaml\``]], ['Trigger', [`Add the ${flowNames(s, a)[0]} node`]], ['Workflow Nodes', flowNames(s, a).slice(1).map(x => `Add node: ${x}`)], ['Error Handling', ['Add a global error handler and failed-run logging']], ['Testing', ['Execute the workflow with sample payloads', 'Validate the n8n JSON against the schema']]];
     if (a.kind === 'Agent Extension') {
       const hook = extHook(s); const mcp = extMcp(s);
       return [['Basic Setup', ['Read `product-requirements-document.md` and `intent.md`', `Read the extension points of ${baseName(s)}`]], ['Extension Descriptor', [`Create \`assets/${n}/extension.yaml\` that targets the agent's default capability`, `Create \`assets/${n}/asset.yaml\``]],
@@ -155,10 +157,9 @@ window.JW = window.JW || {};
         f[r + 'README.md'] = `# ${a.name}\n\n${s.intent}\n\n## Run locally\n\n\`\`\`\npip install -r requirements.txt\npython app/main.py\n\`\`\`\n`;
         f[r + 'test_report.json'] = JSON.stringify({ total: p.tests, passed: p.tests, failed: 0, coverage: 0.94 }, null, 2);
       } else if (a.kind === 'n8n Workflow') {
-        const nodes = nodesOf(s, a);
-        f[r + `workflows/${a.name}.n8n.json`] = JSON.stringify({ name: idea(s).title || s.name, nodes: nodes.map((x, i) => ({ parameters: {}, id: guid(), name: x, type: i === 0 ? (/schedul/i.test(x) ? 'n8n-nodes-base.scheduleTrigger' : 'n8n-nodes-base.webhook') : /\?|if\b|has /i.test(x) ? 'n8n-nodes-base.if' : /switch|route/i.test(x) ? 'n8n-nodes-base.switch' : /task center|sap agent/i.test(x) ? 'n8n-nodes-sap.sapTaskCenter' : 'n8n-nodes-base.code', typeVersion: 2.1, position: [i * 220 - 640, 0] })), connections: {} }, null, 2);
+        f[JWF.path(a.name)] = N8N.toJson(JWF.flow(s, a.name));
       } else if (a.kind === 'Agent Extension') {
-        f[r + 'extension.yaml'] = `apiVersion: joule.sap.com/v1\nkind: AgentExtension\nmetadata:\n  name: ${a.name}\nspec:\n  agent: ${slug(s.base || 'sap-agent')}\n  capability: default\n  instructions: |\n    ${(s.ext.instr || '').split('\n').join('\n    ')}\n  mcpServers:\n${(s.ext.mcp || []).map(m => `    - name: ${slug(m)}`).join('\n') || '    []'}\n  hooks:\n${(s.ext.post || []).map(h => `    - name: ${h.name}\n      type: AFTER\n      deploymentType: N8N\n      onFailure: CONTINUE\n      timeout: 600\n      url: https://<n8n-host>/webhook/${a.name}-hook`).join('\n') || '    []'}\n`;
+        f[r + 'extension.yaml'] = `apiVersion: joule.sap.com/v1\nkind: AgentExtension\nmetadata:\n  name: ${a.name}\nspec:\n  agent: ${slug(s.base || 'sap-agent')}\n  capability: default\n  instructions: |\n    ${(s.ext.instr || '').split('\n').join('\n    ')}\n  mcpServers:\n${(s.ext.mcp || []).map(m => `    - name: ${slug(m)}`).join('\n') || '    []'}\n  hooks:\n${(s.ext.post || []).map(h => `    - name: ${h.name}\n      type: AFTER\n      deploymentType: N8N\n      onFailure: ${h.fail || 'CONTINUE'}\n      timeout: ${h.to || 600}\n      url: https://<n8n-host>/webhook/${a.name}-hook`).join('\n') || '    []'}\n`;
       } else if (a.kind === 'BTP Extension (CAP + React)') {
         f[r + 'db/schema.cds'] = 'namespace collections;\n\nentity Customers { key ID : String; name : String; email : String; }\nentity Invoices { key ID : String; customer : Association to Customers; amount : Decimal; dueDate : Date; daysOverdue : Integer; }\nentity Reminders { key ID : UUID; invoice : Association to Invoices; tier : Integer; sentTo : String; sentAt : Timestamp; status : String; }\n';
         f[r + 'srv/service.cds'] = 'using collections from \'../db/schema\';\n\nservice CollectionsService {\n  entity Invoices as projection on collections.Invoices;\n  entity Reminders as projection on collections.Reminders;\n  action draftEmail(customer : String) returns String;\n}\n';
@@ -172,7 +173,7 @@ window.JW = window.JW || {};
     });
     return f;
   }
-  function solutionYaml(s) { return `name: ${slug(s.name)}\ndescription: ${s.intent.slice(0, 160)}\nassets:\n${s.assets.map(a => `  - name: ${a.name}\n    type: ${SHORT[a.kind]}\n    path: assets/${a.name}`).join('\n')}\n`; }
+  function solutionYaml(s) { return IS.yamlOut({ name: slug(s.name), version: s.ver || '1.0.0', description: s.intent.replace(/\s+/g, ' ').slice(0, 160).trim(), assets: s.assets.map(a => ({ name: a.name, type: SHORT[a.kind], path: `assets/${a.name}` })) }) + '\n'; }
   // "An AI Agent that ..." from the intent; "... for this intent: ..." when the intent does not start with create/build
   function whatFor(t) {
     const lc = x => x.charAt(0).toLowerCase() + x.slice(1);
@@ -188,7 +189,7 @@ window.JW = window.JW || {};
     const p = prof(s); const d = idea(s); const ag = s.assets.find(a => a.kind === 'AI Agent');
     let m = `**${d.title}${s.type === 'Agent' ? ' Agent' : ''} — Complete** ✅\n\n**What was built**\n${s.assets.length > 1 ? `${s.assets.length} assets that together ${s.intent.replace(/^(please\s+)?(create|build)\s+(an?\s+)?/i, 'deliver ').replace(/\.$/, '')}:` : `${/^[AEIOU]/.test(SHORT[s.assets[0].kind]) ? 'An' : 'A'} ${SHORT[s.assets[0].kind]}${whatFor(s.intent)}.`}\n\n`;
     if (ag) m += `**Architecture**\n\`\`\`\nassets/${ag.name}/\n├── app/\n│   ├── agent.py          # LangGraph agent with ${p.tools.length} tools\n│   ├── data/\n│   └── tools/\n${p.tools.map(t => `│       ├── ${t[0]}`).join('\n')}\n└── tests/\n\`\`\`\n\n**Key Capabilities**\n| Capability | Tool | Guardrails |\n|---|---|---|\n${p.tools.map(t => `| ${t[1]} | \`${t[0]}\` | ${t[2]} |`).join('\n')}\n\n`;
-    s.assets.filter(a => a.kind !== 'AI Agent').forEach((a, i) => { m += `**Asset ${i + 1}: \`${a.name}\` (${SHORT[a.kind]})**\n${a.kind === 'Agent Extension' ? extSummary(a, s) : a.kind === 'n8n Workflow' ? `Workflow with ${(p.n8n || []).length} nodes: ${(p.n8n || []).join(' → ')}.\n` : 'See the Code tab.\n'}\n`; });
+    s.assets.filter(a => a.kind !== 'AI Agent').forEach((a, i) => { m += `**Asset ${i + 1}: \`${a.name}\` (${SHORT[a.kind]})**\n${a.kind === 'Agent Extension' ? extSummary(a, s) : a.kind === 'n8n Workflow' ? `Workflow with ${flowNames(s, a).length} nodes: ${flowNames(s, a).join(' → ')}.\n` : 'See the Code tab.\n'}\n`; });
     m += `**Test results:** ${s.tests.passed}/${s.tests.total} tests pass${ag ? ', **94% code coverage**' : ''}.\n\n**To deploy**\nJust say **"deploy"** and I'll walk you through it.`;
     return m;
   }
@@ -324,16 +325,11 @@ window.JW = window.JW || {};
       const mcp = extMcp(s); if (mcp && !s.ext.mcp.includes(mcp)) s.ext.mcp.push(mcp);
       if (miss.length && !s.scopeNote) { s.scopeNote = 1; s.chat.push(text(`**Scope reconciliation:** the ${ag.name} offers the extension points ${ag.ext.join(' and ')}. ${miss.includes('Pre-Hook') ? 'Pre-hooks and post-hooks (n8n) are not available for it, so the €-limit check, the approval question and the summary are written into the instruction. ' : ''}${miss.includes('MCP Server') ? 'MCP tools are not available for it. ' : ''}${mcp ? `The posting history comes through the MCP server **${mcp}** (tool extension). ` : ''}Everything else is in \`extension.yaml\`.`)); }
     }
-    if (s.type === 'Agent Extension' && !s.ext.post.length && s.assets.some(a => a.kind === 'n8n Workflow')) s.ext.post.push({ name: 'agent_post_hook', wf: s.assets.find(a => a.kind === 'n8n Workflow').name });
+    if (s.type === 'Agent Extension' && !s.ext.post.length && s.assets.some(a => a.kind === 'n8n Workflow')) s.ext.post.push({ name: 'agent_post_hook', wf: s.assets.find(a => a.kind === 'n8n Workflow').name, fail: 'CONTINUE', to: 600 });
     s.phase = Math.max(s.phase, 5); Object.assign(s.files, codeFiles(s)); emitSol(s, 'solution');
     s.assets.forEach(a => { s.files[`specification/${a.name}/specification.md`] = specMd(a, s); });
   }
-  function deploy(s, env) {
-    const d = { no: s.deploys.length + 1, env, at: now(), by: S.me.email, status: 'Progressing', assets: s.assets.map(a => ({ name: a.name, kind: a.kind, status: 'Integrating' })) };
-    s.deploys.unshift(d); s.phase = 6; s.chat.push({ k: 'user', t: 'deploy' }, step('Activate Skill', 300, 500), step('Execute Command', 400, 700), text(`Deployment No. ${d.no} to **${env}** started. You can follow it on the **Deployment** tab.`));
-    commit(); go(`${base}/develop/${s.id}/deployment`);
-    later(3500, () => { d.status = 'Running'; d.assets.forEach(a => { a.status = 'Running'; }); d.done = 'Completed'; s.status = 'Deployed'; s.chat.push(text(`Deployment finished. **${s.name}** is running in ${env}. Choose **Try now** to talk to it.`)); });
-  }
+  function deploy(s, env) { if (JWL.deploy(s, env, { say: 'deploy' })) go(`${base}/develop/${s.id}/deployment`); }
   JW.deploy = deploy;
 
   /* ---------- dialogs: create ---------- */
@@ -403,39 +399,47 @@ window.JW = window.JW || {};
     draw();
   }
   JW.agentCatalog = agentCatalog;
+  // titles and parameters of the catalog servers; new solutions also see the servers that Joule generates from SAP APIs
+  const catalog = s => (s.ga ? JWB.SRV : D.MCP.map(m => JWB.server(m.name))).map(v => ({ name: v.title, id: v.name, desc: v.desc, ver: v.ver, tools: v.tools }));
+  const paramText = t => { const q = Object.keys((t.schema || {}).properties || {}); return q.length ? `${plural(q.length, 'parameter')}: ${q.map(k => (((t.schema || {}).required || []).includes(k) ? `${k}*` : k)).join(', ')}` : 'no parameters'; };
   function mcpCatalog(s) {
     const { d, close } = dialogShell('MCP Server Catalog', 'xl'); d.classList.add('jw-dlg'); d.removeAttribute('header-text');
-    let tab = 'SAP Catalog'; let q = ''; let det = null; let az = 1;
+    let tab = 'SAP Catalog'; let q = ''; let det = null; let az = 1; let tq = ''; const CAT = catalog(s); const add = m => { s.ext.mcp.push(m.name); regenExt(s); close(); if (window.PR) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'mcp', server: m.name }); commit(`${m.name} added`); };
     const draw = () => {
       if (det) {
         d.innerHTML = `<div slot="header" class="jw-dh"><ui5-button design="Transparent" icon="nav-back" id="jwBack" tooltip="Back"></ui5-button><div><div class="jw-dt">${esc(det.name)}</div><div class="jw-ds">${esc(det.desc)}</div></div></div>
-          <div class="dlg-content"><div class="jw-catbar" style="justify-content:space-between"><b>Tools (${det.tools.length})</b><ui5-input placeholder="Search..." style="width:14rem"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>
-          <table class="jw-tbl full"><thead><tr><th style="width:2rem"><ui5-checkbox checked disabled></ui5-checkbox></th><th>Tool Name</th><th>Description</th><th>Parameters</th></tr></thead><tbody>${det.tools.map(t => `<tr><td><ui5-checkbox checked></ui5-checkbox></td><td>${esc(t[0])}</td><td>${esc(t[1])}</td><td>0 parameters</td></tr>`).join('')}</tbody></table></div>
+          <div class="dlg-content"><div class="jw-catbar" style="justify-content:space-between"><b>Tools (${det.tools.length})</b><ui5-input id="jwTQ" placeholder="Search..." value="${esc(tq)}" style="width:14rem"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>
+          <table class="jw-tbl full"><thead><tr><th>Tool Name</th><th>Description</th><th>Parameters</th></tr></thead><tbody>${det.tools.filter(t => !tq || (t.name + t.desc).toLowerCase().includes(tq.toLowerCase())).map(t => `<tr><td>${esc(t.name)}</td><td>${esc(t.desc)}</td><td>${esc(paramText(t))}</td></tr>`).join('') || '<tr><td colspan="3">No tool with this text</td></tr>'}</tbody></table></div>
           <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" icon="add" id="jwAddM" ${s.ext.mcp.includes(det.name) ? 'disabled' : ''}>Add MCP Server</ui5-button><ui5-button design="Transparent" id="jwCancel">Close</ui5-button></div>`;
-        $('#jwBack', d).onclick = () => { det = null; draw(); }; $('#jwCancel', d).onclick = close;
-        $('#jwAddM', d).onclick = () => { s.ext.mcp.push(det.name); regenExt(s); close(); if (window.PR) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'mcp', server: det.name }); commit(`${det.name} added`); };
+        $('#jwBack', d).onclick = () => { det = null; tq = ''; draw(); }; $('#jwCancel', d).onclick = close; $('#jwTQ', d).addEventListener('change', e => { tq = e.target.value; draw(); });
+        $('#jwAddM', d).onclick = () => add(det);
         return;
       }
-      const all = tab === 'SAP Catalog' ? D.MCP : D.MCP.filter(m => s.ext.mcp.includes(m.name));
+      const all = tab === 'SAP Catalog' ? CAT : CAT.filter(m => s.ext.mcp.includes(m.name));
       const list = all.filter(m => !q || (m.name + m.desc).toLowerCase().includes(q.toLowerCase())).sort((a, b) => az * a.name.localeCompare(b.name));
       d.innerHTML = `<div slot="header" class="jw-dh">${I('world')}<div class="jw-dt">MCP Server Catalog</div></div>
-        <div class="dlg-content"><div class="jw-catbar"><div class="jw-tabs">${['SAP Catalog', 'My MCP Servers'].map(t => `<a class="${t === tab ? 'on' : ''}" data-t="${t}">${t}</a>`).join('')}</div><span style="flex:1"></span><ui5-input id="jwQ" placeholder="Search..." value="${esc(q)}" style="width:12rem"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input><ui5-button icon="filter" end-icon="slim-arrow-down">Filter</ui5-button><ui5-button icon="sort" end-icon="slim-arrow-down" id="jwAZ">${az > 0 ? 'A-Z' : 'Z-A'}</ui5-button></div>
+        <div class="dlg-content"><div class="jw-catbar"><div class="jw-tabs">${['SAP Catalog', 'My MCP Servers'].map(t => `<a class="${t === tab ? 'on' : ''}" data-t="${t}">${t}</a>`).join('')}</div><span style="flex:1"></span><ui5-input id="jwQ" placeholder="Search..." value="${esc(q)}" style="width:12rem"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input><ui5-button icon="sort" id="jwAZ">${az > 0 ? 'A-Z' : 'Z-A'}</ui5-button></div>
         <div class="jw-cgrid">${list.map(m => `<div class="jw-mcard"><div class="jw-mh">${I('world')}<b>${esc(m.name)}</b></div><p>${esc(m.desc)}</p><div><span class="jw-tag grey">${m.ver}</span> <span class="jw-tag grey" title="Tools">${I('wrench')} ${m.tools.length}</span> <span class="jw-tag grey" title="Resources">${I('document')} 0</span> <span class="jw-tag grey" title="Prompts">${I('discussion')} 0</span></div><div class="jw-af"><ui5-button class="jwAdd" data-n="${esc(m.name)}" ${s.ext.mcp.includes(m.name) ? 'disabled' : ''}>${s.ext.mcp.includes(m.name) ? 'Added' : 'Add MCP Server'}</ui5-button><ui5-button class="jwDet" data-n="${esc(m.name)}">View Details</ui5-button></div></div>`).join('') || illus('NoEntries', tab === 'SAP Catalog' ? 'No MCP servers found' : 'No MCP servers added yet', '')}</div></div>
         <div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="jwCancel">Close</ui5-button></div>`;
       $('#jwCancel', d).onclick = close; $('#jwAZ', d).onclick = () => { az = -az; draw(); };
       $$('.jw-tabs a', d).forEach(a => a.addEventListener('click', () => { tab = a.dataset.t; draw(); }));
       $('#jwQ', d).addEventListener('change', e => { q = e.target.value; draw(); });
-      $$('.jwAdd', d).forEach(b => b.addEventListener('click', () => { s.ext.mcp.push(b.dataset.n); regenExt(s); close(); commit(`${b.dataset.n} added`); }));
-      $$('.jwDet', d).forEach(b => b.addEventListener('click', () => { det = D.MCP.find(m => m.name === b.dataset.n); draw(); }));
+      $$('.jwAdd', d).forEach(b => b.addEventListener('click', () => add(CAT.find(m => m.name === b.dataset.n))));
+      $$('.jwDet', d).forEach(b => b.addEventListener('click', () => { det = CAT.find(m => m.name === b.dataset.n); draw(); }));
     };
     draw();
   }
-  function regenExt(s) { s.updated = now(); const a = s.assets.find(x => x.kind === 'Agent Extension'); if (a && s.phase >= 5) Object.assign(s.files, codeFiles(s)); }
-  function hookDlg(s, kind) {
-    const wfs = s.assets.filter(a => a.kind === 'n8n Workflow').map(a => a.name);
-    form({ title: `Add ${kind}`, fields: [{ name: 'name', label: 'Name', req: true, value: kind === 'Pre-Hook' ? 'agent_pre_hook' : 'agent_post_hook' }, { name: 'wf', label: 'n8n workflow', type: 'select', req: true, options: wfs.length ? wfs : ['(new n8n workflow)'], value: wfs[0] || '(new n8n workflow)' }, { name: 'fail', label: 'On failure', type: 'select', placeholder: false, options: ['CONTINUE', 'ABORT'], value: 'CONTINUE', hint: 'CONTINUE: the agent pipeline is not blocked if the hook fails or times out.' }, { name: 'to', label: 'Timeout (seconds)', type: 'number', value: '600' }],
-      intro: kind === 'Pre-Hook' ? 'Pre-hooks allow you to run custom code before the Agent executes.' : 'Post-hooks allow you to run custom code after the Agent executes.', submit: 'Add',
-      onSubmit: v => { (kind === 'Pre-Hook' ? s.ext.pre : s.ext.post).push({ name: v.name, wf: v.wf, fail: v.fail, to: v.to }); regenExt(s); commit(`${kind} added`); } });
+  function regenExt(s) { if (s.ga) { JWX.rewrite(s); return; } s.updated = now(); const a = s.assets.find(x => x.kind === 'Agent Extension'); if (a && s.phase >= 5) Object.assign(s.files, codeFiles(s)); }
+  // a new hook, or changes of the hook h
+  function hookDlg(s, kind, h) {
+    const wfs = s.assets.filter(a => a.kind === 'n8n Workflow').map(a => a.name); const pre = kind === 'Pre-Hook'; const list = pre ? s.ext.pre : s.ext.post;
+    form({ title: h ? `Edit ${kind}` : `Add ${kind}`, fields: [{ name: 'name', label: 'Name', req: true, value: h ? h.name : pre ? 'agent_pre_hook' : 'agent_post_hook', validate: v => (list.some(q => q !== h && q.name === v.trim()) ? 'This name is already used' : '') },
+      { name: 'wf', label: 'n8n Workflow', type: 'select', req: true, options: wfs, value: h ? h.wf : wfs[0], hint: wfs.length ? 'A workflow of this solution with a Webhook node.' : 'This solution has no n8n workflow yet. Ask Joule in the chat to create one.' },
+      ...(pre ? [{ name: 'stop', label: 'Can short-circuit', type: 'switch', value: !h || h.stop !== false, hint: 'On: the workflow may stop the agent and answer the user itself.' }] : []),
+      { name: 'fail', label: 'On Failure', type: 'select', placeholder: false, options: [{ v: 'FAIL', l: 'FAIL' }, { v: 'CONTINUE', l: 'CONTINUE' }], value: h ? h.fail : pre && s.ga ? 'FAIL' : 'CONTINUE', hint: 'FAIL: the agent stops when the hook fails or needs too long. CONTINUE: the agent goes on without the hook.' },
+      { name: 'to', label: 'Timeout (seconds)', type: 'number', req: true, value: String(h ? h.to : s.ga ? 60 : 600), hint: 'A person who has to approve needs hours, not seconds: 86400 is one day.', validate: v => (+v >= 1 && +v <= 86400 ? '' : 'Enter a number between 1 and 86400') }],
+      intro: pre ? 'Pre-hooks allow you to run custom code before the agent executes.' : 'Post-hooks allow you to run custom code after the agent executes.', submit: h ? 'Save' : 'Add',
+      onSubmit: v => { const q = Object.assign({ name: v.name.trim(), wf: v.wf, fail: v.fail, to: +v.to }, pre && !v.stop ? { stop: false } : {}); if (h) { Object.keys(h).forEach(k => { delete h[k]; }); Object.assign(h, q); } else list.push(q); regenExt(s); if (window.PR) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'hook', kind: pre ? 'pre' : 'post', wf: q.wf, fail: q.fail, to: q.to, edit: !!h }); commit(h ? `${kind} changed` : `${kind} added`); } });
   }
 
   /* ---------- pages ---------- */
@@ -449,7 +453,7 @@ window.JW = window.JW || {};
       <div class="jw-cards">${list.map(s => `<div class="jw-sc ${s.id === curId ? 'sel' : ''}" data-cb="${cb(() => JW.pick(`${base}/develop/${s.id}`))}"><div class="jw-sch"><a class="jw-sn">${esc(s.name)}</a>${ib('overflow', 'More', el => showMenu(el, [{ label: 'Open', fn: () => go(`${base}/develop/${s.id}`) }, { label: 'Rename', fn: () => renameDlg(s) }, { label: 'Delete', fn: () => delDlg(s) }]), 'jw-more')}</div><div class="jw-scd">Created&nbsp; ${ago(s.created)}</div><div class="jw-sct">${esc(s.intent.split('\n')[0])}</div>${s.assets.length && s.phase >= 1 ? `<div class="jw-tags">${tags(s)}</div>` : ''}</div>`).join('') || (st().solutions.length ? '<p class="muted small" style="padding:0 1rem">No solutions match the filters.</p>' : '')}</div></aside>`;
   }
   function renameDlg(s) { form({ title: 'Rename Solution', fields: [{ name: 'n', label: 'Name', req: true, value: s.name }], submit: 'Save', onSubmit: v => { s.name = v.n; commit('Renamed'); } }); }
-  function delDlg(s) { confirmDlg('Delete Solution', `Delete the solution "${esc(s.name)}" with all its generated files${s.status === 'Deployed' ? ' and its deployment' : ''}? This cannot be undone.`, () => { st().solutions = st().solutions.filter(x => x !== s); commit('Solution deleted'); go(`${base}/develop`); }, 'Delete', true); }
+  function delDlg(s) { confirmDlg('Delete Solution', `Delete the solution "${esc(s.name)}" with all its generated files${s.status === 'Deployed' ? ' and its deployment' : ''}? This cannot be undone.`, () => { if (s.status === 'Deployed') JWL.undeploy(s); JWF.drop(s); st().solutions = st().solutions.filter(x => x !== s); commit('Solution deleted'); go(`${base}/develop`); }, 'Delete', true); }
 
   function createPage() {
     return `<div class="jw-create"><div class="jw-ch">${st().solutions.length ? ib('screen-split-one', JW.listOn() ? 'Hide solutions' : 'Show solutions', JW.flipList, 'jw-sq') : ''}<span>Joule Studio</span></div>
@@ -524,14 +528,26 @@ window.JW = window.JW || {};
     return `<div style="display:flex;align-items:center"><h2 class="jw-h2">Testing Overview</h2><span style="flex:1"></span><ui5-button icon="lab" id="jwTestSol" ${s.busy ? 'disabled' : ''} data-cb="${cb(() => run(s, [step('Execute Command', 2000, 5000), text(`Test run finished: ${t.passed} of ${t.total} tests pass.`)], () => { s.testRuns = (s.testRuns || 0) + 1; if (window.PR) PR.emit('jw-test', { sol: s.name, prof: s.prof, type: s.type, total: t.total, passed: t.passed }); }, 'Running the tests'))}">Test Solution</ui5-button></div><div class="jw-kpis">${[['information', 'grey', t.total, 'Total Tests'], ['sys-enter-2', 'pos', t.passed, 'Passed'], ['error', 'neg', t.failed, 'Failed'], ['alert', 'crit', '—', 'Coverage'], ['sys-enter-2', 'pos', Math.round(t.passed / t.total * 100) + '<small>%</small>', 'Score']].map(x => `<div class="jw-kpi"><div>${I(x[0], `class="${x[1]}"`)} <span>${x[2]}</span></div><small>${x[3]}</small></div>`).join('')}</div>
       <h2 class="jw-h2">Validation by Artifact</h2>${s.assets.map((a, i) => { const o = (ui.topen || (ui.topen = {}))[k + i]; const tests = a.kind === 'AI Agent' ? prof(s).tools.map(x => 'test_' + x[0].replace(/-/g, '_')).concat(['test_agent_card', 'test_startup']) : a.kind === 'n8n Workflow' ? ['schema valid', 'all nodes connected', 'sample execution'] : ['descriptor valid', 'hook reachable']; return `<div class="jw-va"><div class="jw-vah" data-cb="${cb(() => { ui.topen[k + i] = !o; render(); })}">${I(o ? 'collapse' : 'expand')}<div><b>${esc(a.name)}</b><div class="jw-small">${esc(SHORT[a.kind])}</div></div><span style="flex:1"></span><span class="jw-tag green">● 100%</span></div>${o ? `<div class="jw-vab">${tests.map(x => `<div>${I('sys-enter-2', 'class="pos"')} ${esc(x)}</div>`).join('')}</div>` : ''}</div>`; }).join('')}`;
   }
+  const DTAG = { Running: 'green', Completed: 'green', Failed: 'red', Progressing: 'blue', Integrating: 'blue' }; const DICO = { green: 'sys-enter-2', red: 'error', blue: 'information', grey: 'stop' };
+  const dtag = t => `<span class="jw-tag ${DTAG[t] || 'grey'}">${I(DICO[DTAG[t] || 'grey'])} ${esc(t)}</span>`;
+  JW.dtag = dtag;
+  // the log of a deployment, newest line first on request
+  function logDlg(s, d) {
+    let up = false; const at = t => new Date(t).toLocaleTimeString('en-GB'); const { d: dlg, close } = dialogShell(`Deployment ${d.no}: Logs`, 'xl');
+    const draw = () => { const l = (d.log || []).slice(); if (up) l.reverse(); dlg.innerHTML = `<div class="dlg-content"><div class="jw-catbar">${dtag(d.done || d.status)}<span class="jw-small">${esc(d.ver || '')}</span><span style="flex:1"></span><ui5-button design="Transparent" icon="sort" id="jwLogUp">${up ? 'Newest first' : 'Oldest first'}</ui5-button></div>${l.length ? `<div class="jw-dlog">${l.map(([t, lv, st2, x]) => `<div class="${lv.toLowerCase()}"><span>${at(t)}</span><b>${lv}</b><i>${st2}</i><span>${esc(x)}</span></div>`).join('')}</div>` : '<p class="muted">The log of this deployment is no longer available.</p>'}</div><div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="jwLogX">Close</ui5-button></div>`; $('#jwLogX', dlg).onclick = close; $('#jwLogUp', dlg).onclick = () => { up = !up; draw(); }; };
+    draw();
+  }
+  JW.logDlg = logDlg;
+  JW.undeployDlg = s => confirmDlg('Undeploy', `Undeploy <b>${esc(s.name)}</b>? ${s.type === 'Agent Extension' ? `The ${esc(s.base || 'agent')} works without this extension again.` : 'Joule and other solutions can no longer use it.'} Running workflows are stopped. The files of the solution stay.`, () => { JWL.undeploy(s); commit('Undeployed'); }, 'Undeploy', true);
   function deployView(s) {
-    const d = s.deploys[0]; const fl = ui.dfl || '';
+    const fl = ui.dfl || ''; const d = JWL.going(s) || (s.deploys || [])[0];
     if (!d) return `<h2 class="jw-h2">Current Deployment</h2>${illus('NoData', 'Not deployed yet', s.phase >= 5 ? 'Choose Deploy to send the solution to an environment.' : 'Build the solution first.')}`;
-    const hist = s.deploys.filter(x => !fl || (x.done || x.status) === fl);
-    return `<h2 class="jw-h2">Current Deployment</h2><div class="jw-cd"><div class="jw-cdh">${I('collapse')}<div><b>${esc(s.name)}</b><div class="jw-small">${ago(d.at)}</div></div><span style="flex:1"></span><span class="jw-tag blue">${d.env}</span> <span class="jw-tag ${d.status === 'Running' ? 'green' : 'blue'}">${I(d.status === 'Running' ? 'sys-enter-2' : 'information')} ${d.status}</span></div>
-      <table class="jw-tbl full"><thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead><tbody>${d.assets.map(a => `<tr><td>${I(a.kind === 'AI Agent' ? 'da' : 'process')} ${esc(a.name)}</td><td>${esc(SHORT[a.kind])}</td><td><span class="jw-tag ${a.status === 'Running' ? 'green' : 'blue'}">${a.status}</span></td><td>${a.status === 'Running' && a.kind === 'AI Agent' ? `<a class="jw-tbtn" data-cb="${cb(() => go(`${base}/agent/${s.id}/${a.name}`))}">${I('play')} Try now</a>` : ''}<a class="jw-tbtn" data-cb="${cb(() => { ui.view = 'Code'; go(`${base}/develop/${s.id}/solution`); })}">${I('folder-blank')} Open</a></td></tr>`).join('')}</tbody></table></div>
+    const hist = s.deploys.filter(x => !fl || (x.done || x.status) === fl); const cur = JWL.current(s);
+    return `<h2 class="jw-h2">Current Deployment</h2><div class="jw-cd"><div class="jw-cdh">${I('collapse')}<div><b>${esc(s.name)}</b><div class="jw-small">${ago(d.at)}</div></div><span style="flex:1"></span><span class="jw-tag blue">${d.env}</span> ${dtag(d.status)}</div>
+      ${d.status === 'Failed' ? `<div class="jw-derr"><b>The deployment stopped in the step ${JWL.STEPS[d.step || 0]}.</b><ul>${(d.errors || []).map(p => `<li><b>${esc(JWL.where(p))}</b>: ${esc(p.text)}</li>`).join('')}</ul>${cur && cur !== d ? `<p>Deployment ${cur.no} stays active.</p>` : ''}</div>` : ''}
+      <table class="jw-tbl full"><thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead><tbody>${d.assets.map(a => `<tr><td>${I(a.kind === 'AI Agent' ? 'da' : 'process')} ${esc(a.name)}</td><td>${esc(SHORT[a.kind] || a.kind)}</td><td><span class="jw-tag ${DTAG[a.status] || 'grey'}">${a.status}</span></td><td>${a.status === 'Running' && /^(AI Agent|Agent Extension)$/.test(a.kind) ? `<a class="jw-tbtn" data-cb="${cb(() => go(`${base}/agent/${s.id}/${a.name}`))}">${I('play')} Try now</a>` : ''}<a class="jw-tbtn" data-cb="${cb(() => { ui.asset[s.id] = Math.max(0, s.assets.findIndex(q => q.name === a.name)); ui.view = a.kind === 'n8n Workflow' ? 'View' : 'Code'; go(`${base}/develop/${s.id}/solution`); })}">${I('folder-blank')} Open</a></td></tr>`).join('')}</tbody></table></div>
       <div class="jw-dhh"><h2 class="jw-h2">Deployment History</h2><ui5-button icon="filter" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, ['', 'Completed', 'Progressing', 'Failed'].map(o => ({ label: o || 'All Statuses', fn: () => { ui.dfl = o; render(); } }))))}">${fl || 'All Statuses'}</ui5-button></div>
-      ${hist.map(x => `<div class="jw-dhr"><div><b>Deploy No. ${x.no}</b><div class="jw-small">${ago(x.at)} · ${esc(x.by)}</div></div><span style="flex:1"></span><span class="jw-tag blue">${x.env}</span> <span class="jw-tag ${x.done ? 'green' : 'blue'}">${I(x.done ? 'sys-enter-2' : 'information')} ${x.done || x.status}</span>${ib('overflow', 'More', el => showMenu(el, [{ label: 'Redeploy', fn: () => deploy(s, x.env) }, { label: 'Undeploy', disabled: x !== d || s.status !== 'Deployed', fn: () => confirmDlg('Undeploy', `Undeploy ${esc(s.name)} from ${x.env}? Joule can no longer use it.`, () => { x.status = 'Stopped'; x.done = 'Undeployed'; x.assets.forEach(a => { a.status = 'Stopped'; }); s.status = 'Draft'; commit('Undeployed'); }, 'Undeploy', true) }]))}</div>`).join('') || '<p class="muted">No deployments with this status.</p>'}`;
+      ${hist.map(x => `<div class="jw-dhr"><div><b>Deploy No. ${x.no}</b><div class="jw-small">${ago(x.at)} · ${esc(x.by)}${x.ver ? ` · ${esc(x.ver)}` : ''}</div></div><span style="flex:1"></span><span class="jw-tag blue">${x.env}</span> ${dtag(x.done || x.status)}${ib('overflow', 'More', el => showMenu(el, [{ label: 'View Logs', icon: 'document-text', fn: () => logDlg(s, x) }, { label: 'Redeploy', fn: () => deploy(s, x.env) }, { label: 'Undeploy', disabled: x !== cur, fn: () => JW.undeployDlg(s) }]))}</div>`).join('') || '<p class="muted">No deployments with this status.</p>'}`;
   }
 
   /* --- Code view: file tree, tabs, editor with line numbers --- */
@@ -548,8 +564,10 @@ window.JW = window.JW || {};
     const lines = (s.files[cur] || '').split('\n').length;
     return `<div class="jw-code"><div class="jw-tree"><ui5-input placeholder="Search" value="${esc(ui.cq || '')}" style="width:100%" data-chg="${cb(el => { ui.cq = el.value; render(); })}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input><div class="jw-trl">${draw(tree, '', 0)}</div></div>
       <div class="jw-ed"><div class="jw-etabs">${tabsL.map(p => `<a class="${p === cur ? 'on' : ''}" data-cb="${cb(() => { ui.files[K] = p; render(); })}">${esc(p.split('/').pop())} <span data-cb="${cb(() => { ui.tabs[K] = tabsL.filter(x => x !== p); if (ui.files[K] === p) ui.files[K] = ui.tabs[K][0] || ''; render(); })}">×</span></a>`).join('')}<span style="flex:1"></span>${ib('inspect', 'Search in files', () => { const t = prompt ? null : null; toast('Use the search field above the file tree'); })}</div>
-      ${cur ? `<div class="jw-edb"><pre class="jw-ln">${Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre><textarea class="jw-ta" spellcheck="false" id="jwTa" data-inp="${cb(el => { s.files[cur] = el.value; s.updated = now(); clearTimeout(JW._sv); JW._sv = setTimeout(save, 400); const ln = el.previousElementSibling; const n = el.value.split('\n').length; if (ln.textContent.split('\n').length !== n) ln.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n'); })}">${esc(s.files[cur])}</textarea></div>` : illus('NoData', 'No files yet', '')}</div></div>`;
+      ${cur ? `<div class="jw-edb"><pre class="jw-ln">${Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre><textarea class="jw-ta" spellcheck="false" id="jwTa" data-inp="${cb(el => { s.files[cur] = el.value; s.updated = now(); clearTimeout(JW._sv); JW._sv = setTimeout(() => { JW.takeFile(s, cur); save(); }, 400); const ln = el.previousElementSibling; const n = el.value.split('\n').length; if (ln.textContent.split('\n').length !== n) ln.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n'); })}">${esc(s.files[cur])}</textarea></div><div class="jw-bad" id="jwBad">${esc((s.bad || {})[cur] || '')}</div>` : illus('NoData', 'No files yet', '')}</div></div>`;
   }
+  // a changed file becomes part of the solution; what is wrong with it stands below the editor
+  JW.takeFile = (s, p) => { const t = JWX.read(s, p); const el = $('#jwBad'); if (el) el.textContent = t; return t; };
 
   /* --- Design view: agent, instructions and context, extensions, hooks --- */
   function designView(s) {
@@ -560,7 +578,7 @@ window.JW = window.JW || {};
     const head = isExt ? `<div class="jw-box">${I('information')} <b>${esc(s.base || 'SAP agent')}</b><p>${esc(ag ? ag.desc : 'The SAP-delivered agent this extension sits on.')}</p></div>` : `<div class="jw-box">${I('da')} <b>${esc(agent ? agent.name : s.name)}</b><p>${esc(idea(s).solDesc)}</p><div class="jw-small">Model: sap/anthropic--claude-4.5-sonnet · Temperature 0.0</div></div>`;
     const instr = ed ? `<div class="jw-ied"><div class="jw-iedh"><span class="jw-lnk">Instruction</span><span style="flex:1"></span>${ib('decline', 'Cancel', () => { ui.ied = ''; render(); })}${ib('accept', 'Save', () => { ext.instr = $('#jwInstr').value; ui.ied = ''; if (window.PR) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'instr', text: ext.instr.slice(0, 600) }); regenExt(s); commit('Instructions saved'); }, 'jw-acc')}</div><div class="jw-edb small"><pre class="jw-ln">${Array.from({ length: Math.max(5, (ext.instr || '').split('\n').length) }, (_, i) => i + 1).join('\n')}</pre><textarea id="jwInstr" class="jw-ta" spellcheck="false" placeholder="Add context, rules and guidance for the agent">${esc(ext.instr || '')}</textarea></div></div>`
       : sec('ic', 'Additional Context', '', `<ui5-button design="Transparent" icon="edit" id="jwIEdit" data-cb="${cb(() => { ui.ied = s.id; render(); setTimeout(() => $('#jwInstr')?.focus(), 50); })}">Edit</ui5-button>`, ext.instr ? `<pre class="jw-ctx">${esc(ext.instr)}</pre>` : '<p class="muted small" style="padding:0 1rem 1rem">No additional context yet. Choose Edit to add rules and guidance to the agent\'s prompt.</p>');
-    const mcps = ext.mcp.map(n => D.MCP.find(m => m.name === n)).filter(Boolean);
+    const mcps = ext.mcp.map(n => JWB.server(n)).filter(Boolean).map(v => ({ name: v.title, desc: v.desc, tools: v.tools }));
     const hookRow = (k, title, d, list) => `<div class="jw-hr">${ib('expand', 'Expand', () => { })}<span class="jw-hk">${I('chain-link')}</span><div><span class="jw-tag">${k}</span> <b>${title}</b><div class="jw-small">${d}</div><div class="jw-small">${plural(list.length, 'hook')}</div>${list.map(h => `<div class="jw-small mono">${esc(h.name)} → n8n: ${esc(h.wf || '')}</div>`).join('')}</div><span style="flex:1"></span>${ib('overflow', 'More', el => showMenu(el, list.map((h, i) => ({ label: `Remove ${h.name}`, icon: 'delete', fn: () => { list.splice(i, 1); regenExt(s); commit('Hook removed'); } })).concat(list.length ? [] : [{ label: 'No hooks', disabled: true, fn: () => { } }])))}</div>`;
     return `<div class="jw-design">${head}<h3 class="jw-h3">Instructions and Context</h3>${instr}
       ${!isExt && agent ? `<h3 class="jw-h3">Tools</h3>${sec('tl', 'Tools', plural(p.tools.length, 'tool'), '', `<div class="jw-hrs">${p.tools.map(t => `<div class="jw-hr"><span class="jw-hk">${I('wrench')}</span><div><b class="mono">${esc(t[0])}</b><div class="jw-small">${esc(t[1])} · ${esc(t[2])}</div></div></div>`).join('')}</div>`)}` : ''}
@@ -596,35 +614,14 @@ window.JW = window.JW || {};
     s.traces[a.name] = [{ name: 'Agent Run', l: 0, ms: r.th + 's', at, attrs: { 'gen_ai.agent.name': 'agent', 'gen_ai.operation.name': 'invoke_agent' } }, { name: 'Create Agent Agent', l: 1, ms: '15ms', at, attrs: { 'gen_ai.agent.name': 'agent', 'gen_ai.operation.name': 'create_agent', 'gen_ai.provider.name': 'langchain' } }, { name: 'Invoke Agent LangGraph', l: 2, ms: (r.th - 1) + 's', at, attrs: { 'gen_ai.request.model': 'sap/anthropic--claude-4.5-sonnet', 'gen_ai.operation.name': 'chat' } }, ...r.tools.map(x => ({ name: x, l: 2, ms: Math.round(20 + Math.random() * 300) + 'ms', at, attrs: { 'gen_ai.tool.name': x, 'gen_ai.operation.name': 'execute_tool' } }))];
     ui.tsel = 0; commit(); setTimeout(() => { const l = $('#jwTryLog'); if (l) l.scrollTop = l.scrollHeight; $('#jwTryIn')?.focus(); }, 50);
   }
-  const nodesOf = (s, a) => (s.n8nNodes && s.n8nNodes[a.name]) || prof(s).n8n || D.P.gen.n8n;
-  JW.nodesOf = nodesOf;
-  const N8N_NODES = [['SAP Agent', 'Trigger an AI agent from another solution (A2A)'], ['SAP Task Center', 'Create a task for a user and wait for the decision'], ['SAP MCP Client', 'Call tools of an MCP server in SAP Joule Studio'], ['SAP Human-in-the-Loop', 'Ask a person to review and approve'], ['AI Agent', 'LangChain agent with a chat model and tools'], ['HTTP Request', 'Call any REST API'], ['Code', 'Run JavaScript or Python'], ['IF', 'Route items by a condition'], ['Switch', 'Route items to several outputs'], ['Send Email', 'Send an email over SMTP'], ['Wait', 'Pause the workflow']];
-  JW.N8N_NODES = N8N_NODES;
-  function addNode(s, a, name, how) {
-    s.n8nNodes = s.n8nNodes || {}; const list = (s.n8nNodes[a.name] = nodesOf(s, a).slice());
-    const at = /respond/i.test(list[list.length - 1]) ? list.length - 1 : list.length; list.splice(at, 0, name);
-    s.files[`assets/${a.name}/workflows/${a.name}.n8n.json`] = JSON.stringify({ name: a.name, nodes: list.map((x, i) => ({ parameters: {}, name: x, type: /^SAP /.test(x) ? 'n8n-nodes-sap.' + x.slice(4).replace(/\W/g, '').toLowerCase() : i === 0 ? 'n8n-nodes-base.webhook' : 'n8n-nodes-base.' + x.replace(/\W/g, '').toLowerCase(), typeVersion: 1, position: [i * 220, 300] })), connections: {} }, null, 2);
-    if (window.PR) PR.emit('jw-n8n', { sol: s.name, node: name, how, nodes: list.length });
+  /* --- n8n workflows: Joule adds nodes on request, the canvas is the real editor (n8n-ui.js) --- */
+  const NODES = [['SAP Task Center', 'task'], ['SAP Human in the Loop', 'task'], ['SAP Agent', 'agent'], ['SAP MCP Client', 'mcp'], ['Send Email', 'mail'], ['Teams', 'teams'], ['Switch', 'sw'], ['IF', 'iff'], ['Code', 'code'], ['Edit Fields', 'set'], ['Loop Over Items', 'loop'], ['AI Agent', 'ai']];
+  function addNode(s, a, name) {
+    const wf = JWF.flow(s, a.name); const key = (NODES.find(n => n[0] === name) || ['', 'code'])[1]; const n = key === 'task' ? JWW.approval(wf, [S.me.email]) : JWW.insert(wf, JWW.T[key]); JWF.mirror(s, a.name);
+    if (window.PR) PR.emit('jw-n8n', { sol: s.name, node: name, how: 'intent', nodes: wf.nodes.length }); return n;
   }
-  function nodePicker(s, a) {
-    const d = document.createElement('ui5-dialog'); d.headerText = 'What happens next?'; d.className = 'jw-np';
-    const draw = q => `<ui5-input id="jwNpQ" placeholder="Search nodes..." value="${esc(q)}" style="width:100%"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input><div class="jw-npl">${N8N_NODES.filter(n => !q || (n[0] + n[1]).toLowerCase().includes(q.toLowerCase())).map(n => `<div class="jw-npi" data-n="${esc(n[0])}"><b>${esc(n[0])}</b><span class="jw-small">${esc(n[1])}</span></div>`).join('') || '<p class="jw-small">No nodes found</p>'}</div>`;
-    d.innerHTML = `<div style="padding:.5rem;width:24rem" id="jwNpB">${draw('')}</div><div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="jwNpX">Cancel</ui5-button></div>`;
-    document.body.appendChild(d);
-    const wire = () => { $('#jwNpQ', d).addEventListener('input', e => { $('#jwNpB', d).innerHTML = draw(e.target.value); wire(); $('#jwNpQ', d).focus(); }); $$('.jw-npi', d).forEach(el => el.onclick = () => { d.open = false; addNode(s, a, el.dataset.n, 'plus'); commit(`Node ${el.dataset.n} added`); }); };
-    wire(); $('#jwNpX', d).onclick = () => { d.open = false; }; d.addEventListener('close', () => d.remove()); d.open = true;
-  }
-  function n8nView(s, a) {
-    const nodes = nodesOf(s, a); const ex = (s.exec || {})[a.name];
-    const ic = n => /webhook|respond/i.test(n) ? 'chain-link' : /schedul|daily/i.test(n) ? 'history' : /\?|has |if\b/i.test(n) ? 'split' : /switch|route|router|decision/i.test(n) ? 'process' : /task center|notify|send|email/i.test(n) ? 'email' : /fetch|log|cap/i.test(n) ? 'world' : 'syntax';
-    const W = 150; const pos = nodes.map((n, i) => { const branch = i > 0 && /\?|switch|route|router|decision|has /i.test(nodes[i - 1]); return { x: 30 + i * W, y: 130 + (branch && i % 2 ? -60 : 0) }; });
-    return `<div class="jw-n8n"><div class="jw-n8nc"><div class="jw-n8ni" style="width:${nodes.length * W + 60}px"><svg width="${nodes.length * W + 60}" height="300">${pos.slice(1).map((p, i) => `<path d="M${pos[i].x + 52} ${pos[i].y + 26} C ${pos[i].x + 100} ${pos[i].y + 26}, ${p.x - 48} ${p.y + 26}, ${p.x} ${p.y + 26}" stroke="#9aa1ab" fill="none" stroke-width="1.5"/>`).join('')}</svg>
-      ${nodes.map((n, i) => `<div class="jw-node ${ex ? 'ran' : ''} ${i === 0 ? 'trig' : ''}" style="left:${pos[i].x}px;top:${pos[i].y}px" title="${esc(n)}" data-cb="${cb(() => infoDlg(n, `<p><b>Node:</b> ${esc(n)}</p><p><b>Type:</b> ${i === 0 ? 'Trigger' : 'Action'}</p>${ex ? `<p><b>Last run:</b> 1 item in, 1 item out</p>` : '<p>Execute the workflow to see input and output data.</p>'}`, 'sm'))}">${I(ic(n))}${ex ? '<span class="jw-nok">' + I('accept') + '</span>' : ''}<div class="jw-nl">${esc(n)}</div></div>`).join('')}
-      <div class="jw-note" style="left:20px;top:20px"><b>${esc(idea(s).title || a.name)} — Configuration</b><br><span class="jw-small">Before activating the workflow, set the environment variables in the Code node.</span></div></div></div>
-      <div class="jw-n8nt">${['full-screen', 'zoom-in', 'zoom-out', 'undo'].map(i => ib(i, { 'full-screen': 'Zoom to fit', 'zoom-in': 'Zoom in', 'zoom-out': 'Zoom out', undo: 'Reset zoom' }[i], el => { const c = el.closest('.jw-n8n')?.querySelector('.jw-n8ni'); if (!c) return; const z = +(c.dataset.z || 1); const nz = i === 'zoom-in' ? Math.min(2, z + 0.2) : i === 'zoom-out' ? Math.max(0.4, z - 0.2) : i === 'full-screen' ? Math.min(1, (c.parentElement.clientWidth - 20) / c.scrollWidth) : 1; c.dataset.z = nz; c.style.transform = `scale(${nz})`; c.style.transformOrigin = '0 0'; })).join('')}</div><div class="jw-n8nr">${['add', 'search', 'document', 'sidebar'].map(i => ib(i === 'sidebar' ? 'screen-split-one' : i, i === 'add' ? 'Add node' : i, () => i === 'add' ? nodePicker(s, a) : toast('Open n8n from the deployed workflow to edit nodes'), '', i === 'add' ? 'id="jwAddNode"' : '')).join('')}</div>
-      <ui5-button design="Negative" icon="lab" class="jw-exec" id="jwExec" data-cb="${cb(() => { s.exec = s.exec || {}; s.exec[a.name] = { at: now() }; if (window.PR) PR.emit('jw-n8n', { sol: s.name, exec: true, nodes: nodes.length }); commit(`Workflow executed successfully: ${nodes.length} nodes`); })}">Execute workflow</ui5-button>
-      <div class="jw-n8nlog">Logs ${ex ? `· Last execution ${ago(ex.at)}: success` : ''}</div></div>`;
-  }
+  const n8nView = (s, a) => `<div class="jw-n8host" id="jwN8" data-a="${esc(a.name)}"></div>`;
+  JW.mountFlow = s => { const h = $('#jwN8'); if (h && s) N8N.ui.mount(h, JWF.edit(s, h.dataset.a)); };
   function appView(s, a) {
     const tab = ui.atab || 'Aging Dashboard';
     const rows = [['Global Logistics Inc.', 'INV-2024-045', 'Tier 2', 'ap@globallogistics.example', '11/5/2024, 8:00:00 AM'], ['Acme Corporation', 'INV-2024-001', 'Tier 1', 'accounts@acme.example', '11/1/2024, 8:00:00 AM'], ['Sunrise Retail Group', 'INV-2024-089', 'Tier 3', 'finance@sunrise.example', '10/28/2024, 8:00:00 AM']];
@@ -661,8 +658,8 @@ window.JW = window.JW || {};
     if (s.type === 'Data Product' && s.phase >= 5 && /preview|first \d+ rows|show (the )?data/.test(l)) { s.chat.push({ k: 'user', t }); run(s, [step('Thought'), step('Query data product', 400, 1200), text('Here are the first 10 rows of the data product:\n\n' + D.DP.preview(10))], () => { s.dpPreview = 1; if (window.PR) PR.emit('jw-dp', { sol: s.name, what: 'preview' }); }, 'Reading the data'); return; }
     if (s.type === 'Data Product' && s.phase >= 5 && /publish/.test(l)) { s.chat.push({ k: 'user', t }); run(s, [step('Publish data product', 600, 1500), text(`**${D.DP.dpd.title}** is published to the data product catalog of SAP Business Data Cloud (namespace \`${D.DP.dpd.namespace}\`). Analytic models can now be built on it.`)], () => { s.dpPub = 1; if (window.PR) PR.emit('jw-dp', { sol: s.name, what: 'publish' }); }, 'Publishing'); return; }
     if (s.phase >= 5 && /\badd\b.*\bnode\b|\bnode\b.*\b(to|in|within) the\b.*workflow/.test(l) && s.assets.some(x => x.kind === 'n8n Workflow')) {
-      const a = s.assets.find(x => x.kind === 'n8n Workflow'); const nm = (N8N_NODES.find(n => l.includes(n[0].toLowerCase())) || N8N_NODES.find(n => l.includes(n[0].replace(/^SAP /, '').toLowerCase())) || ['Code'])[0];
-      s.chat.push({ k: 'user', t }); run(s, [step('Thought'), step(`Read file: assets/${a.name}/workflows/${a.name}.n8n.json`, 60, 200), step('Write File', 200, 600), text(`I added an **${nm}** node to \`${a.name}\`${/approv/.test(l) ? ' that sends the approval to the manager and waits for the decision' : ''}. Open the workflow in the Solution view to see it.`)], () => addNode(s, a, nm, 'intent'), 'Updating the workflow'); return;
+      const a = s.assets.find(x => x.kind === 'n8n Workflow'); const nm = (NODES.find(n => l.includes(n[0].toLowerCase())) || NODES.find(n => l.includes(n[0].replace(/^SAP /, '').toLowerCase())) || ['Code'])[0];
+      s.chat.push({ k: 'user', t }); run(s, [step('Thought'), step(`Read file: assets/${a.name}/workflows/${a.name}.n8n.json`, 60, 200), step('Write File', 200, 600), text(`I added an **${nm}** node to \`${a.name}\`${/approv/.test(l) ? ' that sends the approval to the manager and waits for the decision' : ''}. Open the workflow in the Solution view to see it.`)], () => addNode(s, a, nm), 'Updating the workflow'); return;
     }
     if (/deploy/.test(l) && s.phase >= 5) { s.chat.push({ k: 'user', t }); deploy(s, 'Development'); return; }
     if (/test/.test(l) && s.phase >= 5) { s.chat.push({ k: 'user', t }); run(s, [step('Execute Command', 2000, 5000), text(`All ${s.tests.total} tests pass. Score 100%. See the **Testing** tab.`)], null, 'Running the tests'); return; }
@@ -689,9 +686,12 @@ window.JW = window.JW || {};
     if (s) normalize(s);
     const showList = JW.listOn() && st().solutions.length;
     const main = s ? solutionPage(s, ph) : `<div class="jw-mid">${createPage()}</div>`;
-    return { html: `${showList ? listPane(s && s.id) : ''}${main}`, after: () => { const n = $('.jw-n8ni'); if (n) { const c = n.parentElement; const k = Math.min(1, (c.clientWidth - 40) / n.offsetWidth); n.style.transform = `scale(${k})`; n.style.transformOrigin = '0 0'; n.style.marginTop = (k < 1 ? 40 : 0) + 'px'; } const l = $('#jwLog'); if (l) l.scrollTop = l.scrollHeight; const t = $('#jwTryLog'); if (t) t.scrollTop = t.scrollHeight; } };
+    return { html: `${showList ? listPane(s && s.id) : ''}${main}`, after: () => { JW.mountFlow(s); const l = $('#jwLog'); if (l) l.scrollTop = l.scrollHeight; const t = $('#jwTryLog'); if (t) t.scrollTop = t.scrollHeight; } };
   };
+  // hooks that older versions of MyBTP saved without a failure mode
+  const mend = s => { const e = s.ext; if (e) [...(e.pre || []), ...(e.post || [])].forEach(h => { if (!/^(FAIL|CONTINUE)$/.test(h.fail)) h.fail = h.fail === 'ABORT' ? 'FAIL' : 'CONTINUE'; if (!(+h.to > 0)) h.to = 600; }); };
   function normalize(s) {
+    mend(s);
     if (!s.v2) { // a solution saved by the first MyBTP version
       const old = s.phase || 0; Object.assign(s, { v2: 1, type: TYPES.includes(s.type) ? s.type : 'Agent', quick: true, prof: D.pick(s.intent), phase: 0, chat: (s.chat || []).map(m => m.r === 'u' ? { k: 'user', t: m.t } : text(m.t || '')), files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] }, updated: s.created });
       s.assets = assetsFor(s); applyIntent(s); if (old >= 1) applyReq(s); if (old >= 2) applySpec(s); if (old >= 3) applySol(s); if (s.deployed) { s.deploys = [{ no: 1, env: 'Development', at: s.created, by: S.me.email, status: 'Running', done: 'Completed', assets: s.assets.map(a => ({ name: a.name, kind: a.kind, status: 'Running' })) }]; s.status = 'Deployed'; s.phase = 6; }
@@ -704,7 +704,9 @@ window.JW = window.JW || {};
     }
     JW._live = true;
   }
-  JW._ = { newSolution, applyIntent, applyReq, applySpec, applySol, emitSol, step, text };
+  // a deployment goes on in the background: pages that show the solution are drawn again
+  JW.watch = () => { if (JW._w) return; JW._w = 1; JWF.on.push((type, x) => { if (type !== 'deploy') return; if (onSol(x.s) && !$('.overlay')) render(); else paintChat(x.s); }); };
+  JW._ = { newSolution, applyIntent, applyReq, applySpec, applySol, emitSol, step, text, specSections };
   JW.seed = function () {
     if (st().seeded) return; st().seeded = 1;
     const s = newSolution({ name: 'Ap notification', type: 'Agent Extension', intent: 'Create an extension to the AP Invoice Agent. Add a post-hook n8n workflow. For any invoice that cannot be matched: Create a SAP Task Center task. Send a notification to the responsible AP team member via SAP Task Center.', quick: false });

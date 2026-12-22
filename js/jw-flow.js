@@ -25,7 +25,9 @@ window.JWF = (function () {
   };
 
   /* ---------- MCP servers of a solution: generated ones are assets, servers of the catalog come with the extension ---------- */
-  const servers = (s, live) => { if (!s) return []; const ext = (live && s.live ? s.live.ext : s.ext) || {}; const names = (live && s.live ? s.live.servers : (s.assets || []).filter(a => a.kind === 'MCP Server').map(a => a.name)).concat(ext.mcp || []); return [...new Set(names)].map(JWB.server).filter(Boolean); };
+  const servers = (s, live) => { if (!s) return []; const ext = (live && s.live ? s.live.ext : s.ext) || {}; const names = (live && s.live ? s.live.servers : (s.assets || []).filter(a => a.kind === 'MCP Server').map(a => a.name)).concat(ext.mcp || []); return [...new Set(names.map(JWB.server).filter(Boolean))].map(v => { const off = offOf(s, v.name, live); return off.length ? Object.assign({}, v, { tools: v.tools.filter(t => !off.includes(t.name)) }) : v; }); };
+  // tools that the learner took out of the description of a server
+  const offOf = (s, name, live) => ((((live && s.live ? s.live.tools : s.srv) || {})[name]) || {}).off || [];
   const addServer = (s, name) => { const v = JWB.server(name); if (!v || s.assets.some(a => a.name === v.name)) return false; s.assets.push({ name: v.name, kind: 'MCP Server' }); Object.assign(s.files, JWB.files(v.name, ord(s, v.name))); s.updated = now(); return true; };
   const ord = (s, name) => `customer.build:apiResource:${slug(s.name)}.${name}:v1`;
 
@@ -103,14 +105,15 @@ window.JWF = (function () {
     main.forEach(q => { if (q.disabled) return; if (!reach.has(q.name)) { add(q.name, 'is not connected to a trigger and never runs', 'warning'); return; } if (N.def(q.type).missing) add(q.name, `has the node type ${q.type}, which SAP-managed n8n does not offer`); N.issues(wf, q).forEach(t => add(q.name, t)); });
     // a branch without a next node: the caller of the webhook gets no answer on this way
     main.forEach(q => { if (q.disabled || !reach.has(q.name)) return; const o = N.outputs(q); if (o.length < 2) return; o.forEach((t, i) => { if (!N.links(wf, 'main').some(k => k.from === q.name && k.o === i)) add(q.name, `the output ${t || i + 1} is not connected`, 'warning'); }); }); return l; });
-  const publish = s => { s.live = { at: now(), flows: Object.fromEntries(list(s).map(n => [n, N.clone(flow(s, n))])), servers: s.assets.filter(a => a.kind === 'MCP Server').map(a => a.name), ext: N.clone(s.ext || {}), base: s.base || '' }; Object.values(s.live.flows).forEach(w => { w.active = true; }); save(); };
+  // c: a prepared copy of the content (JWL.copy), for example of an earlier version
+  const publish = (s, c) => { s.live = Object.assign({ at: now() }, c || { flows: Object.fromEntries(list(s).map(n => [n, N.clone(flow(s, n))])), servers: s.assets.filter(a => a.kind === 'MCP Server').map(a => a.name), tools: N.clone(s.srv || {}), ext: N.clone(s.ext || {}), base: s.base || '' }); Object.values(s.live.flows).forEach(w => { w.active = true; }); save(); };
   const withdraw = s => { st().nx.filter(r => r.live && r.sol === s.id && r.ex.status === 'waiting').forEach(stop); delete s.live; save(); };
   const drop = s => { st().nx.filter(r => r.sol === s.id).forEach(r => { if (r.ex) cancelTasks(r.ex.id); }); st().nx = st().nx.filter(r => r.sol !== s.id); };
 
   /* ---------- options of the editor for one workflow ---------- */
   const edit = (s, name, more) => { s.store = s.store || {}; const wf = flow(s, name); const t = testOf(s, name); return Object.assign({ key: `${s.id}/${name}`, wf, env: { sol: s.id }, store: (s.store[name] = s.store[name] || {}), title: name, ex: t ? t.ex : null, samples: () => JWW.samples(s, name), onChange: () => { mirror(s, name); save(); fire('flow', { s, name }); }, onRun: ex => keepTest(s, name, ex), on: ev => note(s, name, ev), openTask: id => { if (JWF.openTask) JWF.openTask(id); } }, more); };
   // what the learner did in the editor, for the practice checks
-  const note = (s, name, ev) => { if (ev.act === 'run' || ev.act === 'start') return; if (/^(add|delete|connect|unlink|pin|param|setting|map|rename|disable)$/.test(ev.act)) emit('jw-flow', Object.assign({ sol: s.name, asset: name }, ev, { value: typeof ev.value === 'object' ? JSON.stringify(ev.value).slice(0, 300) : ev.value })); if (ev.act === 'add') emit('jw-n8n', { sol: s.name, node: N.def(ev.type).label || N.def(ev.type).name, how: ev.how === 'panel' ? 'plus' : ev.how, type: ev.type, nodes: flow(s, name).nodes.length }); };
+  const note = (s, name, ev) => { if (ev.act === 'run') emit('jw-n8n', { sol: s.name, exec: true, status: ev.status, nodes: flow(s, name).nodes.length }); if (ev.act === 'run' || ev.act === 'start') return; if (/^(add|delete|connect|unlink|pin|param|setting|map|rename|disable)$/.test(ev.act)) emit('jw-flow', Object.assign({ sol: s.name, asset: name }, ev, { value: typeof ev.value === 'object' ? JSON.stringify(ev.value).slice(0, 300) : ev.value })); if (ev.act === 'add') emit('jw-n8n', { sol: s.name, node: N.def(ev.type).label || N.def(ev.type).name, how: ev.how === 'panel' ? 'plus' : ev.how, type: ev.type, nodes: flow(s, name).nodes.length }); };
 
   /* ---------- clock: ends waiting times, also after a reload ---------- */
   const watch = []; let clock = 0; const tick = () => { const t = Date.now(); runs(r => r.ex && r.ex.status === 'waiting' && !r.going).forEach(r => { const h = r.ex.hold || {}; if (h.until && h.until <= t) resume(r, {}); }); watch.forEach(f => f(t)); };
@@ -130,7 +133,7 @@ window.JWF = (function () {
 
   Object.assign(N.host, {
     envOf: wf => own.get(wf) || null, agents, mcpServers: env => (env && env.sol ? servers(sol(env.sol), env.live).map(v => ({ name: v.name, desc: v.desc, tools: v.tools.map(t => ({ name: t.name, desc: t.desc, schema: t.schema })) })) : []),
-    callAgent: (name, text, o, x) => JWA.ask(name, text, o, x), callTool: async (name, tool, args, x) => { const r = await JWB.call(name, tool, args, x); emit('jw-tool', { server: name, tool, args: JSON.stringify(args).slice(0, 300), ok: !(r && r.isError), live: x.mode === 'production', sol: (sol((x.env || {}).sol) || {}).name || '' }); return r; }, createTask: task, send,
+    callAgent: (name, text, o, x) => JWA.ask(name, text, o, x), callTool: async (name, tool, args, x) => { const env = x.env || {}; const s = env.sol && sol(env.sol); if (s && offOf(s, name, env.live).includes(tool)) return { isError: true, message: `${name} has no tool ${tool}`, description: 'The tool is switched off in this solution.' }; const r = await JWB.call(name, tool, args, x); emit('jw-tool', { server: name, tool, args: JSON.stringify(args).slice(0, 300), ok: !(r && r.isError), live: x.mode === 'production', sol: (sol((x.env || {}).sol) || {}).name || '' }); return r; }, createTask: task, send,
   });
   return { st, sol, on, fire, list, path, mirror, flow, liveFlow, fromFile, servers, addServer, ord, agents, tasks, taskOf, task, decide, cancelTasks, send, runs, rec, testOf, keepTest, start, resume, stop, settle, label, problems, publish, withdraw, drop, edit, tick, watch, wake, clean, rich };
 })();

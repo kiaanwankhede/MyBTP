@@ -93,11 +93,11 @@ window.JWD = (function () {
     ['Asset Accounting Anomaly Detection Agent', 'Finance', 'An intelligent SAP Asset Accounting Anomaly Detection Agent for S/4HANA. Retrieves fixed asset data and flags unusual postings.', ['Instruction']],
     ['FI Consistency Agent', 'Finance', 'Checks financial documents for consistency between ledgers and subledgers.', ['Instruction']],
     ['Financial Closing Assistant', 'Finance', 'The Financial Closing Assistant orchestrates multiple specialized AI agents to automate financial close activities. It coordinates journal entry creation and posting, accruals processing, receivables and payables clearing, and analytical business insights through natural language interaction.', ['Instruction'], true],
-    ['Journal Entry Agent', 'Finance', 'Creates, checks and posts journal entries from natural-language requests.', ['Instruction', 'MCP Server']],
+    ['Journal Entry Agent', 'Finance', 'The Journal Entry Agent takes over the work around journal entries in SAP S/4HANA: it creates, checks, simulates and posts them.', ['Pre-Hook', 'Post-Hook', 'MCP Server', 'Instruction'], false, '1.0.1'],
     ['Supplier Disruption Response Agent', 'Supply Chain', 'Detects supplier disruptions and proposes alternative sources and actions.', ['Instruction', 'Post-Hook']],
     ['Performance Goals Recommendations Agent', 'Human Resources', 'Suggests performance goals for employees based on role, team goals and history.', ['Instruction']],
     ['Customer Service Case Agent', 'Customer Experience', 'Classifies service cases, proposes answers and routes cases to the right queue.', ['Instruction', 'MCP Server', 'Pre-Hook']],
-  ].map(([name, lob, desc, ext, extended]) => ({ name, lob, desc, ext, extended: !!extended, ver: '1.0.0', sys: 'S4H PuC' }));
+  ].map(([name, lob, desc, ext, extended, ver]) => ({ name, lob, desc, ext, extended: !!extended, ver: ver || '1.0.0', sys: 'S4H PuC', ord: `sap.agt${name.match(/\b[A-Z]+/g).map(w => (w.length > 1 && w === w.toUpperCase() ? w : w[0])).join('').toLowerCase()}:agent:${slug(name)}:v1` }));
 
   const MCP = [
     { name: 'Tax Validator MCP Server', desc: 'MCP server for validating and recomputing indirect tax on Accounts Payable invoices', ver: '1.0.0', tools: [['validate-tax', 'Validate and optionally recompute indirect tax for an AP invoice. Use this tool when a tax discrepancy is suspected.'], ['lookup-tax-rate', 'Look up the applicable tax rate for a given jurisdiction. Provide a country code and optional region.'], ['compare-invoices', 'Compare tax amounts across two or more invoices for the same purchase order or vendor to detect inconsistencies.']] },
