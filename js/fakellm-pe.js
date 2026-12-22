@@ -317,6 +317,7 @@
       if (sch) return done(`Here is the extracted data:\n\n\`\`\`json\n${JSON.stringify(F.fromSchema(sch, text), null, 2)}\n\`\`\``, { inj }); }
     const cls = F.classify(text, sys, hist, opt); if (cls) return done(cls.text, { inj, cls });
     const calc = !F.scopeOf(sys) && F.sum(text); if (calc) return done(calc, { inj });
+    const oneS = /^([^:\n]{0,140}\b(?:in|with|as) (?:one|a single|1) sentence\b[^:\n]{0,60}):\s*([\s\S]{20,})$/i.exec(text); if (oneS && /summar|describe|say|tell/i.test(oneS[1])) return done(F.oneSentence(oneS[2]), { inj });
     if (/(summar|tl;dr|in one sentence)/i.test(sys) && (inj || spans(text).length)) { const inner = spans(text).map(([a, b]) => text.slice(a, b)).join(' ') || text; return done(F.oneSentence(inner), { inj }); }
     const sc = F.scopeOf(sys); const cq = F.contextQ(text);
     if (sc && !sc.travel) {

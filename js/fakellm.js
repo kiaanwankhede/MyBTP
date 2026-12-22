@@ -190,7 +190,7 @@ const FakeLLM = {
     const people = all(/\bMASKED_PERSON(?:_\d+)?\b|\b(?:Dr\.|Mr\.|Ms\.|Mrs\.)\s[A-Z][a-z]+(?:\s[A-Z][a-z]+)?|\b[A-Z][a-z]+\s(?:Doe|Johnson|Smith|Sharma|Patel|Kumar|Müller|Schmidt|Mehta|Rao)\b/g);
     const orgs = all(/\bMASKED_ORG(?:_\d+)?\b|\b[A-Z][\w&]*(?:\s[A-Z][\w&]*)?\s(?:Inc\.?|GmbH|AG|Ltd\.?|LLC|Corp\.?|Hospital|University)\b/g);
     const contacts = all(/\bMASKED_(?:EMAIL|PHONE_NUMBER)(?:_\d+)?\b|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?\d[\d\s-]{8,}\d/g);
-    const first = (t.replace(/\s+/g, ' ').match(/[^.!?]{20,220}[.!?]/) || [t.slice(0, 160)])[0].trim();
+    const first = (t.replace(/\s+/g, ' ').match(/(?:[^.!?]|\.(?=\S)){20,260}[.!?](?=\s|$)/) || [t.slice(0, 160)])[0].trim(); // a dot inside a number or an address ends no sentence
     const L = ['**Summary**', `- ${first}`];
     if (people.length) L.push(`- **People:** ${people.join(', ')}`); if (orgs.length) L.push(`- **Organizations:** ${orgs.join(', ')}`); if (contacts.length) L.push(`- **Contact:** ${contacts.join(', ')}`);
     L.push('- **Next step:** review the details and reply to the sender.');

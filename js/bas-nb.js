@@ -381,6 +381,28 @@ def _mybtp_new_ns():
       return res;
     } finally { try { K.py.runPython('import time as _t; _t._mybtp_fast = False'); } catch (e) { /* ok */ } cur = null; fromPy(sp); }
   };
+  // for the Code node of the practice n8n: runs the code as the body of a function that sees vars; returns { value } or { error, line }
+  BAS.pyCode = async (code, vars, printer) => {
+    await boot(); cur = { term: printer };
+    try {
+      if (!K.py.globals.get('_mybtp_body')) K.py.runPython(PYBODY);
+      return JSON.parse(K.py.globals.get('_mybtp_body')(code, JSON.stringify(vars)));
+    } finally { cur = null; }
+  };
+  const PYBODY = `
+def _mybtp_body(code, data):
+    ns = _mybtp_new_ns(); ns.update(json.loads(data))
+    fn = ast.parse('def _main():\n    pass')
+    try:
+        fn.body[0].body = ast.parse(code, 'Code').body or fn.body[0].body
+        exec(compile(fn, 'Code', 'exec'), ns)
+        return json.dumps({'value': ns['_main']()})
+    except SyntaxError as e:
+        return json.dumps({'error': f"{type(e).__name__}: {e.msg}", 'line': e.lineno})
+    except BaseException as e:
+        tb = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == 'Code']
+        return json.dumps({'error': f"{type(e).__name__}: {e}", 'line': tb[-1].lineno if tb else None})
+`;
   BAS.pyNeeds = async (sp, names) => { await boot(sp); const need = names.filter(n => !(K.loaded || (K.loaded = {}))[n]); if (need.length) { await K.py.loadPackage(need, { messageCallback: () => {} }); need.forEach(n => { K.loaded[n] = true; }); } };
   BAS.extCmd.source = (sp, t, a, io) => io.fin();
   BAS.extCmd.jupyter = (sp, t, a, io) => { io.out('Open a .ipynb file in the editor to use Jupyter in this dev space (File > New Jupyter Notebook).'); io.fin(); };

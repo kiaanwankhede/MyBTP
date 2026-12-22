@@ -410,9 +410,17 @@
     const size = cen.reduce((a, b) => a + b.byteLength, 0); const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
     return new Blob([...parts, ...cen, e.buffer], { type: 'application/zip' });
   };
+  // reads the list at the end of the archive, so files of other tools (compressed, sizes written later) open too; returns { name: Uint8Array }
   DAI.unzip = async blob => {
-    const u = new Uint8Array(await blob.arrayBuffer()); const dv = new DataView(u.buffer); const dec = new TextDecoder(); const out = {}; let p = 0;
-    while (p + 30 <= u.length && dv.getUint32(p, true) === 0x04034b50) { const method = dv.getUint16(p + 8, true); const sz = dv.getUint32(p + 18, true); const nl = dv.getUint16(p + 26, true); const xl = dv.getUint16(p + 28, true); const name = dec.decode(u.subarray(p + 30, p + 30 + nl)); const start = p + 30 + nl + xl; if (method !== 0) throw new Error('compressed'); out[name] = u.subarray(start, start + sz); p = start + sz; }
+    const u = new Uint8Array(await blob.arrayBuffer()); const dv = new DataView(u.buffer); const dec = new TextDecoder(); const out = {}; let e = u.length - 22;
+    while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error('not a zip archive');
+    let p = dv.getUint32(e + 16, true);
+    for (let n = dv.getUint16(e + 10, true); n > 0 && dv.getUint32(p, true) === 0x02014b50; n--) {
+      const method = dv.getUint16(p + 10, true); const sz = dv.getUint32(p + 20, true); const nl = dv.getUint16(p + 28, true); const at = dv.getUint32(p + 42, true); const name = dec.decode(u.subarray(p + 46, p + 46 + nl));
+      const start = at + 30 + dv.getUint16(at + 26, true) + dv.getUint16(at + 28, true); const data = u.slice(start, start + sz); p += 46 + nl + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+      if (method === 0) out[name] = data; else if (method === 8) out[name] = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); else throw new Error('compressed');
+    }
     return out;
   };
   DAI.pickFile = (accept, fn, multiple) => { const inp = document.createElement('input'); inp.type = 'file'; if (accept) inp.accept = accept; if (multiple) inp.multiple = true; inp.onchange = () => fn(multiple ? [...inp.files] : inp.files[0]); inp.click(); };
