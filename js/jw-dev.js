@@ -200,7 +200,7 @@ window.JW = window.JW || {};
   }
 
   /* ---------- the Joule chat runner: steps appear one by one with timings ---------- */
-  const STEP_ICON = { Thought: 'cloud', 'Skill Activated': 'action-settings', 'Activate Skill': 'action-settings', 'Read file': 'search', 'Read File': 'search', 'List Files': 'search', 'Write file': 'write-new-document', 'Write File': 'write-new-document', 'Execute Command': 'wrench', Run: 'wrench', 'Current Date': 'wrench', 'Ask Question': 'wrench', 'Finding MCP Server': 'wrench', 'Called': 'wrench', 'Mapping': 'wrench', 'Discovering': 'wrench', 'Analyzing': 'wrench', 'Update': 'wrench', 'Generate': 'wrench' };
+  const STEP_ICON = { Thought: 'cloud', 'Skill Activated': 'action-settings', 'Activate Skill': 'action-settings', Read: 'search', 'List Files': 'search', Write: 'write-new-document', 'Execute Command': 'wrench', Run: 'wrench', 'Current Date': 'wrench', 'Ask Question': 'wrench', 'Finding MCP Server': 'wrench', 'Called': 'wrench', 'Mapping': 'wrench', 'Discovering': 'wrench', 'Analyzing': 'wrench', 'Update': 'wrench', 'Generate': 'wrench' };
   const stepIcon = t => { const k = Object.keys(STEP_ICON).find(k => t.startsWith(k)); return STEP_ICON[k] || 'wrench'; };
   const ms = (a, b) => { const v = a + Math.random() * (b - a); return v >= 1000 ? Math.round(v / 1000) + 's' : Math.round(v) + 'ms'; };
   const step = (t, a = 80, b = 700) => ({ k: 'step', t, ms: t === 'Thought' ? Math.ceil(1 + Math.random() * 7) + 's' : ms(a, b) });

@@ -15,8 +15,9 @@ window.JWK = (function () {
   const found = s => { const a = JWX.agentOf(s); return a ? `I found the ${a.name} in your environment and mapped it to the business process.` : s.type === 'Agent Extension' ? 'I mapped the intent to the business process, but it does not name the agent that you want to extend.' : 'I mapped the intent to the business process and looked for APIs.'; };
   const opening = s => [user(prompt(s)), step('Thought', 200, 700), step('Activate Skill', 100, 200), step('Activate Skill', 100, 200), step('Read File', 60, 200), step('Read 2 files', 60, 200), text('This project is empty, so I start at the beginning. First I look at your business landscape.'), looked(s)];
   // profiles bring their own questions. Without a profile Joule asks for the reason and the goal of an extension
+  const GOAL = { Agent: 'What is the business goal, and how do you measure it? For example: “A question about an order takes one minute instead of ten”.', 'n8n Workflow': 'What is the business goal, and how do you measure it? For example: “Every customer has an answer within one hour”.' };
   const questions = s => {
-    const own = s.type === 'Agent Extension' && s.prof === 'gen' ? [{ q: 'What is the main business reason for this extension? Choose the answer that fits best, or write your own.', opts: ['Audit or compliance: the company must be able to show that a rule is followed', 'Fewer errors: something is found before it causes work', 'Transparency: the users should see what the agent did', OTHER] }, { q: 'What is the business goal, and how do you measure it? For example: “100% of the entries above the limit are approved by a person, from the first day”.', goal: 1, opts: [] }] : (JWX.prof(s).qs || []).map(q => Object.assign({}, q, { opts: (q.opts || []).filter(o => !/^Other\b/.test(o)).concat(q.opts && q.opts.length ? [OTHER] : []) }));
+    const own = s.type === 'Agent Extension' && s.prof === 'gen' ? [{ q: 'What is the main business reason for this extension? Choose the answer that fits best, or write your own.', opts: ['Audit or compliance: the company must be able to show that a rule is followed', 'Fewer errors: something is found before it causes work', 'Transparency: the users should see what the agent did', OTHER] }, { q: 'What is the business goal, and how do you measure it? For example: “100% of the entries above the limit are approved by a person, from the first day”.', goal: 1, opts: [] }] : (JWX.prof(s).qs || []).map(q => Object.assign({}, q, { opts: (q.opts || []).filter(o => !/^Other\b/.test(o)).concat(q.opts && q.opts.length ? [OTHER] : []) })).concat(s.prof === 'gen' && GOAL[s.type] ? [{ q: GOAL[s.type], goal: 1, opts: [] }] : []);
     return (s.type === 'Agent Extension' && !s.base ? [{ q: 'Which agent do you want to extend?', agent: 1, opts: [...D.AGENTS.filter(a => !a.extended).slice(0, 5).map(a => a.name), 'Browse Agent Catalog'] }] : []).concat(own).map(q => Object.assign({ a: '' }, q));
   };
   const start = s => {
@@ -63,21 +64,21 @@ window.JWK = (function () {
     run(s, [step('Thought', 200, 900), step('Write File', 200, 700), text(`\`${FILE[what]}\` is written.${s.quick ? '' : ` ${next}`}`)], () => { APPLY[what](s); open(s, what); if (dp) JW._.buildDP(s); else if (s.quick) (what === 'intent' ? createReq : createSpec)(s); }, 'Writes the document');
   };
   const free = s => { if (s.busy) { toast('Joule is still working'); return false; } return true; };
-  const createReq = s => { if (!free(s)) return; if (s.type === 'Data Product') { JW._.buildDP(s); return; } const items = [step('Thought', 200, 900), step('Activate Skill', 100, 200), step('Read File', 60, 200)]; if (s.quick) { run(s, items, () => write(s, 'requirement'), 'Prepares the requirements'); return; } s.chat.push(user('Build requirement for this project')); ask(s, 'requirement', items); };
-  const createSpec = s => {
-    if (!free(s)) return; if (!s.quick) s.chat.push(user('Build specification for this project')); s.ask = ''; s.pending = 'specification';
+  const createReq = (s, t) => { if (!free(s)) return; if (s.type === 'Data Product') { JW._.buildDP(s); return; } const items = [step('Thought', 200, 900), step('Activate Skill', 100, 200), step('Read File', 60, 200)]; if (s.quick) { run(s, items, () => write(s, 'requirement'), 'Prepares the requirements'); return; } s.chat.push(user(t || 'Build requirement for this project')); ask(s, 'requirement', items); };
+  const createSpec = (s, t) => {
+    if (!free(s)) return; if (!s.quick) s.chat.push(user(t || 'Build specification for this project')); s.ask = ''; s.pending = 'specification';
     run(s, [step('Thought', 200, 900), step('Activate Skill', 100, 200), step('Activate Skill', 100, 200), step('Read File', 60, 200), text('I have everything that I need. Now I write the specification.'), step('Execute Command', 20, 60), ...many(Math.min(4, s.assets.length + 1), 'Write File'), ...(s.quick ? [] : [text(JWX.specSummary(s))])], () => { APPLY.specification(s); open(s, 'specification'); if (s.quick) build(s); }, 'Writes the specification');
   };
   const SKILL = { 'AI Agent': 'the agent', 'n8n Workflow': 'the workflow', 'Agent Extension': 'the extension', 'MCP Server': 'the MCP server' };
-  const build = s => {
-    if (!free(s)) return; if (!s.quick) s.chat.push(user('execute specification/specification.md')); s.ask = ''; s.pending = 'solution'; const work = s.assets.slice(0, 6).flatMap(a => [text(`Now I create ${SKILL[a.kind] || 'the asset'} \`${a.name}\`.`), ...many(a.kind === 'AI Agent' ? 3 : 1, 'Write File')]);
+  const build = (s, t) => {
+    if (!free(s)) return; if (!s.quick) s.chat.push(user(t || 'execute specification/specification.md')); s.ask = ''; s.pending = 'solution'; const work = s.assets.slice(0, 6).flatMap(a => [text(`Now I create ${SKILL[a.kind] || 'the asset'} \`${a.name}\`.`), ...many(a.kind === 'AI Agent' ? 3 : 1, 'Write File')]);
     run(s, [step('Thought', 200, 900), step('Read File', 60, 200), step('Activate Skill', 100, 200), step('Execute Command', 200, 700), ...work, text('Now I check the files and mark the finished tasks in the specification.'), step('Execute Command', 400, 1200)], () => { APPLY.solution(s); s.chat.push(text(JWX.doneMd(s))); s.quick = false; open(s, `solution/${encodeURIComponent(s.assets[0].name)}`); }, 'Builds the solution');
   };
   const sign = wf => JWL.hash(JSON.stringify([wf.nodes.filter(n => !N.def(n.type).note).map(n => [n.name, n.type, n.parameters, n.disabled]), wf.connections], (k, v) => (k === 'id' ? undefined : v)));
 
   /* ---------- after a stop or a reload of the page ---------- */
   const goOn = s => {
-    if (s.busy || s.ask || s.phase >= 1) return false; const q = s.qa.findIndex(x => !x.a); if (q >= 0) { if (!s.chat.some(m => m.k === 'q' && m.qi === q)) s.chat.push({ k: 'q', qi: q }); return true; }
+    if (s.busy || s.ask || s.phase >= 1) return false; if (s.quick && !s.qa.length) { plan(s); run(s, [step('Thought', 200, 900), text(JWX.quickMd(s))], () => write(s, 'intent'), 'Looks at your landscape'); return true; } const q = s.qa.findIndex(x => !x.a); if (q >= 0) { if (!s.chat.some(m => m.k === 'q' && m.qi === q)) s.chat.push({ k: 'q', qi: q }); return true; }
     if (s.qa.length) { plan(s); s.chat.push(text(SUM.intent(s))); s.ask = 'intent'; return true; } s.qa = questions(s); s.chat.push(text(found(s)), { k: 'q', qi: 0 }); return true;
   };
   const complete = s => { if (s.phase < 5) return; const f = JWX.code(s); const lost = s.assets.filter(a => !Object.keys(s.files).some(p => p.startsWith(`assets/${a.name}/`))); if (!lost.length) return; JWX.wire(s); lost.forEach(a => { Object.keys(f).filter(p => p.startsWith(`assets/${a.name}/`)).forEach(p => { s.files[p] = f[p]; }); if (a.kind === 'n8n Workflow') { s.made = s.made || {}; s.made[a.name] = sign(JWF.flow(s, a.name)); } if (a.kind === 'AI Agent') JWR.mark(s); }); JWX.rewrite(s); };
@@ -113,7 +114,7 @@ window.JWK = (function () {
     },
   ];
   // an open point on the note of a workflow is answered now: its line goes away
-  const SETTLED = [[/^- who gets the (?:approval )?task\n?/m, /recipient/i], [/^- who gets the mail\n?/m, /\bto\b|recipient/i], [/^- what happens after a rejection\n?/m, /rejected/i]];
+  const SETTLED = [[/^- who gets the (?:approval )?task\n?/m, /recipient/i], [/^- who gets the mail\n?/m, /\bto\b|recipient/i], [/^- what happens after a rejection\n?/m, /rejected/i], [/^- what happens with refunds above[^\n]*\n?/m, /output false/i]];
   const tidy = (s, name) => { const l = JWL.check(s).filter(p => p.asset === name); const wf = JWF.flow(s, name); let hit = false; wf.nodes.filter(n => N.def(n.type).note).forEach(n => { const old = n.parameters.content || ''; let t = old; if (!/\*\*Open, because/.test(t)) return; SETTLED.forEach(([line, err]) => { if (line.test(t) && !l.some(p => err.test(p.text))) t = t.replace(line, ''); }); if (t === old) return; if (!/\*\*Open, because[^\n]*\n+- /.test(t)) t = t.replace(/\n*\*\*Open, because[^\n]*\n*/, '\n'); n.parameters.content = t.replace(/\s+$/, ''); hit = true; }); if (hit) JWF.mirror(s, name); };
   // changes of the extension itself: hooks, instruction, MCP servers
   const editExt = (s, t, did) => {
@@ -194,10 +195,15 @@ window.JWK = (function () {
     }, 'Writes evaluation scenarios');
   };
   const send = (s, raw) => {
-    const t = String(raw || '').trim(); if (!t || !free(s)) return; const qi = s.qa.findIndex(q => !q.a); if (qi >= 0 && s.phase < 1) { answer(s, qi, t, []); return; } if (s.ask) { if (YES.test(t)) confirm(s, t); else change(s, t); return; } const asks = /\?\s*$|^(?:what|why|how|which|who|when|where|is|are|does|do|can|could)\b/i.test(t); const built = s.phase >= 5;
-    if (/\b(?:create|build|generate|write)\b[^.]*\b(?:requirements?|prd)\b/i.test(t) && !asks) { if (s.phase === 1) createReq(s); else reply(s, t, s.phase < 1 ? 'The intent comes first.' : 'The requirements are written already. Tell me what should change.'); return; }
-    if (/execute\s+specification|\b(?:build|generate|implement)\b[^.]*\bsolution\b|^(?:build|implement)(?: it)?[.!]?$/i.test(t) && !asks) { if (s.phase === 3) build(s); else reply(s, t, built ? 'The solution is built already. Tell me what should change.' : status(s)); return; }
-    if (/\b(?:create|build|generate|write)\b[^.]*\bspecifications?\b/i.test(t) && !asks) { if (s.phase === 2) createSpec(s); else reply(s, t, s.phase < 2 ? 'The requirements come first.' : 'The specification is written already. Tell me what should change.'); return; }
+    const t = String(raw || '').trim(); if (!t || !free(s)) return; const qi = s.qa.findIndex(q => !q.a); const help = /\?\s*$/.test(t) && !/^(?:can|could|would) you\b/i.test(t) && HELP.find(([re]) => re.test(t));
+    // a question of the learner between the questions of Joule: the open question comes again after the answer
+    if (qi >= 0 && s.phase < 1) { if (!help) { answer(s, qi, t, []); return; } s.chat = s.chat.filter(m => !(m.k === 'q' && m.qi === qi)); s.chat.push(user(t)); run(s, [step('Thought', 200, 900), text(help[1]), { k: 'q', qi }], null, ''); return; }
+    if (s.ask) { if (YES.test(t)) confirm(s, t); else if (help) reply(s, t, help[1]); else change(s, t); return; } const built = s.phase >= 5; const asks = /\?\s*$|^(?:what|why|how|which|who|when|where|is|are|does|do|can|could)\b/i.test(t) && !(built && mailsIn(t).length);
+    // "go on" is the next step, also after a stop
+    if (!built && s.phase >= 1 && YES.test(t) && s.type !== 'Data Product') { if (s.quick) s.chat.push(user(t)); (s.phase === 1 ? createReq : s.phase === 2 ? createSpec : build)(s, t); commit(); return; }
+    if (/\b(?:create|build|generate|write)\b[^.]*\b(?:requirements?|prd)\b/i.test(t) && !asks) { if (s.phase === 1) createReq(s, t); else reply(s, t, s.phase < 1 ? 'The intent comes first.' : 'The requirements are written already. Tell me what should change.'); return; }
+    if (/execute\s+specification|\b(?:build|generate|implement)\b[^.]*\bsolution\b|^(?:build|implement)(?: it)?[.!]?$/i.test(t) && !asks) { if (s.phase === 3) build(s, t); else reply(s, t, built ? 'The solution is built already. Tell me what should change.' : status(s)); return; }
+    if (/\b(?:create|build|generate|write)\b[^.]*\bspecifications?\b/i.test(t) && !asks) { if (s.phase === 2) createSpec(s, t); else reply(s, t, s.phase < 2 ? 'The requirements come first.' : 'The specification is written already. Tell me what should change.'); return; }
     if (s.phase < 1) { s.chat.push(user(t)); if (!goOn(s)) s.chat.push(text(status(s))); commit(); return; }
     if (s.type === 'Data Product' && JW._.dpChat(s, t)) return;
     if (built && /\bundeploy\b/i.test(t) && !asks) { if (s.status === 'Deployed') JW.undeployDlg(s); else reply(s, t, 'This solution is not deployed.'); return; }

@@ -11,6 +11,8 @@ window.MDE = (function () {
   const kindOf = l => (FENCE.test(l) ? 'code' : HEAD.test(l) ? 'head' : RULE.test(l) ? 'rule' : /^\s*\|/.test(l) ? 'table' : ITEM.test(l) ? 'list' : /^\s*>/.test(l) ? 'quote' : 'text');
   const parse = src => {
     const L = String(src).split('\n'); const l = []; let i = 0; while (i < L.length && !L[i].trim()) i++; const lead = Math.min(i, L.length - 1);
+    // properties at the top of a skill file: name and description between two lines
+    if (/^---\s*$/.test(L[i] || '')) { let j = i + 1; while (j < L.length && /^\s*[\w-]+:|^\s+\S/.test(L[j])) j++; if (j > i + 1 && /^---\s*$/.test(L[j] || '')) { const s = L.slice(i, j + 1).join('\n'); const from = ++j; while (j < L.length && !L[j].trim()) j++; l.push({ k: 'front', s, n: j - from + (j < L.length ? 1 : 0) }); i = j; } }
     while (i < L.length) {
       const k = kindOf(L[i]); let j = i + 1;
       if (k === 'code') { while (j < L.length && !FENCE.test(L[j])) j++; j = Math.min(L.length, j + 1); } else if (k === 'list') while (j < L.length && L[j].trim() && (kindOf(L[j]) === 'list' || /^\s{2,}\S/.test(L[j]))) j++;
@@ -36,11 +38,12 @@ window.MDE = (function () {
   };
   const draw = b => {
     if (b.k === 'head') { const [, h, t] = HEAD.exec(b.s); const n = Math.min(4, h.length); return `<h${n}>${inline(t)}</h${n}>`; } if (b.k === 'rule') return '<hr>'; if (b.k === 'list') return listHtml(b.s); if (b.k === 'quote') return `<blockquote>${b.s.split('\n').map(l => inline(l.replace(/^\s*>\s?/, ''))).join(' ')}</blockquote>`;
+    if (b.k === 'front') return `<dl class="mde-fm">${b.s.split('\n').slice(1, -1).map(r => { const m = /^\s*([\w-]+):\s*(.*)$/.exec(r); return m ? `<dt>${esc(m[1])}</dt><dd>${esc(m[2].replace(/^(['"])(.*)\1$/, '$2'))}</dd>` : `<dt></dt><dd>${esc(r.trim())}</dd>`; }).join('')}</dl>`;
     if (b.k === 'code') return `<pre>${esc(b.s.split('\n').filter((l, i, a) => i > 0 && !(i === a.length - 1 && FENCE.test(l))).join('\n'))}</pre>`;
     if (b.k === 'table') { const [head, ...rows] = rowsOf(b.s); return `<div class="mde-tw"><table><thead><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`; }
     return `<p>${b.s.split('\n').map(l => inline(l.replace(/\s{2,}$|\\$/, '')) + (/(?:\s{2,}|\\)$/.test(l) ? '<br>' : '')).join(' ')}</p>`;
   };
-  const NAME = { head: 'Heading', text: 'Paragraph', list: 'List', table: 'Table', code: 'Code', quote: 'Quote', rule: 'Line' };
+  const NAME = { head: 'Heading', text: 'Paragraph', list: 'List', table: 'Table', code: 'Code', quote: 'Quote', rule: 'Line', front: 'Properties' };
   const page = E => {
     let out = ''; let open = false; const part = (b, i) => `<div class="mde-b ${b.k}${E.st.cur === i ? ' cur' : ''}" data-i="${i}" ${E.o.readonly ? '' : `tabindex="0" aria-label="${NAME[b.k]}: press Enter to edit"`}>${draw(b)}</div>`;
     E.doc.l.forEach((b, i) => { const m = b.k === 'head' && HEAD.exec(b.s); const lv = m ? m[1].length : 0; if (lv && lv <= 2 && open) { out += '</div>'; open = false; } if (lv !== 2) { out += part(b, i); return; } const shut = !!E.st.closed[m[2]]; out += `<div class="mde-h2"><button type="button" class="mde-cv" data-sec="${esc(m[2])}" aria-expanded="${!shut}" aria-label="${shut ? 'Open' : 'Close'} the section"><ui5-icon name="${shut ? 'slim-arrow-right' : 'slim-arrow-down'}"></ui5-icon></button>${part(b, i)}</div><div class="mde-sec" ${shut ? 'hidden' : ''}>`; open = true; });
@@ -103,7 +106,7 @@ window.MDE = (function () {
   };
 
   /* ---------- toolbar actions: they work on the part that is open or was chosen last ---------- */
-  const change = (E, make) => { if (E.ed && E.ed.ta) { const { i, ta } = E.ed; E.ed = null; put(E, i, make(ta.value)); return; } finish(E, true); const b = E.doc.l[E.st.cur]; if (b && b.k !== 'table' && b.k !== 'rule') put(E, E.st.cur, make(b.s)); else { add(E, make('New text')); edit(E, E.st.cur); } };
+  const change = (E, make) => { if (E.ed && E.ed.ta) { const { i, ta } = E.ed; E.ed = null; put(E, i, make(ta.value)); return; } finish(E, true); const b = E.doc.l[E.st.cur]; if (b && !/^(?:table|rule|front)$/.test(b.k)) put(E, E.st.cur, make(b.s)); else { add(E, make('New text')); edit(E, E.st.cur); } };
   const each = f => s => plain(s).split('\n').filter(l => l.trim()).map(f).join('\n');
   const act = (E, a, el) => {
     if (a === 'list' || a === 'code') { finish(E, true); if (E.st.mode !== a) { const ta = $('.mde-code textarea', E.root); if (ta) take(E, ta.value, 'typed'); E.st.mode = a; show(E); if (E.o.mode) E.o.mode(a); } return; }
