@@ -207,15 +207,16 @@ window.JW = window.JW || {};
   const text = md => ({ k: 'text', md });
   const tools = list => ({ k: 'tools', items: list.map(x => ({ t: x[0], ms: x[1] })), ms: '' });
   JW.SPEED = 260;
+  const working = new Set(); // the solutions that Joule works on since the page was loaded
   function run(s, items, done, wait) {
-    s.busy = wait || 'Working…'; delete s.halt; const q = items.slice(); const end = () => { s.busy = ''; s.pending = ''; };
+    working.add(s.id); s.busy = wait || 'Working…'; delete s.halt; const q = items.slice(); const end = () => { working.delete(s.id); s.busy = ''; s.pending = ''; };
     const tick = () => {
       if (!sol(s.id)) return;
       if (s.halt) { delete s.halt; end(); s.chat.push({ k: 'stop' }); s.updated = now(); save(); if (onSol(s)) render(); else paintChat(s); return; }
       if (!q.length) { end(); if (done) done(); s.updated = now(); save(); if (onSol(s)) render(); else paintChat(s); return; }
       s.chat.push(q.shift()); save(); paintChat(s); setTimeout(tick, JW.SPEED);
     };
-    save(); if (onSol(s)) render(); setTimeout(tick, JW.SPEED);
+    const l = $('#jwLog'); if (l && s.ga) l.scrollTop = l.scrollHeight; save(); if (onSol(s)) render(); setTimeout(tick, JW.SPEED);
   }
   const onSol = s => location.hash.startsWith(`${base}/develop/${s.id}`);
   function chatItem(m, i, s) {
@@ -729,14 +730,13 @@ window.JW = window.JW || {};
       const old = s.phase || 0; Object.assign(s, { v2: 1, type: TYPES.includes(s.type) ? s.type : 'Agent', quick: true, prof: D.pick(s.intent), phase: 0, chat: (s.chat || []).map(m => m.r === 'u' ? { k: 'user', t: m.t } : text(m.t || '')), files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] }, updated: s.created });
       s.assets = assetsFor(s); applyIntent(s); if (old >= 1) applyReq(s); if (old >= 2) applySpec(s); if (old >= 3) applySol(s); if (s.deployed) { s.deploys = [{ no: 1, env: 'Development', at: s.created, by: S.me.email, status: 'Running', done: 'Completed', assets: s.assets.map(a => ({ name: a.name, kind: a.kind, status: 'Running' })) }]; s.status = 'Deployed'; s.phase = 6; }
     }
-    if (s.busy && !JW._live) { // the page was reloaded while Joule was working: finish the step at once
-      if (s.ga) { JWK.recover(s); JW._live = true; return; }
+    if (s.busy && !working.has(s.id)) { // the page was reloaded while Joule was working: finish the step at once
+      if (s.ga) { JWK.recover(s); return; }
       s.busy = ''; const p = s.pending; s.pending = '';
       if (p === 'intent') applyIntent(s); else if (p === 'requirement') applyReq(s); else if (p === 'specification') applySpec(s); else if (p === 'solution') applySol(s);
       if (s.quick && s.phase >= 1 && s.phase < 5) applySol(s);
       save();
     }
-    JW._live = true;
   }
   // a deployment goes on in the background: pages that show the solution are drawn again
   JW.watch = () => { if (JW._w) return; JW._w = 1; JWF.on.push((type, x) => { if (type !== 'deploy') return; if (JW.ga()) JWG.refresh(x.s); else if (onSol(x.s) && !$('.overlay')) render(); else paintChat(x.s); }); };
