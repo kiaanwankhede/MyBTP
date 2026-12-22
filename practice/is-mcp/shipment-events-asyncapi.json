@@ -1,0 +1,100 @@
+{
+  "asyncapi": "2.5.0",
+  "info": {
+    "title": "Shipment Events",
+    "version": "1.0.0",
+    "description": "Events that the warehouse of Acme sends when a shipment changes. Subscribe to them instead of asking for the status again and again."
+  },
+  "servers": {
+    "production": {
+      "url": "mqtts://events.logistics.practice.example:8883",
+      "protocol": "mqtts",
+      "description": "Event broker of the logistics team"
+    }
+  },
+  "defaultContentType": "application/json",
+  "channels": {
+    "acme/logistics/shipment/created/v1": {
+      "description": "A shipment was created",
+      "subscribe": {
+        "operationId": "onShipmentCreated",
+        "summary": "A shipment was created",
+        "message": {
+          "$ref": "#/components/messages/ShipmentCreated"
+        }
+      }
+    },
+    "acme/logistics/shipment/delayed/v1": {
+      "description": "A shipment is late",
+      "subscribe": {
+        "operationId": "onShipmentDelayed",
+        "summary": "A shipment will arrive later than planned",
+        "message": {
+          "$ref": "#/components/messages/ShipmentDelayed"
+        }
+      }
+    }
+  },
+  "components": {
+    "messages": {
+      "ShipmentCreated": {
+        "name": "ShipmentCreated",
+        "payload": {
+          "$ref": "#/components/schemas/Shipment"
+        }
+      },
+      "ShipmentDelayed": {
+        "name": "ShipmentDelayed",
+        "payload": {
+          "type": "object",
+          "required": [
+            "shipmentId",
+            "newDate"
+          ],
+          "properties": {
+            "shipmentId": {
+              "type": "string",
+              "description": "ID of the shipment"
+            },
+            "newDate": {
+              "type": "string",
+              "format": "date",
+              "description": "New day of delivery"
+            },
+            "reason": {
+              "type": "string",
+              "description": "Reason for the delay"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Shipment": {
+        "type": "object",
+        "required": [
+          "shipmentId"
+        ],
+        "properties": {
+          "shipmentId": {
+            "type": "string",
+            "description": "ID of the shipment"
+          },
+          "orderId": {
+            "type": "string",
+            "description": "ID of the sales order"
+          },
+          "plant": {
+            "type": "string",
+            "description": "Plant that sends the goods"
+          },
+          "plannedDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Planned day of delivery"
+          }
+        }
+      }
+    }
+  }
+}

@@ -29,6 +29,7 @@ document.addEventListener('input', e => { const el = e.target.closest && e.targe
 document.addEventListener('keydown', e => {
   const el = e.target.closest && e.target.closest('[data-enter]');
   if (el && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const fn = CB.get(el.dataset.enter); if (fn) fn(el, e); }
+  if ((e.key === 'Enter' || e.key === ' ') && !e.defaultPrevented && e.target.matches && e.target.matches('tr[tabindex][data-cb],a[role="button"][data-cb]')) { e.preventDefault(); e.target.click(); } // table rows and links that work like buttons
   if (e.key === 'Escape') { const o = $$('.overlay').filter(x => !x.querySelector('ui5-dialog')).pop(); if (o) o.remove(); }
 });
 // tab bars (ui5-tabcontainer used as a header only) navigate by data-href or data-cb on the chosen tab

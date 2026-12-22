@@ -1,0 +1,184 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "Carrier Rates API",
+    "version": "1.2.0",
+    "description": "Freight rates of the carriers that Acme works with. The API runs on the gateway of the logistics team, outside of SAP Integration Suite."
+  },
+  "servers": [
+    {
+      "url": "https://api.logistics.practice.example/carrier-rates/v1"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Rates"
+    },
+    {
+      "name": "Carriers"
+    }
+  ],
+  "paths": {
+    "/rates": {
+      "get": {
+        "tags": [
+          "Rates"
+        ],
+        "operationId": "getRates",
+        "summary": "Rates for a route",
+        "description": "Returns the current rate of every carrier for a route and a weight.",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "Country of departure (ISO code)",
+            "schema": {
+              "type": "string",
+              "example": "DE"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "description": "Country of destination (ISO code)",
+            "schema": {
+              "type": "string",
+              "example": "FR"
+            }
+          },
+          {
+            "name": "weightKg",
+            "in": "query",
+            "description": "Weight of the shipment in kilograms",
+            "schema": {
+              "type": "number",
+              "example": 120
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Rate"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/carriers": {
+      "get": {
+        "tags": [
+          "Carriers"
+        ],
+        "operationId": "getCarriers",
+        "summary": "List of carriers",
+        "responses": {
+          "200": {
+            "description": "Carriers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Carrier"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bookings": {
+      "post": {
+        "tags": [
+          "Rates"
+        ],
+        "operationId": "createBooking",
+        "summary": "Book a rate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "rateId",
+                  "pickupDate"
+                ],
+                "properties": {
+                  "rateId": {
+                    "type": "string",
+                    "description": "ID of the rate"
+                  },
+                  "pickupDate": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Day of the pickup"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The booking was created"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Rate": {
+        "type": "object",
+        "properties": {
+          "rateId": {
+            "type": "string"
+          },
+          "carrier": {
+            "type": "string"
+          },
+          "price": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Days until delivery"
+          }
+        }
+      },
+      "Carrier": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "countries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

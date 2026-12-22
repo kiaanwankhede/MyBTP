@@ -149,6 +149,7 @@
       '/bestrun/assessment/{id}/addressRisks/{addressId}': { get: { summary: 'Retrieve a single address risk', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }, { name: 'addressId', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Address risk' } } } },
       '/bestrun/assessment/{id}/matlStkInAcctMods': { get: { summary: 'Retrieve a list of material stock records', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Material stock' } } } },
       '/bestrun/assessment/{id}/matlStkInAcctMods/{material}': { get: { summary: 'Retrieve a single material stock record', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }, { name: 'material', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'Material stock record' } } } } } };
+  M.BDGDATA = { PLANTS, RISKS, STOCK, asg }; // js/is-bdg.js answers with query options from the same data
   IS.BDG_SPEC = BDG_SPEC; IS.BDG_URL = `https://${BDG.host}${BDG.base}`;
   function snowApi(method, path, q, body, headers) {
     const s = st(); s.snow = s.snow || { n: 10002, inc: [{ number: 'INC0010001', short_description: 'Printer on floor 2 does not print', description: 'Paper jam message although the tray is empty.', state: '1', sys_id: '46b66a40a9fe198101f243dfbc79033d', opened: '2026-12-10T08:12:00Z' }] };
@@ -173,7 +174,7 @@
       s.shop.orders.push(x); save(); emit('shop-order', { id: x.id, conf: x.confirmation_number }); return { status: 201, body: { order: x } }; }
     return { status: 404, body: { errors: 'Not Found' } };
   }
-  const BACKENDS = [[BDG.host, (m, p, q) => bdg(m, p, q)], [SNOW.host, snowApi], [SHOP.host, shopApi]];
+  const BACKENDS = [[BDG.host, (m, p, q) => (M.graph ? M.graph(m, p, q) : bdg(m, p, q))], [SNOW.host, snowApi], [SHOP.host, shopApi]];
 
   /* ---------- policies ---------- */
   // mcp: offered for MCP servers too (the others need an API artifact); fix: mandatory, keeps its place at the start of the flow
