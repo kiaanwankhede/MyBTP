@@ -68,7 +68,7 @@ window.JW = window.JW || {};
   const flowNames = (s, a) => JWW.names((s.flows || {})[a.name] || JWW.draft(s, a.name));
 
   function newSolution(v) {
-    const s = { id: uid('sol'), v2: 1, name: v.name.trim(), type: v.type, intent: v.intent.trim(), quick: !!v.quick, created: now(), updated: now(), prof: D.pick(v.intent + ' ' + v.name), phase: 0, chat: [], files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] } };
+    const s = { id: uid('sol'), v2: 1, name: v.name.trim(), type: v.type, intent: v.intent.trim(), quick: !!v.quick, created: now(), updated: now(), prof: JW.ga() ? JWY.profOf(v.type, `${v.intent} ${v.name}`) : D.pick(v.intent + ' ' + v.name), phase: 0, chat: [], files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] } };
     if (s.type === 'Agent Extension' && v.base) s.base = v.base;
     else if (s.type === 'Agent Extension') { const ag = D.AGENTS.find(a => s.intent.toLowerCase().includes(a.name.toLowerCase().replace(/ agent$/, ''))); s.base = ag ? ag.name : (s.prof === 'ap' ? 'AP Invoice Agent' : ''); }
     if (JW.ga()) s.ga = 1; s.assets = (s.ga && JWX.assets(s)) || assetsFor(s);
@@ -165,15 +165,16 @@ window.JW = window.JW || {};
         f[JWF.path(a.name)] = N8N.toJson(JWF.flow(s, a.name));
       } else if (a.kind === 'Agent Extension') {
         f[r + 'extension.yaml'] = `apiVersion: joule.sap.com/v1\nkind: AgentExtension\nmetadata:\n  name: ${a.name}\nspec:\n  agent: ${slug(s.base || 'sap-agent')}\n  capability: default\n  instructions: |\n    ${(s.ext.instr || '').split('\n').join('\n    ')}\n  mcpServers:\n${(s.ext.mcp || []).map(m => `    - name: ${slug(m)}`).join('\n') || '    []'}\n  hooks:\n${(s.ext.post || []).map(h => `    - name: ${h.name}\n      type: AFTER\n      deploymentType: N8N\n      onFailure: ${h.fail || 'CONTINUE'}\n      timeout: ${h.to || 600}\n      url: https://<n8n-host>/webhook/${a.name}-hook`).join('\n') || '    []'}\n`;
+      } else if (s.ga && a.kind === 'BTP Extension (CAP + React)' && s.prof === 'gen') { Object.entries(JWY.files(s, a.name)).forEach(([k, v]) => { f[r + k] = v; });
       } else if (a.kind === 'BTP Extension (CAP + React)') {
         f[r + 'db/schema.cds'] = 'namespace collections;\n\nentity Customers { key ID : String; name : String; email : String; }\nentity Invoices { key ID : String; customer : Association to Customers; amount : Decimal; dueDate : Date; daysOverdue : Integer; }\nentity Reminders { key ID : UUID; invoice : Association to Invoices; tier : Integer; sentTo : String; sentAt : Timestamp; status : String; }\n';
         f[r + 'srv/service.cds'] = 'using collections from \'../db/schema\';\n\nservice CollectionsService {\n  entity Invoices as projection on collections.Invoices;\n  entity Reminders as projection on collections.Reminders;\n  action draftEmail(customer : String) returns String;\n}\n';
         f[r + 'app/src/App.jsx'] = 'import { ShellBar, TabContainer, Tab } from "@ui5/webcomponents-react";\n\nexport default function App() {\n  return (<><ShellBar primaryTitle="Collections Workbench" /><TabContainer><Tab text="Aging Dashboard" /><Tab text="Reminder Activity" /></TabContainer></>);\n}\n';
         f[r + 'package.json'] = '{\n  "name": "' + a.name + '",\n  "dependencies": { "@sap/cds": "^9" }\n}\n';
       } else if (a.kind === 'Agent Skill') {
-        f[r + 'SKILL.md'] = `---\nname: ${a.name}\ndescription: ${s.intent.slice(0, 140)}\n---\n# ${s.name}\n\n## When to use\n${s.intent}\n\n## Steps\n1. Read the user's request.\n2. Call the needed tools.\n3. Answer in a short summary.\n`;
+        f[r + 'SKILL.md'] = s.ga ? JWY.skill(s, a.name) : `---\nname: ${a.name}\ndescription: ${s.intent.slice(0, 140)}\n---\n# ${s.name}\n\n## When to use\n${s.intent}\n\n## Steps\n1. Read the user's request.\n2. Call the needed tools.\n3. Answer in a short summary.\n`;
       } else {
-        f[r + 'fields.yaml'] = `object: ${/supplier/i.test(s.intent) ? 'Supplier' : /customer/i.test(s.intent) ? 'Customer' : 'BusinessPartner'}\nfields:\n  - name: YY1_Priority\n    type: String(10)\n    label: Priority\n  - name: YY1_Notes\n    type: String(255)\n    label: Notes\n`;
+        f[r + 'fields.yaml'] = s.ga ? `${IS.yamlOut(JWY.fields(s.intent))}\n` : `object: ${/supplier/i.test(s.intent) ? 'Supplier' : /customer/i.test(s.intent) ? 'Customer' : 'BusinessPartner'}\nfields:\n  - name: YY1_Priority\n    type: String(10)\n    label: Priority\n  - name: YY1_Notes\n    type: String(255)\n    label: Notes\n`;
       }
     });
     return f;
@@ -484,6 +485,7 @@ window.JW = window.JW || {};
   }
   function describeSend() {
     const t = ($('#jwDesc')?.value || '').trim(); if (!t) { toast('Describe the solution first'); return; }
+    if (JW.ga()) { const type = JWY.typeOf(t); const s = newSolution({ name: JWY.nameOf(t, type), type, intent: t, quick: (ui.mode || 'Quick Create') === 'Quick Create' }); save(); go(`${base}/develop/${s.id}`); startIntent(s); return; }
     const type = /data product/i.test(t) ? 'Data Product' : /extension|extend/i.test(t) ? 'Agent Extension' : /n8n|workflow/i.test(t) && !/agent|application|workbench/i.test(t) ? 'n8n Workflow' : /application|workbench|\bapp\b|dashboard/i.test(t) ? 'Application' : 'Agent';
     const p = D.P[D.pick(t)]; const name = p.title && D.pick(t) !== 'gen' ? p.title.split(' ').slice(0, 3).join(' ') : t.replace(/^(i need|please|create|build|an?|the)\s+/gi, '').split(/\s+/).slice(0, 3).join(' ');
     const s = newSolution({ name: name.charAt(0).toUpperCase() + name.slice(1).toLowerCase(), type, intent: t, quick: (ui.mode || 'Quick Create') === 'Quick Create' });

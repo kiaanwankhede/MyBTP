@@ -223,7 +223,7 @@ window.JWK = (function () {
 
   /* ---------- an asset that is added to a solution later: it has its own intent, name and profile ---------- */
   const addPart = (s, v) => {
-    const all = `${v.intent} ${v.name}`; const p = { type: v.type, name: v.name.trim(), intent: v.intent.trim(), prof: D.pick(all), qa: [], base: v.type === 'Agent Extension' ? v.base || (D.AGENTS.find(a => all.toLowerCase().includes(a.name.toLowerCase().replace(/ agent$/, ''))) || { name: '' }).name : '' };
+    const all = `${v.intent} ${v.name}`; const p = { type: v.type, name: v.name.trim(), intent: v.intent.trim(), prof: JWY.profOf(v.type, all), qa: [], base: v.type === 'Agent Extension' ? v.base || (D.AGENTS.find(a => all.toLowerCase().includes(a.name.toLowerCase().replace(/ agent$/, ''))) || { name: '' }).name : '' };
     const make = () => JWX.assets(Object.assign({}, s, p, { parts: [], assets: [] })) || []; const first = p.name; let k = 2; while (make().some(a => a.kind !== 'MCP Server' && s.assets.some(q => q.name === a.name))) { p.name = `${first} ${k}`; k += 1; }
     const now1 = s.assets.map(a => a.name); s.parts = s.parts || []; const i = s.parts.push(p) - 1; const add = make().filter(a => !now1.includes(a.name)).map(a => (a.kind === 'MCP Server' ? a : Object.assign(a, { part: i }))); s.assets.push(...add); if (p.type === 'Agent Extension') { s.base = p.base; if (p.base) emit('jw-ext', { sol: s.name, base: p.base, what: 'base' }); }
     s.chat.push(user(`${p.intent}${/[.!?]$/.test(p.intent) ? '' : '.'} ${KIND[p.type] || ''} Add it to this solution.`));

@@ -200,7 +200,7 @@ window.JWP = (function () {
     const a = s.assets.find(q => q.name === name); if (!a) return { title: name, html: none('This artifact does not exist', 'It was renamed or removed. Choose another one on the left.', 'PageNotFound') };
     if (a.kind === 'n8n Workflow') return flowPage(s, a); if (a.kind === 'Agent Extension') return extPage(s, a); if (a.kind === 'MCP Server') return serverPage(s, a); if (a.kind === 'AI Agent') return agentPage(s, a); if (a.kind === 'Custom Data Fields') return fieldsPage(s, a);
     if (a.kind === 'Agent Skill' && s.files[`assets/${a.name}/SKILL.md`] !== undefined) return doc(s, `assets/${a.name}/SKILL.md`, { title: a.name, foot: foot(s, `assets/${a.name}/SKILL.md`) }); if (a.kind === 'Data Product') return { title: a.name, html: `<div class="jwp-pad">${X.dpView(s, a)}</div>` };
-    return { title: a.name, html: `<div class="jwp-pad">${X.appView(s, a)}</div>` };
+    const own = JWX.part(s, a); return { title: a.name, html: `<div class="jwp-pad">${own.prof === 'coll' ? X.appView(s, a) : JWY.page(own, a.part === undefined ? s : s.parts[a.part])}</div>` };
   }
 
   /* ---------- test report ---------- */
