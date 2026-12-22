@@ -99,7 +99,9 @@
     const head = `<div class="jw-sh">${ib('screen-split-one', JW.listOn() ? 'Hide the conversations' : 'Show the conversations', JW.flipList, 'jw-sq')}<b class="jw-qt">${esc(c ? c.title : NEW)}</b><span style="flex:1"></span>${c ? ib('overflow', 'Conversation actions', el => showMenu(el, acts(c))) : ''}</div>`;
     const empty = !c || !c.msgs.length; const sugg = ['What is my leave balance?', 'Show my subaccounts', 'Create a space for my BTP landscape', 'What can you do?'];
     const main = `<div class="jw-mid conv jwc">${head}<div class="jw-cbody">${empty ? `<div class="jw-clog jwc-hero" id="jwCLog">${BUBBLES}<h1>Want to pick up where you left off?</h1><div id="jwCFoot">${footer(c)}</div><div class="jw-sugg">${sugg.map(x => `<a class="jw-pchip" data-cb="${cb(() => send(c, x, []))}">${esc(x)}</a>`).join('')}</div></div>` : `<div class="jw-clog" id="jwCLog">${messages(c.msgs, apiOf(c))}</div><div id="jwCFoot">${footer(c)}</div>`}</div></div>${sources(c && ui.src !== null && ui.src !== undefined ? c.msgs[ui.src] : null)}`;
-    return { html: left + main, after: () => { down(); drops(); } };
+    return { html: left + main, after: () => { down(); drops(); const t = $('#jwCIn'); if (t && c && ui.cdraft && ui.cdraft.id === c.id) { t.value = ui.cdraft.text; ui.cdraft = null; t.focus(); } } };
   };
+  // opens a new conversation. text stands in the message box and is not sent yet
+  JW.openConv = text => { const n = { id: uid('cv'), title: NEW, at: now(), msgs: [] }; st().convs.unshift(n); ui.cdraft = text ? { id: n.id, text } : null; save(); go(`${base}/conversations/${n.id}`); };
   JW.messages = messages; JW.adjustMapping = adjust; JW.keepFile = keep;
 })();

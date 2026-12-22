@@ -15,13 +15,15 @@ window.JWL = (function () {
   /* ---------- versions ---------- */
   const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
   // what solution.yaml says; a file that cannot be read gives an error text
-  const manifest = s => { if (!s.ga) return {}; const t = (s.files || {})['solution.yaml']; if (t === undefined) return { error: 'solution.yaml is missing' }; try { const y = IS.yaml(t); return y && typeof y === 'object' ? y : { error: 'solution.yaml is empty' }; } catch (e) { return { error: `solution.yaml cannot be read: ${e.message}` }; } };
-  const version = s => { const y = manifest(s); return String((y.metadata || {}).version || y.version || s.ver || '1.0.0'); };
+  const manifest = s => { if (!s.ga || s.was) return {}; const t = (s.files || {})['solution.yaml']; if (t === undefined) return { error: 'solution.yaml is missing' }; try { const y = IS.yaml(t); return y && typeof y === 'object' ? y : { error: 'solution.yaml is empty' }; } catch (e) { return { error: `solution.yaml cannot be read: ${e.message}` }; } };
+  const version = s => { if (s.was) return s.was; const y = manifest(s); return String((y.metadata || {}).version || y.version || s.ver || '1.0.0'); };
   const setVersion = (s, v) => { s.ver = v; const f = s.files || {}; const t = f['solution.yaml'] || ''; if (/^\s+version:.*$/m.test(t)) f['solution.yaml'] = t.replace(/^(\s+version:\s*).*$/m, `$1${v}`); };
   const higher = (a, b) => { const x = a.split('.').map(Number); const y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
   const versions = s => (s.versions = s.versions || []); const release = s => versions(s).filter(v => v.kind === 'release');
   // the content that a deployment takes along; later changes of the solution do not touch it
-  const copy = s => ({ flows: Object.fromEntries(JWF.list(s).map(n => [n, N.clone(JWF.flow(s, n))])), servers: s.assets.filter(a => a.kind === 'MCP Server').map(a => a.name), tools: N.clone(s.srv || {}), ext: N.clone(s.ext || {}), agent: N.clone(s.agent || {}), skills: N.clone(JWR.skills(s)), docs: N.clone(s.docs || []), scen: N.clone(s.scen || []), base: s.base || '', assets: s.assets.map(a => ({ name: a.name, kind: a.kind })) });
+  const copy = s => ({ flows: Object.fromEntries(JWF.list(s).map(n => [n, N.clone(JWF.flow(s, n))])), servers: s.assets.filter(a => a.kind === 'MCP Server').map(a => a.name), tools: N.clone(s.srv || {}), ext: N.clone(s.ext || {}), agent: N.clone(s.agent || {}), skills: N.clone(JWR.skills(s)), docs: N.clone(s.docs || []), scen: N.clone(s.scen || []), base: s.base || '', assets: s.assets.map(a => Object.assign({ name: a.name, kind: a.kind }, a.part === undefined ? {} : { part: a.part })) });
+  // an earlier version as a solution: with the content that it had then
+  const asWas = (s, v) => Object.assign({}, s, { was: v.v.replace(/\+.*$/, ''), flows: v.snap.flows, ext: v.snap.ext, srv: v.snap.tools, agent: v.snap.agent, docs: v.snap.docs, scen: v.snap.scen, base: v.snap.base, assets: v.snap.assets, files: {}, bad: {} });
   const hash = t => { let a = 0xdeadbeef; let b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } return ((b >>> 0).toString(36) + (a >>> 0).toString(36)); };
   const print = c => hash(JSON.stringify([c.flows, c.servers, c.tools, c.ext, c.agent, c.base, ...[c.skills, c.docs, c.scen].filter(l => l && l.length)], (k, v) => (k === 'active' || k === 'position' || k === 'pinData' ? undefined : v)));
   const add = (s, v) => { const l = versions(s); l.unshift(v); let n = 0; l.forEach(q => { if (q.kind === 'snapshot' && q.snap && ++n > KEEP) delete q.snap; }); if (l.length > 60) l.splice(60); return v; };
@@ -37,7 +39,7 @@ window.JWL = (function () {
     Object.entries(s.bad || {}).forEach(([f, t]) => { if (t) add(f.split('/').pop(), '', t); });
     const a = s.assets.find(q => q.kind === 'Agent Extension'); const ext = a ? s.ext || {} : null; const flows = JWF.list(s);
     if (ext && a) {
-      const ag = agentOf(s); const hooks = [...(ext.pre || []).map(h => [h, 'Pre-Hook']), ...(ext.post || []).map(h => [h, 'Post-Hook'])]; const other = JWF.st().solutions.find(q => q !== s && q.assets.some(x => x.kind === 'Agent Extension') && q.base === s.base && q.status === 'Deployed');
+      const ag = agentOf(s); const hooks = [...(ext.pre || []).map(h => [h, 'Pre-Hook']), ...(ext.post || []).map(h => [h, 'Post-Hook'])]; const other = JWF.st().solutions.find(q => q.id !== s.id && q.assets.some(x => x.kind === 'Agent Extension') && q.base === s.base && q.status === 'Deployed');
       if (!s.base) add(a.name, '', 'No agent is selected. An extension needs the agent that it extends');
       else if (other) add(a.name, '', `The ${s.base} already has the extension “${other.name}”. An agent can have one extension: undeploy that solution first`);
       else if (ag && ag.extended) add(a.name, '', `The ${s.base} already has an extension of another team. An agent can have one extension`);
@@ -62,8 +64,8 @@ window.JWL = (function () {
   const say = (d, level, text) => d.log.push([now(), level, STEPS[Math.min(d.step, 3)], text]);
   const DO = [
     (s, d) => {
-      const l = check(s); const err = l.filter(p => p.level === 'error'); say(d, 'INFO', `Reads solution.yaml: ${slug(s.name)}, version ${version(s)}, ${plural(s.assets.length, 'asset')}`);
-      s.assets.forEach(a => { if (!l.some(p => p.asset === a.name && p.level === 'error')) say(d, 'INFO', `assets/${a.name}: no errors`); }); l.forEach(p => say(d, p.level === 'error' ? 'ERROR' : 'WARN', `${where(p)}: ${p.text}`));
+      const old = d.again && versions(s).find(q => q.v === d.ver && q.snap); const x = old ? asWas(s, old) : s; const l = check(x); const err = l.filter(p => p.level === 'error'); say(d, 'INFO', `Reads solution.yaml: ${slug(s.name)}, version ${version(x)}, ${plural(x.assets.length, 'asset')}`);
+      x.assets.forEach(a => { if (!l.some(p => p.asset === a.name && p.level === 'error')) say(d, 'INFO', `assets/${a.name}: no errors`); }); l.forEach(p => say(d, p.level === 'error' ? 'ERROR' : 'WARN', `${where(p)}: ${p.text}`));
       if (err.length) { d.errors = err; say(d, 'ERROR', `${plural(err.length, 'error')} found. The deployment stops before the build.`); return false; } d.warnings = l; return true;
     },
     (s, d) => { const c = pack(s, d); d.assets.forEach(a => say(d, 'INFO', `Packs ${typeOf(a.kind)} ${a.name}`)); say(d, 'INFO', `build/${slug(s.name)}-${d.ver}.zip, ${kb(c)}`); return true; },
@@ -103,7 +105,7 @@ window.JWL = (function () {
   function deploy(s, env, o = {}) {
     if (going(s)) { toast('A deployment of this solution is still running'); return null; }
     const v = o.version && versions(s).find(q => q.v === o.version && q.snap); const snap = v || snapshot(s);
-    const d = { no: 1 + Math.max(0, ...list(s).map(q => q.no || 0)), env: env || 'Development', at: now(), by: S.me.email, ver: snap.v, status: 'Progressing', step: 0, log: [], errors: [], assets: (v ? v.snap.assets : s.assets).map(a => ({ name: a.name, kind: a.kind, status: 'Integrating' })) };
+    const d = { no: 1 + Math.max(0, ...list(s).map(q => q.no || 0)), env: env || 'Development', at: now(), by: S.me.email, ver: snap.v, status: 'Progressing', step: 0, log: [], errors: [], again: v ? 1 : undefined, assets: (v ? v.snap.assets : s.assets).map(a => ({ name: a.name, kind: a.kind, status: 'Integrating' })) };
     list(s).unshift(d); if (s.deploys.length > 30) s.deploys.splice(30); s.deploys.slice(8).forEach(q => { delete q.log; }); s.phase = 6; if (!o.quiet) chat(s, { k: 'user', t: o.say || 'deploy the solution' }, { k: 'step', t: 'Skill Activated — deploy-solution', ms: '420ms' }, text(`Deployment ${d.no} of version \`${d.ver}\` to **${d.env}** is running.`));
     emit('jw-deploy-start', { sol: s.name, no: d.no, ver: d.ver }); fire(s, d); if (o.atOnce) while (next(s, d)); else loop(s, d); return d;
   }

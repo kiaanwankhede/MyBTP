@@ -2944,6 +2944,19 @@ body:not(.pr-open) .jwg-chat .jwk-log{padding-right:2.1rem}.jwk-col{width:min(42
 @container (max-width:46rem){.jwt-b{flex-direction:column;overflow:auto}.jwt-l{flex:none;border-right:0;border-bottom:1px solid #e2e5e9}.jwt-d{flex:none;overflow:visible}}
 @container (max-width:34rem){.jwp-chat{flex:1 0 100%;height:70%;min-height:21rem}.jwp-chat .jwp-hero{margin-top:3vh}.jwt{flex:1 0 100%;height:auto;min-height:30%;border-left:0;border-top:1px solid #e2e5e9}}
 
+/* Manage: what runs, deployments, versions */
+.jwg-row.jwm-as>ui5-icon{width:.875rem;height:.875rem;flex:none;color:#556b82;margin-right:.3rem}.jwg-row.jwm-as.sel>ui5-icon{color:inherit}
+.jwm-envs{border:1px solid #d9dde2;border-radius:.5rem}.jwm-env{display:flex;align-items:flex-start;gap:.9rem;padding:.9rem 1rem}.jwm-env+.jwm-env{border-top:1px solid #e2e5e9}
+.jwm-dot{flex:none;width:2.25rem;height:2.25rem;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:#eff1f2;color:#556b82}.jwm-dot ui5-icon{width:1.1rem;height:1.1rem;color:inherit}.jwm-dot .jw-spin{margin:0}
+.jwm-env.ok .jwm-dot{background:#e6f7ea;color:#256f3a}.jwm-env.bad .jwm-dot{background:#ffe5e5;color:#aa0808}.jwm-env.busy .jwm-dot{background:#e5f0ff;color:#0057d2}
+.jwm-et{flex:1;min-width:0;font-size:.875rem}.jwm-et>b{font-size:1rem;font-weight:600;margin-right:.35rem}.jwm-et p{margin:.2rem 0 0;color:#3b4652;line-height:1.45}.jwm-ea{flex:none;display:flex;gap:.5rem;align-items:center;align-self:center}
+.jwm-steps{list-style:none;display:flex;gap:.5rem 1.6rem;flex-wrap:wrap;margin:.75rem 0 .35rem;padding:0;font-size:.8125rem}.jwm-steps li{position:relative;display:flex;align-items:center;gap:.4rem}.jwm-steps li+li::before{content:"";position:absolute;left:-1.25rem;width:.9rem;border-top:1px solid #bcc3ca}
+.jwm-steps ui5-icon{width:.95rem;height:.95rem;color:#8b98a6}.jwm-steps b{font-weight:600}.jwm-steps small{color:#556b82}.jwm-steps .ok ui5-icon{color:#188918}.jwm-steps .bad ui5-icon,.jwm-steps .bad b{color:#aa0808}.jwm-steps .off b{font-weight:400;color:#556b82}.jwm-steps .jw-spin{margin:0;width:.8rem;height:.8rem}
+.jwm-cp{width:1.4rem;height:1.4rem;vertical-align:middle;color:#556b82}.jwm-cp ui5-icon{width:.8rem;height:.8rem}.jwm-id{font-size:.75rem}.jwm-n{font-weight:400;margin-right:.6rem}.jwm-more{margin-left:.15rem}
+.jwm-bar{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:.25rem 0 .75rem}.jwm-bar ui5-input{width:16rem}.jwm-bar ui5-select{width:11rem;min-width:0}
+.jwp-msg.jwm-bad{border-color:#f0a5a5;background:#fff5f5}.jwp-msg.jwm-bad>ui5-icon{color:#aa0808}.jwm-dep h4,.jwm-ver h4{font-size:.8125rem;font-weight:700;margin:.9rem 0 .25rem}.jwm-dep .jwp-rb p,.jwm-ver .jwp-rb p{margin:.25rem 0 .6rem;line-height:1.5}.jwm-dep .jwp-rb .jwp-rb{padding-left:1rem}
+.jwm-logs .jw-catbar{gap:.75rem}.jwp-url{margin:0 0 .6rem}
+
 /* less room: practice panel open, small window, phone */
 body.pr-open .jwg-side{width:12.5rem}body.pr-open .jwg-chat{width:19rem}
 /* the page of an application that Joule makes from the intent */
@@ -2961,6 +2974,7 @@ body.pr-open .jwg-side{width:12.5rem}body.pr-open .jwg-chat{width:19rem}
   .jwg-grip{display:none}.jwg-chat{position:absolute;inset:0;z-index:3}.jwg-in{padding:0 .9rem 1rem}.jwg-bh{padding:.3rem .6rem;flex-wrap:wrap}.mde-bar{padding:.1rem .6rem .3rem}.mde-doc,.mde-doc.raw,.jwp-code{padding-left:.9rem;padding-right:.9rem}.mde-b h1{font-size:1.4rem}
   .jwk-log{padding:.6rem .9rem}.jwk-box{margin-left:.9rem;margin-right:.9rem}.jwk-col{width:calc(100% - 1.4rem)}.jwg-create{padding:0 .9rem 1rem}.jwg-ch{margin:0 -.9rem}.jwg-create .jw-tiles{grid-template-columns:1fr;width:100%}.jwg-create .jw-hero h1{font-size:1.6rem}.jwg-create .jw-ill{height:4rem}.jwg-create .jw-tb p{min-height:0}
   .jwp-kp{grid-template-columns:repeat(2,minmax(0,1fr))}.jwp-rh{flex-wrap:wrap}.jwp-rt{flex:1 1 calc(100% - 2.4rem)}.jwp-ra{margin-left:1.4rem;flex-wrap:wrap}.jwp-rb{padding-left:1rem}#jwpArts tr>:nth-child(2){display:none}.jwp-spb{padding-left:1rem}.jwp-sec>:not(.jwp-hs){margin-left:.25rem}.jwt-log>div{grid-template-columns:auto 1fr}.jwt-log>div>span:last-child{grid-column:1/-1}
+  .jwm-env{flex-wrap:wrap}.jwm-et{flex:1 1 calc(100% - 3.5rem)}.jwm-ea{margin-left:3.1rem}.jwm-steps{flex-direction:column;gap:.35rem}.jwm-steps li+li::before{display:none}.jwm-bar ui5-input{width:100%}
 }
 
 /* ================= SAP Build Apps: App Editor (ba-*) ================= */
