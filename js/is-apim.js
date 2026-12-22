@@ -1,7 +1,7 @@
 /* SAP Integration Suite, API Management: Design › APIs (APIs, Products, Policy Templates), API proxy editor
    (Overview, Proxy Endpoint, Target Endpoint, Resources, Revisions), policy designer (flows, policy palette,
    payload editor, scripts, policy templates), products, and Configure › APIs (API Providers, Key Value Maps,
-   Certificates). Runtime, Test, Monitor › APIs and Engage are in is-apirt.js.
+   Certificates). The runtime and Test are in is-apirt.js, Analyze is in is-apian.js, Engage in is-apeng.js.
    Sources: SAP Help "SAP API Management in the Cloud Foundry Environment": "Create an API Proxy", "...by Referring
    to an API Provider System", "...by Providing a Direct Target Endpoint URL", "...Based on an Existing API Proxy",
    "Edit an API Proxy", "Policies", "Policy Types" (+ one page per policy), "Create a Policy", "Create a Script",
@@ -88,7 +88,7 @@
     p.revs.push({ rev: 1, at: p.changed, by: IS.me(), note: 'Initial revision', snap: null });
     p.rev = 1; p.status = 'Deployed'; p.dep = { at: p.changed, rev: 1 };
     A0.proxies.push(p);
-    // six weeks of seeded traffic so that Monitor › APIs is not empty (marked seed: true)
+    // six weeks of seeded traffic so that Analyze is not empty (marked seed: true)
     let r = 7; const rnd = () => { r = (r * 9301 + 49297) % 233280; return r / 233280; };
     const paths = ['/Customers', '/Orders', '/Products', '/Employees'];
     // user agents of the seeded callers (browsers, Postman, scripts): the Usage page of the analytics groups them
@@ -126,13 +126,12 @@
       let des = find('Design'); if (!des) { des = { label: 'Design', icon: 'edit', children: [] }; items.splice(1, 0, des); }
       des.children.push({ label: 'APIs', href: AP() });
       const mi = items.findIndex(x => x.label === 'Monitor'); const at = mi >= 0 ? mi : items.length;
-      items.splice(at, 0, { label: 'Configure', icon: 'action-settings', children: [{ label: 'APIs', href: H('configure', 'apis') }] }, { label: 'Test', icon: 'lab', children: [{ label: 'APIs', href: H('test', 'apis') }] });
-      let mon = find('Monitor'); if (!mon) { mon = { label: 'Monitor', icon: 'line-chart', children: [] }; items.push(mon); }
-      mon.children.push({ label: 'APIs', href: H('monitor', 'apis') });
+      items.splice(at, 0, { label: 'Configure', icon: 'customize', children: [{ label: 'APIs', href: H('configure', 'apis') }] }, { label: 'Test', icon: 'multiselect-all', children: [{ label: 'APIs', href: H('test', 'apis') }] });
     }
-    if (ci) { const mon = find('Monitor'); if (mon) mon.children.push({ label: 'Inspect', href: H('monitor', 'inspect') }); }
+    if (ci || ap) items.push({ label: 'Analyze', icon: 'line-chart', href: H('analyze') });
+    if (ci) items.push({ label: 'Inspect', icon: 'performance', href: H('monitor', 'inspect') });
     // Engage opens the Developer Hub; is-mcp.js adds it for the integrations capability
-    if (ap && !find('Engage')) items.push({ label: 'Engage', icon: 'customer', href: H('devhub') });
+    if (ap && !find('Engage')) items.push({ label: 'Engage', icon: 'connected', href: H('devhub') });
     if (ci || ap) { const st = find('Settings'); const it = { label: 'Integrations', href: H('settings', 'integrations') }; if (st) { st.children.unshift(it); items.splice(items.indexOf(st), 1); items.push(st); } else items.push({ label: 'Settings', icon: 'settings', children: [it] }); }
   });
   const noApim = () => `<div class="is-pad">${illus('NoActivities', 'API Management is not active', 'Activate the capability "Manage APIs" on the Home page (Add Capabilities) to design, configure and test APIs.', `<ui5-button design="Emphasized" data-cb="${cb(() => go(H('home')))}">Go to Home</ui5-button>`)}</div>`;

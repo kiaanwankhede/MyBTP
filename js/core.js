@@ -71,7 +71,9 @@ const ICONS = {
 };
 const iconName = i => (i && ICONS[i]) || (i && /^[a-z0-9-]+$/.test(i) ? i : 'circle-task');
 
-let navCollapsed = false;
+// on a phone the navigation starts hidden, lies over the page while it is open and closes after a choice
+const onPhone = matchMedia('(max-width:700px)');
+let navCollapsed = onPhone.matches; let navHash = '';
 let shellKey = '';
 let curP = null;
 // the callbacks of the old page go; a dialog, menu or panel in front of the page keeps its own
@@ -89,6 +91,8 @@ function render() {
   try { page = P.page(ctx); } catch (err) { console.error(err); page = { html: `<div class="page"><ui5-message-strip design="Negative" hide-close-button>This dummy screen failed to draw: ${esc(err.message)}</ui5-message-strip><p><a href="#/">Back to start</a></p></div>` }; }
   if (typeof page === 'string') page = { html: page };
   const nav = P.nav ? P.nav(ctx) : null;
+  if (onPhone.matches && !navCollapsed && navHash !== ctx.hash) { navCollapsed = true; const sn = $('#sidenav'); if (sn) sn.collapsed = true; }
+  navHash = ctx.hash;
   const titleBits = typeof P.title === 'function' ? P.title(ctx) : P.title;
   const sub = P.sub ? (typeof P.sub === 'function' ? P.sub(ctx) : P.sub) : '';
   const jctx = typeof P.joule === 'function' ? P.joule(ctx) : P.joule;

@@ -109,7 +109,7 @@
   ];
   const outS = o => T(Object.assign({}, o, { RETURN: list({ TYPE: s1(''), ID: s1(''), NUMBER: s1(''), MESSAGE: s1('') }) }));
   M.rfcOps = () => FMS.map(([name, desc, inp, req, out]) => ({ name, method: 'RFC', path: name, desc, inputSchema: T(inp, req), outputSchema: outS(out), where: {} }));
-  M.rfcCall = (c, t, args) => { const de = M.destOf(c.d.rtDest || c.d.dest); if (!de) return { status: 502, body: { error: 'bad_gateway', error_description: `The destination ${c.d.dest} does not exist.` } }; if (!M.inCell(de)) return { status: 502, body: { error: 'bad_gateway', error_description: `The destination ${de.name} is not released for the Integration Cell.` } }; c.turl = de.name;
+  M.rfcCall = (c, t, args) => { const de = M.destOf(c.d.rtDest || c.d.dest); if (!de) return { status: 502, body: { error: 'bad_gateway', error_description: `The destination ${c.d.dest} does not exist.` } }; if (!M.inCell(de)) return { status: 502, body: { error: 'bad_gateway', error_description: `The destination ${de.name} is not released for the Integration Cell.` } }; c.turl = de.name; c.fm = t.src || t.name;
     const f = FMS.find(x => x[0] === (t.src || t.name)); if (!f) return { status: 404, body: { error: 'not_found', error_description: `Function module ${t.src || t.name} does not exist.` } }; const r = f[5](args || {}); return { status: 200, body: Object.assign({}, r, { RETURN: r.RETURN || [] }) }; };
 
   /* ---------- Acme Travel: a remote MCP server of a partner ---------- */

@@ -312,7 +312,7 @@
       return null;
     },
   };
-  function runPolicies(c) { for (const p of c.d.policies) { const f = RUN[p.k]; const r = f && f(p, c); if (r) { if (p.onError === 'Continue') { c.notes.push(`${p.name}: ${r.body.error_description}`); continue; } r.body.policy = p.name; r.pol = M.polKey(p); return r; } } return null; }
+  function runPolicies(c) { for (const p of c.d.policies) { const f = RUN[p.k]; if (f) c.run.push(p.name); const r = f && f(p, c); if (r) { if (p.onError === 'Continue') { c.notes.push(`${p.name}: ${r.body.error_description}`); continue; } r.body.policy = p.name; r.pol = M.polKey(p); return r; } } return null; }
 
   /* ---------- artifacts ---------- */
   const allArts = () => IS.allArts ? IS.allArts() : [];
@@ -405,7 +405,7 @@
 
   /* ---------- Settings › Runtimes and Artificial Intelligence, Monitor › Manage Virtual Hosts ---------- */
   IS.navMore = IS.navMore || [];
-  IS.navMore.push(items => { if (!IS.active('ci')) return; items.push({ label: 'Engage', icon: 'customer', href: H('devhub') });
+  IS.navMore.push(items => { if (!IS.active('ci')) return; items.push({ label: 'Engage', icon: 'connected', href: H('devhub') });
     const s = items.find(x => x.label === 'Settings'); const ch = [{ label: 'Runtimes', href: H('settings', 'runtimes') }, { label: 'Artificial Intelligence', href: H('settings', 'ai') }]; if (s) s.children.push(...ch); else items.push({ label: 'Settings', icon: 'settings', children: ch });
     const mon = items.find(x => x.label === 'Monitor'); if (mon && icStatus() === 'Active') mon.children.push({ label: 'Manage Virtual Hosts', href: H('monitor', 'virtualhosts') }); });
   IS.pages['settings/runtimes'] = () => { const ic = st().ic; const s2 = icStatus(); const tab = IS.ui.rtTab || 'Integration Cell'; const tag = (t, d, id) => `<ui5-tag ${id ? `id="${id}"` : ''} design="${d}">${t}</ui5-tag>`; const des = { Active: 'Positive', Provisioning: 'Information' }[s2] || 'Neutral';
@@ -518,33 +518,33 @@
   // the integration steps of an API artifact run with the engine of the integration flows
   function runSteps(c) {
     const x = { model: { res: Object.assign({ script: {} }, c.d.res) }, art: { aid: c.a.aid }, msg: { id: uid(), chp: [], persist: [] }, body: c.text, h: {}, p: {}, log: () => {} };
-    for (const p of c.d.policies) { if (p.k === 'direct') { const r = direct(p, c, x); if (r) return { out: r }; } if (p.k !== 'step') continue; try { IS.execStep({ t: p.t, cfg: p.cfg }, x); } catch (e) { return { err: `${p.name}: ${e.message}` }; } } return x;
+    for (const p of c.d.policies) { if (p.k === 'direct') { const r = direct(p, c, x); if (r) return { out: r }; } if (p.k !== 'step') continue; c.run.push(p.name); try { IS.execStep({ t: p.t, cfg: p.cfg }, x); } catch (e) { return { err: `${p.name}: ${e.message}` }; } } return x;
   }
   // Request Reply with the API Direct adapter: the policies and steps of a reusable API run inside the calling API
   const pipe = (list, h) => { const t = String(list || '').trim(); const l = t.toLowerCase().split('|').map(x => x.trim()); return t === '*' ? Object.assign({}, h) : Object.fromEntries(Object.entries(h).filter(([k]) => l.includes(k.toLowerCase()))); };
   function direct(p, c, x) {
     const a = IS.art(p.ref); if (!a || !a.rt || a.rt.status !== 'Started') return { status: 503, body: { error: 'service_unavailable', error_description: `${p.name}: the reusable API ${a ? a.name + ' is not deployed' : 'was deleted'}.` } };
-    const c2 = newCtx(a, Object.assign({ method: c.method, rest: c.rest, q: c.q, h: Object.assign({}, pipe(p.reqH, Object.assign({}, c.h, x.h)), c.h.authorization ? { authorization: c.h.authorization } : {}), text: p.sendBody ? x.body : '', ip: c.ip, via: c.via, op: c.op, pathArgs: c.pathArgs }, c.up ? { up: true, sub: c.sub, cid: c.cid, claims: c.claims } : {})); const r = runPolicies(c2) || (y => y.out || (y.err ? failed(c, uid(), `${p.name}: ${y.err}`) : Object.assign(c2, { y }) && null))(runSteps(c2));
+    const c2 = newCtx(a, Object.assign({ method: c.method, rest: c.rest, q: c.q, h: Object.assign({}, pipe(p.reqH, Object.assign({}, c.h, x.h)), c.h.authorization ? { authorization: c.h.authorization } : {}), text: p.sendBody ? x.body : '', ip: c.ip, via: c.via, op: c.op, pathArgs: c.pathArgs }, c.up ? { up: true, sub: c.sub, cid: c.cid, claims: c.claims } : {})); const r = runPolicies(c2) || (y => y.out || (y.err ? failed(c, `${p.name}: ${y.err}`) : Object.assign(c2, { y }) && null))(runSteps(c2)); c.run.push(...c2.run.map(n => `${p.name} › ${n}`));
     if (r) return r; Object.assign(x.h, pipe(p.resH || '*', c2.y.h)); if (!p.keepBody) x.body = c2.y.body; return null;
   }
   // request headers of the caller that the receiver adapter lets through; the credentials of the caller never go to the target
   const passOn = c => { const h = pipe((c.d.rcv || {}).reqH, c.h); ['authorization', 'host', 'content-length'].forEach(k => delete h[k]); return h; };
-  const failed = (c, id, why) => ({ status: 500, body: { error: 'processing_failed', error_description: c.d.retEx ? why : `The processing failed. ID of the message processing log: ${id}. Return Exception to Sender on the tab Error Configuration shows the reason.` } });
+  const failed = (c, why) => { c.why = why; return { status: 500, body: { error: 'processing_failed', error_description: c.d.retEx ? why : `The processing failed. ID of the message processing log: ${c.mid}. Return Exception to Sender on the tab Error Configuration shows the reason.` } }; };
   function serveApi(c) { // the policies of an API artifact, then its steps, then the target
     const r0 = runPolicies(c); if (r0) return r0; if (!c.op) return { status: 404, body: { error: 'not_found', error_description: `${c.a.name} has no operation ${c.method} ${c.rest}.` } };
-    const be = backend(c.d); if (be.err) return { status: 502, body: { error: 'bad_gateway', error_description: be.err } }; const x = runSteps(c); if (x.out) return x.out; if (x.err) return failed(c, uid(), x.err);
+    const be = backend(c.d); if (be.err) return { status: 502, body: { error: 'bad_gateway', error_description: be.err } }; const x = runSteps(c); if (x.out) return x.out; if (x.err) return failed(c, x.err);
     const h = {}; ['accept', 'content-type'].forEach(k => { if (c.h[k]) h[k] = c.h[k]; }); Object.assign(h, passOn(c)); Object.assign(h, be.headers); Object.entries(x.h).forEach(([k, v]) => { h[k.toLowerCase()] = v; }); c.turl = be.base; const url = be.base + c.rest + qs(c.q);
     // the option Throw Exception on Failure of the receiver adapter is on unless somebody switched it off: a failed answer of the target ends the processing
-    return then(send(c.method, url, x.body, h), r => (r.status >= 400 && (c.d.rcv || {}).thr !== false ? failed(c, x.msg.id, `HTTP operation failed invoking ${url} with statusCode: ${r.status}`) : r));
+    return then(send(c.method, url, x.body, h), r => (r.status >= 400 && (c.d.rcv || {}).thr !== false ? failed(c, `HTTP operation failed invoking ${url} with statusCode: ${r.status}`) : r));
   }
-  const newCtx = (a, x) => Object.assign({ a, d: a.rt.snap || a.data, notes: [], vars: {}, claims: {}, cid: '', sub: null, op: null, pathArgs: {}, q: {}, h: {}, text: '', up: false, t0: tnow() }, x);
+  const newCtx = (a, x) => Object.assign({ a, d: a.rt.snap || a.data, notes: [], vars: {}, claims: {}, cid: '', sub: null, op: null, pathArgs: {}, q: {}, h: {}, text: '', up: false, t0: tnow(), mid: IS.rid(28), run: [] }, x);
   const matchOp = (d, method, rest) => { let ops = []; try { ops = IS.opsOf(d.spec); } catch (e) { /* the document is broken */ } for (const o of ops) { if (o.method !== method) continue; const pathArgs = match(o.path, rest); if (pathArgs) return { op: o, pathArgs }; } return { op: null, pathArgs: {} }; };
   // one request of an MCP server to its target
   function callOp(c, op, args) {
     const d = c.d; const b = build(op, args); if (b.err) return { status: 400, body: { error: 'bad_request', error_description: b.err } }; const h = Object.assign(d.source === 'api' ? {} : passOn(c), { accept: op.mime || 'application/json' }, b.text ? { 'content-type': 'application/json' } : {}, b.h);
     if (d.source === 'api') { const api = IS.art(d.api); if (!api || !api.rt || api.rt.status !== 'Started') return { status: 503, body: { error: 'service_unavailable', error_description: 'The API artifact behind this MCP server is not deployed.' } };
       const c2 = newCtx(api, { up: true, method: op.method, rest: b.path, q: b.q, h: Object.assign(h, { authorization: c.h.authorization || '' }), text: b.text, ip: c.ip, via: 'mcp', sub: c.sub, cid: c.cid, claims: c.claims }); Object.assign(c2, matchOp(c2.d, op.method, b.path));
-      return then(serveApi(c2), r => { note(c2, { kind: 'API', st: r.status, m: `${op.method} ${op.path}`, err: r.pol ? 'policy' : r.status >= 400 ? 'target' : '', pol: r.pol || '' }); c.turl = urlOf(api, true); if (r.pol && r.status < 429) r.body.error_description = `API ${api.name} rejected the call of the MCP server. ${r.body.error_description} Select "Trust Upstream MCP Authorization" in its Authorization policy, or add the API to the product.`; return r; }); }
+      return then(serveApi(c2), r => { note(c2, { kind: 'API', st: r.status, m: `${op.method} ${op.path}`, err: r.pol ? 'policy' : r.status >= 400 ? 'target' : '', pol: r.pol || '', srv: c.a.name, prod: prodOf(c), corr: c.mid, what: c.tool ? 'tool' : 'resource', tool: c.tool || c.res || '' }, r.body); c.turl = urlOf(api, true); c.tv = api.name; if (r.pol && r.status < 429) r.body.error_description = `API ${api.name} rejected the call of the MCP server. ${r.body.error_description} Select "Trust Upstream MCP Authorization" in its Authorization policy, or add the API to the product.`; return r; }); }
     const be = backend(d); if (be.err) return { status: 502, body: { error: 'bad_gateway', error_description: be.err } }; c.turl = be.base; return send(op.method, be.base + b.path + qs(b.q), b.text, Object.assign(h, be.headers));
   }
   // a JSON-RPC request to a remote MCP server
@@ -589,9 +589,22 @@
   }
 
   /* ---------- runtime: requests to the virtual hosts ---------- */
-  // the call log feeds Analyze, "Calls this month" in the Developer Hub and the practice checks
-  const note = (c, x) => { const L = st().mcpLog; const p = c.sub && prodsOf(c.sub).find(y => y.arts.includes(c.a.id)); const ms = 12 + Math.round(Math.random() * 25); const tms = c.turl ? 60 + Math.round(Math.random() * 260) : 0; c.ms = ms + tms;
-    L.push(Object.assign({ t: tnow(), art: c.a.id, name: c.a.name, sub: c.sub ? c.sub.id : '', agent: c.sub ? c.sub.name : '', prod: p ? p.name : '', dev: c.sub ? c.sub.dev || IS.me() : '', ms: ms + tms, tms, turl: c.turl || '', via: c.via }, x)); if (L.length > 600) L.splice(0, L.length - 600); saveSoon(); };
+  // The call log feeds the reports of Analyze (is-mcpan.js) and the messages of the runtime Integration Cell on the monitor (is-mon.js).
+  // The log level of the artifact decides what is kept: None nothing, Error only failed calls, Trace also the request and the response.
+  // Equal calls of a load test share one entry per minute: n counts them, ms and tms are sums.
+  const TARGET = { openapi: 'HTTP URL', api: 'API', rfc: 'RFC', remote: 'MCP Server URL' }; const EQUAL = ['art', 'm', 'tool', 'sub', 'prod', 'st', 'err', 'pol', 'srv', 'tv', 'ua'];
+  const UAS = { curl: 'curl/8.5.0', 'mcp-inspector': 'node', 'js-sdk': 'node', 'api-client': 'API-Client/1.0', agent: 'mcp-client/1.0', mcp: 'mcp-gateway/1.0' };
+  const prodOf = c => ((c.sub && prodsOf(c.sub).find(y => y.arts.includes(c.a.id))) || {}).name || '';
+  const whyOf = (c, b) => String(c.why || (b && (b.error_description || (b.error && b.error.message) || ((b.result || {}).isError && ((b.result.content || [])[0] || {}).text))) || '').slice(0, 400);
+  const note = (c, x, out) => {
+    const L = st().mcpLog; const ms = 12 + Math.round(Math.random() * 25); const tms = c.turl ? 60 + Math.round(Math.random() * 260) : 0; c.ms = ms + tms;
+    const lv = c.a.rt.log || 'Info'; if (lv === 'None' || (lv === 'Error' && !x.err)) return;
+    const e = Object.assign({ t: tnow(), art: c.a.id, name: c.a.name, url: urlOf(c.a, true), sub: c.sub ? c.sub.id : '', sk: c.sub ? c.sub.kind : '', agent: c.sub ? c.sub.name : '', prod: prodOf(c), dev: c.sub ? c.sub.dev || IS.me() : '', ms: ms + tms, tms, tv: c.turl ? c.tv || c.turl : '', ua: c.h['user-agent'] || UAS[c.via] || navigator.userAgent, via: c.via, id: c.mid, run: c.run }, x);
+    if (e.err) e.msg = whyOf(c, out); if (lv === 'Trace') { e.lv = lv; e.tr = [c.text || '', textOf(out || '')].map(b => b.slice(0, 1500)); } else if (lv !== 'Info') e.lv = lv;
+    if (e.kind === 'MCP') { if (c.turl) e.tt = TARGET[c.d.source]; if (c.fm) e.fm = c.fm; } else { e.base = M.pathOf(c.d); e.type = c.d.stype === 'ODATA' ? 'OData' : c.d.stype || 'REST'; if (e.pol === 'auth' && c.d.policies.some(y => y.k === 'auth' && (y.oidc || {}).on)) e.pol = 'oidc'; }
+    const min = y => Math.floor(y.t / 6e4); const o = M.hush && L.slice(-30).find(y => min(y) === min(e) && EQUAL.every(k => (y[k] || '') === (e[k] || ''))); if (o) { o.n = (o.n || 1) + 1; o.ms += e.ms; o.tms += e.tms; } else L.push(e);
+    if (L.length > 800) L.splice(0, L.length - 800); saveSoon();
+  };
   const IPS = { curl: '198.51.100.24', 'mcp-inspector': '198.51.100.24', 'api-client': '203.0.113.17', agent: '192.0.2.40' }; M.IPS = IPS;
   const callerIp = (via, h) => String(h['x-forwarded-for'] || IPS[via] || IPS.curl).split(',')[0].trim();
   function gateway(host, method, path, q, body, headers, via) {
@@ -601,14 +614,14 @@
     const api = on.filter(a => a.type === 'API' && (path === base(a) || path.startsWith(base(a) + '/'))).sort((a, b) => base(b).length - base(a).length)[0];
     if (api) { const c = newCtx(api, base0); c.rest = path.slice(base(api).length) || '/'; Object.assign(c, matchOp(c.d, method, c.rest)); const co = c.d.cors || {}; const ch = co.on ? Object.assign({ 'access-control-allow-origin': co.origin || '*' }, co.expose ? { 'access-control-expose-headers': co.expose } : {}, co.cred ? { 'access-control-allow-credentials': 'true' } : {}) : {};
       if (method === 'OPTIONS' && co.on) return { status: 204, body: '', headers: Object.assign(ch, { 'access-control-allow-methods': co.methods || 'GET, POST', 'access-control-allow-headers': co.headers || '*', 'access-control-max-age': String(co.maxAge || 3600) }) };
-      return then(serveApi(c), r => { note(c, { kind: 'API', st: r.status, m: `${method} ${c.op ? c.op.path : c.rest}`, err: r.pol ? 'policy' : r.status >= 400 ? 'target' : '', pol: r.pol || '' }); emit('is-apicall', { name: api.name, m: method, path: c.rest, status: r.status, pol: r.pol || '', via, sub: (c.sub || {}).name || '' }); return Object.assign({}, r, { headers: Object.assign({}, r.headers || {}, ch), ms: c.ms }); }); }
+      return then(serveApi(c), r => { note(c, { kind: 'API', st: r.status, m: `${method} ${c.op ? c.op.path : c.rest}`, err: r.pol ? 'policy' : r.status >= 400 ? 'target' : '', pol: r.pol || '' }, r.body); emit('is-apicall', { name: api.name, m: method, path: c.rest, status: r.status, pol: r.pol || '', via, sub: (c.sub || {}).name || '' }); return Object.assign({}, r, { headers: Object.assign({}, r.headers || {}, ch), ms: c.ms }); }); }
     return { status: 404, body: { error: 'not_found', error_description: `No API or MCP server is deployed at ${path} on this virtual host.` } };
   }
   function mcpRequest(c) {
     // the policies count every HTTP request, also the GET for the event stream and the DELETE that ends a session
     if (c.method === 'GET' || c.method === 'DELETE') { c.op = null; c.rest = '/'; return runPolicies(c) || (c.method === 'DELETE' ? { status: 204, body: '' } : { status: 405, headers: { allow: 'POST' }, body: { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed. This server offers no event stream; send JSON-RPC requests with POST.' }, id: null } }); }
     let b = null; try { b = JSON.parse(c.text); } catch (e) { /* reported after the policies */ } const o = b && typeof b === 'object' && !Array.isArray(b) ? b : {}; const id = o.id === undefined ? null : o.id; c.op = null; c.rest = '/';
-    const end = (r, err) => { const kind = c.tool ? 'tool' : c.res ? 'resource' : c.prompt ? 'prompt' : ''; const st2 = r.status >= 400 ? r.status : c.tst || r.status; note(c, { kind: 'MCP', m: o.method || '', what: kind, tool: c.tool || c.res || c.prompt || (o.params || {}).name || '', st: st2, err: err ? 'policy' : st2 >= 400 ? 'target' : r.rpc ? 'protocol' : '', pol: r.pol || '' });
+    const end = (r, err) => { const kind = c.tool ? 'tool' : c.res ? 'resource' : c.prompt ? 'prompt' : ''; const st2 = r.status >= 400 ? r.status : c.tst || r.status; note(c, { kind: 'MCP', m: o.method || '', what: kind, tool: c.tool || c.res || c.prompt || (o.params || {}).name || '', st: st2, err: err ? 'policy' : st2 >= 400 ? 'target' : r.rpc ? 'protocol' : '', pol: r.pol || '' }, r.body);
       emit('is-gw', { name: c.a.name, status: r.status, m: o.method, tool: (o.params || {}).name || '', uri: (o.params || {}).uri || '', via: c.via, sub: (c.sub || {}).name || '', key: c.cid, pol: r.pol || '', ip: c.ip }); return Object.assign({}, r, { ms: c.ms }); };
     const pe = runPolicies(c); if (pe) return end(pe.status === 429 ? Object.assign({}, pe, { body: { jsonrpc: '2.0', id, error: { code: -32000, message: pe.body.error_description } } }) : pe, true);
     if (!b) return end({ status: 400, rpc: true, body: { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error: the body is not valid JSON' } } });

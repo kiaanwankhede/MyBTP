@@ -3,8 +3,9 @@
    details with Status / Properties / Logs / Attachments / Artifact Details, run steps and trace),
    Manage Integration Content (deployed artifacts, endpoints, log configuration, restart, undeploy),
    and an HTTP client (learning tool that stands in for Postman) to call deployed endpoints.
+   The Runtime select switches between Cloud Integration (integration flows) and the Integration Cell (API artifacts, MCP servers).
    Sources: SAP Help "Monitor", "Monitor Message Status Overview", "Monitor Message Processing", "Message Status",
-   "Message Processing Log", "Manage Integration Content", "Setting Log Levels", "Runtime Status", "Endpoint Visualization". */
+   "Message Processing Log", "Monitor APIs and MCP Servers", "Manage Integration Content", "Setting Log Levels", "Runtime Status", "Endpoint Visualization". */
 'use strict';
 (function () {
   const IS = window.IS; const H = IS.H; const I = IS.I;
@@ -21,46 +22,66 @@
   IS.fmtMs = ms;
   const M = (...p) => H('monitor', 'integrations', ...p);
 
+  /* ---------- runtimes ---------- */
+  const FLOW = 'Cloud Integration'; const CELL = 'Integration Cell'; const rts = () => [FLOW, ...(IS.mcp && IS.mcp.icStatus() === 'Active' ? [CELL] : [])];
+  const cell = () => UI().mrt === CELL && rts().length > 1; const onCell = a => a.type === 'API' || a.type === 'MCPServer';
+  // links set the runtime once: ?rt=cell, or the artifact they point to
+  const useRt = (q, a) => { if (UI().mrtKey === location.hash) return; UI().mrtKey = location.hash; if (q.rt || a) UI().mrt = q.rt === 'cell' || (a && onCell(a)) ? CELL : FLOW; };
+  const rtSel = () => `<div class="is-rt"><ui5-label show-colon>Runtime</ui5-label><ui5-select id="isRuntime">${rts().map(r => `<ui5-option ${(r === CELL) === cell() ? 'selected' : ''}>${r}</ui5-option>`).join('')}</ui5-select></div>`;
+  const wireRt = () => $('#isRuntime')?.addEventListener('change', e => { UI().mrt = e.target.selectedOption.textContent.trim(); UI().mpSel = null; UI().ciSel = null; render(); });
+  // the calls of API artifacts and MCP servers (the log of the gateway in is-mcp.js) as messages; equal calls of a load test are one message
+  const cellMsgs = () => (IS.st().mcpLog || []).slice().reverse().map(e => {
+    const a = IS.art(e.art); const n = e.n || 1; const dur = Math.round(e.ms / n); const t0 = e.t - dur; const own = Math.max(1, Math.round((e.ms - e.tms) / n)); const run = e.run || []; const fail = e.err === 'policy' ? run.length - 1 : -1; const at = i => Math.round(own * (i + 1) / (run.length + 2));
+    const steps = run.map((s, i) => ({ step: s, type: 'Policy or Step', ms: at(i), error: i === fail, id: 'r' + i }));
+    if (e.tv) steps.push({ step: `Call of ${e.tv}`, type: e.tt || 'Target', ms: at(run.length), error: e.err === 'target', id: 'tg', info: `Response time of the target: ${ms(Math.round(e.tms / n))}` });
+    steps.push({ step: 'Response to the caller', type: 'Response', ms: dur, error: !!e.err && !steps.some(s => s.error), id: 'rs', info: `Status ${e.st}` });
+    const trace = e.tr ? steps.map((s, i) => ({ step: s.step, id: s.id, before: { body: e.tr[i === steps.length - 1 ? 1 : 0], h: { 'content-type': 'application/json' }, p: {} } })) : [];
+    return { id: e.id, corr: e.corr || e.id, pred: e.corr || '', art: a ? a.aid : e.name, artId: e.art, artName: e.name, pkg: a ? (IS.pkg(a._pkg) || {}).name || '' : '', type: e.kind === 'MCP' ? 'MCP' : 'API', status: e.err ? 'Failed' : 'Completed', start: new Date(t0).toISOString(), end: new Date(e.t).toISOString(), dur, level: e.lv || 'Info',
+      sender: e.agent || 'Unidentified', receiver: e.tv || '', mtype: e.kind === 'MCP' && e.tool ? `${e.m} ${e.tool}` : e.m, appId: '', custom: '', err: e.err ? `${e.st}: ${e.msg || 'The call failed.'}` : '', steps, trace, chp: n > 1 ? [['Equal calls in this minute', String(n)]] : [], persist: [], att: [] };
+  });
+  const msgsAll = () => (cell() ? cellMsgs() : R().msgs);
+
   /* ---------- nav ---------- */
   IS.navMore = IS.navMore || [];
-  IS.navMore.push(items => { if (IS.active('ci')) items.push({ label: 'Monitor', icon: 'line-chart', children: [{ label: 'Integrations and APIs', href: M() }] }); });
+  IS.navMore.push(items => { if (IS.active('ci')) items.push({ label: 'Monitor', icon: 'vertical-bar-chart', children: [{ label: 'Integrations and APIs', href: M() }] }); });
 
   /* ---------- tiles ---------- */
   const defTiles = () => [{ id: 't1', title: 'All Artifacts', time: 'hour', status: 'All', type: 'All' }, { id: 't2', title: 'All Artifacts', time: 'hour', status: 'Failed', type: 'All' }, { id: 't3', title: 'All Artifacts', time: 'hour', status: 'Retry', type: 'All' }, { id: 't4', title: 'All Artifacts', time: 'hour', status: 'Completed', type: 'All' }];
   const tiles = () => { const s = R(); if (!s.monTiles) s.monTiles = defTiles(); return s.monTiles; };
   const ciTiles = () => { const s = R(); if (!s.ciTiles) s.ciTiles = [{ id: 'c1', status: 'All', type: 'All' }, { id: 'c2', status: 'Started', type: 'All' }, { id: 'c3', status: 'Error', type: 'All' }]; return s.ciTiles; };
-  const msgsIn = f => { const lim = Date.now() - ((TIMES.find(t => t[0] === f.time) || TIMES[1])[2]); const inT = m => f.time === 'custom' && f.from ? (t => t >= +f.from && t < +f.to)(Date.parse(m.start)) : Date.parse(m.end || m.start) >= lim; return R().msgs.filter(m => inT(m) && (f.status === 'All' || !f.status || m.status === f.status) && (!f.type || f.type === 'All' || m.type === f.type) && (!f.art || !f.art.length || f.art.includes(m.art)) && (!f.pkg || f.pkg === 'All' || m.pkg === f.pkg) && (!f.level || f.level === 'All' || m.level === f.level)); };
-  const deployed = () => IS.allArts().filter(a => a.rt);
+  const msgsIn = f => { const lim = Date.now() - ((TIMES.find(t => t[0] === f.time) || TIMES[1])[2]); const inT = m => f.time === 'custom' && f.from ? (t => t >= +f.from && t < +f.to)(Date.parse(m.start)) : Date.parse(m.end || m.start) >= lim; return msgsAll().filter(m => inT(m) && (f.status === 'All' || !f.status || m.status === f.status) && (!f.type || f.type === 'All' || m.type === f.type) && (!f.art || !f.art.length || f.art.includes(m.art)) && (!f.pkg || f.pkg === 'All' || m.pkg === f.pkg) && (!f.level || f.level === 'All' || m.level === f.level)); };
+  const deployed = () => IS.allArts().filter(a => a.rt && onCell(a) === cell());
   const ciCount = t => deployed().filter(a => (t.status === 'All' || (t.status === 'Error' ? a.rt.status === 'Error' : a.rt.status === t.status)) && (t.type === 'All' || a.type === t.type)).length;
   function tileEdit(t, list, kind) {
     form({ title: kind === 'msg' ? 'Edit Tile' : 'Edit Tile', size: 'sm', fields: kind === 'msg' ? [{ name: 'title', label: 'Title', value: t.title, req: true }, { name: 'time', label: 'Time', type: 'select', placeholder: false, value: t.time, options: TIMES.map(x => ({ v: x[0], l: x[1] })) }, { name: 'status', label: 'Status', type: 'select', placeholder: false, value: t.status, options: ['All', ...STATUSES] }, { name: 'type', label: 'Type', type: 'select', placeholder: false, value: t.type, options: ['All', 'Integration Flow', 'API', 'OData API', 'SOAP API', 'REST API'] }]
-      : [{ name: 'status', label: 'Status', type: 'select', placeholder: false, value: t.status, options: ['All', 'Started', 'Starting', 'Error', 'Stopping'] }, { name: 'type', label: 'Type', type: 'select', placeholder: false, value: t.type, options: ['All', 'IntegrationFlow', 'ValueMapping', 'ScriptCollection'].map(v => ({ v, l: v === 'All' ? 'All' : IS.TYPES[v][0] })) }],
+      : [{ name: 'status', label: 'Status', type: 'select', placeholder: false, value: t.status, options: ['All', 'Started', 'Starting', 'Error', 'Stopping'] }, { name: 'type', label: 'Type', type: 'select', placeholder: false, value: t.type, options: ['All', ...(cell() ? ['API', 'MCPServer'] : ['IntegrationFlow', 'ValueMapping', 'ScriptCollection'])].map(v => ({ v, l: v === 'All' ? 'All' : IS.TYPES[v][0] })) }],
       submit: 'OK', onSubmit: v => { Object.assign(t, v); if (!list.includes(t)) list.push(t); commit('Tile saved'); } });
   }
   const tileMenu = (el, t, list, kind) => showMenu(el, [{ label: 'Edit', icon: 'edit', fn: () => tileEdit(t, list, kind) }, { label: 'Delete', icon: 'delete', fn: () => { list.splice(list.indexOf(t), 1); commit('Tile deleted'); } }]);
 
   /* ---------- overview ---------- */
   function overview() {
-    const tl = tiles(); const ct = ciTiles();
+    useRt(qs()); const ic = cell(); const tl = tiles(); const ct = ciTiles();
     const T = (id, title, sub, num, foot, href, cls = '', menu = '') => `<a class="is-mtile ${cls}" ${href ? `href="${href}"` : ''} id="${id}">${menu}<div class="h"><b>${esc(title)}</b><span>${esc(sub)}</span></div><div class="n">${num === null ? '' : `<span>${num}</span>`}</div><div class="f">${foot}</div></a>`;
     const msgTile = t => { const n = msgsIn(t).length; return T('isMt-' + t.id, t.title, timeL(t.time), n, `${t.status === 'All' ? 'Messages' : esc(t.status)}`, M('messages') + `?t=${t.id}`, t.status === 'Failed' && n ? 'err' : '', `<ui5-button design="Transparent" icon="overflow" class="is-tmenu" data-cb="${cb(el => tileMenu(el, t, tl, 'msg'))}"></ui5-button>`); };
     const sec = (h, inner) => `<section class="is-msec"><h3>${esc(h)}</h3><div class="is-mtiles">${inner}</div></section>`;
     const icoTile = (id, title, icon, href, sub = '') => `<a class="is-mtile ico" href="${href}" id="${id}"><div class="h"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div><div class="n">${I(icon)}</div></a>`;
-    const html = `<div class="is-page"><div class="is-mhead"><ui5-breadcrumbs class="is-bc"><ui5-breadcrumbs-item>Overview</ui5-breadcrumbs-item></ui5-breadcrumbs><div class="is-rt"><ui5-label show-colon>Runtime</ui5-label><ui5-select id="isRuntime"><ui5-option selected>Cloud Integration</ui5-option></ui5-select></div></div>
-      <div class="is-mbody">${learn('The monitor shows what runs on your Cloud Integration tenant: processed messages, deployed artifacts, security material, stores and locks. Deploy an integration flow and send it a message (for example with the HTTP client on <b>Manage Integration Content</b>) to see message processing logs appear here.', 'docs')}
+    const html = `<div class="is-page"><div class="is-mhead"><ui5-breadcrumbs class="is-bc"><ui5-breadcrumbs-item>Overview</ui5-breadcrumbs-item></ui5-breadcrumbs>${rtSel()}</div>
+      <div class="is-mbody">${learn(ic ? 'The Integration Cell runs your API artifacts and MCP servers. Every call makes a message with its status, the policies that ran and the error text of a failed call. Set the log level of an artifact to <b>Trace</b> on <b>Manage Integration Content</b> to see the request and the response too. Charts of the same calls are on <b>Analyze</b>.' : 'The monitor shows what runs on your Cloud Integration tenant: processed messages, deployed artifacts, security material, stores and locks. Deploy an integration flow and send it a message (for example with the HTTP client on <b>Manage Integration Content</b>) to see message processing logs appear here.', 'docs')}
       ${sec('Monitoring Status Overview', T('isMtStatus', 'Message Status Overview', '', null, '', M('overview')))}
       ${sec('Monitor Message Processing', tl.map(msgTile).join('') + `<a class="is-mtile add" id="isMtAdd" data-cb="${cb(() => tileEdit({ id: uid('t'), title: 'All Artifacts', time: 'hour', status: 'All', type: 'All' }, tl, 'msg'))}">${I('add')}</a>`)}
       ${sec('Manage Integration Content', ct.map(t => T('isCt-' + t.id, t.status === 'All' ? 'All' : t.status, t.type === 'All' ? 'All Artifacts' : IS.TYPES[t.type][0], ciCount(t), 'Artifacts', M('content') + `?s=${t.status}`, t.status === 'Error' && ciCount(t) ? 'err' : '', `<ui5-button design="Transparent" icon="overflow" class="is-tmenu" data-cb="${cb(el => tileMenu(el, t, ct, 'ci'))}"></ui5-button>`)).join('') + `<a class="is-mtile add" data-cb="${cb(() => tileEdit({ id: uid('c'), status: 'All', type: 'All' }, ct, 'ci'))}">${I('add')}</a>`)}
-      ${sec('Manage Security', [['isMsSec', 'Security Material', 'shield', 'security', `${R().sec.length} Artifacts`], ['isMsKey', 'Keystore', 'key', 'keystore', `${IS.keys().length} Entries`], ['isMsPgp', 'PGP Keys', 'locked', 'pgp', ''], ['isMsAcc', 'Access Policies', 'visits', 'access', ''], ['isMsJdbc', 'JDBC Material', 'database', 'jdbc', ''], ['isMsRoles', 'User Roles', 'role', 'roles', ''], ['isMsConn', 'Connectivity Tests', 'connected', 'connectivity', '']].map(([id, t, ic, p, sub]) => icoTile(id, t, ic, M(p), sub)).join(''))}
-      ${sec('Manage Stores', [['isSsDs', 'Data Stores', 'database', 'datastores', `${Object.keys(R().ds).length} Data Stores`], ['isSsVar', 'Variables', 'number-sign', 'variables', `${Object.keys(R().vars).length} Variables`], ['isSsMq', 'Message Queues', 'list', 'queues', IS.mqOn() ? `${Object.keys(R().queues).length} Queues` : ''], ['isSsNr', 'Number Ranges', 'number-sign', 'numberranges', `${R().nr.length} Number Ranges`]].map(([id, t, ic, p, sub]) => icoTile(id, t, ic, M(p), sub)).join(''))}
-      ${sec('Access Logs', icoTile('isAlSys', 'System Log Files', 'document-text', M('logs')))}
-      ${sec('Manage Locks', icoTile('isLkMsg', 'Message Locks', 'locked', M('msglocks'), `${R().locks.length} Locks`) + icoTile('isLkArt', 'Designtime Artifact Locks', 'locked', M('artlocks'), `${IS.artLocks().length} Locks`))}</div></div>`;
-    return { title: 'Monitor', cls: 'is-monp', html };
+      ${sec('Manage Security', [['isMsSec', 'Security Material', 'shield', 'security', `${R().sec.length} Artifacts`], ['isMsKey', 'Keystore', 'key', 'keystore', `${IS.keys().length} Entries`], ['isMsPgp', 'PGP Keys', 'locked', 'pgp', ''], ['isMsAcc', 'Access Policies', 'visits', 'access', ''], ['isMsJdbc', 'JDBC Material', 'database', 'jdbc', ''], ['isMsRoles', 'User Roles', 'role', 'roles', ''], ['isMsConn', 'Connectivity Tests', 'connected', 'connectivity', '']].filter(x => !ic || ['isMsSec', 'isMsKey', 'isMsRoles'].includes(x[0])).map(([id, t, ic, p, sub]) => icoTile(id, t, ic, M(p), sub)).join(''))}
+      ${ic ? '' : sec('Manage Stores', [['isSsDs', 'Data Stores', 'database', 'datastores', `${Object.keys(R().ds).length} Data Stores`], ['isSsVar', 'Variables', 'number-sign', 'variables', `${Object.keys(R().vars).length} Variables`], ['isSsMq', 'Message Queues', 'list', 'queues', IS.mqOn() ? `${Object.keys(R().queues).length} Queues` : ''], ['isSsNr', 'Number Ranges', 'number-sign', 'numberranges', `${R().nr.length} Number Ranges`]].map(([id, t, ic, p, sub]) => icoTile(id, t, ic, M(p), sub)).join(''))}
+      ${ic ? '' : sec('Access Logs', icoTile('isAlSys', 'System Log Files', 'document-text', M('logs')))}
+      ${sec('Manage Locks', (ic ? '' : icoTile('isLkMsg', 'Message Locks', 'locked', M('msglocks'), `${R().locks.length} Locks`)) + icoTile('isLkArt', 'Designtime Artifact Locks', 'locked', M('artlocks'), `${IS.artLocks().length} Locks`))}</div></div>`;
+    return { title: 'Monitor', cls: 'is-monp', html, after: wireRt };
   }
   IS.artLocks = () => { const u = IS.ui; const out = []; if (u.ifEdit) { const a = IS.art(u.ifEdit); if (a) out.push({ art: a, by: IS.me(), at: u.ifEditAt || now(), kind: IS.TYPES[a.type][0] }); } if (u.pkgEdit) { const p = IS.pkg(u.pkgEdit); if (p) out.push({ art: { name: p.name, aid: p.tech }, by: IS.me(), at: now(), kind: 'Package' }); } if (u.artEdit) { const a = IS.art(u.artEdit); if (a) out.push({ art: a, by: IS.me(), at: now(), kind: IS.TYPES[a.type][0] }); } return out; };
 
   /* ---------- message status overview ---------- */
   function statusOverview() {
+    useRt(qs());
     const f = UI().mso = UI().mso || { by: 'Artifacts', time: 'hour', cols: ['Completed', 'Failed', 'Retry', 'Escalated', 'Processing'], q: '' };
     const list = msgsIn({ time: f.time, status: 'All' });
     const keyOf = m => f.by === 'Sender' ? m.sender || '(none)' : f.by === 'Receiver' ? m.receiver || '(none)' : f.by === 'Application Message Type' ? m.mtype || '(none)' : m.artName;
@@ -68,7 +89,7 @@
     const rows = Object.entries(groups).filter(([k]) => !f.q || k.toLowerCase().includes(f.q.toLowerCase())).sort((a, b) => b[1].length - a[1].length);
     const cnt = (arr, s) => arr.filter(m => m.status === s).length;
     const link = (k, s, n) => n ? `<a href="${M('messages')}?st=${encodeURIComponent(s)}&time=${f.time}${f.by === 'Artifacts' || f.by === 'Integration Flows' ? `&art=${encodeURIComponent((list.find(m => m.artName === k) || {}).art || '')}` : ''}">${n}</a>` : '0';
-    const html = `<div class="is-page"><div class="is-mhead"><ui5-breadcrumbs class="is-bc"><ui5-breadcrumbs-item href="${M()}">Overview</ui5-breadcrumbs-item><ui5-breadcrumbs-item>Message Status Overview</ui5-breadcrumbs-item></ui5-breadcrumbs><h1>Message Status Overview</h1></div>
+    const html = `<div class="is-page"><div class="is-mhead"><ui5-breadcrumbs class="is-bc"><ui5-breadcrumbs-item href="${M()}">Overview</ui5-breadcrumbs-item><ui5-breadcrumbs-item>Message Status Overview</ui5-breadcrumbs-item></ui5-breadcrumbs><h1>Message Status Overview</h1>${rtSel()}</div>
       <div class="is-fbar"><div><ui5-label show-colon>Overview By</ui5-label><ui5-select id="isMsoBy">${['Artifacts', 'Integration Flows', 'OData APIs', 'SOAP APIs', 'REST APIs', 'Application Message Type', 'Sender', 'Receiver'].map(o => `<ui5-option ${o === f.by ? 'selected' : ''}>${o}</ui5-option>`).join('')}</ui5-select></div>
         <div><ui5-label show-colon>Time</ui5-label><ui5-select id="isMsoTime">${TIMES.map(t => `<ui5-option value="${t[0]}" ${t[0] === f.time ? 'selected' : ''}>${t[1]}</ui5-option>`).join('')}</ui5-select></div>
         <div><ui5-label show-colon>Status</ui5-label><ui5-multi-combobox id="isMsoCols">${STATUSES.map(s => `<ui5-mcb-item text="${s}" ${f.cols.includes(s) ? 'selected' : ''}></ui5-mcb-item>`).join('')}</ui5-multi-combobox></div></div>
@@ -78,6 +99,7 @@
         ${rows.map(([k, arr]) => { const a = IS.art(arr[0].art); return `<tr><td>${esc(k)}</td>${f.by.includes('Artifact') || f.by.includes('Integration') ? `<td>${a && a.rt ? esc(a.rt.ver) : ''}</td>` : ''}<td class="num">${arr.length}</td>${f.cols.map(s => `<td class="num">${link(k, s, cnt(arr, s))}</td>`).join('')}</tr>`; }).join('')}</table>
         ${!list.length ? `<div class="is-empty">No messages in the selected time frame.</div>` : ''}</div></div>`;
     return { title: 'Message Status Overview', cls: 'is-monp', html, after: () => {
+      wireRt();
       $('#isMsoBy')?.addEventListener('change', e => { f.by = e.target.selectedOption.textContent.trim(); render(); });
       $('#isMsoTime')?.addEventListener('change', e => { f.time = e.target.selectedOption.value; render(); });
       $('#isMsoCols')?.addEventListener('selection-change', e => { f.cols = STATUSES.filter(s => e.detail.items.some(i => i.text === s)); render(); });
@@ -87,7 +109,7 @@
   /* ---------- monitor message processing ---------- */
   function qs() { const q = (location.hash.split('?')[1] || ''); return Object.fromEntries(q.split('&').filter(Boolean).map(p => p.split('=').map(decodeURIComponent))); }
   function messages(ctx) {
-    const q = qs(); const key = location.hash;
+    const q = qs(); const key = location.hash; useRt(q, q.art && IS.art(q.art)); const all = msgsAll();
     if (UI().mpfKey !== key) { // filters from the tile or link the user came from
       const t = tiles().find(z => z.id === q.t); UI().mpfKey = key;
       UI().mpf = { time: q.time || (t && t.time) || 'hour', status: q.st || (t && t.status) || 'All', type: (t && t.type) || 'All', pkg: 'All', art: q.art ? [q.art] : [], level: 'All', id: q.id || '' };
@@ -95,11 +117,11 @@
       UI().mpa = Object.assign({}, UI().mpf); UI().mpSel = q.m || null; UI().mpPage = 1;
     }
     const f = UI().mpf; const A = UI().mpa; const showBar = UI().mpBar !== false;
-    let list = msgsIn2(A); if (A.id) list = R().msgs.filter(m => [m.id, m.corr, m.appId].includes(A.id.trim()));
+    let list = msgsIn2(A); if (A.id) list = all.filter(m => [m.id, m.corr, m.appId].includes(A.id.trim()));
     const per = 50; const pages = Math.max(1, Math.ceil(list.length / per)); const pg = Math.min(UI().mpPage || 1, pages); const shown = list.slice((pg - 1) * per, pg * per);
-    const sel = UI().mpSel && R().msgs.find(m => m.id === UI().mpSel);
-    const arts = [...new Set(R().msgs.map(m => m.art))].map(id => ({ id, name: (R().msgs.find(m => m.art === id) || {}).artName }));
-    const pkgsL = [...new Set(R().msgs.map(m => m.pkg).filter(Boolean))];
+    const sel = UI().mpSel && all.find(m => m.id === UI().mpSel);
+    const arts = [...new Set(all.map(m => m.art))].map(id => ({ id, name: (all.find(m => m.art === id) || {}).artName }));
+    const pkgsL = [...new Set(all.map(m => m.pkg).filter(Boolean))];
     const lim = Date.now() - (TIMES.find(t => t[0] === A.time) || TIMES[1])[2];
     const bar = `<div class="is-fbar" id="isMpBar"><div class="w2"><ui5-input id="isMpId" placeholder="Message, Correlation or Application Message ID" value="${esc(f.id)}" show-clear-icon><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>
       <div><ui5-label required show-colon>Time</ui5-label><ui5-select id="isMpTime">${TIMES.map(t => `<ui5-option value="${t[0]}" ${t[0] === f.time ? 'selected' : ''}>${t[1]}</ui5-option>`).join('')}${f.time === 'custom' && f.from ? `<ui5-option value="custom" selected>${esc(IS.rangeText ? IS.rangeText(f.from, f.to) : 'Custom')}</ui5-option>` : ''}</ui5-select></div>
@@ -107,19 +129,19 @@
       <div><ui5-label required show-colon>Type</ui5-label><ui5-select id="isMpType">${['All', 'Integration Flow', 'API', 'MCP', 'OData API', 'SOAP API', 'REST API'].map(s => `<ui5-option ${s === f.type ? 'selected' : ''}>${s}</ui5-option>`).join('')}</ui5-select></div>
       <div><ui5-label required show-colon>Package</ui5-label><ui5-select id="isMpPkg"><ui5-option ${f.pkg === 'All' ? 'selected' : ''}>All</ui5-option>${pkgsL.map(s => `<ui5-option ${s === f.pkg ? 'selected' : ''}>${esc(s)}</ui5-option>`).join('')}</ui5-select></div>
       <div><ui5-label required show-colon>Artifacts</ui5-label><ui5-multi-combobox id="isMpArt" placeholder="All">${arts.map(a => `<ui5-mcb-item text="${esc(a.name)}" data-id="${esc(a.id)}" ${f.art.includes(a.id) ? 'selected' : ''}></ui5-mcb-item>`).join('')}</ui5-multi-combobox></div>
-      <div><ui5-label show-colon>Log Level</ui5-label><ui5-select id="isMpLevel">${['All', 'None', 'Info', 'Debug', 'Trace'].map(s => `<ui5-option ${s === f.level ? 'selected' : ''}>${s}</ui5-option>`).join('')}</ui5-select></div></div>`;
+      <div><ui5-label show-colon>Log Level</ui5-label><ui5-select id="isMpLevel">${['All', 'None', 'Info', 'Error', 'Debug', 'Trace'].map(s => `<ui5-option ${s === f.level ? 'selected' : ''}>${s}</ui5-option>`).join('')}</ui5-select></div></div>`;
     const tbl = `<div class="is-card is-mplist"><div class="is-ctb"><h3>Messages (${list.length})</h3><span class="grow"></span>${pages > 1 ? `<ui5-button design="Transparent" icon="close-command-field" ${pg === 1 ? 'disabled' : ''} data-cb="${cb(() => { UI().mpPage = 1; render(); })}"></ui5-button><ui5-button design="Transparent" icon="navigation-left-arrow" ${pg === 1 ? 'disabled' : ''} data-cb="${cb(() => { UI().mpPage = pg - 1; render(); })}"></ui5-button><span class="is-pgr">${pg} / ${pages}</span><ui5-button design="Transparent" icon="navigation-right-arrow" ${pg === pages ? 'disabled' : ''} data-cb="${cb(() => { UI().mpPage = pg + 1; render(); })}"></ui5-button><ui5-button design="Transparent" icon="open-command-field" ${pg === pages ? 'disabled' : ''} data-cb="${cb(() => { UI().mpPage = pages; render(); })}"></ui5-button>` : ''}<ui5-button design="Transparent" icon="refresh" tooltip="Refresh" id="isMpRefresh" data-cb="${cb(() => render())}"></ui5-button><ui5-button design="Transparent" icon="action-settings" tooltip="Table Settings" id="isMpCols" data-cb="${cb(colsDlg)}"></ui5-button></div>
       ${A.id ? '' : `<div class="is-range">${A.time === 'custom' && A.from ? `${fmtDate(new Date(+A.from).toISOString())} - ${fmtDate(new Date(+A.to).toISOString())}` : `${fmtDate(new Date(lim).toISOString())} - ${fmtDate(now())}`}</div>`}
       ${list.length ? `<table class="is-tbl" id="isMpTbl"><tr><th>Artifact Name</th><th>Status</th>${sel ? '' : cols().map(c => `<th>${c}</th>`).join('')}<th></th></tr>
       ${shown.map(m => `<tr class="is-row ${sel && sel.id === m.id ? 'on' : ''}" data-mid="${m.id}"><td><b>${esc(m.artName)}</b>${sel ? `<div class="muted small">${fmtDate(m.end)}</div>` : ''}</td><td>${stTxt(m.status)}${sel ? `<div class="muted small">${ms(m.dur)}</div>` : ''}</td>${sel ? '' : cols().map(c => `<td>${colVal(m, c)}</td>`).join('')}<td class="chev">${I('slim-arrow-right')}</td></tr>`).join('')}</table>`
-        : `<div class="is-empty">${illus('NoData', 'No messages', A.id ? 'No message has this ID.' : 'No messages were processed in the selected time frame. Deploy an integration flow and send it a message.')}</div>`}</div>`;
+        : `<div class="is-empty">${illus('NoData', 'No messages', A.id ? 'No message has this ID.' : 'No messages were processed in the selected time frame. ' + (cell() ? 'Call a deployed API or MCP server.' : 'Deploy an integration flow and send it a message.'))}</div>`}</div>`;
     const html = `<div class="is-page"><div class="is-mhead"><ui5-breadcrumbs class="is-bc"><ui5-breadcrumbs-item href="${M()}">Overview</ui5-breadcrumbs-item><ui5-breadcrumbs-item>Monitor Message Processing</ui5-breadcrumbs-item></ui5-breadcrumbs>
       <div class="is-mha"><a href="${M('overview')}" class="is-lnk">Message Status Overview</a>${B(showBar ? 'Hide Filter Bar' : 'Show Filter Bar', () => { UI().mpBar = !showBar; render(); }, 'Transparent', 'id="isMpBarT"')}${B('Filters', filtersDlg, 'Transparent', 'id="isMpFilters"')}${B('Go', () => { readBar(); UI().mpa = Object.assign({}, f); UI().mpPage = 1; UI().mpSel = null; render(); }, 'Emphasized', 'id="isMpGo"')}</div>
-      <h1>Monitor Message Processing</h1><div class="is-rt"><ui5-label show-colon>Runtime</ui5-label><ui5-select><ui5-option selected>Cloud Integration</ui5-option></ui5-select></div></div>
+      <h1>Monitor Message Processing</h1>${rtSel()}</div>
       ${showBar ? bar : ''}<div class="is-md ${sel ? 'split' : ''}">${tbl}${sel ? detail(sel) : ''}</div></div>`;
     function readBar() { const g = id => $(id); if (!g('#isMpTime')) return; f.time = g('#isMpTime').selectedOption.value; f.status = g('#isMpStatus').selectedOption.textContent.trim(); f.type = g('#isMpType').selectedOption.textContent.trim(); f.pkg = g('#isMpPkg').selectedOption.textContent.trim(); f.level = g('#isMpLevel').selectedOption.textContent.trim(); f.art = [...g('#isMpArt').querySelectorAll('ui5-mcb-item')].filter(i => i.selected).map(i => i.dataset.id); f.id = g('#isMpId').value.trim(); }
     return { title: 'Monitor Message Processing', cls: 'is-monp', html, after: () => {
-      $$('#isMpTbl tr[data-mid]').forEach(r => r.addEventListener('click', () => { UI().mpSel = r.dataset.mid; UI().mpTab = 'status'; render(); }));
+      wireRt(); $$('#isMpTbl tr[data-mid]').forEach(r => r.addEventListener('click', () => { UI().mpSel = r.dataset.mid; UI().mpTab = 'status'; render(); }));
       $('#isMpId')?.addEventListener('keydown', e => { if (e.key === 'Enter') $('#isMpGo').click(); });
       wireDetail(sel); } };
   }
@@ -169,39 +191,39 @@
 
   /* ---------- manage integration content ---------- */
   function content() {
-    const q = qs(); if (UI().ciKey !== location.hash) { UI().ciKey = location.hash; UI().ciStatus = q.s || 'All'; if (q.a) UI().ciSel = q.a; }
+    const q = qs(); useRt(q, q.a && IS.art(q.a)); if (UI().ciKey !== location.hash) { UI().ciKey = location.hash; UI().ciStatus = q.s || 'All'; if (q.a) UI().ciSel = q.a; }
     const fq = (UI().ciQ || '').toLowerCase(); const fs = UI().ciStatus || 'All';
     const list = deployed().filter(a => (fs === 'All' || a.rt.status === fs) && (!fq || (a.name + ' ' + a.aid).toLowerCase().includes(fq)));
     const sel = list.find(a => a.id === UI().ciSel) || list[0];
-    const det = sel ? ciDetail(sel) : `<div class="is-card is-mpdet">${illus('NoData', 'No deployed artifacts', 'Deploy an integration flow from Design › Integrations and APIs.')}</div>`;
-    const html = `<div class="is-page"><div class="is-mhead"><ui5-breadcrumbs class="is-bc"><ui5-breadcrumbs-item href="${M()}">Overview</ui5-breadcrumbs-item><ui5-breadcrumbs-item>Manage Integration Content</ui5-breadcrumbs-item></ui5-breadcrumbs><h1>Manage Integration Content</h1><div class="is-rt"><ui5-label show-colon>Runtime</ui5-label><ui5-select><ui5-option selected>Cloud Integration</ui5-option></ui5-select></div></div>
+    const det = sel ? ciDetail(sel) : `<div class="is-card is-mpdet">${illus('NoData', 'No deployed artifacts', `Deploy an ${cell() ? 'API or an MCP server' : 'integration flow'} from Design › Integrations and APIs.`)}</div>`;
+    const html = `<div class="is-page"><div class="is-mhead"><ui5-breadcrumbs class="is-bc"><ui5-breadcrumbs-item href="${M()}">Overview</ui5-breadcrumbs-item><ui5-breadcrumbs-item>Manage Integration Content</ui5-breadcrumbs-item></ui5-breadcrumbs><h1>Manage Integration Content</h1>${rtSel()}</div>
       <div class="is-md split"><div class="is-card is-mplist"><div class="is-ctb"><h3>Artifacts (${list.length})</h3><span class="grow"></span><ui5-input id="isCiQ" class="is-search" placeholder="Name or ID" value="${esc(UI().ciQ || '')}" show-clear-icon><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input><ui5-button design="Transparent" icon="action-settings" tooltip="Table Settings" data-cb="${cb(() => form({ title: 'Table Settings', size: 'sm', fields: [{ name: 's', label: 'Status', type: 'select', placeholder: false, value: fs, options: ['All', 'Started', 'Starting', 'Error', 'Stopping'] }], submit: 'OK', onSubmit: v => { UI().ciStatus = v.s; render(); } }))}"></ui5-button></div>
         <table class="is-tbl" id="isCiTbl"><tr><th>Name</th><th>Status</th></tr>${list.map(a => `<tr class="is-row ${sel && sel.id === a.id ? 'on' : ''}" data-aid="${a.id}"><td><b>${esc(a.name)}</b><div class="muted small">${IS.TYPES[a.type][0]}</div></td><td>${rtStatus(a)}</td></tr>`).join('')}</table></div>${det}</div></div>`;
     return { title: 'Manage Integration Content', cls: 'is-monp', html, after: () => {
-      $$('#isCiTbl tr[data-aid]').forEach(r => r.addEventListener('click', () => { UI().ciSel = r.dataset.aid; render(); }));
+      wireRt(); $$('#isCiTbl tr[data-aid]').forEach(r => r.addEventListener('click', () => { UI().ciSel = r.dataset.aid; render(); }));
       $('#isCiQ')?.addEventListener('input', e => { UI().ciQ = e.target.value; clearTimeout(e.target._t); e.target._t = setTimeout(() => { render(); $('#isCiQ')?.focus(); }, 350); });
       $('#isCiLevel')?.addEventListener('change', e => { const v = e.target.selectedOption.textContent.trim(); setLevel(sel, v); }); } };
   }
   const rtStatus = a => `<span class="is-st ${a.rt.status === 'Started' ? 'Positive' : a.rt.status === 'Error' ? 'Negative' : 'Information'}">${a.rt.status === 'Started' ? I('sys-enter-2') : a.rt.status === 'Error' ? I('error') : I('pending')} ${esc(a.rt.status)}</span>`;
   function setLevel(a, v) {
     if (v === 'Trace') { a.rt.logBefore = a.rt.log && a.rt.log !== 'Trace' ? a.rt.log : 'Info'; a.rt.traceUntil = new Date(Date.now() + 600000).toISOString(); } else a.rt.traceUntil = null;
-    a.rt.log = v; commit(v === 'Trace' ? 'Log level set to Trace for 10 minutes' : `Log level set to ${v}`);
+    a.rt.log = v; if (window.PR) PR.emit('is-loglevel', { name: a.name, type: a.type, level: v }); commit(v === 'Trace' ? 'Log level set to Trace for 10 minutes' : `Log level set to ${v}`);
   }
   function ciDetail(a) {
-    const r = a.rt; const p = IS.pkg(a._pkg) || {}; const isIf = a.type === 'IntegrationFlow';
-    const eps = isIf ? endpoints(a) : [];
+    const r = a.rt; const p = IS.pkg(a._pkg) || {}; const isIf = a.type === 'IntegrationFlow'; const ic = onCell(a);
+    const eps = isIf ? endpoints(a) : ic && a.data.source !== 'reusable' ? [{ ad: 'HTTP', url: IS.mcp.urlOf(a, true) }] : [];
     const acts = B('Restart', () => { r.status = 'Starting'; commit('Restart triggered'); setTimeout(() => { if (a.rt) { a.rt.status = 'Started'; save(); render(); } }, 2500); }, 'Transparent', 'id="isCiRestart"')
       + B('Undeploy', () => confirmDlg('Confirmation', `Do you want to undeploy the artifact <b>${esc(a.name)}</b>?${R().msgs.some(m => m.art === a.aid && m.status === 'Processing') ? ' Messages that are still processing are completed first (up to 1 minute).' : ''}`, () => { a.rt = null; UI().ciSel = null; commit('Undeployment triggered'); }, 'Yes', true), 'Transparent', 'id="isCiUndeploy"')
       + B('Download', () => { const blob = new Blob([JSON.stringify({ kind: 'DeployedArtifact', art: { name: a.name, aid: a.aid, type: a.type, version: r.ver, model: r.snap } }, null, 2)], { type: 'application/json' }); const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = a.aid + '.json'; l.click(); toast('Download started'); }, 'Transparent', 'id="isCiDownload"')
-      + `<ui5-button design="Transparent" icon="overflow" id="isCiMore" data-cb="${cb(el => showMenu(el, [{ label: 'Navigate to Artifact Editor', icon: 'edit', fn: () => go(H('design', 'integrations', a._pkg, 'art', a.id)) }, { label: 'Monitor Message Processing', icon: 'line-chart', fn: () => go(M('messages') + '?art=' + encodeURIComponent(a.aid) + '&time=day') }]))}"></ui5-button>`;
+      + `<ui5-button design="Transparent" icon="overflow" id="isCiMore" data-cb="${cb(el => showMenu(el, [{ label: 'Navigate to Artifact Editor', icon: 'edit', fn: () => go(H('design', 'integrations', a._pkg, 'art', a.id)) }, { label: 'Monitor Message Processing', icon: 'line-chart', fn: () => go(M('messages') + '?art=' + encodeURIComponent(a.aid) + '&time=day' + (ic ? '&rt=cell' : '')) }]))}"></ui5-button>`;
     const trLeft = r.traceUntil ? Math.max(0, Math.round((Date.parse(r.traceUntil) - Date.now()) / 60000)) : 0;
     return `<div class="is-card is-mpdet" id="isCiDet"><div class="is-dh"><div><h2>${esc(a.name)}</h2><div class="muted">${IS.TYPES[a.type][0]}</div></div><span class="grow"></span>${acts}</div>
       ${kv([['Deployed On', fmtDate(r.at)], ['Deployed By', esc(r.by)], ['Version', esc(r.ver)], ['ID', esc(a.aid)], ['Package', esc(p.name || '')], ...(p.mode === 'Configure-only' ? [['Mode', 'Configure-only']] : [])])}
-      ${isIf ? `<h4>Endpoints</h4>${eps.length ? `<table class="is-tbl" id="isCiEps"><tr><th>Adapter</th><th>URL</th><th></th></tr>${eps.map(e => `<tr><td>${esc(e.ad)}</td><td class="mono">${esc(e.url)}</td><td class="nw"><ui5-button design="Transparent" icon="copy" tooltip="Copy" data-cb="${cb(() => copy(e.url))}"></ui5-button>${e.http ? `<ui5-button design="Transparent" icon="paper-plane" tooltip="Send a test message (HTTP client)" class="isCiSend" data-cb="${cb(() => IS.httpClient(e.url))}"></ui5-button>` : ''}</td></tr>`).join('')}</table>` : '<p class="muted">This artifact exposes no endpoints (for example, it starts with a timer or polls a server).</p>'}` : ''}
-      <h4>Status Details</h4>${r.status === 'Started' ? `<ui5-message-strip design="Positive" hide-close-button>The ${IS.TYPES[a.type][0].toLowerCase()} is deployed successfully.</ui5-message-strip>` : r.status === 'Error' ? `<ui5-message-strip design="Negative" hide-close-button>${esc(r.err || 'The artifact could not be started.')}</ui5-message-strip>` : `<ui5-message-strip design="Information" hide-close-button>The artifact is ${esc(r.status.toLowerCase())}.</ui5-message-strip>`}
-      ${isIf ? `<p class="muted small">Polling information: ${Object.values(r.snap.nodes).some(n => n.t === 'timer') ? `Timer start event; last run ${r.lastTimer ? fmtDate(r.lastTimer) : 'not yet'}` : 'Not applicable'}</p>
-      <h4>Log Configuration</h4><div class="is-fr2"><ui5-label show-colon>Log Level</ui5-label><ui5-select id="isCiLevel">${['None', 'Info', 'Debug', 'Trace'].map(l => `<ui5-option ${l === (r.log || 'Info') ? 'selected' : ''}>${l}</ui5-option>`).join('')}</ui5-select>${r.log === 'Trace' ? `<span class="muted small">Trace is active for about ${trLeft} more minute${trLeft === 1 ? '' : 's'}; then the log level returns to ${esc(r.logBefore || 'Info')}.</span>` : ''}</div>
-      <p class="muted small">None: only the status. Info: status and errors (default). Debug: steps of the processing run. Trace: steps and the message content at each step, for 10 minutes.</p>` : ''}</div>`;
+      ${isIf || ic ? `<h4>Endpoints</h4>${eps.length ? `<table class="is-tbl" id="isCiEps"><tr><th>Adapter</th><th>URL</th><th></th></tr>${eps.map(e => `<tr><td>${esc(e.ad)}</td><td class="mono">${esc(e.url)}</td><td class="nw"><ui5-button design="Transparent" icon="copy" tooltip="Copy" data-cb="${cb(() => copy(e.url))}"></ui5-button>${e.http ? `<ui5-button design="Transparent" icon="paper-plane" tooltip="Send a test message (HTTP client)" class="isCiSend" data-cb="${cb(() => IS.httpClient(e.url))}"></ui5-button>` : ''}</td></tr>`).join('')}</table>` : `<p class="muted">${ic ? 'A reusable API has no endpoint: other APIs call it.' : 'This artifact exposes no endpoints (for example, it starts with a timer or polls a server).'}</p>`}` : ''}
+      <h4>Status Details</h4>${r.status === 'Started' ? `<ui5-message-strip design="Positive" hide-close-button>The ${ic ? IS.TYPES[a.type][0].replace('Server', 'server') : IS.TYPES[a.type][0].toLowerCase()} is deployed successfully.</ui5-message-strip>` : r.status === 'Error' ? `<ui5-message-strip design="Negative" hide-close-button>${esc(r.err || 'The artifact could not be started.')}</ui5-message-strip>` : `<ui5-message-strip design="Information" hide-close-button>The artifact is ${esc(r.status.toLowerCase())}.</ui5-message-strip>`}
+      ${isIf ? `<p class="muted small">Polling information: ${Object.values(r.snap.nodes).some(n => n.t === 'timer') ? `Timer start event; last run ${r.lastTimer ? fmtDate(r.lastTimer) : 'not yet'}` : 'Not applicable'}</p>` : ''}${isIf || ic ? `
+      <h4>Log Configuration</h4><div class="is-fr2"><ui5-label show-colon>Log Level</ui5-label><ui5-select id="isCiLevel">${(ic ? ['None', 'Info', 'Error', 'Debug', 'Trace'] : ['None', 'Info', 'Debug', 'Trace']).map(l => `<ui5-option ${l === (r.log || 'Info') ? 'selected' : ''}>${l}</ui5-option>`).join('')}</ui5-select>${r.log === 'Trace' ? `<span class="muted small">Trace is active for about ${trLeft} more minute${trLeft === 1 ? '' : 's'}; then the log level returns to ${esc(r.logBefore || 'Info')}.</span>` : ''}</div>
+      <p class="muted small">${ic ? 'The level also decides what Analyze can show. None: nothing is recorded. Info: every call (default). Error: only failed calls. Debug: every call with its steps. Trace: also the request and the response, for 10 minutes.' : 'None: only the status. Info: status and errors (default). Debug: steps of the processing run. Trace: steps and the message content at each step, for 10 minutes.'}</p>` : ''}</div>`;
   }
   function endpoints(a) {
     const m = a.rt.snap; const out = [];

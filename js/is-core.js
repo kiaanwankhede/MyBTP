@@ -49,6 +49,7 @@
   IS.recent = (kind, name, href) => { const r = IS.st().recent; const i = r.findIndex(x => x.href === href); if (i >= 0) r.splice(i, 1); r.unshift({ kind, name, href, at: now() }); r.length = Math.min(r.length, 8); };
 
   /* ---------- shell ---------- */
+  const ORDER = ['Home', 'Discover', 'Design', 'Test', 'Configure', 'Monitor', 'Analyze', 'Engage', 'Inspect', 'Settings'];
   function nav() {
     const ci = IS.active('ci'); const items = [{ label: 'Home', icon: 'home', href: H('home') }];
     if (ci) {
@@ -56,7 +57,7 @@
       items.push({ label: 'Design', icon: 'edit', children: [{ label: 'Integrations and APIs', href: H('design', 'integrations') }] });
     }
     (IS.navMore || []).forEach(f => f(items));
-    return items;
+    const at = x => (ORDER.indexOf(x.label) + 1 || 99); return items.sort((a, b) => at(a) - at(b)); // every file adds its items, SAP's order is fixed
   }
   const NEWS = [
     ['Edge Integration Cell', 'Run integration flows and APIs in your own Kubernetes cluster while designing them in the cloud.'],
