@@ -6,7 +6,8 @@ const FakeLLM = {
     const raw = String(prompt || ''); const p = raw.toLowerCase(); const sys = String(opt.system || '');
     const m = opt.model ? model(opt.model) : null; const mName = m ? m.label : 'the model'; const prov = m ? m.provider : '';
     let out;
-    const scoped = /outside (your|its|my) scope|only (answer|respond)|tour guid/i.test(sys);
+    // the tour guide scope; other topics are handled in fakellm-pe.js ("only respond with JSON" is no topic)
+    const scoped = /tour guid/i.test(sys) || (/outside (your|its|my) scope|only (answer|respond)/i.test(sys) && /(tour|travel|touris|trip)/i.test(sys));
     const about = ((raw.match(/(?:tell me about|what about|describe|information on)\s+(.{2,60}?)\s*[?.!]*\s*$/i) || [])[1] || '').trim();
     const aboutPlace = !!about && FakeLLM.PLACES.test(about.replace(/^the\s+/i, ''));
     const travel = (/(travel|touris|tour\b|trip|visit|days in|itinerary|kyoto|paris|goa|delhi|india|city|beach|hotel|flight)/.test(p) || aboutPlace) && !/(tax|stock|share price|salary|loan|crypto|politic|election|python|code|sql|invoice|accounting)/.test(p);

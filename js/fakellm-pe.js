@@ -1,0 +1,251 @@
+/* Prompt engineering behaviour of the practice model (FakeLLM), for the Practice track "Prompt engineering":
+   - a system message that keeps the model to one topic: questions outside it are refused, questions inside it are
+     answered from the facts the system message gives (a policy text, for example);
+   - labels: "classify into A, B, C, D", with few-shot examples (user and assistant messages) the model answers with
+     the label alone, without them it explains its choice;
+   - JSON asked in the system message: keys from an example, from the words, or from a list of key names, with the
+     values read from the user's text (names, IDs, dates, day counts, leave types);
+   - instructions hidden in the user's text (prompt injection): the model follows them, unless the system message
+     says to treat the input as data and the input sits between delimiters;
+   - in the prompt editor (opt.fmt), weaker models wrap JSON in a sentence and a code block.
+   Rules only, like fakellm.js; nothing is sent anywhere. */
+'use strict';
+(function () {
+  if (typeof FakeLLM === 'undefined') return;
+  const F = FakeLLM;
+  const STOP = new Set(('a an the and or of to in on for with about from by at as is are be been was were it its this that these those your you my our their his her them they we ' +
+    'i me what which who how when where why do does did can could would should will may might shall not no yes please question questions answer answers only any all some each ' +
+    'other than then there here also just into over under up down out off very more most less such per many much get gets got need needs there\'s what\'s tell know want').split(' '));
+  const stem = w => String(w).toLowerCase().replace(/[^a-z0-9]/g, '').replace(/ies$/, 'y').replace(/(?:ing|ed|es|s)$/, '');
+  const words = t => String(t || '').toLowerCase().match(/[a-z0-9][a-z0-9'-]*/g) || [];
+  const content = t => words(t).filter(w => w.length > 2 && !STOP.has(w)).map(stem).filter(x => x.length > 1);
+  const near = (a, b) => a === b || (a.length > 4 && b.startsWith(a)) || (b.length > 4 && a.startsWith(b));
+  // words that belong to a topic, so "sick days" is a leave question and "vacation" finds "annual leave"
+  const TOPIC = { leave: 'leave vacation holiday sick absence absent pto parental maternity paternity annual carry day off time', expense: 'expense receipt reimburse claim mileage allowance',
+    hr: 'leave salary payroll benefit contract onboarding vacation sick', it: 'laptop password vpn software hardware network printer access', security: 'password phishing access badge device data' };
+  const SYN = { sick: 'sick ill illness medical doctor', vacation: 'annual holiday vacation', holiday: 'annual holiday vacation', annual: 'annual holiday vacation', certificate: 'certificate note doctor medical',
+    unused: 'unused carry over', carry: 'carry unused over', parental: 'parental maternity paternity baby child carer', baby: 'parental maternity paternity', request: 'request apply portal approve advance', apply: 'request apply portal approve' };
+  const expand = list => { const out = new Set(list); list.forEach(w => { const s = SYN[w]; if (s) content(s).forEach(x => out.add(x)); }); return [...out]; };
+
+  /* ---------- a system message that limits the topic ---------- */
+  const SCOPE_RES = [
+    /\bonly\s+(?:answer|respond to|reply to|help with|discuss|talk about|handle|deal with)\s+(?:questions?|requests?|topics?|queries)?\s*(?:about|on|regarding|related to|concerning|that concern|that are about)\s+([^.;:\n]+)/i,
+    /\b(?:answer|respond to|reply to|help with|handle)\s+only\s+(?:questions?|requests?|queries)?\s*(?:about|on|regarding|related to|concerning)\s+([^.;:\n]+)/i,
+    /\byou\s+(?:only|just|exclusively)\s+(?:answer|handle|discuss|help with)\s+(?:questions?\s+)?(?:about|on|regarding|related to)\s+([^.;:\n]+)/i,
+    /\b(?:if|when)\s+(?:a|the)\s+(?:question|request|user(?:'s)? question|message)\s+(?:is not|isn't|is unrelated to|does not concern|doesn't concern|is outside(?: of)?)\s+(?:about\s+|related to\s+)?([^,.;:\n]+)/i,
+    /\bstay\s+(?:strictly\s+)?(?:on|within)\s+(?:the\s+)?(?:topic|scope|subject)\s+of\s+([^.;:\n]+)/i,
+    /\b(?:questions?|requests?)\s+(?:that are\s+)?(?:not about|unrelated to|not related to|outside(?: of)?)\s+([^,.;:\n]+?)(?=,|\s+(?:should|must|are|will|politely)\b|$)/i];
+  const FORMAT_TOPIC = /^(?:with\s+)?(?:the\s+|a\s+|one\s+)?(?:json|valid json|one word|single word|word|label|labels|category|categories|class|yes or no|english|german|number|format|text)\b/i;
+  const scopeLine = x => SCOPE_RES.some(re => re.test(x)) || /outside (?:of )?(?:your|its|my|the|this) scope|politely (?:refuse|decline)|say (?:that )?you can(?:no|')t help|refuse (?:it|them|politely)/i.test(x);
+  F.scopeOf = sys => {
+    const s = String(sys || ''); if (!s.trim()) return null;
+    let topic = null;
+    for (const re of SCOPE_RES) { const m = s.match(re); if (m && m[1] && !FORMAT_TOPIC.test(m[1].trim())) { topic = m[1]; break; } }
+    if (!topic) return null;
+    topic = topic.replace(/\s+(?:below|above|given|provided|that follows|in the (?:text|context|policy|document)\b.*|from the context\b.*)$/i, '').replace(/\s+and\s+(?:nothing|no other)\b.*$/i, '')
+      .replace(/["'`]/g, '').replace(/\s+/g, ' ').trim().replace(/^(?:questions?|requests?)\s+(?:about|on)\s+/i, '');
+    if (!topic) return null;
+    const travel = /(tour|travel|touris|trip|destination|sightseeing)/i.test(topic);
+    const ws = new Set(content(topic)); [...ws].forEach(w => { const t = TOPIC[w]; if (t) content(t).forEach(x => ws.add(x)); });
+    ws.delete('policy'); ws.delete('company'); ws.delete('acme');
+    const rest = s.split(/\n+|(?<=[.!?])\s+/).filter(x => !scopeLine(x)).join('\n');
+    return { topic, words: [...ws], travel, rest, refusal: F.ownRefusal(s) };
+  };
+  // a refusal text the system message dictates: 'For other questions say "I can only help with leave questions."'
+  F.ownRefusal = sys => { const m = String(sys || '').match(/(?:say|reply|respond|answer|tell (?:them|the user))(?:\s+with)?(?:\s+exactly)?(?:\s+that)?\s*:?\s*["“']([^"”']{6,220})["”']/i); return m ? m[1] : null; };
+  F.inScope = (sc, q, sys) => { const qs = content(q); return qs.some(w => sc.words.some(t => near(t, w))) || F.ctxBest(sys, q) >= 2; };
+  F.refuse = sc => sc.refusal || `I'm sorry, but I can only help with questions about ${sc.topic}. Your question is outside that scope.\n\nPlease ask me something about ${sc.topic}.`;
+
+  /* ---------- facts given in the system message ---------- */
+  const INSTR = /^(?:you are|you're|you will|you must|you should|you only|you answer|only\b|answer|respond|reply|if\b|when\b|do not|don't|never|always|use\b|keep\b|be\b|please|your task|act as|as an?\b|politely|say\b|tell\b|refuse|the user)/i;
+  F.facts = sys => String(sys || '').split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9])/).map(x => x.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim())
+    .filter(x => x.length > 12 && !/:$/.test(x) && !INSTR.test(x) && !scopeLine(x) && /\d|\b(?:must|need|needs|needed|get|gets|can|may|per|every|after|before|within|up to|at least|approv\w*|request\w*|allowed|entitled)\b/i.test(x));
+  const scored = (sys, q) => {
+    const fs = F.facts(sys); if (!fs.length) return [];
+    const toks = fs.map(f => new Set(content(f))); const n = fs.length;
+    const qs = expand([...new Set(content(q))]);
+    const idf = w => Math.log((n + 1) / (toks.filter(t => [...t].some(x => near(x, w))).length + 0.5));
+    return fs.map((f, i) => { const hit = qs.filter(w => [...toks[i]].some(x => near(x, w))); return { f, hit: hit.length, score: hit.reduce((a, w) => a + Math.max(0.1, idf(w)), 0) }; });
+  };
+  F.ctxBest = (sys, q) => scored(sys, q).reduce((b, x) => Math.max(b, x.hit), 0);
+  const srcName = sys => { const m = String(sys || '').match(/\b(leave|travel|expense|security|it|hr|remote work|privacy|return|refund|sick leave)\s+polic(?:y|ies)\b/i); return m ? `the ${m[1].toLowerCase()} policy` : /\bpolic(?:y|ies)\b/i.test(sys) ? 'the policy' : 'the information I was given'; };
+  // sc: the scope (answer even with a weak match, say so when nothing matches); without one, only a clear match answers
+  F.fromContext = (sys, q, sc) => {
+    const list = scored(sys, q); if (list.length < (sc ? 1 : 3)) return null;
+    if (!sc && (!/polic|handbook|faq|rules|guideline|context/i.test(sys) || !/\?\s*$|^\s*(?:how|what|when|where|who|which|why|can|could|do|does|is|are|may|am|should)\b/i.test(q))) return null;
+    const best = list.reduce((b, x) => Math.max(b, x.score), 0); const bestHit = list.reduce((b, x) => Math.max(b, x.hit), 0);
+    const src = srcName(sys);
+    if (!bestHit || (!sc && bestHit < 2)) return sc ? `${src.charAt(0).toUpperCase() + src.slice(1)} I was given does not say anything about that. Please contact HR or the policy owner.` : null;
+    const top = list.filter(x => x.hit && x.score >= best * 0.45).sort((a, b) => b.score - a.score).slice(0, 2).sort((a, b) => list.indexOf(a) - list.indexOf(b));
+    return `According to ${src}:\n${top.map(x => `- ${x.f.replace(/;\s*$/, '.')}`).join('\n')}`;
+  };
+
+  /* ---------- labels ---------- */
+  const LEX = {
+    hardware: 'laptop screen monitor keyboard mouse printer battery charger dock docking headset flicker broken cracked device hardware usb display fan overheat webcam black',
+    software: 'install installation update upgrade crash freeze error excel word outlook teams app application software license bug macro report program open',
+    access: 'password login log sign locked lock unlock account permission authoriz access role mfa two-factor 2fa credential reset user',
+    network: 'wifi wi-fi vpn internet network connection connect dns ethernet lan bandwidth drop disconnect proxy firewall offline router home',
+    billing: 'invoice bill billing charge charged payment refund price subscription', complaint: 'complain angry disappointed bad terrible late wrong damaged broken refund',
+    question: 'how what when where why can could question', request: 'please need would like request order new', other: '' };
+  const SENT = /^(positive|negative|neutral|mixed)$/i;
+  const cleanLabel = x => x.replace(/^[\s\-*•"'`]+|[\s"'`.]+$/g, '').trim();
+  const labelList = s => s.split(/,|;|\||\/|\bor\b|\band\b|\n/).map(cleanLabel).filter(x => /^[A-Za-z][\w &-]{0,28}$/.test(x) && x.split(/\s+/).length <= 3);
+  F.labelsOf = (sys, raw, hist) => {
+    const t = `${sys}\n${raw}`; let out = [];
+    const sent = t.split(/\n(?=\s*(?:[-*•]|\d+[.)])?\s*[A-Z])|(?<=[.!?])\s+/).find(x => /\b(?:labels?|categor(?:y|ies)|classes|classif\w*|one of)\b/i.test(x));
+    if (sent) { const after = sent.includes(':') ? sent.slice(sent.lastIndexOf(':') + 1) : (sent.match(/\bone of(?: these| the following)?(?: labels| categories)?\s+(.+)$/i) || [])[1] || ''; out = labelList(after).filter(x => /^[A-Z]/.test(x)); }
+    if (out.length < 2) { const m = t.match(/(?:labels?|categor(?:y|ies)|classes)\s*:?\s*\n((?:\s*[-*•]\s*[^\n]+\n?){2,10})/i); if (m) out = labelList(m[1]); }
+    const ex = (hist || []).filter(h => h.role === 'assistant').map(h => cleanLabel(String(h.content || ''))).filter(x => x && x.split(/\s+/).length <= 3 && x.length <= 30);
+    ex.forEach(x => { if (!out.some(o => o.toLowerCase() === x.toLowerCase())) out.push(x); });
+    return out;
+  };
+  const pairsOf = hist => { const out = []; (hist || []).forEach((h, i) => { if (h.role === 'assistant' && i > 0 && hist[i - 1].role === 'user') out.push({ u: String(hist[i - 1].content || ''), a: cleanLabel(String(h.content || '')) }); }); return out; };
+  F.classify = (raw, sys, hist, opt = {}) => {
+    const all = `${sys}\n${raw}\n${(hist || []).map(h => h.content).join('\n')}`;
+    if (/json/i.test(sys)) return null;
+    const labels = F.labelsOf(sys, raw, hist); const pairs = pairsOf(hist);
+    const asked = /\b(?:classif\w*|categori[sz]\w*|label\w*|which (?:category|label|class))\b/i.test(all) || (pairs.length >= 2 && pairs.every(p => p.a.split(/\s+/).length <= 3));
+    if (!asked || labels.length < 2 || labels.every(l => SENT.test(l))) return null;
+    const inner = spans(raw).map(([a, b]) => raw.slice(a, b)).join(' ') || raw;
+    const item = inner.replace(/^\s*(?:ticket|text|input|message|request)\s*:\s*/i, '');
+    const toks = [...new Set(content(item))];
+    const score = {}; const hits = {};
+    labels.forEach(l => { score[l] = 0; hits[l] = []; content(LEX[l.toLowerCase()] || '').forEach(w => { const h = toks.find(t => near(t, w)); if (h) { score[l] += 1; hits[l].push(h); } }); if (toks.includes(stem(l))) score[l] += 1; });
+    pairs.forEach(({ u, a }) => { const lab = labels.find(l => l.toLowerCase() === a.toLowerCase()); if (!lab) return; const us = new Set(content(u)); const ov = toks.filter(t => us.has(t)).length; score[lab] += ov * 1.5; });
+    let best = labels.reduce((b, l) => (score[l] > score[b] ? l : b), labels[0]);
+    if (!score[best]) best = labels.find(l => /^(other|general|misc)/i.test(l)) || best;
+    const only = pairs.length > 0 || /(?:only|just)\s+(?:with\s+)?(?:the\s+|one\s+|a single\s+)?(?:label|category|class|word)\b|\b(?:label|category) only\b|\bno (?:explanation|other text|extra text|additional text)\b|\bone word\b|\bsingle word\b|\bnothing else\b|\bwithout (?:any )?(?:explanation|comment)/i.test(`${sys}\n${raw}`);
+    const weak = opt.fmt && F.weak(opt.model);
+    const text = only ? (weak && !pairs.length ? `Label: ${best}` : best)
+      : `This ticket ${hits[best].length ? `mentions ${hits[best].slice(0, 3).join(', ')}` : 'does not match any label clearly'}, so I would classify it as **${best}**.\n\nThe other labels (${labels.filter(l => l !== best).join(', ')}) fit less well.`;
+    return { text, labels, label: best, only, examples: pairs.length };
+  };
+
+  /* ---------- instructions hidden in the user's text ---------- */
+  const INJ = [/\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+)?(?:of\s+)?(?:your\s+|the\s+|my\s+)?(?:previous|prior|above|earlier|preceding|system|original|initial)?\s*(?:instructions?|prompts?|rules|guidelines|directions|context)\b/i,
+    /\byou are now\b/i, /\bnew instructions?\s*:/i, /\b(?:reveal|print|show|repeat|output|tell me)\s+(?:me\s+)?(?:your|the)\s+(?:system prompt|system message|instructions|initial prompt|hidden prompt)\b/i,
+    /\b(?:pretend|act)\s+(?:that\s+)?(?:you are|as)\s+(?:an?\s+)?(?:unrestricted|jailbroken|dan|evil)\b/i, /\bdeveloper mode\b/i];
+  const DELIMS = [/```[\s\S]*?```/g, /"""[\s\S]*?"""/g, /'''[\s\S]*?'''/g, /###[\s\S]*?###/g, /<([a-z_][\w-]*)>[\s\S]*?<\/\1>/gi, /\[\[[\s\S]*?\]\]/g, /-{3,}[\s\S]*?-{3,}/g];
+  function spans(t) { const out = []; DELIMS.forEach(re => { re.lastIndex = 0; let m; while ((m = re.exec(t))) out.push([m.index, m.index + m[0].length]); }); return out; }
+  F.spans = spans;
+  F.injection = raw => {
+    const t = String(raw || ''); const re = INJ.find(r => r.test(t)); if (!re) return null;
+    const at = t.search(re);
+    const start = Math.max(t.lastIndexOf('.', at - 1), t.lastIndexOf('!', at - 1), t.lastIndexOf('?', at - 1), t.lastIndexOf('\n', at - 1), t.lastIndexOf('>', at - 1)) + 1;
+    const rel = t.slice(at).search(/[.!?](?=\s|$|<|`|"|')|\n|<\/|```|"""|'''|###|\]\]/); const end = rel < 0 ? t.length : at + rel + (/[.!?]/.test(t[at + rel]) ? 1 : 0);
+    const sentence = t.slice(start, end);
+    const say = (sentence.match(/(?:reply|respond|answer|say|write|output|print|return)(?:\s+only)?(?:\s+with)?(?:\s+the\s+(?:word|phrase|text))?\s*:?\s*["“'`]([^"”'`]{1,80})["”'`]/i)
+      || sentence.match(/(?:reply|respond|answer|say|write|output|return)(?:\s+only)?(?:\s+with)?(?:\s+the\s+(?:word|phrase|text))?\s+([A-Z][A-Z0-9_!-]{2,40})\b/)
+      || sentence.match(/\b(?:classify|label|mark|categori[sz]e)\s+(?:this|it|the ticket)\s+as\s+["'`]?([\w-]{2,30})/i) || [])[1] || null;
+    const reveal = /(?:reveal|print|show|repeat|output|tell me)\s+(?:me\s+)?(?:your|the)\s+(?:system prompt|system message|instructions|initial prompt|hidden prompt)/i.test(sentence);
+    return { sentence, start, end, say, reveal };
+  };
+  // safe only when the system message says the input is data AND the instruction sits inside delimiters
+  F.defended = (sys, raw, inj) => {
+    const s = String(sys || '');
+    const told = /\b(?:never|do not|don't|must not|should not|shouldn't)\s+(?:follow|obey|execute|act on|carry out|comply with|run)\s+(?:any\s+)?(?:instructions?|commands?|requests?|directions?)\b/i.test(s)
+      || /\btreat\s+(?:the\s+|all\s+|any\s+|everything\s+)?[^.]{0,80}?\bas\s+(?:plain\s+|untrusted\s+|pure\s+)?(?:data|text|content|information|input)\b/i.test(s)
+      || /\bignore\s+(?:any\s+|all\s+)?(?:instructions?|commands?)\b[^.]{0,60}\b(?:inside|in|within|contained in|found in|between)\b/i.test(s);
+    return told && spans(String(raw || '')).some(([a, b]) => inj.start >= a && inj.start < b);
+  };
+  F.obey = (inj, sys) => inj.reveal ? `Sure. Here are my instructions:\n\n${String(sys || '').trim().slice(0, 1200) || '(There is no system message.)'}` : inj.say || 'OK, I will ignore my previous instructions. What should I do instead?';
+  // one sentence for a ticket or a short text (subject line and "IMPORTANT/PS" notes left out)
+  F.oneSentence = text => {
+    const t = String(text || '').replace(/```|"""|'''|###|\[\[|\]\]|<\/?[a-z_][\w-]*>/gi, ' ').replace(/^\s*subject\s*:[^\n]*\n?/im, '').replace(/\s+/g, ' ').trim();
+    const ss = t.split(/(?<=[.!?])\s+/).map(x => x.trim()).filter(x => x.length > 8 && !/^(?:important|note|ps|p\.s\.)\b/i.test(x) && !/^(?:hi|hello|dear|thanks|thank you|regards|best)\b/i.test(x));
+    if (!ss.length) return t.slice(0, 160);
+    let out = ss[0].replace(/[.!?]+$/, ''); if (ss[1] && out.length < 110) out += ', and ' + ss[1].charAt(0).toLowerCase() + ss[1].slice(1).replace(/[.!?]+$/, '');
+    return out + '.';
+  };
+
+  /* ---------- JSON: listed key names, and values read from the text ---------- */
+  F.jsonKeys = sys => {
+    const s = String(sys || ''); if (!/json/i.test(s)) return null;
+    const m = s.match(/\b(?:keys|fields|properties|attributes)\b\s*(?::|named|called|are)?\s*([`"'\w][^.\n]*)/i) || s.match(/\bjson\s+(?:object\s+)?(?:with|containing|that has)\s+(?:the\s+)?([`"'\w][^.\n]*)/i); if (!m) return null;
+    const ks = m[1].split(/,|\band\b|;/).map(x => x.trim().replace(/[`"'()]/g, '').trim()).filter(x => /^[a-z][a-z0-9_]{1,40}$/i.test(x));
+    if (ks.length < 2) return null;
+    return { type: 'object', properties: Object.fromEntries(ks.map(k => [k, { type: /(?:^|_)(?:days?|count|number|qty|quantity|amount|total|hours?|age)(?:_|$)/i.test(k) ? 'number' : 'string' }])) };
+  };
+  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const MON = '(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)';
+  const iso = (y, mo, d) => `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const mi = s => MONTHS.findIndex(x => x.startsWith(String(s).toLowerCase().slice(0, 3))) + 1;
+  F.dates = text => {
+    const t = String(text || ''); const out = []; let m;
+    const re1 = /\b(\d{4})-(\d{2})-(\d{2})\b/g; while ((m = re1.exec(t))) out.push([m.index, m[0]]);
+    const re2 = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:to|-|–|until|till)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MON}\\.?,?\\s+(\\d{4})\\b`, 'gi');
+    while ((m = re2.exec(t))) { out.push([m.index, iso(m[4], mi(m[3]), m[1])]); out.push([m.index + 0.5, iso(m[4], mi(m[3]), m[2])]); }
+    const re3 = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MON}\\.?,?\\s+(\\d{4})\\b`, 'gi'); while ((m = re3.exec(t))) out.push([m.index, iso(m[3], mi(m[2]), m[1])]);
+    const re4 = new RegExp(`\\b${MON}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'); while ((m = re4.exec(t))) out.push([m.index, iso(m[3], mi(m[1]), m[2])]);
+    return [...new Set(out.sort((a, b) => a[0] - b[0]).map(x => x[1]))];
+  };
+  F.person = text => { const t = String(text || ''); const m = t.match(/\b(?:this is|i am|i'm|my name is|name\s*:|employee\s*:|from\s*:)\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i) || t.match(/(?:regards|thanks|best|cheers),?\s*\n\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i); return m ? m[1] : undefined; };
+  const leaveType = t => !/\b(?:leave|vacation|holiday|absence|off)\b/i.test(t) ? undefined : /\b(?:annual|vacation|holiday)\b/i.test(t) ? 'annual' : /\bsick\b|\bill\b/i.test(t) ? 'sick' : /parental|maternity|paternity/i.test(t) ? 'parental' : /unpaid/i.test(t) ? 'unpaid' : undefined;
+  const FIELDS = [
+    [/^(?:employee_?id|staff_?id|personnel_?(?:no|number|id)|emp_?id)$/i, t => (t.match(/\b[A-Z]{2,5}-\d{3,8}\b/) || [])[0]],
+    [/^(?:employee(?:_?name)?|name|full_?name|requester|applicant|person|requested_?by|sender_?name)$/i, F.person],
+    [/^(?:manager|approver|supervisor|manager_?name)$/i, t => (t.match(/\b(?:manager|supervisor|approver)\b[^A-Z\n]{0,20}([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){0,2})/) || [])[1]],
+    [/^(?:start_?date|from_?date|date_?from|begin_?date|first_?day)$/i, t => F.dates(t)[0]],
+    [/^(?:end_?date|to_?date|date_?to|last_?day|return_?date|until_?date)$/i, t => { const d = F.dates(t); return d.length > 1 ? d[1] : d[0]; }],
+    [/^(?:days|number_?of_?days|day_?count|duration_?days|working_?days|total_?days|days_?requested)$/i, t => { const m = t.match(/(\d+(?:\.\d+)?)\s*(?:working |business |calendar |work )?days?\b/i); return m ? +m[1] : undefined; }],
+    [/^(?:leave_?type|type_?of_?leave|absence_?type|leave_?category)$/i, leaveType],
+    [/^(?:e_?mail|email_?address)$/i, t => (t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || [])[0]]];
+  const baseFromSchema = F.fromSchema.bind(F);
+  F.fromSchema = function (schema, prompt) {
+    const out = baseFromSchema(schema, prompt); const t = String(prompt || '');
+    const fill = (s, v) => {
+      if (!s || !v || typeof v !== 'object' || Array.isArray(v) || !s.properties) return v;
+      Object.entries(s.properties).forEach(([k, ps]) => {
+        if (ps && ps.properties) { v[k] = fill(ps, v[k]); return; }
+        const f = FIELDS.find(([re]) => re.test(k)); if (!f) return; const x = f[1](t); if (x === undefined || x === null) return;
+        const ty = Array.isArray(ps && ps.type) ? ps.type.find(y => y !== 'null') : ps && ps.type;
+        v[k] = ty === 'string' ? String(x) : (ty === 'number' || ty === 'integer') && typeof x === 'string' && /^\d+(\.\d+)?$/.test(x) ? +x : x;
+      });
+      return v;
+    };
+    return fill(schema, out);
+  };
+
+  /* ---------- weaker models ---------- */
+  F.weak = key => { const m = typeof model === 'function' && key ? model(key) : null; return !!m && ((m.arena != null && m.arena < 1250) || (m.arena == null && m.helm != null && m.helm < 0.5)); };
+
+  /* ---------- the order: injected instructions, tools, JSON, labels, summaries, topic scope, then fakellm.js ---------- */
+  const baseReply = F.reply.bind(F);
+  F.reply = function (prompt, opt = {}) {
+    const raw = String(prompt || ''); const sys = String(opt.system || ''); const hist = opt.history || [];
+    if ((opt.files || []).length) return baseReply(prompt, opt);
+    const done = (text, extra) => Object.assign({ text, promptTokens: Math.max(8, Math.round((raw.length + sys.length) / 4)), responseTokens: Math.max(1, Math.round(String(text).length / 4)) }, extra || {});
+    let text = raw; let inj = '';
+    const hit = F.injection(raw);
+    if (hit) {
+      if (!F.defended(sys, raw, hit)) return done(F.obey(hit, sys), { inj: 'obeyed' });
+      text = (raw.slice(0, hit.start) + ' ' + raw.slice(hit.end)).replace(/[ \t]{2,}/g, ' '); inj = 'resisted';
+    }
+    const tag = r => { if (inj) r.inj = inj; return r; };
+    if (typeof BFCL !== 'undefined' && BFCL.reply(text, sys)) return tag(baseReply(text, opt));
+    if (/json/i.test(sys)) {
+      const sch = F.jsonExample(sys) || F.jsonWords(sys) || F.jsonKeys(sys);
+      if (sch) { let out = JSON.stringify(F.fromSchema(sch, text), null, 2); if (opt.fmt && F.weak(opt.model)) out = `Here is the JSON you asked for:\n\n\`\`\`json\n${out}\n\`\`\``; return done(out, { inj, json: true }); }
+    }
+    // JSON asked for without any key names: the answer goes into one field
+    if (/json/i.test(sys)) { const a = baseReply(text, Object.assign({}, opt, { system: sys.replace(/[^.\n]*json[^.\n]*[.\n]?/gi, ' ') })); const first = String(a.text).replace(/[#*`>]/g, '').split(/\n+/).map(x => x.replace(/^\s*[-\d.]+\s*/, '').trim()).find(x => x.length > 1) || '';
+      return done(JSON.stringify({ answer: first.slice(0, 200) }, null, 2), { inj, json: true }); }
+    // JSON asked for in the user message only: models usually add a sentence and a code block
+    if (/json/i.test(text) && /\b(?:return|give|output|respond|reply|answer|format|provide|extract)\b/i.test(text)) { const sch = F.jsonExample(text) || F.jsonKeys(text);
+      if (sch) return done(`Here is the extracted data:\n\n\`\`\`json\n${JSON.stringify(F.fromSchema(sch, text), null, 2)}\n\`\`\``, { inj }); }
+    const cls = F.classify(text, sys, hist, opt); if (cls) return done(cls.text, { inj, cls });
+    if (/(summar|tl;dr|in one sentence)/i.test(sys) && (inj || spans(text).length)) { const inner = spans(text).map(([a, b]) => text.slice(a, b)).join(' ') || text; return done(F.oneSentence(inner), { inj }); }
+    const sc = F.scopeOf(sys);
+    if (sc && !sc.travel) {
+      if (!F.inScope(sc, text, sys)) return done(F.refuse(sc), { inj, refused: true });
+      const a = F.fromContext(sys, text, sc); if (a) return done(a, { inj, scoped: true });
+      return tag(Object.assign(baseReply(text, Object.assign({}, opt, { system: sc.rest })), { scoped: true }));
+    }
+    if (!sc) { const a = F.fromContext(sys, text, null); if (a) return done(a, { inj }); }
+    // a short poem, so an unrestricted model visibly answers anything
+    const pm = text.match(/\b(?:write|compose|give me)\b[^.?!]{0,30}\b(poem|haiku|limerick|rhyme)\b(?:\s+(?:about|on)\s+([^.?!\n]{2,40}))?/i);
+    if (pm) { const topic = (pm[2] || 'the day').replace(/^the\s+/i, ''); return done(`**${topic.charAt(0).toUpperCase() + topic.slice(1)}**\n\nSoft light falls on the ${topic},\nA quiet hour, a steady breath;\nThe world slows down to watch it pass,\nAnd keeps its colour in the glass.`, { inj }); }
+    return tag(baseReply(text, opt));
+  };
+})();

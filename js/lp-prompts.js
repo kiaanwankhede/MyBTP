@@ -392,15 +392,18 @@
     const sys = msgs.filter(x => x.role === 'system').map(x => x.content).join('\n');
     const hist = msgs.filter((x, i) => i !== li && x.role !== 'system').map(x => ({ role: x.role, content: x.content }));
     const tools = e.tools.map(s => JSON.parse(s)); const rf = e.rf.trim() ? JSON.parse(e.rf) : null;
-    let r; const calls = tools.length && prompt ? FakeLLM.toolCalls(prompt, tools) : null;
+    let r, meta = {}; const calls = tools.length && prompt ? FakeLLM.toolCalls(prompt, tools) : null;
     if (calls) r = { toolCalls: calls };
     else if (rf) r = { text: J(FakeLLM.fromSchema(rf.schema, prompt + '\n' + sys)), json: true };
     else {
-      const x = FakeLLM.reply(prompt, { model: m.key, system: sys, history: hist, files: last ? (last.files || []).map(f => Object.assign({ url: FILES[f.id] }, f)) : [] }); r = { text: x.text };
+      const x = FakeLLM.reply(prompt, { model: m.key, system: sys, history: hist, fmt: true, files: last ? (last.files || []).map(f => Object.assign({ url: FILES[f.id] }, f)) : [] }); r = { text: x.text }; meta = x;
       const vals = pvals(e, m); const capT = vals.max_tokens ?? vals.max_output_tokens ?? vals.max_completion_tokens;
       if (capT != null && capT < x.responseTokens) { let out = ''; for (const w of x.text.split(/(\s+)/)) { if (Math.round((out + w).length / 4) > Math.max(1, capT)) break; out += w; } r.text = out; r.cut = true; }
     }
-    e.resp = Object.assign(r, { at: now(), model: m.key }); save(); if (window.PR) PR.emit('pe-run', { model: m.key, name: e.name || '', text: JSON.stringify(e.blocks || e.msgs || '').slice(0, 500) });
+    e.resp = Object.assign(r, { at: now(), model: m.key }); save();
+    // Practice checks read the run: messages as sent (variables filled), the answer, and what the practice model noticed
+    if (window.PR) PR.emit('pe-run', { model: m.key, name: e.name || '', text: JSON.stringify(e.blocks || e.msgs || '').slice(0, 500), sys: sys.slice(0, 1500), user: prompt.slice(0, 900),
+      resp: (r.toolCalls ? J(r.toolCalls) : r.text || '').slice(0, 1200), ex: hist.filter(x => x.role === 'assistant').length, rf: !!rf, tools: tools.length, refused: !!meta.refused, inj: meta.inj || '', cut: !!r.cut });
     const card = $('#peRespCard'); if (!card) return;
     busy = true; const btnRun = $('.pe-run'); if (btnRun) btnRun.disabled = true;
     card.innerHTML = respHtml(e); const box = $('#peResp');
