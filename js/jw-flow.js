@@ -18,6 +18,10 @@ window.JWF = (function () {
     own.set(wf, { sol: s.id }); return wf;
   };
   const liveFlow = (s, name) => { const wf = s.live && s.live.flows[name]; if (wf) own.set(wf, { sol: s.id, live: true }); return wf || null; };
+  // the workflow that a run worked with. As long as it runs, that is the deployed copy
+  const flowOf = r => { const wf = r.wf || liveFlow(sol(r.sol) || {}, r.asset); if (wf) own.set(wf, { sol: r.sol, live: true }); return wf || null; };
+  // the deployed workflows of a solution that can be called: their webhook is switched on
+  const callable = s => (s.live && s.status === 'Deployed' ? Object.keys(s.live.flows).filter(n => N.triggers(s.live.flows[n]).some(t => t.type === HOOK && !t.disabled)) : []);
   // the JSON file was changed in the code editor: '' or what is wrong with it
   const fromFile = (s, p) => {
     const name = list(s).find(n => path(n) === p); if (!name) return ''; let wf; try { wf = N.fromJson(s.files[p]); } catch (e) { return `${e.message} ${e.description || ''}`.trim(); }
@@ -64,7 +68,7 @@ window.JWF = (function () {
   const testOf = (s, name) => st().nx.find(r => !r.live && r.sol === s.id && r.asset === name);
   const keepTest = (s, name, ex) => {
     const old = testOf(s, name); if (old && (!ex || old.ex !== ex)) { cancelTasks(old.ex.id); st().nx = st().nx.filter(r => r !== old); } if (!ex) { save(); return; }
-    let r = testOf(s, name); if (!r) { r = { id: ex.id, sol: s.id, asset: name, live: false, at: now(), ex }; st().nx.unshift(r); trim(); } if (ex.status === 'canceled') cancelTasks(ex.id); if (ex.status !== 'waiting') slim(ex); if (!ex.mock) seen(r); save(); fire('test', r);
+    let r = testOf(s, name); if (!r) { r = { id: ex.id, sol: s.id, asset: name, live: false, at: now(), ex }; st().nx.unshift(r); trim(); } if (ex.status === 'canceled') cancelTasks(ex.id); if (ex.status !== 'waiting') slim(ex); if (!ex.mock && !ex.copy) seen(r); save(); fire('test', r);
   };
 
   // what the caller of the webhook gets when the run is over
@@ -80,13 +84,14 @@ window.JWF = (function () {
     if (ex.status === 'waiting') { r.wf = N.clone(wf); seen(r); save(); fire('wait', r); return r; }
     const hook = N.node(wf, r.hook) || N.triggers(wf)[0]; settle(r, hook ? answerOf(wf, ex, hook) : { status: 500, body: { message: 'The workflow has no trigger' } }); slim(ex); seen(r); if (r.live) r.wf = N.clone(wf); save(); fire('end', r); return r;
   };
-  /* a call of a deployed workflow through the Agent Gateway. o: body, query, by (who called), label, call (what goes on with the answer).
+  /* a call of a deployed workflow through the Agent Gateway. o: body, query, by (who called), label, call (what goes on with the answer),
+     prev (a failed run: the results of its nodes are kept), wf (another workflow than the deployed one).
      Returns the record at once; the answer is in r.out, listeners get 'answer', 'wait' and 'end'. */
   const start = (s, name, o = {}) => {
-    const wf = liveFlow(s, name); const r = { id: 0, sol: s.id, asset: name, live: true, at: now(), by: o.by || '', label: o.label || '', call: o.call || null }; const hook = wf && N.triggers(wf).find(t => t.type === HOOK && !t.disabled);
+    const wf = o.wf || liveFlow(s, name); const r = { id: 0, sol: s.id, asset: name, live: true, at: now(), by: o.by || '', label: o.label || '', call: o.call || null, ver: (s.live || {}).ver || '' }; if (o.prev) r.of = o.prev.id; const hook = wf && N.triggers(wf).find(t => t.type === HOOK && !t.disabled);
     if (!hook) { r.id = N.nextId(); r.ex = { id: r.id, status: 'error', run: {}, t0: r.at, t: Date.now(), mode: 'production', err: { message: wf ? 'The workflow has no Webhook node' : 'The workflow is not deployed' } }; r.out = { status: 404, at: r.at, ms: 0, body: { message: r.ex.err.message } }; return r; }
-    const env = { sol: s.id, live: true, depth: (o.depth || 0) }; const input = [{ json: { headers: { 'content-type': 'application/json' }, params: {}, query: o.query || {}, body: N.clone(o.body === undefined ? {} : o.body), executionMode: 'production' } }];
-    const job = N.run(wf, Object.assign(optOf(r, wf, env), { from: hook.name, input })); r.id = job.ex.id; r.ex = job.ex; r.hook = hook.name; st().nx.unshift(r); trim(); const a = N.full(hook); if ((a.responseMode || 'onReceived') === 'onReceived') later(0, () => settle(r, { status: +(a.options || {}).responseCode || 200, body: { message: 'Workflow started' } }));
+    const env = { sol: s.id, live: true, depth: (o.depth || 0) }; const input = o.prev ? o.prev.ex.input : [{ json: { headers: { 'content-type': 'application/json' }, params: {}, query: o.query || {}, body: N.clone(o.body === undefined ? {} : o.body), executionMode: 'production' } }];
+    if (o.wf) own.set(wf, env); const job = N.run(wf, Object.assign(optOf(r, wf, env), { from: hook.name, input, prev: o.prev && o.prev.ex })); r.id = job.ex.id; r.ex = job.ex; r.hook = hook.name; st().nx.unshift(r); trim(); const a = N.full(hook); if ((a.responseMode || 'onReceived') === 'onReceived') later(0, () => settle(r, { status: +(a.options || {}).responseCode || 200, body: { message: 'Workflow started' } }));
     fire('start', r); job.done.then(ex => over(r, wf, ex)); return r;
   };
   // goes on after a decision, a call or the end of a waiting time
@@ -97,6 +102,9 @@ window.JWF = (function () {
       const wf = r.live ? r.wf : flow(s, r.asset); const env = { sol: r.sol, live: r.live }; own.set(wf, env); const p = N.resume(wf, r.ex, answer, optOf(r, wf, env)); fire('step', r); const ex = await p; if (r.live) over(r, wf, ex); else keepTest(s, r.asset, ex); return r;
     } finally { delete r.going; save(); }
   };
+  // a new run that goes on at the failed node. original: with the workflow of that time, otherwise with the one that is deployed now
+  const retry = (r, original) => start(sol(r.sol), r.asset, { prev: r, wf: original && r.wf ? N.clone(r.wf) : null, by: S.me.email, label: `Retry of #${r.id}` });
+  const forget = r => { if (r.ex && r.ex.status === 'waiting') stop(r); st().nx = st().nx.filter(q => q !== r); save(); };
   const stop = r => { if (r.ex.status === 'waiting') { r.ex.status = 'canceled'; r.ex.t1 = now(); Object.values(r.ex.run).forEach(rs => rs.forEach(q => { if (q.st === 'waiting') q.st = 'error'; })); cancelTasks(r.ex.id); settle(r, { status: 500, body: { message: 'The execution was stopped' } }); save(); fire('end', r); } else r.ex.cancel = true; };
 
   /* ---------- deployment: checks first, then a copy that later changes do not touch ---------- */
@@ -135,5 +143,5 @@ window.JWF = (function () {
     envOf: wf => own.get(wf) || null, agents, mcpServers: env => (env && env.sol ? servers(sol(env.sol), env.live).map(v => ({ name: v.name, desc: v.desc, tools: v.tools.map(t => ({ name: t.name, desc: t.desc, schema: t.schema })) })) : []),
     callAgent: (name, text, o, x) => JWA.ask(name, text, o, x), callTool: async (name, tool, args, x) => { const env = x.env || {}; const s = env.sol && sol(env.sol); if (s && offOf(s, name, env.live).includes(tool)) return { isError: true, message: `${name} has no tool ${tool}`, description: 'The tool is switched off in this solution.' }; const r = await JWB.call(name, tool, args, x); emit('jw-tool', { server: name, tool, args: JSON.stringify(args).slice(0, 300), ok: !(r && r.isError), live: x.mode === 'production', sol: (sol((x.env || {}).sol) || {}).name || '' }); return r; }, createTask: task, send,
   });
-  return { st, sol, on, fire, list, path, mirror, flow, liveFlow, fromFile, servers, addServer, ord, agents, tasks, taskOf, task, decide, cancelTasks, send, runs, rec, testOf, keepTest, start, resume, stop, settle, label, problems, publish, withdraw, drop, edit, tick, watch, wake, clean, rich };
+  return { st, sol, on, fire, list, path, mirror, flow, liveFlow, flowOf, callable, fromFile, servers, addServer, ord, agents, tasks, taskOf, task, decide, cancelTasks, send, runs, rec, testOf, keepTest, start, retry, forget, resume, stop, settle, label, problems, publish, withdraw, drop, edit, tick, watch, wake, clean, rich };
 })();
