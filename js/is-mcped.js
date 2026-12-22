@@ -52,7 +52,7 @@
   }
   function configureA(p, a) {
     const d = a.data; const keys = [...new Set(Object.keys(d.ext || {}).concat(M.extNames(d)))]; const def = k => ((d.ext || {})[k] || {}).def || '';
-    form({ title: `Configure "${a.name}"`, size: '', intro: keys.length ? 'Configured values replace the default values when the artifact is deployed.' : '', fields: keys.length ? keys.map((k, i) => ({ name: `x${i}`, label: k, value: (a.ext || {})[k] !== undefined ? a.ext[k] : def(k), hint: `Default value: ${def(k) || '(empty)'}` })) : [{ type: 'html', html: `<p class="muted">This ${typeL(a)} has no externalized parameters. In the edit mode, the Externalize icon next to a setting of a policy turns its value into a parameter, for example the number of calls of Surge Protection.</p>` }],
+    form({ title: `Configure "${a.name}"`, size: '', intro: keys.length ? 'Configured values replace the default values when the artifact is deployed.' : '', fields: keys.length ? keys.map((k, i) => ({ name: `x${i}`, label: k, value: (a.ext || {})[k] !== undefined ? a.ext[k] : def(k), hint: `Default value: ${def(k) || '(empty)'}` })) : [{ type: 'html', html: `<p class="muted">This ${typeL(a)} has no externalized parameters. In the edit mode, select a policy and choose Externalize in its property sheet, for example to make the number of calls of Surge Protection a parameter.</p>` }],
       submit: keys.length ? 'Save' : 'Close', onSubmit: v => { if (!keys.length) return; a.ext = {}; keys.forEach((k, i) => { if (String(v[`x${i}`]) !== String(def(k))) a.ext[k] = v[`x${i}`]; }); IS.touch(p, a); emit(isMcp(a) ? 'is-mcp' : 'is-api', { act: 'configure', name: a.name, ext: M.copyOf(a.ext) }); commit(`Configuration saved${a.rt ? '. Deploy the artifact to apply it.' : ''}`); } });
   }
   M.deleteArt = (p, a) => { const used = M.usedBy(a); if (used.length) return fail('Delete', `${esc(a.name)} can't be deleted because it is used.`, used);
@@ -93,15 +93,15 @@
   function actions(p, a) {
     const dev = IS.canDesign(); const can = dev && p.mode === 'Editable'; const spec = U().apiView === 'spec'; const reuse = a.data.source === 'reusable';
     const sw = isMcp(a) || reuse ? '' : B(spec ? 'Switch to API Details' : 'Switch to API Specification', () => { U().apiView = spec ? '' : 'spec'; render(); }, 'Transparent', 'id="ismSwitch"');
-    const del = can ? B('Delete', () => M.deleteArt(p, a), 'Transparent', 'id="ismDelete"') : '';
-    if (editing(a)) return sw + B('Save', () => saveA(p, a), 'Emphasized', 'id="ismSave"') + B('Save as Version', () => saveAsVersion(p, a), 'Transparent', 'id="ismSaveV"') + B('Deploy', () => deployA(p, a), 'Transparent', 'id="ismDeploy"') + (isMcp(a) && ['api', 'remote'].includes(a.data.source) ? B('Synchronize', () => syncA(a), 'Transparent', 'id="ismSync"') : '') + B('Cancel', () => cancelA(a), 'Transparent', 'id="ismCancel"') + (isMcp(a) ? '' : del);
-    return sw + (can ? B('Edit', () => { M.startEdit(a); render(); }, 'Emphasized', 'id="ismEdit"') : '') + (dev ? B('Deploy', () => deployA(p, a), 'Transparent', 'id="ismDeploy"') + B('Configure', () => configureA(p, a), 'Transparent', 'id="ismConfigure"') : '') + del;
+    const del = can ? B('Delete', () => M.deleteArt(p, a), 'Transparent', 'id="ismDelete"') : ''; const depB = B('Deploy', () => deployA(p, a), 'Transparent', 'id="ismDeploy"'); const confB = B('Configure', () => configureA(p, a), 'Transparent', 'id="ismConfigure"');
+    if (editing(a)) return sw + B('Save', () => saveA(p, a), 'Emphasized', 'id="ismSave"') + B('Save as Version', () => saveAsVersion(p, a), 'Transparent', 'id="ismSaveV"') + depB + (isMcp(a) && ['api', 'remote'].includes(a.data.source) ? B('Synchronize', () => syncA(a), 'Transparent', 'id="ismSync"') : '') + B('Cancel', () => cancelA(a), 'Transparent', 'id="ismCancel"') + (isMcp(a) ? '' : del);
+    return sw + (can ? B('Edit', () => { M.startEdit(a); render(); }, 'Emphasized', 'id="ismEdit"') : '') + (dev ? (isMcp(a) ? depB + confB : confB + depB) : '') + del;
   }
   function header(p, a) {
     const url = editing(a) ? `https://${M.hostOf(U().artW)}${M.slash(M.pathOf(U().artW))}` : M.urlOf(a, !!a.rt); const r = a.rt; const reuse = a.data.source === 'reusable';
-    const sub = `<div class="ism-st">${IS.verLink(p, a)}${editing(a) ? ' · <span class="muted">Editing</span>' : ''}</div><div class="ism-st"><span class="muted">Status:</span> <span id="ismStatus">${r ? `Deployed on ${fmtDate(r.at)}, Runtime Status: ${esc(r.status.toUpperCase())}` : 'Not Deployed'}</span></div>
+    const sub = `<div class="ism-st"><span class="muted">Status:</span> <span id="ismStatus">${r ? `Deployed on ${fmtDate(r.at)}, Runtime Status: ${esc(r.status.toUpperCase())}` : 'Not Deployed'}</span></div>
       ${reuse ? '<div class="ism-st"><span class="muted">Reusable API without its own endpoint. Other APIs call it with the adapter API Direct.</span></div>' : `<div class="ism-st"><span class="muted">${isMcp(a) ? 'MCP' : 'API'} URL:</span> <a class="ism-url" id="ismUrl" data-cb="${cb(() => copyUrl(a, url))}" title="Copy">${esc(url)}</a> <ui5-button design="Transparent" icon="copy" tooltip="Copy" id="ismUrlCopy" data-cb="${cb(() => copyUrl(a, url))}"></ui5-button></div>`}`;
-    return IS.objHead([['Integrations and APIs', H('design', 'integrations')], [p.name, homeOf(p)], [a.name, null]], editing(a) ? U().artN.name || a.name : a.name, IS.TYPES[a.type][1], actions(p, a), sub);
+    return `<div class="ism-head">${IS.objHead([['Integrations and APIs', H('design', 'integrations')], [p.name, homeOf(p)]], editing(a) ? U().artN.name || a.name : a.name, IS.TYPES[a.type][1], actions(p, a), sub)}</div>`;
   }
   const copyUrl = (a, url) => { copy(url); emit(isMcp(a) ? 'is-mcp' : 'is-api', { act: 'copy-url', name: a.name }); };
 
@@ -206,12 +206,12 @@
   const argErr = p => (p.args.some(g => !/^[\w-]+$/.test(g.name)) ? 'Each argument needs a name with letters, digits, underscores and hyphens.' : new Set(p.args.map(g => g.name)).size < p.args.length ? 'Two arguments have the same name.' : '');
   const msgErr = p => (!p.msgs.length ? 'Add at least one message.' : p.msgs.some(m => !m.text.trim()) ? 'Each message needs a text.' : '');
   function newPrompt(d) {
-    const p = { name: '', title: '', desc: '', args: [], msgs: [{ role: 'user', text: '' }] };
+    const p = { name: '', title: '', desc: '', args: [], msgs: [{ role: 'user', text: '' }] }; let again = () => {};
     form({ title: 'Add Prompt', size: 'wide', cls: 'ism-wiz', wizard: true, nextLabel: 'Next', submit: 'Add', steps: [
       { title: 'Define Prompt', fields: [{ name: 'name', label: 'Name', req: true, validate: nameErrOf(d.prompts, p) }, { name: 'title', label: 'Title' }, { name: 'desc', label: 'Description', type: 'textarea', rows: 3 }] },
       { title: 'Define Arguments', fields: [{ name: 'args', type: 'html', html: () => `<p>Arguments are the values a user fills in before the prompt is used. This step is optional.</p>${argTable(p, true, () => again())}`, validate: () => argErr(p) }], after: (dl, v, draw) => { again = draw; } },
       { title: 'Define Messages', fields: [{ name: 'msgs', type: 'html', html: () => `<p>The messages are the text the agent gets.</p>${msgTable(p, true, () => again())}`, validate: () => msgErr(p) }], after: (dl, v, draw) => { again = draw; } }],
-    onSubmit: v => { Object.assign(p, { name: v.name, title: v.title || '', desc: v.desc || '' }); d.prompts.push(p); pickAt('pro', d.prompts.length - 1); render(); } }); let again = () => {};
+    onSubmit: v => { Object.assign(p, { name: v.name, title: v.title || '', desc: v.desc || '' }); d.prompts.push(p); pickAt('pro', d.prompts.length - 1); render(); } });
   }
   function promptsTab(a, d, edit) {
     const remote = d.source === 'remote'; const fromRemote = () => { let all = []; addFrom('Add Remote Server Prompts', d, async () => { const r = await M.discover(d); if (r.err) return r; all = r.prompts.filter(o => !d.prompts.some(x => x.name === o.name)); return all; }, true, l => { l.forEach(o => d.prompts.push(M.copyOf(o))); pickAt('pro', d.prompts.length - 1); }); };

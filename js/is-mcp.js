@@ -47,22 +47,28 @@
     const scal = key => { ws(); const c = s[i]; if (c === '"' || c === "'") { let j = i + 1, out = ''; while (j < s.length && s[j] !== c) { if (s[j] === '\\' && c === '"') { out += s[j + 1]; j += 2; } else out += s[j++]; } i = j + 1; return out; }
       let j = i; while (j < s.length && !(key ? /[:,}\]]/ : /[,}\]]/).test(s[j])) j++; const raw = s.slice(i, j).trim(); i = j; return key ? raw : plain(raw); };
     const r = val(); return r; }
-  const plain = r => { if (/^(true|false)$/.test(r)) return r === 'true'; if (/^(null|~)$/.test(r) || r === '') return null; if (/^-?\d+(\.\d+)?$/.test(r)) return +r; if (/^".*"$|^'.*'$/.test(r)) return r.slice(1, -1); return r; };
+  const plain = r => { if (/^(true|false)$/.test(r)) return r === 'true'; if (/^(null|~)$/.test(r) || r === '') return null; if (/^-?\d+(\.\d+)?$/.test(r)) return +r; if (/^'.*'$/.test(r)) return r.slice(1, -1).replace(/''/g, "'"); if (/^".*"$/.test(r)) { try { return JSON.parse(r); } catch (e) { return r.slice(1, -1); } } return r; };
+  // the lines of a text block after | or >: relative indentation and empty lines stay; > folds the lines of a paragraph
+  const blockText = (raw, from, ind, kind) => { let n = from; const b = []; while (n < raw.length && (!raw[n].trim() || raw[n].match(/^ */)[0].length > ind)) b.push(raw[n++]); while (b.length && !b[b.length - 1].trim()) b.pop();
+    const cut = Math.min(...b.filter(x => x.trim()).map(x => x.match(/^ */)[0].length)); const t = b.map(x => x.slice(cut)).join('\n'); return { n, t: kind === '|' ? t : t.replace(/([^\n])\n(?!\n)/g, '$1 ').replace(/\n\n/g, '\n') }; };
+  const open = s => { let q = null; let n = 0; for (let k = 0; k < s.length; k++) { const c = s[k]; if (q) { if (c === q) q = null; } else if (c === '"' || c === "'") q = c; else if (/[{[]/.test(c)) n++; else if (/[}\]]/.test(c)) n--; } return n > 0; };
   const scalar = r => { r = r.trim(); if (/^[{[]/.test(r)) return flow(r); return plain(r); };
   IS.yaml = text => {
     const t = String(text || '').replace(/\r/g, ''); if (/^\s*[{[]/.test(t)) return JSON.parse(t);
-    const L = []; t.split('\n').forEach((raw, n) => { let line = raw; let q = null; for (let k = 0; k < line.length; k++) { const c = line[k]; if (q) { if (c === q) q = null; } else if (c === '"' || c === "'") q = c; else if (c === '#' && (k === 0 || /\s/.test(line[k - 1]))) { line = line.slice(0, k); break; } }
+    const raws = t.split('\n'); const L = []; raws.forEach((raw, n) => { let line = raw; let q = null; for (let k = 0; k < line.length; k++) { const c = line[k]; if (q) { if (c === q) q = null; } else if (c === '"' || c === "'") q = c; else if (c === '#' && (k === 0 || /\s/.test(line[k - 1]))) { line = line.slice(0, k); break; } }
       if (!line.trim() || /^---\s*$/.test(line)) return; if (/\t/.test(line.match(/^\s*/)[0])) throw new Error(`Line ${n + 1}: tabs are not allowed for indentation`); L.push({ ind: line.match(/^ */)[0].length, s: line.trim(), n: n + 1 }); });
     let i = 0;
     const block = ind => {
       if (i >= L.length) return null;
       if (L[i].s.startsWith('- ') || L[i].s === '-') { const arr = []; while (i < L.length && L[i].ind === ind && (L[i].s.startsWith('- ') || L[i].s === '-')) { const rest = L[i].s.slice(1).trim();
-          if (!rest) { i++; arr.push(i < L.length && L[i].ind > ind ? block(L[i].ind) : null); } else if (/^("[^"]*"|'[^']*'|[^\s{[][^:]*?):(\s|$)/.test(rest)) { L[i] = { ind: ind + 2, s: rest, n: L[i].n }; arr.push(block(ind + 2)); } else { arr.push(scalar(rest)); i++; } }
+          if (!rest) { i++; arr.push(i < L.length && L[i].ind > ind ? block(L[i].ind) : null); } else if (/^[|>][+-]?$/.test(rest)) { const x = blockText(raws, L[i].n, ind, rest[0]); arr.push(x.t); while (i < L.length && L[i].n <= x.n) i++; } else if (/^("[^"]*"|'[^']*'|[^\s{[][^:]*?):(\s|$)/.test(rest)) { L[i] = { ind: ind + 2, s: rest, n: L[i].n }; arr.push(block(ind + 2)); } else { arr.push(scalar(rest)); i++; } }
         return arr; }
       const o = {}; while (i < L.length && L[i].ind === ind) {
         const m = /^("[^"]*"|'[^']*'|[^:]+?):(?:\s+(.*))?$/.exec(L[i].s); if (!m) throw new Error(`Line ${L[i].n}: expected "key: value", found "${L[i].s}"`);
-        const k = m[1].replace(/^["']|["']$/g, ''); const rest = (m[2] || '').trim(); const ln = L[i]; i++;
-        if (rest === '|' || rest === '>' || rest === '|-' || rest === '>-') { const parts = []; while (i < L.length && L[i].ind > ind) { parts.push(L[i].s); i++; } o[k] = parts.join(rest[0] === '|' ? '\n' : ' '); continue; }
+        const k = m[1].replace(/^["']|["']$/g, ''); let rest = (m[2] || '').trim(); const ln = L[i]; i++;
+        if (/^[|>][+-]?$/.test(rest)) { const b = blockText(raws, ln.n, ind, rest[0]); o[k] = b.t; while (i < L.length && L[i].n <= b.n) i++; continue; }
+        // a flow collection or a plain text can go on in the next lines
+        if (/^[{[]/.test(rest)) while (open(rest) && i < L.length) rest += ' ' + L[i++].s; else if (rest && !/^["'&*!]/.test(rest)) while (i < L.length && L[i].ind > ind && !/^(- |-$|("[^"]*"|'[^']*'|[^\s:][^:]*):(\s|$))/.test(L[i].s)) rest += ' ' + L[i++].s;
         if (rest) { try { o[k] = scalar(rest); } catch (e) { throw new Error(`Line ${ln.n}: ${e.message}`); } continue; }
         if (i < L.length && L[i].ind > ind) o[k] = block(L[i].ind); else if (i < L.length && L[i].ind === ind && L[i].s.startsWith('-')) o[k] = block(ind); else o[k] = null;
       }
@@ -70,9 +76,10 @@
       return o; };
     const r = block(L.length ? L[0].ind : 0); if (i < L.length) throw new Error(`Line ${L[i].n}: wrong indentation (check that "paths:" starts at the left margin)`); return r;
   };
-  const yamlOut = (o, ind = 0) => { const p = ' '.repeat(ind); const sc = v => typeof v === 'string' ? (/^[\w./{}-][\w ./{}():,-]*$/.test(v) && !/^(true|false|null|\d)/.test(v) && !/: /.test(v) ? v : `'${v.replace(/'/g, "''")}'`) : String(v);
+  // texts that YAML would read as something else get quotes; a version such as 3.0.1 does not need them
+  const yamlOut = (o, ind = 0) => { const p = ' '.repeat(ind); const sc = v => typeof v !== 'string' ? String(v) : /\n/.test(v) ? '|-\n' + v.split('\n').map(x => (x ? p + '  ' + x : '')).join('\n') : /^[\w./][\w ./{}():,-]*$/.test(v) && !/^(true|false|null|yes|no|on|off|y|n|[\d.]+(e\d+)?|\d{4}-\d.*)$/i.test(v.replace(/^(\d+\.){2,}\d+$/, 'v')) && !/:( |$)|\s$/.test(v) ? v : `'${v.replace(/'/g, "''")}'`;
     if (Array.isArray(o)) return o.length ? o.map(v => typeof v === 'object' && v ? `${p}- ${yamlOut(v, ind + 2).trimStart()}` : `${p}- ${sc(v)}`).join('\n') : `${p}[]`;
-    return Object.entries(o).map(([k, v]) => { const kk = /^[\w.-]+$/.test(k) ? k : `'${k}'`; if (v && typeof v === 'object') { if (Array.isArray(v) ? !v.length : !Object.keys(v).length) return `${p}${kk}: ${Array.isArray(v) ? '[]' : '{}'}`; return `${p}${kk}:\n${yamlOut(v, ind + 2)}`; } return `${p}${kk}: ${sc(v)}`; }).join('\n'); };
+    return Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => { const kk = /^[A-Za-z_/$][\w./{}$-]*$/.test(k) ? k : `'${k}'`; if (v && typeof v === 'object') { if (Array.isArray(v) ? !v.length : !Object.keys(v).length) return `${p}${kk}: ${Array.isArray(v) ? '[]' : '{}'}`; return `${p}${kk}:\n${yamlOut(v, ind + 2)}`; } return `${p}${kk}: ${sc(v)}`; }).join('\n'); };
   IS.yamlOut = yamlOut;
 
   /* ---------- operations of an OpenAPI document ---------- */
@@ -93,7 +100,7 @@
       const rb = deref(o, op.requestBody); const bs = rb && fullSchema(o, ((rb.content || {})['application/json'] || {}).schema);
       if (bs && bs.properties) { Object.entries(bs.properties).forEach(([k, v]) => { props[k] = v; where[k] = 'body'; }); (bs.required || []).forEach(r => { if (!req.includes(r)) req.push(r); }); }
       const okr = Object.entries(op.responses || {}).filter(([k]) => /^2/.test(k)).map(([, v]) => deref(o, v))[0]; const ct = Object.keys((okr && okr.content) || {}); const os = okr && okr.content && okr.content['application/json'] && fullSchema(o, okr.content['application/json'].schema);
-      const t = { name: toolName(m, p), method: m.toUpperCase(), path: p, desc: op.summary || op.description || '', inputSchema: { type: 'object', properties: props, required: req }, where, mime: ct[0] || 'application/json' };
+      const t = { name: toolName(m, p), method: m.toUpperCase(), path: p, title: op.summary || '', desc: op.description || op.summary || '', inputSchema: { type: 'object', properties: props, required: req }, where, mime: ct[0] || 'application/json' };
       if (os && Object.keys(os).length) t.outputSchema = os; ops.push(t); }); });
     return ops; };
   // what is wrong with an uploaded specification: SAP accepts OpenAPI 3.0.0 to 3.0.3
@@ -331,10 +338,15 @@
         resources: res.concat(tpl).map(r => ({ name: r.name, title: r.title || '', desc: r.description || '', path: r.uri || r.uriTemplate, uri: r.uri || r.uriTemplate, mime: r.mimeType || 'text/plain', src: r.uri || r.uriTemplate, where: {} })), prompts };
     } catch (e) { return { err: e.message }; } };
   // the OpenAPI document of a new API artifact: gen = generated or uploaded paths
-  M.apiSpec = (v, gen) => { const d = v.source === 'provider'; const info = { title: v.name, version: v.apiVer || '1.0.0' }; if (d) info['x-apiProvider'] = v.dest; if (v.relUrl) info['x-relativeUrl'] = v.relUrl;
-    return yamlOut({ openapi: '3.0.1', info, servers: [{ url: `https://${hostOf(v)}${v.basePath}` }], paths: gen || {}, components: { securitySchemes: { oauth2: { type: 'oauth2', flows: { clientCredentials: { tokenUrl: tokenUrl(), scopes: {} } } } } }, security: [{ oauth2: [] }] }) + '\n'; };
+  M.apiSpec = (v, gen) => { const d = v.source === 'provider'; const info = { title: v.name, description: `This is ${v.name} API.`, version: v.apiVer || '1.0.0' }; if (d) info['x-apiProvider'] = v.dest; if (v.relUrl) info['x-relativeUrl'] = v.relUrl;
+    return yamlOut({ openapi: '3.0.1', info, servers: [{ url: `https://${hostOf(v)}${v.basePath}` }], tags: M.tagsOf(gen), paths: gen || {}, components: { securitySchemes: { oauth2: { type: 'oauth2', flows: { clientCredentials: { tokenUrl: tokenUrl(), scopes: {} } } } } }, security: [{ oauth2: [] }] }) + '\n'; };
   // the AI-powered OpenAPI specification generator: knows Shopify orders and ServiceNow incidents, and reads "GET /path: text" from any description
-  M.nlSpec = prompt => {
+  // tags of a document with a description made from the summaries of their operations
+  M.tagsOf = paths => { const T = {}; Object.values(paths || {}).forEach(it => Object.values(it || {}).forEach(op => { const t = op && Array.isArray(op.tags) && op.tags[0]; if (t) (T[t] = T[t] || []).push(op.summary || ''); })); const l = Object.entries(T).map(([name, x]) => ({ name, description: x.filter(Boolean).join(', ').replace(/, (\w)/g, (y, c) => ', ' + c.toLowerCase()) })); return l.length ? l : undefined; };
+  // operations get the first part of their path as tag and the usual order: texts, parameters, request body, responses
+  const tidy = paths => Object.fromEntries(Object.entries(paths).map(([p, it]) => { const seg = (p.split('/').find(x => x && x[0] !== '{') || 'default').replace(/\.\w+$/, ''); const tag = seg[0].toUpperCase() + seg.slice(1); return [p, Object.fromEntries(Object.entries(it).map(([m, o]) => [m, Object.assign({ tags: [tag], summary: o.summary, description: o.description, parameters: o.parameters, requestBody: o.requestBody }, o)]))]; }));
+  M.nlSpec = prompt => { const r = nl(prompt); return r && tidy(r); };
+  const nl = prompt => {
     const text = String(prompt || ''); const p = text.toLowerCase(); const o200 = d => ({ 200: { description: d } }); const s = (type, description, more) => Object.assign({ type, description }, more || {});
     if (/order/.test(p) && !/\b(get|post|put|patch|delete)\s+\//.test(p)) return { '/orders.json': { get: { summary: 'Query orders', description: 'Lists orders; status any for all', parameters: [{ name: 'status', in: 'query', required: false, description: 'Filter by order status', schema: { type: 'string', enum: ['open', 'closed', 'cancelled', 'any'] } }, { name: 'limit', in: 'query', required: false, description: 'Largest number of orders to return (up to 250)', schema: { type: 'integer', maximum: 250 } }, { name: 'financial_status', in: 'query', required: false, description: 'Filter by payment status, for example paid', schema: { type: 'string' } }, { name: 'ids', in: 'query', required: false, description: 'Order IDs, separated by commas', schema: { type: 'string' } }], responses: o200('orders') },
       post: { summary: 'Create order', description: 'Creates a Shopify order (sales order)', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['order'], properties: { order: { type: 'object', description: 'The order to create', required: ['line_items'], properties: { email: s('string', 'Email address of the customer'), financial_status: s('string', 'Payment status of the order', { enum: ['pending', 'authorized', 'paid', 'refunded', 'voided'] }), line_items: { type: 'array', description: 'The products in this order', items: { type: 'object', required: ['title', 'quantity', 'price'], properties: { title: s('string', 'Name of the product'), quantity: s('integer', 'Number of units'), price: s('string', 'Price of one unit, for example 19.99') } } } } } } } } } }, responses: { 201: { description: 'order' } } } },
@@ -497,10 +509,13 @@
   }
   // request headers of the caller that the receiver adapter lets through; the credentials of the caller never go to the target
   const passOn = c => { const h = pipe((c.d.rcv || {}).reqH, c.h); ['authorization', 'host', 'content-length'].forEach(k => delete h[k]); return h; };
+  const failed = (c, id, why) => ({ status: 500, body: { error: 'processing_failed', error_description: c.d.retEx ? why : `The processing failed. ID of the message processing log: ${id}. Return Exception to Sender on the tab Error Configuration shows the reason.` } });
   function serveApi(c) { // the policies of an API artifact, then its steps, then the target
     const r0 = runPolicies(c); if (r0) return r0; if (!c.op) return { status: 404, body: { error: 'not_found', error_description: `${c.a.name} has no operation ${c.method} ${c.rest}.` } };
-    const be = backend(c.d); if (be.err) return { status: 502, body: { error: 'bad_gateway', error_description: be.err } }; const x = runSteps(c); if (x.out) return x.out; if (x.err) return { status: 500, body: { error: 'step_failed', error_description: c.d.retEx ? x.err : `The processing failed. ID of the message processing log: ${x.msg.id}. Return Exception to Sender on the tab Error Configuration shows the reason.` } };
-    const h = {}; ['accept', 'content-type'].forEach(k => { if (c.h[k]) h[k] = c.h[k]; }); Object.assign(h, passOn(c)); Object.assign(h, be.headers); Object.entries(x.h).forEach(([k, v]) => { h[k.toLowerCase()] = v; }); c.turl = be.base; return send(c.method, be.base + c.rest + qs(c.q), x.body, h);
+    const be = backend(c.d); if (be.err) return { status: 502, body: { error: 'bad_gateway', error_description: be.err } }; const x = runSteps(c); if (x.out) return x.out; if (x.err) return failed(c, uid(), x.err);
+    const h = {}; ['accept', 'content-type'].forEach(k => { if (c.h[k]) h[k] = c.h[k]; }); Object.assign(h, passOn(c)); Object.assign(h, be.headers); Object.entries(x.h).forEach(([k, v]) => { h[k.toLowerCase()] = v; }); c.turl = be.base; const url = be.base + c.rest + qs(c.q);
+    // the option Throw Exception on Failure of the receiver adapter is on unless somebody switched it off: a failed answer of the target ends the processing
+    return then(send(c.method, url, x.body, h), r => (r.status >= 400 && (c.d.rcv || {}).thr !== false ? failed(c, x.msg.id, `HTTP operation failed invoking ${url} with statusCode: ${r.status}`) : r));
   }
   const newCtx = (a, x) => Object.assign({ a, d: a.rt.snap || a.data, notes: [], vars: {}, claims: {}, cid: '', sub: null, op: null, pathArgs: {}, q: {}, h: {}, text: '', up: false, t0: tnow() }, x);
   const matchOp = (d, method, rest) => { let ops = []; try { ops = IS.opsOf(d.spec); } catch (e) { /* the document is broken */ } for (const o of ops) { if (o.method !== method) continue; const m = new RegExp('^' + o.path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\w+)\}/g, '(?<$1>[^/]+)') + '$').exec(rest); if (m) return { op: o, pathArgs: Object.assign({}, m.groups) }; } return { op: null, pathArgs: {} }; };
