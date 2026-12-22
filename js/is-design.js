@@ -30,7 +30,7 @@
   };
   function newPkg(o) { const t = now(); return Object.assign({ id: uid('pk'), name: '', tech: '', desc: '', version: '1.0.0', vendor: '', overview: '', mode: 'Editable', created: t, by: IS.me(), changed: t, changedBy: IS.me(), arts: [], docs: [], tags: { keywords: '', product: [], country: [], industry: [], lob: [] } }, o); }
   function newArt(p, o) { const t = now(); const a = Object.assign({ id: uid('ar'), name: '', aid: '', type: 'IntegrationFlow', desc: '', version: '1.0.0', draft: true, versions: [], created: t, by: IS.me(), changed: t, changedBy: IS.me(), rt: null, ext: {}, profile: 'Cloud Integration' }, o); if (!a.aid) a.aid = idOf(a.name); p.arts.push(a); return a; }
-  IS.newArt = newArt;
+  IS.newArt = newArt; IS.newPkg = newPkg;
   const touch = (p, a) => { p.changed = now(); p.changedBy = IS.me(); if (a) { a.changed = now(); a.changedBy = IS.me(); } };
   IS.touch = touch;
 

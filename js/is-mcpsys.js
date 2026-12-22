@@ -38,6 +38,7 @@
   // approved days are part of the balance; a request made here lowers it at once, a cancelled or rejected one gives the days back
   const START = ['LR-2027-0031', 'LR-2027-0038'];
   const balOf = id => { const b = BAL[id]; const mine = leave().reqs.filter(r => r.employeeId === id && r.leaveType === '0100'); const more = mine.filter(r => !START.includes(r.requestId) && /PENDING|APPROVED/.test(r.status)).reduce((n, r) => n + r.workingDays, 0); const less = mine.filter(r => START.includes(r.requestId) && /CANCELLED|REJECTED/.test(r.status)).reduce((n, r) => n + r.workingDays, 0); return { planned: b[2] + more - less, left: b[0] + b[1] - b[2] - more + less }; };
+  M.leaveLeft = id => balOf(id).left; // days of annual leave left, for the checks of the challenges
   function leaveApi(method, path, q, body, headers) {
     const [u, p] = basicOf(headers); if (u !== LEAVE.user || p !== LEAVE.pw) return err(401, 'UNAUTHORIZED', 'User or password is wrong.');
     const L = leave(); const r = path.replace(/^\/v1/, ''); let m; const stamp = () => new Date().toISOString().slice(0, 19) + 'Z';

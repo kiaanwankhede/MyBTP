@@ -122,7 +122,6 @@
       } });
   }
   IS.activateWizard = activateWizard;
-  // learning shortcut: assign the capability role collections to the current user in the subaccount
   // what is still missing on a page that needs capabilities: first the capabilities, then the roles
   IS.needs = (ids, role) => {
     const caps = IS.CAPS.filter(x => ids.includes(x.id)); const off = caps.filter(x => !IS.active(x.id)); const names = l => l.map(x => `<b>${esc(x.title || x.name)}</b>`).join(' and ');
@@ -130,7 +129,9 @@
     if (!role || IS.hasRc([].concat(role))) return ''; const c = IS.access();
     return `<ui5-message-strip design="Critical" hide-close-button id="isNeedRole">Your user can only look around here. To change something you need the role collection <b>${esc([].concat(role)[0])}</b>: <a href="#/cockpit/sa/${c.sa.id}/users">cockpit › ${esc(c.sa.name)} › Users</a>. <a id="isAssignHere" data-cb="${cb(() => IS.assignToMe(ids))}">Assign it to me (learning)</a></ui5-message-strip>`;
   };
-  IS.assignToMe = ids => { const c = IS.access(); if (!c.me) return; IS.CAPS.filter(x => ids.includes(x.id)).forEach(x => (x.id === 'ci' ? ['PI_Administrator', 'PI_Integration_Developer'] : x.rcs).forEach(r => { if (!c.sa.rcs.some(z => z.name === r)) c.sa.rcs.push({ name: r, desc: (IS.ROLE_COLLECTIONS.find(z => z.name === r) || {}).desc || '', roles: [r], fromApp: TECH }); if (!c.me.rcs.includes(r)) c.me.rcs.push(r); })); commit('Role collections assigned to your user'); };
+  // learning shortcut: assign the capability role collections to the current user in the subaccount
+  IS.giveRoles = ids => { const c = IS.access(); if (!c.me) return; IS.CAPS.filter(x => ids.includes(x.id)).forEach(x => (x.id === 'ci' ? ['PI_Administrator', 'PI_Integration_Developer'] : x.rcs).forEach(r => { if (!c.sa.rcs.some(z => z.name === r)) c.sa.rcs.push({ name: r, desc: (IS.ROLE_COLLECTIONS.find(z => z.name === r) || {}).desc || '', roles: [r], fromApp: TECH }); if (!c.me.rcs.includes(r)) c.me.rcs.push(r); })); };
+  IS.assignToMe = ids => { IS.giveRoles(ids); commit('Role collections assigned to your user'); };
 
   /* ---------- Home ---------- */
   const SLIDES = [

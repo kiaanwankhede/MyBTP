@@ -4087,6 +4087,12 @@ const mcpKit = (h, p) => {
     done: async id => { if (process.env.NOPR) return; const open = await prOpen(p, id); await h.expect(open.length === 0, id + ' steps done, open: ' + open); },
     click: async (sel, ms = 350, text) => { await loc(sel, text).click(); await h.wait(ms); },
     cell: async () => { await h.go('#/integration-suite/settings/runtimes'); await h.wait(400); await h.btn('Activate'); await h.wait(6500); await k.click('#ismIcRefresh'); await h.has('Active'); },
+    // a destination with user, password and the label for the Integration Cell, created in the cockpit
+    dest: async (name, url, user, pw) => {
+      await h.go('#/cockpit/sa/sa-build/destinations'); await h.wait(500); await k.click('#dsCreate', 400); await h.ok('Create'); await h.wait(700); const typeIn = async (key, v) => { await p.locator(`ui5-input[data-k="${key}"] input`).first().fill(v); await h.wait(80); };
+      await typeIn('name', name); await typeIn('url', url); await k.click('ui5-select[data-k="auth"]', 250); await k.click('ui5-option', 500, 'BasicAuthentication'); await typeIn('f.User', user); await typeIn('f.Password', pw);
+      await k.click('#dsAddLabel', 400); await p.locator('ui5-combobox[data-lk="0"] input').fill('IntegrationCell.Include'); await p.locator('ui5-input[data-lv="0"] input').fill('true'); await h.wait(100); await k.click('#dsSave', 700);
+    },
     // a package in edit mode on its Artifacts tab, created when it does not exist
     pkg: async (name, desc) => {
       let pk = (await h.state()).is.pkgs.find(x => x.name === name);
@@ -4146,13 +4152,7 @@ const mcpKit = (h, p) => {
 test('practice: Integration Suite MCP from an API artifact (ServiceNow incidents)', async (h, p) => {
   await isSetup(h, p); const k = mcpKit(h, p); await k.cell();
   const ID2 = 'btp-integration-suite-mcp-gateway'; await k.start(ID2);
-  await h.go('#/cockpit/sa/sa-build/destinations'); await h.wait(500); await p.locator('#dsCreate').click(); await h.wait(400); await h.ok('Create'); await h.wait(700);
-  const typeIn = async (key, v) => { await p.locator(`ui5-input[data-k="${key}"] input`).first().fill(v); await h.wait(80); };
-  await typeIn('name', 'ServiceNow'); await typeIn('url', 'https://dev271828.service-now.practice.example');
-  await p.locator('ui5-select[data-k="auth"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'BasicAuthentication' }).filter({ visible: true }).first().click(); await h.wait(500);
-  await typeIn('f.User', 'admin'); await typeIn('f.Password', 'Practice#2026');
-  await p.locator('#dsAddLabel').click(); await h.wait(400); await p.locator('ui5-combobox[data-lk="0"] input').fill('IntegrationCell.Include'); await p.locator('ui5-input[data-lv="0"] input').fill('true'); await h.wait(100);
-  await p.locator('#dsSave').click(); await h.wait(700);
+  await k.dest('ServiceNow', 'https://dev271828.service-now.practice.example', 'admin', 'Practice#2026');
   await k.pkg('ServiceNow MCP', 'API and MCP server for ServiceNow incidents'); await k.add('API');
   await k.next(); await k.radio('API Provider'); await k.next(); await k.row('ServiceNow'); await k.next();
   await h.fill('name', 'ServiceNow API'); await h.fill('relUrl', '/api/now/table'); await h.fill('basePath', '/ticketCreation'); await k.next(); await h.ok('Add and Open in API Designer'); await h.wait(700);
@@ -5911,6 +5911,83 @@ test('cicd: checks of the job form, run, cancel, retrigger, pipeline file, copy,
   // a second role sees everything, but changes nothing
   await p.evaluate(() => { const u = S.subaccounts.find(x => x.id === 'sa-ai').users.find(x => x.email === S.me.email); u.rcs = u.rcs.filter(r => r !== 'CICD Service Administrator').concat('CICD Service Developer'); save(); }); await h.go('#/cicd/jobs/' + (await job()).id); await h.wait(500); await h.expect(await p.locator('#ciEdit').evaluate(e => !!e.disabled), 'a developer cannot edit'); await p.evaluate(() => { S.subaccounts.find(x => x.id === 'sa-ai').users.find(x => x.email === S.me.email).rcs.push('CICD Service Administrator'); save(); render(); }); await h.wait(300);
   if (!(await p.locator('#ciDelete').isVisible())) { await p.locator('ui5-button[icon="overflow"]').filter({ visible: true }).first().click(); await h.wait(300); await h.menu('Delete'); } else await p.locator('#ciDelete').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Delete' }).first().click(); await h.wait(500); await h.expect(await p.evaluate(() => CICD.T(CICD.sa()).jobs.map(j => j.name).join()) === 'mini-copy', 'the job is gone');
+});
+
+/* ---------- challenges M1 to M3: an MCP server for the Leave API ---------- */
+test('practice: challenge M1 MCP server from the Leave API (four tools with own names, hidden fields and codes, resource, prompt, size of a definition)', async (h, p) => {
+  await isSetup(h, p); const c = chalKit(h, p), k = mcpKit(h, p); const ID = 'chal-mcp-tools'; await k.cell();
+  const K = await p.evaluate(() => ({ T: PR.KM.TOOLS, CODES: PR.KM.CODES, POLICY: PR.KM.POLICY, ARGS: PR.KM.ARGS, PLAN: PR.KM.PLAN, spec: JSON.stringify(IS.LEAVE_SPEC, null, 2) + '\n', url: IS.LEAVE_URL, user: IS.PRACTICE.LEAVE.user, pw: IS.PRACTICE.LEAVE.pw }));
+  await h.expect(practiceFile('is-mcp', 'leave-api-openapi.json') === K.spec, 'the file to download is the specification of the practice API');
+  await c.start(ID); await k.dest('leave-api', K.url, K.user, K.pw); await c.steps(ID, '0', 'the destination');
+  await k.pkg('hr-agent-tools', 'MCP servers for agents of the HR department'); await k.add('MCP Server'); await k.radio('HTTP Endpoint with OpenAPI Specification'); await k.next(); await k.radio('Upload'); await k.file('leave-api-openapi.json', K.spec); await k.radio('Destination');
+  await p.locator('ui5-dialog[open] [name="hdest"] ui5-icon').first().click(); await h.wait(400); await k.row('leave-api'); if (await p.locator('#ismPickAdd').count()) await k.click('#ismPickAdd', 350); await h.fill('name', 'leave_tools'); await h.fill('path', '/hr/leave'); await k.next();
+  // one operation too many: the step stays open until the tool is gone
+  await k.tools(...K.T.map(t => t.was), 'post_leaveRequests_requestId_approve'); await c.steps(ID, '0,1', 'an agent that approves leave has too many tools');
+  await k.edit(); await k.tab('MCP Configuration'); const cfg = key => k.click(`#ismCfgTabs a[data-k="${key}"]`), sub = key => k.click(`#ismToolTabs a[data-k="${key}"]`), li = (kind, name) => k.click(`#ismList-${kind} .ism-li[data-name="${name}"]`);
+  const type = async (sel, v) => { const el = p.locator(sel).first(); await el.locator(await el.evaluate(e => e.tagName) === 'UI5-TEXTAREA' ? 'textarea' : 'input').fill(v); await h.wait(100); }; const row = path => `#ismAttrs tr[data-path="${path}"]`;
+  await cfg('Tools'); await li('tool', 'post_leaveRequests_requestId_approve'); await k.click('#ismToolDel');
+  for (const t of K.T) { await li('tool', t.was); await sub('Details'); await type('#ismT-name', t.name); await type('#ismT-title', t.title); await type('#ismT-desc', t.desc); }
+  await k.save(); await c.steps(ID, '0,1,2,3', 'names and descriptions'); await k.edit();
+  for (const t of K.T) { await li('tool', t.name); await sub('Input Schema'); for (const f of t.hide) await k.click(`${row(f)} .ism-hide`, 200); await sub('Output Schema'); for (const f of t.out) await k.click(`${row(t.at + f)} .ism-hide`, 200); }
+  await k.save(); await c.steps(ID, '0,1,2,3,4', 'technical fields are gone'); await k.edit();
+  for (const n of ['get_leave_balance', 'create_leave_request']) { await li('tool', n); await sub('Input Schema'); await k.click(`${row('leaveType')} .ism-enum`, 400); for (const v of ['9001', '9002']) await h.dlg().locator(`ui5-checkbox[value="${v}"]`).click(); await h.ok('Confirm'); await h.wait(300); await type(`${row('leaveType')} .ism-adesc`, K.CODES); }
+  await li('tool', 'list_leave_requests'); const tok = await p.locator('#ismTok').innerText(); const pct = Number(/(\d+) % less/.exec(tok)[1]);
+  await cfg('Resources'); await k.click('#ismResAdd', 400); await h.dlg().locator('ui5-checkbox[value="get_policies_topic"]').click(); await h.ok('Add'); await h.wait(300); await type('#ismR-name', 'leave_policy'); await type('#ismR-desc', K.POLICY);
+  await cfg('Prompts'); await k.click('#ismProAdd', 400); await h.fill('name', 'plan_leave'); await h.fill('title', 'Plan a leave'); await k.next();
+  for (let i = 0; i < 3; i++) { await k.click('#ismArgAdd', 250); await p.locator('ui5-dialog[open] .ism-arg[data-f="name"]').nth(i).locator('input').fill(K.ARGS[i][0]); } await k.next(); await p.locator('ui5-dialog[open] .ism-mtext textarea').first().fill(K.PLAN); await k.click('ui5-dialog[open] .dlg-foot ui5-button[design="Emphasized"]', 400);
+  await k.save(); await c.steps(ID, '0,1,2,3,4,5,6,7', 'codes, resource and prompt'); await k.deploy(); await h.wait(300); await c.steps(ID, '0,1,2,3,4,5,6,7,8', 'deployed');
+  await h.expect(/number of tokens/.test(await c.ask(ID, 9, /about (\d+) tokens/.exec(tok)[1])), 'the number of tokens is not the answer'); await h.expect((await c.ask(ID, 9, `${pct} %`)) === '', 'the percentage counts: ' + tok);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '205-challenge-m1.png' });
+  await c.done(ID);
+});
+
+/* the challenges M2 and M3 work in a terminal: commands of the hints with their placeholders filled in, answers of the last command */
+const mcpTerm = async (h, p, k) => {
+  await k.space(); if (await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); return ((sp.terms || []).find(t => t.id === sp.curTerm) || {}).busy; })) await h.icon('New Terminal'); // the Inspector keeps its terminal busy
+  const url = await p.evaluate(() => IS.mcp.urlOf(IS.allArts().find(a => a.name === 'leave_tools'), true)); const cmd = f => p.evaluate(f); const T = {
+    run: async (line, ms = 700) => { await basTerm(p, 'clear', 200); await basTerm(p, line, ms); return basOut(p); },
+    token: (v, c) => p.evaluate(([v, c]) => PR.KM.TOKEN(v, '').replace('<Token URL>', c.url).replace('<Key>', c.key).replace('<Secret>', c.sec), [v, c]).then(line => T.run(line, 900)),
+  };
+  await T.run(`URL='${url}'`); T.cmd = cmd; return T;
+};
+const agentCred = async (h, p, k, name) => { await h.go('#/integration-suite/devhub/workspace'); await h.wait(500); await p.evaluate(n => go(`#/integration-suite/devhub/workspace/${IS.mcp.DH().subs.find(s => s.name === n).id}`), name); await h.wait(500); return k.cred(); };
+test('practice: challenge M2 Developer Hub (product, credentials of one agent, 401 and 403, first leave request, new credentials without a break)', async (h, p) => {
+  await h.fresh('#/practice/area/ismcp'); await h.has('M2 · One agent gets in, everybody else stays out'); const c = chalKit(h, p), k = mcpKit(h, p); const ID = 'chal-mcp-hub';
+  await c.start(ID); await p.evaluate(() => { document.querySelectorAll('.pr-panel details').forEach(d => { d.open = true; }); }); await k.click('.pr-panel a', 900, 'Put the finished server there');
+  await h.expect(await p.evaluate(() => { const a = IS.allArts().find(x => x.name === 'leave_tools'); return !!a.rt && IS.mcp.subStatus(IS.mcp.DH().subs.find(s => s.name === 'Travel Agent')) === 'Active'; }), 'the server of M1 runs and the travel team has its agent'); await c.steps(ID, '', 'nothing is done by the preparation');
+  await k.publish('leave_tools', 'HR Agent Tools', 'Tools for agents that answer questions about leave'); const c1 = await k.subscribe('HR Agent Tools', 'HR Helpdesk Agent', 'Answers questions about leave'); await c.steps(ID, '0,1', 'product and subscription');
+  const c2 = await agentCred(h, p, k, 'Travel Agent'); await h.expect(c2.key && c2.key !== c1.key, 'credentials of the travel team'); const T = await mcpTerm(h, p, k); const C = await p.evaluate(() => { const K = PR.KM; return { list0: K.POST('', K.LISTB), list1: K.POST('T1', K.LISTB, " | jq -r '.result.tools[].name'"), list2: K.POST('T2', K.LISTB), bal: K.POST('T1', K.BALB, K.TEXT), req: K.POST('T1', K.REQB, K.TEXT), bal3: K.POST('T3', K.BALB, K.TEXT) }; });
+  await h.expect(/ 401/.test(await T.run(C.list0)), '401 without a token'); await T.token('T1', c1); const names = await T.run(C.list1); await h.expect(['get_leave_balance', 'list_leave_requests', 'create_leave_request', 'get_public_holidays'].every(n => names.includes(n)), 'the four tools: ' + names);
+  await T.token('T2', c2); const no = await T.run(C.list2); await h.expect(/ 403/.test(no), '403 with the token of the travel team: ' + no.slice(-300)); await c.steps(ID, '0,1,2,3,4', 'three requests');
+  await h.expect(/Call the tool first/.test(await c.ask(ID, 5, '12')), 'the answer needs a call'); const bal = await T.run(C.bal); await h.expect(/"remaining": 12/.test(bal) && !/payrollArea/.test(bal), 'the balance: ' + bal.slice(0, 400));
+  await h.expect(/sick leave/.test(await c.ask(ID, 5, '10')), 'sick leave is not annual leave'); await h.expect((await c.ask(ID, 5, '12 days')) === '', '12 days'); const req = await T.run(C.req); await h.expect(/LR-2027-0043/.test(req) && /PENDING/.test(req) && /Daniel Weber/.test(req), 'the request: ' + req.slice(0, 500)); await c.steps(ID, '0,1,2,3,4,5,6', 'the first job');
+  // deleting the first credential before the second one works is a break: only the right order counts
+  await agentCred(h, p, k, 'HR Helpdesk Agent'); await k.click('#dhCredAdd', 400); if (await p.locator('ui5-dialog[open]').count()) await h.ok('Generate'); await h.wait(2900); if (await p.locator('#dhCredRefresh').count()) await k.click('#dhCredRefresh', 400); const c3 = await k.cred('1'); await h.expect(c3.key && c3.key !== c1.key, 'a second pair');
+  const T3 = await mcpTerm(h, p, k); await T3.token('T3', c3); await h.expect(/"remaining": 7/.test(await T3.run(C.bal3)), 'five days fewer'); await agentCred(h, p, k, 'HR Helpdesk Agent'); await k.click('[data-cred="1"]', 400); if (await p.locator('ui5-dialog[open]').count()) await h.ok('Delete'); await h.wait(2900); if (await p.locator('#dhCredRefresh').count()) await k.click('#dhCredRefresh', 400);
+  await c.steps(ID, '0,1,2,3,4,5,6,7', 'new credentials without a break'); await h.expect(/if it were Priya/.test(await c.ask(ID, 8, 'Priya Sharma')), 'not Priya'); await h.expect((await c.ask(ID, 8, 'svc-leave')) === '', 'the technical user');
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '206-challenge-m2.png' });
+  await c.done(ID);
+});
+test('practice: challenge M3 limits (loop, Surge Protection for everybody, Quota for each agent, two credentials, externalized parameter, policy errors)', async (h, p) => {
+  await h.fresh('#/practice/area/ismcp'); const c = chalKit(h, p), k = mcpKit(h, p); const ID = 'chal-mcp-limits';
+  await c.start(ID); await p.evaluate(() => { document.querySelectorAll('.pr-panel details').forEach(d => { d.open = true; }); }); await k.click('.pr-panel a', 900, 'Put the finished server there'); await c.steps(ID, '', 'nothing is done by the preparation');
+  const c1 = await agentCred(h, p, k, 'HR Helpdesk Agent'), c2 = await agentCred(h, p, k, 'Payroll Agent'); const C = await p.evaluate(() => { const K = PR.KM; return { bal: K.BAL, loop: K.LOOP('T1', 30), one: K.POSTB('T1', K.TEXT), other: K.POSTB('T2', K.TEXT), slow: K.LOOP('T1', 35, '; sleep 0.6'), both: `${K.LOOP('T1', 30)}; ${K.POSTB('T2', '; echo')}` }; });
+  let T = await mcpTerm(h, p, k); const ready = async () => { T = await mcpTerm(h, p, k); await T.token('T1', c1); await T.token('T2', c2); await T.run(C.bal); }; await ready();
+  await h.expect(/30 200/.test(await T.run(C.loop, 2500)), '30 calls pass without a limit'); await c.steps(ID, '0', 'no limit yet');
+  const tok = (await T.run('echo $T1')).split('\n').map(x => x.trim()).filter(x => /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(x)).pop(); await k.insp('leave', '/hr/leave', tok); await k.click('#miTab-Network', 500); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '207-challenge-m3-network.png' });
+  await h.go('#/bas/manager'); await h.wait(500); await h.expect(/GET/.test(await c.ask(ID, 1, '6')), 'the GET counts as well'); await h.expect((await c.ask(ID, 1, '7')) === '', 'seven requests');
+  // 20 in ten seconds for everybody
+  const open = async () => { await p.evaluate(() => { const a = IS.allArts().find(x => x.name === 'leave_tools'); go(IS.H('design', 'integrations', a._pkg, 'art', a.id)); }); await h.wait(600); await k.tab('Policies'); }; await open(); await k.edit(); await k.palette('traffic', 'surge'); await k.num('calls', 20); await k.num('dur', 10); await k.save(); await k.deploy(); await c.steps(ID, '0,1,2', 'Surge Protection');
+  await ready(); let out = await T.run(C.loop, 2500); await h.expect(/20 200/.test(out) && /10 429/.test(out), '20 pass, 10 are refused: ' + JSON.stringify(out.slice(-200))); await h.wait(10300); await h.expect(/"remaining": 12/.test(await T.run(C.one)), 'ten seconds later a call works'); await c.steps(ID, '0,1,2,3', 'the loop hits the ceiling'); await h.wait(10000);
+  await h.expect(/Not tried yet/.test(await c.ask(ID, 4, '429')), 'the answer needs a call'); await k.space(); out = await T.run(C.both, 2600); await h.expect(/Surge protection|429|surge/i.test(out.slice(-600)), 'the other agent is refused: ' + JSON.stringify(out.slice(-300))); await h.expect((await c.ask(ID, 4, '429')) === '', '429 for the other agent');
+  // 30 an hour for each agent
+  const pick = async (key, text) => { await k.click(`#ismP-${key}`, 300); await k.click('ui5-option', 400, text); }; await open(); await k.edit(); await k.palette('traffic', 'quota'); await pick('mode', 'Dynamic'); await k.num('calls', 30); await k.num('dur', 1); await pick('unit', 'hour'); await k.num('ident', '${context.authn.getClientID()}'); await k.save(); await k.deploy(); await c.steps(ID, '0,1,2,3,4,5', 'Quota');
+  await ready(); out = await T.run(C.slow, 24500); await h.expect(/30 200/.test(out) && /5 429/.test(out), 'the quota refuses 5 of 35: ' + JSON.stringify(out.slice(-200))); await h.expect(/"remaining": 12/.test(await T.run(C.other)), 'the other agent works on'); await c.steps(ID, '0,1,2,3,4,5,6', 'one is done, the other works on');
+  await h.expect(/quota identifier/.test(await c.ask(ID, 7, '30')), 'not 30'); await h.expect((await c.ask(ID, 7, '60')) === '', 'two pairs, 60 calls');
+  // the number of calls as a parameter: externalized in the editor, raised with Configure
+  await open(); await k.edit(); await k.pol('Quota'); await k.sheet('Configure for Quota'); await k.click('#ismShExt', 400); await p.locator('#ismExtEd tr[data-k="calls"] .ism-exp input').fill('{{calls_per_hour}}'); await k.click('#ismExtOk', 400); await k.save(); await k.click('#ismConfigure', 400); await h.fill('x0', '60'); await h.ok('Save'); await c.steps(ID, '0,1,2,3,4,5,6,7', 'the new number counts after the deployment'); await k.deploy(); await c.steps(ID, '0,1,2,3,4,5,6,7,8', 'Configure');
+  await h.go('#/integration-suite/analyze?type=mcp&page=health'); await h.wait(1200); await h.has('MCP Policy Errors'); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '208-challenge-m3-analyze.png' });
+  await h.expect(/MCP Policy Errors/.test(await c.ask(ID, 9, 'Authentication')), 'not Authentication'); await h.expect((await c.ask(ID, 9, 'Surge Protection')) === '', 'Surge Protection refused most calls'); await c.done(ID);
 });
 
 /* SHOTS=1 node tests/flows.js <filter>: one picture per practice step, taken when the step turns done (the screen right
