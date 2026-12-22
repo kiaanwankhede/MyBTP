@@ -289,5 +289,12 @@ window.JWR = (function () {
     l.push({ id: 'zzz_post_teardown', desc: 'The conversation ends in a friendly way.', input: 'Thank you, that is all.', sum: 'End the conversation.', turns: 1, resp: ['The agent ends the conversation in a friendly way'], rules: [], calls: [] }); l.forEach(q => { q.tags = ['generated']; }); return l;
   }
 
-  return { wants, mark, skills, addSkill, dropSkill, docs, search, say, waits, judge, P, MODEL, CONF, RULES, agentOf, root, isGen, conf, promptOf, set, wrong, models, catalog, usable, llm, bare, agentPy, patch, readPy, file, files, sync, tools, simTools, sample, example, label, py, ask, runsOf, runTests, repair, scenarios, makeScenarios, putScenario, dropScenario, readScenario, yamlOf, dir, choose, words, tell, val };
+  // the deployed agent that a message in Joule is for: named in the text, asked last and still waiting for a detail or a yes, or with a tool that fits.
+  // box: the conversation; it keeps the agent that answered last and what each agent remembers
+  const find = (text, box) => {
+    const t = text.toLowerCase(); const l = JWF.st().solutions.filter(s => s.status === 'Deployed' && agentOf(s)); const all = box.mem = box.mem || {}; const mem = s => (all[s.id] = all[s.id] || {}); const named = q => t.includes(q.name.toLowerCase()) || t.includes(agentOf(q).name.toLowerCase()) || (!isGen(q) && JWD.P[P(q).prof].re.test(text));
+    const s = l.find(named) || (/^@/.test(t) ? null : l.find(q => q.id === box.own && wants(q, text, mem(q))) || l.find(q => wants(q, text))); box.own = s ? s.id : ''; return s ? { s, mem: mem(s) } : null;
+  };
+
+  return { find, wants, mark, skills, addSkill, dropSkill, docs, search, say, waits, judge, P, MODEL, CONF, RULES, agentOf, root, isGen, conf, promptOf, set, wrong, models, catalog, usable, llm, bare, agentPy, patch, readPy, file, files, sync, tools, simTools, sample, example, label, py, ask, runsOf, runTests, repair, scenarios, makeScenarios, putScenario, dropScenario, readScenario, yamlOf, dir, choose, words, tell, val };
 })();

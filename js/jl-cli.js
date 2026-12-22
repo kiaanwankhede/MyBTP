@@ -73,7 +73,9 @@ Use "jl [command] --help" for more information about a command.`;
       const msg = a[2]; const sid = io.raw && /--solution\s+(\S+)/.exec(io.raw) ? /--solution\s+(\S+)/.exec(io.raw)[1] : a[a.indexOf('--solution') + 1];
       const s = js().solutions.find(x => x.id === sid || x.name === sid); if (!msg) { errOut('Usage: jl a2a message "<text>" --solution <id> --asset <name>'); return fin(false); }
       if (!s || s.status !== 'Deployed') { errOut(`Error: solution "${sid || ''}" not found or not deployed. Run jl solution list.`); return fin(false); }
-      T.stream(sp, t, ['→ sending message (A2A)...'], () => { const r = JW.agentAnswer(s, msg); out(plain(r.md)); emit('jl', { cmd: 'a2a', sol: s.name, text: msg }); emit('jw-try', { sol: s.name, prof: s.prof, text: msg, live: true, via: 'jl', reply: String(r.md).slice(0, 400) }); fin(); }, 400); return;
+      const asset = (/--asset[ =](\S+)/.exec(io.raw || a.join(' ')) || [])[1]; const agents = s.assets.filter(x => x.kind === 'AI Agent').map(x => x.name);
+      if (!agents.length || (asset && !agents.includes(asset))) { errOut(agents.length ? `Error: solution ${s.id} has no agent "${asset}". Agents: ${agents.join(', ')}` : `Error: solution "${s.name}" has no agent that answers messages.`); return fin(false); }
+      T.stream(sp, t, ['→ sending message (A2A)...'], async () => { const r = await JWR.ask(s, msg, { live: true, where: 'jl', fast: true }); out(plain(r.md)); emit('jl', { cmd: 'a2a', sol: s.name, text: msg }); emit('jw-try', { sol: s.name, prof: s.prof, text: msg, tools: r.tools, live: true, where: 'jl', via: 'jl', ok: r.ok, reply: String(r.md).slice(0, 400) }); fin(); }, 400); return;
     }
     errOut(`Error: unknown command "${a.join(' ')}" for "jl"\nRun 'jl --help' for usage.`); return fin(false);
   };
@@ -137,12 +139,12 @@ Use "jl [command] --help" for more information about a command.`;
     }
     if (/deploy/.test(low) && (oc.stage === 'built' || oc.stage === 'deployed')) {
       const ay = sp.fs[`${oc.dir}/assets/${oc.agent}/asset.yaml`] || ''; const mock = /IBD_TESTING[\s\S]{0,40}value:\s*"?1"?/.test(ay);
-      return ocSay(sp, t, oc, ['Running jl solution validate... ok', 'Packaging assets...', 'Deploying to the SAP managed Joule Studio runtime (1–2 minutes)...', `Deployed. Mode: ${mock ? 'mock data (IBD_TESTING=1)' : 'live S/4HANA APIs'}.`], () => {
+      return ocSay(sp, t, oc, ['Running jl solution validate... ok', 'Packaging assets...', 'Deploying to the SAP managed Joule Studio runtime (1–2 minutes)...'], () => {
         const j = js(); let s = j.solutions.find(x => x.cli && x.dir === oc.dir);
-        if (!s) { s = JW._.newSolution({ name: 'Supplier Disruption Response Agent', type: 'Agent', intent: 'Supplier disruption response agent: open POs and scheduling agreements of affected suppliers, HIGH / MEDIUM / LOW risk scoring, labeled report. ' + (oc.prompt || '').slice(0, 300), quick: true }); s.cli = 1; s.dir = oc.dir; }
-        s.prof = 'sdis'; s.mock = mock; JW._.applyIntent(s); JW._.applyReq(s); JW._.applySpec(s); JW._.applySol(s); s.assets[0].name = oc.agent;
-        s.deploys.unshift({ no: s.deploys.length + 1, env: 'Development', at: now(), by: S.me.email, status: 'Running', done: 'Completed', assets: [{ name: oc.agent, kind: 'AI Agent', status: 'Running' }] }); s.status = 'Deployed'; s.phase = 6;
-        oc.sol = s.id; oc.stage = 'deployed'; T.print(sp, t, `◇ Solution ID: ${s.id}  ·  asset: ${oc.agent}`); emit('oc', { stage: 'deploy', mock, sol: s.id });
+        if (!s) { s = JW._.newSolution({ name: 'Supplier Disruption Response Agent', type: 'Agent', prof: 'sdis', intent: 'Supplier disruption response agent: open POs and scheduling agreements of affected suppliers, HIGH / MEDIUM / LOW risk scoring, labeled report. ' + (oc.prompt || '').slice(0, 300), quick: true }); s.cli = 1; s.dir = oc.dir; s.quick = false; s.chat.push({ k: 'text', md: `This solution was built with **${sp.jl ? 'opencode' : 'a coding agent'}** in the folder \`${oc.dir}\` and deployed with the Joule Studio CLI. You can go on here or in the terminal.` }); }
+        s.mock = mock; s.assets[0].name = oc.agent; ['applyIntent', 'applyReq', 'applySpec', 'applySol'].forEach(f => JW._[f](s)); const d = JWL.deploy(s, 'Development', { quiet: true, atOnce: true });
+        if (!d || d.done !== 'Completed') { ((d || {}).errors || []).forEach(p => T.print(sp, t, `◇ Error: ${JWL.where(p)}: ${p.text}`, 'err')); T.print(sp, t, '◇ The deployment failed. Nothing was changed in the runtime.', 'err'); return; }
+        T.print(sp, t, `◇ Deployed. Mode: ${mock ? 'mock data (IBD_TESTING=1)' : 'live S/4HANA APIs'}.`); oc.sol = s.id; oc.stage = 'deployed'; T.print(sp, t, `◇ Solution ID: ${s.id}  ·  asset: ${oc.agent}`); emit('oc', { stage: 'deploy', mock, sol: s.id });
       }, 400);
     }
     if (/send .*(hi|hello).*agent|say hi/.test(low) && oc.stage === 'deployed') return ocSay(sp, t, oc, [`Calling jl a2a message "hi" --solution ${oc.sol} --asset ${oc.agent}`, 'Agent: Hi! I am the Supplier Disruption Response Agent. Tell me about a supplier disruption (event, country, start date) and I will triage the affected purchase orders and scheduling agreements.'], () => emit('oc', { stage: 'hi' }));

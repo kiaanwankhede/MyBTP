@@ -18,7 +18,7 @@ const Joule = {
   },
   bodyHtml(full) {
     const m = this.msgs.length ? this.msgs : [{ r: 'a', t: `Hi ${S.me.name}, I'm Joule. How can I help?` }];
-    return `<div class="msgs" id="jMsgs">${m.map(x => x.r === 'sys' ? `<div class="msg sys">${esc(x.t)}</div>` : (x.r !== 'u' && !x.t && x.html && /js-(bub|card)/.test(x.html) ? `<div class="msg a js-raw">${x.html}</div>` : `<div class="msg ${x.r === 'u' ? 'u' : 'a'}">${esc(x.t)}${x.html ? `<div class="cardlike">${x.html}</div>` : ''}</div>`)).join('')}</div>
+    return `<div class="msgs" id="jMsgs">${m.map(x => x.agent ? this.agentHtml(x) : x.r === 'sys' ? `<div class="msg sys">${esc(x.t)}</div>` : (x.r !== 'u' && !x.t && x.html && /js-(bub|card)/.test(x.html) ? `<div class="msg a js-raw">${x.html}</div>` : `<div class="msg ${x.r === 'u' ? 'u' : 'a'}">${esc(x.t)}${x.html ? `<div class="cardlike">${x.html}</div>` : ''}</div>`)).join('')}</div>
       <div class="chips">${this.chips().map(c => `<a data-cb="${cb(() => this.send(c))}">${esc(c)}</a>`).join('')}</div>
       <div class="inp"><input id="jIn" placeholder="Message Joule…" data-enter="${cb(el => this.send(el.value))}">${btn('➤', () => this.send($('#jIn').value), 'primary')}</div><div class="small muted" style="text-align:center;padding:0 0 6px">Joule uses AI. Verify results. (Dummy rules here.)</div>`;
   },
@@ -32,10 +32,16 @@ const Joule = {
     const m = $('#jMsgs', p); if (m) m.scrollTop = m.scrollHeight; $('#jIn', p)?.focus();
   },
   say(t, html) { this.msgs.push({ r: 'a', t, html }); },
+  // the answer of an agent from Joule Studio, or the line that it still works
+  agentHtml(m) {
+    if (JWR.waits(m)) return `<div class="msg a">${JWA.pending(m.agent)}</div>`; const tools = ((m.src || {}).steps || []).map(s => /^execute_tool (.+)/.exec(s.t || '')).filter(Boolean).map(r => r[1]);
+    return `<div class="msg a"><div class="jw-md">${JW.md(m.md)}</div><div class="small muted">Agent invoked over A2A: ${esc((m.src || {}).agent || m.agent)}${tools.length ? ` · ${[...new Set(tools)].map(esc).join(', ')}` : ''}</div></div>`;
+  },
+  askAgent(s, text, mem) { const msgs = this.msgs; JWR.say(s, msgs, text, { live: true, mem, where: 'joule' }, () => { if (this.msgs === msgs) this.draw(); }); },
   capabilities() {
     const out = [];
     S.build.projects.filter(p => p.type === 'Joule Agent and Skill' && (p.versions || []).some(v => v.state === 'Deployed')).forEach(p => p.artifacts.filter(a => a.kind === 'Joule Skill' || a.kind === 'Joule Agent').forEach(a => out.push(Object.assign({ project: p.name }, a))));
-    ((S.js && S.js.solutions) || []).filter(s => s.status === 'Deployed').forEach(s => out.push({ kind: 'Joule Agent', name: s.name, desc: s.intent, tools: [], model: { base: 'claude-4.5-sonnet' }, expertise: s.intent, instructions: '', studio: s }));
+    ((S.js && S.js.solutions) || []).filter(s => s.status === 'Deployed' && JWR.agentOf(s)).forEach(s => out.push({ kind: 'Joule Agent', name: s.name, desc: s.intent, tools: [], expertise: s.intent, instructions: '', studio: s }));
     return out;
   },
   send(text) {
@@ -45,7 +51,9 @@ const Joule = {
     this.draw();
   },
   respond(text) {
-    const t = text.toLowerCase();
+    const t = text.toLowerCase(); const box = this.jconv = this.jconv || {}; const mine = box.agents = box.agents || {};
+    // "Ask <agent>": the agent says what it can do. A question behind the name goes to the agent as it is
+    const ask = this.capabilities().find(c => c.studio && t.startsWith(`ask ${c.name.toLowerCase()}`)); if (ask) { const own = JWR.find(ask.name, mine); this.askAgent(ask.studio, text.slice(4 + ask.name.length).replace(/^[\s:,]+/, '') || 'What can you do?', own ? own.mem : {}); return; }
     if (/what can you do|help/.test(t)) {
       const caps = this.capabilities();
       this.say('Here is what I can do in this dummy:', `<ul style="margin:0;padding-left:18px">${this.ctx === 'cockpit' ? '<li>List your subaccounts and their entitlements</li><li>Add a user to a subaccount with a role collection</li>' : ''}<li>Answer "What is my leave balance?"</li>${caps.map(c => `<li>${esc(c.kind)}: <b>${esc(c.name)}</b>${c.project ? ` (project ${esc(c.project)})` : ''}</li>`).join('') || '<li>No custom skills or agents are deployed yet. Build one in Joule Studio and deploy it.</li>'}</ul>`);
@@ -64,12 +72,13 @@ const Joule = {
     if (/leave (balance|days)|my leave/.test(t)) { this.say('', '<b>Leave balance</b><br>Dear Learner, your leave balance is 12 days. (Dummy data.)'); return; }
     // deployed skills and agents of Joule Studio, classic edition: the runtime in sb-joule.js (scenario selection, input slots, activities)
     if (window.SB && SB.joule && SB.joule.answer) { const r = SB.joule.answer(text, this.jconv || (this.jconv = {})); if (r) { r.forEach(m => this.say(m.t || '', m.html)); return; } }
+    const own = JWR.find(text, mine); if (own) { this.askAgent(own.s, text, own.mem); return; }
     const caps = this.capabilities(); const words = t.split(/\W+/).filter(w => w.length > 3);
     const scored = caps.map(c => ({ c, s: (t.includes(c.name.toLowerCase()) ? 5 : 0) + words.filter(w => c.name.toLowerCase().includes(w)).length * 2 + words.filter(w => (c.desc || '').toLowerCase().includes(w)).length })).sort((a, b) => b.s - a.s);
     if (scored[0] && scored[0].s >= 2) {
       const c = scored[0].c;
       if (c.kind === 'Joule Skill') { const sm = (c.steps || []).find(s => s.type === 'Send Message'); this.say(c.genResp ? `I ran the skill "${c.name}".` : '', `<b>${esc(c.name)}</b><br>${esc((sm && (sm.cfg.text || sm.name)) || 'Done.').replace(/\{\{(\w+)\}\}/g, 'John')}<div class="small muted" style="margin-top:4px">Steps: Initialize → Scenario selection → Resolving input slots → ${(c.steps || []).map(s => esc(s.name)).join(' → ')} → Localize</div>`); }
-      else if (c.studio && window.JW && JW.agentAnswer) { const r = JW.agentAnswer(c.studio, text); this.say('', `<div class="jw-md">${JW.md(r.md)}</div><div class="small muted">Agent invoked over A2A: ${esc(c.name)} · ${r.tools.map(esc).join(', ')}</div>`); }
+      else if (c.studio) { mine.own = c.studio.id; this.askAgent(c.studio, text, mine.mem[c.studio.id] = mine.mem[c.studio.id] || {}); }
       else { const r = FakeLLM.reply(text, { model: c.model?.base }); this.say(`(${c.name}) ` + r.text, `<div class="small muted">Agent invoked: ${esc(c.name)} · planning → ${(c.tools || []).map(x => esc(x.name)).join(', ') || 'no tools'} → response</div>`); }
       return;
     }

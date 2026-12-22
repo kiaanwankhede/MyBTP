@@ -1909,8 +1909,10 @@ test('build apps: app editor canvas, component library, binding and formula edit
   await p.locator('.baDeploy').first().click(); await h.wait(400); await h.ok('Deploy'); await h.wait(3000); await h.has('cfapps.eu10.hana.ondemand.com');
 });
 
-test('joule studio new: create agent, clarifying questions, intent, requirement, specification, build, try, code, testing, deploy, try now, extension design, conversations, spaces', async (h, p) => {
-  await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
+// waits until the agent on the page (Try now, a preview, a conversation) has answered the last message
+const agentDone = async (p, sel = '#jwTryLog') => { for (let i = 0; i < 80; i++) { if (await p.evaluate(s => { const l = document.querySelector(s); return !!l && !!l.querySelector('.jwc-u') && !l.querySelector('.jwc-run'); }, sel)) { await p.waitForTimeout(150); return; } await p.waitForTimeout(150); } throw new Error('the agent did not answer'); };
+test('joule studio, older layout: create agent, clarifying questions, intent, requirement, specification, build, try, code, testing, deploy, try now, extension design, conversations, spaces', async (h, p) => {
+  await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; S.js.old = true; save(); render(); }); await h.wait(300);
   await h.has('Ap notification'); await h.has('Create a new solution'); await h.has('n8n Workflow');
   await p.locator('ui5-button.jw-tcreate', { hasText: 'Create' }).first().click(); await h.wait(500); await h.has('Quick Create');
   await p.locator('#jwName input').fill('HR Virtual Assistant');
@@ -1931,7 +1933,7 @@ test('joule studio new: create agent, clarifying questions, intent, requirement,
   await p.locator('#jwDeploy').click(); await h.wait(400); await p.locator('#jwDepGo').click(); await h.wait(4500);
   await h.has('Current Deployment'); await h.has('Deploy No. 1'); await h.has('Running');
   await p.locator('.jw-tbtn', { hasText: 'Try now' }).click(); await h.wait(600); await h.has('v1.0.0');
-  await p.locator('.jw-pchip', { hasText: 'leave' }).click(); await h.wait(500); await h.has('25 days of annual leave');
+  await p.locator('.jw-pchip', { hasText: 'leave' }).click(); await agentDone(p); await h.has('25 days of annual leave');
   let s = await h.state(); await h.expect(s.js.solutions.some(x => x.name === 'HR Virtual Assistant' && x.status === 'Deployed'), 'agent deployed');
   // the seeded extension: design tab, MCP server catalog, instructions
   const ap = s.js.solutions.find(x => x.name === 'Ap notification');
@@ -1939,8 +1941,8 @@ test('joule studio new: create agent, clarifying questions, intent, requirement,
   await p.locator('#jwAddSrv').click(); await h.wait(500); await p.locator('.jwDet').last().click(); await h.wait(300); await h.has('validate-tax', 'dlg'); await p.locator('#jwAddM').click(); await h.wait(500);
   s = await h.state(); await h.expect(s.js.solutions.find(x => x.id === ap.id).ext.mcp.includes('Tax Validator MCP Server'), 'mcp server added');
   // Conversations: the deployed agent answers; a space is created from a prompt
-  await h.go('#/joule-studio/conversations'); await h.wait(600); await h.has('how can I help');
-  await p.locator('#jwCIn').fill('Show me workforce analytics for the Engineering department'); await p.locator('#jwCIn').press('Enter'); await h.wait(600); await h.has('Workforce analytics');
+  await h.go('#/joule-studio/conversations'); await h.wait(600); await h.has('Want to pick up where you left off?');
+  await p.locator('#jwCIn').fill('Show me workforce analytics for the Engineering department'); await p.locator('#jwCIn').press('Enter'); await h.wait(300); await agentDone(p, '#jwCLog'); await h.has('Workforce analytics');
   await p.locator('#jwCIn').fill('Create a space for my BTP landscape'); await p.locator('#jwCIn').press('Enter'); await h.wait(600); await h.has('I created the space');
   await p.locator('ui5-button', { hasText: 'Open space' }).click(); await h.wait(600); await h.has('Overview'); await h.has('Subaccounts');
   await p.locator('#jwSpIn').fill('add a card for SAP Build projects'); await p.locator('#jwSpIn').press('Enter'); await h.wait(500); await h.has('Added by Joule');
@@ -3793,7 +3795,7 @@ test('practice: joule studio intent batch 3 (supplier risk, n8n incident triage 
   await tryIt('Recommend an alternative for Global Chem Corp.'); await h.has('PureChem AG');
   await p.locator('#jwDeploy').click(); await h.wait(400); await p.locator('#jwDepGo').click(); await h.wait(4500);
   await p.locator('.jw-tbtn', { hasText: 'Try now' }).click(); await h.wait(600);
-  await p.locator('.jw-pchip').first().click(); await h.wait(600);
+  await p.locator('.jw-pchip').first().click(); await agentDone(p);
   await done('joule-studio-spend-supplier-assistant');
 
   // n8n incident triage: change with intent, + SAP Agent, execute
@@ -3803,8 +3805,8 @@ test('practice: joule studio intent batch 3 (supplier risk, n8n incident triage 
   await toSol('IT Incident Triage + Auto Routing Agent');
   await chat('Add an SAP Task Center node within the N8N workflow to send workflow approvals to the manager', 1500); await h.has('SAP Task Center');
   await p.locator('#jwAddNode').click(); await h.wait(500); await p.locator('#jwNpQ input').fill('SAP Agent'); await h.wait(300); await p.locator('.jw-npi', { hasText: 'SAP Agent' }).first().click(); await h.wait(500);
-  await h.has('SAP Agent'); await p.locator('#jwExec').click(); await h.wait(500);
-  s = await sol('IT Incident Triage + Auto Routing Agent'); await h.expect(Object.values(s.n8nNodes)[0].includes('SAP Agent') && Object.values(s.n8nNodes)[0].includes('SAP Task Center'), 'nodes added');
+  await h.has('SAP Agent'); if (await p.locator('#n8Close').count()) { await p.locator('#n8Close').click(); await h.wait(300); } await p.locator('#jwExec').click(); await h.wait(500);
+  s = await sol('IT Incident Triage + Auto Routing Agent'); const types = Object.values(s.flows)[0].nodes.map(n => n.type); await h.expect(types.includes('CUSTOM.sapAgent') && types.includes('CUSTOM.sapTaskCenter'), 'nodes added');
   await done('joule-studio-n8n-workflow-create');
 
   // invoice exceptions n8n
@@ -3835,7 +3837,7 @@ test('practice: joule studio intent batch 3 (supplier risk, n8n incident triage 
   await p.locator('#jwDpPub').click(); await h.wait(1500);
   const bill = await sol('Billing completeness and revenue recognition agent'); await h.expect(bill && bill.status === 'Deployed', 'billing agent seeded');
   await h.go(`#/joule-studio/develop/${bill.id}/deployment`); await h.wait(500); await p.locator('.jw-tbtn', { hasText: 'Try now' }).click(); await h.wait(600);
-  await p.locator('.jw-pchip', { hasText: 'breakdown' }).click(); await h.wait(600); await h.has('Ordered value by billing completion status');
+  await p.locator('.jw-pchip', { hasText: 'breakdown' }).click(); await agentDone(p); await h.has('Ordered value by billing completion status');
   await done('joule-studio-bdc-agent-create');
 
   // journal entry: Financial Closing Assistant in Conversations, then the instruction extension

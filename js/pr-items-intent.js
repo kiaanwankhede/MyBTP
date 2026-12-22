@@ -11,8 +11,10 @@
   PR.USE_AREA.jintent = [['App', 'Joule Work › Develop (MyBTP home › Joule Work, or Joule Studio in the product switcher)'], ['System landscape', 'SAP S/4HANA as the backend; the generated agents use simulated data, as in SAP\'s Agent Lab']];
 
   /* def: name, intent, mode 'quick'|'ideate'|'either', prof (JWD profile key), type, via 'tile'|'prompt',
-     answers [[question, answer]], tries [[prompt, re]], testing, deploy, about, use, extra (more steps), afterCreate */
+     answers [[question, answer]], tries [[prompt, re]], testing, deploy, about, use, extra (more steps), afterCreate, today: 1 for a tutorial in today's layout */
   PR.INTENT = {}; // the definitions, also for the Show me scripts (pr-show-jstudio.js)
+  // SAP wrote most of these tutorials for the layout with the phase bar. MyBTP shows it while such a tutorial is open (jwOld, see JW.ga)
+  const LAYOUT = ['Layout', 'Joule Studio with the bar Intent › Requirement › Specification › Solution, as in SAP\'s pictures. SAP has a new layout today. MyBTP shows the older one only while this tutorial is open (Joule Work › your user › Settings › Develop).'];
   PR.intentTut = (slug, def) => {
     PR.INTENT[slug] = def;
     const type = def.type || 'Agent'; const tile = def.via !== 'prompt';
@@ -35,7 +37,7 @@
     (def.tries || []).forEach(([p, re], i) => steps.push({ t: i ? `Try: ${p.length > 60 ? p.slice(0, 57) + '…' : p}` : `Try your agent: "${p}"`, d: `${i ? '' : 'Open the <b>Solution</b> phase, view <b>Try</b>, and enter prompts where it says "Can I help with anything else". '}Ask:<pre class="pr-pre">${esc(p)}</pre>${def.tryNotes && def.tryNotes[i] ? def.tryNotes[i] : ''}`, go: DEV,
       ok: x => x.did('jw-try', e => (def.via === 'prompt' ? e.prof === def.prof : same(e.sol, def.name)) && re.test(e.text || '')) }));
     (def.extra || []).forEach(s => steps.push(s));
-    PR.tut(slug, { about: def.about, use: [[def.via === 'prompt' ? 'Prompt' : `${type} name`, def.via === 'prompt' ? 'the prompt in step 1 (Joule names the solution)' : m(def.name)], ['Mode', def.mode === 'ideate' ? 'Ideate and Plan (Quick Create off)' : def.mode === 'either' ? 'Quick Create or Ideate and Plan' : 'Quick Create'], ...(def.use || [])], steps });
+    PR.tut(slug, { jwOld: def.today ? 0 : 1, about: def.about, use: [...(def.today ? [] : [LAYOUT]), [def.via === 'prompt' ? 'Prompt' : `${type} name`, def.via === 'prompt' ? 'the prompt in step 1 (Joule names the solution)' : m(def.name)], ['Mode', def.mode === 'ideate' ? 'Ideate and Plan (Quick Create off)' : def.mode === 'either' ? 'Quick Create or Ideate and Plan' : 'Quick Create'], ...(def.use || [])], steps });
   };
 
   /* ---------- batch 2 ---------- */
@@ -124,8 +126,8 @@
   const dp = st => x => x.did('jw-sol', e => e.step === st && e.type === 'Data Product');
   PR.IBD_TXT = { BDC_PROMPT }; // prompt texts, also for the Show me scripts
   PR.tut('joule-studio-bdc-agent-create', {
-    about: 'Joule Studio\'s Data Product Creation Agent builds a derived data product in SAP Business Data Cloud from the Sales Order and Billing Document data products. Then you try the pre-deployed "Billing completeness and revenue recognition agent" that analyses it.',
-    use: [['Prompt', 'the prompt in step 1 (in the Develop chat box)'], ['Mode', 'Quick Create'], ['Formation', m('Order-to-Cash')], ['Agent to test', m('Billing completeness and revenue recognition agent') + ' (already deployed in MyBTP)']],
+    jwOld: 1, about: 'Joule Studio\'s Data Product Creation Agent builds a derived data product in SAP Business Data Cloud from the Sales Order and Billing Document data products. Then you try the pre-deployed "Billing completeness and revenue recognition agent" that analyses it.',
+    use: [LAYOUT, ['Prompt', 'the prompt in step 1 (in the Develop chat box)'], ['Mode', 'Quick Create'], ['Formation', m('Order-to-Cash')], ['Agent to test', m('Billing completeness and revenue recognition agent') + ' (already deployed in MyBTP)']],
     steps: [
       { t: 'Describe the data product in the chat', d: `Open Joule Work › <b>Develop</b>, keep <b>Quick Create</b> and enter in the box "Describe the solution you want to build":<pre class="pr-pre">${esc(BDC_PROMPT)}</pre>`, go: DEV, ok: dp('create') },
       { t: 'Intent: formation and data products', d: 'Joule maps the request to the Order-to-Cash formation and finds the Sales Order and Billing Document data products. Requirement and specification are skipped: the agent creates the data product directly.', go: DEV, ok: dp('intent') },
@@ -215,8 +217,8 @@
   const BASDS = '#/bas/manager';
   Object.assign(PR.IBD_TXT, { SD, SDI });
   PR.tut('build-a-supplier-disruption-response-agent-on-sap', {
-    about: 'Intent-based development without the browser: the Joule Studio CLI (jl) and a coding agent (opencode) in a terminal run the same intent → PRD → specification → code flow, then deploy the agent to Joule Studio. SAP uses VS Code on a lab desktop; in MyBTP you use the terminal of your Business Application Studio dev space.',
-    use: [['Dev space', `${m('MyDevSpace')} in Business Application Studio (any running dev space works)`], ['Working folder', `${m(SD)} (create it with mkdir, then cd into it)`], ['Coding agent', m('opencode')], ['Sign-in URL', 'Joule Work › your user (bottom left) › Settings › Develop › CLI Authorization'], ['Agent folder', m('assets/supplier-disruption-agent')]],
+    jwOld: 1, about: 'Intent-based development without the browser: the Joule Studio CLI (jl) and a coding agent (opencode) in a terminal run the same intent → PRD → specification → code flow, then deploy the agent to Joule Studio. SAP uses VS Code on a lab desktop; in MyBTP you use the terminal of your Business Application Studio dev space.',
+    use: [LAYOUT, ['Dev space', `${m('MyDevSpace')} in Business Application Studio (any running dev space works)`], ['Working folder', `${m(SD)} (create it with mkdir, then cd into it)`], ['Coding agent', m('opencode')], ['Sign-in URL', 'Joule Work › your user (bottom left) › Settings › Develop › CLI Authorization'], ['Agent folder', m('assets/supplier-disruption-agent')]],
     steps: [
       { t: 'Copy your Sign-in URL', d: 'Open Joule Work, choose your user icon (bottom left) › <b>Settings</b> › <b>Develop</b> and copy the <b>Sign-in URL</b> under CLI Authorization.', go: '#/joule-studio/develop', ok: x => x.did('jw-settings', e => e.what === 'cli-url') },
       { t: 'Create the folder and check the CLI', d: `In your dev space open a terminal and run:<pre class="pr-pre">mkdir -p ${SD}\ncd ${SD}\njl --help\njl version</pre>`, go: BASDS, ok: x => x.did('jl', e => e.cmd === 'help') && x.did('jl', e => e.cmd === 'version') },

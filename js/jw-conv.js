@@ -14,10 +14,7 @@
   /* ---------- who answers ---------- */
   function answer(c, text, table) {
     if (!table && JW.intentAnswer(c, text)) return; if (JWA.route(c, text, table)) return;
-    const dep = st().solutions.filter(s => s.status === 'Deployed' && s.assets.some(a => a.kind === 'AI Agent')); const t = text.toLowerCase(); const hit = dep.find(s => t.includes(s.name.toLowerCase()) || s.assets.some(a => a.kind === 'AI Agent' && t.includes(a.name)) || (D.P[s.prof] && s.prof !== 'gen' && D.P[s.prof].re.test(text)));
-    // an own agent also gets what it waits for (a yes, a missing detail), and questions that fit its tools
-    c.mem = c.mem || {}; const own = s => (c.mem[s.id] = c.mem[s.id] || {}); const mine = hit || (/^@/.test(t) ? null : dep.find(s => s.id === c.own && JWR.wants(s, text, own(s))) || dep.find(s => JWR.wants(s, text)));
-    if (mine && !/leave balance/.test(t)) { c.own = mine.id; JWR.say(mine, c.msgs, text, { live: true, mem: own(mine), where: 'conv' }, () => { if (shown === c && $('#jwCLog') && !$('.jwc-hero')) paint(c, true); }); return; } c.own = '';
+    const own = /leave balance/i.test(text) ? null : JWR.find(text, c); if (own) { JWR.say(own.s, c.msgs, text, { live: true, mem: own.mem, where: 'conv' }, () => { if (shown === c && $('#jwCLog') && !$('.jwc-hero')) paint(c, true); }); return; }
     Joule.ctx = 'site'; Joule.msgs = c.msgs; Joule.jconv = c.jconv = c.jconv || {}; const n = c.msgs.length; Joule.msgs.push({ r: 'u', t: text });
     try { Joule.respond(text); } catch (e) { Joule.say('Something went wrong: ' + e.message); }
     c.msgs.splice(n, 1); c.msgs.slice(n).forEach(m => { m.src = m.src || { steps: ['Understand request', 'Match intent', 'Compose answer'] }; }); // the message of the user is already in the list
@@ -26,13 +23,14 @@
   /* ---------- files ---------- */
   const take = async (key, list) => { const box = ui.att[key] = ui.att[key] || []; for (const f of [...list]) { if (f.size > 5 * 1048576) { toast(`${f.name} is larger than 5 MB`); continue; } box.push({ name: f.name, size: f.size, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }); } };
   const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
+  const keep = f => Object.assign({ name: f.name, size: f.size, type: f.type }, f.bytes.length < 40000 ? { data: b64(f.bytes) } : {});
   const fileIcon = n => (/\.(xlsx|xls|csv)$/i.test(n) ? 'excel-attachment' : /\.pdf$/i.test(n) ? 'pdf-attachment' : 'document');
   const saveFile = f => { if (f.data) DAI.download(f.name, new Blob([Uint8Array.from(atob(f.data), q => q.charCodeAt(0))]), f.type || 'application/octet-stream'); else toast('Larger files are not kept in the conversation'); };
 
   async function send(c, text, files) {
     const t = String(text || '').trim(); if (!t && !files.length) return; let cv = c; const cs = st().convs; if (!cv) { cv = { id: uid('cv'), title: '', at: now(), msgs: [] }; cs.unshift(cv); }
     if (!cv.title || cv.title === NEW || cv.title === 'New conversation') { const n = t.replace(/^@[A-Z]\w*(?: [A-Z]\w*)* Assistant\s+/, '') || (files[0] || {}).name || t; cv.title = n.length > 40 ? n.slice(0, 40) + '…' : n; }
-    cv.msgs.push({ r: 'u', t, at: now(), files: files.map(f => Object.assign({ name: f.name, size: f.size, type: f.type }, f.bytes.length < 40000 ? { data: b64(f.bytes) } : {})) }); cv.at = now(); ui.att[c ? c.id : 'new'] = []; const sheet = files.find(f => SHEET.test(f.name)); const table = sheet ? await JWA.readFile(sheet.name, sheet.bytes) : null; const read = files.filter(f => TEXT.test(f.name) && !(table && f === sheet)).map(f => `[Attached: ${f.name}]\n${new TextDecoder().decode(f.bytes).slice(0, 4000)}`);
+    cv.msgs.push({ r: 'u', t, at: now(), files: files.map(keep) }); cv.at = now(); ui.att[c ? c.id : 'new'] = []; const sheet = files.find(f => SHEET.test(f.name)); const table = sheet ? await JWA.readFile(sheet.name, sheet.bytes) : null; const read = files.filter(f => TEXT.test(f.name) && !(table && f === sheet)).map(f => `[Attached: ${f.name}]\n${new TextDecoder().decode(f.bytes).slice(0, 4000)}`);
     if (/^(create|make|build) (a |me a )?space/i.test(t) || ui.jmode === 'Space') { const sp = JW.makeSpace(t.replace(/^(create|make|build) (a |me a )?space (for|about|on)?\s*/i, ''), cv.id); cv.msgs.push({ r: 'a', t: '', md: `I created the space **${sp.title}** with ${sp.secs.reduce((a, x) => a + x.cards.length, 0)} cards.`, link: `${base}/spaces/${sp.id}`, src: { steps: ['Understand request', 'Space mode', 'Generate cards', 'Save space'] } }); ui.jmode = ''; } else {
       const full = [t || (files.length ? files.map(f => `[Attached: ${f.name}]`).join(' ') : ''), ...read].join('\n\n'); answer(cv, full, table); if (table && last(cv).r === 'u') cv.msgs.push({ r: 'a', t: '', md: table.error || `I read **${table.file}** (${plural(table.rows.length, 'row')}). Tell me which agent should work with it, for example **@Financial Closing Assistant** Create Journal Entry Proposal from File.`, src: { steps: ['Understand request', 'Read file'] } }); }
     save(); if (cv === c) paint(cv); else go(`${base}/conversations/${cv.id}`);
@@ -103,5 +101,5 @@
     const main = `<div class="jw-mid conv jwc">${head}<div class="jw-cbody">${empty ? `<div class="jw-clog jwc-hero" id="jwCLog">${BUBBLES}<h1>Want to pick up where you left off?</h1><div id="jwCFoot">${footer(c)}</div><div class="jw-sugg">${sugg.map(x => `<a class="jw-pchip" data-cb="${cb(() => send(c, x, []))}">${esc(x)}</a>`).join('')}</div></div>` : `<div class="jw-clog" id="jwCLog">${messages(c.msgs, apiOf(c))}</div><div id="jwCFoot">${footer(c)}</div>`}</div></div>${sources(c && ui.src !== null && ui.src !== undefined ? c.msgs[ui.src] : null)}`;
     return { html: left + main, after: () => { down(); drops(); } };
   };
-  JW.messages = messages; JW.adjustMapping = adjust;
+  JW.messages = messages; JW.adjustMapping = adjust; JW.keepFile = keep;
 })();

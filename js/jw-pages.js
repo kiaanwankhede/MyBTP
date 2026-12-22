@@ -168,15 +168,35 @@ window.JWP = (function () {
   const traces = (runs, key, o = {}) => { g.tr[key] = g.tr[key] || { v: 'Traces', q: '', fmt: 'Formatted Text', run: '', sp: '' }; return `<div class="jwt" data-k="${esc(key)}">${traceIn(runs, key, o)}</div>`; }; const redrawTraces = (runs, key, o = {}) => { const el = $(`.jwt[data-k="${key}"]`); if (el) el.innerHTML = traceIn(runs, key, o); };
 
   /* ---------- the chat with an agent: preview (Develop), try (Manage) and the page of a deployed agent ----------
-     box: {msgs, mem, runs}; o: {live, where, hero, sugg, onRun} */
-  const down = el => [0, 80, 300].forEach(t => setTimeout(() => { if (el.isConnected) el.scrollTop = el.scrollHeight; }, t));
-  const suggest = (s, live) => (JWR.simTools(s).length ? JWD.P[JWR.P(s).prof].prompts : JWR.tools(s, live).filter(t => !t.write).slice(0, 4).map(t => `${JWR.example(t)}`)).slice(0, 4);
+     box: {msgs, mem, runs}; o: {key, live, where, hero, sub, onRun, card(send): html above the messages,
+     ext: key in s.tries when SAP's agent answers together with the deployed extension of this solution} */
+  const down = el => [0, 80, 300].forEach(t => setTimeout(() => { if (el.isConnected) el.scrollTop = el.scrollHeight; }, t)); let chat = null; const picked = {};
+  const suggest = (s, live) => (JWX.extOf(s) && !JWR.agentOf(s) ? JWA.prompts(s.base) : JWR.simTools(s).length ? JWD.P[JWR.P(s).prof].prompts : JWR.tools(s, live).filter(t => !t.write).slice(0, 4).map(t => `${JWR.example(t)}`)).slice(0, 4);
+  JWA.watchers.push(t => { if (chat && chat.msgs.some(m => m.turn && m.turn.id === t.id)) chat.paint(); });
   function talk(s, box, o) {
-    const paint = () => { const el = $('#jwTryLog'); if (!el || el.dataset.k !== o.key) return; el.innerHTML = log(); down(el); }; const busy = () => box.msgs.some(m => JWR.waits(m));
-    const send = async t => { t = String(t || '').trim(); if (!t) return; if (busy()) { toast('The agent still works on your last message'); return; } const i = $('#jwTryIn'); if (i) i.value = ''; box.msgs.push({ r: 'u', t, at: now(), files: [] }); const r = await JWR.say(s, box.msgs, t, { live: o.live, mem: box.mem, where: o.where }, paint); if (box.runs && r.run.id) box.runs.unshift(r.run.id); if (o.onRun) o.onRun(r); };
-    const log = () => { busy(); return box.msgs.length ? JW.messages(box.msgs, { send }) : `<div class="jwp-hero">${I('da')}<h2>${o.hero || 'Try your agent'}</h2><p>${o.sub || 'Talk to the agent before it goes live. It works with the tools and settings that it has now.'}</p><div class="jwp-chips">${suggest(s, o.live).map(t => `<button type="button" class="jw-pchip" data-cb="${cb(() => send(t))}">${esc(t)}</button>`).join('')}</div></div>`; };
-    return `<div class="jwp-chat"><div class="jwp-clog" id="jwTryLog" data-k="${esc(o.key)}">${log()}</div><div class="jwk-box"><textarea id="jwTryIn" rows="2" aria-label="Message to the agent" placeholder="Message ${esc(JWR.conf(s, o.live).name)}…" data-enter="${cb(el => send(el.value))}"></textarea><div class="jwk-bf">${icb('', I('eraser'), 'New conversation', () => { box.msgs.splice(0); Object.keys(box.mem).forEach(k => { delete box.mem[k]; }); if (o.live) save(); paint(); })}<span class="grow"></span>${icb('jwTryGo', I('paper-plane'), 'Send message', () => send($('#jwTryIn').value), 'jw-send')}</div></div><p class="jw-ai">Joule uses AI. Verify results.</p></div>`;
+    const name = o.ext ? s.base : JWR.conf(s, o.live).name; const log1 = () => { const el = $('#jwTryLog'); return el && el.dataset.k === o.key ? el : null; };
+    const paint = () => { const el = log1(); if (!el) return; el.innerHTML = log(); down(el); }; const busy = () => box.msgs.some(m => JWR.waits(m) || (m.turn && m.turn.stage !== 'done'));
+    const file = () => (picked[o.key] ? `<div class="jwc-tiles"><span class="jwc-tile">${I('excel-attachment')}<span title="${esc(picked[o.key].name)}">${esc(picked[o.key].name)}</span>${icb('', I('decline'), 'Remove the file', () => { delete picked[o.key]; refile(); }, 'jwc-tx')}</span></div>` : ''); const refile = () => { const e = $('#jwTryFiles'); if (e) e.innerHTML = file(); };
+    const user = (t, f) => box.msgs.push({ r: 'u', t, at: now(), files: f ? [JW.keepFile(f)] : [] });
+    const send = async t => {
+      t = String(t || '').trim(); const f = picked[o.key]; if (!t && !f) return; if (busy()) { toast('The agent still works on your last message'); return; } const i = $('#jwTryIn'); if (i) i.value = '';
+      if (o.ext) { delete picked[o.key]; refile(); user(t, f); const table = f ? await JWA.readFile(f.name, f.bytes) : null; JWA.attempt(s, o.ext, t || `[Attached: ${f.name}]`, table); save(); paint(); return; }
+      user(t); const r = await JWR.say(s, box.msgs, t, { live: o.live, mem: box.mem, where: o.where }, paint); if (box.runs && r.run.id) box.runs.unshift(r.run.id); if (o.onRun) o.onRun(r);
+    };
+    const adjust = () => JW.adjustMapping(box.mem.je, table => { user('Adjust Mapping'); JWA.attempt(s, o.ext, 'Adjust Mapping', table); save(); paint(); });
+    const hero = () => `<div class="jwp-hero">${I('da')}<h2>${o.hero || 'Try your agent'}</h2><p>${o.sub || 'Talk to the agent before it goes live. It works with the tools and settings that it has now.'}</p><div class="jwp-chips">${suggest(s, o.live).map(t => `<button type="button" class="jw-pchip" data-cb="${cb(() => send(t))}">${esc(t)}</button>`).join('')}</div></div>`;
+    const log = () => { busy(); return `${o.card ? o.card(send) : ''}${box.msgs.length ? JW.messages(box.msgs, { send, adjust }) : o.card ? '' : hero()}`; }; chat = { msgs: box.msgs, paint };
+    const clip = o.ext ? `${icb('jwTryAdd', I('add'), 'Attach a file', () => $('#jwTryF').click())}<input type="file" id="jwTryF" accept=".csv,.xlsx,.xls" hidden data-chg="${cb(async el => { const f = el.files[0]; if (!f) return; if (f.size > 5 * 1048576) { toast(`${f.name} is larger than 5 MB`); return; } picked[o.key] = { name: f.name, size: f.size, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }; el.value = ''; refile(); })}">` : '';
+    return `<div class="jwp-chat"><div class="jwp-clog" id="jwTryLog" data-k="${esc(o.key)}">${log()}</div><div class="jwk-box">${o.ext ? `<div id="jwTryFiles">${file()}</div>` : ''}<textarea id="jwTryIn" rows="2" aria-label="Message to the agent" placeholder="Message ${esc(name)}…" data-enter="${cb(el => send(el.value))}"></textarea><div class="jwk-bf">${clip}${icb('', I('eraser'), 'New conversation', () => { box.msgs.splice(0); Object.keys(box.mem).forEach(k => { delete box.mem[k]; }); if (o.live) save(); paint(); })}<span class="grow"></span>${icb('jwTryGo', I('paper-plane'), 'Send message', () => send($('#jwTryIn').value), 'jw-send')}</div></div><p class="jw-ai">Joule uses AI. Verify results.</p></div>`;
   }
+  /* the deployed agent or extension with its card: name, version, endpoint and what it can do */
+  function live(s, a, key) {
+    const d = JWL.current(s); const ext = a.kind === 'Agent Extension'; const k = `live:${a.name}`; s.tries = s.tries || {}; s.tries[k] = s.tries[k] || []; s.dlg = s.dlg || {}; s.dlg[k] = s.dlg[k] || {}; const ag = ext ? JWX.agentOf(s) : null; const own = JWX.part(s, a); const about = ext ? (ag ? ag.desc : '') : own.intent.split('\n')[0];
+    const card = send => `<div class="jw-agc"><div class="jw-agh"><span class="jw-gem lg">${I('ai')}</span><div><b>${esc(ext ? s.base : a.name)}</b><div class="jw-small">v${esc(ext ? (ag ? ag.ver : '1.0.0') : d.ver || '1.0.0')}</div></div></div><p>${esc(about)}</p>${ext ? `<div class="jw-small">Extended by</div><div class="jw-small jwp-url"><b>${esc(a.name)}</b> ${esc(d.ver || '1.0.0')}</div>` : `<div class="jw-small">Endpoint</div><div class="mono jw-small jwp-url">${esc(JWL.urlOf(a.name))}/.well-known/agent-card.json</div>`}<div class="jw-small">Skills</div><div class="jw-skb"><b>${esc(ext ? s.base : a.name)}</b><p class="jw-small">${esc(about)}</p>${suggest(s, true).map(x => `<a class="jw-pchip" role="button" tabindex="0" data-cb="${cb(() => send(x))}">${esc(x)}</a>`).join('')}</div></div>`;
+    return talk(s, { msgs: s.tries[k], mem: s.dlg[k] }, { key: key || `live|${s.id}|${a.name}`, live: true, where: 'try', ext: ext ? k : '', card });
+  }
+  // the asset of a deployed solution that answers messages
+  const speaker = (s, name) => { const l = s.assets.filter(q => /^(AI Agent|Agent Extension)$/.test(q.kind)); return l.find(q => q.name === name) || l[0] || null; };
   // a preview lasts until the learner leaves the page
   let prev = null; const runsIn = (s, ids) => JWR.runsOf(s).filter(r => ids.includes(r.id));
   function agentPrev(s, a) {
@@ -225,5 +245,5 @@ window.JWP = (function () {
     const p = part === 'intent' ? intent(s) : part === 'requirement' ? requirement(s) : part === 'specification' ? specification(s) : part === 'testing' ? testing(s) : part === 'file' ? filePage(s, dec(rest.join('/'))) : rest[0] && s.phase >= 5 ? artifact(s, dec(rest[0])) : overview(s);
     if (!p.keep) prev = null; if (part !== 'solution') g.ied = null; return p;
   }
-  return { page, flush, open, fileOf, artOf, traces, redrawTraces, talk, runsIn, scenarioDlg, stamp, points, tag, lnk, line, none, doc, soon, fresh, again, took };
+  return { page, flush, open, fileOf, artOf, traces, redrawTraces, talk, live, speaker, suggest, runsIn, scenarioDlg, stamp, points, tag, lnk, line, none, doc, soon, fresh, again, took };
 })();

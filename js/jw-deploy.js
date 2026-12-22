@@ -99,13 +99,13 @@ window.JWL = (function () {
   const okText = (s, d) => `**${s.name}** is deployed and running.\n\n| Asset | Type |\n|---|---|\n${d.assets.map(a => `| \`${a.name}\` | ${typeOf(a.kind)} |`).join('\n')}\n\n- Version: \`${d.ver}\`\n- Environment: ${d.env}\n- Time: ${fmtDate(d.t1 || d.at)}${d.assets.some(a => a.kind === 'AI Agent') ? `\n- Agent URL: \`${urlOf(d.assets.find(a => a.kind === 'AI Agent').name)}\`` : ''}\n\n${(d.warnings || []).length ? `${plural(d.warnings.length, 'warning')}:\n${d.warnings.slice(0, 5).map(p => `- **${where(p)}**: ${p.text}`).join('\n')}\n\n` : ''}${d.assets.some(a => a.kind === 'Agent Extension') ? `The extension now applies to everybody who uses the ${s.base}. Open a new conversation to try it.` : d.assets.some(a => a.kind === 'AI Agent') ? 'Choose **Try now** to talk to it.' : ''}`;
   const loop = (s, d) => { const id = setTimeout(() => { timers.delete(id); if (next(s, d)) loop(s, d); }, TIME[Math.min(d.step || 0, 4)]); timers.add(id); };
 
-  /* starts a deployment. o.version: an earlier version, o.quiet: no line in the chat */
+  /* starts a deployment. o.version: an earlier version, o.quiet: no line in the chat, o.atOnce: all steps now (command line) */
   function deploy(s, env, o = {}) {
     if (going(s)) { toast('A deployment of this solution is still running'); return null; }
     const v = o.version && versions(s).find(q => q.v === o.version && q.snap); const snap = v || snapshot(s);
     const d = { no: 1 + Math.max(0, ...list(s).map(q => q.no || 0)), env: env || 'Development', at: now(), by: S.me.email, ver: snap.v, status: 'Progressing', step: 0, log: [], errors: [], assets: (v ? v.snap.assets : s.assets).map(a => ({ name: a.name, kind: a.kind, status: 'Integrating' })) };
     list(s).unshift(d); if (s.deploys.length > 30) s.deploys.splice(30); s.deploys.slice(8).forEach(q => { delete q.log; }); s.phase = 6; if (!o.quiet) chat(s, { k: 'user', t: o.say || 'deploy the solution' }, { k: 'step', t: 'Skill Activated — deploy-solution', ms: '420ms' }, text(`Deployment ${d.no} of version \`${d.ver}\` to **${d.env}** is running.`));
-    emit('jw-deploy-start', { sol: s.name, no: d.no, ver: d.ver }); fire(s, d); loop(s, d); return d;
+    emit('jw-deploy-start', { sol: s.name, no: d.no, ver: d.ver }); fire(s, d); if (o.atOnce) while (next(s, d)); else loop(s, d); return d;
   }
   // takes the solution away from the runtime. Its files stay
   function undeploy(s) {

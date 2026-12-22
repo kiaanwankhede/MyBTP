@@ -76,16 +76,12 @@
     return { full: true, cls: 'jw-page', html: `<div class="jw">${rail(area === 'agent' ? 'develop' : area)}${r.html}</div>`, after: r.after };
   }
 
-  /* ---------------- Try now: the deployed agent ---------------- */
+  /* ---------------- Try now: the deployed agent, or SAP's agent with the deployed extension ---------------- */
   function agentPage(ctx) {
-    const s = st().solutions.find(x => x.id === ctx.parts[1]); if (!s) return { html: illus('UnableToLoad', 'Agent not found', '') };
-    const a = s.assets.find(x => x.name === ctx.parts[2]) || s.assets[0]; const p = D.P[s.prof] || D.P.gen;
-    const k = 'live:' + a.name; const msgs = s.tries[k] = s.tries[k] || [];
-    const send = t => { t = String(t || '').trim(); if (!t) return; msgs.push({ r: 'u', t }); const r = JW.agentAnswer(s, t); msgs.push({ r: 'a', md: r.md, th: r.th }); if (window.PR) PR.emit('jw-try', { sol: s.name, prof: s.prof, text: t.slice(0, 300), tools: r.tools, reply: String(r.md || '').slice(0, 600), live: true }); commit(); };
-    return { html: `<div class="jw-agent"><div class="jw-sh">${ib('nav-back', 'Back', () => go(`${base}/develop/${s.id}/deployment`))}<a class="jw-lnk" href="${base}/develop/${s.id}/deployment">${esc(s.name)}</a> / <b>${esc(a.name)}</b><span style="flex:1"></span>${ib('screen-split-one', 'Panel', () => { })}</div>
-      <div class="jw-agb" id="jwAgLog"><div class="jw-agc"><div class="jw-agh"><span class="jw-gem lg">${I('ai')}</span><div><b>${esc(a.name)}</b><div class="jw-small">v1.0.0</div></div></div><p>${esc(s.intent.split('\n')[0])}</p><div class="jw-small">Endpoint</div><div class="mono jw-small" style="margin-bottom:1rem">https://${slug(a.name)}.cfapps.eu10.hana.ondemand.example/.well-known/agent.json</div><div class="jw-small">Skills</div><div class="jw-skb"><b>${esc(a.name)}</b><p class="jw-small">${esc(s.intent.split('\n')[0])}</p>${p.prompts.map(x => `<a class="jw-pchip" data-cb="${cb(() => send(x))}">${esc(x)}</a>`).join('')}</div></div>
-      ${msgs.map(m => m.r === 'u' ? `<div class="jw-u"><div>${esc(m.t)}</div></div>` : `<div class="jw-md"><div class="jw-small blue">Thought for ${m.th} seconds</div>${md(m.md)}</div>`).join('')}</div>
-      <div class="jw-tryin"><textarea id="jwAgIn" placeholder="Can I help with anything else?" data-enter="${cb(el => send(el.value))}"></textarea><div class="jw-descf"><span style="flex:1"></span>${ib('paper-plane', 'Send', () => send($('#jwAgIn').value), 'jw-send')}</div></div><p class="jw-ai">Joule uses AI. Verify results.</p></div>`, after: () => { const l = $('#jwAgLog'); if (l) l.scrollTop = l.scrollHeight; } };
+    const s = st().solutions.find(x => x.id === ctx.parts[1]); const a = s && JWP.speaker(s, ctx.parts[2]); if (!a) return { html: `<div class="jw-agent">${illus('UnableToLoad', 'Agent not found', 'The solution was deleted, or it has no agent.', '', 'Dialog')}</div>` };
+    const to = `${base}/develop/${s.id}/deployment`; const head = `<div class="jw-sh">${ib('nav-back', 'Back', () => go(to))}<a class="jw-lnk" href="${to}">${esc(s.name)}</a> / <b class="jw-qt">${esc(a.name)}</b></div>`;
+    if (!JWL.current(s)) return { html: `<div class="jw-agent">${head}${illus('NoData', 'This solution is not deployed', 'Deploy it, then you can talk to it here.', `<ui5-button design="Emphasized" data-cb="${cb(() => go(`${base}/develop/${s.id}`))}">Open the solution</ui5-button>`, 'Dialog')}</div>` };
+    return { html: `<div class="jw-agent">${head}${JWP.live(s, a)}</div>`, after: () => { const l = $('#jwTryLog'); if (l && $('.jwc-u', l)) l.scrollTop = l.scrollHeight; } };
   }
 
   /* drafting an agent intent with Joule Work (tutorial "Draft a Financial Close Recommendation Agent Intent"):
@@ -161,11 +157,13 @@
   function learnBox() { return `<div style="padding:1rem 1.5rem 0">${learn('<b>Joule Work</b> has three areas: <b>Conversations</b> (chat with Joule and @assistants), <b>Spaces</b> (dashboards Joule builds from your intent, made of sections and cards) and <b>Develop</b> (the new Joule Studio). Layout from SAP\'s design-system pages; the cards use this browser\'s dummy data.', 'guess')}</div>`; }
 
   // user › Settings: General and Develop (CLI Authorization with the personal Sign-in URL for jl login)
+  const LAY = [['auto', 'Automatic: the older layout only while a tutorial for it is open'], ['new', 'Always today\'s layout'], ['old', 'Always the older layout with the phase bar']]; const lay = () => (typeof st().old === 'boolean' ? (st().old ? 'old' : 'new') : 'auto');
   function settingsDlg() {
     const { d, close } = dialogShell('Settings', 'wide'); let tab = 'Develop';
     const draw = () => {
-      d.innerHTML = `<div class="jw-set"><div class="jw-setn">${['General', 'Develop'].map(x => `<a class="${x === tab ? 'on' : ''}" data-t="${x}">${x}</a>`).join('')}</div><div class="jw-setb">${tab === 'General' ? '<h3>General</h3><p><b>Language:</b> English</p><p><b>Theme:</b> SAP Horizon Morning</p><p><b>Time zone:</b> browser default</p>' : `<h3>CLI Authorization</h3><p class="jw-small">Use this Sign-in URL to log in with the Joule Studio CLI: <code>jl login '&lt;Sign-in URL&gt;'</code>. Keep it private: it identifies you.</p><div style="display:flex;gap:.5rem;align-items:center"><ui5-input id="jwCliUrl" readonly value="${esc(JLCLI.signUrl())}" style="flex:1"></ui5-input><ui5-button id="jwCliCopy" icon="copy">Copy</ui5-button></div>`}</div></div><div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="jwSetX">Close</ui5-button></div>`;
+      d.innerHTML = `<div class="jw-set"><div class="jw-setn">${['General', 'Develop'].map(x => `<a class="${x === tab ? 'on' : ''}" data-t="${x}">${x}</a>`).join('')}</div><div class="jw-setb">${tab === 'General' ? '<h3>General</h3><p><b>Language:</b> English</p><p><b>Theme:</b> SAP Horizon Morning</p><p><b>Time zone:</b> browser default</p>' : `<h3>CLI Authorization</h3><p class="jw-small">Use this Sign-in URL to log in with the Joule Studio CLI: <code>jl login '&lt;Sign-in URL&gt;'</code>. Keep it private: it identifies you.</p><div style="display:flex;gap:.5rem;align-items:center"><ui5-input id="jwCliUrl" readonly value="${esc(JLCLI.signUrl())}" style="flex:1"></ui5-input><ui5-button id="jwCliCopy" icon="copy">Copy</ui5-button></div><h3 style="margin-top:1.5rem">Layout of Joule Studio in MyBTP</h3><p class="jw-small">SAP changed the layout in 2026. Older SAP tutorials still show a bar with the phases.</p><ui5-select id="jwLay" accessible-name="Layout" style="width:100%">${LAY.map(([v, l]) => `<ui5-option value="${v}" ${v === lay() ? 'selected' : ''}>${l}</ui5-option>`).join('')}</ui5-select>`}</div></div><div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="jwSetX">Close</ui5-button></div>`;
       $$('.jw-setn a', d).forEach(a => { a.onclick = () => { tab = a.dataset.t; draw(); }; }); $('#jwSetX', d).onclick = close;
+      if ($('#jwLay', d)) $('#jwLay', d).addEventListener('change', e => { const v = e.detail.selectedOption.value; if (v === 'auto') delete st().old; else st().old = v === 'old'; save(); render(); });
       if ($('#jwCliCopy', d)) $('#jwCliCopy', d).onclick = () => { copy(JLCLI.signUrl()); if (window.PR) PR.emit('jw-settings', { what: 'cli-url' }); };
       if (tab === 'Develop' && window.PR) PR.emit('jw-settings', { what: 'develop' });
     };

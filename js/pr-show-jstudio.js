@@ -15,6 +15,8 @@
   const sols = () => ((S.js || {}).solutions || []);
   const waitFor = (fn, ms) => ({ js: async () => { for (let t = 0; t < (ms || 90000) && !fn(); t += 250) await w8(250); await w8(300); } });
   const rerender = { js: async () => { render(); await w8(500); } };
+  // the page Try now: the agent has answered the last message
+  const answered = waitFor(() => { const l = document.querySelector('#jwTryLog'); return !!l && !!l.querySelector('.jwc-u') && !l.querySelector('.jwc-run'); }, 12000);
   const seg = v => ({ when: () => JW.ui.view !== v, click: { text: v, sel: '.jw-sh .jw-seg a' }, n: { Try: 'View <b>Try</b>: talk to the agent before it goes live.', Code: 'View <b>Code</b>: the files behind this phase.', Design: 'View <b>Design</b>: the low-code definition of the agent.', View: 'Back to <b>View</b>.' }[v], after: 600 });
   const lastOf = sel => () => { const l = [...document.querySelectorAll(sel)]; return l[l.length - 1] || null; };
   const findIn = (sel, re) => () => [...document.querySelectorAll(sel)].find(e => re.test(e.textContent)) || null;
@@ -156,7 +158,7 @@
     { at: '.jw-cd', n: 'The <b>Deployment</b> tab: the solution runs in Development.' },
     { click: { text: 'Try now', sel: '.jw-cd .jw-tbtn' }, n: '<b>Try now</b>: talk to the deployed agent over A2A.', after: 900 },
     { click: '.jw-skb .jw-pchip', n: 'Its skills offer sample prompts: pick one.', after: 900 },
-    { at: lastOf('#jwAgLog .jw-md'), n: 'The deployed agent answers like the one in Try.' }];
+    answered, { at: lastOf('#jwTryLog .jw-md'), n: 'The deployed agent answers like the one in Try.' }];
   const EXTRA = {
     'joule-studio-hr-onboarding-assistant': (sol, H) => [deployTry(sol, H)],
     'joule-studio-spend-supplier-assistant': (sol, H) => [deployTry(sol, H)],
@@ -218,9 +220,9 @@
         { go: () => { const s = billing(); return s ? `${DEV}/${s.id}/deployment` : DEV; }, at: '.jw-cd', n: 'Its <b>Deployment</b> phase: it runs in Development.' },
         { click: { text: 'Try now', sel: '.jw-cd .jw-tbtn' }, n: '<b>Try now</b>.', after: 900 },
         { click: findIn('.jw-skb .jw-pchip', /breakdown of our ordered value/i), n: 'The skill <b>What is the breakdown of our ordered value by billing completion status?</b>', after: 1800 },
-        { at: lastOf('#jwAgLog .jw-md'), n: 'Ordered value per billing completion status, with a bar per status: how much is not fully billed yet.' },
-        { type: '#jwAgIn', v: 'Where do we have revenue leakage by sales organization?', n: 'A follow-up: <b>revenue leakage by sales organization</b>.' }, { click: '.jw-tryin .jw-send', after: 1800 },
-        { at: lastOf('#jwAgLog .jw-md'), n: 'The unbilled value per sales organization.' }],
+        answered, { at: lastOf('#jwTryLog .jw-md'), n: 'Ordered value per billing completion status, with a bar per status: how much is not fully billed yet.' },
+        { type: '#jwTryIn', v: 'Where do we have revenue leakage by sales organization?', n: 'A follow-up: <b>revenue leakage by sales organization</b>.' }, { click: '#jwTryGo', after: 900 }, answered,
+        { at: lastOf('#jwTryLog .jw-md'), n: 'The unbilled value per sales organization.' }],
     };
   }
 
@@ -368,8 +370,8 @@
         { term: 'Use Joule to send a \'hi\' to my agent.', n: 'A first message.', n2: 'opencode calls <b>jl a2a message</b>: the agent introduces itself.' }],
       8: [{ go: () => { const x = sdSol(); return x ? `${DEV}/${x.id}/deployment` : DEV; }, at: '.jw-cd', n: 'Joule Studio: the <b>Supplier Disruption Response Agent</b> runs in Development.' },
         { click: { text: 'Try now', sel: '.jw-cd .jw-tbtn' }, n: '<b>Try now</b>.', after: 900 },
-        { type: '#jwAgIn', v: SCEN, n: 'The test message: a factory fire at the supplier in Taiwan since 2024-03-01. Which orders are at risk?' }, { click: '.jw-tryin .jw-send', after: 1800 },
-        { at: lastOf('#jwAgLog .jw-md'), n: 'Check the milestones: M1 intake, M2 the data as [Confirmed Fact], M3 HIGH / MEDIUM / LOW with reasons and [Assumption] thresholds, M4 the report with [Recommendation].' }],
+        { type: '#jwTryIn', v: SCEN, n: 'The test message: a factory fire at the supplier in Taiwan since 2024-03-01. Which orders are at risk?' }, { click: '#jwTryGo', after: 900 }, answered,
+        { at: lastOf('#jwTryLog .jw-md'), n: 'Check the milestones: M1 intake, M2 the data as [Confirmed Fact], M3 HIGH / MEDIUM / LOW with reasons and [Assumption] thresholds, M4 the report with [Recommendation].' }],
     };
   }
 })();

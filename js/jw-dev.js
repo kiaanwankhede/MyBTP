@@ -64,11 +64,13 @@ window.JW = window.JW || {};
   const SHORT = { 'MCP Server': 'MCP Server', 'Data Product': 'Data Product', 'AI Agent': 'AI Agent', 'n8n Workflow': 'n8n Workflow', 'Agent Extension': 'Agent Extension', 'BTP Extension (CAP + React)': 'BTP Extension', 'Agent Skill': 'Agent Skill', 'Custom Data Fields': 'Custom Data Fields' };
   function tags(s) { const c = {}; (s.assets || []).forEach(a => { c[TAG[a.kind]] = (c[TAG[a.kind]] || 0) + 1; }); return Object.entries(c).map(([k, n]) => `<span class="jw-tag">${n} ${esc(k)}${n > 1 && !/Extension$/.test(k) ? 's' : ''}</span>`).join(''); }
   const prof = s => D.P[s.prof] || D.P.gen;
+  // the asset that the phase bar shows: chosen by the learner, or the one that the solution was made for
+  const at = s => { if (ui.asset[s.id] !== undefined) return ui.asset[s.id]; const kind = s.type === 'Agent' ? 'AI Agent' : s.type; return Math.max(0, s.assets.findIndex(a => a.kind === kind && a.part === undefined)); };
   // node names of a workflow: of the learner's version, or of the draft that Joule will write
   const flowNames = (s, a) => JWW.names((s.flows || {})[a.name] || JWW.draft(s, a.name));
 
   function newSolution(v) {
-    const s = { id: uid('sol'), v2: 1, name: v.name.trim(), type: v.type, intent: v.intent.trim(), quick: !!v.quick, created: now(), updated: now(), prof: JW.ga() ? JWY.profOf(v.type, `${v.intent} ${v.name}`) : D.pick(v.intent + ' ' + v.name), phase: 0, chat: [], files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] } };
+    const s = { id: uid('sol'), v2: 1, name: v.name.trim(), type: v.type, intent: v.intent.trim(), quick: !!v.quick, created: now(), updated: now(), prof: v.prof || (JW.ga() ? JWY.profOf(v.type, `${v.intent} ${v.name}`) : D.pick(v.intent + ' ' + v.name)), phase: 0, chat: [], files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] } };
     if (s.type === 'Agent Extension' && v.base) s.base = v.base;
     else if (s.type === 'Agent Extension') { const ag = D.AGENTS.find(a => s.intent.toLowerCase().includes(a.name.toLowerCase().replace(/ agent$/, ''))); s.base = ag ? ag.name : (s.prof === 'ap' ? 'AP Invoice Agent' : ''); }
     if (JW.ga()) s.ga = 1; s.assets = (s.ga && JWX.assets(s)) || assetsFor(s);
@@ -497,7 +499,7 @@ window.JW = window.JW || {};
     return `<div class="jw-steps">${PH.map((p, i) => { const ok = s.phase >= i + 1; const busy = pendIdx === i; const sel = cur === i; return `${i ? '<span class="jw-sl"></span>' : ''}<a class="jw-st ${sel ? 'sel' : ''} ${ok ? 'ok' : busy ? 'busy' : 'todo'}" ${ok || busy ? `data-cb="${cb(() => { ui.view = ''; go(`${base}/develop/${s.id}/${PSLUG[i]}`); })}"` : ''}><span class="jw-dot"></span><span class="jw-stl">${p}</span></a>`; }).join('')}</div>`;
   }
   function solHeader(s, ph) {
-    const a = s.assets[ui.asset[s.id] || 0] || s.assets[0];
+    const a = s.assets[at(s)] || s.assets[0];
     const crumb = ph >= 3 && a ? a.name : ph === 0 ? 'Idea Board' : PH[ph];
     const solPh = ph === 3; const agentTry = solPh && a && a.kind === 'AI Agent';
     const views = (agentTry ? ['Try'] : ['View']).concat(ph === 3 || ph === 0 ? ['Design'] : []).concat(['Code']);
@@ -545,7 +547,7 @@ window.JW = window.JW || {};
   }
   function testingView(s) {
     if (s.phase < 5) return illus('BeforeSearch', 'No test results yet', 'Tests run when the solution is built.');
-    const t = s.tests; const k = s.id;
+    const t = s.tests; const k = s.id; if (!t) return illus('NoEntries', 'No test report found', s.assets.some(a => a.kind === 'AI Agent') ? 'Choose Test Solution to run the generated tests.' : 'Joule Studio generates tests for agents only.', s.assets.some(a => a.kind === 'AI Agent') ? `<ui5-button icon="lab" id="jwTestSol" data-cb="${cb(() => { JWR.runTests(s); commit(); })}">Test Solution</ui5-button>` : '');
     return `<div style="display:flex;align-items:center"><h2 class="jw-h2">Testing Overview</h2><span style="flex:1"></span><ui5-button icon="lab" id="jwTestSol" ${s.busy ? 'disabled' : ''} data-cb="${cb(() => run(s, [step('Execute Command', 2000, 5000), text(`Test run finished: ${t.passed} of ${t.total} tests pass.`)], () => { s.testRuns = (s.testRuns || 0) + 1; if (window.PR) PR.emit('jw-test', { sol: s.name, prof: s.prof, type: s.type, total: t.total, passed: t.passed }); }, 'Running the tests'))}">Test Solution</ui5-button></div><div class="jw-kpis">${[['information', 'grey', t.total, 'Total Tests'], ['sys-enter-2', 'pos', t.passed, 'Passed'], ['error', 'neg', t.failed, 'Failed'], ['alert', 'crit', '—', 'Coverage'], ['sys-enter-2', 'pos', Math.round(t.passed / t.total * 100) + '<small>%</small>', 'Score']].map(x => `<div class="jw-kpi"><div>${I(x[0], `class="${x[1]}"`)} <span>${x[2]}</span></div><small>${x[3]}</small></div>`).join('')}</div>
       <h2 class="jw-h2">Validation by Artifact</h2>${s.assets.map((a, i) => { const o = (ui.topen || (ui.topen = {}))[k + i]; const tests = a.kind === 'AI Agent' ? prof(s).tools.map(x => 'test_' + x[0].replace(/-/g, '_')).concat(['test_agent_card', 'test_startup']) : a.kind === 'n8n Workflow' ? ['schema valid', 'all nodes connected', 'sample execution'] : ['descriptor valid', 'hook reachable']; return `<div class="jw-va"><div class="jw-vah" data-cb="${cb(() => { ui.topen[k + i] = !o; render(); })}">${I(o ? 'collapse' : 'expand')}<div><b>${esc(a.name)}</b><div class="jw-small">${esc(SHORT[a.kind])}</div></div><span style="flex:1"></span><span class="jw-tag green">● 100%</span></div>${o ? `<div class="jw-vab">${tests.map(x => `<div>${I('sys-enter-2', 'class="pos"')} ${esc(x)}</div>`).join('')}</div>` : ''}</div>`; }).join('')}`;
   }
@@ -659,7 +661,7 @@ window.JW = window.JW || {};
   }
   function solutionView(s) {
     if (s.phase < 5) return illus('BeforeSearch', 'The solution is not built yet', s.phase >= 3 ? 'Choose Build Solution.' : 'Create the requirement and the specification first.');
-    const a = s.assets[ui.asset[s.id] || 0] || s.assets[0];
+    const a = s.assets[at(s)] || s.assets[0];
     if (ui.view === 'Code') return codeView(s, 'assets/');
     if (ui.view === 'Design') return designView(s);
     if (a.kind === 'AI Agent') return tryView(s, a);
