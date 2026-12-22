@@ -5170,6 +5170,82 @@ test('practice: Show me guided demo (provisioning tutorial in a demo copy, own d
   await h.expect(await p.evaluate(() => S.subaccounts.find(s => s.name === 'AI-Dev').desc === 'MY OWN WORK' && !S.subaccounts.some(s => s.name === 'GenAI-Practice') && !localStorage.getItem('mybtp-demo')), 'own data restored');
 });
 
+test('practice: challenges BTP basics (AI-Challenge subaccount, entitlements, AI Core key, launchpad roles and connection, on-premise destination for SAP Build)', async (h, p) => {
+  await h.fresh('#/practice/area/setup');
+  await h.has('B1 · Entitle a subaccount for the generative AI hub'); await h.has('B5 · A destination to an S/4HANA API through the Cloud Connector');
+  const prog = id => p.evaluate(id => { const r = PR.P.items[id] || {}; return { st: r.st, done: Object.keys(r.done || {}).map(Number).sort((a, b) => a - b) }; }, id);
+  const start = async id => { await h.go('#/practice/item/' + id); await h.btn('Start'); await h.wait(700); };
+  const typeIn = async (k, v) => { await p.locator(`ui5-input[data-k="${k}"] input`).first().fill(v); await h.wait(80); };
+  const pickIn = async (k, text) => { await p.locator(`ui5-select[data-k="${k}"]`).click(); await h.wait(250); await p.locator('ui5-option', { hasText: text }).filter({ visible: true }).first().click(); await h.wait(400); };
+  // B1: goal, hints, then the subaccount and two service plans by hand
+  await h.go('#/practice/item/chal-btp-entitle'); await h.has('give it the two service plans');
+  await start('chal-btp-entitle');
+  await h.expect((await p.locator('.pr-panel').innerText()).includes('Show Hint 1'), 'panel offers the first hint');
+  await h.go('#/cockpit/ga/explorer'); await h.btn('Create'); await h.menu('Subaccount');
+  await h.fill('name', 'AI-Challenge'); await h.select('region', 'Europe (Frankfurt)'); await h.fill('subdomain', 'acme-learning-ai-challenge'); await h.ok('Create'); await h.wait(2900);
+  const said = await p.evaluate(() => S.subaccounts.find(s => s.name === 'AI-Challenge').id);
+  let r = await prog('chal-btp-entitle'); await h.expect(r.done.join() === '0', 'subaccount step done: ' + r.done);
+  await h.go(`#/cockpit/sa/${said}/entitlements`); await h.wait(500);
+  for (const [q, plan] of [['AI Core', 'extended'], ['AI Launchpad', 'standard']]) {
+    if (!(await p.locator('ui5-button', { hasText: 'Add Service Plans' }).filter({ visible: true }).count())) await h.btn(await p.locator('ui5-button', { hasText: 'Configure Entitlements' }).filter({ visible: true }).count() ? 'Configure Entitlements' : 'Edit');
+    await h.btn('Add Service Plans'); await p.locator('#aspq input').fill(q); await h.wait(300);
+    await h.dlg().locator(`ui5-checkbox[text^="${plan}"]`).first().click({ position: { x: 10, y: 10 } }); await h.wait(200); await p.locator('#aspok').click(); await h.wait(300);
+  }
+  await h.btn('Save'); await h.wait(800);
+  r = await prog('chal-btp-entitle'); await h.expect(r.st === 'done', 'B1 done: ' + JSON.stringify(r));
+  // B2: instance from the marketplace, then a key
+  await start('chal-btp-instance');
+  await h.go(`#/cockpit/sa/${said}/marketplace/aicore`); await h.wait(600); await p.locator('#mkCreate').click(); await h.wait(600);
+  await h.fill('name', 'ai-core-challenge'); await h.ok('Next Step'); await h.ok('Next Step'); await h.ok('Create'); await h.wait(500); await p.locator('#mkGoInst').click(); await h.wait(2800);
+  r = await prog('chal-btp-instance'); await h.expect(r.done.join() === '0', 'instance step done: ' + r.done);
+  const iid = await p.locator('.is-tbl tr[data-row]', { hasText: 'ai-core-challenge' }).first().getAttribute('data-row');
+  await p.locator(`.is-tbl tr[data-row="${iid}"] td`).first().click(); await h.wait(600);
+  await p.locator('#isDetKey').click(); await h.wait(400); await h.fill('name', 'challenge-key'); await h.ok('Create'); await h.wait(800);
+  r = await prog('chal-btp-instance'); await h.expect(r.st === 'done', 'B2 done: ' + JSON.stringify(r));
+  // B3: subscription, three role collections, open the app
+  await start('chal-btp-launchpad');
+  await h.go(`#/cockpit/sa/${said}/marketplace/ai-launchpad`); await h.wait(600); await p.locator('#mkCreate').click(); await h.wait(600);
+  for (let i = 0; i < 4 && await p.locator('ui5-dialog[open]').count(); i++) { const c = h.dlg().locator('ui5-button', { hasText: /^Create$/ }).filter({ visible: true }); if (await c.count()) { await c.first().click(); await h.wait(600); break; } await h.ok('Next Step'); }
+  await p.locator('#mkGoInst').click(); await h.wait(2800);
+  await h.go(`#/cockpit/sa/${said}/users`); await h.wait(500); await p.locator('#main').getByText('learner@example.com', { exact: true }).first().click(); await h.wait(500);
+  await h.btn('Assign Role Collection'); await h.wait(400);
+  await h.dlg().evaluate(d => { const sel = d.querySelector('ui5-table-selection-multi'); sel.selected = 'ailaunchpad_connections_editor ailaunchpad_allow_all_resourcegroups ailaunchpad_genai_manager'; sel.dispatchEvent(new Event('change', { bubbles: true })); });
+  await h.wait(200); await p.locator('#arok').click(); await h.wait(700);
+  r = await prog('chal-btp-launchpad'); await h.expect(r.done.join() === '0,1,2,3', 'subscription and role steps done: ' + r.done);
+  await h.go(`#/cockpit/sa/${said}/instances?tab=subs`); await h.wait(600); await p.locator('tr[data-row="sub~ai-launchpad"] a').first().click(); await h.wait(1200);
+  await h.expect((await p.evaluate(() => location.hash)).startsWith('#/launchpad'), 'the application opened');
+  r = await prog('chal-btp-launchpad'); await h.expect(r.st === 'done', 'B3 done: ' + JSON.stringify(r));
+  // B4: a connection from another key does not count; the key of AI-Challenge does
+  await start('chal-btp-connect');
+  const wrong = await p.evaluate(() => { const ok = PR.items['chal-btp-connect'].steps[1].ok; S.ai.connections.push({ id: 'x-wrong', name: 'ai-challenge', xsuaa: 'https://acme-learning-ai-dev.authentication.eu10.hana.ondemand.com/oauth/token' }); const v = ok({}); S.ai.connections = S.ai.connections.filter(c => c.id !== 'x-wrong'); return v; });
+  await h.expect(wrong === false, 'a key of another subaccount is refused');
+  const key = await p.evaluate(() => S.subaccounts.find(s => s.name === 'AI-Challenge').insts.find(i => i.name === 'ai-core-challenge').keys.find(k => k.name === 'challenge-key').json || null);
+  await h.expect(key && key.clientid, 'the key has its credentials');
+  await h.go('#/launchpad/workspaces'); await h.wait(500); await h.btn('Add'); await h.fill('name', 'ai-challenge');
+  await h.dlg().locator('.lp-upl input[type="file"]').setInputFiles({ name: 'challenge-key.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(key)) }); await h.wait(500);
+  await h.ok('Create'); await h.wait(500);
+  await p.locator('.lp-tile.conn', { hasText: 'ai-challenge' }).click(); await h.wait(500);
+  await p.locator('.lp-tile.rg', { has: p.locator('.t', { hasText: /^default$/ }) }).click(); await h.wait(800);
+  r = await prog('chal-btp-connect'); await h.expect(r.st === 'done', 'B4 done: ' + JSON.stringify(r));
+  // B5: on-premise destination in Build-Dev, Check Connection, action project
+  await start('chal-btp-dest');
+  await h.go('#/cockpit/sa/sa-build/destinations'); await p.locator('#dsCreate').click(); await h.wait(400); await h.ok('Create'); await h.wait(700);
+  await typeIn('name', 'S4H_CHALLENGE_BP'); await typeIn('url', 'http://s4h-virtual:44300/sap/opu/odata/sap/API_BUSINESS_PARTNER');
+  await pickIn('proxy', 'OnPremise'); await pickIn('auth', 'BasicAuthentication'); await typeIn('f.User', 'practice'); await typeIn('f.Password', 'practice');
+  for (const [n, k] of [[0, 'sap.applicationdevelopment.actions.enabled'], [1, 'sap.processautomation.enabled']]) { await p.locator('#dsAddProp').click(); await h.wait(400); await p.locator(`ui5-combobox[data-pk="${n}"] input`).fill(k); await p.locator(`ui5-input[data-pv="${n}"] input`).fill('true'); await h.wait(100); }
+  await p.locator('#dsSave').click(); await h.wait(800);
+  r = await prog('chal-btp-dest'); await h.expect(r.done.join() === '0,1', 'destination steps done: ' + r.done);
+  await p.locator('#dsCheck').click(); await h.wait(400); await h.has('200: OK', 'dlg'); await p.keyboard.press('Escape'); await h.wait(600);
+  r = await prog('chal-btp-dest'); await h.expect(r.done.join() === '0,1,2', 'check connection step done: ' + r.done);
+  await h.go('#/build/actions'); await h.wait(600); await p.locator('#acCreate').click(); await h.wait(500);
+  await p.locator('ui5-dialog[open] .ac-card[data-k="OData"]').click(); await h.wait(400);
+  await p.locator('ui5-dialog[open] .ac-card[data-p="S4H_CHALLENGE_BP"]').click(); await h.wait(300); await p.locator('#srcNext').click(); await h.wait(400);
+  await p.locator('#apName input').fill('ChallengeBusinessPartner'); await p.locator('#srcCreate').click(); await h.wait(1200);
+  r = await prog('chal-btp-dest'); await h.expect(r.st === 'done', 'B5 done: ' + JSON.stringify(r));
+  await h.go('#/practice/area/setup'); await h.wait(500);
+  await h.expect((await p.locator('#app').innerText()).split('\n').filter(l => l.trim() === 'Done').length >= 5, 'the five challenges show Done in the area');
+});
+
 /* SHOTS=1 node tests/flows.js <filter>: one picture per practice step, taken when the step turns done (the screen right
    after the learner's action), clipped to the app without the practice panel. Writes img/steps/<slug>/<n>.jpg and merges
    js/pr-shots.js. Tutorials with a hand-made recipe in tools/capture-steps.js keep their pictures. */
