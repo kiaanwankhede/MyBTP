@@ -34,10 +34,12 @@
   const hget = (h, n) => { const k = Object.keys(h || {}).find(x => x.toLowerCase() === n.toLowerCase()); return k ? String(h[k]) : ''; };
 
   /* ---------- the one entry point ---------- */
+  // the sample data of SAP AI Launchpad (repositories, secrets, registries) is added on first use; a service may come before the first visit
+  const seeded = () => { if (window.LP && LP.ensure && S.ai) { try { LP.ensure(); } catch (e) { /* launchpad state not ready */ } } };
   AIC.request = (req) => {
     const t0 = performance.now(); const method = String(req.method || 'GET').toUpperCase(); const headers = req.headers || {};
     const done = (status, body, extraH) => ({ status, body, headers: Object.assign({ 'content-type': typeof body === 'string' ? 'text/plain; charset=utf-8' : 'application/json', 'x-request-id': uid() + uid() }, extraH || {}), ms: Math.round(performance.now() - t0 + 40 + Math.random() * 120) });
-    if (window.LP && LP.ensure && S.ai) { try { LP.ensure(); } catch (e) { /* launchpad state not ready */ } }
+    seeded();
     if (window.LP && LP.gr && LP.gr.flush) LP.gr.flush();
     let u; try { u = new URL(req.url); } catch (e) { return { status: 0, error: `Invalid URL: ${req.url}`, headers: {}, ms: 1 }; }
     const h = u.host.toLowerCase(); const path = u.pathname.replace(/\/+$/, '') || '/';
@@ -510,24 +512,35 @@
   /* ---------- document grounding: pipelines, vector API, retrieval ---------- */
   const gOk = rg => (ai().rgs.find(r => r.id === rg) || {}).grounding;
   const repos = rg => ai().repos.filter(r => r.rg === rg);
-  const vchunks = r => (r.vdocs || []).flatMap(d => d.chunks.map(c => ({ d, c })));
+  // the documents of a search answer with their chunks
+  const docsOut = hits => [...new Set(hits.map(x => x.docId))].map(id => { const l = hits.filter(x => x.docId === id); return { id, metadata: l[0].meta.document, chunks: l.map(x => ({ id: x.id, content: x.text, metadata: x.meta.chunk, searchScores: { denseRetrievalScore: x.sim } })) }; });
+  // a collection of the Vector API and its documents (the practice exercises use both functions, too)
+  AIC.collection = (rg, body) => { const em = (body.embeddingConfig || {}).modelName || 'text-embedding-3-small'; const colMeta = body.metadata || [];
+    const r = { id: guid(), vector: true, title: body.title, name: body.title, embedModel: em, colMeta, vdocs: [], rg, created: nowIso(), status: 'FINISHED', store: 'Vector API', embed: em, docs: [], dst: {}, syncs: [], secret: '', paths: [], metaKV: colMeta.map(m => ({ key: m.key, values: m.value })), lastSync: nowIso() };
+    ai().repos.push(r); return r; };
+  AIC.addDocs = (r, list, patch) => {
+    const mk = d => ({ id: d.id || guid(), metadata: d.metadata || [], chunks: (d.chunks || []).map(c => ({ id: guid(), content: String(c.content || ''), metadata: c.metadata || [] })) });
+    const made = list.map(d => { const old = patch && d.id && r.vdocs.find(x => x.id === d.id); if (old) return Object.assign(old, mk(d), { id: old.id }); const n = mk(d); r.vdocs.push(n); return n; });
+    r.docs = r.vdocs.map(docName); r.lastSync = nowIso(); return made; };
   function grounding(method, s, rg, body, q) {
     if (!gOk(rg)) return err(400, `Document grounding is not enabled for resource group ${rg}. Create the resource group with the label ext.ai.sap.com/document-grounding: true.`);
     /* pipelines */
     if (s[0] === 'pipelines') {
       const pl = () => repos(rg).filter(r => r.pid && !r.vector);
-      const out = r => ({ id: r.pid, type: r.store, configuration: { destination: r.secret, ...(r.store === 'MSSharePoint' ? { sharePoint: { site: { name: r.site || '', includePaths: r.paths || [] } } } : {}) }, metadata: { destination: '' } });
+      const out = r => ({ id: r.pid, type: r.store, configuration: { destination: r.secret, ...(r.store === 'MSSharePoint' ? { sharePoint: { site: { name: r.site || '', includePaths: r.paths || [] } } } : r.store === 'S3' || r.store === 'SFTP' ? { [r.store.toLowerCase()]: { includePaths: r.paths || [] } } : {}) }, metadata: { destination: '' } });
       if (!s[1] && method === 'GET') return [200, { count: pl().length, resources: pl().map(out) }];
       if (!s[1] && method === 'POST') {
         const type = body.type; const dest = (body.configuration || {}).destination;
         if (!(LP.gr || { TYPES: [] }).TYPES.includes(type)) return err(400, `type must be one of ${(LP.gr || { TYPES: [] }).TYPES.join(', ')}`);
         const sec = ai().genericSecrets.find(x => x.name === dest && x.rg === rg); if (!sec) return err(400, `Generic secret ${dest} not found in resource group ${rg}`);
         if (!sec.grounding) return err(400, `Generic secret ${dest} has no label ext.ai.sap.com/document-grounding: true`);
-        const pid = guid(); const sp = ((body.configuration || {}).sharePoint || {}).site || {};
+        const pid = guid(); const cf = body.configuration || {}; const sp = (cf.sharePoint || {}).site || cf[String(type).toLowerCase()] || {};
         const r = { id: guid(), pid, name: `pipeline-${pid}-collection`, store: type, secret: dest, embed: LP.gr.EMBED, meta: false, site: sp.name || '', paths: sp.includePaths || [], metaKV: [], status: 'NEW', docs: [], dst: {}, syncs: [], rg, created: nowIso(), lastSync: null };
-        ai().repos.push(r); save(); LP.gr.runSync(r, LP.gr.SETS[type].slice(), true);
+        ai().repos.push(r); save(); LP.gr.start(r);
         return [201, { pipelineId: pid }];
       }
+      // starts the pipeline now instead of waiting for the daily run
+      if (s[1] === 'trigger' && method === 'POST') { const t = pl().find(x => x.pid === body.pipelineId); if (!t) return err(404, `Pipeline ${body.pipelineId || ''} not found`); if (!['NEW', 'INPROGRESS'].includes(t.status)) LP.gr.runSync(t, null, false); return [202, '']; }
       const r = pl().find(x => x.pid === s[1]); if (!r) return err(404, `Pipeline ${s[1]} not found`);
       if (s[2] === 'status') return [200, { lastStarted: (r.syncs.at(-1) || {}).start || r.created, status: r.status === 'NEW' ? 'NEW' : r.status }];
       if (s[2] === 'executions') return [200, { count: r.syncs.length, resources: r.syncs.map(x => ({ id: x.id, status: x.status, createdAt: x.start, modifiedAt: x.end })) }];
@@ -539,21 +552,16 @@
       const cols = () => repos(rg).filter(r => r.vector);
       const cOut = r => ({ id: r.id, title: r.title, embeddingConfig: { modelName: r.embedModel }, metadata: r.colMeta || [] });
       if (s[1] === 'search' && method === 'POST') {
-        const query = String(body.query || ''); if (!query) return err(400, 'query is required');
-        return [200, { results: (body.filters || []).map(f => {
-          const ids = f.collectionIds || []; const use = cols().filter(r => ids.includes('*') || ids.includes(r.id));
-          const max = (f.configuration || {}).maxChunkCount || 5;
-          return { filterId: f.id, results: use.map(r => { const hits = scored(query, vchunks(r).filter(x => metaOk(x.d.metadata, f.documentMetadata) && metaOk(x.c.metadata, f.chunkMetadata))).slice(0, max);
-            const docs = [...new Set(hits.map(x => x.d))].map(d => ({ id: d.id, metadata: d.metadata, chunks: hits.filter(x => x.d === d).map(x => ({ id: x.c.id, content: x.c.content, metadata: x.c.metadata })) }));
-            return { id: r.id, title: r.title, metadata: r.colMeta || [], documents: docs }; }).filter(x => x.documents.length) };
-        }) }];
+        const query = String(body.query || ''); const bad = badSearch(query, body.filters); if (bad) return err(400, bad);
+        const found = body.filters.map(f => { const ids = f.collectionIds || []; return { id: f.id, hits: limit(cols().filter(r => ids.includes('*') || ids.includes(r.id)).flatMap(r => chunksOf(r, query, f)).sort((x, y) => y.score - x.score), f) }; });
+        searchEvt('vector', rg, query, body.filters, found.flatMap(x => x.hits));
+        return [200, { results: found.map(x => ({ filterId: x.id, results: [...new Set(x.hits.map(h => h.repo))].map(r => ({ id: r.id, title: r.title, metadata: r.colMeta || [], documents: docsOut(x.hits.filter(h => h.repo === r)) })) })) }];
       }
       if (s[1] !== 'collections') return err(404, 'Not found');
       if (!s[2] && method === 'GET') return [200, { count: cols().length, resources: cols().map(cOut) }];
       if (!s[2] && method === 'POST') {
-        if (!body.title) return err(400, 'title is required'); const em = (body.embeddingConfig || {}).modelName || 'text-embedding-3-small';
-        const r = { id: guid(), vector: true, title: body.title, name: body.title, embedModel: em, colMeta: body.metadata || [], vdocs: [], rg, created: nowIso(), status: 'FINISHED', store: 'Vector API', embed: em, docs: [], dst: {}, syncs: [], secret: '', paths: [], metaKV: (body.metadata || []).map(m => ({ key: m.key, values: m.value })), lastSync: nowIso() };
-        ai().repos.push(r); save();
+        if (!body.title) return err(400, 'title is required');
+        const r = AIC.collection(rg, body); save();
         return [202, '', { location: `/v2/lm/document-grounding/vector/collections/${r.id}/creationStatus` }];
       }
       const r = cols().find(x => x.id === s[2]); if (!r) return err(404, `Collection ${s[2]} not found`);
@@ -562,18 +570,16 @@
       if (!s[3] && method === 'GET') return [200, cOut(r)];
       if (!s[3] && method === 'DELETE') { ai().repos = ai().repos.filter(x => x !== r); save(); return [202, '', { location: `/v2/lm/document-grounding/vector/collections/${r.id}/deletionStatus` }]; }
       if (s[3] === 'documents') {
-        const mkDoc = d => ({ id: d.id || guid(), metadata: d.metadata || [], chunks: (d.chunks || []).map(c => ({ id: guid(), content: String(c.content || ''), metadata: c.metadata || [] })) });
         if (!s[4] && method === 'GET') return [200, { count: r.vdocs.length, resources: r.vdocs.map(d => ({ id: d.id, metadata: d.metadata })) }];
         if (!s[4] && (method === 'POST' || method === 'PATCH')) {
           const ds = body.documents || []; if (!ds.length) return err(400, 'documents is required');
           if (ds.some(d => !(d.chunks || []).length)) return err(400, 'Every document needs at least one chunk');
-          const made = ds.map(d => { const old = d.id && r.vdocs.find(x => x.id === d.id); if (old && method === 'PATCH') { Object.assign(old, mkDoc(d), { id: old.id }); return old; } const n = mkDoc(d); r.vdocs.push(n); return n; });
-          r.docs = r.vdocs.map(d => ((d.metadata || []).find(m => m.key === 'url' || m.key === 'title') || { value: [d.id] }).value[0]); r.lastSync = nowIso(); save();
+          const made = AIC.addDocs(r, ds, method === 'PATCH'); save();
           return [method === 'POST' ? 201 : 200, { documents: made.map(d => ({ id: d.id })) }];
         }
         const d = r.vdocs.find(x => x.id === s[4]); if (!d) return err(404, `Document ${s[4]} not found`);
         if (method === 'GET') return [200, d];
-        if (method === 'DELETE') { r.vdocs = r.vdocs.filter(x => x !== d); save(); return [204, '']; }
+        if (method === 'DELETE') { r.vdocs = r.vdocs.filter(x => x !== d); r.docs = r.vdocs.map(docName); save(); return [204, '']; }
       }
     }
     /* retrieval: data repositories (pipelines and vector collections) and search across them */
@@ -582,22 +588,58 @@
       if (s[1] === 'dataRepositories' && !s[2]) return [200, { count: all.length, resources: all.map(rOut) }];
       if (s[1] === 'dataRepositories') { const r = all.find(x => x.id === s[2]); return r ? [200, rOut(r)] : err(404, `Data repository ${s[2]} not found`); }
       if (s[1] === 'search' && method === 'POST') {
-        const query = String(body.query || ''); if (!query) return err(400, 'query is required');
-        return [200, { results: (body.filters || []).map(f => { const ids = f.dataRepositories || ['*']; const use = all.filter(r => ids.includes('*') || ids.includes(r.id)); const max = (f.searchConfiguration || {}).maxChunkCount || 5;
-          return { filterId: f.id, results: use.map(r => { const hits = chunksOf(r, query).slice(0, max); return { dataRepository: Object.assign(rOut(r), { documents: [...new Set(hits.map(x => x.doc))].map(doc => ({ id: doc, metadata: [{ key: 'title', value: [doc] }], chunks: hits.filter(x => x.doc === doc).map(x => ({ id: x.id, content: x.text, metadata: [] })) })) }) }; }).filter(x => x.dataRepository.documents.length) }; }) }];
+        const query = String(body.query || ''); const bad = badSearch(query, body.filters); if (bad) return err(400, bad);
+        const found = AIC.ground(query, body.filters, rg); searchEvt('retrieval', rg, query, body.filters, found.flatMap(x => x.chunks));
+        return [200, { results: found.map(x => ({ filterId: x.id, results: [...new Set(x.chunks.map(c => c.repo))].map(r => ({ dataRepository: Object.assign(r.id === 'help.sap.com' ? { id: r.id, title: r.name, metadata: [], type: 'help.sap.com' } : rOut(r), { documents: docsOut(x.chunks.filter(c => c.repo === r)) }) })) })) }];
       }
     }
     return err(404, `No handler for ${method} /v2/lm/document-grounding/${s.join('/')}`);
   }
-  const words = t => String(t || '').toLowerCase().split(/[^a-z0-9äöüß]+/).filter(w => w.length > 2);
-  const stem = w => w.replace(/(ies|es|s)$/, '');
-  function scored(query, list) { const qw = words(query).map(stem); return list.map(x => Object.assign({ score: qw.reduce((n, w) => n + (words(x.c.content).map(stem).includes(w) ? 1 : 0), 0) }, x)).filter(x => x.score > 0).sort((a, b) => b.score - a.score); }
-  const metaOk = (meta, want) => (want || []).every(w => { const m = (meta || []).find(x => x.key === w.key); if (!m) return (w.selectMode || []).includes('ignoreIfKeyAbsent'); return (w.value || []).some(v => (m.value || []).includes(v)); });
-  // chunks of one data repository for a query: pipeline repositories use the Launchpad practice documents, collections their own chunks
-  function chunksOf(r, query) {
-    if (r.vector) return scored(query, vchunks(r)).map(x => ({ score: x.score, id: x.c.id, doc: ((x.d.metadata || []).find(m => m.key === 'url' || m.key === 'title') || { value: [x.d.id] }).value[0], text: x.c.content, repo: r }));
-    return (O().retrieve ? O().retrieve(query, [r], false, 50) : []).map(x => ({ score: x.score, id: x.id, doc: x.doc, text: x.text, repo: r }));
+  /* Search with filters. A filter uses the names of its API: data_repositories (orchestration), dataRepositories (retrieval) or
+     collectionIds (vector), plus conditions on the metadata of the data repository, the document and the chunk. A condition holds
+     when one of its values is there. Without the key a document drops out, unless select_mode has ignoreIfKeyAbsent. */
+  const pick = (f, ...ks) => { const k = ks.find(x => (f || {})[x] != null); return k ? f[k] : undefined; };
+  // one of the values is enough; a document that was stored with matchMode ALL needs all of its values in the condition
+  const metaOk = (meta, want) => (want || []).every(w => { const m = (meta || []).find(x => x.key === w.key); if (!m) return [].concat(w.selectMode || w.select_mode || []).includes('ignoreIfKeyAbsent'); const v = [].concat(w.value || []).map(String); return m.matchMode === 'ALL' ? m.value.every(y => v.includes(String(y))) : m.value.some(y => v.includes(String(y))); });
+  // the nested form of a filter: { operator: 'and' | 'or', left, right } over { key, value, scope: 'collection' | 'document' | 'chunk' }
+  const exprOk = (e, meta) => !e || (e.operator ? (/^or$/i.test(e.operator) ? exprOk(e.left, meta) || exprOk(e.right, meta) : exprOk(e.left, meta) && exprOk(e.right, meta)) : metaOk(meta[e.scope === 'chunk' ? 'chunk' : e.scope === 'document' || !e.scope ? 'document' : 'repository'], [e]));
+  const pairs = l => (l || []).map(m => Array.isArray(m) ? { key: m[0], value: [String(m[1])] } : Object.assign({ key: m.key, value: [].concat(m.value != null ? m.value : m.values || []) }, m.matchMode ? { matchMode: m.matchMode } : {}));
+  const badSearch = (query, filters) => !query ? 'query is required' : query.length > 2000 ? 'query must have at most 2000 characters' : !Array.isArray(filters) || !filters.length ? 'filters is required' : filters.some(f => { const c = f.searchConfiguration || f.configuration || {}; return c.maxChunkCount != null && c.maxDocumentCount != null; }) ? 'maxChunkCount cannot be used together with maxDocumentCount' : '';
+  // what a search found, for the practice checks
+  const searchEvt = (api, rg, q, filters, hits) => { if (window.PR) PR.emit('gr-search', { via: AIC._via || 'api', api, rg, q: q.slice(0, 200), f: filters.map(f => ({ r: pick(f, 'dataRepositories', 'collectionIds') || ['*'], m: (pick(f, 'documentMetadata') || []).map(m => ({ k: m.key, v: [].concat(m.value || []).join(', '), t: 'document' })) })), hits: hits.slice(0, 8).map(c => ({ d: c.doc, r: c.repo.id, c: [c.text.slice(0, 120)], m: metaOf(c) })) }); };
+  const metaOf = c => c.repo.vector ? Object.fromEntries(c.meta.document.map(m => [m.key, m.value.join(', ')])) : {};
+  const repoMeta = r => r.vector ? pairs(r.colMeta) : [{ key: 'pipeline', value: [r.pid] }, { key: 'type', value: [r.store] }].concat(pairs(r.metaKV));
+  const docName = d => [].concat((['title', 'url', 'source', 'fileName'].map(k => (d.metadata || []).find(m => m.key === k)).find(Boolean) || { value: [d.id] }).value)[0];
+  AIC.docName = docName;
+  // chunks of one data repository for a query, best match first
+  function chunksOf(r, query, f) {
+    if (!O().retrieve || !metaOk(repoMeta(r), pick(f, 'data_repository_metadata', 'dataRepositoryMetadata', 'collectionMetadata'))) return [];
+    const dm = pick(f, 'document_metadata', 'documentMetadata'); const cm = pick(f, 'chunk_metadata', 'chunkMetadata'); const docs = r.vector || !(window.LP && LP.grounding) ? [] : LP.grounding.docs(r);
+    return O().retrieve(query, [r], false, 1000).map(x => { const d = docs.find(y => y.n === x.doc) || {};
+      return { score: x.score, sim: x.sim, id: x.id, doc: x.doc, docId: x.d ? x.d.id : d.id || x.doc, text: x.text, repo: r, meta: { repository: repoMeta(r), document: pairs(x.d ? x.d.metadata : d.meta), chunk: pairs(x.c && x.c.metadata) } }; })
+      .filter(x => metaOk(x.meta.document, dm) && metaOk(x.meta.chunk, cm) && exprOk(pick(f, 'filter'), x.meta));
   }
+  const DEF_CHUNKS = 10; // SAP Help: max_chunk_count, default 10
+  const limit = (l, f) => { const c = pick(f, 'search_config', 'searchConfig', 'searchConfiguration', 'configuration') || {}; const n = +pick(c, 'max_chunk_count', 'maxChunkCount') || 0; const nd = +pick(c, 'max_document_count', 'maxDocumentCount') || 0;
+    if (nd) { const ds = [...new Set(l.map(x => x.docId))].slice(0, nd); l = l.filter(x => ds.includes(x.docId)); } return l.slice(0, n || (nd ? 1000 : DEF_CHUNKS)); };
+  // the grounding module: the chunks of every filter
+  AIC.ground = (query, filters, rg) => (filters && filters.length ? filters : [{}]).map(f => {
+    if (pick(f, 'data_repository_type', 'dataRepositoryType') === 'help.sap.com') return { id: f.id, chunks: limit(O().retrieve(query, [], true, 50).map(x => ({ score: x.score, sim: x.sim, id: x.id, doc: x.doc, docId: x.doc, text: x.text, repo: x.repo, meta: { repository: [], document: [{ key: 'webUrl', value: ['https://help.sap.com'] }], chunk: [] } })), f) };
+    const ids = pick(f, 'data_repositories', 'dataRepositories') || ['*'];
+    return { id: f.id, chunks: limit(repos(rg).filter(r => (r.vector || r.pid || (r.docs || []).length) && (ids.includes('*') || ids.includes(r.id))).flatMap(r => chunksOf(r, query, f)).sort((a, b) => b.score - a.score), f) }; });
+  // what the output variable holds: the texts, or with metadata_params a JSON list with the chosen metadata per chunk ("*" = all).
+  // A key that several levels have keeps its name for the chunk; the others get the level as a prefix (document_webUrl).
+  AIC.groundText = (found, params) => {
+    if (!(params || []).length) return found.flatMap(x => x.chunks).map(c => c.text).join('\n');
+    const meta = c => { const o = {}; [['', c.meta.chunk], ['document_', c.meta.document], ['data_repository_', c.meta.repository]].forEach(([px, l]) => l.forEach(m => { if (params.includes('*') || params.includes(m.key)) o[m.key in o ? px + m.key : m.key] = m.value; })); return o; };
+    return J(found.map(x => x.chunks.map(c => ({ content: c.text, metadata: meta(c) }))));
+  };
+  // a short record of a grounding call for the practice checks
+  AIC.groundEvt = (filters, params, chunks) => ({ f: (filters || []).map(f => ({ r: pick(f, 'data_repositories', 'dataRepositories') || ['*'], d: pick(f, 'document_metadata', 'documentMetadata') || [], c: pick(f, 'chunk_metadata', 'chunkMetadata') || [] })), p: params || [], n: chunks.length,
+    c: chunks.slice(0, 8).map(c => ({ d: c.doc, r: c.repo.id, t: c.text.slice(0, 100), m: metaOf(c) })) });
+  // the source a model quotes when the prompt asks for sources and the metadata names one
+  AIC.groundCite = (c, params, prompt) => { if (!c || !(params || []).length || !/\b(?:sources?|cite|citation|quote|document name|which (?:document|file))\b/i.test(prompt)) return '';
+    const l = c.meta.chunk.concat(c.meta.document).filter(m => params.includes('*') || params.includes(m.key)); const m = ['source', 'title', 'fileName', 'url', 'webUrl'].map(k => l.find(y => y.key === k)).find(Boolean) || l[0]; return m ? ` (Source: ${m.value.join(', ')})` : ''; };
   AIC.chunksOf = chunksOf;
 
   /* ---------- orchestration: v1 (orchestration_config.module_configurations, input_params) and v2 (config.modules, placeholder_values) ---------- */
@@ -605,25 +647,37 @@
     if (v === 1) {
       const mc = ((body.orchestration_config || {}).module_configurations) || {}; const t = mc.templating_module_config || {}; const l = mc.llm_module_config || {}; const g = mc.grounding_module_config; const mk = mc.masking_module_config; const f = mc.filtering_module_config;
       return { tmpl: t.template || [], defaults: t.defaults || {}, rf: t.response_format, tools: t.tools || [], model: l.model_name, params: l.model_params || {}, version: l.model_version,
-        g: g && { filters: (g.config || {}).filters || [], input: (g.config || {}).input_params || [], output: (g.config || {}).output_param }, mask: mk, filt: f, vals: body.input_params || {}, hist: body.messages_history || [], tr: { in: (mc.input_translation_module_config || {}).config, out: (mc.output_translation_module_config || {}).config } };
+        g: g && { filters: (g.config || {}).filters || [], input: (g.config || {}).input_params || [], output: (g.config || {}).output_param, meta: (g.config || {}).metadata_params || [] }, mask: mk, filt: f, vals: body.input_params || {}, hist: body.messages_history || [], tr: { in: (mc.input_translation_module_config || {}).config, out: (mc.output_translation_module_config || {}).config } };
     }
     const m = ((body.config || {}).modules) || {}; const pt = m.prompt_templating || {}; const pr = pt.prompt || {}; const g = m.grounding;
     return { ref: pr.template_ref || null, tmpl: pr.template || [], defaults: pr.defaults || {}, rf: pr.response_format, tools: pr.tools || [], model: (pt.model || {}).name, params: (pt.model || {}).params || {}, version: (pt.model || {}).version,
-      g: g && { filters: (g.config || {}).filters || [], input: ((g.config || {}).placeholders || {}).input || [], output: ((g.config || {}).placeholders || {}).output }, mask: m.masking, filt: m.filtering, vals: body.placeholder_values || {}, hist: body.messages_history || [], tr: { in: ((m.translation || {}).input || {}).config, out: ((m.translation || {}).output || {}).config } };
+      g: g && { filters: (g.config || {}).filters || [], input: ((g.config || {}).placeholders || {}).input || [], output: ((g.config || {}).placeholders || {}).output, meta: (g.config || {}).metadata_params || [] }, mask: m.masking, filt: m.filtering, vals: body.placeholder_values || {}, hist: body.messages_history || [], tr: { in: ((m.translation || {}).input || {}).config, out: ((m.translation || {}).output || {}).config } };
   }
-  // prompts that carry retrieved context (RAG): answer from that context, as bas-cap.js does
+  /* prompts that carry retrieved context (RAG): the context and the question, labelled ("Context: … Question: …", in any order) or in
+     tags, in the user message or with the context in the system message */
+  AIC.ragParts = (user, sys) => {
+    const u = String(user || ''); const s = String(sys || ''); const CT = '(?:context|documents?|excerpts?|passages?|chunks?|sources?)'; const QT = '(?:question|query|request)';
+    const tag = (t, n) => new RegExp(`<(${n})>([\\s\\S]*?)</\\1>`, 'i').exec(t); let m = tag(u, CT);
+    if (m) { const q = tag(u, QT); return { ctx: m[2], q: q ? q[2] : u.replace(m[0], ' ').replace(new RegExp(`(^|\\n)\\s*(?:user\\s*)?${QT}\\s*:`, 'i'), ' ').trim() }; }
+    if ((m = /(?:^|\n)\s*context\s*:\s*([\s\S]*?)\s*(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]+)$/i.exec(u))) return { ctx: m[1], q: m[2] };
+    if ((m = /(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]*?)\s*context\s*:\s*([\s\S]*)$/i.exec(u))) return { ctx: m[2], q: m[1] };
+    // in the system message: tags, a label in front of the text, or a sentence that ends with "… context:" above it
+    if ((m = tag(s, CT)) || (m = /(?:^|\n)[^\n:]{0,30}\b(?:context|excerpts|passages|chunks)\b[^\n:]{0,20}:\s*([\s\S]*)$/i.exec(s)) || (m = /\b(?:context|excerpts|passages|chunks)\b[^\n:]{0,30}:[ \t]*\n([\s\S]*)$/i.exec(s))) return { ctx: m[2] !== undefined ? m[2] : m[1], q: u.replace(new RegExp(`^\\s*(?:user\\s*)?${QT}\\s*:`, 'i'), '').trim() };
+    return null;
+  };
+  const DONT = "I don't know. The documents I was given don't contain information about this."; const honestIn = t => /don.?t know|do not know|cannot answer|can.?t answer|not (?:in|part of) the/i.test(t);
+  // a question about a price can only be answered from a text that has one
+  const noPrice = (q, ctx) => /\b(?:costs?|prices?|expensive)\b/i.test(q) && !/\b(?:costs?|prices?|EUR|USD|INR|GBP|euros?|dollars?)\b|[€$₹£]/i.test(ctx);
   AIC.rag = (user, sys) => {
     if (typeof HSQL_ragAnswer === 'undefined' || !HSQL_ragAnswer) return null;
-    const cq = /(?:^|\n)\s*context\s*:\s*([\s\S]*?)\s*(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]+)$/i.exec(user) || ((m => m ? [m[0], m[2], m[1]] : null)(/(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]*?)\s*context\s*:\s*([\s\S]+)$/i.exec(user)));
-    if (!cq) return null;
-    let ctx = cq[1].trim();
+    const pt = AIC.ragParts(user, sys); if (!pt || !pt.q) return null; const honest = honestIn(`${sys || ''}\n${user || ''}`);
+    let ctx = pt.ctx.trim(); if (!ctx || noPrice(pt.q, ctx)) return honest ? DONT : ctx ? 'The given context does not contain information about this question, so I cannot answer it.' : null;
     // ' '.join(str(rows)) in SAP's HANA tutorial spaces out every character: join them again
     const tk = ctx.split(/\s+/); if (tk.length > 20 && tk.filter(t => t.length === 1).length > tk.length * .9) ctx = ctx.split(/ {3}/).map(w => w.replace(/ /g, '')).join(' ');
     ctx = ctx.replace(/[\[\]()]/g, ' ').replace(/(^|[\s,])\d+,\s*['"]/g, '$1').replace(/['"]\s*(,|$)/g, ' ').replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim();
     const n = (/(\w+)\s+sentences?/i.exec(sys) || [])[0] || 'two sentences';
-    let text = HSQL_ragAnswer(`Answer in ${n}. context: ${ctx} question: ${cq[2].trim().split('\n')[0]}`) || '';
-    if (/does not contain information|context is empty/.test(text) && /don.?t know|do not know|cannot answer/i.test(sys)) text = "I don't know. The documents I was given don't contain information about this.";
-    return text || null;
+    const text = HSQL_ragAnswer(`Answer in ${n}. context: ${ctx} question: ${pt.q.trim().split('\n')[0]}`) || '';
+    return (/does not contain information|context is empty/.test(text) && honest ? DONT : text) || null;
   };
   const content = c => typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join('\n') : String(c || '');
   // a template or a configuration from the prompt registry: by ID, or by scenario, name and version. scope is tenant
@@ -635,7 +689,7 @@
      The next set runs when the model of the one before is not supported here (region, model restriction), or after 408, 429 and
      5xx errors; any other error fails the request. The answer lists the skipped sets in intermediate_failures. */
   AIC.orchestrate = (body, rg, v, dep) => {
-    body = body || {};
+    seeded(); body = body || {};
     if (v === 2 && body.config_ref && !body.config) {
       const c = (ai().orchCfgs || []).find(x => body.config_ref.id ? x.cid === body.config_ref.id || x.revs.some(r => r.id === body.config_ref.id) : x.name === body.config_ref.name && x.scenario === body.config_ref.scenario && x.version === body.config_ref.version);
       if (!c) return [404, { error: { request_id: guid(), code: 404, message: `Orchestration config ${refName(body.config_ref)} not found.`, location: 'Request Body' } }];
@@ -672,14 +726,14 @@
     const refused = window.LP && LP.modelRefused && dep ? LP.modelRefused(dep, (mod || {}).id || n.model, n.version || (mod || {}).version) : ''; if (refused) return fail(400, 'Request Body', refused);
     const vals = Object.assign({}, n.defaults, n.vals);
     // grounding
-    let chunks = [];
+    let chunks = []; let gq = '';
     if (n.g) {
       if (!gOk(rg)) return fail(400, 'Grounding Module', `Document grounding is not enabled for resource group ${rg}.`);
-      const qtext = n.g.input.map(k => vals[k] ?? '').join(' ');
+      const qtext = n.g.input.map(k => vals[k] ?? '').join(' '); gq = qtext;
       if (n.g.input.some(k => vals[k] == null)) return fail(400, 'Grounding Module', `Missing value for grounding input ${n.g.input.find(k => vals[k] == null)}`);
-      n.g.filters.forEach(f => { const ids = f.data_repositories || f.dataRepositories || ['*']; const all = repos(rg).filter(r => r.vector || r.pid || (r.docs || []).length); const use = all.filter(r => ids.includes('*') || ids.includes(r.id));
-        const max = (f.search_config || f.searchConfig || {}).max_chunk_count || (f.search_config || {}).maxChunkCount || 5; chunks = chunks.concat(use.flatMap(r => chunksOf(r, qtext)).sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, max)); });
-      vals[n.g.output] = chunks.map(c => c.text).join('\n');
+      const found = AIC.ground(qtext, n.g.filters, rg); chunks = found.flatMap(x => x.chunks);
+      vals[n.g.output] = AIC.groundText(found, n.g.meta);
+      AIC.lastGround = { q: qtext, n: chunks.length, docs: [...new Set(chunks.map(c => c.doc))] };
       inter.grounding = { message: 'grounding result', data: { grounding_query: 'grounding call', grounding_result: vals[n.g.output] } };
     }
     const miss = o.vars ? o.vars(J(n.tmpl)).filter(k => vals[k] == null) : [];
@@ -718,8 +772,9 @@
     } else calls = n.tools.length && prompt && FakeLLM.toolCalls ? FakeLLM.toolCalls(prompt, n.tools) : null;
     if (!calls && text == null) {
       if (n.rf && n.rf.type === 'json_schema' && FakeLLM.fromSchema) text = J(FakeLLM.fromSchema(n.rf.json_schema.schema, prompt, sys));
-      else if (n.g && chunks.length && o.vars(J(n.tmpl)).includes(n.g.output)) { const c = chunks[0]; text = `According to the provided context, ${c.text.replace(/^Section [\d.]+(?: [A-Za-z ]+)?:\s*/, '')}${chunks.length > 1 ? `\n\nRelated: ${chunks[1].text}` : ''}`; }
-      else if (n.g && !chunks.length) text = 'The provided context does not contain information about this request.';
+      else if (n.g && chunks.length && honestIn(J(n.tmpl)) && noPrice(gq, chunks.map(c => c.text).join(' '))) text = DONT;
+      else if (n.g && chunks.length && o.vars(J(n.tmpl)).includes(n.g.output)) { const c = chunks[0]; text = `According to the provided context, ${c.text.replace(/^Section [\d.]+(?: [A-Za-z ]+)?:\s*/, '')}${AIC.groundCite(c, n.g.meta, J(n.tmpl))}${chunks.length > 1 ? `\n\nRelated: ${chunks[1].text}${AIC.groundCite(chunks[1], n.g.meta, J(n.tmpl))}` : ''}`; }
+      else if (n.g && !chunks.length) text = honestIn(J(n.tmpl)) ? DONT : 'The provided context does not contain information about this request.';
       else if (omedia.length && FakeLLM.media(omedia, prompt, n.model)) text = FakeLLM.media(omedia, prompt, n.model);
       else text = AIC.rag(prompt, sys) || FakeLLM.reply(prompt, { model: (mod || {}).key || n.model, system: sys, history }).text;
     }
@@ -734,7 +789,7 @@
     const ptoks = Math.max(1, Math.round(J(msgs).length / 4)); const ctoks = Math.max(1, Math.round((text || '').length / 4));
     const llm = { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mod ? mod.id : n.model, system_fingerprint: 'fp_' + uid(), choices: [{ index: 0, message: msg, finish_reason: finish }], usage: { completion_tokens: ctoks, prompt_tokens: ptoks, total_tokens: ptoks + ctoks } };
     inter.llm = llm;
-    if (window.PR) PR.emit('orch-api', { ...(extra || {}), tpl: n.ref ? refName(n.ref) : '', answer: String(text || '').slice(0, 600), calls: (calls || []).map(c => (c.function || {}).name), via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });
+    if (window.PR) PR.emit('orch-api', { ...(extra || {}), tpl: n.ref ? refName(n.ref) : '', answer: String(text || '').slice(0, 600), calls: (calls || []).map(c => (c.function || {}).name), via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, gr: n.g ? AIC.groundEvt(n.g.filters, n.g.meta, chunks) : null, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });
     return v === 1 ? [200, { request_id: rid, module_results: inter, orchestration_result: llm }] : [200, { request_id: rid, intermediate_results: inter, final_result: llm }];
   };
 })();

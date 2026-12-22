@@ -193,6 +193,7 @@
         HSQL.run(db, inst, `CREATE COLUMN TABLE "${CAP.tableOf(e)}" (${cols.map(c => `"${c.name.toUpperCase()}" ${BAS.sqlType(c.type)}`).join(', ')})`);
         rows.forEach(r => HSQL.run(db, inst, `INSERT INTO "${CAP.tableOf(e)}" VALUES (${cols.map(c => CAP.lit(r[c.name], c)).join(', ')})`)); });
     }
+    if (srv.trace && srv.trace.sql.length < 12 && /^\s*(?:select|with)\b/i.test(sql)) srv.trace.sql.push(sql.replace(/\[[-\d.,eE+\s]{60,}\]/g, '[…]').slice(0, 500));
     const prev = db.cur; db.cur = schema;
     try {
       const r = HSQL.run(db, inst, sql); const e = r.find(x => x.type === 'err');
@@ -257,7 +258,6 @@
     if (!deps.length) throw new Error(`No deployment matched the given criteria: {"scenarioId":"orchestration","executableId":"orchestration"}. Make sure the deployment is successful and it is available in the "${rg}" resource group.`);
     return deps[0];
   }
-  const fill = (t, vals) => String(t).replace(/\{\{\s*\?\s*([\w-]+)\s*\}\}/g, (m, k) => { if (vals[k] === undefined) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - Templating: Missing value for placeholder ${k}`), { status: 400 }); return String(vals[k]); });
   function modelOk(name, kind) {
     const m = (typeof MODELS !== 'undefined' ? MODELS : []).find(x => x.id === name);
     if (!m) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - LLM Module: Model ${name} in version latest not found.`), { status: 400 });
@@ -265,63 +265,65 @@
     if (kind === 'embed' && !m.caps.includes('Embedding')) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - Model ${name} does not support embeddings.`), { status: 400 });
     return m;
   }
-  function respObj(text, model, pt, rt, msgs) {
-    const data = { request_id: guid(), final_result: { id: 'chatcmpl-' + uid(), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model, choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }], usage: { completion_tokens: rt, prompt_tokens: pt, total_tokens: pt + rt } } };
-    return { data, rawResponse: { status: 200, data }, getContent: () => text, getFinishReason: () => 'stop', getTokenUsage: () => data.final_result.usage, getAssistantMessage: () => ({ role: 'assistant', content: text }), getAllMessages: () => [...msgs, { role: 'assistant', content: text }], getToolCalls: () => undefined, getRefusal: () => undefined, getIntermediateFailures: () => undefined };
+  // the response object of the orchestration client over the answer of the API
+  function respObj(data) {
+    const fr = data.final_result || {}; const ch = i => (fr.choices || [])[i || 0] || {}; const msg = i => ch(i).message || {};
+    return { data, rawResponse: { status: 200, data }, getContent: i => msg(i).content, getFinishReason: i => ch(i).finish_reason, getTokenUsage: () => fr.usage, getAssistantMessage: i => msg(i), getAllMessages: i => [...((data.intermediate_results || {}).templating || []), msg(i)],
+      getToolCalls: i => msg(i).tool_calls, getRefusal: i => msg(i).refusal, getIntermediateResults: () => data.intermediate_results, getIntermediateFailures: () => data.intermediate_failures };
+  }
+  const ent = e => typeof e === 'string' ? { type: e } : e;
+  // one module set of the API from the camelCase configuration of the client; messages of the request follow the template
+  function modulesOf(c, messages) {
+    const pt = c.promptTemplating || (c.llm ? { model: { name: c.llm.model_name || c.llm.name, params: c.llm.model_params }, prompt: c.templating } : null);
+    if (!pt || !pt.model || !pt.model.name) throw Object.assign(new Error('Request failed with status code 400.\nError message: 400 - The promptTemplating module needs a model: promptTemplating: { model: { name: "..." } }'), { status: 400 });
+    const pr = typeof pt.prompt === 'string' ? { template: [{ role: 'user', content: pt.prompt }] } : Array.isArray(pt.prompt) ? { template: pt.prompt } : Object.assign({}, pt.prompt || {});
+    if (!pr.template_ref) pr.template = [...(pr.template || []), ...messages];
+    const mods = { prompt_templating: { prompt: pr, model: { name: pt.model.name, version: pt.model.version || 'latest', params: pt.model.params || {} } } };
+    if (c.masking) mods.masking = { providers: (c.masking.masking_providers || c.masking.providers || []).map(x => Object.assign({}, x, { entities: (x.entities || []).map(ent) })) };
+    ['filtering', 'grounding', 'translation'].forEach(k => { if (c[k]) mods[k] = c[k]; });
+    return mods;
   }
   function sdk(srv) {
     const llm = (model, msgs) => {
       const sys = msgs.filter(m => m.role === 'system').map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n');
       const user = msgs.filter(m => m.role === 'user').map(m => typeof m.content === 'string' ? m.content : (m.content || []).map(c => c.text || '').join(' ')).pop() || '';
       const hist = msgs.slice(0, -1).filter(m => m.role !== 'system');
-      // prompts that carry retrieved context (RAG): answer only from that context
-      const cq = /(?:^|\n)\s*context\s*:\s*([\s\S]*?)\s*(?:user\s*)?question\s*:\s*([\s\S]+)$/i.exec(user) || ((m => m ? [m[0], m[2], m[1]] : null)(/(?:user\s*)?question\s*:\s*([\s\S]*?)\s*context\s*:\s*([\s\S]+)$/i.exec(user)));
-      if (cq && typeof HSQL_ragAnswer !== 'undefined' && HSQL_ragAnswer) {
-        const n = (/(\w+)\s+sentences?/i.exec(sys) || [])[0] || 'two sentences';
-        let text = HSQL_ragAnswer(`Answer in ${n}. context: ${cq[1].trim()} question: ${cq[2].trim()}`) || '';
-        if (/does not contain information|context is empty/.test(text)) text = /don.?t know|do not know|cannot answer/i.test(sys) ? "I don't know. The documents I was given don't contain information about this." : text;
-        return { text, pt: Math.ceil((sys + user).length / 4), rt: Math.ceil(text.length / 4) };
-      }
+      const rag = AIC.rag(user, sys); if (rag) return { text: rag, pt: Math.ceil((sys + user).length / 4), rt: Math.ceil(rag.length / 4) };
       const r = (typeof FakeLLM !== 'undefined') ? FakeLLM.reply(user, { model, system: sys, history: hist }) : { text: 'OK', promptTokens: 10, responseTokens: 1 };
       return { text: String(r.text || r), pt: r.promptTokens || Math.ceil((sys + user).length / 4), rt: r.responseTokens || Math.ceil(String(r.text || r).length / 4) };
     };
     class OrchestrationClient {
       constructor(config, deploymentConfig, destination) { this.config = config; this.dep = deploymentConfig || {}; this.dest = destination; if (!config) throw new Error('Orchestration module configuration is required.'); }
-      async chatCompletion(request = {}) {
-        aiCtx(srv); const cfg = Array.isArray(this.config) ? this.config[0] : this.config;
-        const rg = this.dep.resourceGroup || 'default'; const dep = orchDeployment(rg);
-        const pt = cfg.promptTemplating || (cfg.llm ? { model: { name: cfg.llm.model_name || cfg.llm.name }, prompt: cfg.templating } : null);
-        if (!pt || !pt.model || !pt.model.name) throw new Error('Request failed with status code 400.\nError message: 400 - The promptTemplating module needs a model: promptTemplating: { model: { name: "..." } }');
-        const name = pt.model.name; modelOk(name, 'chat');
-        const vals = Object.assign({}, request.placeholderValues || request.inputParams || {});
-        const gr = cfg.grounding && (cfg.grounding.config || cfg.grounding);
-        if (gr) {
-          const ph = gr.placeholders || gr.input_params && { input: gr.input_params, output: gr.output_param } || {}; const inp = [].concat(ph.input || []); const outName = ph.output;
-          if (!inp.length || !outName) throw new Error('Request failed with status code 400.\nError message: 400 - Grounding: placeholders.input and placeholders.output are required.');
-          inp.forEach(k => { if (vals[k] === undefined) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - Templating: Missing value for placeholder ${k}`), { status: 400 }); });
-          const query = inp.map(k => vals[k]).join(' ');
-          const filters = gr.filters && gr.filters.length ? gr.filters : [{ data_repository_type: 'vector' }];
-          let chunks = []; const repos = (S.ai && S.ai.repos || []).filter(r => (r.rg || 'default') === rg);
-          filters.forEach(fl => { const type = fl.data_repository_type || 'vector'; const ids = fl.data_repositories && !fl.data_repositories.includes('*') ? fl.data_repositories : null;
-            const sel = type === 'help.sap.com' ? [] : repos.filter(r => !ids || ids.includes(r.id) || ids.includes(r.name) || ids.includes(r.tag));
-            if (ids) ids.forEach(id => { if (!repos.some(r => r.id === id || r.name === id || r.tag === id)) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - Grounding: Data repository ${id} not found in resource group ${rg}.`), { status: 400 }); });
-            const O = window.LP && LP.orch; if (O && O.retrieve) chunks = chunks.concat(O.retrieve(query, sel, type === 'help.sap.com', +((fl.search_config || {}).max_chunk_count || 5))); });
-          srv.log(`[ai-sdk] grounding: ${chunks.length} chunk(s) retrieved for "${query.slice(0, 60)}" from ${[...new Set(chunks.map(c => c.doc))].join(', ') || 'no document'} (resource group ${rg})`);
-          vals[outName] = chunks.map(c => c.text).join('\n');
-        }
-        const tmpl = (pt.prompt && (pt.prompt.template || (Array.isArray(pt.prompt) ? pt.prompt : null))) || [];
-        const msgs = [...(request.messagesHistory || []), ...tmpl.map(m => ({ role: m.role, content: typeof m.content === 'string' ? fill(m.content, vals) : m.content })), ...(request.messages || [])];
-        if (!msgs.some(m => m.role === 'user')) throw new Error('Request failed with status code 400.\nError message: 400 - Templating: The request contains no user message. Add a template or pass messages to chatCompletion().');
-        srv.log(`[ai-sdk] POST ${dep.url || 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2/inference/deployments/' + dep.id}/v2/completion (resource group ${rg}, model ${name})`);
-        const r = llm(name, msgs); return respObj(r.text, name, r.pt, r.rt, msgs);
+      // module sets (a list = fallbacks), or a reference to a saved orchestration configuration
+      body(request) {
+        const c = typeof this.config === 'string' ? JSON.parse(this.config) : this.config; const more = request.messages || [];
+        const isRef = !Array.isArray(c) && !c.promptTemplating && !c.llm && (c.id || (c.scenario && c.name && c.version)); const byRef = isRef || [].concat(c).some(x => (((x.promptTemplating || {}).prompt || {}).template_ref));
+        const rest = { placeholder_values: Object.assign({}, request.placeholderValues || request.inputParams || {}), messages_history: [...(request.messagesHistory || []), ...(byRef ? more : [])] };
+        if (isRef) return Object.assign({ config_ref: c.id ? { id: c.id } : { scenario: c.scenario, name: c.name, version: c.version } }, rest);
+        return Object.assign({ config: { modules: Array.isArray(c) ? c.map(x => modulesOf(x, more)) : modulesOf(c, more) } }, rest);
       }
-      async stream(request) { const r = await this.chatCompletion(request); const text = r.getContent(); return { stream: { async *toContentStream() { for (const w of text.split(/(?<=\s)/)) yield w; } }, getFinishReason: () => 'stop', getTokenUsage: () => r.getTokenUsage() }; }
+      async chatCompletion(request = {}) {
+        aiCtx(srv); const body = this.body(request); const rg = this.dep.resourceGroup || 'default'; const dep = orchDeployment(rg);
+        const sets = body.config ? [].concat(body.config.modules) : []; const names = sets.map(x => x.prompt_templating.model.name);
+        sets.forEach(x => { const g = x.grounding && x.grounding.config; const ph = (g || {}).placeholders || {}; if (g && (!(ph.input || []).length || !ph.output)) throw Object.assign(new Error('Request failed with status code 400.\nError message: 400 - Grounding Module: placeholders.input and placeholders.output are required.'), { status: 400 });
+          ((g || {}).filters || []).filter(f => f.data_repository_type !== 'help.sap.com').forEach(f => { f.data_repositories = (f.data_repositories || ['*']).map(id => { if (id === '*') return id; const r = (S.ai.repos || []).find(y => (y.rg || 'default') === rg && [y.id, y.name, y.tag, y.title].includes(id)); if (!r) throw Object.assign(new Error(`Request failed with status code 400.\nError message: 400 - Grounding Module: Data repository ${id} not found in resource group ${rg}.`), { status: 400 }); return r.id; }); }); });
+        srv.log(`[ai-sdk] POST ${dep.url || 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2/inference/deployments/' + dep.id}/v2/completion (resource group ${rg}${names.length ? `, model ${names.join(', then ')}` : ''})`);
+        const via = AIC._via; AIC._via = 'cap'; let st, data; try { [st, data] = AIC.orchestrate(body, rg, 2, dep); } finally { AIC._via = via; }
+        if (st !== 200) { const e = [].concat(data.error || data).pop(); throw Object.assign(new Error(`Request failed with status code ${st}.\nError message: ${/^\d+ - /.test(e.message) ? e.message : `${e.code || st} - ${e.location || 'Request'}: ${e.message}`}`), { status: st, cause: { response: { status: st, data } } }); }
+        const inter = data.intermediate_results || {}; const g = AIC.lastGround;
+        if (inter.grounding && g) srv.log(`[ai-sdk] grounding: ${g.n} chunk(s) retrieved for "${g.q.slice(0, 60)}" from ${g.docs.join(', ') || 'no document'} (resource group ${rg})`);
+        (srv.trace || { ai: [] }).ai.push({ k: 'orch', model: data.final_result.model, rg, on: Object.keys((sets[0] || {})).filter(x => x !== 'prompt_templating'), gr: inter.grounding && g ? { n: g.n, docs: g.docs } : null, user: (((inter.templating || []).filter(x => x.role === 'user').pop() || {}).content || '').slice(0, 500), sys: (((inter.templating || []).find(x => x.role === 'system') || {}).content || '').slice(0, 500) });
+        return respObj(data);
+      }
+      async stream(request) { const r = await this.chatCompletion(request); const text = r.getContent() || ''; const words = () => (async function* () { for (const w of text.split(/(?<=\s)/)) yield w; })();
+        return { stream: { toContentStream: words, [Symbol.asyncIterator]: async function* () { for await (const w of words()) yield { getDeltaContent: () => w }; } }, getFinishReason: () => r.getFinishReason(), getTokenUsage: () => r.getTokenUsage() }; }
     }
     class AzureOpenAiChatClient {
       constructor(model, destination) { this.model = typeof model === 'string' ? model : model && (model.modelName || model.name); }
       async run(req = {}) { aiCtx(srv); modelOk(this.model, 'chat'); const msgs = req.messages || []; const r = llm(this.model, msgs);
         const data = { id: 'chatcmpl-' + uid(), object: 'chat.completion', model: this.model, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: 'stop' }], usage: { prompt_tokens: r.pt, completion_tokens: r.rt, total_tokens: r.pt + r.rt } };
         srv.log(`[ai-sdk] POST /v2/inference/deployments/<${this.model} deployment>/chat/completions`);
+        (srv.trace || { ai: [] }).ai.push({ k: 'chat', model: this.model, user: String((msgs.filter(m => m.role === 'user').pop() || {}).content || '').slice(0, 500) });
         return { data, getContent: () => r.text, getFinishReason: () => 'stop', getTokenUsage: () => data.usage }; }
     }
     class AzureOpenAiEmbeddingClient {
@@ -329,6 +331,7 @@
       async run(req = {}) { aiCtx(srv); modelOk(this.model, 'embed'); const inp = Array.isArray(req.input) ? req.input : [req.input];
         const vecs = inp.map(t => Array.from(EMB.embed(String(t), this.model, 'DOCUMENT')));
         srv.log(`[ai-sdk] POST /v2/inference/deployments/<${this.model} deployment>/embeddings (${inp.length} input(s), ${vecs[0].length} dimensions)`);
+        (srv.trace || { ai: [] }).ai.push({ k: 'embed', model: this.model, n: inp.length });
         return { data: { data: vecs.map((e, i) => ({ index: i, embedding: e })) }, getEmbedding: (i = 0) => vecs[i], getEmbeddings: () => vecs }; }
     }
     class OrchestrationEmbeddingClient {
@@ -341,14 +344,20 @@
         const vecs = inp.map(t => { let v = Array.from(EMB.embed(String(t), name, ty)); if (dims && dims < v.length) v = v.slice(0, dims); return v; });
         const tokens = inp.reduce((n, t) => n + Math.ceil(String(t).length / 4), 0);
         srv.log(`[ai-sdk] POST ${dep.url || 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2/inference/deployments/' + dep.id}/v2/embeddings (resource group ${rg}, model ${name}, ${inp.length} input(s), ${vecs[0].length} dimensions)`);
+        (srv.trace || { ai: [] }).ai.push({ k: 'embed', model: name, n: inp.length, type: ty });
         const data = { request_id: guid(), final_result: { object: 'list', data: vecs.map((e, i) => ({ object: 'embedding', index: i, embedding: e })), model: name, usage: { prompt_tokens: tokens, total_tokens: tokens } } };
         return { response: { status: 200, data }, getEmbeddings: () => data.final_result.data, getTokenUsage: () => data.final_result.usage, getIntermediateResults: () => undefined };
       }
     }
-    const buildAzureContentSafetyFilter = (x) => ({ type: 'azure_content_safety', config: x || {} });
-    const buildDocumentGroundingConfig = (x = {}) => ({ type: 'document_grounding_service', config: { placeholders: x.placeholders, filters: (x.filters || [{ data_repository_type: 'vector' }]).map(f => Object.assign({ data_repository_type: 'vector' }, f)), metadata_params: x.metadata_params } });
+    const LV = { ALLOW_SAFE: 0, ALLOW_SAFE_LOW: 2, ALLOW_SAFE_LOW_MEDIUM: 4, ALLOW_ALL: 6 };
+    const cfgOf = (a, b) => (typeof a === 'string' ? b : a) || {}; // the first argument can be the direction 'input' or 'output'
+    const buildAzureContentSafetyFilter = (a, b) => ({ type: 'azure_content_safety', config: Object.fromEntries(Object.entries(cfgOf(a, b)).map(([k, v]) => [k.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase(), typeof v === 'string' && v in LV ? LV[v] : v])) });
+    const buildLlamaGuard38BFilter = (a, b) => ({ type: 'llama_guard_3_8b', config: Object.fromEntries([].concat(cfgOf(a, b)).flatMap(x => typeof x === 'string' ? [x] : Object.keys(x)).map(k => [k, true])) });
+    const buildDpiMaskingProvider = (x = {}) => Object.assign({}, x, { type: 'sap_data_privacy_integration', method: x.method || 'anonymization', entities: (x.entities || []).map(ent) });
+    const buildTranslationConfig = (a, b) => { const x = cfgOf(a, b); return { type: 'sap_document_translation', config: Object.assign(x.sourceLanguage ? { source_language: x.sourceLanguage } : {}, { target_language: x.targetLanguage }) }; };
+    const buildDocumentGroundingConfig = (x = {}) => ({ type: 'document_grounding_service', config: Object.assign({ placeholders: x.placeholders, filters: (x.filters || [{}]).map(f => Object.assign({ data_repository_type: 'vector' }, f)) }, x.metadata_params ? { metadata_params: x.metadata_params } : {}) });
     return {
-      '@sap-ai-sdk/orchestration': { OrchestrationClient, OrchestrationEmbeddingClient, buildAzureContentSafetyFilter, buildDocumentGroundingConfig },
+      '@sap-ai-sdk/orchestration': { OrchestrationClient, OrchestrationEmbeddingClient, buildAzureContentSafetyFilter, buildLlamaGuard38BFilter, buildDpiMaskingProvider, buildTranslationConfig, buildDocumentGroundingConfig },
       '@sap-ai-sdk/foundation-models': { AzureOpenAiChatClient, AzureOpenAiEmbeddingClient },
     };
   }
@@ -397,7 +406,7 @@
       if (name === '@sap/cds') return cds;
       if (name === 'dotenv') return { config: () => ({ parsed: {} }) };
       if (name === 'express') throw new Error('express is started by cds for you; custom express servers are not part of this practice runtime');
-      if (/^\.\.?\//.test(name)) { let p = (from.replace(/\/[^/]*$/, '') + '/' + name).split('/'); const st = []; p.forEach(x => { if (x === '..') st.pop(); else if (x !== '.') st.push(x); }); let f = st.join('/'); if (!own[f] && own[f + '.js']) f += '.js'; if (!own[f]) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${from}`), { code: 'MODULE_NOT_FOUND' }); return load(f); }
+      if (/^\.\.?\//.test(name)) { let p = (from.replace(/\/[^/]*$/, '') + '/' + name).split('/'); const st = []; p.forEach(x => { if (x === '..') st.pop(); else if (x !== '.') st.push(x); }); let f = st.join('/'); if (!own[f]) f = [f + '.js', f + '.json', f + '/index.js'].find(x => own[x]) || f; if (!own[f]) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${from}`), { code: 'MODULE_NOT_FOUND' }); return load(f); }
       if (/^(node:)?fs(\/promises)?$/.test(name)) { const abs = p => { p = String(p); if (!p.startsWith('/')) p = root + '/' + p; const st = []; p.split('/').forEach(x => { if (x === '..') st.pop(); else if (x && x !== '.') st.push(x); }); return '/' + st.join('/'); }; const enoent = p => Object.assign(new Error(`ENOENT: no such file or directory, open '${p}'`), { code: 'ENOENT' });
         const readFileSync = p => { const a = abs(p); if (files[a] === undefined) throw enoent(a); return files[a]; }; const readdirSync = p => { const a = abs(p).replace(/\/$/, '') + '/'; const names = new Set(Object.keys(files).filter(k => k.startsWith(a)).map(k => k.slice(a.length).split('/')[0])); if (!names.size) throw enoent(a); return [...names]; };
         const api = { readFileSync, readdirSync, existsSync: p => { const a = abs(p); return files[a] !== undefined || Object.keys(files).some(k => k.startsWith(a + '/')); } };
@@ -410,6 +419,7 @@
     function load(f) {
       if (cache[f]) return cache[f].exports;
       const module = { exports: {} }; cache[f] = module;
+      if (/\.json$/.test(f)) { try { module.exports = JSON.parse(own[f]); } catch (e) { throw new Error(`${f}: ${e.message}`); } return module.exports; }
       let code = own[f];
       // ES module syntax → CommonJS (CAP Node.js projects are CommonJS by default)
       code = code.replace(/^\s*import\s+(\w+)\s+from\s+['"]([^'"]+)['"];?/gm, 'const $1 = require("$2");')
@@ -486,6 +496,12 @@ ${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
 </edmx:Edmx>`;
   // handle one HTTP request against a running server: returns { status, headers, body, type }
   CAP.handle = async (srv, method, url, body, headers = {}) => {
+    const tr = srv.trace = { sql: [], ai: [] }; const r = await handleDb(srv, method, url, body, headers);
+    if (window.PR && srv.M && !/^\/(?:$|favicon|\$fiori|mcp\/|a2a\/)/.test(url)) { const last = (decodeURIComponent(url.split('?')[0]).split('/').pop() || ''); const name = last.split('(')[0]; const op = Object.values(srv.M.services).map(x => x.ops[name]).find(Boolean); const t = r.body && typeof r.body === 'object' ? JSON.stringify(r.body) : String(r.body || '');
+      PR.emit('cap-req', { root: srv.root || '', port: srv.port || 0, app: srv.app || '', profile: srv.profile || '', hana: !!srv.hana, auth: srv.auth || '', user: srv.user || '', m: String(method).toUpperCase(), url: decodeURIComponent(url).slice(0, 300), op: op ? name : '', kind: op ? op.kind : '', body: body && typeof body === 'object' ? JSON.stringify(body).slice(0, 600) : '', st: r.status, res: t.slice(0, 700), sql: tr.sql.slice(0, 6), ai: tr.ai.slice(0, 4) }); }
+    return r;
+  };
+  const handleDb = async (srv, method, url, body, headers) => {
     await srv.ready; const p0 = decodeURIComponent(url.split('?')[0]); let snap = null;
     const last = (p0.split('/').pop() || '').split('(')[0]; const isOp = !!(srv.M && Object.values(srv.M.services).some(S2 => S2.ops[last]));
     if (srv.hana && !isOp && p0 !== '/' && p0 !== '' && !/\$metadata$/.test(p0) && srv.M && !Object.values(srv.M.services).some(S2 => S2.path === p0.replace(/\/$/, ''))) {

@@ -4502,7 +4502,7 @@ test('practice: learning paths (ten paths, path page, shared progress)', async (
   await h.go('#/practice/path/cap'); await h.wait(400); await h.has('Retrieval Augmented Generation using generative-ai-hub-sdk'); await h.has('Do ');
   // an item in two paths: done once, counted in both
   await p.evaluate(() => { PR.start('ai-core-genai-hana-vector'); PR.P.items['ai-core-genai-hana-vector'].st = 'done'; });
-  await h.go('#/practice/path/hana'); await h.wait(400); await h.has('1 of 2 done'); await h.go('#/practice/path/cap'); await h.wait(400); await h.has('1 of 6 done');
+  await h.go('#/practice/path/hana'); await h.wait(400); await h.has('1 of 3 done'); await h.go('#/practice/path/cap'); await h.wait(400); await h.has('1 of 8 done');
 });
 
 test('practice: BTP book labs 7, 8, 10 (btp CLI role collection, cf push with XSUAA, trust and shadow user)', async (h, p) => {
@@ -5489,6 +5489,88 @@ test('practice: challenges orchestration (masking, severity filter, translation,
   await h.expect(/not a failure/.test(await k.ask('chal-or-fallback', 3, 'yes')), 'a filter hit does not switch'); await h.expect(!(await k.ask('chal-or-fallback', 3, 'No')), 'no'); await k.done('chal-or-fallback');
   await p.evaluate(() => PR.resume('chal-or-tools')); const loop = await p.evaluate(() => { const d = document.createElement('div'); d.innerHTML = PR.items['chal-or-tools'].steps[5].d; return d.querySelector('.pr-pre').textContent; });
   const r3 = await sendBody(loop); await h.expect(/has 12 annual leave days left/.test(r3), 'answer from the function result: ' + r3.slice(-300)); await k.done('chal-or-tools');
+});
+
+test('practice: challenges grounding (S3 pipeline with an include path, collection through the Vector API, metadata filter in the orchestration API)', async (h, p) => {
+  await h.fresh('#/practice/area/orch'); await h.has('K1 · A grounding pipeline over your S3 bucket'); await h.has('K3 · Answer for one robot only');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); await PRAC_KEY(p);
+  const k = chalKit(h, p); const D = () => h.dlg(); const K = await p.evaluate(() => ({ Q1: PR.K.Q1, Q2: PR.K.Q2, Q3B: PR.K.Q3B, NEWCOL: PR.K.NEWCOL, DOCS: PR.K.DOCS, VEC: PR.K.VEC(PR.K.Q2), A: PR.K.ASK(), B: PR.K.ASK(PR.K.ONLY), C: PR.K.ASK(PR.K.LOOSE), E: PR.K.ASK(PR.K.ONLY, ['source'], PR.K.CITE) }));
+  const hint = (id, n) => p.evaluate(([id, n]) => { const d = document.createElement('div'); d.innerHTML = PR.items[id].hints[2]; return [...d.querySelectorAll('.pr-pre')].map(x => x.textContent)[n || 0]; }, [id, n]);
+  // K1: resource group, files, secret
+  await k.start('chal-gr-pipeline'); await h.go('#/launchpad/rgs'); await h.wait(400); await h.btn('Create'); await h.wait(300);
+  await D().locator('[data-f="id"] input').first().fill('grounding-practice'); await D().locator('.aa-ladd').click(); await h.wait(300); await D().locator('.aa-lk input').first().fill('document-grounding'); await D().locator('.aa-lk input').first().press('Tab'); await h.wait(400);
+  await D().locator('.aa-lsw').click(); await h.wait(200); await D().locator('ui5-button.ok').click(); await h.wait(400);
+  await p.evaluate(() => { S.ai.rgs.find(x => x.id === 'grounding-practice').created = new Date(Date.now() - 9000).toISOString(); S.ai.rg = 'grounding-practice'; save(); render(); }); await h.wait(700); await k.steps('chal-gr-pipeline', '0', 'resource group');
+  await p.evaluate(() => { PR.P.items['chal-gr-pipeline'].openStep = 1; PR.forceDraw(); }); await h.wait(250); await p.locator('.pr-panel a', { hasText: 'Put the three files into the bucket' }).click(); await h.wait(400); await k.steps('chal-gr-pipeline', '0,1', 'files');
+  await h.go('#/launchpad/generic'); await h.wait(400); await h.btn('Add'); await h.wait(400); await D().locator('[data-f="name"] input').first().fill('aws-credentials-1'); await D().locator('.aa-code textarea').fill(await hint('chal-gr-pipeline')); await h.wait(200);
+  for (const [a, b] of [['document-grounding', 'true'], ['documentRepositoryType', 'S3']]) { await D().locator('.aa-ladd').click(); await h.wait(300); const r = D().locator('.aa-ltab tr[data-i]').last(); await r.locator('.aa-lk input').fill(a); await r.locator('.aa-lv input').fill(b); await h.wait(150); }
+  await D().locator('ui5-button.ok').click(); await h.wait(500); await k.steps('chal-gr-pipeline', '0,1,2', 'secret');
+  // without the include path the price list comes in, and the step stays open
+  const pick = async (cls, val) => { await p.locator(`ui5-dialog[open] ${cls}`).click(); await h.wait(300); await p.locator('ui5-option', { hasText: val }).filter({ visible: true }).first().click(); await h.wait(400); };
+  const pipeline = async path => { await h.go('#/launchpad/grounding'); await h.wait(500); await p.locator('.gr-create').click(); await h.wait(500); await pick('.g-type', 'S3'); await pick('.g-sec', 'aws-credentials-1'); if (path) { await p.locator('ui5-dialog[open] .g-path input').first().fill(path); await h.wait(200); } await h.ok('Create'); await h.wait(5000); return p.evaluate(() => S.ai.repos.filter(r => r.rg === 'grounding-practice').sort((a, b) => a.created < b.created ? 1 : -1)[0]); };
+  const all = await pipeline(''); await h.expect(all.docs.includes('price-list-2027.txt') && all.docs.length === 3, 'everything is read without a path: ' + all.docs); await k.steps('chal-gr-pipeline', '0,1,2', 'the price list does not count');
+  const repo = await pipeline('service-manuals'); await h.expect(repo.docs.join() === 'rx-200-manual.txt,rx-500-manual.txt', 'only the manuals: ' + repo.docs); await k.steps('chal-gr-pipeline', '0,1,2,3', 'pipeline');
+  await h.go('#/launchpad/grounding/' + repo.id); await h.wait(600); await p.locator('.gr-doc', { hasText: 'rx-500-manual.txt' }).click(); await h.wait(400); await h.has('reset it with code F7');
+  await h.expect(/number is in brackets/.test(await k.ask('chal-gr-pipeline', 4, '5')), 'five is wrong'); await h.expect(!(await k.ask('chal-gr-pipeline', 4, '6 chunks')), 'six chunks');
+  await h.btn('Run Search'); await h.wait(600); await p.locator('.gs-q input').fill(K.Q1); await h.btn('Run'); await h.wait(700); await h.has('Emergency stop: The RX-500'); await k.steps('chal-gr-pipeline', '0,1,2,3,4,5', 'search');
+  await p.evaluate(() => { PR.P.items['chal-gr-pipeline'].openStep = 6; PR.forceDraw(); }); await h.wait(250); await p.locator('.pr-panel a', { hasText: 'Put rx-700-manual.txt into the folder' }).click(); await h.wait(300);
+  await h.go('#/launchpad/grounding/' + repo.id); await h.wait(600); await p.locator('.gr-sync').click(); await h.wait(3500); await h.has('rx-700-manual.txt'); await k.done('chal-gr-pipeline');
+  // K2: collection, header, documents, search
+  await k.start('chal-gr-vector'); await h.go('#/cockpit/sa/sa-ai/instances'); await h.go('#/api-client'); await h.wait(700); await p.locator('#apSample').click(); await h.wait(500); await p.locator('.ap-r[data-req="get_token"]').first().click(); await h.wait(300);
+  const fill = async () => { await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500); };
+  await fill(); await p.locator('#apSend').click(); await h.wait(700); let openF = null; let colId = '<COLLECTION_ID>'; const S2 = o => JSON.stringify(o, null, 2).replace(/<COLLECTION_ID>/g, colId);
+  const send = async (folder, name, body) => { if (openF !== folder) { if (openF) { await p.locator('.ap-f', { hasText: openF }).first().click(); await h.wait(250); } await p.locator('.ap-f', { hasText: folder }).first().click(); await h.wait(300); openF = folder; }
+    await p.evaluate(([folder, name, id]) => { const it = S.apic.cols[0].items.find(x => x.name === folder).items.find(x => x.name === name); it.request.url = it.request.url.replace('<COLLECTION_ID>', id); save(); render(); }, [folder, name, colId]);
+    await p.locator(`.ap-r[data-req="${name}"]`).first().click(); await h.wait(300); if (body) { await p.locator('#apBodyJson').fill(S2(body)); await h.wait(200); } await p.locator('#apSend').click(); await h.wait(800); return p.locator('.ap-rb').innerText(); };
+  await send('06_vector', 'create_collections', K.NEWCOL); await k.steps('chal-gr-vector', '0', 'collection'); await h.expect(/tab Headers/.test(await k.ask('chal-gr-vector', 1, 'id')), 'id is not a header'); await h.expect(!(await k.ask('chal-gr-vector', 1, 'Location')), 'location');
+  colId = await p.evaluate(() => S.ai.repos.find(r => r.vector && r.title === 'robot-parts').id); await send('06_vector', 'create_documents', K.DOCS); await k.steps('chal-gr-vector', '0,1,2', 'documents');
+  await h.expect(/lasts 6 hours/.test(await send('06_vector', 'search', K.VEC)), 'search'); await k.steps('chal-gr-vector', '0,1,2,3', 'both robots'); await h.expect(/robot itself/.test(await k.ask('chal-gr-vector', 4, 'source')), 'source is a near miss'); await h.expect(!(await k.ask('chal-gr-vector', 4, 'product')), 'product'); await k.steps('chal-gr-vector', '0,1,2,3,4', 'the extra is open');
+  const ret = { query: K.Q2, filters: [{ id: 'f1', searchConfiguration: { maxChunkCount: 5 }, dataRepositories: ['*'], dataRepositoryType: 'vector', dataRepositoryMetadata: [], documentMetadata: [], chunkMetadata: [] }] }; await send('07_retrieval', 'retrieval_vector', ret); await k.done('chal-gr-vector');
+  // K3: without a filter, with it, with the safety sheet, with the source
+  await k.start('chal-gr-filter'); await k.steps('chal-gr-filter', '', 'no deployment in this resource group yet');
+  await p.evaluate(() => { S.ai.configs.push({ id: 'cfg-orch-gp', name: 'orchestration-grounding', rg: 'grounding-practice', scenario: 'orchestration', executable: 'orchestration', params: {}, artifacts: {}, created: new Date().toISOString() });
+    S.ai.deployments.push({ id: 'dorchgp01', config: 'cfg-orch-gp', rg: 'grounding-practice', status: 'RUNNING', target: 'RUNNING', url: 'https://api.ai.practice.example/v2/inference/deployments/dorchgp01', created: new Date().toISOString() }); save(); });
+  await k.steps('chal-gr-filter', '0', 'collection and deployment'); await h.go('#/api-client'); await h.wait(500); await fill();
+  await h.expect(/6 hours/.test(await send('05_orchestration', 'completion_v2', K.A)), 'both robots'); await k.steps('chal-gr-filter', '0,1', 'no filter'); await h.expect(!!(await k.ask('chal-gr-filter', 2, '1')), 'one is wrong'); await h.expect(!(await k.ask('chal-gr-filter', 2, '2')), 'two battery times');
+  const a2 = await send('05_orchestration', 'completion_v2', K.B); await h.expect(/lasts 10 hours/.test(a2) && !/6 hours/.test(a2), 'only the RX-500'); await k.steps('chal-gr-filter', '0,1,2,3', 'filter');
+  await send('05_orchestration', 'completion_v2', Object.assign({}, K.B, { placeholder_values: { question: K.Q3B } })); await k.steps('chal-gr-filter', '0,1,2,3', 'the strict filter shuts the safety sheet out');
+  await h.expect(/Switch the robot off/.test(await send('05_orchestration', 'completion_v2', Object.assign({}, K.C, { placeholder_values: { question: K.Q3B } }))), 'safety rule'); await k.steps('chal-gr-filter', '0,1,2,3,4', 'ignoreIfKeyAbsent');
+  await h.expect(/Source: rx-500-data-sheet/.test(await send('05_orchestration', 'completion_v2', K.E)), 'source'); await k.done('chal-gr-filter');
+});
+
+test('practice: challenges HANA similarity search (tickets, LIKE finds nothing, NLP feature, vector column, closest ticket, HNSW index)', async (h, p) => {
+  await h.fresh('#/practice/area/hana'); await h.has('K4 · Find similar tickets with SQL'); const k = chalKit(h, p); const id = 'chal-hana-vector';
+  const box = n => p.evaluate(([id, n]) => { const d = document.createElement('div'); d.innerHTML = PR.items[id].about; const t = document.createElement('div'); t.innerHTML = PR.items[id].hints[2]; return [...d.querySelectorAll('.pr-pre'), ...t.querySelectorAll('.pr-pre')].map(x => x.textContent)[n]; }, [id, n]);
+  await k.start(id); await dbxLogin(h, p); await dbxRun(h, p, await box(0)); await k.steps(id, '0', 'six tickets');
+  await dbxRun(h, p, await box(2)); await k.steps(id, '0,1', 'LIKE'); await dbxRun(h, p, await box(3)); await h.expect(/feature not supported/.test(await dbxMsgs(p)), 'NLP is off'); await k.steps(id, '0,1', 'no vectors yet');
+  await h.go('#/hana-cloud/instances'); await h.wait(500); await p.evaluate(() => { HC.ensure().insts.find(i => i.name === 'hana-genai').nlp = true; save(); }); await k.steps(id, '0,1,2', 'NLP'); await h.expect(/Fill the vector column first/.test(await k.ask(id, 4, '768')), 'no column yet');
+  await h.go('#/hana-dbx'); await h.wait(700); await dbxRun(h, p, (await box(3)).split('\n').slice(1).join('\n')); await k.steps(id, '0,1,2,3', 'vectors: ' + (await dbxMsgs(p)).slice(-200)); await dbxRun(h, p, await box(4)); await h.expect(!(await k.ask(id, 4, '768')), '768');
+  await dbxRun(h, p, await box(5)); await h.expect(/Laptop does not start/.test((await p.locator('#dbxGrid').innerText()).split('\n').slice(0, 6).join(' ')), 'closest ticket'); await k.steps(id, '0,1,2,3,4,5', 'search'); await dbxRun(h, p, 'CREATE HNSW VECTOR INDEX TICKET_KB_IDX ON TICKET_KB (EMB) SIMILARITY FUNCTION COSINE_SIMILARITY;'); await k.done(id);
+});
+
+test('practice: challenges own RAG in CAP (robot-help with vectors in SAP HANA Cloud, product filter, honest answers, grounding module as a second way)', async (h, p) => {
+  await h.fresh('#/practice/area/capagents'); await h.has('K5 · Build your own RAG service in CAP'); await h.has('K6 · Own RAG or the grounding module?'); const k = chalKit(h, p);
+  const K = await p.evaluate(() => Object.assign({}, PR.K, { VEC: null, ASK: null, CDS: null, CURL: null, cds1: PR.K.CDS(), cds2: PR.K.CDS(1), c: ['RX-200', 'RX-500'].map(r => PR.K.CURL('ask', r, PR.K.Q5)), price: ['ask', 'askGrounded'].map(o => PR.K.CURL(o, 'RX-500', PR.K.Q5B)), g: PR.K.CURL('askGrounded', 'RX-500', PR.K.Q5) }));
+  const write = async (f, t) => { await p.evaluate(([f, t]) => { BAS.fs.write(S.build.devSpaces[0], PR.K.ROOT + '/' + f, t); save(); BAS.onSave(S.build.devSpaces[0], PR.K.ROOT + '/' + f); render(); }, [f, t]); await h.wait(700); }; const term = i => p.evaluate(i => { const sp = S.build.devSpaces[0]; sp.curTerm = sp.terms[i].id; save(); render(); }, i);
+  const studio = async () => { await h.go('#/bas/manager'); await h.wait(500); await h.go('#/bas/' + await p.evaluate(() => S.build.devSpaces[0].id)); await h.wait(900); };
+  await k.start('chal-cap-rag'); await studio();
+  for (const [i, c] of K.SETUP.split('\n').entries()) await basTerm(p, c, i > 2 ? 3500 : 1200);
+  await write('db/parts.json', K.PJSON); await write('db/schema.cds', K.SCHEMA); await write('srv/help-service.cds', K.cds1); await write('srv/help-service.js', K.JS1 + K.JSEND); await k.steps('chal-cap-rag', '0', 'service contract');
+  const bind = K.BIND.split('\n'); await basTerm(p, bind[0], 800); await basTerm(p, await p.evaluate(() => S.build.devSpaces[0].passcode), 1200); for (const c of bind.slice(1)) await basTerm(p, c, /deploy/.test(c) ? 6000 : 3500);
+  await h.expect((await basOut(p)).includes('connect to db > hana'), 'hybrid uses HANA: ' + (await basOut(p)).slice(-400)); await p.click('#bxNewTerm'); await h.wait(500);
+  await basTerm(p, K.LOAD, 2500); await h.expect(/"value":4/.test(await basOut(p)), 'four texts loaded: ' + (await basOut(p)).slice(-300)); await k.steps('chal-cap-rag', '0,1', 'vectors in SAP HANA Cloud');
+  await basTerm(p, K.c[1], 2500); await h.expect(/lasts 10 hours/.test(await basOut(p)), 'RX-500: ' + (await basOut(p)).slice(-300)); await k.steps('chal-cap-rag', '0,1', 'one robot is not enough'); await basTerm(p, K.c[0], 2500); await k.steps('chal-cap-rag', '0,1,2', 'both robots');
+  await basTerm(p, K.price[0], 2500); await h.expect(/I don't know/.test(await basOut(p)), 'no price'); await k.steps('chal-cap-rag', '0,1,2,3', 'honest'); await h.expect(/almost the same/.test(await k.ask('chal-cap-rag', 4, 'the order')), 'order'); await h.expect(!(await k.ask('chal-cap-rag', 4, 'the where')), 'where'); await k.done('chal-cap-rag');
+  // K6: the collection of K2 is put there with the link, the second action uses it
+  await k.start('chal-cap-compare'); await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding-practice'; const c = new Date(Date.now() - 9000).toISOString(); S.ai.rgs.push({ id: 'grounding-practice', grounding: true, status: 'PROVISIONED', labels: [{ key: 'ext.ai.sap.com/document-grounding', value: 'true' }], created: c });
+    S.ai.configs.push({ id: 'cfg-orch-gp', name: 'orchestration-grounding', rg: 'grounding-practice', scenario: 'orchestration', executable: 'orchestration', params: {}, artifacts: {}, created: c }); S.ai.deployments.push({ id: 'dorchgp01', config: 'cfg-orch-gp', rg: 'grounding-practice', status: 'RUNNING', target: 'RUNNING', url: 'https://api.ai.practice.example/v2/inference/deployments/dorchgp01', created: c }); save(); PR.P.items['chal-cap-compare'].openStep = 0; PR.forceDraw(); });
+  await h.wait(300); await k.steps('chal-cap-compare', '', 'no collection yet'); await p.locator('.pr-panel a', { hasText: 'Put the finished collection there' }).click(); await h.wait(500); await k.steps('chal-cap-compare', '0', 'collection'); const col = await p.evaluate(() => S.ai.repos.find(r => r.title === 'robot-parts').id); await studio();
+  await write('srv/help-service.cds', K.cds2); await write('srv/help-service.js', K.JS1.replace("const { OrchestrationClient, OrchestrationEmbeddingClient } = require('@sap-ai-sdk/orchestration');", K.GIMP) + '\n' + K.GJS.replace('<COLLECTION_ID>', col) + '\n' + K.JSEND); await h.wait(2500);
+  await term(1); await h.wait(300); await basTerm(p, K.g, 2500); await h.expect(/askGrounded[\s\S]*lasts 10 hours/.test(await basOut(p)), 'grounding module: ' + (await basOut(p)).slice(-400)); await k.steps('chal-cap-compare', '0,1', 'askGrounded');
+  await basTerm(p, K.price[0], 2500); await k.steps('chal-cap-compare', '0,1', 'one of two'); await basTerm(p, K.price[1], 2500); await k.steps('chal-cap-compare', '0,1,2', 'both are honest: ' + (await basOut(p)).slice(-300));
+  const posts = () => p.evaluate(() => BAS.servers(S.build.devSpaces[0]).flatMap(s => s.logs).filter(l => /^\[ai-sdk\] POST/.test(l)).length); const n0 = await posts(); await basTerm(p, K.c[1], 2500); const n1 = await posts(); await basTerm(p, K.g, 2500); await h.expect(n1 - n0 === 2 && (await posts()) - n1 === 1, `requests in the log: ${n1 - n0} and ${(await posts()) - n1}`);
+  await h.expect(/single question/.test(await k.ask('chal-cap-compare', 3, '3 and 1')), 'three is wrong'); await h.expect(!(await k.ask('chal-cap-compare', 3, '2 and 1')), 'two and one'); await h.expect(/not from the file/.test(await k.ask('chal-cap-compare', 4, 'new')), 'new is wrong'); await h.expect(!(await k.ask('chal-cap-compare', 4, 'the old value')), 'old');
+  await h.expect(/load the changed documents/.test(await k.ask('chal-cap-compare', 5, 'own')), 'own does not fit'); await h.expect(!(await k.ask('chal-cap-compare', 5, 'grounding')), 'grounding'); await h.expect(!(await k.ask('chal-cap-compare', 6, 'own RAG')), 'own RAG'); await k.done('chal-cap-compare');
 });
 
 test('practice: challenges prompt registry (template versions and a new revision, template file in a CAP project synced from GitHub)', async (h, p) => {

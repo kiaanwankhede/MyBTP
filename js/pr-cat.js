@@ -11,7 +11,7 @@ const PR_AREAS = [
   { id: 'tabular', t: 'Tabular AI (SAP RPT-1)', s: 'Predictions on business tables', icon: 'table-view' },
   { id: 'mlops', t: 'Classic ML Ops on AI Core', s: 'Workflows, executions, metrics, deployments', icon: 'machine' },
   { id: 'hana', t: 'SAP HANA Cloud vector engine and AutoML', s: 'Embeddings, similarity search, AutoML', icon: 'database' },
-  { id: 'capagents', t: 'CAP agents and MCP', s: 'MCP servers and agents from CAP services', icon: 'source-code' },
+  { id: 'capagents', t: 'CAP with AI, agents and MCP', s: 'AI services, RAG, MCP servers and agents in CAP', icon: 'source-code' },
   { id: 'jsc', t: 'Joule Studio, classic edition', s: 'Actions, skills, agents, document grounding', icon: 'da' },
   { id: 'jcodejam', t: 'Joule Studio CodeJam', s: 'Shipment skills, agent, subagent, release and deploy', icon: 'da-2' },
   { id: 'jintent', t: 'Joule Studio agents from intent', s: 'Business agents generated from an intent', icon: 'ai' },

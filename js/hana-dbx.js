@@ -127,6 +127,9 @@
       const res = HSQL.run(db, c.i, sql, { params, stopOnError: !(D().prefs || {}).continueOnError });
       t.schema = db.cur; t.res = res; const nrs = res.filter(r => r.type === 'rs').length; t.rtab = nrs && !res.some(r => r.type === 'err') ? nrs : 0;
       res.forEach(r => { t.hist.unshift({ sql: r.sql, at: now(), ok: r.type !== 'err' }); }); t.hist.length = Math.min(t.hist.length, 50);
+      // what ran, for the practice exercises: long vectors shortened, the first rows of a result only
+      const lit = q => q.replace(/\[[-\d.,eE+\s]{60,}\]/g, '[…]').replace(/\s+/g, ' ').slice(0, 400); const cell = v => HSQL.isVec(v) ? `vector(${HSQL.vArr(v).length})` : typeof v === 'number' ? v : v == null ? null : String(v).slice(0, 80);
+      if (window.PR) PR.emit('hana-sql', { inst: c.i.name, user: c.i.admin, schema: db.cur, st: res.slice(0, 8).map(r => ({ sql: lit(r.sql || ''), ok: r.type !== 'err', err: r.type === 'err' ? String(r.text).slice(0, 200) : '', cols: r.type === 'rs' ? r.cols : [], n: r.type === 'rs' ? r.rows.length : 0, rows: r.type === 'rs' ? r.rows.slice(0, 3).map(row => row.slice(0, 5).map(cell)) : [] })) });
       commit(res.some(r => r.type === 'err') ? 'Statement failed' : `${res.length} statement(s) executed`);
     };
     if (n || mode === 'prepare') {

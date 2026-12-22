@@ -164,13 +164,17 @@
     'Entitlements define which service plans a subaccount can use and how much quota it gets.'];
   const words = s => String(s || '').toLowerCase().split(/[^a-z0-9äöüß]+/).filter(w => w.length > 2 && !['the', 'and', 'for', 'are', 'how', 'what', 'many', 'much', 'get', 'can', 'does', 'with', 'you', 'your', 'our', 'who', 'when', 'there'].includes(w));
   O.retrieve = function (query, repos, help, max) {
-    const q = words(query); const stem = w => w.replace(/(ies|es|s)$/, '');
+    // a search by meaning also finds other words for the same thing
+    const q = words(query).flatMap(w => /^(vacations?|holidays?|pto)$/.test(w) ? [w, 'annual', 'leave'] : [w]); const stem = w => w.replace(/(ies|es|s)$/, '');
     const all = [];
-    repos.forEach(r => (r.docs || []).filter(doc => !['FAILED', 'TO_BE_PROCESSED'].includes((r.dst || {})[doc])).forEach(doc => (O.DOCS[doc] || [`${doc}: this document has no text in the practice data.`]).forEach((text, i) => all.push({ id: `${r.id}-${doc}-${i}`, repo: r, doc, text }))));
+    repos.filter(r => r.vector).forEach(r => (r.vdocs || []).forEach(d => d.chunks.forEach((c, i) => all.push({ id: c.id || `${d.id}-${i}`, repo: r, doc: AIC.docName(d), text: c.content, d, c }))));
+    repos.filter(r => !r.vector).forEach(r => (r.docs || []).filter(doc => !['FAILED', 'TO_BE_PROCESSED'].includes((r.dst || {})[doc])).forEach(doc => (O.DOCS[doc] || [`${doc}: this document has no text in the practice data.`]).forEach((text, i) => all.push({ id: `${r.id}-${doc}-${i}`, repo: r, doc, text }))));
     if (help) O.HELP.forEach((text, i) => all.push({ id: `help-${i}`, repo: { id: 'help.sap.com', name: 'SAP Help Portal' }, doc: 'help.sap.com', text }));
     // phrases count more than single words ("partially confirmed", "meal allowance")
     const qs = q.filter(w => !['that', 'this', 'only', 'not', 'please', 'explain', 'from', 'which', 'these', 'those', 'also', 'into', 'give', 'short', 'main'].includes(w)).map(stem); const bi = qs.slice(1).map((w, i) => qs[i] + ' ' + w);
     all.forEach(c => { const tw = words(c.text).map(stem); const tb = new Set(tw.slice(1).map((w, i) => tw[i] + ' ' + w)); c.score = q.reduce((s, w) => s + (tw.includes(stem(w)) ? 1 : 0), 0) + bi.reduce((s, b) => s + (tb.has(b) ? 1.5 : 0), 0); });
+    // a figure from 0 to 1 for the answers of the APIs, in the place of the cosine similarity of the embeddings
+    all.forEach(c => { c.sim = +(.18 + .74 * c.score / Math.max(1, q.length + 1.5 * bi.length)).toFixed(4); });
     return all.filter(c => c.score > 0).sort((a, b) => b.score - a.score).slice(0, max || 5);
   };
 

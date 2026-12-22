@@ -32,7 +32,9 @@
       ['webUrl', base + encodeURI(n)], ['createdAt', new Date(t0).toISOString()], ['lastModifiedAt', new Date(t0 + 36e5 * (3 + i)).toISOString()], ['language', 'en'], ['pipelineId', r.pid], ['dataRepositoryId', r.id]]
       .concat((r.metaKV || []).map(m => [m.key, m.values.join(', ')]));
   };
-  const docs = r => (r.docs || []).map((n, i) => ({ n, id: docId(r, n), st: (r.dst || {})[n] || 'INDEXED', chunks: (r.dst || {})[n] === 'FAILED' ? [] : chunksOf(n), meta: docMeta(r, n, i) }));
+  // a collection of the Vector API holds the chunks it was given, a pipeline repository those of its documents
+  const vdocs = r => (r.vdocs || []).map(d => ({ n: AIC.docName(d), id: d.id, st: 'INDEXED', chunks: d.chunks.map(c => c.content), cm: d.chunks.map(c => c.metadata || []), meta: (d.metadata || []).map(m => [m.key, [].concat(m.value).join(', ')]) }));
+  const docs = r => r.vector ? vdocs(r) : (r.docs || []).map((n, i) => ({ n, id: docId(r, n), st: (r.dst || {})[n] || 'INDEXED', chunks: (r.dst || {})[n] === 'FAILED' ? [] : chunksOf(n), meta: docMeta(r, n, i) }));
 
   /* practice documents for new repositories (one set per store type), their chunks join the retrieval texts */
   Object.assign(O.DOCS, {
@@ -142,21 +144,25 @@
     };
     draw();
   }
-  // S3: the .txt, .md and .csv files in the bucket of the generic secret (below the include paths, if any) become the documents
-  function bucketDocs(v) {
-    if (v.type !== 'S3' || !(window.AIC && AIC.os)) return null; const sec = LP.inRg(ai().genericSecrets).find(x => x.name === v.secret); if (!sec || !sec.bucket) return null;
-    const paths = (v.paths || []).map(x => AIC.os.key(x.trim()).replace(/\/$/, '')).filter(Boolean);
-    const objs = AIC.os.list(sec.bucket, '').filter(o => /\.(txt|md)$/i.test(o.key) && (!paths.length || paths.some(px => o.key.startsWith(px + '/'))));
-    if (!objs.length) return null;
-    return objs.map(o => { const n = o.key.split('/').pop(); const parts = String(o.text || '').split(/\n\s*\n|\n(?=[A-Z][^\n]{0,60}:)/).map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean); O.DOCS[n] = parts.length ? parts : [n]; (v._chunks = v._chunks || {})[n] = O.DOCS[n]; return n; });
+  // S3: the .txt and .md files in the bucket of the generic secret (below the include paths, if any) become the documents, one chunk
+  // per paragraph or "Heading:" line. No bucket or no such file in it: null, and the practice documents of the store type are used.
+  function bucketDocs(type, secret, paths, rg) {
+    if (type !== 'S3' || !(window.AIC && AIC.os)) return null; const sec = ai().genericSecrets.find(x => x.name === secret && x.rg === rg); if (!sec || !sec.bucket) return null;
+    const objs = AIC.os.list(sec.bucket, '').filter(o => /\.(txt|md)$/i.test(o.key)); if (!objs.length) return null;
+    const inc = (paths || []).map(x => AIC.os.key(x.trim()).replace(/\/$/, '')).filter(Boolean); const out = {};
+    objs.filter(o => !inc.length || inc.some(px => o.key.startsWith(px + '/'))).forEach(o => { const n = o.key.split('/').pop(); const parts = String(o.text || '').split(/\n\s*\n|\n(?=[A-Z][^\n]{0,60}:)/).map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean); out[n] = parts.length ? parts : [n]; });
+    return out;
   }
   function create(v) {
-    const pid = guid(); const set = bucketDocs(v) || SETS[v.type].slice();
+    const pid = guid();
     const r = { id: guid(), pid, name: `pipeline-${pid}-collection`, store: v.type, secret: v.secret, embed: EMBED, meta: v.meta, site: v.site.trim(), paths: v.meta ? [] : v.paths.map(p => p.trim()).filter(Boolean),
-      metaKV: v.meta ? v.kv.filter(k => k.key.trim()).map(k => ({ key: k.key.trim(), values: k.values.split(',').map(x => x.trim()).filter(Boolean) })) : [], chunks: v._chunks || undefined, status: 'NEW', docs: [], dst: {}, syncs: [], rg: ai().rg, created: now(), lastSync: null };
+      metaKV: v.meta ? v.kv.filter(k => k.key.trim()).map(k => ({ key: k.key.trim(), values: k.values.split(',').map(x => x.trim()).filter(Boolean) })) : [], status: 'NEW', docs: [], dst: {}, syncs: [], rg: ai().rg, created: now(), lastSync: null };
     ai().repos.push(r); commit('Data repository created. The pipeline starts in a moment.');
-    runSync(r, set, true);
+    start(r);
   }
+  const take = (r, own) => { r.chunks = own; Object.assign(O.DOCS, own); };
+  // the first run of a pipeline, for the dialog and for the API
+  function start(r) { const own = bucketDocs(r.store, r.secret, r.paths, r.rg); if (own) take(r, own); runSync(r, own ? Object.keys(own) : SETS[r.store].slice(), true); }
   // a synchronization: status goes NEW/INPROGRESS → FINISHED, documents are processed one by one
   // timed steps also run on flush(): a Python loop that sleeps blocks the browser's timers, but its API calls flush what is due
   const DUE = [];
@@ -167,12 +173,16 @@
     const s = { id: guid(), start: now(), end: null, status: 'INPROGRESS' };
     when(() => { if (!repoById(r.id)) return; r.status = 'INPROGRESS'; r.syncs.push(s); if (first) set.forEach(n => { r.docs.push(n); r.dst[n] = 'TO_BE_PROCESSED'; }); save(); if (onPage(r)) render(); }, first ? 1200 : 300);
     when(() => { if (!repoById(r.id)) return;
-      (first ? set : r.docs).forEach(n => { if (r.dst[n] !== 'FAILED') r.dst[n] = first ? 'INDEXED' : 'REINDEXED'; });
-      s.end = now(); s.status = Object.values(r.dst).includes('FAILED') ? 'FINISHEDWITHERRORS' : 'FINISHED'; s.docs = r.docs.map(n => ({ n, st: r.dst[n] }));
+      const own = first ? null : bucketDocs(r.store, r.secret, r.paths, r.rg);
+      if (own) { // the bucket is read again: only new, changed and removed documents are processed
+        const old = r.chunks || {}; const diff = Object.keys(own).filter(n => JSON.stringify(old[n]) !== JSON.stringify(own[n])).map(n => ({ n, st: old[n] ? 'REINDEXED' : 'INDEXED' }));
+        s.docs = diff.concat(r.docs.filter(n => !own[n]).map(n => ({ n, st: 'DEINDEXED' }))); take(r, own); r.docs = Object.keys(own); r.dst = Object.fromEntries(r.docs.map(n => [n, (diff.find(d => d.n === n) || { st: r.dst[n] || 'INDEXED' }).st]));
+      } else { (first ? set : r.docs).forEach(n => { if (r.dst[n] !== 'FAILED') r.dst[n] = first ? 'INDEXED' : 'REINDEXED'; }); s.docs = r.docs.map(n => ({ n, st: r.dst[n] })); }
+      s.end = now(); s.status = Object.values(r.dst).includes('FAILED') ? 'FINISHEDWITHERRORS' : 'FINISHED';
       r.status = s.status; r.lastSync = s.end; save(); if (onPage(r)) render(); toast(first ? 'Data repository is ready: all documents were added' : 'Synchronization completed'); }, first ? 4200 : 2600);
   }
   const onPage = r => location.hash.includes('/grounding');
-  LP.gr = { SETS, EMBED, TYPES, runSync: (r, set, first) => runSync(r, set, first), flush };
+  LP.gr = { SETS, EMBED, TYPES, runSync: (r, set, first) => runSync(r, set, first), start: r => start(r), flush };
   function delRepo(r, back) {
     confirmDlg('Delete Data Repository', `Delete <b>${esc(r.name)}</b>? The pipeline stops and all documents, chunks and embeddings of this data repository are deleted. Orchestration configurations that use it no longer find its content. You can't undo this.`, () => {
       r.status = 'DELETION_INPROGRESS'; save(); render();
@@ -289,7 +299,7 @@
   function metaOk(f, r, d, ci) {
     return f.meta.filter(m => m.key.trim()).every(m => {
       const want = m.values.split(',').map(x => x.trim().toLowerCase()).filter(Boolean); const k = m.key.trim();
-      const have = m.target === 'repository' ? [].concat(...(r.metaKV || []).filter(x => x.key === k).map(x => x.values)) : m.target === 'document' ? d.meta.filter(x => x[0] === k).map(x => x[1]) : (k === 'index' ? [String(ci)] : []);
+      const have = m.target === 'repository' ? [].concat(...(r.metaKV || []).filter(x => x.key === k).map(x => x.values)) : m.target === 'document' ? d.meta.filter(x => x[0] === k).map(x => x[1]) : d.cm ? [].concat(...(d.cm[ci] || []).filter(x => x.key === k).map(x => x.value)) : (k === 'index' ? [String(ci)] : []);
       const h = have.map(x => String(x).toLowerCase()); if (!want.length) return h.length > 0;
       return m.mode === 'ALL' ? want.every(w => h.includes(w)) : want.some(w => h.includes(w));
     });
@@ -298,17 +308,16 @@
     s.errs = {}; if (!s.q.trim()) s.errs.q = 1;
     s.filters.forEach((f, i) => { if (!f.repos.length) s.errs['f' + i] = 1; const n = +f.max; if (!(n >= 1 && n <= 100) && i === s.sel) s.errs.max = 1; });
     if (Object.keys(s.errs).length) { const fi = Object.keys(s.errs).find(k => k[0] === 'f'); if (fi) s.sel = +fi.slice(1); render(); return; }
-    const words = q => q.toLowerCase().split(/[^a-z0-9äöüß]+/).filter(w => w.length > 2 && !['the', 'and', 'for', 'what', 'how', 'many', 'does', 'are', 'with', 'can', 'get', 'who', 'when', 'which'].includes(w));
-    const stem = w => w.replace(/(ies|es|s)$/, ''); const q = words(s.q).map(stem);
     s.res = s.filters.map(f => {
       const rs = f.repos.includes('*') ? repos() : f.repos.map(repoById).filter(Boolean);
       const hits = [];
-      rs.forEach(r => docs(r).forEach(d => d.chunks.forEach((c, ci) => { if (!metaOk(f, r, d, ci)) return; const tw = words(c).map(stem); const sc = q.reduce((a, w) => a + (tw.includes(w) ? 1 : 0), 0); if (sc) hits.push({ r, d, c, sc }); })));
+      rs.forEach(r => { const ds = docs(r); O.retrieve(s.q, [r], false, 1000).forEach(x => { const d = ds.find(y => x.d ? y.id === x.d.id : y.n === x.doc); const ci = d ? d.chunks.indexOf(x.text) : -1; if (ci >= 0 && metaOk(f, r, d, ci)) hits.push({ r, d, c: x.text, sc: x.score }); }); });
       hits.sort((a, b) => b.sc - a.sc);
       const n = Math.max(1, Math.min(100, +f.max || 10)); const byDoc = new Map();
-      (f.unit === 'chunks' ? hits.slice(0, n) : hits).forEach(h => { const k = h.r.id + '|' + h.d.n; if (!byDoc.has(k)) { if (f.unit === 'documents' && byDoc.size >= n) return; byDoc.set(k, Object.assign({}, h.d, { repo: h.r, hits: [] })); } byDoc.get(k).hits.push(h.c); });
+      (f.unit === 'chunks' ? hits.slice(0, n) : hits).forEach(h => { const k = h.r.id + '|' + h.d.id; if (!byDoc.has(k)) { if (f.unit === 'documents' && byDoc.size >= n) return; byDoc.set(k, Object.assign({}, h.d, { repo: h.r, hits: [] })); } byDoc.get(k).hits.push(h.c); });
       return { id: f.id, docs: [...byDoc.values()] };
     });
+    if (window.PR) PR.emit('gr-search', { api: 'launchpad', rg: ai().rg, q: s.q.slice(0, 200), f: s.filters.map(f => ({ r: f.repos, m: f.meta.filter(m => m.key.trim()).map(m => ({ k: m.key, v: m.values, t: m.target })) })), hits: s.res.flatMap(x => x.docs).slice(0, 6).map(d => ({ d: d.n, r: d.repo.id, c: d.hits.slice(0, 3).map(t => t.slice(0, 120)) })) });
     s.rsel = s.sel; G().doc.search = null; G().tab = 'chunks'; G().cq = ''; render();
     setTimeout(() => { const el = $('.gr-res'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
   }

@@ -11,10 +11,10 @@ const EMB = (() => {
   const GROUPS = ['path route way', 'shortest fastest minimal minimum', 'vertex vertices node', 'edge relationship connection link', 'graph network', 'algorithm method procedure',
     'leave vacation holiday absence pto', 'invoice bill', 'price cost fee charge', 'employee staff worker', 'customer client buyer', 'order purchase', 'error failure fault problem issue',
     'create make add build', 'delete remove drop', 'search find lookup query retrieve retrieval', 'vector embedding', 'similar similarity close nearest neighbor', 'table relation',
-    'start begin', 'car vehicle automobile', 'policy rule', 'claim reimbursement', 'insurance coverage', 'hospital clinic', 'doctor physician', 'travel trip journey', 'money cash fund'];
+    'start begin boot launch switch turn', 'laptop notebook computer pc', 'screen display monitor', 'black dark blank', 'car vehicle automobile', 'policy rule', 'claim reimbursement', 'insurance coverage', 'hospital clinic', 'doctor physician', 'travel trip journey', 'money cash fund'];
   const SYN = {}; GROUPS.forEach(g => { const w = g.split(' '); w.forEach(x => { SYN[x] = w[0]; }); });
   const stem = w => w.length > 4 ? w.replace(/(ies)$/, 'y').replace(/(ing|ed|es|s)$/, '') : w;
-  const tokens = text => String(text || '').toLowerCase().replace(/[^a-z0-9äöüß]+/g, ' ').split(' ').filter(w => w && !STOP.has(w)).map(w => SYN[w] || SYN[stem(w)] || stem(w));
+  const tokens = text => String(text || '').toLowerCase().replace(/\bbattery charge\b/g, 'battery charging').replace(/[^a-z0-9äöüß]+/g, ' ').split(' ').filter(w => w && !STOP.has(w)).map(w => SYN[w] || SYN[stem(w)] || stem(w));
   const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const rng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   const DIMS = { 'SAP_NEB': 768, 'SAP_GXY': 768, 'text-embedding-ada-002': 1536, 'text-embedding-3-small': 1536, 'text-embedding-3-large': 3072, 'amazon--titan-embed-text': 1024, 'nvidia--llama-3.2-nv-embedqa-1b': 2048, 'gemini-embedding': 768 };
