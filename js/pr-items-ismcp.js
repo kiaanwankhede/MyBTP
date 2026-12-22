@@ -13,8 +13,10 @@
   const pre = t => `<pre class="pr-pre">${esc(t)}</pre>`;
   const dest = n => { const sa = (S.subaccounts || []).find(x => x.id === 'sa-build'); return ((sa && sa.dests) || []).find(d => d.name === n); };
   const list = (...a) => `<ol>${a.map(x => `<li>${x}</li>`).join('')}</ol>`;
-  const icStep = { t: 'Activate the Integration Cell', d: `Integration Suite of ${m(L.build)} › <b>Settings</b> › <b>Runtimes</b> › tab <b>Integration Cell</b> › <b>Activate</b>. Provisioning takes a few seconds here (up to 30 minutes on a real tenant): choose <b>Refresh</b> until the status is Active. API artifacts and MCP servers run only there. If it is already Active from an earlier exercise, just open the page.`, go: RT,
-    ok: x => x.did('is-ic', e => e.status === 'Active') || (x.visited(/settings\/runtimes/) && IS.icActive()) };
+  // the first visit: capabilities and roles; then the runtime
+  const first = `<b>First visit?</b> Home page of Integration Suite › <b>Add Capabilities</b>: tick <b>Build Integration Scenarios</b> and <b>Manage APIs</b> › Next Step until <b>Activate</b>. After a few seconds choose <b>Assign them to me</b> in the yellow message.`;
+  const icStep = { t: 'Activate the Integration Cell', d: `${first}<br>Then, in the Integration Suite of ${m(L.build)}: <b>Settings</b> › <b>Runtimes</b> › tab <b>Integration Cell</b> › <b>Activate</b>. Provisioning takes a few seconds here (up to 30 minutes on a real tenant): choose <b>Refresh</b> until the status is Active. API artifacts and MCP servers run only there. If it is already Active from an earlier exercise, just open the page.`, go: RT,
+    ok: x => IS.canDesign() && (x.did('is-ic', e => e.status === 'Active') || (x.visited(/settings\/runtimes/) && IS.icActive())) };
   // the way from a new package to the Add menu
   const pkgWay = (n, what) => `<b>Design › Integrations and APIs</b> › <b>Create</b>: Name ${m(n)} and a short description › <b>Save</b>. Then <b>Edit</b> › tab <b>Artifacts</b> › <b>Add</b> › <b>${what}</b>.`;
   const deployed = `<b>Deploy</b> (top right): Runtime Profile Integration Cell, Virtual Host as proposed › <b>Deploy</b>.`;

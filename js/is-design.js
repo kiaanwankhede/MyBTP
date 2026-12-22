@@ -87,7 +87,7 @@
     const rows = pkgs().filter(p => !q || (p.name + ' ' + p.desc + ' ' + p.tech).toLowerCase().includes(q)).sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : b.changed.localeCompare(a.changed));
     const dev = IS.canDesign();
     return { title: 'Integrations and APIs', html: `<div class="is-page">${objHead([], 'Integrations and APIs', 'edit', '')}
-      <div class="is-card">${learn('An <b>integration package</b> groups integration flows and other artifacts. Every integration flow belongs to a package. Choose <b>Create</b> for an empty package, or copy one from Discover.', 'docs')}
+      ${IS.needs(['ci'], ['PI_Integration_Developer', 'PI_Administrator'])}<div class="is-card">${learn('An <b>integration package</b> groups integration flows and other artifacts. Every integration flow belongs to a package. Choose <b>Create</b> for an empty package, or copy one from Discover.', 'docs')}
         <div class="is-ctb"><h3>Packages (${rows.length})</h3><span class="grow"></span><ui5-input id="isPkQ" class="is-search" placeholder="Search" value="${esc(IS.ui.q.pk || '')}" show-clear-icon data-q="pk"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input>
           ${dev ? B('Create', () => go(H('design', 'integrations', 'new')), 'Transparent', 'id="isPkCreate"') + B('Import', importPkg, 'Transparent', 'id="isPkImport"') : ''}
           <ui5-button design="Transparent" icon="sort" tooltip="Sort" id="isPkSort" data-cb="${cb(el => showMenu(el, [{ label: 'Sort by Last Changed', icon: sort === 'changed' ? 'accept' : '', fn: () => { IS.ui.sort.pk = 'changed'; render(); } }, { label: 'Sort by Name', icon: sort === 'name' ? 'accept' : '', fn: () => { IS.ui.sort.pk = 'name'; render(); } }]))}"></ui5-button></div>

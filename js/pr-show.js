@@ -123,6 +123,8 @@
   }
   // append: type after the text already in the field (for example after a variable inserted from a menu)
   async function type(el, v, append) {
+    const rich = el.matches('[data-rich]') && el.querySelector('[contenteditable="true"]'); // a text field with formatting (js/rte.js)
+    if (rich) { rich.focus(); for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; rich.textContent = v.slice(0, i); if (!RUN.silent) await sleep(Math.min(45, 3500 / v.length)); } rich.dispatchEvent(new Event('input', { bubbles: true })); return; }
     const base = append ? String(el.value || '') : ''; el.focus && el.focus(); el.value = base; el.dispatchEvent(new Event('input', { bubbles: true }));
     for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; el.value = base + v.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); if (!RUN.silent) await sleep(Math.min(RUN.auto ? 45 : 55, 3500 / v.length)); }
     el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -162,6 +164,7 @@
     await sleep(400); if (a.n2) { const o = document.querySelector(`.bx-cell[data-i="${i}"] .bx-outs`) || document.querySelector(`.bx-cell[data-i="${i}"]`); if (o) o.scrollIntoView({ block: 'end' }); await moveTo(o); await note(o, a.n2); }
   }
   function pick(el, label) {
+    if (el.tagName === 'SELECT') { const o = [...el.options].find(x => x.value === label || x.textContent.trim() === label); if (!o) return false; el.value = o.value; ['input', 'change'].forEach(t => el.dispatchEvent(new Event(t, { bubbles: true }))); return true; } // a browser sends both events for a native select
     const o = [...el.querySelectorAll('ui5-option')].find(x => x.textContent.trim() === label || x.getAttribute('value') === label) || [...el.querySelectorAll('ui5-option')].find(x => x.textContent.includes(label));
     if (!o) return false; [...el.querySelectorAll('ui5-option')].forEach(x => { x.selected = x === o; if (x === o) x.setAttribute('selected', ''); else x.removeAttribute('selected'); });
     el.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { selectedOption: o } })); return true;
