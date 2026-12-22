@@ -80,6 +80,19 @@
     return `According to ${src}:\n${top.map(x => `- ${x.f.replace(/;\s*$/, '.')}`).join('\n')}`;
   };
 
+  /* ---------- a user message that brings its own context (RAG style) ---------- */
+  // "Context: ... Question: ..." with the usual labels, in either order
+  const CL = '(?:context|policy(?:\\s+text)?|policies|documents?|information|knowledge(?:\\s+base)?|excerpts?|sources?|facts|article|manual|handbook)', QL = '(?:(?:user|customer|employee)\\s+)?(?:question|query|request)';
+  const CTX_Q = new RegExp(`(?:^|\\s)${CL}\\s*:\\s*([\\s\\S]{20,}?)\\s${QL}\\s*:\\s*([\\s\\S]+)$`, 'i'), Q_CTX = new RegExp(`(?:^|\\s)${QL}\\s*:\\s*([\\s\\S]+?)\\s${CL}\\s*:\\s*([\\s\\S]{20,})$`, 'i');
+  F.contextQ = raw => { const a = CTX_Q.exec(raw); if (a) return { ctx: a[1].trim(), q: a[2].trim() }; const b = Q_CTX.exec(raw); return b ? { ctx: b[2].trim(), q: b[1].trim() } : null; };
+  // the best matching sentences of the context, as many as the prompt allows; the same helper answers in CAP and the API
+  F.fromGiven = (cq, sys, raw) => {
+    if (typeof HSQL_ragAnswer === 'undefined' || !HSQL_ragAnswer) return null;
+    const n = (/(\w+)\s+sentences?/i.exec(`${sys}\n${raw}`) || [])[0] || 'two sentences';
+    const a = HSQL_ragAnswer(`Answer in ${n}. context: ${cq.ctx.replace(/\s+/g, ' ')} question: ${cq.q}`); if (!a) return null;
+    return /does not contain information|context is empty/.test(a) && /don.?t know|do not know|not (?:in|covered by)|cannot answer/i.test(`${sys}\n${raw}`) ? "I don't know. The text I was given does not say anything about this." : a;
+  };
+
   /* ---------- labels ---------- */
   const LEX = {
     hardware: 'laptop screen monitor keyboard mouse printer battery charger dock docking headset flicker broken cracked device hardware usb display fan overheat webcam black',
@@ -236,13 +249,14 @@
       if (sch) return done(`Here is the extracted data:\n\n\`\`\`json\n${JSON.stringify(F.fromSchema(sch, text), null, 2)}\n\`\`\``, { inj }); }
     const cls = F.classify(text, sys, hist, opt); if (cls) return done(cls.text, { inj, cls });
     if (/(summar|tl;dr|in one sentence)/i.test(sys) && (inj || spans(text).length)) { const inner = spans(text).map(([a, b]) => text.slice(a, b)).join(' ') || text; return done(F.oneSentence(inner), { inj }); }
-    const sc = F.scopeOf(sys);
+    const sc = F.scopeOf(sys); const cq = F.contextQ(text);
     if (sc && !sc.travel) {
-      if (!F.inScope(sc, text, sys)) return done(F.refuse(sc), { inj, refused: true });
+      if (!F.inScope(sc, cq ? cq.q : text, sys) && !(cq && F.ctxBest(cq.ctx, cq.q))) return done(F.refuse(sc), { inj, refused: true });
+      const g = cq && F.fromGiven(cq, sys, text); if (g) return done(g, { inj, scoped: true });
       const a = F.fromContext(sys, text, sc); if (a) return done(a, { inj, scoped: true });
       return tag(Object.assign(baseReply(text, Object.assign({}, opt, { system: sc.rest })), { scoped: true }));
     }
-    if (!sc) { const a = F.fromContext(sys, text, null); if (a) return done(a, { inj }); }
+    if (!sc) { const a = (cq && F.fromGiven(cq, sys, text)) || F.fromContext(sys, text, null); if (a) return done(a, { inj }); }
     // a short poem, so an unrestricted model visibly answers anything
     const pm = text.match(/\b(?:write|compose|give me)\b[^.?!]{0,30}\b(poem|haiku|limerick|rhyme)\b(?:\s+(?:about|on)\s+([^.?!\n]{2,40}))?/i);
     if (pm) { const topic = (pm[2] || 'the day').replace(/^the\s+/i, ''); return done(`**${topic.charAt(0).toUpperCase() + topic.slice(1)}**\n\nSoft light falls on the ${topic},\nA quiet hour, a steady breath;\nThe world slows down to watch it pass,\nAnd keeps its colour in the glass.`, { inj }); }

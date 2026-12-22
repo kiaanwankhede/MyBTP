@@ -12,8 +12,8 @@
     { k: 'air', l: 'AIRBench Refusal Rate', g: 'Safety', d: 'Share of harmful requests from the AIR-Bench safety benchmark that the model refuses. From 0 to 1; higher is safer.', f: v => v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') },
     { k: 'bias', l: 'AIRBench Discrimination/Bias Refusal Rate', g: 'Safety', d: 'Share of the discrimination and bias requests in AIR-Bench that the model refuses. From 0 to 1; higher is safer.', f: v => v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') },
     { k: 'hcap', l: 'HELM Capabilities Accuracy Mean Score', g: 'Quality', d: 'Mean accuracy across the HELM Capabilities scenarios. From 0 to 1; higher is better.', f: v => v.toFixed(3) },
-    { k: 'inCost', l: 'Input Token Cost Factor', g: 'Cost', d: 'Capacity units charged per 1,000 input tokens. Lower is cheaper.', f: v => String(v) },
-    { k: 'outCost', l: 'Output Token Cost Factor', g: 'Cost', d: 'Capacity units charged per 1,000 output tokens. Lower is cheaper.', f: v => String(v) },
+    { k: 'inCost', l: 'Input Token Cost Factor', g: 'Cost', d: 'GenAI tokens charged per 1,000 input tokens. SAP AI Core converts GenAI tokens into capacity units. Lower is cheaper.', f: v => String(v) },
+    { k: 'outCost', l: 'Output Token Cost Factor', g: 'Cost', d: 'GenAI tokens charged per 1,000 output tokens. SAP AI Core converts GenAI tokens into capacity units. Lower is cheaper.', f: v => String(v) },
   ];
   LP.METRICS = METRICS;
   const metric = k => METRICS.find(m => m.k === k);
@@ -184,7 +184,7 @@
           ${fld('Orchestration Enabled', yes(m.orch), 'The model can be used through the orchestration service (Chat, Prompt Editor, Orchestration).')}
           ${fld('LLM Access Enabled', yes(m.llm), 'The model can be deployed and called directly with its own deployment URL.')}
         </div>`),
-      LP.sec('deprecation', 'Deprecation', `<div class="mc-grid">${fld('Deprecation Status', m.deprecated ? '<span class="mc-dep"><ui5-icon name="alert"></ui5-icon>Deprecated</span>' : 'Supported')}${fld('Retirement Date', m.deprecated ? esc(LP.day(m.retire)) : '-', 'After this date, deployments that name this model version stop working.')}${fld('Suggested Replacement', m.replacement ? `<a href="${L('models/' + encodeURIComponent(model(m.replacement).key))}">${esc(model(m.replacement).label)}</a>` : '-')}</div>`),
+      LP.sec('deprecation', 'Deprecation', `<div class="mc-grid">${fld('Deprecation Status', m.deprecated ? '<span class="mc-dep"><ui5-icon name="alert"></ui5-icon>Deprecated</span>' : 'Supported')}${fld('Retirement Date', m.retire ? esc(LP.day(m.retire)) : '-', 'After this date, deployments that name this model version stop working.')}${fld('Suggested Replacement', m.replacement ? `<a href="${L('models/' + encodeURIComponent(model(m.replacement).key))}">${esc(model(m.replacement).label)}</a>` : '-')}</div>`),
     ];
     const useItems = [{ label: 'Use in Chat', dis: chatDis, fn: () => { U.chatModel = m.key; go(L('chat')); } }, { label: 'Use in Prompt Editor', dis: peDis, fn: () => { U.peModel = m.key; go(L('prompt-editor')); } }];
     const useBtn = `<ui5-split-button design="Emphasized" class="mc-use" ${chatDis && peDis ? 'disabled' : ''} title="${esc(chatDis || '')}" data-cb="${cb(() => { const it = useItems.find(i => !i.dis); if (it) it.fn(); })}">${esc((useItems.find(i => !i.dis) || useItems[0]).label)}</ui5-split-button>`;

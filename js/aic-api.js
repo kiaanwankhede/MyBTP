@@ -126,7 +126,13 @@
     }
     /* models of the generative AI hub */
     if (p === '/v2/lm/scenarios/foundation-models/models' && method === 'GET') {
-      return [200, { count: MODELS.length, resources: MODELS.map(m => ({ model: m.id, executableId: m.exec, description: m.desc || '', displayName: m.label, provider: m.provider, accessType: 'Remote', versions: [{ name: m.version || 'latest', isLatest: true, deprecated: !!m.deprecated, contextLength: m.ctx || 0, inputTypes: m.inputs || ['Text'], capabilities: m.caps || [] }] })) }];
+      // one entry per model with its versions, as in SAP Help "Supported Models"; costs are GenAI tokens per 1,000 tokens
+      const low = l => (l || []).map(x => x.toLowerCase().replace(/ /g, '-')); const ids = [...new Set(MODELS.map(m => m.id))];
+      const res = ids.map(id => { const vs = MODELS.filter(m => m.id === id); const m = vs[0];
+        return { accessType: m.hosting || 'Remote', allowedScenarios: [...(m.llm ? [{ executableId: m.exec, scenarioId: 'foundation-models' }] : []), ...(m.orch ? [{ executableId: 'orchestration', scenarioId: 'orchestration' }] : [])], description: m.desc || '', displayName: m.label, executableId: m.exec, model: id, provider: m.provider,
+          versions: vs.map((x, i) => ({ name: x.version || 'latest', isLatest: i === 0, deprecated: !!x.deprecated, retirementDate: x.retire || '', contextLength: x.ctx || 0, inputTypes: low(x.inputs || ['Text']), capabilities: low(x.caps), cost: [{ inputCost: String(x.inCost) }, { outputCost: String(x.outCost) }], streamingSupported: !!x.stream,
+            metadata: [...(x.helm != null ? [{ meanWinRate: String(x.helm) }] : []), ...(x.arena != null ? [{ chatBotArenaScore: String(x.arena) }] : []), ...(x.air != null ? [{ airBenchRefusalRate: String(x.air) }] : [])] })) }; });
+      return [200, { count: res.length, resources: res }];
     }
     /* prompt templates (Prompt Registry, imperative API) */
     if (seg[2] === 'promptTemplates') {
@@ -156,7 +162,7 @@
       const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return err(404, 'No deployment with this ID in this resource group. Check the AI-Resource-Group header.');
       if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);
       const c = ai().configs.find(x => x.id === d.config) || {}; if (c.scenario !== 'orchestration') return err(404, 'This is not an orchestration deployment');
-      return AIC.orchestrate(body, rg, /\/v2\/completion$/.test(p) ? 2 : 1);
+      return AIC.orchestrate(body, rg, /\/v2\/completion$/.test(p) ? 2 : 1, d);
     }
     /* Gemini models through the Vertex AI route: models/<model>:generateContent (text, images, audio, video as inline_data) */
     if (seg[1] === 'inference' && seg[2] === 'deployments' && /\/models\/[^/]+:(generateContent|streamGenerateContent)$/.test(p)) {
@@ -602,7 +608,7 @@
         g: g && { filters: (g.config || {}).filters || [], input: (g.config || {}).input_params || [], output: (g.config || {}).output_param }, mask: mk, filt: f, vals: body.input_params || {}, hist: body.messages_history || [], tr: { in: (mc.input_translation_module_config || {}).config, out: (mc.output_translation_module_config || {}).config } };
     }
     const m = ((body.config || {}).modules) || {}; const pt = m.prompt_templating || {}; const pr = pt.prompt || {}; const g = m.grounding;
-    return { tmpl: pr.template || [], defaults: pr.defaults || {}, rf: pr.response_format, tools: pr.tools || [], model: (pt.model || {}).name, params: (pt.model || {}).params || {}, version: (pt.model || {}).version,
+    return { ref: pr.template_ref || null, tmpl: pr.template || [], defaults: pr.defaults || {}, rf: pr.response_format, tools: pr.tools || [], model: (pt.model || {}).name, params: (pt.model || {}).params || {}, version: (pt.model || {}).version,
       g: g && { filters: (g.config || {}).filters || [], input: ((g.config || {}).placeholders || {}).input || [], output: ((g.config || {}).placeholders || {}).output }, mask: m.masking, filt: m.filtering, vals: body.placeholder_values || {}, hist: body.messages_history || [], tr: { in: ((m.translation || {}).input || {}).config, out: ((m.translation || {}).output || {}).config } };
   }
   // prompts that carry retrieved context (RAG): answer from that context, as bas-cap.js does
@@ -620,13 +626,50 @@
     return text || null;
   };
   const content = c => typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join('\n') : String(c || '');
-  AIC.orchestrate = (body, rg, v) => {
+  // a template or a configuration from the prompt registry: by ID, or by scenario, name and version. scope is tenant
+  // (the default) or resource_group; the second one looks only at the templates of the request's resource group.
+  const byRef = (list, ref, rg, id) => (list || []).find(t => (ref.id ? id(t, ref.id) : t.name === ref.name && t.scenario === ref.scenario && t.version === ref.version) && ((ref.scope || 'tenant') === 'resource_group' ? t.rg === rg : t.access === 'Tenant' || t.managedBy === 'declarative' || (!ref.scope && ref.id && t.rg === rg)));
+  AIC.templateByRef = (ref, rg) => byRef(((typeof S !== 'undefined' && S.ai) || {}).templates, ref || {}, rg, (t, i) => t.id === i || (t.revs || []).some(r => r.id === i));
+  const refName = r => r.id ? r.id : `${r.scenario || '-'}/${r.name || '-'}:${r.version || '-'}`;
+  /* v2 with fallbacks (SAP Help "Orchestration with Fallbacks"): config.modules can be a list of module sets in order of preference.
+     The next set runs when the model of the one before is not supported here (region, model restriction), or after 408, 429 and
+     5xx errors; any other error fails the request. The answer lists the skipped sets in intermediate_failures. */
+  AIC.orchestrate = (body, rg, v, dep) => {
+    body = body || {};
+    if (v === 2 && body.config_ref && !body.config) {
+      const c = (ai().orchCfgs || []).find(x => body.config_ref.id ? x.cid === body.config_ref.id || x.revs.some(r => r.id === body.config_ref.id) : x.name === body.config_ref.name && x.scenario === body.config_ref.scenario && x.version === body.config_ref.version);
+      if (!c) return [404, { error: { request_id: guid(), code: 404, message: `Orchestration config ${refName(body.config_ref)} not found.`, location: 'Request Body' } }];
+      const r = c.revs.find(x => x.id === body.config_ref.id) || c.revs[c.revs.length - 1]; const spec = (r.spec || {}).spec || r.spec || {};
+      return one(Object.assign({}, body, { config: { modules: spec.modules || {} } }), rg, v, dep, { ref: refName(body.config_ref) });
+    }
+    const list = v === 2 && body.config && Array.isArray(body.config.modules) ? body.config.modules : null;
+    if (!list) return one(body, rg, v, dep);
+    if (!list.length) return [400, { error: { request_id: guid(), code: 400, message: 'config.modules is empty: add at least one set of modules.', location: 'Request Body' } }];
+    const failures = []; let last = 400;
+    for (const mods of list) {
+      const tried = failures.map(f => f.model);
+      const [st, js] = one(Object.assign({}, body, { config: Object.assign({}, body.config, { modules: mods || {} }) }), rg, v, dep, { fallback: failures.length, tried });
+      if (st === 200) { if (failures.length) js.intermediate_failures = failures.map(f => f.out); return [st, js]; }
+      const e = js.error || js; last = st;
+      failures.push({ model: (((mods || {}).prompt_templating || {}).model || {}).name || '', out: { code: e.code, message: e.message, location: e.location, headers: { 'Content-Type': 'application/json' } }, rid: e.request_id });
+      if (!(/ not supported\.$/.test(e.message) || st === 408 || st === 429 || st >= 500)) break;
+    }
+    return [last, { error: failures.map(f => Object.assign({ request_id: f.rid }, f.out, { message: `${f.out.code} - ${f.out.location}: ${f.out.message}` })) }];
+  };
+  function one(body, rg, v, dep, extra) {
     const o = O(); const n = norm(body, v); const rid = guid(); const inter = {};
     const fail = (code, loc, msg) => [code, v === 1 ? { request_id: rid, code, message: `${loc}: ${msg}`, location: loc, module_results: inter } : { error: { request_id: rid, code, message: msg, location: loc, intermediate_results: inter } }];
+    if (n.ref) {
+      const t = AIC.templateByRef(n.ref, rg); if (!t) return fail(404, 'Prompt Templating', `Prompt template ${refName(n.ref)} not found${(n.ref.scope || 'tenant') === 'tenant' ? ' for the tenant. A template that was saved for one resource group needs "scope": "resource_group"' : ` in resource group ${rg}`}.`);
+      const rv = n.ref.id && (t.revs || []).find(r => r.id === n.ref.id) || t; n.tmpl = (rv.messages || t.messages || []).map(m => ({ role: m.role, content: m.content })); n.defaults = Object.assign({}, rv.defaults || t.defaults || {}, n.defaults);
+      const parse = x => { try { return typeof x === 'string' ? JSON.parse(x) : x; } catch (e) { return null; } }; const rf = parse(rv.rf); if (!n.rf && rf) n.rf = rf.type ? rf : { type: 'json_schema', json_schema: rf }; if (!n.tools.length && (rv.tools || []).length) n.tools = rv.tools.map(parse).filter(Boolean);
+    }
     if (!n.tmpl.length) return fail(400, 'Prompt Templating', 'The template is empty: add at least one message.');
     const mod = MODELS.find(x => x.id === n.model || x.key === n.model || (x.key || '').startsWith(n.model + '@'));
     if (!n.model) return fail(400, 'LLM Module', 'The model name is missing.');
-    if (!mod && !/^gpt-35-turbo|^gpt-4/.test(n.model)) return fail(400, 'LLM Module', `Model ${n.model} is not available in the generative AI hub.`);
+    // a model that this region does not offer, or that the deployment's model restriction excludes
+    if (!mod && !/^gpt-35-turbo|^gpt-4/.test(n.model)) return fail(400, 'Request Body', `Model ${n.model} not supported.`);
+    const refused = window.LP && LP.modelRefused && dep ? LP.modelRefused(dep, (mod || {}).id || n.model, n.version || (mod || {}).version) : ''; if (refused) return fail(400, 'Request Body', refused);
     const vals = Object.assign({}, n.defaults, n.vals);
     // grounding
     let chunks = [];
@@ -689,7 +732,7 @@
     const ptoks = Math.max(1, Math.round(J(msgs).length / 4)); const ctoks = Math.max(1, Math.round((text || '').length / 4));
     const llm = { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mod ? mod.id : n.model, system_fingerprint: 'fp_' + uid(), choices: [{ index: 0, message: msg, finish_reason: finish }], usage: { completion_tokens: ctoks, prompt_tokens: ptoks, total_tokens: ptoks + ctoks } };
     inter.llm = llm;
-    if (window.PR) PR.emit('orch-api', { via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });
+    if (window.PR) PR.emit('orch-api', { ...(extra || {}), tpl: n.ref ? refName(n.ref) : '', answer: String(text || '').slice(0, 600), calls: (calls || []).map(c => (c.function || {}).name), via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });
     return v === 1 ? [200, { request_id: rid, module_results: inter, orchestration_result: llm }] : [200, { request_id: rid, intermediate_results: inter, final_result: llm }];
   };
 })();

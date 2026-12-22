@@ -723,6 +723,7 @@
     const fail = (code, loc, msg) => { e.t.err = { code, loc, msg }; setTimeout(() => evt(false), 0); e.t.trace = { request_id: rid, code, message: `${code} - ${loc}: ${msg}`, location: loc, intermediate_results: inter }; e.t.nodes = 'error'; return show(e); };
     if (!od) return fail(404, 'Orchestration', `No running deployment for the scenario orchestration in resource group ${ai().rg}.`);
     if (sizeOf(e) > LIMIT) return fail(413, 'Templating', 'The request is larger than 5.00 MB across all inputs.');
+    const refused = LP.modelRefused(od, m.id, m.version); if (refused) return fail(400, 'Request Body', refused);
     const vals = {}; inputs(e).forEach(n => { vals[n] = String(valOf(e, n)); });
     let mst = e.on.mask ? { n: {}, map: [] } : null; let chunks = [];
     if (e.on.grounding) {

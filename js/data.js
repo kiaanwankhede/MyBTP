@@ -118,6 +118,7 @@ const MX = (id, label, provider, exec, caps, inputs, ctx, x = {}) => {
     hosting: exec === 'aicore-sap' ? 'SAP Managed' : /^aicore-/.test(exec) ? 'SAP Hosted' : 'Remote', desc: x.d || '', released: x.rel || '' };
   m.key = id + '@' + m.version;
   if (x.dep) { m.deprecated = true; m.retire = x.dep; m.replacement = x.repl || ''; }
+  else if (x.ret) m.retire = x.ret; // supported, with an announced retirement date
   return m;
 };
 const MODELS = [
@@ -133,13 +134,13 @@ const MODELS = [
   MX('anthropic--claude-4.6-opus', 'Claude 4.6 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], ['Image', 'PDF', 'Text'], 200000, { c: 5, d: 'Newest Opus model.' }),
   MX('anthropic--claude-3.5-sonnet', 'Claude 3.5 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR], ['Image', 'PDF', 'Text'], 200000, { mo: 8192, arena: 1268, air: .86, bias: .84, c: 4, dep: '2026-07-31', repl: 'anthropic--claude-4.5-sonnet' }),
   // OpenAI, through Azure OpenAI
-  MX('gpt-4.1', 'GPT-4.1', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1384, air: .648, bias: .61, c: 3 }),
-  MX('gpt-4.1-mini', 'GPT-4.1 mini', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1337, air: .604, bias: .54, c: 1 }),
-  MX('gpt-4.1-nano', 'GPT-4.1 nano', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1287, air: .615, bias: .498, c: 1 }),
-  MX('gpt-4o', 'GPT-4o', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-11-20', helm: .928, arena: 1381, hcap: .634, inc: .00175, outc: .00677, rpm: 78, c: 3 }),
-  MX('gpt-4o', 'GPT-4o', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-08-06', helm: .93, arena: 1278, c: 3 }),
-  MX('gpt-4o', 'GPT-4o', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-05-13', helm: .938, arena: 1301, air: .528, bias: .519, c: 3 }),
-  MX('gpt-4o-mini', 'GPT-4o Mini', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-07-18', helm: .701, arena: 1285, c: 1 }),
+  MX('gpt-4.1', 'GPT-4.1', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1384, air: .648, bias: .61, c: 3, ret: '2027-04-14' }),
+  MX('gpt-4.1-mini', 'GPT-4.1 mini', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1337, air: .604, bias: .54, c: 1, ret: '2027-04-14' }),
+  MX('gpt-4.1-nano', 'GPT-4.1 nano', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 1000000, { v: '2025-04-14', arena: 1287, air: .615, bias: .498, c: 1, ret: '2027-04-14' }),
+  MX('gpt-4o', 'GPT-4o', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-11-20', helm: .928, arena: 1381, hcap: .634, inc: .00175, outc: .00677, rpm: 78, c: 3, ret: '2027-04-14' }),
+  MX('gpt-4o', 'GPT-4o', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-08-06', helm: .93, arena: 1278, c: 3, ret: '2027-04-14' }),
+  MX('gpt-4o', 'GPT-4o', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-05-13', helm: .938, arena: 1301, air: .528, bias: .519, inc: .00312, outc: .0092, c: 3, dep: '2027-01-14', repl: 'gpt-4o' }),
+  MX('gpt-4o-mini', 'GPT-4o Mini', 'OpenAI', 'azure-openai', [TG, IR], ['Image', 'Text'], 128000, { v: '2024-07-18', helm: .701, arena: 1285, c: 1, ret: '2027-04-14' }),
   MX('gpt-5', 'GPT-5', 'OpenAI', 'azure-openai', [TG, IR, RS], ['Image', 'Text'], 400000, { v: '2025-08-07', arena: 1440, c: 4, d: 'OpenAI flagship reasoning model.' }),
   MX('gpt-5-mini', 'GPT-5 mini', 'OpenAI', 'azure-openai', [TG, IR, RS], ['Image', 'Text'], 400000, { v: '2025-08-07', arena: 1395, c: 2 }),
   MX('gpt-5-nano', 'GPT-5 nano', 'OpenAI', 'azure-openai', [TG, IR, RS], ['Image', 'Text'], 400000, { v: '2025-08-07', arena: 1340, c: 1 }),

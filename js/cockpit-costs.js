@@ -62,7 +62,21 @@
   const zero = () => MONTHS.map(() => 0);
   const planName = l => `${svc(l.t).name} - ${l.p}`;
   const pathNames = sa => { const out = []; let d = sa.dir ? DIR(sa.dir) : null; while (d) { out.unshift(d); d = d.parent ? DIR(d.parent) : null; } return out; };
-  C.costLines = lines;
+  C.costLines = lines; C.costMonths = () => MONTHS;
+
+  /* SAP AI Core usage in detail (SAP Help "Metering and Pricing for SAP AI Core"): the export splits it by application (the model of the
+     generative AI hub) and by instance (the resource group). The shares are made up; together they give the line of that month. */
+  const APPS = [['gpt-4o', .3], ['gpt-4o-mini', .22], ['gemini-2.5-flash', .2], ['anthropic--claude-4-sonnet', .17], ['text-embedding-3-small', .11]];
+  function split(l, i) {
+    if (l.t !== 'aicore' || l.p !== 'extended' || !(l.q[i] > 0)) return [];
+    const rgs = (((S.ai || {}).rgs) || [{ id: 'default' }]).filter(r => !r.created || String(r.created).slice(0, 7) <= MONTHS[i].key).map(r => r.id);
+    const w = APPS.map(([a, x]) => [a, x * (0.5 + rnd(`app${l.sa.id}${a}${MONTHS[i].key}`))]).sort((a, b) => b[1] - a[1]); if (w[0][1] < w[1][1] * 1.25) w[0][1] = w[1][1] * 1.25; // one clear leader
+    const parts = w.flatMap(([a, x]) => rgs.map((rg, k) => [a, rg, x * (k ? 0.35 : 1) * (0.8 + 0.4 * rnd(`rg${rg}${a}${MONTHS[i].key}`))]));
+    const sumA = {}; parts.forEach(x => { sumA[x[0]] = (sumA[x[0]] || 0) + x[2]; }); parts.forEach(x => { x[2] = x[2] / sumA[x[0]] * w.find(y => y[0] === x[0])[1]; }); // keep the ranking of the models
+    const tot = sum(parts.map(x => x[2])); let left = l.q[i];
+    return parts.map(([app, rg, x], k) => { const q = k === parts.length - 1 ? Math.round(left * 10) / 10 : Math.round(l.q[i] * x / tot * 10) / 10; left -= q; return { app, rg, q, cost: Math.round(q * l.price * 100) / 100 }; }).filter(x => x.q > 0);
+  }
+  C.aicoreSplit = split;
 
   /* cloud credits of the CPEA contract */
   function credits() { if (!S.ga.credits) S.ga.credits = { total: 15000, start: MONTHS[0].key, end: MONTHS[11].key }; return S.ga.credits; }
@@ -91,7 +105,7 @@
     const tabList = cpea ? [{ id: 'overview', label: 'Overview' }, { id: 'billing', label: 'Billing' }, { id: 'usage', label: 'Usage' }, { id: 'budgets', label: 'Budgets' }] : [{ id: 'usage', label: 'Usage' }];
     const body = { overview, billing, usage: usageTab, budgets: budgetsTab }[tab] || overview;
     const r = body(ctx);
-    return { html: head(cpea ? 'Costs and Usage' : 'Usage', btn('Bookmark', () => copy(location.href.replace(/#.*/, '') + link({})), 'ghost', 'icon="bookmark" tooltip="Copy a link to this tab and its filters"') + menuBtn('Export', [{ label: 'Export Current Tab', icon: 'excel-attachment', fn: () => exportTab(tab) }, { label: 'Custom', icon: 'action-settings', fn: customExport }]),
+    return { html: head(cpea ? 'Costs and Usage' : 'Usage', btn('Bookmark', () => copy(location.href.replace(/#.*/, '') + link({})), 'ghost', 'icon="bookmark" tooltip="Copy a link to this tab and its filters"') + menuBtn('Export', [{ label: 'Export Current Tab', icon: 'excel-attachment', fn: () => exportTab(tab, ctx) }, { label: 'Custom', icon: 'action-settings', fn: customExport }]),
       `${esc(S.ga.commercial)} · Costs in EUR · Data until ${new Date().toLocaleDateString()} · Values of ${MONTHS[EST].long} are estimates`) +
       learn('Costs and usage are shown for the <b>global account</b>, the only billable entity; amounts per directory and subaccount are estimates. The current month is <b>estimated</b> until the monthly balance statement is generated (striped bars). Services billed only for the whole global account appear under <b>REPORTED-AT-GLOBAL-ACCOUNT-LEVEL</b>. All amounts here are invented.', 'docs') +
       tabs(tabList, tab, id => `${base}/ga/usage?tab=${id}`) + (r.html || r), after: r.after };
@@ -206,7 +220,15 @@
   function planDetails(r, mi) {
     const byFlat = r.ls.map(l => ({ l, n: l.sa.name, path: pathNames(l.sa).map(d => d.name).join(' / ') }));
     infoDlg(`${svc(r.t).name} - ${r.p}`, `<p class="small muted" style="margin-top:0">${esc(MONTHS[mi].long)} · Metric: ${esc(r.metric)} (${esc(r.unit)})</p>` + table([{ h: 'Subaccount', f: x => `<b>${esc(x.n)}</b>${x.path ? `<div class="small muted">${esc(x.path)}</div>` : ''}${x.l.space ? `<div class="small muted">Space ${esc(x.l.space)}</div>` : ''}` }, { h: 'Charged Usage', f: x => fmtNum(x.l.q[mi], 1) }, { h: 'Cost', f: x => `€${fmtNum(x.l.cost[mi], 2)}` },
-      { h: '', w: '4rem', f: x => x.l.sa.id === 'GA' ? '' : iconBtn('switch-views', 'Switch to View by Account', () => { $$('.overlay').forEach(o => o.remove()); go(link({ view: 'account', sel: `sa:${x.l.sa.id}` })); }) }], byFlat), 'wide');
+      { h: '', w: '4rem', f: x => x.l.sa.id === 'GA' ? '' : iconBtn('switch-views', 'Switch to View by Account', () => { $$('.overlay').forEach(o => o.remove()); go(link({ view: 'account', sel: `sa:${x.l.sa.id}` })); }) }], byFlat) + splitHtml(r.ls, mi), 'wide');
+    if (r.t === 'aicore' && window.PR) PR.emit('costs-details', { svc: r.t, month: MONTHS[mi].key });
+  }
+  // View Details of SAP AI Core: usage per model (application) and resource group (instance), as in the export
+  function splitHtml(ls, mi) {
+    const rows = ls.flatMap(l => split(l, mi).map(x => Object.assign({ sa: l.sa.name }, x))); if (!rows.length) return '';
+    const by = k => Object.entries(rows.reduce((a, x) => { a[x[k]] = (a[x[k]] || 0) + x.q; return a; }, {})).map(([n, q]) => ({ n, q })).sort((a, b) => b.q - a.q);
+    const t = (h, list) => table([{ h, f: x => `<span class="mono">${esc(x.n)}</span>` }, { h: `Usage (${ls[0].unit})`, f: x => fmtNum(x.q, 1) }], list);
+    return `<h3>Applications <span class="muted small">models of the generative AI hub</span></h3>${t('Application', by('app'))}<h3>Instances <span class="muted small">resource groups</span></h3>${t('Instance', by('rg'))}<p class="small muted">The export has one row per application and instance.</p>`;
   }
   function acctDetails(r, mi, F) {
     const ls = r.kind === 'dir' ? F.filter(l => l.sa.id !== 'GA' && pathNames(l.sa).includes(r.o)) : F.filter(l => l.sa.id === r.o.id);
@@ -284,11 +306,16 @@
   const sheet = (name, rows) => `<Worksheet ss:Name="${xml(name).slice(0, 31)}"><Table>${rows.map(r => `<Row>${r.map(c => typeof c === 'number' ? `<Cell><Data ss:Type="Number">${c}</Data></Cell>` : `<Cell><Data ss:Type="String">${xml(c)}</Data></Cell>`).join('')}</Row>`).join('')}</Table></Worksheet>`;
   const download = (sheets, file) => { const x = `<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">${sheets.join('')}</Workbook>`;
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([x], { type: 'application/vnd.ms-excel' })); a.download = file; a.click(); toast('Export downloaded'); };
-  const billRows = (from, to, level) => { const head = ['Month', level === 'ga' ? 'Global Account' : 'Subaccount', 'Directory Path', 'Service', 'Plan', 'Metric', 'Unit', 'Charged Usage', 'Cost (EUR)', 'Estimated'];
-    const out = [head]; for (let i = from; i <= to; i++) lines().forEach(l => { if (!l.q[i] && !l.cost[i]) return; out.push([MONTHS[i].key, level === 'ga' ? S.ga.name : l.sa.name, pathNames(l.sa).map(d => d.name).join(' / '), svc(l.t).name, l.p, l.metric, l.unit, l.q[i], l.cost[i], i === EST ? 'Yes' : 'No']); }); return out; };
-  function exportTab(tab) {
+  const COST = 10; // index of the cost column
+  const billRows = (from, to, level, ls) => { const head = ['Month', level === 'ga' ? 'Global Account' : 'Subaccount', 'Directory Path', 'Service', 'Plan', 'Metric', 'Unit', 'Application', 'Instance', 'Charged Usage', 'Cost (EUR)', 'Estimated'];
+    const out = [head]; for (let i = from; i <= to; i++) (ls || lines()).forEach(l => { if (!l.q[i] && !l.cost[i]) return; const row = (app, rg, q, c) => out.push([MONTHS[i].key, level === 'ga' ? S.ga.name : l.sa.name, pathNames(l.sa).map(d => d.name).join(' / '), svc(l.t).name, l.p, l.metric, l.unit, app, rg, q, c, i === EST ? 'Yes' : 'No']);
+      const parts = split(l, i); if (parts.length) parts.forEach(x => row(x.app, x.rg, x.q, x.cost)); else row('', '', l.q[i], l.cost[i]); }); return out; };
+  // the current tab with its filters; Usage: every month, or the month of the filter
+  function exportTab(tab, ctx) {
+    if (window.PR) PR.emit('costs-export', { tab, svc: ctx.q.svc || '', acct: ctx.q.acct || '', month: ctx.q.month || '' });
     if (tab === 'budgets') return download([sheet('Budgets', [['Name', 'Type', 'Amount', 'Start', 'End', 'Thresholds'], ...budgets().map(b => [b.name, b.type, b.amount, b.start, b.end || '', b.thresholds.join('; ')])])], `${S.ga.subdomain}-budgets.xls`);
-    download([sheet(tab === 'usage' ? 'Usage' : 'Billing', billRows(0, EST, 'sa'))], `${S.ga.subdomain}-${tab}.xls`);
+    const mi = ctx.q.month ? monthIdx(ctx.q.month) : -1;
+    download([sheet(tab === 'usage' ? 'Usage' : 'Billing', billRows(mi < 0 ? 0 : mi, mi < 0 ? EST : mi, 'sa', filtered(ctx)))], `${S.ga.subdomain}-${tab}.xls`);
   }
   function customExport() {
     form({ title: 'Export Usage and Cost Data', submit: 'Export', fields: [
@@ -296,7 +323,7 @@
       { name: 'to', label: 'To', type: 'select', placeholder: false, options: MONTHS.map((m, i) => ({ v: String(i), l: m.long + (i === EST ? ' (estimated)' : '') })), value: String(EST) },
       { name: 'data', label: 'Data', type: 'checks', req: true, value: ['billing', 'usage'], options: [{ v: 'billing', l: 'Billing (charged usage and costs)' }, { v: 'usage', l: 'Usage (actual usage, also free services)' }] },
       { name: 'level', label: 'Level', type: 'radio', value: 'sa', options: [{ v: 'sa', l: 'Directories and subaccounts' }, { v: 'ga', l: 'Global account only' }] }],
-    onSubmit: v => { if (+v.from > +v.to) return 'From must be before To.'; const sh = []; if (v.data.includes('billing')) sh.push(sheet('Billing', billRows(+v.from, +v.to, v.level).filter((r, i) => i === 0 || r[8] > 0))); if (v.data.includes('usage')) sh.push(sheet('Usage', billRows(+v.from, +v.to, v.level))); download(sh, `${S.ga.subdomain}-costs-and-usage-${MONTHS[+v.from].key}-to-${MONTHS[+v.to].key}.xls`); } });
+    onSubmit: v => { if (+v.from > +v.to) return 'From must be before To.'; const sh = []; if (v.data.includes('billing')) sh.push(sheet('Billing', billRows(+v.from, +v.to, v.level).filter((r, i) => i === 0 || r[COST] > 0))); if (v.data.includes('usage')) sh.push(sheet('Usage', billRows(+v.from, +v.to, v.level))); download(sh, `${S.ga.subdomain}-costs-and-usage-${MONTHS[+v.from].key}-to-${MONTHS[+v.to].key}.xls`); } });
   }
 
   /* ======================= SUBACCOUNT USAGE ANALYTICS ======================= */

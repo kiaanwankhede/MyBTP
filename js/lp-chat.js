@@ -166,8 +166,10 @@
     const m = cur();
     const hist = historyFor(c, c.history - 1).map(x => ({ role: x.t, content: x.text }));
     c.log.push({ t: 'user', text, files: fl.map(f => ({ id: f.id, name: f.name, type: f.type, size: f.size })), at: now() });
-    if (window.PR) PR.emit('chat-msg', { model: m.key, files: fl.length, images: fl.filter(f => /^image\//.test(f.type)).length, text: text.slice(0, 300), turn: c.log.filter(x => x.t === 'user').length });
+    if (window.PR) PR.emit('chat-msg', { rg: ai().rg, model: m.key, files: fl.length, images: fl.filter(f => /^image\//.test(f.type)).length, text: text.slice(0, 300), turn: c.log.filter(x => x.t === 'user').length });
     U.pending = []; U.chatDraft = ''; ta.value = ''; ta.style.height = 'auto'; drawPending();
+    const refused = LP.modelRefused(LP.orchDeployment(), m.id, m.version);
+    if (refused) { c.log.push({ t: 'error', text: `400 - Request Body: ${refused} The orchestration deployment of this resource group restricts the models (modelFilterList).`, at: now() }); save(); drawLog(); return; }
     const sys = ctxMsgs(c).filter(x => x.role === 'system').map(x => x.content).join('\n');
     const r = FakeLLM.reply(text, { model: m.key, system: sys, history: hist, files: fl.map(f => Object.assign({ url: FILES[f.id] }, f)), context: ctxMsgs(c) });
     const a = { t: 'assistant', text: r.text, at: now(), model: m.key, usage: { prompt_tokens: r.promptTokens, completion_tokens: r.responseTokens } };

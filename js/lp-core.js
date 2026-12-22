@@ -44,9 +44,28 @@
   // ask for a resource group where a screen needs one
   LP.needRg = fn => !conn() ? LP.nothing('Select an AI API connection in Workspaces first.') : !rgObj() ? LP.nothing('Select a resource group in Workspaces first.') : fn();
   LP.nothing = text => `<div class="lp-empty">${illus('tnt/Systems', 'No workspace selected', text, `<ui5-button design="Emphasized" data-cb="${cb(() => go(L('workspaces')))}">Go to Workspaces</ui5-button>`)}</div>`;
-  LP.vars = text => [...new Set((String(text).match(/\{\{\?([\w.-]+)\}\}/g) || []).map(s => s.slice(3, -2)))];
-  LP.fill = (text, vals) => String(text).replace(/\{\{\?([\w.-]+)\}\}/g, (m, k) => vals[k] ?? m);
+  // {{?name}}; SAP's samples also write {{ ?name }}
+  LP.vars = text => [...new Set([...String(text).matchAll(/\{\{\s*\?([\w.-]+)\s*\}\}/g)].map(m => m[1]))];
+  LP.fill = (text, vals) => String(text).replace(/\{\{\s*\?([\w.-]+)\s*\}\}/g, (m, k) => vals[k] ?? m);
   LP.orchDeployment = () => LP.inRg(ai().deployments).find(d => { const c = ai().configs.find(c => c.id === d.config); return c && c.scenario === 'orchestration' && d.status === 'RUNNING'; });
+  /* model restriction (SAP Help, "Model Restriction"): the configuration of an orchestration deployment can carry
+     modelFilterList, a JSON list of { "modelName", "modelVersions" } (no versions = every version), and modelFilterListType,
+     allow (only these models) or deny (all but these). The orchestration service refuses the other models. */
+  LP.modelFilter = d => {
+    const c = d && (ai().configs || []).find(x => x.id === d.config); const p = (c && c.params) || {}; const raw = String(p.modelFilterList || '').trim(); const type = String(p.modelFilterListType || '').trim();
+    if (!raw && !type) return null;
+    let list; try { list = JSON.parse(raw); } catch (e) { return { err: 'modelFilterList is not valid JSON. Expected a list such as [{"modelName": "gpt-4o-mini", "modelVersions": ["2024-07-18"]}].' }; }
+    if (!Array.isArray(list) || !list.length || list.some(x => !x || typeof x.modelName !== 'string' || !x.modelName.trim() || (x.modelVersions !== undefined && !Array.isArray(x.modelVersions)))) return { err: 'modelFilterList must be a list of objects with modelName and, if needed, a list modelVersions.' };
+    if (type !== 'allow' && type !== 'deny') return { err: `modelFilterListType must be allow or deny${type ? `, not ${type}` : ''}.` };
+    return { type, list };
+  };
+  // '' when the deployment lets the model through, else the message of the orchestration service
+  LP.modelRefused = (d, id, version) => {
+    const f = LP.modelFilter(d); if (!f || f.err) return '';
+    const v = !version || version === 'latest' ? (MODELS.find(m => m.id === id) || {}).version : version;
+    const hit = f.list.some(x => x.modelName === id && (!(x.modelVersions || []).length || x.modelVersions.map(String).includes(String(v))));
+    return (f.type === 'allow') === hit ? '' : `Model ${id} not supported.`;
+  };
   // disclaimer set in Generative AI Hub > Administration; shown on Chat and Prompt Editor while active
   LP.disc = () => { const a = ai(); if (!a.disclaimer || typeof a.disclaimer !== 'object') a.disclaimer = { title: 'Generic Disclaimer (Ethics or Data related)', details: 'Do not send personal data to any model. This includes customer data, personal data of customers and personal data of employees.', active: true }; return a.disclaimer; };
   LP.bytes = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(2)} KB` : `${(n / 1048576).toFixed(2)} MB`;

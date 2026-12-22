@@ -384,6 +384,8 @@
     const miss = names(e).filter(n => !varVal(e, n));
     if (miss.length) return fail(400, `Missing value for the template variable${miss.length > 1 ? 's' : ''} ${miss.join(', ')}. Enter a current value or a default value in Variable Definitions.`, 'Templating');
     if (sizeOf(e) > LIMIT) return fail(413, 'The request is larger than 5.00 MB. Remove files or shorten the messages.', 'Request');
+    const refused = LP.modelRefused(od, m.id, m.version);
+    if (refused) { if (window.PR) PR.emit('pe-run', { rg: ai().rg, model: m.key, code: 400, blocked: true }); return fail(400, `${refused} The orchestration deployment ${od.id} restricts the models (modelFilterList).`, 'Request Body'); }
     const bad = e.tools.map(toolErr).find(Boolean) || rfErr(e.rf);
     if (bad) { toast(`Fix the JSON first: ${bad}`); return; }
     const msgs = e.blocks.filter(b => b.content.trim() || (b.files || []).length).map(b => ({ role: b.role, content: fillVars(e, b.content), files: b.files || [] }));
@@ -402,7 +404,7 @@
     }
     e.resp = Object.assign(r, { at: now(), model: m.key }); save();
     // Practice checks read the run: messages as sent (variables filled), the answer, and what the practice model noticed
-    if (window.PR) PR.emit('pe-run', { model: m.key, name: e.name || '', text: JSON.stringify(e.blocks || e.msgs || '').slice(0, 500), sys: sys.slice(0, 1500), user: prompt.slice(0, 900),
+    if (window.PR) PR.emit('pe-run', { rg: ai().rg, model: m.key, name: e.name || '', text: JSON.stringify(e.blocks || e.msgs || '').slice(0, 500), sys: sys.slice(0, 1500), user: prompt.slice(0, 900),
       resp: (r.toolCalls ? J(r.toolCalls) : r.text || '').slice(0, 1200), ex: hist.filter(x => x.role === 'assistant').length, rf: !!rf, tools: tools.length, refused: !!meta.refused, inj: meta.inj || '', cut: !!r.cut });
     const card = $('#peRespCard'); if (!card) return;
     busy = true; const btnRun = $('.pe-run'); if (btnRun) btnRun.disabled = true;

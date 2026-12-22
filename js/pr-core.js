@@ -6,7 +6,8 @@
    How checks work: when an item starts, PR.snap() records what exists (subaccounts, instances, keys, deployments,
    templates ...). A step's ok(x) then looks for things added since (x.added('key')), for screens visited
    (x.visited(/regex/)) or for events the screens report (x.did('orch-run', e => ...)). A step that was seen done
-   stays done. */
+   stays done. A question step has "ask" (the question) and answer(value, x) instead of ok: the learner reads something
+   on a screen and types it in the panel; answer() returns true, or false, or a text that says what is wrong. */
 'use strict';
 (function () {
   const PR = window.PR = { items: {}, steps: {} };
@@ -148,7 +149,7 @@
     const r = rec(id); if (r.st !== 'active') return;
     const x = ctxOf(it, r); const steps = stepsOf(it, r); let changed = false;
     steps.forEach((s, i) => {
-      if (r.done[i] || s.manual || !s.ok) return;
+      if (r.done[i] || s.manual || s.ask || !s.ok) return;
       let ok = false; try { ok = !!s.ok(x); } catch (e) { ok = false; }
       if (ok) { r.done[i] = new Date().toISOString(); changed = true; if (r.openStep === i) delete r.openStep;
         if (window.__stepDone) { // the picture: the terminal when the step's action printed there, else the app
@@ -186,6 +187,16 @@
   };
   PR.resume = id => { PR.P.active = id; PR.P.open = true; PR.saveP(); PR.draw(); PR.check(); };
   PR.reset = id => confirmDlg('Reset This Item', 'Clear the progress of this item? What you built in MyBTP stays; delete it on the screens if you want a clean start.', () => { delete PR.P.items[id]; if (PR.P.active === id) PR.P.active = null; PR.saveP(); PR.draw(); render(); toast('Progress cleared'); }, 'Reset', true);
+  // a question step: check the typed answer; right = the step is done, wrong = say why and keep the text
+  const typed = {}; // the text in the answer fields, kept over redraws (not saved)
+  PR.answer = (id, i, v) => {
+    const it = PR.items[id]; const r = it && rec(id); const s = it && stepsOf(it, r)[i]; if (!s || !s.ask || r.done[i]) return false;
+    const val = String(v == null ? '' : v).trim(); r.ask = r.ask || {};
+    if (!val) { r.ask[i] = Object.assign(r.ask[i] || {}, { bad: 'Type your answer first.' }); PR.saveP(true); PR.draw(); return false; }
+    let res = false; try { res = s.answer(val, ctxOf(it, r)); } catch (e) { res = false; }
+    if (res === true) { r.ask[i] = { a: val }; delete typed[`${id}|${i}`]; r.done[i] = new Date().toISOString(); if (r.openStep === i) delete r.openStep; r.u = Date.now(); PR.saveP(); toast(`Step done: ${s.t}`); PR.check(); PR.draw(); return true; }
+    r.ask[i] = { n: ((r.ask[i] || {}).n || 0) + 1, bad: typeof res === 'string' ? res : 'Not right yet.' }; r.u = Date.now(); PR.saveP(true); PR.draw(); return false;
+  };
   PR.markDone = (id, i) => { const r = rec(id); r.done[i] = new Date().toISOString(); if (r.openStep === i) delete r.openStep; r.u = Date.now(); PR.saveP(); PR.check(true); };
   PR.close = () => { PR.P.open = false; PR.saveP(true); PR.draw(); };
 
@@ -200,6 +211,8 @@
     if (!panel) {
       panel = document.createElement('aside'); panel.className = 'pr-panel'; panel.setAttribute('aria-label', 'Practice');
       panel.addEventListener('click', onPanelClick); document.body.appendChild(panel);
+      panel.addEventListener('input', e => { const f = e.target.closest('.pr-askin'); if (f) typed[`${PR.P.active}|${f.dataset.i}`] = f.value; });
+      panel.addEventListener('keydown', e => { const f = e.target.closest('.pr-askin'); if (f && e.key === 'Enter') { e.preventDefault(); PR.answer(PR.P.active, +f.dataset.i, f.value); } });
     }
   }
   function onPanelClick(e) {
@@ -211,6 +224,7 @@
     else if (act === 'zoom') { const src = PR.shot(id, +arg); const st = stepsOf(PR.items[id])[+arg]; if (src) PR.zoom(src, `Step ${+arg + 1}: ${st ? st.t : ''}`); }
     else if (act === 'check') PR.check(true);
     else if (act === 'mark') PR.markDone(id, +arg);
+    else if (act === 'ask') { const f = panel.querySelector(`.pr-askin[data-i="${+arg}"]`); PR.answer(id, +arg, f ? f.value : ''); }
     else if (act === 'open') { const r = rec(id); r.openStep = +arg; PR.saveP(true); PR.draw(); }
     else if (act === 'hint') { const r = rec(id); r.hints = Math.max(r.hints || 0, +arg); r.u = Date.now(); PR.saveP(); PR.draw(); }
     else if (act === 'reset') PR.reset(id);
@@ -219,6 +233,10 @@
     else if (act === 'leave') { PR.P.active = null; PR.saveP(true); PR.draw(); }
   }
   const ICON_OK = '<ui5-icon name="sys-enter-2" class="pr-ok"></ui5-icon>'; const ICON_TODO = '<ui5-icon name="circle-task" class="pr-todo"></ui5-icon>';
+  // ask and why can be functions, for figures that depend on the date; why explains the right answer once it is given
+  const askBox = (it, r, s, i, done) => { const a = (r.ask || {})[i] || {}; const lbl = esc(String(s.askl || 'Your answer')); const txt = f => { try { return typeof f === 'function' ? f() : f || ''; } catch (e) { return ''; } };
+    return `<div class="pr-ask"><div class="pr-askq">${txt(s.ask)}</div>${done ? (a.a ? `<div class="pr-aska"><b>Your answer</b> ${esc(a.a)}</div>` : '') + (s.why ? `<div class="pr-askw">${txt(s.why)}</div>` : '')
+      : `<div class="pr-askr"><ui5-input class="pr-askin" data-i="${i}" placeholder="${esc(s.askph || 'Type your answer')}" accessible-name="${lbl}" ${a.bad ? 'value-state="Negative"' : ''}></ui5-input><ui5-button design="Default" data-pr="ask:${i}">Check Answer</ui5-button></div>${a.bad ? `<div class="pr-askbad">${esc(a.bad)}</div>` : ''}`}</div>`; };
   PR.draw = () => {
     ensureDom();
     const id = PR.P.active; const it = id && PR.items[id];
@@ -236,9 +254,9 @@
       const done = !!r.done[i]; const isCur = i === cur;
       return `<li class="pr-step ${done ? 'done' : ''} ${isCur ? 'cur' : ''}">
         <div class="pr-sh" data-pr="open:${i}">${done ? ICON_OK : ICON_TODO}<span class="pr-n">${i + 1}</span><span class="pr-st">${esc(s.t)}</span></div>
-        ${isCur ? `<div class="pr-sd">${done ? `<div class="pr-donenote">${ICON_OK} Done. You can still look at it or redo it.</div>` : ''}<div class="pr-sdt" data-hl="${esc(it.id)}" data-i="${i}">${s.d || ''}</div>${s.note ? `<div class="pr-note">${s.note}</div>` : ''}${PR.shot && PR.shot(it.id, i) ? `<img class="pr-thumb" src="${esc(PR.shot(it.id, i))}" alt="Picture of step ${i + 1}" title="Click to enlarge" data-pr="zoom:${i}">` : ''}
+        ${isCur ? `<div class="pr-sd">${done ? `<div class="pr-donenote">${ICON_OK} Done. You can still look at it or redo it.</div>` : ''}<div class="pr-sdt" data-hl="${esc(it.id)}" data-i="${i}">${s.d || ''}</div>${s.note ? `<div class="pr-note">${s.note}</div>` : ''}${s.ask ? askBox(it, r, s, i, done) : ''}${PR.shot && PR.shot(it.id, i) ? `<img class="pr-thumb" src="${esc(PR.shot(it.id, i))}" alt="Picture of step ${i + 1}" title="Click to enlarge" data-pr="zoom:${i}">` : ''}
           <div class="pr-sa">${s.go ? `<ui5-button design="Emphasized" icon="navigation-right-arrow" icon-end data-pr="go:${i}">Take Me There</ui5-button>` : ''}
-          ${!done && (s.manual || !s.ok || s.optional) ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">Mark as Done</ui5-button>` : ''}
+          ${!done && !(s.ask && !s.optional) && (s.manual || !s.ok || s.optional) ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">${s.ask ? 'Skip' : 'Mark as Done'}</ui5-button>` : ''}
           ${PR.isStar ? `<ui5-button design="Transparent" icon="${PR.isStar(it.id, i) ? 'favorite' : 'unfavorite'}" tooltip="Mark this step as important" data-pr="star:${i}">${PR.isStar(it.id, i) ? 'Important' : 'Star'}</ui5-button>` : ''}</div>
           <div class="pr-nav">${i > 0 ? `<a data-pr="open:${i - 1}">‹ Previous step</a>` : '<span></span>'}${i < steps.length - 1 ? `<a data-pr="open:${i + 1}">Next step ›</a>` : ''}</div>
           ${PR.isStar ? '<div class="pr-hlhint">Select words in the step text, then choose <b>Highlight</b>. <a href="#/practice/highlights">My Highlights</a></div>' : ''}</div>` : ''}</li>`;
@@ -266,7 +284,7 @@
         <ui5-button design="Transparent" icon="reset" tooltip="Reset this item" data-pr="reset"></ui5-button>
         ${r.st === 'done' ? '<ui5-button design="Transparent" icon="decline" tooltip="Close this item" data-pr="leave"></ui5-button>' : ''}</div>
       <div class="pr-sync small muted">${window.PRS ? PRS.statusText() : ''}</div>`;
-    if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; if (PR.marksIn) PR.marksIn(panel); }
+    if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; panel.querySelectorAll('.pr-askin').forEach(f => { const v = typed[`${id}|${f.dataset.i}`]; if (v) f.value = v; }); if (PR.marksIn) PR.marksIn(panel); }
   };
   PR.forceDraw = () => { lastHtml = ''; PR.draw(); };
   setInterval(() => { if (PR.P.active && !document.hidden) PR.check(); }, 2000);

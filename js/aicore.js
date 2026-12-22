@@ -46,6 +46,11 @@
     if (seg[2] === 'deployments' && seg[3] && seg[1] === 'lm') {
       const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return [404, { error: { message: `Deployment ${seg[3]} not found in resource group ${rg}` } }];
       if (method === 'GET') return [200, depOut(d)];
+      // a new configuration for the same deployment ID and URL, for example another model version (SAP Help "Model Lifecycle")
+      if (method === 'PATCH' && body.configurationId) { const c = ai().configs.find(x => x.id === body.configurationId && x.rg === rg); if (!c) return [404, { error: { message: `Configuration ${body.configurationId} not found in resource group ${rg}` } }];
+        const cur = ai().configs.find(x => x.id === d.config) || {}; if (cur.scenario && (cur.scenario !== c.scenario || cur.executable !== c.executable)) return [400, { error: { message: 'The new configuration must use the same scenario and executable as the deployment' } }];
+        if (!['PENDING', 'RUNNING', 'DEAD'].includes(d.status)) return [409, { error: { message: `Deployment is ${d.status} and cannot be updated` } }];
+        LP.ml.updateDep(d, c); save(); return [202, { id: d.id, message: 'Deployment modification scheduled', targetStatus: d.target }]; }
       if (method === 'PATCH') { delete d.ollama; d.target = body.targetStatus || 'STOPPED'; d.status = 'STOPPING'; save(); later(1500, () => { d.status = 'STOPPED'; }); return [202, { id: d.id, message: 'Deployment modification scheduled', targetStatus: d.target }]; }
       if (method === 'DELETE') { if (d.status !== 'STOPPED') return [412, { error: { message: 'Stop the deployment before deleting it' } }]; ai().deployments = ai().deployments.filter(x => x !== d); save(); return [202, { id: d.id, message: 'Deletion scheduled' }]; }
     }

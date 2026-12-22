@@ -5311,6 +5311,147 @@ test('practice: challenges prompt engineering (leave policy scope, few-shot clas
   r = await prog('chal-pe-models'); await h.expect(r.st === 'done', 'P5 done: ' + JSON.stringify(r));
 });
 
+/* helpers for the goal-only challenges: progress of an item, start it, and the Prompt Editor of the selected resource group */
+const chalKit = (h, p) => {
+  const k = {
+    prog: id => p.evaluate(id => { const r = PR.P.items[id] || {}; return { st: r.st, done: Object.keys(r.done || {}).map(Number).sort((a, b) => a - b) }; }, id),
+    start: async id => { await h.go('#/practice/item/' + id); await h.btn('Start'); await h.wait(700); },
+    steps: async (id, want, msg) => { await p.evaluate(() => PR.check()); await h.wait(150); const r = await k.prog(id); await h.expect(r.done.join() === want, `${msg}: ${r.done}, wanted ${want}`); },
+    done: async id => { await p.evaluate(() => PR.check()); await h.wait(150); const r = await k.prog(id); await h.expect(r.st === 'done', `${id} done: ${JSON.stringify(r)}, open: ${r.st === 'done' ? '' : await prOpen(p, id)}`); },
+    // type an answer into the question of the open step (the panel shows it when the step is the current one)
+    ask: async (id, i, v) => { await p.evaluate(([id, i]) => { PR.P.items[id].openStep = i; PR.forceDraw(); }, [id, i]); await h.wait(250); await p.locator(`.pr-askin[data-i="${i}"] input`).fill(v); await p.locator(`[data-pr="ask:${i}"]`).click(); await h.wait(350); return (await p.locator('.pr-askbad').count()) ? p.locator('.pr-askbad').first().innerText() : ''; },
+    setEd: async (blocks, modelId) => { await h.go('#/launchpad/prompt-editor'); await h.wait(500);
+      await p.evaluate(([bs, mid]) => { const e = S.ai.pe[S.ai.conn + '/' + S.ai.rg]; e.blocks = bs.map(([role, content]) => ({ role, content, files: [] })); e.stream = false; if (mid) e.model = model(mid).key; save(); render(); }, [blocks, modelId || null]); await h.wait(500); },
+    run: async vars => { if (vars) { await p.evaluate(vs => { const e = S.ai.pe[S.ai.conn + '/' + S.ai.rg]; Object.entries(vs).forEach(([k, v]) => { e.vars[k] = Object.assign(e.vars[k] || {}, { cur: v }); }); save(); render(); }, vars); await h.wait(300); }
+      await p.locator('.pe-run').click(); for (let i = 0; i < 40; i++) { await h.wait(200); if (!(await p.locator('.pe-run').evaluate(b => b.disabled))) break; } await h.wait(300); },
+    resp: () => p.evaluate(() => (S.ai.pe[S.ai.conn + '/' + S.ai.rg].resp || {}).text || ''),
+    saveAs: async (name, version = '1.0.0', scenario = 'foundation-models') => { await p.locator('.pe-save').click(); await h.wait(500);
+      for (const [n, v] of [['scenario', scenario], ['name', name], ['version', version]]) { const i = h.dlg().locator(`ui5-combobox[name="${n}"] input`); await i.fill(v); await i.press('Enter'); await h.wait(300); }
+      await h.ok('Save'); await h.wait(500); },
+    // create a configuration in the wizard, then its deployment; returns the configuration id
+    config: async (name, scenario, executable, params) => { await h.go('#/launchpad/configs'); await h.wait(400); await p.locator('ui5-button.ml-create').click(); await h.wait(500);
+      const pick = async (sel, v) => { await p.locator(sel).filter({ visible: true }).first().click(); await h.wait(300); await p.locator(`ui5-option[value="${v}"]`).filter({ visible: true }).first().click(); await h.wait(400); }; await mlFill(h, p, '.ml-cname', name); await pick('.ml-csc', scenario); await pick('.ml-cex', executable); await h.btn('Next'); await h.wait(400);
+      for (const [n, v] of Object.entries(params || {})) await mlFill(h, p, `[data-p="${n}"]`, v);
+      await h.btn('Next'); await h.wait(300); await h.btn('Review'); await h.wait(300); await h.btn('Create'); await h.wait(800); return p.evaluate(() => location.hash.split('/').pop()); },
+    rush: async () => { for (let i = 0; i < 3; i++) { await mlRush(p); await h.wait(1300); } },
+  };
+  return k;
+};
+
+test('practice: challenges generative AI hub (team resource group, own orchestration deployment with a model restriction, retiring model version, usage and budget)', async (h, p) => {
+  await h.fresh('#/practice/area/models'); await h.has('G1 · A resource group for your team'); await h.has('G4 · Read what your AI usage costs, and get warned in time');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  const k = chalKit(h, p);
+  // G1: the resource group with its label, then select it
+  await k.start('chal-gh-rg');
+  await h.go('#/launchpad/rgs'); await h.wait(500); await p.locator('.aa-add').first().click(); await h.wait(400);
+  await h.dlg().locator('[data-f="id"] input').fill('hr-genai'); await h.dlg().locator('.aa-ladd').click(); await h.wait(300);
+  await h.dlg().locator('.aa-lk input').first().fill('team'); await h.dlg().locator('.aa-lk input').first().press('Tab'); await h.dlg().locator('.aa-lv input').first().fill('hr'); await h.ok('Create'); await h.wait(300);
+  await k.steps('chal-gh-rg', '1', 'the label counts at once, provisioning does not');
+  await h.wait(4800); await k.steps('chal-gh-rg', '0,1', 'resource group provisioned');
+  await h.go('#/launchpad/workspaces'); await h.wait(500); await p.locator('.lp-tile.rg', { has: p.locator('.t', { hasText: /^hr-genai$/ }) }).click(); await h.wait(600);
+  await k.done('chal-gh-rg');
+  // G2: a bad filter makes the deployment dead; the allow list lets two models through
+  await k.start('chal-gh-orch');
+  await k.config('hr-orchestration', 'orchestration', 'orchestration', { modelFilterList: 'gpt-4o-mini', modelFilterListType: 'allow' });
+  await h.btn('Create Deployment'); await h.wait(500); for (let i = 0; i < 3 && await p.locator('ui5-button.op-wnext', { hasText: /Next|Review/ }).count(); i++) { await p.locator('ui5-button.op-wnext').click(); await h.wait(300); } if (await p.locator('ui5-button.op-wnext', { hasText: 'Create' }).count()) await p.locator('ui5-button.op-wnext').click();
+  await k.rush();
+  const bad = await p.evaluate(() => { const d = S.ai.deployments[S.ai.deployments.length - 1]; return [d.status, JSON.stringify(d.err || '')]; });
+  await h.expect(bad[0] === 'DEAD' && /not valid JSON/.test(bad[1]), 'an invalid modelFilterList makes the deployment dead: ' + bad);
+  await k.steps('chal-gh-orch', '', 'the invalid list does not count');
+  await k.config('hr-orchestration', 'orchestration', 'orchestration', { modelFilterList: '[{"modelName": "gpt-4o-mini", "modelVersions": ["2024-07-18"]}, {"modelName": "gemini-2.5-flash", "modelVersions": ["001"]}]', modelFilterListType: 'allow' });
+  await k.steps('chal-gh-orch', '0', 'configuration with the allow list');
+  await h.btn('Create Deployment'); await h.wait(500); for (let i = 0; i < 3 && await p.locator('ui5-button.op-wnext', { hasText: /Next|Review/ }).count(); i++) { await p.locator('ui5-button.op-wnext').click(); await h.wait(300); } if (await p.locator('ui5-button.op-wnext', { hasText: 'Create' }).count()) await p.locator('ui5-button.op-wnext').click();
+  await k.rush(); await k.steps('chal-gh-orch', '0,1', 'deployment running');
+  await k.setEd([['user', 'Give me one tip for a first day at work.']], 'gpt-4o-mini'); await k.run();
+  await k.steps('chal-gh-orch', '0,1,2', 'an allowed model answers: ' + (await k.resp()).slice(0, 80));
+  await k.setEd([['user', 'Give me one tip for a first day at work.']], 'gpt-4o'); await k.run(); await h.expect((await h.dlg().evaluate(d => d.textContent)).includes('Model gpt-4o not supported.'), 'the error dialog names the model'); await h.ok('Close');
+  await k.done('chal-gh-orch');
+  // the restriction holds in Orchestration and through the API as well; default is not restricted
+  const api = await p.evaluate(() => { const a = S.ai; const dep = rg => a.deployments.find(d => d.rg === rg && d.status === 'RUNNING' && (a.configs.find(c => c.id === d.config) || {}).scenario === 'orchestration');
+    const body = m => ({ config: { modules: { prompt_templating: { model: { name: m }, prompt: { template: [{ role: 'user', content: 'Hello there' }] } } } } });
+    return [AIC.orchestrate(body('gpt-4o'), 'hr-genai', 2, dep('hr-genai')), AIC.orchestrate(body('gemini-2.5-flash'), 'hr-genai', 2, dep('hr-genai')), AIC.orchestrate(body('gpt-4o'), 'default', 2, dep('default'))].map(([st, js]) => st + ' ' + ((js.error || {}).message || '')); });
+  await h.expect(api.join('|') === '400 Model gpt-4o not supported.|200 |200 ', 'API answers: ' + api.join('|'));
+  // G3: the start hook adds the bot; find the date, new configuration, update the same deployment
+  await p.evaluate(() => { S.ai.rg = 'default'; save(); });
+  await k.start('chal-gh-retire');
+  const bot = () => p.evaluate(() => { const d = S.ai.deployments.find(x => x.prac === 'helpdesk'); const c = S.ai.configs.find(x => x.id === d.config); return { id: d.id, status: d.status, cfg: c.name, ver: c.params.modelVersion }; });
+  const b0 = await bot(); await h.expect(b0.status === 'RUNNING' && b0.ver === '2024-05-13', 'the bot runs on the old version: ' + JSON.stringify(b0));
+  await h.go('#/launchpad/models'); await h.wait(600); await h.has('GPT-4o');
+  await h.expect(/newer GPT-4o version/.test(await k.ask('chal-gh-retire', 0, '14 April 2027')), 'the date of a newer version is explained');
+  await h.expect(/Not that date/.test(await k.ask('chal-gh-retire', 0, '2026-12-31')), 'a wrong date is refused');
+  await h.expect(!(await k.ask('chal-gh-retire', 0, 'January 14, 2027')), 'the right date'); await k.steps('chal-gh-retire', '0', 'retirement date');
+  const dates = await p.evaluate(() => ['2027-01-14', '14.01.2027', '14 Jan 2027', '01/14/2027', '14/1/27', 'Jan 14 2027'].map(v => PR.items['chal-gh-retire'].steps[0].answer(v)));
+  await h.expect(dates.every(x => x === true), 'usual spellings of the date: ' + dates);
+  await k.config('helpdesk-bot-gpt4o-latest', 'foundation-models', 'azure-openai', { modelName: 'gpt-4o', modelVersion: 'latest' }); await k.steps('chal-gh-retire', '0,1', 'new configuration');
+  await h.go('#/launchpad/deployments/' + b0.id); await h.wait(500); await h.btn('Update'); await h.wait(400); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'helpdesk-bot-gpt4o-latest' }).click(); await h.wait(300); await h.ok('Update'); await h.wait(300);
+  await k.rush(); const b1 = await bot(); await h.expect(b1.id === b0.id && b1.status === 'RUNNING' && b1.ver === 'latest', 'same deployment, new configuration: ' + JSON.stringify(b1));
+  await k.done('chal-gh-retire');
+  // starting again puts the bot back on the old version, without a second one
+  await p.evaluate(() => PR.items['chal-gh-retire'].onStart()); const b2 = await bot();
+  await h.expect(b2.ver === '2024-05-13' && await p.evaluate(() => S.ai.deployments.filter(d => d.prac === 'helpdesk').length + S.ai.configs.filter(c => c.name === 'helpdesk-bot-gpt4o').length) === 2, 'start again resets the bot');
+  // G4: filters, capacity units of the last full month, the top model, budget, estimate
+  await k.start('chal-gh-usage');
+  await h.go('#/cockpit/ga/usage?tab=usage'); await h.wait(500);
+  const said = await p.evaluate(() => S.subaccounts.find(s => s.name === 'AI-Dev').id); const mk = await p.evaluate(() => Cockpit.costMonths()[10].key);
+  await h.go(`#/cockpit/ga/usage?tab=usage&svc=aicore&acct=sa:${said}&month=${mk}`); await h.wait(500); await k.steps('chal-gh-usage', '0', 'usage filtered');
+  const f = await p.evaluate(() => { const l = Cockpit.costLines().find(x => x.t === 'aicore' && x.p === 'extended' && x.sa.name === 'AI-Dev'); const by = {}; const s = Cockpit.aicoreSplit(l, 10); s.forEach(x => { by[x.app] = (by[x.app] || 0) + x.q; }); return { q: l.q[10], est: l.q[11], sum: s.reduce((a, x) => a + x.q, 0), top: Object.entries(by).sort((a, b) => b[1] - a[1]).map(x => x[0]) }; });
+  await h.has(f.q.toFixed(1)); await h.expect(Math.abs(f.sum - f.q) < 0.05, `the split adds up: ${f.sum} of ${f.q}`);
+  await h.expect(/estimate of the current month/.test(await k.ask('chal-gh-usage', 1, String(f.est))), 'the estimate is explained'); await h.expect(!(await k.ask('chal-gh-usage', 1, f.q + ' CU')), 'capacity units');
+  await h.go(`#/cockpit/ga/usage?tab=billing&svc=aicore&acct=sa:${said}&month=${mk}`); await h.wait(500); await p.locator('ui5-table-row', { hasText: 'SAP AI Core' }).locator('ui5-button').last().click(); await h.wait(300); await h.menu('View Details'); await h.wait(400);
+  await h.has('Applications', 'dlg'); await h.has(f.top[0], 'dlg'); await h.has('Instances', 'dlg'); await h.ok('Close');
+  await h.expect(/Not that one/.test(await k.ask('chal-gh-usage', 2, f.top[1])), 'the second model is refused'); await h.expect(!(await k.ask('chal-gh-usage', 2, f.top[0])), 'top model'); await k.steps('chal-gh-usage', '0,1,2', 'both answers');
+  const [dl] = await Promise.all([p.waitForEvent('download'), (async () => { await h.btn('Export'); await h.menu('Export Current Tab'); })()]); const xls = fs.readFileSync(await dl.path(), 'utf8');
+  await h.expect(xls.includes('Application') && xls.includes(f.top[0]) && !xls.includes('hanacloud'), 'the export has the models and keeps the filters');
+  await h.go('#/cockpit/ga/usage?tab=budgets'); await h.wait(500); await h.btn('Create'); await h.fill('name', 'AI Core AI-Dev'); await h.dlg().locator('ui5-radio-button', { hasText: '' }).filter({ visible: true }).nth(1).click(); await h.wait(300);
+  await h.dlg().locator('ui5-checkbox[text="AI-Dev"]').click({ position: { x: 12, y: 12 } }); await h.wait(200); await h.dlg().locator('ui5-checkbox[text="aicore - extended"]').click({ position: { x: 12, y: 12 } }); await h.wait(200);
+  await h.fill('amount', String(Math.ceil(f.q * 1.2))); await h.ok('Create'); await h.wait(500); await k.steps('chal-gh-usage', '0,1,2,3', 'budget');
+  await h.expect(/Convert them/.test(await k.ask('chal-gh-usage', 4, '3.3')), 'GenAI tokens are not capacity units yet'); await h.expect(!(await k.ask('chal-gh-usage', 4, '6.3')), 'estimate');
+  await k.done('chal-gh-usage');
+});
+
+test('practice: challenges prompt registry (template versions and a new revision, template file in a CAP project synced from GitHub)', async (h, p) => {
+  await h.fresh('#/practice/area/orch'); await h.has('R1 · A reply template with variables, versions and a fix'); await h.has('R2 · Prompt templates as files in a CAP project');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  const k = chalKit(h, p); const U = 'Write a short reply to {{?customer}} about this issue: {{?issue}}. Tone: {{?tone}}.';
+  await k.start('chal-reg-versions');
+  await k.setEd([['user', U]], 'gpt-4o-mini'); await p.evaluate(() => { const e = S.ai.pe[S.ai.conn + '/' + S.ai.rg]; e.vars.tone = Object.assign(e.vars.tone || {}, { def: 'friendly', cur: 'friendly' }); save(); render(); }); await h.wait(400);
+  await k.saveAs('support-reply'); await k.steps('chal-reg-versions', '0', 'version 1.0.0 with the default');
+  await p.locator('.pe-addb').first().click(); await h.wait(300);
+  const setV2 = async n => { await p.evaluate(([U, n]) => { const e = S.ai.pe[S.ai.conn + '/' + S.ai.rg]; e.blocks = [{ role: 'system', content: `You answer for the Acme support team. At most ${n} words. End with the next step.`, files: [] }, { role: 'user', content: U, files: [] }]; save(); render(); }, [U, n]); await h.wait(400); };
+  await setV2(80); await k.saveAs('support-reply', '2.0.0'); await k.steps('chal-reg-versions', '0,1', 'version 2.0.0');
+  await setV2(60); await k.saveAs('support-reply', '2.0.0'); await k.steps('chal-reg-versions', '0,1,2', 'a revision of 2.0.0');
+  const t = await p.evaluate(() => S.ai.templates.filter(x => x.name === 'support-reply').map(x => [x.version, x.revs.length].join(':')).sort().join()); await h.expect(t === '1.0.0:1,2.0.0:2', 'versions and revisions: ' + t);
+  await h.go('#/launchpad/prompts'); await h.wait(500); await h.has('support-reply'); if (await p.locator('ui5-dialog[open] ui5-button', { hasText: 'Dismiss' }).count()) { await p.locator('ui5-dialog[open] ui5-checkbox').first().click({ position: { x: 12, y: 12 } }); await p.locator('ui5-dialog[open] ui5-button', { hasText: 'Dismiss' }).click(); await h.wait(300); }
+  await h.expect(/history/.test(await k.ask('chal-reg-versions', 3, 'the first')), 'the first revision is wrong'); await h.expect(!(await k.ask('chal-reg-versions', 3, 'the newest one')), 'the newest revision'); await k.done('chal-reg-versions');
+  // R2: the template file in the CAP project, pushed, onboarded, synced
+  await k.start('chal-reg-git');
+  await h.go('#/bas/manager'); await h.wait(600); const spId = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id); await h.go('#/bas/' + spId); await h.wait(1800);
+  const R = '/home/user/projects/hr-assistant', F = 'prompts/leave-answer.prompttemplate.ai.sap.yaml';
+  const term = async (cmd, cwd = R, w = 700) => { await p.evaluate(([cmd, cwd]) => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), cmd, cwd), [cmd, cwd]); await h.wait(w); };
+  const yaml = await p.evaluate(() => { const t = document.createElement('div'); t.innerHTML = PR.items['chal-reg-git'].hints[2]; return t.querySelector('pre').textContent; });
+  const write = txt => p.evaluate(([f, txt]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, f, txt); save(); }, [R + '/' + F, txt]);
+  await term('cds init hr-assistant', '/home/user/projects', 1500); await write(yaml);
+  for (const c of ['git init', 'git add .', 'git commit -m "HR assistant with prompt template"', 'git remote add origin https://github.com/practice-learner/hr-assistant.git', 'git push -u origin main']) await term(c);
+  await k.steps('chal-reg-git', '0', 'CAP project pushed: ' + await p.evaluate(() => JSON.stringify(Object.entries(S.gh || {}).map(([a, b]) => [a, Object.keys(b.files)]))));
+  const D = () => h.dlg(); const fillIn = async (sel, val) => { await D().locator(sel).locator('input').first().fill(val); await h.wait(120); };
+  await h.go('#/launchpad/git'); await h.wait(400); await h.btn('Add'); await h.wait(300);
+  await fillIn('[data-f="url"]', 'https://github.com/practice-learner/hr-assistant'); await fillIn('[data-f="name"]', 'hr-assistant'); await fillIn('[data-f="user"]', 'practice-learner'); await fillIn('[data-f="tok"]', 'ghp_longtoken123'); await D().locator('ui5-button.ok').click(); await h.wait(400);
+  await p.evaluate(() => { const r = S.ai.gitRepos.find(x => x.name === 'hr-assistant'); r.created = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500); await k.steps('chal-reg-git', '0,1', 'repository onboarded');
+  await h.go('#/launchpad/apps'); await h.wait(400); await h.btn('Create'); await h.wait(300);
+  await fillIn('[data-f="name"]', 'hr-assistant-prompts'); await D().locator('ui5-select[data-f="repo"]').click(); await h.wait(300); await p.locator('ui5-option', { hasText: 'practice-learner/hr-assistant' }).filter({ visible: true }).click(); await h.wait(300);
+  await fillIn('[data-f="path"]', 'prompts'); await D().locator('ui5-button.ok').click(); await h.wait(300);
+  const sync = async () => { await p.evaluate(() => { const ap = S.ai.apps.find(x => x.name === 'hr-assistant-prompts'); ap.syncing = new Date(Date.now() - 9000).toISOString(); save(); }); await h.wait(1500); };
+  await sync(); await k.steps('chal-reg-git', '0,1,2', 'application synced');
+  await write(yaml.replace('version: 1.0.0', 'version: 1.1.0').replace('at most three sentences', 'at most two sentences')); for (const c of ['git add .', 'git commit -m "leave-answer 1.1.0: shorter"', 'git push']) await term(c);
+  await sync(); await k.steps('chal-reg-git', '0,1,2,3', 'version 1.1.0 through Git');
+  await h.go('#/launchpad/prompts'); await h.wait(500); await h.has('leave-answer'); await h.has('declarative');
+  await h.go('#/launchpad/prompt-editor'); await h.wait(500); await p.locator('.pe-more').click(); await h.wait(300); await h.menu('Select template'); await h.wait(300); if (await p.locator('ui5-dialog[open] ui5-button', { hasText: 'Continue' }).count()) { await h.ok('Continue'); await h.wait(400); }
+  await p.locator('ui5-dialog[open] tr[data-tid]', { hasText: 'leave-answer' }).filter({ hasText: '1.1.0' }).first().click(); await h.wait(500);
+  await k.run({ question: 'When do I need a medical certificate?' }); const a = await k.resp(); await h.expect(/certificate/i.test(a), 'answer from the policy: ' + a.slice(0, 200));
+  await k.done('chal-reg-git');
+});
+
 /* SHOTS=1 node tests/flows.js <filter>: one picture per practice step, taken when the step turns done (the screen right
    after the learner's action), clipped to the app without the practice panel. Writes img/steps/<slug>/<n>.jpg and merges
    js/pr-shots.js. Tutorials with a hand-made recipe in tools/capture-steps.js keep their pictures. */
