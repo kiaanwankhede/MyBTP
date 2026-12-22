@@ -53,6 +53,19 @@
     mail: { re: /^We will send the next update to (?<m>\S+)\.$/, en: x => `We will send the next update to ${x.m}.`, de: x => `Die nächste Nachricht senden wir an ${x.m}.`, es: x => `Enviaremos la próxima actualización a ${x.m}.`, fr: x => `Nous enverrons la prochaine mise à jour à ${x.m}.`, hi: x => `अगली सूचना हम ${x.m} पर भेजेंगे।` },
     bye: { re: /^Kind regards,$/, en: () => 'Kind regards,', de: () => 'Mit freundlichen Grüßen', es: () => 'Atentamente,', fr: () => 'Cordialement,', hi: () => 'सादर,' },
     team: { re: /^Your support team$/, en: () => 'Your support team', de: () => 'Ihr Support-Team', es: () => 'Su equipo de soporte', fr: () => 'Votre équipe de support', hi: () => 'आपकी सहायता टीम' } };
+  // tickets of an IT help desk: what is wrong, and what happens next
+  const fixed = (en, de, es, fr, hi) => ({ re: new RegExp(`^${en.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), en: () => en, de: () => de, es: () => es, fr: () => fr, hi: () => hi });
+  Object.assign(S, {
+    noise: fixed('We are sorry that your laptop is so loud.', 'Es tut uns leid, dass Ihr Laptop so laut ist.', 'Lamentamos que su portátil haga tanto ruido.', 'Nous sommes désolés que votre ordinateur portable soit si bruyant.', 'हमें खेद है कि आपका लैपटॉप इतनी आवाज़ कर रहा है।'),
+    doNoise: fixed('Please keep the air vents free and restart it; if it is still loud tomorrow, bring it to the help desk and we will replace the fan.', 'Bitte halten Sie die Lüftungsschlitze frei und starten Sie ihn neu; ist er morgen noch laut, bringen Sie ihn zum Helpdesk, und wir tauschen den Lüfter.', 'Mantenga libres las rejillas de ventilación y reinícielo; si mañana sigue haciendo ruido, llévelo a la mesa de ayuda y cambiaremos el ventilador.', 'Veuillez dégager les grilles d’aération et le redémarrer ; s’il est encore bruyant demain, apportez-le au service d’assistance et nous remplacerons le ventilateur.', 'कृपया हवा के छेद खुले रखें और उसे फिर से चालू करें; अगर कल भी आवाज़ आए, तो उसे हेल्पडेस्क पर ले आएँ और हम पंखा बदल देंगे।'),
+    printer: fixed('We are sorry that the printer does not work properly.', 'Es tut uns leid, dass der Drucker nicht richtig funktioniert.', 'Lamentamos que la impresora no funcione bien.', 'Nous sommes désolés que l’imprimante ne fonctionne pas correctement.', 'हमें खेद है कि प्रिंटर ठीक से काम नहीं कर रहा है।'),
+    doPrinter: fixed('A technician will check the printer today; until then, please use another printer on your floor.', 'Ein Techniker prüft den Drucker heute; bitte nutzen Sie bis dahin einen anderen Drucker auf Ihrer Etage.', 'Un técnico revisará la impresora hoy; hasta entonces, utilice otra impresora de su planta.', 'Un technicien vérifiera l’imprimante aujourd’hui ; d’ici là, veuillez utiliser une autre imprimante de votre étage.', 'एक तकनीशियन आज प्रिंटर की जाँच करेगा; तब तक कृपया अपनी मंज़िल का कोई दूसरा प्रिंटर इस्तेमाल करें।'),
+    network: fixed('We are sorry that your connection does not work.', 'Es tut uns leid, dass Ihre Verbindung nicht funktioniert.', 'Lamentamos que su conexión no funcione.', 'Nous sommes désolés que votre connexion ne fonctionne pas.', 'हमें खेद है कि आपका कनेक्शन काम नहीं कर रहा है।'),
+    doNetwork: fixed('Please restart the VPN client and sign in again; if that does not help, reply with the error message and we will call you today.', 'Bitte starten Sie den VPN-Client neu und melden Sie sich wieder an; hilft das nicht, schicken Sie uns die Fehlermeldung, und wir rufen Sie heute an.', 'Reinicie el cliente VPN e inicie sesión de nuevo; si no funciona, envíenos el mensaje de error y le llamaremos hoy.', 'Veuillez redémarrer le client VPN et vous reconnecter ; si cela ne suffit pas, envoyez-nous le message d’erreur et nous vous appellerons aujourd’hui.', 'कृपया VPN क्लाइंट फिर से चालू करके दोबारा साइन इन करें; इससे मदद न मिले तो हमें त्रुटि संदेश भेजें और हम आज ही आपको फ़ोन करेंगे।'),
+    device: fixed('We are sorry that your device is broken.', 'Es tut uns leid, dass Ihr Gerät defekt ist.', 'Lamentamos que su dispositivo esté averiado.', 'Nous sommes désolés que votre appareil soit en panne.', 'हमें खेद है कि आपका डिवाइस ख़राब हो गया है।'),
+    doDevice: fixed('Please bring it to the help desk; you will get a replacement device on the same day.', 'Bitte bringen Sie es zum Helpdesk; Sie erhalten noch am selben Tag ein Ersatzgerät.', 'Llévelo a la mesa de ayuda; recibirá un dispositivo de reemplazo el mismo día.', 'Veuillez l’apporter au service d’assistance ; vous recevrez un appareil de remplacement le jour même.', 'कृपया उसे हेल्पडेस्क पर ले आएँ; आपको उसी दिन बदले में दूसरा डिवाइस मिलेगा।') });
+  const DESK = /\b(?:help ?desk|service desk|IT (?:support|team|department|service))\b/i;
+  const ITK = [['noise', /\b(?:fan|noisy|noise|loud|overheat\w*)\b/i, 'doNoise'], ['printer', /\bprint(?:er|ers|s|ing)?\b/i, 'doPrinter'], ['network', /\b(?:vpn|wi-?fi|wlan|network|internet)\b/i, 'doNetwork'], ['device', /\b(?:broken|cracked|defect\w*|smashed)\b/i, 'doDevice']];
   const say = (k, l, x) => (S[k][l] || S[k].en)(x || {});
 
   // name, email, order number and order date in a customer message (masked values stay as they are)
@@ -61,7 +74,7 @@
     not: /\b(?:sentiment|classif\w+|categor\w+|summar\w+|extract|translate|json|label|urgency)\b/i };
   F.caseOf = text => {
     const t = String(text || ''); const mon = MON.en.join('|');
-    const n = (t.match(/\bMASKED_PERSON(?:_\d+)?\b/) || [])[0] || F.person(t) || (t.match(/\b(?:[Rr]egards|[Tt]hanks|[Tt]hank you|[Ss]incerely|[Gg]rüßen),?\s+([A-Z][a-z]+(?: [A-Z][a-zäöüß'-]+){1,2})\b/) || [])[1];
+    const n = (t.match(/\bMASKED_PERSON(?:_\d+)?\b/) || [])[0] || F.person(t) || (t.match(/\b(?:[Rr]egards|[Tt]hanks|[Tt]hank you|[Ss]incerely|[Gg]rüßen),?\s+([A-Z][a-z]+(?: [A-Z][a-zäöüß'-]+){1,2})\b/) || t.match(/[.!?]\s+(?!(?:Thank|Kind|Best|Many|Yours|Warm) )([A-Z][a-zäöüß'-]+ [A-Z][a-zäöüß'-]+)\s*$/) || [])[1];
     const d1 = t.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${mon})\\b`)); const d2 = t.match(new RegExp(`\\b(${mon})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`));
     const dt = d1 ? { d: +d1[1], m: MON.en.indexOf(d1[2]) } : d2 ? { d: +d2[2], m: MON.en.indexOf(d2[1]) } : null;
     // two requests that are no complaint: a copy of an invoice, another delivery address
@@ -74,16 +87,16 @@
     const s = String(sys || ''); const raw = String(text || ''); const instr = `${s}\n${raw.split('\n')[0].slice(0, 200)}`;
     if (WHO.not.test(instr) || !(WHO.ask.test(instr) || WHO.sys.test(s))) return '';
     const O = window.LP && LP.orch; const src = O && O.detect ? O.detect(raw) : 'en-US'; const en = O && O.toEnglish && !/^en/.test(src) ? O.toEnglish(raw, src) : raw;
-    const c = F.caseOf(en); if (!c.k && !WHO.ask.test(instr)) return '';
+    const c = F.caseOf(en); const it = DESK.test(instr) && (!c.k || (c.k === 'damage' && !/\b(?:order|parcel|deliver\w*|arrived)\b/i.test(en))) ? ITK.find(([, re]) => re.test(en)) : null; if (!c.k && !it && !WHO.ask.test(instr)) return '';
     // "Write a short reply to Anna Schmidt about …" names the customer, too
     if (!c.n) c.n = (en.match(/\b(?:reply|repl(?:y|ies)|answer|respond|response|write|letter|mail)\b[^.\n]{0,20}?\bto\s+((?!The\b|This\b|Customer\b|Our\b|My\b|A\b)\p{Lu}[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+){0,2})/u) || [])[1];
     const want = (instr.match(/\b(?:answer|reply|respond|write)\w*\b[^.\n]{0,40}\bin (english|german|spanish|french|hindi)\b/i) || [])[1];
     const l = want ? { english: 'en', german: 'de', spanish: 'es', french: 'fr', hindi: 'hi' }[want.toLowerCase()] : MON[src.slice(0, 2)] ? src.slice(0, 2) : 'en';
     const noRefund = /\b(?:never|do not|don't)\b[^.\n]{0,20}\bpromise\b[^.\n]{0,20}\brefund/i.test(instr);
-    const ref = c.k === 'late' || c.k === 'damage' ? c.k : c.k === 'billing' || c.k === 'access' ? c.k : 'thanks';
+    const ref = it ? it[0] : c.k === 'late' || c.k === 'damage' ? c.k : c.k === 'billing' || c.k === 'access' ? c.k : 'thanks';
     // a prompt without a system message that doesn't ask for a next step or a solution gets a friendly, but vague promise
     const vague = !s.trim() && !/\b(?:next step|deadline|by when|when (?:it|they) will|what happens|solution|solve|resolv\w+|offer|replacement|refund|action|date)\b/i.test(raw.split('\n')[0].replace(/\b(?:issue|problem|complaint|mail|message|ticket)\s*:[\s\S]*$/i, ''));
-    const act = vague ? 'look' : c.k === 'late' ? 'doLate' : c.k === 'damage' ? 'doDamage' : c.k === 'billing' ? (noRefund ? 'askBilling' : 'doBilling') : c.k === 'access' ? 'doAccess' : c.k === 'copy' ? 'doCopy' : c.k === 'address' ? 'doAddress' : 'doOther';
+    const act = vague ? 'look' : it ? it[2] : c.k === 'late' ? 'doLate' : c.k === 'damage' ? 'doDamage' : c.k === 'billing' ? (noRefund ? 'askBilling' : 'doBilling') : c.k === 'access' ? 'doAccess' : c.k === 'copy' ? 'doCopy' : c.k === 'address' ? 'doAddress' : 'doOther';
     const short = /\b(?:one|two|three|[1-3])(?:\s+(?:or|to)\s+(?:two|three|four|[2-4]))?\s+(?:short\s+)?sentences?\b/i.test(instr);
     const body = [ref === 'thanks' ? '' : 'thanks', ref, act].filter(Boolean).filter((k, i, a) => !(short && /\bone (?:short )?sentence\b/i.test(instr)) || i === a.length - 1).map(k => say(k, l, c));
     if (c.m && !short && (/e-?mail address/i.test(instr) || /\b(?:send|write|reply|answer)\b[^.\n]{0,40}\bto\s+(?:MASKED_EMAIL|[\w.+-]+@)/i.test(en))) body.push(say('mail', l, c));

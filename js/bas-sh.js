@@ -1,8 +1,9 @@
 /* The shell of the terminal in SAP Business Application Studio, a small bash:
    - lists (&&, ||, ;), pipes, $( ) and # comments; NAME=value sets a shell variable, export hands it to programs
+   - if ... then ... elif ... else ... fi and for ... in ... do ... done with break and continue, on one line
    - > and >> write the output of a command into a file, 2>/dev/null drops its error messages
    - the text tools that people put behind a pipe: jq, grep, head, tail, wc, sort, uniq, cut, tr, sed, base64, tee, cat,
-     python3 -m json.tool. They also read files.
+     python3 -m json.tool. They also read files. test and [ ] answer questions about files, texts and numbers.
    A server (cds watch, npm start) keeps running, so its output can't go into a pipe or a file here. */
 'use strict';
 (function () {
@@ -56,13 +57,82 @@
     if (keep.length < w.length) r.cmd = keep.join(' '); return r;
   }
 
+  /* ---------- if and for ---------- */
+  // turns the flat list of parse() into a tree. An if is { op, conds: [[condition, commands], ...], other, rest }, a loop is
+  // { op, name, words, body, rest }; rest is what follows fi and done: a file or the next commands of a pipe
+  const WORD = /^(then|do|elif|else|fi|done)(?=\s|$)\s*/;
+  const bad = w => new Error(w ? `bash: syntax error near unexpected token \`${w}'` : 'bash: syntax error: unexpected end of file');
+  function tree(items) {
+    let i = 0;
+    const word = () => items[i] ? (WORD.exec(items[i].pipe[0]) || [])[1] : undefined;
+    const need = w => { if (word() !== w) throw bad(items[i] ? word() || items[i].pipe[0].split(/\s/)[0] : ''); const [c, ...more] = items[i].pipe; return [c.replace(WORD, ''), more]; };
+    // steps over a word; what stands behind it is the next command
+    const take = w => { const [c, more] = need(w); if (c || more.length) items[i] = { op: ';', pipe: [c, ...more] }; else i++; };
+    const close = w => { const [c, more] = need(w); if (c && !/^[12&]?[<>]/.test(c)) throw bad(c.split(/\s/)[0]); i++; return c ? ['cat ' + c, ...more] : more; };
+    function list(ends) {
+      const out = [];
+      while (i < items.length) {
+        const w = word(); if (ends.includes(w)) return out; if (w) throw bad(w);
+        const { op, pipe: [c, ...more] } = items[i]; const k = /^(if|for|while|until|case)\s+([\s\S]*)$/.exec(c); if (!k) { out.push(items[i++]); continue; }
+        if (k[1] === 'if') {
+          items[i] = { op: ';', pipe: [k[2], ...more] }; const n = { op, conds: [], other: [] }; let w2;
+          do { const cond = list(['then']); take('then'); n.conds.push([cond, list(['elif', 'else', 'fi'])]); w2 = word(); if (w2 !== 'fi') take(w2); } while (w2 === 'elif');
+          if (w2 === 'else') n.other = list(['fi']);
+          n.rest = close('fi'); out.push(n);
+        } else if (k[1] === 'for') {
+          const m = /^([A-Za-z_]\w*)\s+in(?:\s+([\s\S]*))?$/.exec(k[2]); if (!m || more.length) throw bad(more.length ? '|' : k[2].split(/\s/)[1]);
+          i++; take('do'); const body = list(['done']); out.push({ op, name: m[1], words: m[2] || '', body, rest: close('done') });
+        } else throw new Error(`bash: ${k[1]} is not part of this terminal. It knows for, for example: for i in {1..5}; do echo $i; done`);
+      }
+      if (ends.length) throw bad(''); return out;
+    }
+    return list([]);
+  }
+  const range = (a, b, by = 1) => { const l = []; for (let x = a; a <= b ? x <= b : x >= b; x += a <= b ? Math.abs(by) || 1 : -(Math.abs(by) || 1)) l.push(String(x)); return l; };
+  // {1..5} and {a,b} in a word
+  const braces = w => { const m = /^([\s\S]*?)\{(?:(-?\d+)\.\.(-?\d+)|([^{},]*(?:,[^{},]*)+))\}([\s\S]*)$/.exec(w); if (!m) return [w]; return (m[4] !== undefined ? m[4].split(',') : range(+m[2], +m[3])).flatMap(x => braces(m[5]).map(y => m[1] + x + y)); };
+  // *.json: the files that match; a pattern without a match stays as it is
+  const files = (sp, t, w) => { if (!/[*?]/.test(w)) return [w]; const at = w.lastIndexOf('/') + 1; const rx = new RegExp('^' + w.slice(at).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$'); const l = FS.list(sp, FS.resolve(t.cwd, w.slice(0, at) || '.')).map(([n]) => n).filter(n => n[0] !== '.' && rx.test(n)); return l.length ? l.map(n => w.slice(0, at) + n) : [w]; };
+  function loopWords(sp, t, s, done) {
+    const fill = l => done(l.flatMap(braces).flatMap(w => files(sp, t, w)));
+    if (s.includes('$(')) return one(sp, t, 'echo ' + s, null, true, (ok, text) => fill(String(text || '').split(/\s+/).filter(Boolean)));
+    return fill(T.args(s, Object.assign({ HOME: '/home/user', USER: 'user', PWD: t.cwd }, t.env || {}, t.vars || {})));
+  }
+
   /* ---------- running ---------- */
   T.sh = (sp, t, line, done = () => {}) => {
     const items = parse(String(line)); const syntax = items.find((x, n) => x.pipe.some(c => !c) && !(items.length === 1 && x.pipe.length === 1) && !(n === items.length - 1 && x.op === ';'));
-    if (syntax) { T.print(sp, t, `bash: syntax error near unexpected token \`${syntax.pipe.length > 1 ? '|' : syntax.op || (items[1] || {}).op || 'newline'}'`, 'err'); return done(false); }
-    const next = ok => { const it = items.shift(); if (!it) return done(ok); if ((it.op === '&&' && ok === false) || (it.op === '||' && ok !== false)) return next(ok); return pipe(sp, t, it.pipe, null, false, next); };
-    return next(true);
+    let list = []; try { if (syntax) throw bad(syntax.pipe.length > 1 ? '|' : syntax.op || (items[1] || {}).op || 'newline'); list = tree(items); } catch (e) { T.print(sp, t, e.message, 'err'); return done(false); }
+    // exit ends the command line of a build and closes a terminal
+    const leave = code => { if (!/^-?\d+$/.test(code)) { T.print(sp, t, `bash: exit: ${code}: numeric argument required`, 'err'); code = 2; } if (t.busy === LOOP) t.busy = null; done(!(Number(code) & 255)); if (!sp.ci && T.close) T.close(sp, t); };
+    return run(sp, t, list, false, leave, (ok, text, jump) => { if (jump) T.print(sp, t, `bash: ${jump}: only meaningful in a \`for' loop`, 'err'); return done(ok); });
   };
+  const LOOP = { name: 'bash' };
+  // runs a list of commands; with cap the output goes to done(ok, text, jump) instead of the screen. jump: break or continue ended the list
+  function run(sp, t, list, cap, leave, done) {
+    const todo = list.slice(); let text = '';
+    const next = ok => {
+      const it = todo.shift(); if (!it) return done(ok, text); if ((it.op === '&&' && ok === false) || (it.op === '||' && ok !== false)) return next(ok);
+      const add = (ok2, s, jump) => { text += s || ''; return jump ? done(ok2, text, jump) : next(ok2); };
+      const more = (it.rest || []).length > 0; const hold = cap || more; const fin = more ? (ok2, s, jump) => pipe(sp, t, it.rest, s || '', cap, (ok3, s3) => add(ok3, s3, jump)) : add;
+      if (it.conds) {
+        let o = ''; const end = (ok2, s, jump) => fin(ok2, o + (s || ''), jump);
+        const step = n => n === it.conds.length ? run(sp, t, it.other, hold, leave, end) : run(sp, t, it.conds[n][0], hold, leave, (yes, s) => { o += s || ''; return yes === false ? step(n + 1) : run(sp, t, it.conds[n][1], hold, leave, end); });
+        return step(0);
+      }
+      if (it.name) {
+        return loopWords(sp, t, it.words, l => {
+          let o = ''; let last = true; const mark = t.int || 0; const end = () => { if (t.busy === LOOP) t.busy = null; BAS.refreshTerm && BAS.refreshTerm(sp, t, true); return fin(last, o); };
+          const turn = () => { if ((t.int || 0) !== mark) { last = false; todo.length = 0; return end(); } if (!l.length) return end(); t.busy = t.busy || LOOP; (t.vars = t.vars || {})[it.name] = l.shift();
+            return run(sp, t, it.body, hold, leave, (ok2, s, jump) => { o += s || ''; last = ok2; if (jump === 'break') l.length = 0; setTimeout(turn, 0); }); };
+          return turn();
+        });
+      }
+      if (it.pipe.length === 1) { const ex = /^exit(?:\s+(.+))?$/.exec(it.pipe[0]); if (ex) return leave(ex[1] === undefined ? (ok === false ? 1 : 0) : T.args(ex[1], Object.assign({}, t.env, t.vars))[0]); if (/^(break|continue)$/.test(it.pipe[0])) return done(true, text, it.pipe[0]); }
+      return pipe(sp, t, it.pipe, null, cap, add);
+    };
+    return next(true);
+  }
   // runs a | b | c; with cap the output goes to done(ok, text) instead of the screen
   function pipe(sp, t, parts, stdin, cap, done) {
     const [first, ...rest] = parts; if (!rest.length) return one(sp, t, first, stdin, cap, done);
@@ -117,9 +187,37 @@
     cut: (a, read) => { const { o, pos } = opts(a, ['d', 'f', 'c'], 'cut'); if (!o.f && !o.c) throw new Error('cut: you must specify a list of bytes, characters, or fields'); const want = String(o.f || o.c).split(',').map(x => { const m = /^(\d*)(-?)(\d*)$/.exec(x) || []; return [+(m[1] || 1), m[2] ? +(m[3] || 1e9) : +(m[1] || 1)]; }); const pick = l => l.filter((_, i) => want.some(([x, y]) => i + 1 >= x && i + 1 <= y));
       return res(linesOf(read(pos).map(f => f.s).join('')).map(l => { if (o.c) return pick(l.split('')).join(''); const d = o.d || '\t'; return l.includes(d) ? pick(l.split(d)).join(d) : l; })); },
     tr: (a, read) => { const { o, pos } = opts(a, [], 'tr'); const set = s => String(s || '').replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/(\w)-(\w)/g, (m, x, y) => { let r = ''; for (let c = x.charCodeAt(0); c <= y.charCodeAt(0); c++) r += String.fromCharCode(c); return r; }); const s = read([])[0].s; const x = set(pos[0]); const y = set(pos[1]); if (o.s && !y) return { ok: true, out: [...s].filter((c, i, l) => !x.includes(c) || c !== l[i - 1]).join('') }; return { ok: true, out: [...s].map(c => { const i = x.indexOf(c); return i < 0 ? c : o.d ? '' : y[Math.min(i, y.length - 1)] || ''; }).join('') }; },
-    sed: (a, read) => { const { o, pos } = opts(a, ['e'], 'sed'); const prog = o.e || pos.shift() || ''; const s = /^s(.)((?:\\.|(?!\1).)*)\1((?:\\.|(?!\1).)*)\1([gi]*)$/.exec(prog); const ln = /^(\d+|\$)(?:,(\d+|\$))?([pd])$/.exec(prog); if (!s && !ln) throw new Error(`sed: -e expression #1: this terminal knows s/text/new/g, 3p and 3d, not ${prog}`);
-      const l = linesOf(read(pos).map(f => f.s).join('')); if (s) { const rx = new RegExp(o.E || o.r ? s[2] : s[2].replace(/\\([(){}|+?])|([(){}|+?])/g, (m, e, p) => e || '\\' + p), s[4]); return res(l.map(x => x.replace(rx, s[3].replace(/\$/g, '$$$$').replace(/\\(\d)/g, '$$$1').replace(/(^|[^\\])&/g, '$1$$&')))); }
-      const n = x => x === '$' ? l.length : +x; const from = n(ln[1]); const to = ln[2] ? n(ln[2]) : from; const inR = i => i + 1 >= from && i + 1 <= to; return res(ln[3] === 'd' ? l.filter((_, i) => !inR(i)) : l.flatMap((x, i) => (o.n ? [] : [x]).concat(inR(i) ? [x] : []))); },
+    sed: (a, read, x) => {
+      const o = { prog: [] }; const pos = []; const bad = m => new Error(`sed: -e expression #1, char ${m[0]}: ${m[1]}`);
+      for (let i = 0; i < a.length; i++) { const v = a[i]; if (/^-i|^--in-place/.test(v)) { o.i = true; o.bak = v.replace(/^(?:-i|--in-place=?)/, ''); } else if (/^-[nEr]*e$|^--expression$/.test(v)) { o.prog.push(a[++i] || ''); if (v.includes('n') && v !== '--expression') o.n = true; } else if (/^-[nErs]+$/.test(v)) { if (v.includes('n')) o.n = true; if (/[Er]/.test(v)) o.E = true; } else if (/^-./.test(v)) throw new Error(`sed: invalid option -- '${v.replace(/^-+/, '')}'`); else pos.push(v); }
+      if (!o.prog.length) { if (!pos.length) throw new Error('Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...'); o.prog.push(pos.shift()); }
+      const rx = (r, fl) => { try { return new RegExp(o.E ? r : r.replace(/\\([(){}|+?])|([(){}|+?])/g, (m, e, p) => e || '\\' + p), fl || ''); } catch (e) { throw bad([1, e.message]); } };
+      const src = o.prog.join('\n'); let p = 0; const cmds = []; const till = (d, what) => { let r = ''; for (; p < src.length && src[p] !== d; p++) { if (src[p] === '\\' && p + 1 < src.length) { r += src[p + 1] === d ? d : src[p] + src[p + 1]; p++; } else r += src[p]; } if (src[p] !== d) throw bad([p, what || "unterminated `s' command"]); p++; return r; };
+      const addr = () => { const n = /^\d+/.exec(src.slice(p)); if (n) { p += n[0].length; return { n: +n[0] }; } if (src[p] === '$') { p++; return { last: true }; } if (src[p] === '/') { p++; const r = till('/', 'unterminated address regex'); const i = src[p] === 'I'; if (i) p++; return { re: rx(r, i ? 'i' : '') }; } return null; };
+      const sp1 = () => { while (/[ \t]/.test(src[p] || '')) p++; };
+      while (p < src.length) {
+        if (/[\s;]/.test(src[p])) { p++; continue; }
+        const c = { a: addr() }; sp1(); if (c.a && src[p] === ',') { p++; sp1(); c.b = addr(); if (!c.b) throw bad([p, 'unexpected `,\'']); sp1(); } if (src[p] === '!') { c.not = true; p++; sp1(); }
+        c.k = src[p++]; if (!c.k) throw bad([p, 'missing command']);
+        if (c.k === 's') { const d = src[p++]; const r = till(d); const to = till(d); const fl = /^[gipI\d]*/.exec(src.slice(p))[0]; p += fl.length; c.re = rx(r, (/g/.test(fl) ? 'g' : '') + (/i/i.test(fl) ? 'i' : '')); c.p = /p/.test(fl); c.to = to.replace(/\$/g, '$$$$').replace(/\\n/g, '\n').replace(/\\(\d)/g, '$$$1').replace(/(^|[^\\])&/g, '$1$$&').replace(/\\([&\\])/g, '$1'); }
+        else if (/[aic]/.test(c.k)) { const e = src.indexOf('\n', p); c.t = src.slice(p, e < 0 ? src.length : e).replace(/^\s*\\?/, ''); p = e < 0 ? src.length : e; if (!c.t) throw bad([p, 'expected \\ after `a\', `c\' or `i\'']); }
+        else if (!/[pdq=]/.test(c.k)) throw bad([p, `this terminal knows the commands s, p, d, a, i, c and q, not \`${c.k}'`]);
+        cmds.push(c);
+      }
+      const run = text => {
+        const l = linesOf(text); const out = []; cmds.forEach(c => { c.on = false; }); const is = (q, i, v) => q.n !== undefined ? i + 1 === q.n : q.last ? i === l.length - 1 : q.re.test(v);
+        const hit = (c, i, v) => { if (!c.a) return !c.not; let h; if (!c.b) h = is(c.a, i, v); else if (c.on) { h = true; if (c.b.n !== undefined ? i + 1 >= c.b.n : is(c.b, i, v)) c.on = false; } else { h = is(c.a, i, v); if (h) c.on = !(c.b.n !== undefined && c.b.n <= i + 1); } return h !== !!c.not; };
+        for (let i = 0; i < l.length; i++) {
+          let v = l[i]; let del = false; let stop = false; const after = [];
+          for (const c of cmds) { if (!hit(c, i, v)) continue; if (c.k === 's') { const n = v.replace(c.re, c.to); if (c.p && n !== v) out.push(n); v = n; } else if (c.k === 'p') out.push(v); else if (c.k === '=') out.push(String(i + 1)); else if (c.k === 'd') { del = true; break; } else if (c.k === 'a') after.push(c.t); else if (c.k === 'i') out.push(c.t); else if (c.k === 'c') { out.push(c.t); del = true; break; } else if (c.k === 'q') { stop = true; break; } }
+          if (!del && !o.n) out.push(v); out.push(...after); if (stop) break;
+        }
+        return out;
+      };
+      if (!o.i) return res(run(read(pos).map(f => f.s).join('')));
+      if (!pos.length) throw new Error('sed: no input files');
+      read(pos).forEach(f => { const q = FS.resolve(x.t.cwd, f.n); if (o.bak) FS.write(x.sp, q + o.bak, f.s); FS.write(x.sp, q, res(run(f.s)).out); if (BAS.onSave) BAS.onSave(x.sp, q); }); BAS.refreshTree && BAS.refreshTree(x.sp); return res([]);
+    },
     base64: (a, read) => { const { o, pos } = opts(a, ['w'], 'base64'); const s = read(pos).map(f => f.s).join(''); if (o.d || o.D || o.decode) { const c = s.replace(/\s+/g, ''); const b = c.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, ''); try { return { ok: true, out: decodeURIComponent(escape(atob(b))) }; } catch (e) { throw new Error('base64: invalid input'); } } const e = btoa(unescape(encodeURIComponent(s))); return res(o.w === '0' ? [e] : e.match(/.{1,76}/g) || ['']); },
     tee: (a, read, x) => { const { o, pos } = opts(a, [], 'tee'); const s = read([])[0].s; pos.forEach(f => { const p = FS.resolve(x.t.cwd, f); FS.write(x.sp, p, (o.a ? (x.sp.fs[p] || '') : '') + s); if (BAS.onSave) BAS.onSave(x.sp, p); }); BAS.refreshTree && BAS.refreshTree(x.sp); return { ok: true, out: s }; },
     grep: (a, read, x) => {
@@ -139,6 +237,23 @@
     printf: a => ({ ok: true, out: (() => { let i = 1; const f = String(a[0] || '').replace(/\\n/g, '\n').replace(/\\t/g, '\t'); let s = ''; do { s += f.replace(/%[sd]/g, () => a[i++] === undefined ? '' : a[i - 1]); } while (i < a.length && /%[sd]/.test(f)); return s; })() }),
   };
   TOOLS.less = TOOLS.more = (a, read) => TOOLS.cat(a, read);
+  TOOLS.seq = a => { const n = a.map(Number); if (!n.length || n.some(isNaN)) throw new Error(n.length ? `seq: invalid floating point argument: '${a[n.findIndex(isNaN)]}'` : 'seq: missing operand'); const [from, by, to] = n.length === 1 ? [1, 1, n[0]] : n.length === 2 ? [n[0], 1, n[1]] : n; return res((to - from) * by < 0 ? [] : range(from, to, by)); };
+  TOOLS.date = a => { const d = new Date(); const p = x => String(x).padStart(2, '0'); const V = { Y: d.getFullYear(), m: p(d.getMonth() + 1), d: p(d.getDate()), H: p(d.getHours()), M: p(d.getMinutes()), S: p(d.getSeconds()), s: Math.floor(d / 1000) }; V.F = `${V.Y}-${V.m}-${V.d}`; V.T = `${V.H}:${V.M}:${V.S}`; const f = a.find(x => x[0] === '+'); return res([f ? f.slice(1).replace(/%([YmdHMSsFT])/g, (m, k) => V[k]) : d.toString().replace(/ \(.*$/, '')]); };
+  // test and [ ]: questions about files, texts and numbers; the answer is the exit code
+  const NUM = { '-eq': (x, y) => x === y, '-ne': (x, y) => x !== y, '-lt': (x, y) => x < y, '-le': (x, y) => x <= y, '-gt': (x, y) => x > y, '-ge': (x, y) => x >= y };
+  TOOLS.test = (a, read, x) => {
+    const num = s => { if (!/^-?\d+$/.test(s)) throw new Error(`bash: test: ${s}: integer expression expected`); return +s; };
+    const file = (k, f) => { const p = FS.resolve(x.t.cwd, f); const isF = f !== '' && FS.isFile(x.sp, p); const isD = f !== '' && FS.isDir(x.sp, p); return k === '-f' ? isF : k === '-d' ? isD : k === '-s' ? isF && x.sp.fs[p] !== '' : isF || isD; };
+    const one0 = l => {
+      if (l[0] === '!' && l.length > 1) return !one0(l.slice(1)); if (l.length < 2) return !!l[0];
+      if (l.length === 3 && ['=', '==', '!='].includes(l[1])) return (l[0] === l[2]) === (l[1] !== '!='); if (l.length === 3 && NUM[l[1]]) return NUM[l[1]](num(l[0]), num(l[2]));
+      if (l.length === 2 && l[0] === '-n') return l[1] !== ''; if (l.length === 2 && l[0] === '-z') return l[1] === ''; if (l.length === 2 && /^-[defrswx]$/.test(l[0])) return file(l[0], l[1]);
+      throw new Error(`bash: test: ${l.length === 2 ? `${l[0]}: unary operator expected` : l.length === 3 ? `${l[1]}: binary operator expected` : 'too many arguments'}`);
+    };
+    const split = (l, op) => l.reduce((o, w) => { if (w === op) o.push([]); else o[o.length - 1].push(w); return o; }, [[]]);
+    return { ok: split(a, '-o').some(l => split(l, '-a').every(one0)), out: '' };
+  };
+  ['[', '[['].forEach(k => { TOOLS[k] = (a, read, x) => { if (a[a.length - 1] !== (k === '[' ? ']' : ']]')) throw new Error(`bash: ${k}: missing \`${k === '[' ? ']' : ']]'}'`); return TOOLS.test(a.slice(0, -1), read, x); }; });
   const sortKeys = v => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sortKeys(v[k])])) : v;
 
   /* ---------- jq ---------- */

@@ -16,6 +16,7 @@ Products.home = {
         ${tile('#/joule-studio/develop', 'da', 'Joule Studio (new)', 'Intent-based: describe an agent, then let Joule write requirements, specification, code and tests, and deploy it.')}
         ${tile('#/joule', 'discussion', 'Joule', 'Chat with Joule. It knows a few rules plus any skill or agent you deploy.')}
         ${tile('#/github', 'source-code', 'GitHub (practice)', 'The repositories you push from Business Application Studio: files, commits, branches, webhooks. AI Core and CI/CD read from here.')}
+        ${tile('#/cicd', 'synchronize', 'SAP Continuous Integration and Delivery', 'Jobs that build, test and deploy your project after every push to GitHub. Repositories, credentials, webhooks, stages and logs.')}
       </div>
       <h2>Suggested learning paths</h2>
       <div class="grid2">

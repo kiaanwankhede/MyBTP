@@ -164,7 +164,7 @@
         log(`Deploying "src/gen/${tn}.hdbtable"... ok`);
       }
       const csv = Object.keys(files).find(f => f.startsWith(root + '/') && /\/db\/data\//.test(f) && f.endsWith('/' + e.name.replace(/\.(?=[^.]*$)/, '-') + '.csv'));
-      if (csv) { if (same) run(`DELETE FROM "${schema}"."${tn}"`); const rows = CAP.csv(files[csv]); rows.forEach(r => { const vals = cols.map(f => { const v = r[f.name]; if (v === undefined || v === null || v === '') return 'NULL'; if (f.vec) return `TO_REAL_VECTOR('${v}')`; return /INTEGER|DECIMAL|DOUBLE|BIGINT|SMALLINT|TINYINT/.test(BAS.sqlType(f.type)) ? Number(v) : `'${String(v).replace(/'/g, "''")}'`; }); run(`INSERT INTO "${schema}"."${tn}" VALUES (${vals.join(', ')})`); }); log(`Deploying "src/gen/data/${e.name.replace(/\.(?=[^.]*$)/, '-')}.hdbtabledata"... ok (${rows.length} rows)`); }
+      if (csv) { if (same) run(`DELETE FROM "${schema}"."${tn}"`); const rows = CAP.csv(files[csv]); rows.forEach(r => { const vals = cols.map(f => { const v = r[f.name] === undefined ? CAP.dflt(f) : r[f.name]; if (v === undefined || v === null || v === '') return 'NULL'; if (f.vec) return `TO_REAL_VECTOR('${v}')`; return /INTEGER|DECIMAL|DOUBLE|BIGINT|SMALLINT|TINYINT/.test(BAS.sqlType(f.type)) ? Number(v) : `'${String(v).replace(/'/g, "''")}'`; }); run(`INSERT INTO "${schema}"."${tn}" VALUES (${vals.join(', ')})`); }); log(`Deploying "src/gen/data/${e.name.replace(/\.(?=[^.]*$)/, '-')}.hdbtabledata"... ok (${rows.length} rows)`); }
     });
   }
   BAS.deployHana = (sp, t, root, instName, fin) => {
@@ -186,6 +186,7 @@
 
   /* ---------- MTA deploy (cf deploy) ---------- */
   const yamlBlocks = (y, section) => { const s = y.indexOf('\n' + section + ':'); if (s < 0) return []; const rest = y.slice(s + section.length + 2); const end = rest.search(/\n[A-Za-z_-]+:/); const body = end < 0 ? rest : rest.slice(0, end); return body.split(/\n\s{2}-\s+name:\s*/).slice(1).map(b => { const name = b.split('\n')[0].trim(); const g = k => (new RegExp(`\\n\\s*${k}:\\s*([^\\n]+)`).exec(b) || [])[1]; const req = [...b.matchAll(/requires:[ \t]*\n((?:[ \t]+-[ \t]*name:[ \t]*\S+[^\n]*(?:\n|$))+)/g)].flatMap(m => [...m[1].matchAll(/name:\s*(\S+)/g)].map(x => x[1])); return { name, type: g('type'), path: g('path'), service: g('service'), plan: g('service-plan'), serviceName: g('service-name'), memory: g('memory'), requires: req }; }); };
+  BAS.memMB = s => { const x = /^\s*(\d+(?:\.\d+)?)\s*([MG])B?\s*$/i.exec(String(s || '').replace(/['"]/g, '')); return x ? Math.round(x[1] * (/g/i.test(x[2]) ? 1024 : 1)) : 0; }; // '512M', '1G' in MB
   BAS.findCfApp = host => { const st = BAS.store(); return Object.values(st.cfApps).find(a => a.host === host.split('.')[0]); };
   // the security descriptor of an xsuaa resource: the file of parameters.path merged with parameters.config (config wins)
   function xsDescriptor(meta, name) {
@@ -226,7 +227,7 @@
     mods.forEach(m => {
       const cfName = m.name; const host = slug(`${c.org}-${c.space}-${cfName}`).slice(0, 63);
       steps.push(() => {
-        let ap = space.apps.find(x => x.name === cfName); const mem = parseInt(m.memory || (m.type === 'hdb' ? '256' : '256'), 10) || 256;
+        let ap = space.apps.find(x => x.name === cfName); const mem = BAS.memMB(m.memory) || 256; if (ap && m.memory) ap.mem = mem;
         if (!ap) { ap = { id: guid(), name: cfName, state: 'Stopped', mem, disk: 1024, n: 1, buildpack: 'nodejs_buildpack', created: ts(), env: {}, logs: [], events: [] }; space.apps.push(ap); }
         return `${BAS.store().cfApps[ap.id] ? 'Updating' : 'Creating'} application "${cfName}" from MTA module "${m.name}"...`;
       });

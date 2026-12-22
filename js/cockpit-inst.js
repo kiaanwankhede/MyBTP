@@ -11,7 +11,7 @@
   const ALLCOLS = { subs: ['Application', 'Plan', 'Changed On', 'Subscription Status', 'Labels'], insts: ['Instance', 'Service', 'Plan', 'Runtime Environment', 'Scope', 'Credentials', 'Instance Status', 'Last Operation Status', 'Created On', 'Labels'] };
   const H = (sa, p = '') => C.saH(sa, 'instances' + (p ? '/' + p : ''));
   const ib = (icon, tip, fn, id = '') => `<ui5-button design="Transparent" icon="${icon}" tooltip="${esc(tip)}" ${id ? `id="${id}"` : ''} data-cb="${cb(fn)}"></ui5-button>`;
-  const appUrl = (sa, s) => `https://${sa.subdomain}.${{ 'hana-cloud': 'hana-cloud-tools', sapappstudio: 'eu10cf.applicationstudio', 'alm-ts': 'ts', integrationsuite: 'integrationsuite', identity: 'accounts', 'auditlog-viewer': 'auditlog-viewer' }[s.svc] || s.svc}.cfapps.${sa.region}.hana.ondemand.com`;
+  const appUrl = (sa, s) => `https://${sa.subdomain}.${{ 'hana-cloud': 'hana-cloud-tools', sapappstudio: 'eu10cf.applicationstudio', 'alm-ts': 'ts', 'cicd-app': 'cicd', integrationsuite: 'integrationsuite', identity: 'accounts', 'auditlog-viewer': 'auditlog-viewer' }[s.svc] || s.svc}.cfapps.${sa.region}.hana.ondemand.com`;
   const subTag = s => s.status === 'Subscribed' ? '<ui5-tag design="Positive">Subscribed</ui5-tag>' : s.status === 'Processing' ? '<ui5-tag design="Information"><ui5-icon slot="icon" name="synchronize"></ui5-icon>Processing</ui5-tag>' : s.status === 'Unsubscribing' ? '<ui5-tag design="Information">Unsubscribing</ui5-tag>' : `<ui5-tag design="Negative">${esc(s.status)}</ui5-tag>`;
   const instSt = i => i.status === 'Created' ? ['Usable', 'Positive'] : i.status === 'Creating' ? ['Creating', 'Information'] : i.status === 'Updating' ? ['Updating', 'Information'] : i.status === 'Deleting' ? ['Deleting', 'Information'] : ['Not Usable', 'Negative'];
   const lastOp = i => i.lastOp || (i.status === 'Creating' ? 'Creation in Progress' : i.status === 'Updating' ? 'Update in Progress' : i.status === 'Deleting' ? 'Deletion in Progress' : 'Creation Succeeded');
@@ -75,7 +75,7 @@
     d.onclick = e => { const t = e.target.closest('[data-v]'); if (t) { view = t.dataset.v; draw(); } };
     draw();
   }
-  C.goApp = (sa, s) => { const c = svc(s.svc); if (c.roleNeeded && !C.hasRc(sa, c.roleNeeded)) { go(C.saH(sa, 'noaccess/' + s.svc)); return; } if (c.app) { if (s.svc === 'ai-launchpad') S.ai.sa = sa.id; if (s.svc === 'document-information-extraction' && S.dai) S.dai.sa = sa.id; go(c.app); return; } go(H(sa, 'sub~' + s.svc)); };
+  C.goApp = (sa, s) => { const c = svc(s.svc); if (c.roleNeeded && !C.hasRc(sa, c.roleNeeded)) { go(C.saH(sa, 'noaccess/' + s.svc)); return; } if (c.app) { if (s.svc === 'ai-launchpad') S.ai.sa = sa.id; if (s.svc === 'document-information-extraction' && S.dai) S.dai.sa = sa.id; if (s.svc === 'cicd-app') CICD.open(sa); go(c.app); return; } go(H(sa, 'sub~' + s.svc)); };
   function colsDlg(k) {
     const { d, close } = dialogShell('Columns', 'sm'); const cur = [...U.cols[k]];
     d.innerHTML = `<p class="small">Select the columns to show.</p>${ALLCOLS[k].map(c => `<label class="wzs-chk"><input type="checkbox" value="${esc(c)}" ${cur.includes(c) ? 'checked' : ''} ${c === ALLCOLS[k][0] ? 'disabled' : ''}> ${esc(c)}</label>`).join('')}<ui5-button slot="footer" design="Emphasized" id="isColsOk" data-cb="${cb(() => { U.cols[k] = ALLCOLS[k].filter(c => c === ALLCOLS[k][0] || d.querySelector(`input[value="${c}"]`).checked); close(); render(); })}">OK</ui5-button><ui5-button slot="footer" design="Transparent" data-cb="${cb(close)}">Cancel</ui5-button>`;

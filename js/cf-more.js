@@ -20,12 +20,22 @@
   const appTable = (c, ap, routes) => `name:              ${ap.name}\nrequested state:   ${ap.state === 'Started' ? 'started' : 'stopped'}\nroutes:            ${routes}\nlast uploaded:     ${new Date().toUTCString()}\nstack:             cflinuxfs4\nbuildpacks:\n\tname               version   detect output   buildpack name\n\tnodejs_buildpack   1.8.38    nodejs          nodejs\n\ntype:            web\nsidecars:\ninstances:       1/1\nmemory usage:    ${ap.mem}M\nstart command:   ${ap.cmd || 'npm start'}\n     state     since                  cpu    memory        disk         logging          details\n#0   running   ${new Date().toISOString().slice(0, 19)}Z   0.0%   ${(12 + Math.random() * 8).toFixed(1)}M of ${ap.mem}M   ${(60 + Math.random() * 20).toFixed(1)}M of 1G   0B/s of 16K/s`;
 
   const M = BAS.cfMore = BAS.cfMore || {};
+  // the name of a service in cf marketplace; one catalogue entry can have another name for its application
+  BAS.offerOf = tech => (CATALOG.find(x => x.tech === tech) || {}).offering || tech;
+  BAS.techOf = offer => (CATALOG.find(x => x.offering === offer) || {}).tech || offer;
   M['create-space'] = (sp, t, a, x) => { if (x.needLogin()) return; const { sa } = BAS.cfTarget(sp); const sa2 = sa || (S.subaccounts.find(s => s.cf && s.cf.org === x.c.org)); const n = pos(a, ['-o', '-q'])[0];
     if (!sa2) { x.err('No org targeted, use \'cf target -o ORG\' to target an org.\nFAILED'); return x.fin(false); } if (!n) { x.err('Incorrect Usage: the required argument `SPACE` was not provided\nFAILED'); return x.fin(false); }
     C().cfEnsure && C().cfEnsure(sa2); x.out(`Creating space ${n} in org ${x.c.org} as ${x.c.user}...`);
     if (sa2.cf.spaces.some(s => s.name === n)) { x.out(`Space ${n} already exists\nOK`); return x.fin(); }
     sa2.cf.spaces.push({ id: guid(), name: n, apps: [], members: [{ email: S.me.email, origin: 'sap.ids', roles: ['Space Manager', 'Space Developer'] }], quota: null, routes: [], events: [], created: new Date().toISOString() }); save(); emit('cf', { op: 'create-space', space: n, sa: sa2.name });
     x.out(`OK\n\nAssigning role SpaceManager to user ${x.c.user} in org ${x.c.org} / space ${n} as ${x.c.user}...\nOK\n\nAssigning role SpaceDeveloper to user ${x.c.user} in org ${x.c.org} / space ${n} as ${x.c.user}...\nOK\n\nTIP: Use 'cf target -o "${x.c.org}" -s "${n}"' to target new space`); return x.fin(); };
+  // cf space dev --guid is the way to the GUID that other services ask for (for example the allowed spaces of CI/CD)
+  M.space = (sp, t, a, x) => { if (x.needLogin()) return; const sa = S.subaccounts.find(s => s.cf && s.cf.org === x.c.org); const n = pos(a, [])[0];
+    if (!sa) { x.err('No org targeted, use \'cf target -o ORG\' to target an org.\nFAILED'); return x.fin(false); } if (!n) { x.err('Incorrect Usage: the required argument `SPACE` was not provided\nFAILED'); return x.fin(false); }
+    C().cfEnsure(sa); const s = sa.cf.spaces.find(y => y.name === n); const guidOnly = a.includes('--guid'); if (!guidOnly) x.out(`Getting info for space ${n} in org ${x.c.org} as ${x.c.user}...\n`); if (!s) { x.err(`Space '${n}' not found.\nFAILED`); return x.fin(false); }
+    emit('cf', { op: 'space', name: n, guid: guidOnly }); x.out(guidOnly ? s.id : `name:                      ${s.name}\norg:                       ${x.c.org}\napps:                      ${s.apps.map(y => y.name).join(', ')}\nservices:                  ${sa.insts.filter(i => !i.space || i.space === n).map(i => i.name).join(', ')}\nisolation segment:         \nquota:                     ${s.quota || ''}\nrunning security groups:   dns, public_networks\nstaging security groups:   dns, public_networks`); return x.fin(); };
+  M.org = (sp, t, a, x) => { if (x.needLogin()) return; const n = pos(a, [])[0]; if (!n) { x.err('Incorrect Usage: the required argument `ORG` was not provided\nFAILED'); return x.fin(false); } const sa = S.subaccounts.find(s => s.cf && s.cf.org === n && s.cf.api === x.c.api); const guidOnly = a.includes('--guid');
+    if (!guidOnly) x.out(`Getting info for org ${n} as ${x.c.user}...\n`); if (!sa) { x.err(`Organization '${n}' not found.\nFAILED`); return x.fin(false); } x.out(guidOnly ? sa.cf.orgId : `name:                 ${n}\ndomains:              cfapps.${sa.region}.hana.ondemand.com\nquota:                ${n}\nspaces:               ${sa.cf.spaces.map(s => s.name).join(', ')}\nisolation segments:   `); return x.fin(); };
   M['delete-space'] = (sp, t, a, x) => { if (x.needLogin()) return; const sa = S.subaccounts.find(s => s.cf && s.cf.org === x.c.org); const n = pos(a, ['-o'])[0]; const s = sa && sa.cf.spaces.find(y => y.name === n);
     if (!a.includes('-f')) { x.err(`Really delete the space ${n}? Add -f to confirm (MyBTP's terminal cannot ask yes/no here).\nFAILED`); return x.fin(false); }
     x.out(`Deleting space ${n} in org ${x.c.org} as ${x.c.user}...`); if (!s) { x.out(`Space '${n}' does not exist.\nOK`); return x.fin(); }
@@ -63,15 +73,16 @@
   };
   const streamOut = (sp, t, lines, fin) => { let i = 0; const step = () => { if (i >= lines.length) { t.busy = null; save(); return fin(); } BAS.term.print(sp, t, lines[i++]); setTimeout(step, 60); }; step(); };
 
-  M['create-service'] = M.cs = (sp, t, a, x) => { if (x.needTarget()) return; const { c, sa } = BAS.cfTarget(sp); const [svc, plan, name] = pos(a, ['-c', '-b', '-t']);
+  M['create-service'] = M.cs = (sp, t, a, x) => { if (x.needTarget()) return; const { c, sa } = BAS.cfTarget(sp); const [offer, plan, name] = pos(a, ['-c', '-b', '-t']); const svc = BAS.techOf(offer);
     if (!svc || !plan || !name) { x.err('Incorrect Usage: the required arguments `SERVICE_OFFERING`, `SERVICE_PLAN` and `SERVICE_INSTANCE` were not provided\nFAILED'); return x.fin(false); }
     x.out(`Creating service instance ${name} in org ${c.org} / space ${c.space} as ${c.user}...`);
     if (sa.insts.some(i => i.name === name)) { x.out(`Service instance ${name} already exists\nOK`); return x.fin(); }
-    if (!sa.ents.some(e => e.svc === svc)) { x.err(`Service offering '${svc}' not found.\nFAILED`); return x.fin(false); }
-    if (!sa.ents.some(e => e.svc === svc && e.plan === plan)) { x.err(`The plan ${plan} could not be found for service offering ${svc}.\nFAILED`); return x.fin(false); }
+    if (!sa.ents.some(e => e.svc === svc)) { x.err(`Service offering '${offer}' not found.\nFAILED`); return x.fin(false); }
+    if (!sa.ents.some(e => e.svc === svc && e.plan === plan)) { x.err(`The plan ${plan} could not be found for service offering ${offer}.\nFAILED`); return x.fin(false); }
     let params = null; const cp = flag(a, '-c'); if (cp && cp !== true) { try { params = JSON.parse(cp.startsWith('{') ? cp : (sp.fs[FS.resolve(t.cwd, cp)] || '')); } catch (e) { x.err(`Invalid configuration provided for -c flag. Please provide a valid JSON object or path to a file containing a valid JSON object.\nFAILED`); return x.fin(false); } }
     const inst = { id: guid(), name, svc, plan, env: 'Cloud Foundry', space: c.space, status: 'Created', created: new Date().toISOString(), keys: [], bindings: [], params };
     if (svc === 'xsuaa' && params) { try { XSUAA.apply(sa, inst, params, { org: c.org, space: c.space }); } catch (e) { x.err(`Service broker error: Service broker xsuaa failed with: org.springframework.cloud.servicebroker.exception.ServiceBrokerException: ${e.message}\nFAILED`); return x.fin(false); } }
+    if (svc === 'cicd-app') { const e = CICD.instError(sa, c.space); if (e) { x.err(`Service broker error: ${e}\nFAILED`); return x.fin(false); } }
     sa.insts.push(inst); save(); emit('cf', { op: 'create-service', svc, plan, name, space: c.space });
     x.out(`\nService instance ${name} created.\nOK`); return x.fin(); };
   // new scopes, role templates and role collections of an xsuaa instance: cf update-service <instance> -c xs-security.json
@@ -128,4 +139,6 @@
       catch (e) { log(String(e.message || e)); return { status: 502, headers: { 'content-type': 'text/plain' }, body: `502 Bad Gateway: Registered endpoint failed to handle the request.\n${e.message || e}` }; } }
     log(`${method} ${path}`); const r = await h.handle(method, path, data, headers || {}); emit('cf-app', { app: rec.name, path, status: r.status, body: typeof r.body === 'string' ? r.body.slice(0, 300) : '' }); return r;
   };
+  // a link to an app that runs in MyBTP opens in its web browser (nobody outside knows this host)
+  document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[href^="https://"]'); if (!a || !/\.cfapps\./.test(a.host) || !BAS.findCfApp(a.host)) return; e.preventDefault(); go('#/web?u=' + encodeURIComponent(a.href)); });
 })();

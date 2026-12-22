@@ -36,6 +36,13 @@
 
   /* ---------- data masking: SAP Data Privacy Integration entities (labels as in the launchpad) ---------- */
   const R = (re) => re;
+  // names of people: a title or a common surname, a common first name, after a sign-off or "my name is", or alone at the end of a mail
+  const NAME = "\\p{Lu}[\\p{Ll}'’-]+"; const NOT = '(?!Thank |Kind |Best |Many |Yours |Dear |Warm )'; const NOCO = '(?! (?:Corp|GmbH|AG|Inc|Ltd|LLC|Bank|Hospital|University|Street)\\b)';
+  const PERSON = new RegExp([
+    "\\b(?:(?:Mr|Ms|Mrs|Dr)\\.? )?[A-Z][a-z]+ (?:[A-Z]\\. )?(?:Doe|Smith|Johnson|Schmidt|Müller|Mueller|Sharma|Patel|Kumar|Mehta|Rao|Iyer|Singh|Gupta|Brown|Williams|Garcia|Martin|Fischer|Weber|Wankhede|Nair|Reddy)\\b", '\\b(?:Dr|Mr|Ms|Mrs)\\.? [A-Z][a-z]+\\b',
+    `\\b(?:Fatima|Mei|Jonas|Nina|Omar|Anna|Priya|Amit|Ravi|Lena|Felix|Maria|Carlos|Sofia|Yuki|Chen|Aisha|David|Emma|Laura|Peter|Thomas|Julia|Kofi|Ingrid|Pablo|Elena|Tom|Sara|Sarah|John|Jane) ${NAME}\\b`,
+    `(?<=\\b(?:[Rr]egards|[Tt]hanks|[Tt]hank you|[Cc]heers|[Ss]incerely|[Gg]rüßen?),?\\s+)${NOT}${NAME}(?: ${NAME}){1,2}\\b`, `(?<=\\b(?:[Mm]y name is|I am|I'm|[Tt]his is|Ich bin|[Nn]ame:) )${NOT}${NAME}${NOCO} ${NAME}\\b`,
+    `(?<=[.!?]\\s+)${NOT}${NAME}${NOCO} ${NAME}(?=\\s*$)`].join('|'), 'gu');
   O.MASK = [
     { k: 'profile-credit-card-number', l: 'Credit Card Numbers', ph: 'CREDIT_CARD_NUMBER', re: R(/\b(?:\d{4}[ -]?){3}\d{4}\b/g), d: 'Payment card numbers, such as 4111 1111 1111 1111.' },
     { k: 'profile-driverlicense', l: "Driver's Licenses", ph: 'DRIVERLICENSE', re: R(/\b(?:driver'?s? licen[cs]e(?: number| no\.?)?:?\s*)([A-Z0-9-]{6,14})\b/gi), grp: 1, d: "Driver's license numbers." },
@@ -50,7 +57,7 @@
     { k: 'profile-nationality', l: 'Nationalities', ph: 'NATIONALITY', re: R(/\b(?:Indian|German|French|American|British|Japanese|Chinese|Italian|Spanish|Brazilian|Canadian)\b(?= (?:citizen|national|passport|employee|customer))/g), d: 'Nationalities, such as German citizen.' },
     { k: 'profile-org', l: 'Organizations', ph: 'ORG', re: R(/\b(?:[A-Z][\w&]*(?: [A-Z][\w&]*){0,3} (?:Hospital|Clinic|Bank|Inc\.?|GmbH|AG|Ltd\.?|LLC|Corp\.?|Corporation|Company|Insurance)|ACME Corp|Acme)\b/g), d: 'Companies, hospitals and other organizations.' },
     { k: 'profile-passport', l: 'Passport Numbers', ph: 'PASSPORT', re: R(/\b(?:passport(?: number| no\.?)?:?\s*)([A-Z][0-9]{7,8})\b/gi), grp: 1, d: 'Passport numbers.' },
-    { k: 'profile-person', l: 'Person Names', ph: 'PERSON', re: R(/\b(?:(?:Mr|Ms|Mrs|Dr)\.? )?[A-Z][a-z]+ (?:[A-Z]\. )?(?:Doe|Smith|Johnson|Schmidt|Müller|Mueller|Sharma|Patel|Kumar|Mehta|Rao|Iyer|Singh|Gupta|Brown|Williams|Garcia|Martin|Fischer|Weber|Wankhede|Nair|Reddy)\b|\b(?:Dr|Mr|Ms|Mrs)\.? [A-Z][a-z]+\b/g), d: 'Names of people.' },
+    { k: 'profile-person', l: 'Person Names', ph: 'PERSON', re: PERSON, d: 'Names of people.' },
     { k: 'profile-phone', l: 'Phone Numbers', ph: 'PHONE_NUMBER', re: R(/(?:\+\d{1,3}[ -]?)?(?:\(\d{2,4}\)[ -]?)?\d{2,5}(?:[ -]\d{1,5}){1,4}\b|\+\d{10,13}\b/g), chk: v => v.replace(/\D/g, '').length >= 8, d: 'Phone numbers, such as +49 6227 7 47474.' },
     { k: 'profile-political-group', l: 'Political Parties or Groups', ph: 'POLITICAL_GROUP', re: R(/\b(?:Democrats?|Republicans?|Labour Party|Conservative Party|Green Party|Social Democrats?)\b/g), d: 'Political parties and groups.' },
     { k: 'profile-sapids-public', l: 'Public SAP Accounts', ph: 'SAPIDS_PUBLIC', re: R(/\b[SP]\d{9,10}\b/g), d: 'Public SAP user IDs, such as S0012345678 or P1234567890.' },

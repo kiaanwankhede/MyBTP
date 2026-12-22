@@ -255,7 +255,10 @@
   const VIEW = {}; // per URL: what was shown last (not saved)
   function load(url) {
     let u; try { u = new URL(/^https?:\/\//i.test(url) ? url : 'https://' + url); } catch (e) { return { kind: 'err', msg: 'This site can’t be reached', det: 'ERR_INVALID_URL' }; }
-    const isTok = /\/oauth\/token\/?$/.test(u.pathname);
+    const isTok = /\/oauth\/token\/?$/.test(u.pathname); const shown = (status, b) => typeof b === 'string' ? { kind: 'text', status, body: b } : { kind: 'json', status, body: b };
+    // an app in Cloud Foundry: it answers a moment later; CAP has no index page there
+    const app = /\.cfapps\./.test(u.host) && BAS.findCfApp(u.host);
+    if (app) { BAS.cfRequest(app, 'GET', u.pathname + u.search, null, { accept: 'text/html' }).then(r => { VIEW[url] = shown(r.status, r.body); emit('web-open', { kind: 'app', app: app.name, url: u.href, st: r.status }); if (CTX && CTX.product === 'web' && (CTX.q.u || '') === url) render(); }); return { kind: 'blank' }; }
     const sw = keys().find(k => host(k.j.tenantuiurl) === u.host.toLowerCase() && u.pathname.replace(/\/?$/, '/') === (k.j.swagger || BASE + '/'));
     if (sw) { emit('web-open', { kind: 'swagger', url: u.href }); return { kind: 'swagger', origin: u.origin }; }
     if (isTok) { const c = WB().creds[u.host]; if (!c) return { kind: 'auth', u };
@@ -265,7 +268,7 @@
       return { kind: 'json', status: r.status, body: r.body }; }
     const r = AIC.request({ method: 'GET', url: u.href, headers: {}, via: 'browser' });
     if (!r.status) return { kind: 'err', msg: 'This site can’t be reached', det: (r.error || '').replace(/^getaddrinfo /, '') || 'DNS_PROBE_FINISHED_NXDOMAIN' };
-    return typeof r.body === 'string' ? { kind: 'text', status: r.status, body: r.body } : { kind: 'json', status: r.status, body: r.body };
+    return shown(r.status, r.body);
   }
   function signIn(u) {
     form({ title: 'Sign in', size: 'sm', cls: 'wb-signin', fields: [{ name: 'html', type: 'html', html: `<div class="small">${esc(u.origin)}</div><div class="small muted">Your connection to this site is not private</div>` }, { name: 'user', label: 'Username' }, { name: 'pass', label: 'Password', type: 'password' }], submit: 'Sign in', onSubmit: v => {

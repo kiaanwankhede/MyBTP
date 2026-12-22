@@ -40,7 +40,7 @@
       if (!KNOWN.test(rest) && !types[typeName] && !/^[A-Z]/.test(typeName)) { const [l, c] = lineOf(src, off + m.index + m[0].indexOf(rest)); throw new CdsErr(file, l, c, `No artifact has been found with name “${typeName}”`); }
       const cm = /^(?:sap\.common\.)?(Currency|Country|Language)$/.exec(rest); if (cm) { name = name + '_code'; rest = cm[1] === 'Currency' ? 'String(3)' : cm[1] === 'Country' ? 'String(3)' : 'String(14)'; }
       const f = { name, type: rest, key: !!key, nn }; if (loc) f.localized = true; if (el) { f.a = Object.assign({}, el.a); f.doc = el.doc; }
-      if (def) f.def = def[1].trim().replace(/^'(.*)'$/, '$1');
+      if (def) f.def = def[1].trim().replace(/^#/, '').replace(/^'(.*)'$/, '$1'); // an enum symbol (#open) or a literal
       const as = /^(Association|Composition)\s+(?:to|of)\s+(?:many\s+|one\s+)?([\w.]+)/.exec(rest); if (as) { f.assoc = as[1]; f.target = as[2]; f.many = /\bmany\b/.test(rest); }
       const vec = /^(?:cds\.)?Vector\s*\(\s*(\d+)\s*\)/.exec(rest); if (vec) f.vec = +vec[1];
       out.push(f);
@@ -117,11 +117,13 @@
     const D = {};
     Object.values(M.entities).forEach(e => {
       const csvFile = Object.keys(files).find(f => f.startsWith(root + '/') && /\/(db|srv)\/(data|csv)\//.test(f) && (f.endsWith('/' + e.name.replace(/\.(?=[^.]*$)/, '-') + '.csv') || f.endsWith('/' + e.name.replace(/\./g, '-') + '.csv') || f.endsWith('/' + e.name + '.csv')));
-      D[e.name] = csvFile ? CAP.csv(files[csvFile]).map(r => { const o = {}; e.fields.forEach(f => { if (f.assoc && !f.many) { const fk = f.name + '_' + 'ID'; if (r[fk] !== undefined) o[fk] = /^-?\d+$/.test(r[fk]) ? +r[fk] : r[fk]; } else if (!f.assoc) o[f.name] = r[f.name] !== undefined ? conv(f, r[f.name]) : (f.def !== undefined ? conv(f, f.def) : null); }); if (e.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); return o; }) : [];
+      D[e.name] = csvFile ? CAP.csv(files[csvFile]).map(r => { const o = {}; e.fields.forEach(f => { if (f.assoc && !f.many) { const fk = f.name + '_' + 'ID'; if (r[fk] !== undefined) o[fk] = /^-?\d+$/.test(r[fk]) ? +r[fk] : r[fk]; } else if (!f.assoc) o[f.name] = r[f.name] !== undefined ? conv(f, r[f.name]) : dflt(f); }); if (e.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); return o; }) : [];
       D[e.name]._csv = csvFile || null;
     });
     return D;
   };
+  // the default value of an element, and all columns of a table
+  const dflt = CAP.dflt = f => f.def === undefined ? null : conv(f, /^\$now$/i.test(f.def) ? new Date().toISOString() : f.def);
   CAP.columns = e => e.fields.filter(f => !f.many).map(f => f.assoc ? { name: f.name + '_ID', type: 'UUID', fk: f } : f);
 
   /* ---------- queries (cds.ql subset) ---------- */
@@ -160,7 +162,7 @@
       return q._one ? (out[0] || null) : out;
     }
     if (q.kind === 'INSERT' || q.kind === 'UPSERT') {
-      (q._entries || []).forEach(e => { const o = {}; ent.fields.forEach(f => { if (!f.assoc) o[f.name] = e[f.name] !== undefined ? e[f.name] : f.def !== undefined ? conv(f, f.def) : null; }); if (ent.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); if (ent.fields.some(f => f.name === 'createdAt')) { o.createdAt = o.modifiedAt = new Date().toISOString(); o.createdBy = o.modifiedBy = user || 'anonymous'; }
+      (q._entries || []).forEach(e => { const o = {}; ent.fields.forEach(f => { if (!f.assoc) o[f.name] = e[f.name] !== undefined ? e[f.name] : dflt(f); }); if (ent.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); if (ent.fields.some(f => f.name === 'createdAt')) { o.createdAt = o.modifiedAt = new Date().toISOString(); o.createdBy = o.modifiedBy = user || 'anonymous'; }
         const k = CAP.keyOf(ent); const ex = rows.findIndex(r => String(r[k]) === String(o[k]));
         if (ex >= 0) { if (q.kind === 'INSERT') throw Object.assign(new Error('Entity already exists'), { code: 400 }); rows[ex] = Object.assign(rows[ex], e); } else rows.push(o); });
       return { affectedRows: (q._entries || []).length };
@@ -230,7 +232,7 @@
     if (q.kind === 'INSERT' || q.kind === 'UPSERT') {
       const key = CAP.keyOf(ent); let n = 0;
       (q._entries || []).forEach(e0 => { const e = Object.assign({}, e0); if (cols.some(c => c.name === 'ID' && c.type === 'UUID') && !e.ID) e.ID = guid(); if (cols.some(c => c.name === 'createdAt')) { e.createdAt = e.modifiedAt = new Date().toISOString(); e.createdBy = e.modifiedBy = srv.user || 'anonymous'; }
-        cols.forEach(c => { if (e[c.name] === undefined && c.def !== undefined) e[c.name] = conv(c, c.def); });
+        cols.forEach(c => { if (e[c.name] === undefined && c.def !== undefined) e[c.name] = dflt(c); });
         if (q.kind === 'UPSERT') runSql(srv, `DELETE FROM ${T} WHERE ${col(key)} = ${CAP.lit(e[key])}`);
         runSql(srv, `INSERT INTO ${T} (${cols.map(c => col(c.name)).join(', ')}) VALUES (${cols.map(c => CAP.lit(e[c.name], c)).join(', ')})`); n++; });
       return { affectedRows: n };
@@ -316,7 +318,7 @@
         if (st !== 200) { const e = [].concat(data.error || data).pop(); throw Object.assign(new Error(`Request failed with status code ${st}.\nError message: ${/^\d+ - /.test(e.message) ? e.message : `${e.code || st} - ${e.location || 'Request'}: ${e.message}`}`), { status: st, cause: { response: { status: st, data } } }); }
         const inter = data.intermediate_results || {}; const g = AIC.lastGround;
         if (inter.grounding && g) srv.log(`[ai-sdk] grounding: ${g.n} chunk(s) retrieved for "${g.q.slice(0, 60)}" from ${g.docs.join(', ') || 'no document'} (resource group ${rg})`);
-        (srv.trace || { ai: [] }).ai.push({ k: 'orch', model: data.final_result.model, rg, on: Object.keys((sets[0] || {})).filter(x => x !== 'prompt_templating'), gr: inter.grounding && g ? { n: g.n, docs: g.docs } : null, user: (((inter.templating || []).filter(x => x.role === 'user').pop() || {}).content || '').slice(0, 500), sys: (((inter.templating || []).find(x => x.role === 'system') || {}).content || '').slice(0, 500) });
+        (srv.trace || { ai: [] }).ai.push({ k: 'orch', model: data.final_result.model, rg, on: Object.keys((sets[0] || {})).filter(x => x !== 'prompt_templating'), gr: inter.grounding && g ? { n: g.n, docs: g.docs } : null, user: (((inter.templating || []).filter(x => x.role === 'user').pop() || {}).content || '').slice(0, 500), sys: (((inter.templating || []).find(x => x.role === 'system') || {}).content || '').slice(0, 500), masked: String(((inter.input_masking || {}).data || {}).masked_template || '').slice(0, 700) });
         return respObj(data);
       }
       async stream(request) { const r = await this.chatCompletion(request); const text = r.getContent() || ''; const words = () => (async function* () { for (const w of text.split(/(?<=\s)/)) yield w; })();
@@ -538,7 +540,7 @@ ${o.params.map(p => `        <Parameter Name="${p.name}" Type="${xmlType(p.type)
     const M = srv.M; const t0 = performance.now(); if (srv.exec) Query.exec = srv.exec;
     if (path !== '/' && path !== '' && !/^\/(favicon|\$fiori|mcp\/|a2a\/)/.test(path)) srv.log(`[odata] - ${method} ${url}`);
     const done = r => { if (r.status >= 400) srv.log(`[error] - ${r.status} > ${method} ${url}`); r.ms = Math.round(performance.now() - t0 + 3); r.headers = Object.assign({ 'content-type': r.type || 'application/json;odata.metadata=minimal', 'x-correlation-id': guid(), 'odata-version': '4.0' }, r.headers || {}); return r; };
-    if (path === '/' || path === '') return done({ status: 200, type: 'text/html', body: 'index' });
+    if (path === '/' || path === '') return done(srv.profile === 'production' ? { status: 404, type: 'text/html', body: `Cannot ${method} /` } : { status: 200, type: 'text/html', body: 'index' }); // the index page belongs to the development profile
     const L = CAP.login(srv, headers); srv.user = L.user ? L.user.id : 'anonymous'; if (L.st) return done(refused(srv, { st: 401, reason: ['mocked', 'basic'].includes(srv.authKind) ? 'invalid credentials' : 'invalid or expired token, or a token for another application' }));
     const user = L.user; const run = (S3, ev, t, d, x) => runHandlers(srv, S3, ev, t, d, Object.assign({ user, headers }, x));
     if (BAS.capProto) { const pr = BAS.capProto(srv, method, path, body, headers, q, user); if (pr) return done(await pr); }

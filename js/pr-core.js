@@ -68,7 +68,15 @@
     benv: () => ((S.build || {}).envs || []).map(e => [e.id, e]),
     bdest: () => ((S.build || {}).dests || []).map(d => [d.name || d, d]),
     sadest: () => S.subaccounts.flatMap(s => (s.dests || []).map(d => [`${s.id}|${d.name}`, { sa: s, d }])),
+    // SAP Continuous Integration and Delivery, one set per subscribed subaccount
+    cicred: () => ciOf('creds', c => [c.id, { c }]),
+    cirepo: () => ciOf('repos', r => [r.id, { r }]),
+    cijob: () => ciOf('jobs', j => [j.id, { j }]),
+    cibuild: () => ciOf('jobs', j => (j.builds || []).map(b => [`${j.id}|${b.n}`, { j, b }]), true),
   };
+  function ciOf(list, f, many) {
+    return Object.entries((S.cicd || {}).t || {}).flatMap(([id, t]) => (t[list] || []).flatMap(x => (many ? f(x) : [f(x)]).map(([k, o]) => [`${id}|${k}`, { sa: S.subaccounts.find(s => s.id === id), ...o }])));
+  }
   const safe = f => { try { return f() || []; } catch (e) { return []; } };
   PR.COL = COL;
   // sample data that an app adds the first time it opens (launchpad configurations, prompts, jobs; SAP Build content)
@@ -215,6 +223,8 @@
       panel.addEventListener('keydown', e => { const f = e.target.closest('.pr-askin'); if (f && e.key === 'Enter') { e.preventDefault(); PR.answer(PR.P.active, +f.dataset.i, f.value); } });
     }
   }
+  // the text of a link that opens another site: the icon stays on the line of the last word
+  const extLink = t => { const w = String(t).split(' '); const last = w.pop(); return `${esc(w.join(' '))} <span class="pr-nb">${esc(last)} <ui5-icon name="action"></ui5-icon></span>`; };
   function onPanelClick(e) {
     const el = e.target.closest('[data-pr]'); if (!el) return;
     const [act, arg] = el.dataset.pr.split(':'); const id = PR.P.active;
@@ -274,7 +284,7 @@
     const html = `<div class="pr-ph"><div class="pr-pt"><span class="pr-kind">${it.kind === 'tutorial' ? 'SAP tutorial' : 'Challenge'} · ${esc(AREA(it.area).t)}</span>
         <ui5-button design="Transparent" icon="minimize" tooltip="Hide the panel (your progress stays)" data-pr="min"></ui5-button></div>
         <h2 data-pr="item">${esc(it.title)}</h2>
-        ${it.url ? `<a class="pr-src" href="${esc(it.url)}" target="_blank" rel="noopener">Open SAP's tutorial <ui5-icon name="action"></ui5-icon></a>` : ''}${it.book ? `<a class="pr-src" href="${esc(it.book.url)}" target="_blank" rel="noopener">Read in MyNotes: ${esc(it.book.t)} <ui5-icon name="action"></ui5-icon></a>` : ''}
+        ${[it.url && [it.url, "Open SAP's tutorial"], it.book && [it.book.url, `Read in MyNotes: ${it.book.t}`], ...(it.docs || []).map(x => [x.url, `Read: ${x.t}`])].filter(Boolean).map(([u, t]) => `<a class="pr-src" href="${esc(u)}" target="_blank" rel="noopener">${extLink(t)}</a>`).join('')}
         <div class="pr-prog"><ui5-progress-indicator value="${pct}" display-value="${nDone} of ${steps.length} steps" ${r.st === 'done' ? 'value-state="Positive"' : ''}></ui5-progress-indicator></div></div>
       <div class="pr-pb">
         ${r.st === 'done' ? `<ui5-message-strip design="Positive" hide-close-button>Done on ${esc(fmtDate(r.fin))}. Well done.</ui5-message-strip>` : ''}
@@ -407,7 +417,7 @@
     return `${crumbs([{ label: 'Practice', href: '#/practice' }, { label: AREA(it.area).t, href: `#/practice/area/${it.area}` }, { label: it.title }])}
       ${head(esc(it.title), startBtn + (PR.SHOW && PR.SHOW[it.id] && !(PR.demo && PR.demo()) ? btn('Show Me', () => PR.showStart(it.id), 'ghost') : '') + (r ? btn('Reset', () => PR.reset(it.id), 'ghost') : ''), `${it.kind === 'tutorial' ? 'SAP tutorial' : 'Challenge'} · ${esc(AREA(it.area).t)}${it.mins ? ` · about ${it.mins} min` : ''}`)}
       <div class="grid2"><div class="card">
-        ${it.kind === 'tutorial' ? `<p>${it.about || ''}</p><p><a href="${esc(it.url)}" target="_blank" rel="noopener">Open the tutorial on developers.sap.com</a> for the full text and pictures. The steps here are MyBTP's short form of it.</p>` : `<p><b>Goal.</b> ${it.goal}</p>${it.about ? `<p>${it.about}</p>` : ''}${it.book ? `<p>From your notes: <a href="${esc(it.book.url)}" target="_blank" rel="noopener">${esc(it.book.t)}</a>. Try it first; the panel has hints when you need them.</p>` : ''}`}
+        ${it.kind === 'tutorial' ? `<p>${it.about || ''}</p><p><a href="${esc(it.url)}" target="_blank" rel="noopener">Open the tutorial on developers.sap.com</a> for the full text and pictures. The steps here are MyBTP's short form of it.</p>` : `<p><b>Goal.</b> ${it.goal}</p>${it.about ? `<p>${it.about}</p>` : ''}${it.book ? `<p>From your notes: <a href="${esc(it.book.url)}" target="_blank" rel="noopener">${esc(it.book.t)}</a>. Try it first; the panel has hints when you need them.</p>` : ''}${it.docs ? `<p>To read: ${it.docs.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.t)}</a>`).join(', ')}.${it.book ? '' : ' Try it first; the panel has hints when you need them.'}</p>` : ''}`}
         ${it.learn ? `<h3>You will learn</h3><ul>${it.learn.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
         ${it.intro ? `<ui5-message-strip design="Information" hide-close-button>${it.intro}</ui5-message-strip>` : ''}
         ${PR.useBox(it, true)}
