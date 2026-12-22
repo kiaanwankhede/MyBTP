@@ -94,17 +94,18 @@ module.exports = class DeskService extends cds.ApplicationService {
   // what "cds bind -2 aicore" saves
   const BINDING = () => JSON.stringify({ requires: { '[hybrid]': { aicore: { binding: { type: 'cf', apiEndpoint: API, org: ORG, space: 'dev', instance: 'aicore', key: 'aicore-key', resolved: false }, kind: 'aicore', vcap: { name: 'aicore' } } } } }, null, 2) + '\n';
 
-  // puts the finished project of an earlier challenge into the dev space: 1 after C1, 2 after C2, 3 after C3, 4 with the mta.yaml of C4
-  const put = async n => {
+  // puts the finished project of an earlier challenge into the dev space: 1 after C1, 2 after C2, 3 after C3, 4 with the mta.yaml of C4;
+  // more = { name, cmds, files }: commands and files of a later challenge on top (js/pr-items-chal-agents.js)
+  const put = async (n, more = {}) => {
     const sp = ds(); BAS.ensureFs(sp); const T = BAS.term; Object.keys(sp.fs).filter(f => f.startsWith(ROOT + '/')).forEach(f => { delete sp.fs[f]; }); BAS.capInit(sp, ROOT, PRJ);
     const W = (f, t) => BAS.fs.write(sp, `${ROOT}/${f}`, t); W('db/schema.cds', SCHEMA); W('db/data/desk-Tickets.csv', CSV); W('srv/desk-service.cds', CDS(n > 1)); W('srv/desk-service.js', JS);
     if (n < 3) { const i = inst('aicore'); const k = i && (i.keys || [])[0]; if (k) W('.env', `AICORE_SERVICE_KEY=${JSON.stringify(k.json || Cockpit.keyJson('aicore', sa(), i))}\n`); } else W('.cdsrc-private.json', BINDING());
-    T.newTerm(sp, ROOT); const t = sp.terms[sp.terms.length - 1]; const cmds = ['npm add @sap-ai-sdk/orchestration', ...(n > 1 ? [SETUSERS, 'cds add xsuaa'] : []), ...(n > 3 ? ['cds add hana,mta'] : []), 'npm install'];
+    T.newTerm(sp, ROOT); const t = sp.terms[sp.terms.length - 1]; const cmds = ['npm add @sap-ai-sdk/orchestration', ...(n > 1 ? [SETUSERS, 'cds add xsuaa'] : []), ...(n > 3 ? ['cds add hana,mta'] : []), 'npm install', ...(more.cmds || [])];
     for (const c of cmds) { T.print(sp, t, `$ ${c}`, 'cmd'); await new Promise(r => T.sh(sp, t, c, r)); }
-    if (n > 3) W('mta.yaml', withAi(sp.fs[`${ROOT}/mta.yaml`]));
+    if (n > 3) W('mta.yaml', withAi(sp.fs[`${ROOT}/mta.yaml`])); Object.entries(more.files || {}).forEach(([f, t1]) => W(f, t1));
     save(); PR.forceDraw(); toast(`The project ${PRJ} is ready in ${sp.name}`);
   };
-  window.PR_DESK = n => { const go1 = () => { toast(`Building the project ${PRJ} …`); return put(n); }; if (!files(/./).length) return go1(); confirmDlg(`Replace ${PRJ}?`, `The folder ${code('~/projects/' + PRJ)} exists. Its files are replaced by the finished state of C${n}.`, go1, 'Replace', true); };
+  window.PR_DESK = (n, more) => { const go1 = () => { toast(`Building the project ${PRJ} …`); return put(n, more); }; if (!files(/./).length) return go1(); confirmDlg(`Replace ${PRJ}?`, `The folder ${code('~/projects/' + PRJ)} exists. Its files are replaced by the finished state of ${(more || {}).name || `C${n}`}.`, go1, 'Replace', true); };
   const skipped = n => `Skipped C${n}? ${link(`PR_DESK(${n})`, `Put its finished project there`)}.`;
 
   /* ---------- what the requests show ---------- */
@@ -272,5 +273,5 @@ describe('DeskService', () => {
         ask: 'What does a real project use for the deployment instead of a personal user?', askph: 'one or two words', answer: v => /techn|service (?:user|account)|robot|bot\b|system user|functional user/i.test(v) || 'Think of a user that belongs to no person.',
         why: () => 'A technical user, with only the rights that it needs: Space Developer in the target space. SAP also recommends to rotate such credentials. With a personal user, every deployment stops when the password changes or the person leaves.' }] });
 
-  PR.KC = { ROOT, CSV, SYS, SCHEMA, CDS, JS, LOOK, SETUSERS, SETUP, KEY, POST, AISVC, withAi, DEPLOY, KEYS, TOKEN, CGET, CPOST, BEARER, CLOUD, APP, TEST, TESTSET, PUSH1, CHANGE, BREAK, REPAIR, GURL, JOB };
+  PR.KC = { API, ORG, ME, LOGIN, PRJ, ROWS, cap, skipped, ds, files, ROOT, CSV, SYS, SCHEMA, CDS, JS, LOOK, SETUSERS, SETUP, KEY, POST, AISVC, withAi, DEPLOY, KEYS, TOKEN, CGET, CPOST, BEARER, CLOUD, APP, TEST, TESTSET, PUSH1, CHANGE, BREAK, REPAIR, GURL, JOB };
 })();

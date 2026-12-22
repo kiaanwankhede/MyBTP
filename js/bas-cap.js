@@ -138,24 +138,29 @@
     set(d) { this._data = d; return this; }
     then(res, rej) { return Promise.resolve().then(() => (Query.exec || (() => { throw new Error('No database connection'); }))(this)).then(res, rej); }
   }
-  const tgt = t => typeof t === 'string' ? t : t && t.name ? t.name : String(t);
+  const tgt = t => typeof t === 'string' ? t : t && t.name ? (t._svc ? `${t._svc}.${t.name}` : t.name) : String(t); // an entity of a service keeps its service: DeskService.Tickets
+  const byKey = (q, k) => k === undefined ? q : q.where(typeof k === 'object' && k !== null ? k : { ID: k }); const isEnt = t => !!t && typeof t === 'object' && !!t.name && !Array.isArray(t);
+  const selFrom = (t, k) => { const q = byKey(new Query('SELECT', tgt(t)), k); if (k !== undefined) q._one = true; return q; }; const oneFrom = (t, k) => { const q = selFrom(t, k); q._one = true; return q; };
   CAP.ql = {
-    SELECT: Object.assign((...c) => ({ from: t => new Query('SELECT', tgt(t)).columns(...c) }), { from: (t, k) => { const q = new Query('SELECT', tgt(t)); if (k !== undefined) { q._one = true; q.where(typeof k === 'object' ? k : { ID: k }); } return q; }, one: { from: (t, k) => { const q = CAP.ql.SELECT.from(t, k); q._one = true; return q; } } }),
+    SELECT: Object.assign((...c) => isEnt(c[0]) ? selFrom(c[0], c[1]) : ({ from: (t, k) => selFrom(t, k).columns(...c) }), { from: selFrom, one: Object.assign((...c) => isEnt(c[0]) ? oneFrom(c[0], c[1]) : ({ from: (t, k) => oneFrom(t, k).columns(...c) }), { from: oneFrom }) }),
     INSERT: { into: t => new Query('INSERT', tgt(t)) },
     UPSERT: { into: t => new Query('UPSERT', tgt(t)) },
-    UPDATE: Object.assign(t => new Query('UPDATE', tgt(t)), { entity: t => new Query('UPDATE', tgt(t)) }),
-    DELETE: { from: t => new Query('DELETE', tgt(t)) },
+    UPDATE: Object.assign((t, k) => byKey(new Query('UPDATE', tgt(t)), k), { entity: (t, k) => byKey(new Query('UPDATE', tgt(t)), k) }),
+    DELETE: Object.assign((t, k) => byKey(new Query('DELETE', tgt(t)), k), { from: (t, k) => byKey(new Query('DELETE', tgt(t)), k) }),
   };
   CAP.Query = Query;
-  const match = (r, w) => !w || Object.entries(w).every(([k, v]) => String(r[k]) === String(v));
+  // one condition of where({ … }): a value, a list (in), or operators: { stock: { '>': 5 } }
+  const OPS = { '=': (a, b) => String(a) === String(b), '==': (a, b) => String(a) === String(b), '!=': (a, b) => String(a) !== String(b), '<>': (a, b) => String(a) !== String(b), '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b, in: (a, b) => [].concat(b).some(x => String(x) === String(a)), 'not in': (a, b) => ![].concat(b).some(x => String(x) === String(a)), like: (a, b) => new RegExp('^' + String(b).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.') + '$', 'is').test(String(a)) };
+  const isOps = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0 && Object.keys(v).every(k => OPS[k]);
+  const match = (r, w) => !w || Object.entries(w).every(([k, v]) => { const x = r[k] === undefined ? null : r[k]; return isOps(v) ? Object.entries(v).every(([o, y]) => x !== null && OPS[o](x, y)) : Array.isArray(v) ? OPS.in(x, v) : v === null ? x === null : String(x) === String(v); });
+  // new values of UPDATE: a value, or a change of the old one: { '+=': 1 }
+  const change = v => v && typeof v === 'object' ? ['+=', '-='].find(k => k in v) : undefined;
   function execOn(D, M, q, user) {
-    let name = q.target; let rows = D[name];
-    if (!rows) { const e = Object.values(M.entities).find(x => x.short === name || x.name.endsWith('.' + name)); if (e) { name = e.name; rows = D[name]; } }
-    if (!rows) { for (const S of Object.values(M.services)) { const pe = S.entities[name.split('.').pop()]; if (pe && pe.ent) { name = pe.ent.name; rows = D[name]; break; } } }
+    const { ent: base, pe } = resolve(M, q.target); const name = base ? base.name : q.target; const rows = D[name]; const view = r => pe ? CAP.project(pe, r) : r; const seen = r => !pe || !pe.where || CAP.matches(r, pe.where, { id: user || 'anonymous', attr: {} });
     if (!rows) throw Object.assign(new Error(`no such table: ${q.target.replace(/\./g, '_')}`), { code: 'SQLITE_ERROR' });
     const ent = M.entities[name];
     if (q.kind === 'SELECT') {
-      let out = rows.filter(r => match(r, q._where));
+      let out = rows.filter(seen).map(view).filter(r => match(r, q._where));
       if (q._order) { const [col, dir] = String(q._order[0]).split(/\s+/); out = out.slice().sort((a, b) => (a[col] > b[col] ? 1 : a[col] < b[col] ? -1 : 0) * (/desc/i.test(dir || '') ? -1 : 1)); }
       if (q._limit) out = out.slice(q._limit[1], q._limit[1] + q._limit[0]);
       out = out.map(r => { const o = {}; (q._cols && q._cols.length && q._cols[0] !== '*' ? q._cols : Object.keys(r)).forEach(c => { o[c] = r[c] === undefined ? null : r[c]; }); return o; });
@@ -167,8 +172,8 @@
         if (ex >= 0) { if (q.kind === 'INSERT') throw Object.assign(new Error('Entity already exists'), { code: 400 }); rows[ex] = Object.assign(rows[ex], e); } else rows.push(o); });
       return { affectedRows: (q._entries || []).length };
     }
-    if (q.kind === 'UPDATE') { let n = 0; rows.forEach(r => { if (match(r, q._where)) { Object.assign(r, q._data || {}); n++; } }); return n; }
-    if (q.kind === 'DELETE') { const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) if (match(rows[i], q._where)) rows.splice(i, 1); return before - rows.length; }
+    if (q.kind === 'UPDATE') { let n = 0; rows.forEach(r => { if (seen(r) && match(view(r), q._where)) { Object.entries((pe ? CAP.unproject(pe, q._data) : q._data) || {}).forEach(([k, v]) => { const c = change(v); r[k] = c ? Number(r[k] || 0) + (c === '+=' ? 1 : -1) * Number(v[c]) : v; }); n++; } }); return n; }
+    if (q.kind === 'DELETE') { const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) if (seen(rows[i]) && match(view(rows[i]), q._where)) rows.splice(i, 1); return before - rows.length; }
     throw new Error('Unsupported query');
   }
 
@@ -176,12 +181,14 @@
   CAP.lit = (v, f) => { if (v === null || v === undefined) return 'NULL'; if (f && f.vec) return `TO_REAL_VECTOR('${typeof v === 'string' ? v : JSON.stringify(Array.from(v))}')`; if (Array.isArray(v) || v instanceof Float32Array) return `TO_REAL_VECTOR('${JSON.stringify(Array.from(v))}')`; if (typeof v === 'number') return String(v); if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'; return `'${String(v).replace(/'/g, "''")}'`; };
   CAP.tableOf = e => e.name.replace(/\./g, '_').toUpperCase();
   const VEC_FN = /\b(cosine_similarity|l2distance|to_real_vector|vector_embedding)\s*\(/i;
-  function entOf(M, target) {
-    let e = M.entities[target] || Object.values(M.entities).find(x => x.short === target || x.name.endsWith('.' + target));
-    if (!e) for (const S2 of Object.values(M.services)) { const pe = S2.entities[String(target).split('.').pop()]; if (pe && pe.ent) { e = pe.ent; break; } }
-    return e;
+  // the entity behind a name: of the database model (Tickets, desk.Tickets), or of a service (OpenTickets, DeskAgent.OpenTickets) with its projection
+  function resolve(M, target) {
+    const t = String(target); const e = M.entities[t]; if (e) return { ent: e }; const i = t.lastIndexOf('.'); const own = i < 0 ? null : Object.values(M.services).find(x => x.name === t.slice(0, i) || x.short === t.slice(0, i)); const pe0 = own && own.entities[t.slice(i + 1)]; if (pe0 && pe0.ent) return { ent: pe0.ent, pe: pe0 };
+    const s = Object.values(M.entities).find(x => x.short === t || x.name.endsWith('.' + t)); if (s) return { ent: s };
+    for (const S2 of Object.values(M.services)) { const pe = S2.entities[t.slice(i + 1)]; if (pe && pe.ent) return { ent: pe.ent, pe }; }
+    return {};
   }
-  CAP.entOf = entOf;
+  const entOf = CAP.entOf = (M, target) => resolve(M, target).ent;
   function hanaOf(srv) {
     const inst = typeof HC !== 'undefined' ? HC.inst(srv.hana.inst) : null;
     if (!inst) throw Object.assign(new Error(`Connection failed: the SAP HANA Cloud instance of binding ${srv.hana.name || 'db'} does not exist any more.`), { code: 'ECONNREFUSED' });
@@ -215,17 +222,18 @@
   }
   CAP.rowsOf = rowsOf;
   const col = c => /^[A-Za-z_]\w*$/.test(c) ? `"${c.toUpperCase()}"` : c;
-  const whereSql = (q, ent) => { const parts = []; if (q._where) Object.entries(q._where).forEach(([k, v]) => { const f = ent.fields.find(x => x.name === k); parts.push(`${col(k)} = ${CAP.lit(v, f)}`); }); if (q._raw) parts.push(q._raw); return parts.length ? ' WHERE ' + parts.join(' AND ') : ''; };
+  const whereSql = (q, ent, pe) => { const parts = []; const ref = k => { const e = pe && CAP.elementsOf(pe).find(x => x.name === k); return e ? e.ref : k; }; const list = (v, f) => `(${[].concat(v).map(x => CAP.lit(x, f)).join(', ')})`;
+    if (q._where) Object.entries(q._where).forEach(([k0, v]) => { const k = ref(k0); const f = ent.fields.find(x => x.name === k); if (isOps(v)) Object.entries(v).forEach(([o, y]) => parts.push(`${col(k)} ${o === '==' ? '=' : o.toUpperCase()} ${/in$/.test(o) ? list(y, f) : CAP.lit(y, f)}`)); else parts.push(Array.isArray(v) && !(f && f.vec) ? `${col(k)} IN ${list(v, f)}` : v === null ? `${col(k)} IS NULL` : `${col(k)} = ${CAP.lit(v, f)}`); }); if (pe && pe.where && !/\$/.test(pe.where)) parts.push(`(${pe.where})`); if (q._raw) parts.push(q._raw); return parts.length ? ' WHERE ' + parts.join(' AND ') : ''; };
   function sqlExec(srv, q) {
-    const M = srv.M; const ent = entOf(M, q.target);
+    const M = srv.M; const { ent, pe } = resolve(M, q.target);
     if (!ent) throw Object.assign(new Error(srv.hana ? `invalid table name: Could not find table/view ${String(q.target).replace(/\./g, '_').toUpperCase()} in schema ${srv.hana.schema}` : `no such table: ${String(q.target).replace(/\./g, '_')}`), { code: srv.hana ? 259 : 'SQLITE_ERROR' });
     const T = `"${CAP.tableOf(ent)}"`;
     if (q.kind === 'SELECT') {
       const cols = q._cols && q._cols.length && q._cols[0] !== '*' ? q._cols.map(c => { const a = /^(.*?)\s+as\s+(\w+)$/i.exec(c); return a ? `${col(a[1].trim())} AS "${a[2]}"` : col(c); }).join(', ') : '*';
       const order = q._order ? ' ORDER BY ' + q._order.map(o => { const [c, d] = String(o).trim().split(/\s+(?=asc$|desc$)/i); const al = (q._cols || []).some(x => new RegExp(`\\s+as\\s+${c}$`, 'i').test(x)); return `${al ? `"${c}"` : col(c)}${d ? ' ' + d.toUpperCase() : ''}`; }).join(', ') : '';
       const lim = q._one ? ' LIMIT 1' : q._limit ? ` LIMIT ${q._limit[0]} OFFSET ${q._limit[1] || 0}` : '';
-      const rs = runSql(srv, `SELECT ${cols} FROM ${T}${whereSql(q, ent)}${order}${lim}`);
-      const out = rowsOf(rs, ent); return q._one ? (out[0] || null) : out;
+      const rs = runSql(srv, `SELECT ${cols} FROM ${T}${whereSql(q, ent, pe)}${order}${lim}`);
+      const out = rowsOf(rs, ent).map(r => pe && cols === '*' ? CAP.project(pe, r) : r); return q._one ? (out[0] || null) : out;
     }
     if (!srv.hana) return execOn(srv.D, M, q, srv.user);
     const cols = CAP.columns(ent);
@@ -237,8 +245,8 @@
         runSql(srv, `INSERT INTO ${T} (${cols.map(c => col(c.name)).join(', ')}) VALUES (${cols.map(c => CAP.lit(e[c.name], c)).join(', ')})`); n++; });
       return { affectedRows: n };
     }
-    if (q.kind === 'UPDATE') { const d = q._data || {}; const set = Object.entries(d).map(([k, v]) => `${col(k)} = ${CAP.lit(v, cols.find(c => c.name === k))}`); if (!set.length) return 0; const r = runSql(srv, `UPDATE ${T} SET ${set.join(', ')}${whereSql(q, ent)}`); return r.n || 0; }
-    if (q.kind === 'DELETE') { const r = runSql(srv, `DELETE FROM ${T}${whereSql(q, ent)}`); return r.n || 0; }
+    if (q.kind === 'UPDATE') { const d = (pe ? CAP.unproject(pe, q._data) : q._data) || {}; const set = Object.entries(d).map(([k, v]) => { const c = change(v); return `${col(k)} = ${c ? `${col(k)} ${c[0]} ${Number(v[c])}` : CAP.lit(v, cols.find(x => x.name === k))}`; }); if (!set.length) return 0; const r = runSql(srv, `UPDATE ${T} SET ${set.join(', ')}${whereSql(q, ent, pe)}`); return r.n || 0; }
+    if (q.kind === 'DELETE') { const r = runSql(srv, `DELETE FROM ${T}${whereSql(q, ent, pe)}`); return r.n || 0; }
     throw new Error('Unsupported query');
   }
   CAP.sqlExec = sqlExec;
@@ -389,16 +397,30 @@
       before(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'before', ev: e, ent, fn })); return this; }
       after(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'after', ev: e, ent, fn })); return this; }
       init() { return Promise.resolve(); }
-      get entities() { const S2 = M.services[this.name]; return entMap(Object.keys((S2 || {}).entities || {}).map(n => [n, { name: n }])); }
+      get entities() { const S2 = M.services[this.name]; return entMap(Object.keys((S2 || {}).entities || {}).map(n => [n, { name: n, _svc: this.name }])); }
       run(q, p) { return CAP.runAny(srv, q, p); }
     }
+    // cds.connect.to('CatalogService'): another service of this application, called without HTTP; the roles of the current user count there too
+    const localOf = n => {
+      const S3 = Object.values(M.services).find(x => x.name === n || x.short === n); if (!S3) return null;
+      const no = (st, text) => Object.assign(new Error(text), { status: st, code: st, rejected: true });
+      const call = async (ev, data) => {
+        const op = S3.ops[ev]; const ctx = cds.context; const user = ctx.user; if (!op) throw no(501, `Service "${S3.short}" has no handler for "${ev}".`);
+        const c = [CAP.checkService(srv, S3, user), CAP.check(op.a, ev, user)].find(x => x && x.st); if (c) { if (c.reason) srv.log(`[cds] - ${c.st} > ${c.reason}`); throw no(c.st, STD[c.st]); }
+        const all = Object.assign(Object.fromEntries(op.params.map(p => [p.name, null])), data); const r = await runHandlers(srv, S3, ev, null, all, { user }); cds.context = ctx;
+        if (r.body) throw no(r.status, r.body.error.message); return r.result;
+      };
+      const args = (op, a) => a.length === 1 && a[0] && typeof a[0] === 'object' && !Array.isArray(a[0]) ? a[0] : Object.fromEntries(op.params.map((p, i) => [p.name, a[i] === undefined ? null : a[i]])); // suggest({ ticket: 1 }) or suggest(1)
+      const o = { name: S3.name, kind: 'app-service', get entities() { return S3.inst.entities; }, run: (q, p) => CAP.runAny(srv, q, p), read: (e, k) => k === undefined ? CAP.ql.SELECT.from(e) : CAP.ql.SELECT.one.from(e).where(typeof k === 'object' ? k : { ID: k }), send: (ev, data) => ev && typeof ev === 'object' ? call(ev.event || ev.method, ev.data) : call(ev, data) };
+      Object.values(S3.ops).forEach(op => { o[op.name] = (...a) => call(op.name, args(op, a)); }); return o;
+    };
     const cdsLog = id => { const f = (...a) => srv.log(`[${id || 'cds'}] - ` + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')); return { info: f, log: f, warn: f, error: f, debug: () => {}, trace: () => {} }; };
     const cds = {
       ApplicationService, Service: ApplicationService,
       service: { impl: fn => { const C = class extends ApplicationService { init() { return fn.call(this, this); } }; C._impl = true; return C; } },
       ql: CAP.ql, ...CAP.ql,
       User: CAP.User, context: { user: CAP.User.anonymous }, log: cdsLog, env: { requires: Object.assign({}, (srv.conf || {}).requires, srv.ai ? { aicore: { kind: 'aicore', credentials: srv.ai } } : {}), profiles: CAP.profiles(srv.profile) },
-      run: (q, p) => CAP.runAny(srv, q, p), get db() { return { run: (q, p) => CAP.runAny(srv, q, p), kind: srv.hana ? 'hana' : 'sqlite' }; }, connect: { to: async n => ({ run: (q, p) => CAP.runAny(srv, q, p), kind: n === 'db' ? (srv.hana ? 'hana' : 'sqlite') : n }) },
+      run: (q, p) => CAP.runAny(srv, q, p), get db() { return { run: (q, p) => CAP.runAny(srv, q, p), kind: srv.hana ? 'hana' : 'sqlite' }; }, connect: { to: async n => localOf(n) || ({ run: (q, p) => CAP.runAny(srv, q, p), kind: n === 'db' ? (srv.hana ? 'hana' : 'sqlite') : n }) },
       get entities() { return entMap(Object.values(M.entities).map(e => [e.short, { name: e.name }])); },
       utils: { uuid: guid }, version: '9.4.1',
     };
@@ -547,7 +569,7 @@ ${o.params.map(p => `        <Parameter Name="${p.name}" Type="${xmlType(p.type)
     const S2 = Object.values(M.services).filter(s => path === s.path || path.startsWith(s.path + '/')).sort((a, b) => b.path.length - a.path.length)[0];
     if (!S2) return done({ status: 404, type: 'text/html', body: `Cannot ${method} ${path}` });
     const sc = CAP.checkService(srv, S2, user); if (sc) return done(refused(srv, sc));
-    const rest = path.slice(S2.path.length).replace(/^\//, '');
+    const rest = path.slice(S2.path.length).replace(/^\//, '').replace(/^(\w+)\/(\d+|[\da-f]{8}-[\da-f-]{27})(?=\/|$)/i, (m0, e, k) => S2.entities[e] ? `${e}(${k})` : m0); // the key can be a part of the path: /Tickets/3
     if (!rest) return done({ status: 200, body: { '@odata.context': '$metadata', value: [...Object.keys(S2.entities).map(n => ({ name: n, url: n })), ...Object.values(S2.ops).filter(o => o.kind === 'function').map(o => ({ name: o.name, url: o.name, kind: 'FunctionImport' }))] } });
     if (rest === '$metadata') return done({ status: 200, type: 'application/xml', body: CAP.metadata(S2) });
     const m = /^(\w+)(?:\(((?:'(?:[^']|'')*'|[^')])*)\))?(?:\/([\w.$]+)(?:\((.*)\))?)?$/.exec(rest) || /^(\w+)\((.*)\)$/.exec(rest); if (!m) return done(err(404, `Invalid resource path "${rest}"`));

@@ -100,7 +100,14 @@
   }
 
   /* ---------- running ---------- */
-  T.sh = (sp, t, line, done = () => {}) => {
+  // files that a command changes (git pull, npm add, cds add) restart a running cds watch, like a file saved in the editor
+  function changes(sp) {
+    const of = s => new Map(Object.entries(sp.fs || {}).filter(([f, v]) => typeof v === 'string' && f.startsWith(s.root + '/') && BAS.watched(f)));
+    const l = (BAS.servers ? BAS.servers(sp) : []).filter(s => s.watch).map(s => [s, of(s)]);
+    return () => l.filter(([s]) => BAS.servers(sp).includes(s)).forEach(([s, was]) => { const now = of(s); const f = [...now.keys()].find(k => now.get(k) !== was.get(k)) || [...was.keys()].find(k => !now.has(k)); if (f) BAS.onSave(sp, f); });
+  }
+  T.sh = (sp, t, line, end = () => {}) => {
+    const restart = changes(sp); const done = ok => { restart(); return end(ok); };
     const items = parse(String(line)); const syntax = items.find((x, n) => x.pipe.some(c => !c) && !(items.length === 1 && x.pipe.length === 1) && !(n === items.length - 1 && x.op === ';'));
     let list = []; try { if (syntax) throw bad(syntax.pipe.length > 1 ? '|' : syntax.op || (items[1] || {}).op || 'newline'); list = tree(items); } catch (e) { T.print(sp, t, e.message, 'err'); return done(false); }
     // exit ends the command line of a build and closes a terminal

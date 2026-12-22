@@ -34,28 +34,86 @@
     catch (e) { const m = /\((\d+):(\d+)\)/.exec(e.message); const err = new SyntaxError(e.message.replace(/\s*\(\d+:\d+\)$/, '')); err.loc = m ? { line: +m[1], col: +m[2] } : null; err.file = file; throw err; }
   }
 
-  /* ---------- printing like Node's util.inspect (short form) ---------- */
-  function inspect(v, depth = 0, seen = new Set()) {
-    if (v === null) return 'null'; if (v === undefined) return 'undefined';
-    const t = typeof v;
-    if (t === 'string') return depth ? `'${v.replace(/'/g, "\\'").replace(/\n/g, '\\n')}'` : v;
-    if (t === 'number' || t === 'boolean' || t === 'bigint') return String(v) + (t === 'bigint' ? 'n' : '');
-    if (t === 'function') return `[${/^class /.test(Function.prototype.toString.call(v)) ? 'class' : 'Function'}: ${v.name || '(anonymous)'}]`;
-    if (t === 'symbol') return v.toString();
-    if (v instanceof Error) return (v.stack || `${v.name}: ${v.message}`) + (v.cause ? `\n  [cause]: ${inspect(v.cause, depth + 1, seen)}` : '');
-    if (v instanceof Date) return v.toISOString();
-    if (v instanceof Promise) return 'Promise { <pending> }';
-    if (seen.has(v)) return '[Circular *1]'; seen.add(v);
-    const ind = '  '.repeat(depth + 1); const end = '  '.repeat(depth);
-    if (Array.isArray(v)) { if (depth > 2) return '[Array]'; if (!v.length) return '[]'; const parts = v.slice(0, 100).map(x => inspect(x, depth + 1, seen)); if (v.length > 100) parts.push(`... ${v.length - 100} more items`);
-      const one = `[ ${parts.join(', ')} ]`; return one.length < 72 && !one.includes('\n') ? one : `[\n${ind}${parts.join(`,\n${ind}`)}\n${end}]`; }
-    if (depth > 2) return '[Object]';
-    const name = v.constructor && v.constructor.name && v.constructor.name !== 'Object' ? v.constructor.name + ' ' : '';
-    const keys = Object.keys(v); if (!keys.length) return name + '{}';
-    const parts = keys.map(k => `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : `'${k}'`}: ${inspect(v[k], depth + 1, seen)}`);
-    const one = `${name}{ ${parts.join(', ')} }`; return one.length < 72 && !one.includes('\n') ? one : `${name}{\n${ind}${parts.join(`,\n${ind}`)}\n${end}}`;
+  /* ---------- printing like Node's util.inspect ---------- */
+  // the options of console.log: 3 levels, 80 characters per line, 100 entries of a list
+  const KEY = /^[a-zA-Z_][a-zA-Z_0-9]*$/;
+  const ESC = { '\n': '\\n', '\t': '\\t', '\r': '\\r', '\b': '\\b', '\f': '\\f', '\\': '\\\\' };
+  const quoted = s => {
+    const q = !s.includes("'") ? "'" : !s.includes('"') ? '"' : !/`|\$\{/.test(s) ? '`' : "'";
+    const t = s.replace(/[\x00-\x1f\x7f-\x9f\\]/g, c => ESC[c] || `\\x${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
+    return q + (q === "'" ? t.replace(/'/g, "\\'") : t) + q;
+  };
+  function inspect(value, opts) {
+    const cx = Object.assign({ depth: 2, width: 80, max: 100, ind: 0, seen: [], cur: 0 }, typeof opts === 'object' && opts ? { depth: opts.depth === null ? Infinity : opts.depth === undefined ? 2 : opts.depth, width: opts.breakLength || 80, max: opts.maxArrayLength === undefined ? 100 : opts.maxArrayLength === null ? Infinity : opts.maxArrayLength, ind: opts.indent || 0 } : {});
+    const pad = n => ' '.repeat(n);
+    const primitive = v => {
+      if (typeof v === 'string') return v.length > 16 && v.length > cx.width - cx.ind - 4 ? v.split(/(?<=\n)/).map(quoted).join(` +\n${pad(cx.ind + 2)}`) : quoted(v);
+      return Object.is(v, -0) ? '-0' : typeof v === 'bigint' ? v + 'n' : String(v);
+    };
+    // the name in front of the bracket: '' for plain objects and arrays, "Foo " for a class, "Map(2) "
+    const nameOf = (v, plain, size) => { const p = Object.getPrototypeOf(v); if (!p) return `[${plain}${size}: null prototype] `; const n = p.constructor && p.constructor.name || plain; return n === plain && !size ? '' : `${n}${size} `; };
+    const more = n => `... ${n} more item${n > 1 ? 's' : ''}`;
+    // long lists of short entries stand in columns
+    const columns = (out, v) => {
+      const n = v.length > cx.max ? out.length - 1 : out.length; const lens = out.slice(0, n).map(x => x.length); const total = lens.reduce((x, y) => x + y + 2, 0); const wide = Math.max(...lens) + 2;
+      if (!(wide * 3 + cx.ind < cx.width && (total / wide > 5 || wide - 2 <= 6))) return out;
+      const biased = Math.max(wide - 3 - Math.sqrt(wide - total / out.length), 1);
+      const cols = Math.min(Math.round(Math.sqrt(2.5 * biased * n) / biased), Math.floor((cx.width - cx.ind) / wide), 12, 15); if (cols <= 1) return out;
+      const w = Array.from({ length: cols }, (_, c) => Math.max(...lens.filter((_x, i) => i % cols === c), 0) + 2); const right = v.slice(0, out.length).every(x => typeof x === 'number' || typeof x === 'bigint'); const lines = [];
+      for (let i = 0; i < n; i += cols) { const end = Math.min(i + cols, n); let l = ''; for (let j = i; j < end; j++) { const last = j === end - 1; const t = last ? out[j] : out[j] + ', '; l += right ? t.padStart(w[j - i] - (last ? 2 : 0)) : last ? t : t.padEnd(w[j - i]); } lines.push(l); }
+      return n < out.length ? lines.concat(out[n]) : lines;
+    };
+    const join = (out, base, open, close, level, list) => {
+      const n = out.length; if (list && n > 6) out = columns(out, list);
+      if (cx.cur - level < 3 && n === out.length) { const start = n + cx.ind + open.length + base.length + 10; if (out.reduce((x, y) => x + y.length, 0) + n + start <= cx.width && !base.includes('\n')) { const one = out.join(', '); if (!one.includes('\n')) return `${base ? base + ' ' : ''}${open} ${one} ${close}`; } }
+      const nl = `\n${pad(cx.ind)}`; return `${base ? base + ' ' : ''}${open}${nl}  ${out.join(`,${nl}  `)}${nl}${close}`;
+    };
+    const show = (v, level) => {
+      if (v === null || v === undefined || (typeof v !== 'object' && typeof v !== 'function')) return typeof v === 'symbol' ? v.toString() : primitive(v);
+      if (cx.seen.includes(v)) { cx.ref = v; return '[Circular *1]'; }
+      let keys = Object.keys(v); let base = ''; let open = '{', close = '}'; let list = null; let own = null; // own: the entries that are not properties
+      const inner = f => { cx.ind += 2; try { return f(); } finally { cx.ind -= 2; } };
+      if (Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView))) {
+        keys = keys.filter(k => !/^\d+$/.test(k)); const plain = Array.isArray(v); open = (plain ? nameOf(v, 'Array', v.constructor === Array || !v.constructor ? '' : `(${v.length})`) : `${v.constructor.name}(${v.length}) `) + '['; close = ']'; if (!v.length && !keys.length) return open + ']'; list = v;
+        own = () => { const out = []; let hole = 0; const end = () => { if (hole) out.push(`<${hole} empty item${hole > 1 ? 's' : ''}>`); hole = 0; }; for (let i = 0; i < Math.min(v.length, cx.max); i++) { if (!(i in v)) { hole++; continue; } end(); out.push(inner(() => show(v[i], level + 1))); } end(); if (v.length > cx.max) out.push(more(v.length - cx.max)); return out; };
+      } else if (v instanceof Set || v instanceof Map) {
+        open = `${nameOf(v, v instanceof Set ? 'Set' : 'Map', `(${v.size})`)}{`; if (!v.size && !keys.length) return open + '}';
+        own = () => inner(() => { const all = v instanceof Set ? [...v].map(x => () => show(x, level + 1)) : [...v].map(([k, x]) => () => `${show(k, level + 1)} => ${show(x, level + 1)}`); return all.slice(0, cx.max).map(f => f()).concat(all.length > cx.max ? [more(all.length - cx.max)] : []); });
+      } else if (typeof v === 'function') {
+        const src = Function.prototype.toString.call(v); const up = Object.getPrototypeOf(v);
+        base = /^class\b/.test(src) ? `[class ${v.name || '(anonymous)'}${up && up.name ? ` extends ${up.name}` : ''}]` : `[${up && up.constructor && up.constructor.name || 'Function'}${v.name ? `: ${v.name}` : ' (anonymous)'}]`; if (!keys.length) return base;
+      } else if (v instanceof RegExp || v instanceof Date) { base = v instanceof Date ? (isNaN(v) ? 'Invalid Date' : v.toISOString()) : String(v); if (!keys.length) return base; }
+      else if (v instanceof Error) {
+        const st = String(v.stack || `${v.name}: ${v.message}`); base = /\n\s+at /.test(st) ? st : `[${st}]`; if (cx.ind) base = base.split('\n').join(`\n${pad(cx.ind)}`); if ('cause' in v && !keys.includes('cause')) keys.push('cause'); if (!keys.length) return base;
+      } else if (v instanceof Promise) return 'Promise { <pending> }';
+      else { open = nameOf(v, 'Object', '') + '{'; if (!keys.length && !Object.getOwnPropertySymbols(v).length) return open + '}'; }
+      if (level > cx.depth) return `[${(nameOf(v, Array.isArray(v) ? 'Array' : 'Object', '') || (Array.isArray(v) ? 'Array ' : 'Object ')).trim()}]`;
+      cx.seen.push(v); cx.cur = level; const out = own ? own() : [];
+      keys.concat(Object.getOwnPropertySymbols(v).filter(k => Object.prototype.propertyIsEnumerable.call(v, k))).forEach(k => {
+        const d = Object.getOwnPropertyDescriptor(v, k) || { value: v[k] }; const name = typeof k === 'symbol' ? `[${k.toString()}]` : d.enumerable === false ? `[${k}]` : KEY.test(k) ? k : quoted(k);
+        out.push(`${name}: ${d.get ? (d.set ? '[Getter/Setter]' : '[Getter]') : d.set ? '[Setter]' : inner(() => show(d.value, level + 1))}`); });
+      cx.seen.pop(); if (cx.ref === v) base = base ? `<ref *1> ${base}` : '<ref *1>';
+      return join(out, base, open, close, level, list);
+    };
+    return show(value, 0);
   }
-  const fmt = args => { if (typeof args[0] === 'string' && /%[sdifjoO]/.test(args[0])) { let i = 1; const s = args[0].replace(/%[sdifjoO]/g, m => i < args.length ? (m === '%d' || m === '%i' ? String(parseInt(args[i++], 10)) : m === '%f' ? String(+args[i++]) : m === '%j' ? JSON.stringify(args[i++]) : m === '%s' ? String(args[i++]) : inspect(args[i++], 1)) : m); return [s, ...args.slice(i).map(a => inspect(a))].join(' '); } return args.map(a => inspect(a)).join(' '); };
+  BAS.inspect = inspect;
+  const show = a => typeof a === 'string' ? a : inspect(a);
+  const fmt = args => { if (typeof args[0] === 'string' && /%[sdifjoO]/.test(args[0])) { let i = 1; const s = args[0].replace(/%[sdifjoO]/g, m => i < args.length ? (m === '%d' || m === '%i' ? String(parseInt(args[i++], 10)) : m === '%f' ? String(+args[i++]) : m === '%j' ? JSON.stringify(args[i++]) : m === '%s' ? String(args[i++]) : inspect(args[i++])) : m); return [s, ...args.slice(i).map(show)].join(' '); } return args.map(show).join(' '); };
+
+  // console.table: one row per entry, one column per property
+  function table(data, only) {
+    if (data === null || typeof data !== 'object') return fmt([data]);
+    const cell = v => inspect(v, { depth: v !== null && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 2 ? -1 : 0, maxArrayLength: 3, breakLength: Infinity });
+    const it = data instanceof Map || data instanceof Set; const idx = it ? '(iteration index)' : '(index)'; const cols = []; const rows = []; let vals = false;
+    (data instanceof Map ? [...data].map(([k, v], i) => [i, v, k]) : data instanceof Set ? [...data].map((v, i) => [i, v]) : Object.keys(data).map(k => [k, data[k]])).forEach(([i, v, k]) => {
+      const row = { [idx]: String(i) }; if (data instanceof Map) row.Key = cell(k);
+      if (it || v === null || (typeof v !== 'object' && typeof v !== 'function')) { row.Values = cell(v); vals = true; } else (only || Object.keys(v)).forEach(c => { if (!cols.includes(c)) cols.push(c); row['.' + c] = Object.prototype.hasOwnProperty.call(v, c) ? cell(v[c]) : ''; });
+      rows.push(row); });
+    const head = [[idx, idx]].concat(data instanceof Map ? [['Key', 'Key']] : [], cols.map(c => [c, '.' + c]), vals ? [['Values', 'Values']] : []); const w = head.map(([h, k]) => Math.max(h.length, ...rows.map(r => (r[k] || '').length)));
+    const line = (l, m, r) => l + w.map(n => '─'.repeat(n + 2)).join(m) + r; const row = a => '│ ' + a.map((c, i) => c.padEnd(w[i])).join(' │ ') + ' │';
+    return [line('┌', '┬', '┐'), row(head.map(h => h[0])), line('├', '┼', '┤'), ...rows.map(r => row(head.map(h => r[h[1]] || ''))), line('└', '┴', '┘')].join('\n');
+  }
 
   /* ---------- .env files ---------- */
   function parseEnv(txt) {
@@ -196,7 +254,7 @@
     const path = { join: (...a) => a.join('/').replace(/\/+/g, '/').split('/').reduce((o, x, i) => { if (x === '..') o.pop(); else if (x !== '.' || i === 0) o.push(x); return o; }, []).join('/') || '.', resolve: (...a) => a.reduce((b, x) => FS.resolve(b, x), cx.cwd), dirname: p => String(p).replace(/\/[^/]*$/, '') || '/',
       basename: (p, e) => { const b = String(p).split('/').pop(); return e && b.endsWith(e) ? b.slice(0, -e.length) : b; }, extname: p => (/\.[^./]+$/.exec(String(p)) || [''])[0], sep: '/', delimiter: ':' };
     const dotenv = { config: (o = {}) => { const f = P(o.path || '.env'); if (!FS.isFile(cx.sp, f)) return { error: enoent(f, 'open') }; const parsed = parseEnv(cx.sp.fs[f]); Object.entries(parsed).forEach(([k, v]) => { if (o.override || cx.env[k] === undefined) cx.env[k] = v; }); if (!o.quiet) cx.out(`[dotenv@17.2.3] injecting env (${Object.keys(parsed).length}) from ${o.path || '.env'} -- tip: ⚙️  write to custom object with { processEnv: myObject }`); return { parsed }; }, parse: parseEnv };
-    const util = { inspect: (v, o) => inspect(v), format: (...a) => fmt(a), promisify: f => (...a) => new Promise((res, rej) => f(...a, (e, r) => e ? rej(e) : res(r))) };
+    const util = { inspect: (v, o) => inspect(v, o), format: (...a) => fmt(a), promisify: f => (...a) => new Promise((res, rej) => f(...a, (e, r) => e ? rej(e) : res(r))) };
     // http: createServer(handler).listen(port): the server answers previews and curl on localhost:<port> (BAS.RT), or a
     // Cloud Foundry route when the app runs after cf push (cx.onListen)
     const http = { STATUS_CODES: { 200: 'OK', 201: 'Created', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error' },
@@ -223,7 +281,7 @@
     const envf = FS.resolve(cwd, '.env'); if (FS.isFile(sp, envf)) Object.assign(cx.env, Object.fromEntries(Object.entries(parseEnv(sp.fs[envf])).filter(([k]) => cx.env[k] === undefined)));
     cx.process = { env: cx.env, argv: ['/usr/local/bin/node'], cwd: () => cx.cwd, chdir: d => { cx.cwd = FS.resolve(cx.cwd, d); }, platform: 'linux', version: NODEV, versions: { node: NODEV.slice(1) }, exit: c => { throw Object.assign(new Error('process.exit'), { exitCode: c || 0 }); }, exitCode: 0,
       stdout: { write: s => { cx.out(String(s).replace(/\n$/, '')); return true; } }, stderr: { write: s => { cx.err(String(s).replace(/\n$/, '')); return true; } }, on: () => cx.process, nextTick: (f, ...a) => Promise.resolve().then(() => f(...a)), hrtime: Object.assign(() => [0, 0], { bigint: () => BigInt(Math.round(performance.now() * 1e6)) }) };
-    cx.console = { log: (...a) => cx.out(fmt(a)), info: (...a) => cx.out(fmt(a)), debug: (...a) => cx.out(fmt(a)), warn: (...a) => cx.err(fmt(a)), error: (...a) => cx.err(fmt(a)), dir: v => cx.out(inspect(v)), table: v => cx.out(inspect(v)), time: () => {}, timeEnd: () => {}, group: () => {}, groupEnd: () => {}, assert: (c, ...a) => { if (!c) cx.err('Assertion failed' + (a.length ? ': ' + fmt(a) : '')); } };
+    cx.console = { log: (...a) => cx.out(fmt(a)), info: (...a) => cx.out(fmt(a)), debug: (...a) => cx.out(fmt(a)), warn: (...a) => cx.err(fmt(a)), error: (...a) => cx.err(fmt(a)), dir: (v, o) => cx.out(inspect(v, o)), table: (v, only) => cx.out(table(v, only)), time: () => {}, timeEnd: () => {}, group: () => {}, groupEnd: () => {}, assert: (c, ...a) => { if (!c) cx.err('Assertion failed' + (a.length ? ': ' + fmt(a) : '')); } };
     // timers the program starts keep it alive, as in Node.js
     cx.setTimeout = (f, ms, ...a) => { const id = setTimeout(() => { cx.timers.delete(id); try { f(...a); } catch (e) { cx.fail(e); } }, ms); cx.timers.set(id, 't'); return id; };
     cx.clearTimeout = id => { clearTimeout(id); cx.timers.delete(id); };
@@ -297,7 +355,7 @@
   const errText = (e, f) => {
     if (e instanceof SyntaxError && e.file) return `${e.file}:${e.loc ? e.loc.line : 1}\n\nSyntaxError: ${e.message}`;
     const head = e.code === 'MODULE_NOT_FOUND' ? `node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: ${e.message}` : `${relLine(e, f)}\n\n${e.name || 'Error'}: ${e.message}\n    at ${f}`;
-    return head + (e.cause ? `\n  [cause]: ${inspect(e.cause, 1)}` : '') + `\n\nNode.js ${NODEV}`;
+    return head + (e.cause ? `\n  [cause]: ${inspect(e.cause, { indent: 2 })}` : '') + `\n\nNode.js ${NODEV}`;
   };
 
   BAS.sucrase = sucrase;
@@ -387,7 +445,7 @@
       return { n };
     } catch (e) {
       const name = e && e.name || 'Error';
-      return { n, error: { ename: name === 'ErrorWithCause' ? 'ErrorWithCause' : name, evalue: e && e.message || String(e), traceback: [`Uncaught ${name}: ${e && e.message || e}`, ...(e && e.cause ? [`  [cause]: ${inspect(e.cause, 1)}`] : []), `    at Cell In[${n}]`] } };
+      return { n, error: { ename: name === 'ErrorWithCause' ? 'ErrorWithCause' : name, evalue: e && e.message || String(e), traceback: [`Uncaught ${name}: ${e && e.message || e}`, ...(e && e.cause ? [`  [cause]: ${inspect(e.cause, { indent: 2 })}`] : []), `    at Cell In[${n}]`] } };
     }
   };
 })();

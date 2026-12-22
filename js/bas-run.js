@@ -23,6 +23,12 @@
   }
 
   /* ---------- cds bind ---------- */
+  // the credentials behind the bindings of a project: { aicore: {…} } or { err }
+  BAS.resolveBindings = (sp, root, profile) => {
+    const { c, sa } = BAS.cfTarget(sp); const list = Object.entries((priv(sp, root).requires || {})[`[${profile}]`] || {}).filter(([, b]) => b && b.binding); const r = {}; if (list.length && !c.user) return { err: "Not logged in. Use 'cf login' to log in." };
+    for (const [name, b] of list) { const k = keyOfInstance(S.subaccounts.find(x => x.cf && x.cf.org === b.binding.org) || sa, b.binding.instance, b.binding.key); if (k.err) return { err: k.err }; r[name] = k.k.json; }
+    return r;
+  };
   BAS.cdsBind = (sp, t, root, a, fin) => {
     const out = s => T.print(sp, t, s); const err = s => T.print(sp, t, s, 'err');
     let to = null, name = null, prof = 'hybrid';
@@ -105,9 +111,10 @@
     }, 60);
   };
   BAS.stopServer = (sp, port) => { const k = rtKey(sp, port); const s = RT[k]; if (!s) return; delete RT[k]; BAS.capPlugStop && BAS.capPlugStop(sp, s); const t = (sp.terms || []).find(x => x.id === s.term) || (sp.terms || []).find(x => x.busy && x.busy.server === s.id); if (t) { T.print(sp, t, '^C'); t.busy = null; BAS.refreshTerm && BAS.refreshTerm(sp, t, true); } };
-  // file saved: cds watch restarts the server of that project
+  // file saved: cds watch restarts the server of that project. It looks at the extension: a .yaml or .http file changes nothing
+  BAS.watched = path => /\.(?:cds|csn|csv|ts|mjs|cjs|js|json|properties|edmx|xml|env)$|\/srv\/.*\.md$/i.test(path) && !/\/(node_modules|gen|mta_archives)\/|\/package-lock\.json$/.test(path);
   BAS.onSave = (sp, path) => {
-    BAS.servers(sp).filter(s => s.watch && path.startsWith(s.root + '/') && !/\/(node_modules|gen|mta_archives)\//.test(path)).forEach(s => {
+    BAS.servers(sp).filter(s => s.watch && path.startsWith(s.root + '/') && BAS.watched(path)).forEach(s => {
       const t = (sp.terms || []).find(x => x.id === s.term) || (sp.terms || []).find(x => x.busy && x.busy.server === s.id); if (!t) return; delete RT[s.id];
       T.print(sp, t, `\n[cds] - restarting... (${path.replace(s.root + '/', '')} changed)\n`);
       t.busy = null; t.cmdEnv = s.penv || {}; BAS.capPlugStop && BAS.capPlugStop(sp, s); BAS.startServer(sp, t, s.root, s.profile, s.port, true, () => {});

@@ -73,8 +73,15 @@ const iconName = i => (i && ICONS[i]) || (i && /^[a-z0-9-]+$/.test(i) ? i : 'cir
 let navCollapsed = false;
 let shellKey = '';
 let curP = null;
+// the callbacks of the old page go; a dialog, menu or panel in front of the page keeps its own
+function dropPageCallbacks() {
+  const keep = new Map();
+  [...document.body.children].filter(x => x.id !== 'app').forEach(x => $$('[data-cb],[data-chg],[data-inp],[data-enter]', x).forEach(el => ['cb', 'chg', 'inp', 'enter'].forEach(k => {
+    const id = el.dataset[k]; if (CB.has(id)) keep.set(id, CB.get(id)); })));
+  CB.clear(); keep.forEach((fn, id) => CB.set(id, fn));
+}
 function render() {
-  CB.clear();
+  dropPageCallbacks();
   const ctx = parseHash(); CTX = ctx;
   const P = Products[ctx.product] || Products.home; curP = P;
   let page;

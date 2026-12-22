@@ -130,7 +130,9 @@
     t.hist.push(raw); if (t.hist.length > 100) t.hist.shift();
     t.cap = null; T.sh(sp, t, raw);
   };
-  // runs one command; with o.cap its output goes to done(ok, text) instead of the screen (pipes, files and $( ), see bas-sh.js)
+  const escapes = s => s.replace(/\\([nt\\])/g, (m, c) => ({ n: '\n', t: '\t', '\\': '\\' })[c]);
+  // runs one command; with o.cap its output goes to done(ok, text) instead of the screen (pipes, files and $( ), see bas-sh.js);
+  // t.cap.open: the output has no newline at its end (echo -n, printf)
   function exec(sp, t, raw, done = () => {}, o = {}) {
     const E = Object.assign({ HOME, USER: 'user', PWD: t.cwd }, t.env || {}, t.vars || {}, o.vars || {}); const a = argsOf(raw, E, /^echo\b/.test(raw));
     if (/\$\{?[A-Za-z_]/.test(raw)) raw = raw.split("'").map((x, i) => i % 2 ? x : x.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (m, k) => k in E ? E[k] : m)).join("'");
@@ -140,7 +142,7 @@
     if (cmd === 'export') a.forEach((x, i) => { if (t.vars && x in t.vars) { a[i] = `${x}=${t.vars[x]}`; delete t.vars[x]; } });
     const prev = t.cap; if (o.cap) t.cap = { lines: [], quiet: o.quiet };
     const out = s => print(sp, t, s); const errOut = s => { if (!o.quiet) print(sp, t, s, 'err'); };
-    const fin = (ok = true) => { let txt = ''; if (o.cap) { txt = t.cap && t.cap.lines.length ? t.cap.lines.join('\n') + '\n' : ''; t.cap = prev; } save(); BAS.refreshTerm && BAS.refreshTerm(sp, t, true); done(ok, txt); };
+    const fin = (ok = true) => { let txt = ''; if (o.cap) { txt = t.cap && t.cap.lines.length ? t.cap.lines.join('\n') + (t.cap.open ? '' : '\n') : ''; t.cap = prev; } save(); BAS.refreshTerm && BAS.refreshTerm(sp, t, true); done(ok, txt); };
     try {
       switch (cmd) {
         case 'clear': t.lines = []; return fin();
@@ -158,7 +160,8 @@
         case 'touch': { a.forEach(x => { const p = FS.resolve(t.cwd, x); if (!FS.isFile(sp, p)) FS.write(sp, p, ''); }); BAS.refreshTree && BAS.refreshTree(sp); return fin(); }
         case 'rm': { const rec = a.some(x => /^-\w*r/.test(x)); for (const x of a.filter(x => !x.startsWith('-'))) { const p = FS.resolve(t.cwd, x); if (FS.isDir(sp, p) && !FS.isFile(sp, p) && !rec) { errOut(`rm: cannot remove '${x}': Is a directory`); return fin(false); } if (!FS.isFile(sp, p) && !FS.isDir(sp, p)) { if (!a.some(y => /^-\w*f/.test(y))) { errOut(`rm: cannot remove '${x}': No such file or directory`); return fin(false); } continue; } FS.rm(sp, p); } BAS.refreshTree && BAS.refreshTree(sp); return fin(); }
         case 'mv': case 'cp': { const [s1, d1] = a.filter(x => !x.startsWith('-')); const ps = FS.resolve(t.cwd, s1); let pd = FS.resolve(t.cwd, d1); if (!FS.isFile(sp, ps) && !FS.isDir(sp, ps)) { errOut(`${cmd}: cannot stat '${s1}': No such file or directory`); return fin(false); } if (FS.isDir(sp, pd) && !FS.isFile(sp, pd)) pd += '/' + ps.split('/').pop(); if (cmd === 'mv') FS.mv(sp, ps, pd); else if (FS.isFile(sp, ps)) FS.write(sp, pd, sp.fs[ps]); else Object.keys(sp.fs).filter(f => f.startsWith(ps + '/')).forEach(f => FS.write(sp, pd + f.slice(ps.length), sp.fs[f])); BAS.refreshTree && BAS.refreshTree(sp); return fin(); }
-        case 'echo': { let e = false; while (/^-[neE]+$/.test(a[0] || '')) e = a.shift().includes('e') || e; const txt = a.join(' '); out(e ? txt.replace(/\\n/g, '\n').replace(/\\t/g, '\t') : txt); return fin(); }
+        case 'echo': { let e = false; while (/^-[neE]+$/.test(a[0] || '')) { const f = a.shift(); e = f.includes('e') || e; if (t.cap && f.includes('n')) t.cap.open = true; } const txt = a.join(' '); out(e ? escapes(txt) : txt); return fin(); }
+        case 'printf': { if (!a.length) { errOut('printf: usage: printf format [arguments]'); return fin(false); } const f = escapes(a.shift()); const n = (f.match(/%[sd]/g) || []).length; let txt = ''; do { txt += f.replace(/%([sd%])/g, (m, k) => k === '%' ? '%' : k === 'd' ? String(parseInt(a.shift(), 10) || 0) : String(a.shift() || '')); } while (n && a.length); if (t.cap) t.cap.open = !txt.endsWith('\n'); out(txt.replace(/\n$/, '')); return fin(); }
         case 'node': if (a[0] === '-v' || a[0] === '--version') { out('v22.17.0'); return fin(); } if (BAS.extCmd && BAS.extCmd.node && a.length) return BAS.extCmd.node(sp, t, a, { out, errOut, fin, raw }); errOut('Run a file with node <file>.js (or npx tsx <file>.ts); run your CAP application with cds watch or npm start.'); return fin(false);
         case 'help': out('Commands in this dev space: ls, cd, pwd, cat, mkdir, touch, rm, mv, cp, echo, clear, git, npm, npx, cds, cds-tsx, cf, mbt, curl, node, npx tsx, python, pip. Text tools: jq, grep, head, tail, wc, sort, uniq, cut, tr, sed, base64, tee, seq, date. Also if, for, test and sleep. && || ; | > >> $( ) and NAME=value work as in bash. Ctrl+C stops a running process.'); return fin();
         case 'npm': return npm(sp, t, a, fin);
@@ -280,11 +283,15 @@
     if (sub === 'up') { const { c, space } = BAS.cfTarget(sp); if (!c.user || !space) { err("Not logged in or no space targeted. Use 'cf login' first."); return fin(false); } if (!FS.isFile(sp, root + '/mta.yaml')) { err('[cds] - No mta.yaml found. Run cds add mta first.'); return fin(false); }
       return mbt(sp, t, ['build', '-t', 'gen', '--mtar', 'mta.tar'], ok => ok === false ? fin(false) : BAS.mtaDeploy(sp, t, [root + '/gen/mta.tar', '-f'], fin)); }
     if (sub === 'env' || sub === 'e') {
-      const pf = flag(a, '--profile', '-p', '--for'); const prof = pf && pf !== true ? pf : a.includes('--production') ? 'production' : 'development'; const pos = a.slice(1).filter(x => !x.startsWith('-') && x !== pf); const ls = ['ls', 'list'].includes(pos[0]); if (ls || pos[0] === 'get') pos.shift();
-      const cf0 = CAP.conf(sp.fs, root, prof, t.env); const req = Object.assign({ middlewares: true }, cf0.requires); if (!req.db && prof !== 'production') req.db = { impl: '@cap-js/sqlite', credentials: { url: ':memory:' }, kind: 'sqlite' };
+      const pf = flag(a, '--profile', '-p', '--for'); const prof = pf && pf !== true ? pf : a.includes('--production') ? 'production' : 'development'; const pos = a.slice(1).filter(x => !x.startsWith('-') && x !== pf);
+      if (pos[0] === '?' || a.includes('--help')) { out('SYNOPSIS\n\n    cds env [<command>] [<options>]\n\n    Shows the settings that apply to the project in this folder.\n\nCOMMANDS\n\n    ls [<key>]     lists settings in properties format\n    get [<key>]    prints settings in JSON-like format\n    ?              shows this help\n\nOPTIONS\n\n    -p | --profile <name>     the profile to look at, for example hybrid\n    -r | --resolve-bindings   also reads the credentials of bound services\n\nEXAMPLES\n\n    cds env ls requires.db\n    cds env requires.auth --profile production'); return fin(); }
+      const ls = !pos.length || ['ls', 'list'].includes(pos[0]); if (['ls', 'list', 'get'].includes(pos[0])) pos.shift();
+      const cf0 = CAP.conf(sp.fs, root, prof, t.env); const req = Object.assign({ middlewares: true }, cf0.requires); if (!req.db && prof !== 'production') req.db = { impl: '@cap-js/sqlite', credentials: { url: ':memory:' }, pool: { evictionRunIntervalMillis: 0, min: 1, max: 1 }, data: ['db/data', 'db/csv', 'test/data'], kind: 'sqlite' };
       req.auth = Object.assign({ kind: prof === 'production' ? 'jwt' : 'mocked' }, req.auth); if (['mocked', 'basic'].includes(req.auth.kind)) req.auth.users = CAP.mockUsers(req.auth);
+      if (BAS.installedOf(sp, root)['@cap-js/agents']) req.llm = Object.assign({ kind: prof === 'development' ? 'auto' : 'aicore' }, prof === 'development' ? {} : { model: 'anthropic--claude-4.6-sonnet', resourceGroup: 'default' }, req.llm);
+      if (a.includes('--resolve-bindings') || a.includes('-r')) { const x = BAS.resolveBindings(sp, root, prof); if (x.err) { err(`[cds] - Error: ${x.err}`); return fin(false); } Object.entries(x).forEach(([k, v]) => { req[k] = Object.assign({}, req[k], { credentials: v }); }); }
       const all = Object.assign({}, cf0, { requires: req }); const v = (pos[0] || '').split('.').filter(Boolean).reduce((o, k) => o === undefined || o === null ? undefined : o[k], all);
-      if (ls) { const walk = (o, p) => Object.entries(o || {}).forEach(([k, x]) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).length ? walk(x, p.concat(k)) : out(`${p.concat(k).join('.')} = ${typeof x === 'string' ? x : JSON.stringify(x)}`)); walk(v, pos[0] ? [pos[0]] : []); } else out(v === undefined ? 'undefined' : typeof v === 'string' ? v : JSON.stringify(v, null, 2)); return fin();
+      if (ls) { const walk = (o, p) => { if (o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length) Object.keys(o).sort().forEach(k => walk(o[k], p.concat(k))); else if (o !== undefined) out(`${p.join('.')} = ${typeof o === 'string' ? `'${o}'` : BAS.inspect(o)}`); }; walk(v, pos[0] ? [pos[0]] : []); } else out(typeof v === 'string' ? v : BAS.inspect(v, { depth: null })); return fin();
     }
     if (sub === 'compile' || sub === 'c') {
       const M = CAP.model(FS.files(sp, root)); if (M.errors.length) { M.errors.forEach(e => err(`[ERROR] ${e.message.replace(root + '/', '')}`)); return fin(false); }
