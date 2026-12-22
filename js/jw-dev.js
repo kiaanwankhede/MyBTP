@@ -698,7 +698,7 @@ window.JW = window.JW || {};
     }
     if (/deploy/.test(l) && s.phase >= 5) { s.chat.push({ k: 'user', t }); deploy(s, 'Development'); return; }
     if (/test/.test(l) && s.phase >= 5) { s.chat.push({ k: 'user', t }); run(s, [step('Execute Command', 2000, 5000), text(`All ${s.tests.total} tests pass. Score 100%. See the **Testing** tab.`)], null, 'Running the tests'); return; }
-    s.chat.push({ k: 'user', t });
+    s.chat.push({ k: 'user', t }); if (JW.ga() && s.phase >= 1 && /\?\s*$|^(?:which|what|how|why|when|who|where)\b/i.test(t)) { run(s, [step('Thought', 200, 900), text(JWK.explain(s, t))]); return; }
     const file = s.phase >= 2 ? 'product-requirements-document.md' : 'intent.md';
     run(s, [step('Thought'), step(`Read file: ${file}`, 60, 200), step(`Write file: ${file}`, 200, 600), text(`I updated \`${file}\` with your change: "${t}". ${s.phase >= 3 ? 'Rebuild the solution to apply it to the code.' : ''}`)], () => { if (s.files[file]) s.files[file] += `\n\n## Change request\n- ${t}\n`; }, 'Updating the documents');
   }

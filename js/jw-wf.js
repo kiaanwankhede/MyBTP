@@ -63,9 +63,15 @@ window.JWW = (function () {
   chain('Agent Response Received', 'Line Items', 'Find Earlier Postings', 'Tag Each Line', 'Build HTML Report', 'Respond to Webhook'), '## Validation report\nRuns after the Journal Entry Agent. It counts earlier postings with the same account and cost center and adds a coloured table to the answer: green is common, yellow is rare, red was never posted.');
 
   /* ---------- hooks of the other agents ---------- */
-  // in front of an agent: a message with one of these words does not reach it. The words stand in quotation marks in the intent
+  // in front of an agent: a message with one of these words does not reach it. The words stand in quotation marks in the intent,
+  // or behind "messages about …". Each word counts in the singular too (salaries: salary)
+  const blocked = t => {
+    const q = [...t.matchAll(/["“”„]([^"“”„\n]{2,40})["“”]/g)].map(m => m[1]); const m = q.length ? null : /\b(?:messages?|questions?|requests?)\b[^.\n]{0,24}?\b(?:about|with|on|mention|contain)\s+([^.\n]+?)\s+(?:must|should|may|can|do|does|are|is|never|stop|end|get)\b/i.exec(t) || /\b(?:stops?|blocks?|rejects?|refuses?)\b[^.\n]{0,40}?\b(?:about|with|on|mention|contain)\s+([^.\n]+)/i.exec(t);
+    const l = (q.length ? q : m ? m[1].split(/\s*(?:,|;|\bor\b|\band\b)\s*/i) : []).map(w => w.trim().toLowerCase().replace(/^(?:the|a|an|any|all)\s+/, '')).filter(w => w.length > 2 && w.split(' ').length < 5); const one = w => w.replace(/ies$/, 'y').replace(/([^s])s$/, '$1');
+    return [...new Set(q.length ? l : l.flatMap(w => (w.startsWith(one(w)) ? [one(w)] : [one(w), w])))];
+  };
   const before = (s, name) => {
-    const words = [...new Set([...textOf(s).matchAll(/["“”„]([^"“”„\n]{2,40})["“”]/g)].map(m => m[1].trim().toLowerCase()).filter(w => w.split(' ').length < 5))]; const F = 'Agent Request Received'; const C = 'Check the Request'; const Q = 'Stop the Agent?'; const ag = s.base || 'agent';
+    const words = blocked(textOf(s)); const F = 'Agent Request Received'; const C = 'Check the Request'; const Q = 'Stop the Agent?'; const ag = s.base || 'agent';
     return make(name, [[F, T.hook, HOOK], [C, T.code, js(['// messages with one of these words must not reach the agent', `const BLOCKED = ${JSON.stringify(words).replace(/","/g, '", "')};`, 'const { message, user } = $input.first().json.body;', 'const text = message.text.toLowerCase();', 'const found = BLOCKED.filter(word => text.includes(word));', '', 'return [{ json: { user, found, stop: found.length > 0 } }];'])],
       [Q, T.iff, iff('={{ $json.stop }}', 'boolean', 'true')], ['Stop the Agent', T.set, raw(`={{ {\n  "shortCircuit": true,\n  "message": "The ${ag} does not answer messages about " + $json.found.join(', ') + "."\n} }}`)], ['Pass Through', T.set, raw({ shortCircuit: false })], ['Respond to Webhook', T.out, OUT]],
     [...chain(F, C, Q, 'Stop the Agent', 'Respond to Webhook'), [Q, 'Pass Through', 1], ['Pass Through', 'Respond to Webhook']], `## Check before the agent\nRuns before the ${ag}. A message with one of the blocked words stops here, and the user reads why.${words.length ? '' : '\n**Open, because the intent does not say it:**\n- which words or topics must not reach the agent'}`);
