@@ -176,14 +176,19 @@
     const body = grp ? Object.keys(TYPES).filter(t => rows.some(a => a.type === t)).map(t => `<tr class="is-grp"><td colspan="7">${TYPES[t][0]} (${rows.filter(a => a.type === t).length})</td></tr>${rows.filter(a => a.type === t).map(row).join('')}`).join('') : rows.map(row).join('');
     return `${p.mode !== 'Editable' ? `<ui5-message-strip hide-close-button design="Information">This package is <b>${esc(p.mode)}</b>. You can configure and deploy its integration flows, but not change them.</ui5-message-strip>` : !edit && dev ? '<ui5-message-strip hide-close-button>Choose <b>Edit</b> to add or delete artifacts.</ui5-message-strip>' : ''}
       <div class="is-ctb"><h3>Artifacts (${rows.length})</h3><span class="grow"></span><ui5-input class="is-search" placeholder="Search" value="${esc(IS.ui.q.art || '')}" show-clear-icon data-q="art" id="isArtQ"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input>
-        <ui5-button design="Transparent" ${canAdd ? '' : 'disabled'} id="isArtAdd" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, [{ label: 'Integration Flow', icon: 'process', fn: () => addIflow(p) }, { label: 'Value Mapping', icon: 'combine', fn: () => addSimple(p, 'ValueMapping') }, { label: 'Script Collection', icon: 'syntax', fn: () => addSimple(p, 'ScriptCollection') }].concat((IS.addMore || []).map(f => f(p)))))}">Add</ui5-button>
+        <ui5-button design="Transparent" ${canAdd ? '' : 'disabled'} id="isArtAdd" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, addMenu(p)))}">Add</ui5-button>
         <ui5-toggle-button design="Transparent" icon="group-2" tooltip="Group by type" id="isArtGroup" ${grp ? 'pressed' : ''} data-cb="${cb(() => { IS.ui.artGroup = !grp; render(); })}"></ui5-toggle-button></div>
       <table class="is-tbl"><tr><th>Name</th><th>Type</th><th>Version</th><th>Modified By</th><th>Modified On</th><th>Runtime Status</th><th></th></tr>${body || `<tr><td colspan="7" class="is-empty">${p.arts.length ? 'No artifacts match the search.' : 'No artifacts yet. Choose Edit, then Add.'}</td></tr>`}</table>`;
   }
+  // the entries of Add in SAP's order; the wizards of MCP servers and APIs add theirs with IS.addMore
+  const ADD_ORDER = ['MCP Server', 'Value Mapping', 'API', 'Integration Flow', 'Script Collection'];
+  const addMenu = p => [{ label: 'Value Mapping', icon: 'combine', fn: () => addSimple(p, 'ValueMapping') }, { label: 'Integration Flow', icon: 'process', fn: () => addIflow(p) }, { label: 'Script Collection', icon: 'syntax', fn: () => addSimple(p, 'ScriptCollection') }].concat((IS.addMore || []).map(f => f(p))).sort((x, y) => ADD_ORDER.indexOf(x.label) - ADD_ORDER.indexOf(y.label));
+  const isGw = a => a.type === 'API' || a.type === 'MCPServer'; // artifacts of the Integration Cell (is-mcp*.js)
+  const nameCheckOf = a => (a.type === 'MCPServer' ? IS.mcp.mcpNameErr : IS.nameCheck);
   function artMenu(el, p, a, edit) {
     const dev = IS.canDesign(); const editable = p.mode === 'Editable';
     const items = [];
-    if (a.type === 'IntegrationFlow') items.push({ label: 'Configure', icon: 'action-settings', disabled: !dev, fn: () => IS.configure(p, a) });
+    if (a.type === 'IntegrationFlow' || isGw(a)) items.push({ label: 'Configure', icon: 'action-settings', disabled: !dev, fn: () => IS.configure(p, a) });
     items.push({ label: 'Deploy', icon: 'paper-plane', disabled: !dev, fn: () => IS.deploy(p, a) });
     items.push({ label: 'Download', icon: 'download', fn: () => downloadArt(a) });
     items.push({ label: 'View metadata', icon: 'hint', fn: () => metadata(p, a) });
@@ -219,18 +224,19 @@
   }
   function metadata(p, a) {
     const edit = IS.canDesign() && p.mode === 'Editable';
-    form({ title: TYPES[a.type][0] + ' Details', size: '', fields: [{ name: 'name', label: 'Name', value: a.name, req: true, validate: IS.nameCheck }, { name: 'aid', label: 'ID', type: 'readonly', value: a.aid }, { name: 'ver', label: 'Version', type: 'readonly', value: a.draft ? `Draft (based on ${a.version})` : a.version }, { name: 'desc', label: 'Description', type: 'textarea', rows: 3, value: a.desc },
+    form({ title: TYPES[a.type][0] + ' Details', size: '', fields: [{ name: 'name', label: 'Name', value: a.name, req: true, validate: nameCheckOf(a) }, { name: 'aid', label: 'ID', type: 'readonly', value: a.aid }, { name: 'ver', label: 'Version', type: 'readonly', value: a.draft ? `Draft (based on ${a.version})` : a.version }, { name: 'desc', label: 'Description', type: 'textarea', rows: 3, value: a.desc },
       ...(a.type === 'IntegrationFlow' ? [{ name: 'snd', label: 'Sender', value: (a.senders || []).join(', ') }, { name: 'rcv', label: 'Receiver', value: (a.receivers || []).join(', ') }, { name: 'prof', label: 'Runtime Profile', type: 'readonly', value: IS.profOf ? IS.profOf(a) : a.profile || 'Cloud Integration' }] : []),
       { name: 'cr', label: 'Created', type: 'readonly', value: `${a.by} · ${fmtDate(a.created)}` }, { name: 'ch', label: 'Modified', type: 'readonly', value: `${a.changedBy} · ${fmtDate(a.changed)}` }],
       submit: edit ? 'Save' : 'Close', onSubmit: v => { if (!edit) return; a.name = v.name; a.desc = v.desc; if (a.type === 'IntegrationFlow') { a.senders = v.snd.split(',').map(x => x.trim()).filter(Boolean); a.receivers = v.rcv.split(',').map(x => x.trim()).filter(Boolean); } touch(p, a); commit('Metadata saved'); } });
   }
   function copyArt(p, a) {
-    form({ title: 'Copy ' + TYPES[a.type][0], size: '', fields: [{ name: 'name', label: 'Name', value: a.name + '_copy', req: true, validate: IS.nameCheck }, { name: 'aid', label: 'ID', value: a.aid + '_copy', req: true, validate: x => IS.allArts().some(z => z.aid === x) ? 'An artifact with this ID already exists in the tenant' : '' }, { name: 'desc', label: 'Description', type: 'textarea', rows: 2, value: a.desc },
+    form({ title: 'Copy ' + TYPES[a.type][0], size: '', fields: [{ name: 'name', label: 'Name', value: a.name + '_copy', req: true, validate: nameCheckOf(a) }, { name: 'aid', label: 'ID', value: a.aid + '_copy', req: true, validate: x => IS.allArts().some(z => z.aid === x) ? 'An artifact with this ID already exists in the tenant' : '' }, { name: 'desc', label: 'Description', type: 'textarea', rows: 2, value: a.desc },
       { name: 'pkg', label: 'Target Package', type: 'select', placeholder: false, value: pkgs().find(x => x === p && x.mode === 'Editable') ? p.id : (pkgs().find(x => x.mode === 'Editable') || {}).id, options: pkgs().filter(x => x.mode === 'Editable').map(x => ({ v: x.id, l: x.name })), hint: 'Only editable packages can receive copies.' }],
       live: (v, k) => k === 'name' ? { aid: idOf(v.name) } : {}, submit: 'Copy',
       onSubmit: v => { const t = IS.pkg(v.pkg); if (!t) return 'Select a target package. Create an editable package first if there is none.'; const c = newArt(t, { name: v.name, aid: v.aid, desc: v.desc, type: a.type, senders: a.senders, receivers: a.receivers, profile: a.profile }); c.model = JSON.parse(JSON.stringify(a.model || null)); c.data = JSON.parse(JSON.stringify(a.data || null)); touch(t, c); commit(`Copied to ${t.name}`); } });
   }
   function deleteArt(p, a) {
+    if (isGw(a)) { IS.mcp.deleteArt(p, a); return; }
     confirmDlg('Delete', `Do you want to delete the ${TYPES[a.type][0].toLowerCase()} <b>${esc(a.name)}</b>?${a.rt ? ' It stays deployed until you undeploy it in Monitor › Manage Integration Content.' : ''}`, () => { p.arts = p.arts.filter(x => x !== a); IS.st().recent = IS.st().recent.filter(r => !r.href.endsWith(a.id)); touch(p); commit('Artifact deleted'); }, 'Delete', true);
   }
   function downloadArt(a) {
@@ -245,7 +251,7 @@
     const d = $$('ui5-dialog').pop();
     d.innerHTML = `<div class="dlg-content"><table class="is-tbl"><tr><th>Version</th><th>Comment</th><th>Created By</th><th>Created On</th><th></th></tr>${a.draft ? `<tr><td><b>Draft</b></td><td class="muted">Unsaved changes on top of ${esc(a.version)}</td><td>${esc(a.changedBy)}</td><td>${fmtDate(a.changed)}</td><td></td></tr>` : ''}${rows.map((v, i) => `<tr><td><b>${esc(v.v)}</b>${!a.draft && i === 0 ? ' <ui5-tag design="Positive">Latest</ui5-tag>' : ''}</td><td>${esc(v.comment || '')}</td><td>${esc(v.by)}</td><td>${fmtDate(v.at)}</td><td>${dev && (a.draft || i > 0) ? `<ui5-button design="Transparent" class="is-revert" data-v="${esc(v.v)}">Revert</ui5-button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="is-empty">No versions saved yet. Use Save as version in the editor.</td></tr>'}</table></div><div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="isVhClose">Close</ui5-button></div>`;
     $('#isVhClose', d).addEventListener('click', close);
-    $$('.is-revert', d).forEach(b => b.addEventListener('click', () => { const v = a.versions.find(x => x.v === b.dataset.v); close(); confirmDlg('Revert', `Make version ${esc(v.v)} the latest version? ${a.draft ? 'Your draft is discarded.' : ''}`, () => { if (a.model !== undefined && v.model) a.model = JSON.parse(JSON.stringify(v.model)); if (a.data !== undefined && v.model) a.data = JSON.parse(JSON.stringify(v.model)); a.version = v.v; a.draft = false; touch(p, a); commit(`Reverted to version ${v.v}`); }, 'Revert'); }));
+    $$('.is-revert', d).forEach(b => b.addEventListener('click', () => { const v = a.versions.find(x => x.v === b.dataset.v); close(); confirmDlg('Revert', `Make version ${esc(v.v)} the latest version? ${a.draft ? 'Your draft is discarded.' : ''}`, () => { if (a.model !== undefined && v.model) a.model = JSON.parse(JSON.stringify(v.model)); if (a.data !== undefined && v.model) a.data = JSON.parse(JSON.stringify(v.model)); a.version = v.v; a.draft = false; if (IS.ui.artEdit === a.id) { IS.ui.artEdit = null; IS.ui.artW = null; } touch(p, a); commit(`Reverted to version ${v.v}`); }, 'Revert'); }));
   }
   IS.versionHistory = versionHistory;
 

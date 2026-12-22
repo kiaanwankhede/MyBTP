@@ -131,8 +131,8 @@
       mon.children.push({ label: 'APIs', href: H('monitor', 'apis') });
     }
     if (ci) { const mon = find('Monitor'); if (mon) mon.children.push({ label: 'Inspect', href: H('monitor', 'inspect') }); }
-    // Engage opens the Developer Hub (one entry for it when API Management is active)
-    if (ap) { const dh = items.findIndex(x => x.label === 'Developer Hub'); if (dh >= 0) items.splice(dh, 1); items.push({ label: 'Engage', icon: 'customer', href: H('devhub') }); }
+    // Engage opens the Developer Hub; is-mcp.js adds it for the integrations capability
+    if (ap && !find('Engage')) items.push({ label: 'Engage', icon: 'customer', href: H('devhub') });
     if (ci || ap) { const st = find('Settings'); const it = { label: 'Integrations', href: H('settings', 'integrations') }; if (st) { st.children.unshift(it); items.splice(items.indexOf(st), 1); items.push(st); } else items.push({ label: 'Settings', icon: 'settings', children: [it] }); }
   });
   const noApim = () => `<div class="is-pad">${illus('NoActivities', 'API Management is not active', 'Activate the capability "Manage APIs" on the Home page (Add Capabilities) to design, configure and test APIs.', `<ui5-button design="Emphasized" data-cb="${cb(() => go(H('home')))}">Go to Home</ui5-button>`)}</div>`;

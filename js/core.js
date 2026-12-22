@@ -323,8 +323,13 @@ function menuBtn(label, items, cls = '') {
 
 /* ---------------- dialogs ----------------
    form({ title, size, steps:[{ title, fields:[...] } | { title, review:true } | { title, html:(v)=>str }], fields (one step), submit, onSubmit(v) -> error string | void })
-   field: { name, label, type: text|textarea|select|checkbox|switch|number|password|radio|checks|html|file|readonly|month, options, value, req, hint, show(v), placeholder }
-   Drawn as a ui5-dialog. Several steps are shown with a Fiori wizard step bar, like "Create Instance or Subscription". */
+   field: { name, label, type: text|textarea|select|checkbox|switch|number|password|radio|checks|seg|help|html|file|readonly|month, options, value, req, hint, show(v), validate(value, v), placeholder, cls }
+   seg = segmented button; help = value help: pick(v, set) opens its own dialog; a radio field with inline: true puts the options side by side
+   Drawn as a ui5-dialog. Several steps are shown with a Fiori wizard step bar, like "Create Instance or Subscription".
+   wizard: true   step bar that shows only the steps reached so far, number and title above the content (SAP Integration Suite)
+   full: true     full-screen icon in the header; nextLabel: text of the button Next Step
+   submit2        a second button on the last step; onSubmit gets its text as third argument
+   after(d, v, draw)  runs after each drawing of the step (of the dialog, when it has only one); draw() shows it again */
 const DLG_W = { '': '36rem', wide: '48rem', xl: '64rem', sm: '28rem' };
 function dialogShell(title, size, onClose) {
   const ov = document.createElement('div'); ov.className = 'overlay';
@@ -336,10 +341,10 @@ function dialogShell(title, size, onClose) {
   return { ov, d, close: () => { if (d.open) d.open = false; else ov.remove(); } };
 }
 function form(cfg) {
-  const steps = cfg.steps || [{ title: cfg.title, fields: cfg.fields || [], html: cfg.html }];
+  const steps = cfg.steps || [{ title: cfg.title, fields: cfg.fields || [], html: cfg.html, after: cfg.after }];
   const v = Object.assign({}, cfg.values || {});
   steps.forEach(s => (s.fields || []).forEach(f => { if (v[f.name] === undefined) v[f.name] = f.value !== undefined ? (typeof f.value === 'function' ? f.value(v) : f.value) : (f.type === 'checks' ? [] : f.type === 'checkbox' || f.type === 'switch' ? false : ''); }));
-  let idx = 0; let errs = {};
+  let idx = 0; let errs = {}; let wide = false;
   const { ov, d, close } = dialogShell(cfg.title, cfg.size); if (cfg.cls) d.classList.add(...cfg.cls.split(" "));
   const optList = f => (typeof f.options === 'function' ? f.options(v) : f.options || []).map(o => typeof o === 'object' ? o : { v: o, l: o });
   const vs = f => errs[f.name] ? ` value-state="Negative"` : '';
@@ -350,17 +355,19 @@ function form(cfg) {
     const lab = f.label ? `<ui5-label for="${id}" ${f.req ? 'required' : ''} show-colon wrapping-type="Normal">${esc(f.label)}</ui5-label>` : '';
     let input = '';
     switch (f.type) {
-      case 'html': return `<div class="field">${lab}${typeof f.html === 'function' ? f.html(v) : f.html}</div>`;
-      case 'textarea': input = `<ui5-textarea id="${id}" name="${f.name}" placeholder="${esc(f.placeholder || '')}" rows="${f.rows || 4}" growing growing-max-rows="${Math.max(f.rows || 4, 12)}" class="${f.mono ? 'mono' : ''}" value="${esc(val)}"${vs(f)}>${vsMsg(f)}</ui5-textarea>`; break;
+      case 'html': return `<div class="field ${f.cls || ''}">${lab}${typeof f.html === 'function' ? f.html(v) : f.html}${errs[f.name] ? `<div class="errmsg">${esc(errs[f.name])}</div>` : ''}</div>`;
+      case 'textarea': input = `<ui5-textarea id="${id}" name="${f.name}" placeholder="${esc(f.placeholder || '')}" rows="${f.rows || 4}" ${f.readonly ? 'readonly' : ''} growing growing-max-rows="${Math.max(f.rows || 4, 12)}" class="${f.mono ? 'mono' : ''}" value="${esc(val)}"${vs(f)}>${vsMsg(f)}</ui5-textarea>`; break;
       case 'select': {
         const opts = optList(f); const has = opts.some(o => String(o.v) === String(val));
         input = `<ui5-select id="${id}" name="${f.name}" data-rerender="1"${vs(f)}>${f.placeholder !== false ? `<ui5-option value="" ${!has ? 'selected' : ''}>${esc(f.placeholder || 'Select an option')}</ui5-option>` : ''}${opts.map(o => `<ui5-option value="${esc(o.v)}" ${String(o.v) === String(val) ? 'selected' : ''} ${o.disabled ? `data-disabled="1" additional-text="${esc(typeof o.disabled === 'string' ? o.disabled : 'Not available')}"` : ''} ${o.icon ? `icon="${o.icon}"` : ''}>${esc(o.l)}</ui5-option>`).join('')}${vsMsg(f)}</ui5-select>`; break;
       }
       case 'checkbox': return `<div class="field chk"><ui5-checkbox name="${f.name}" text="${esc(f.label)}" ${val ? 'checked' : ''} data-rerender="1" wrapping-type="Normal"></ui5-checkbox>${f.hint ? `<div class="hint" style="margin-left:2.25rem">${f.hint}</div>` : ''}</div>`;
       case 'switch': return `<div class="field row"><ui5-switch name="${f.name}" ${val ? 'checked' : ''} data-rerender="1" accessible-name="${esc(f.label)}"></ui5-switch><ui5-label>${esc(f.label)}</ui5-label></div>${f.hint ? `<div class="hint" style="margin:-.25rem 0 .75rem 3.75rem">${f.hint}</div>` : ''}`;
-      case 'radio': input = `<div class="radios">${optList(f).map(o => `<div class="radio"><ui5-radio-button name="${f.name}" value="${esc(o.v)}" text="${esc(o.l)}" ${String(o.v) === String(val) ? 'checked' : ''} data-rerender="1" wrapping-type="Normal"></ui5-radio-button>${o.d ? `<div class="hint" style="margin:-.25rem 0 .25rem 2.75rem">${esc(o.d)}</div>` : ''}</div>`).join('')}</div>`; break;
+      case 'radio': input = `<div class="radios ${f.inline ? 'row' : ''}">${optList(f).map(o => `<div class="radio ${String(o.v) === String(val) ? 'on' : ''}"><ui5-radio-button name="${f.name}" value="${esc(o.v)}" text="${esc(o.l)}" ${String(o.v) === String(val) ? 'checked' : ''} data-rerender="1" wrapping-type="Normal"></ui5-radio-button>${o.d ? `<div class="hint" style="margin:-.25rem 0 .25rem 2.75rem">${esc(o.d)}</div>` : ''}</div>`).join('')}</div>`; break;
       case 'checks': input = `<div class="checks">${optList(f).map(o => `<div><ui5-checkbox name="${f.name}" data-multi="1" value="${esc(o.v)}" text="${esc(o.l)}" ${(val || []).includes(o.v) ? 'checked' : ''} wrapping-type="Normal"></ui5-checkbox>${o.d ? `<div class="hint" style="margin:-.5rem 0 .25rem 2.25rem">${esc(o.d)}</div>` : ''}</div>`).join('') || '<div class="muted small">Nothing to choose</div>'}</div>`; break;
       case 'file': input = `<ui5-file-uploader id="${id}" name="${f.name}" accept="${esc(f.accept || '')}" placeholder="${esc(val ? (f.fileLabel ? f.fileLabel(v) : v[f.name + '__name'] || 'file loaded') : 'No file chosen')}" data-file="1"><ui5-button icon="upload">Browse…</ui5-button></ui5-file-uploader>${val ? `<div class="hint">Loaded: ${esc(f.fileLabel ? f.fileLabel(v) : v[f.name + '__name'] || 'file')}</div>` : ''}`; break;
+      case 'help': input = `<ui5-input id="${id}" name="${f.name}" value="${esc(val)}" placeholder="${esc(f.placeholder || '')}" ${f.typing ? '' : 'readonly'}${vs(f)} data-vh="1"><ui5-icon slot="icon" name="value-help" tooltip="${esc(f.tip || 'Show Value Help')}" interactive data-cb="${cb(() => pickValue(f))}"></ui5-icon>${vsMsg(f)}</ui5-input>`; break;
+      case 'seg': input = `<ui5-segmented-button id="${id}" name="${f.name}" data-seg="1" accessible-name="${esc(f.label || f.name)}">${optList(f).map(o => `<ui5-segmented-button-item data-v="${esc(o.v)}" ${String(o.v) === String(val) ? 'selected' : ''}>${esc(o.l)}</ui5-segmented-button-item>`).join('')}</ui5-segmented-button>`; break;
       case 'readonly': input = `<div class="ro">${esc(typeof f.value === 'function' ? f.value(v) : val)}</div>`; break;
       case 'date': input = `<ui5-date-picker id="${id}" name="${f.name}" value-format="yyyy-MM-dd" display-format="medium" value="${esc(val)}" style="width:100%"${vs(f)}>${vsMsg(f)}</ui5-date-picker>`; break;
       case 'month': input = `<input class="native" id="${id}" name="${f.name}" type="month" value="${esc(val)}">`; break;
@@ -369,13 +376,15 @@ function form(cfg) {
         input = `<ui5-input id="${id}" name="${f.name}" type="${T}" value="${esc(val)}" placeholder="${esc(f.placeholder || '')}" ${f.readonlyIf && f.readonlyIf(v) ? 'readonly' : ''} ${f.type === 'password' ? '' : 'show-clear-icon'}${vs(f)}>${vsMsg(f)}</ui5-input>`;
       }
     }
-    return `<div class="field ${errs[f.name] ? 'err' : ''}">${lab}${input}${f.hint ? `<div class="hint">${f.hint}</div>` : ''}${errs[f.name] && !/^(text|textarea|select|number|password|email|url|tel|date|undefined)$/.test(String(f.type)) ? `<div class="errmsg">${esc(errs[f.name])}</div>` : ''}</div>`;
+    return `<div class="field ${f.cls || ''} ${errs[f.name] ? 'err' : ''}">${lab}${input}${f.hint ? `<div class="hint">${f.hint}</div>` : ''}${errs[f.name] && !/^(text|textarea|select|number|password|email|url|tel|date|undefined)$/.test(String(f.type)) ? `<div class="errmsg">${esc(errs[f.name])}</div>` : ''}</div>`;
   };
+  // a field with a value help (type 'help'): f.pick(v, set) opens its dialog and hands over the chosen values
+  const pickValue = f => { read(); f.pick(v, o => { Object.assign(v, o); if (cfg.live) Object.assign(v, cfg.live(v, f.name) || {}); delete errs[f.name]; draw(); }); };
   const allFields = () => steps.flatMap(s => s.fields || []);
   const reviewHtml = () => `<div class="review">${steps.filter((s, i) => !s.review && !(s.skip && s.skip(v)) && (s.fields || []).some(f => f.type !== 'html' && f.label)).map(s => `<h4>${esc(s.title || '')}</h4><div class="kvgrid" style="grid-template-columns:1fr">${(s.fields || []).filter(f => f.type !== 'html' && f.label && (!f.show || f.show(v)) && !f.noReview).map(f => {
     let val = v[f.name]; if (f.type === 'checkbox' || f.type === 'switch') val = val ? 'Yes' : 'No';
     if (Array.isArray(val)) val = val.join(', ');
-    if (f.type === 'select' || f.type === 'radio') { const o = optList(f).find(o => String(o.v) === String(val)); if (o) val = o.l; }
+    if (['select', 'radio', 'seg'].includes(f.type)) { const o = optList(f).find(o => String(o.v) === String(val)); if (o) val = o.l; }
     if (f.type === 'password') val = val ? '••••••••' : '';
     return `<div><span>${esc(f.label)}:</span> <b>${esc(val || '-')}</b></div>`; }).join('')}</div>`).join('')}</div>`;
   const read = () => {
@@ -384,6 +393,7 @@ function form(cfg) {
       if (tag === 'UI5-CHECKBOX' && el.dataset.multi) v[n] = $$(`ui5-checkbox[name="${n}"]`, d).filter(x => x.checked).map(x => x.getAttribute('value'));
       else if (tag === 'UI5-CHECKBOX' || tag === 'UI5-SWITCH') v[n] = !!el.checked;
       else if (tag === 'UI5-RADIO-BUTTON') { if (el.checked) v[n] = el.getAttribute('value'); }
+      else if (tag === 'UI5-SEGMENTED-BUTTON') { const o = el.selectedItems && el.selectedItems[0]; if (o) v[n] = o.dataset.v; }
       else if (tag === 'UI5-SELECT') { const o = el.selectedOption; v[n] = o && !o.dataset.disabled ? (o.getAttribute('value') ?? '') : ''; }
       else if (tag === 'UI5-FILE-UPLOADER') { /* handled on change */ }
       else if (tag === 'INPUT' && el.type === 'checkbox') v[n] = el.checked;
@@ -408,14 +418,16 @@ function form(cfg) {
   const draw = () => {
     const s = steps[idx]; const last = nextIdx() === undefined; const shown = live();
     const body = s.review ? `<p class="muted small" style="margin-top:0">Check what you entered, then choose ${esc(cfg.submit || 'Create')}.</p>` + reviewHtml() : (s.html ? (typeof s.html === 'function' ? s.html(v) : s.html) : '') + (s.fields || []).map(fieldHtml).join('');
-    const stepBar = shown.length > 1 ? `<div class="wizbar">${shown.map((i, n) => `<div class="ws ${i === idx ? 'on' : i < idx ? 'done' : ''}" ${i < idx ? `data-cb="${cb(() => { read(); idx = i; draw(); })}"` : ''}><span class="n">${i < idx ? '<ui5-icon name="accept"></ui5-icon>' : n + 1}</span><span class="t">${esc(steps[i].title)}</span></div>`).join('<div class="wl"></div>')}</div>` : '';
-    d.innerHTML = `${stepBar}<div class="dlg-content">${cfg.intro && idx === 0 ? `<p class="muted small" style="margin-top:0">${cfg.intro}</p>` : ''}${body}<div id="formErr"></div></div>
+    const pos = shown.indexOf(idx);
+    // cfg.wizard: the wizard of SAP Integration Suite shows only the steps reached so far, then a dashed line, and repeats number and title above the content
+    const stepBar = cfg.wizard ? `<div class="wizbar prog">${shown.filter(i => i <= idx).map((i, n) => `<div class="ws ${i === idx ? 'on' : i < idx ? 'done' : ''}" ${i < idx ? `data-cb="${cb(() => { read(); idx = i; draw(); })}"` : ''}><span class="n">${n + 1}</span><span class="t">${esc(steps[i].title)}</span></div>`).join('<div class="wl"></div>')}<div class="wl rest"></div></div>` : shown.length > 1 ? `<div class="wizbar">${shown.map((i, n) => `<div class="ws ${i === idx ? 'on' : i < idx ? 'done' : ''}" ${i < idx ? `data-cb="${cb(() => { read(); idx = i; draw(); })}"` : ''}><span class="n">${i < idx ? '<ui5-icon name="accept"></ui5-icon>' : n + 1}</span><span class="t">${esc(steps[i].title)}</span></div>`).join('<div class="wl"></div>')}</div>` : '';
+    d.innerHTML = `${cfg.full ? `<div slot="header" class="dlg-fh"><b>${esc(cfg.title)}</b><ui5-button design="Transparent" class="dlg-full" icon="${wide ? 'exit-full-screen' : 'full-screen'}" tooltip="${wide ? 'Exit Full Screen' : 'Full Screen'}" data-cb="${cb(() => { read(); wide = !wide; d.classList.toggle('dlg-wide', wide); draw(); })}"></ui5-button></div>` : ''}${stepBar}<div class="dlg-content">${cfg.wizard ? `<h3 class="wiz-h">${pos + 1}. ${esc(s.title)}</h3>` : ''}${cfg.intro && idx === 0 ? `<p class="muted small" style="margin-top:0">${cfg.intro}</p>` : ''}${body}<div id="formErr"></div></div>
       <div slot="footer" class="dlg-foot">
         ${prevIdx() !== undefined ? btn('Previous', () => { read(); idx = prevIdx(); draw(); }) : ''}
-        ${last ? btn(esc(cfg.submit || 'Create'), submit, cfg.danger ? 'danger' : 'primary') : btn(cfg.nextLabel || 'Next Step', () => { read(); if (validate()) { idx = nextIdx(); draw(); } else draw(); }, 'primary')}
+        ${last ? btn(esc(cfg.submit || 'Create'), () => submit(), cfg.danger ? 'danger' : 'primary') + (cfg.submit2 ? btn(esc(cfg.submit2), () => submit(cfg.submit2), 'ghost') : '') : btn(cfg.nextLabel || 'Next Step', () => { read(); if (validate()) { idx = nextIdx(); draw(); } else draw(); }, 'primary')}
         ${btn('Cancel', close, 'ghost')}
       </div>`;
-    $$('[data-rerender]', d).forEach(el => el.addEventListener('change', () => { read(); if (cfg.onChange) cfg.onChange(v, el.getAttribute('name')); if (cfg.live) Object.assign(v, cfg.live(v, el.getAttribute('name')) || {}); draw(); })); // a choice in a select can fill other fields too (live)
+    $$('[data-rerender],[data-seg]', d).forEach(el => el.addEventListener(el.dataset.seg ? 'selection-change' : 'change', () => { read(); if (cfg.onChange) cfg.onChange(v, el.getAttribute('name')); if (cfg.live) Object.assign(v, cfg.live(v, el.getAttribute('name')) || {}); draw(); })); // a choice in a select can fill other fields too (live)
     $$('ui5-file-uploader[data-file]', d).forEach(el => el.addEventListener('change', e => {
       const file = (e.detail && e.detail.files && e.detail.files[0]) || (el.files && el.files[0]); if (!file) return; const r = new FileReader();
       r.onload = () => { read(); const n = el.getAttribute('name'); v[n] = r.result; v[n + '__name'] = file.name; if (cfg.onChange) cfg.onChange(v, n); draw(); }; r.readAsText(file);
@@ -426,9 +438,9 @@ function form(cfg) {
     if (s.after) s.after(d, v, draw);
     if (!s.noFocus) setTimeout(() => { const first = $('ui5-input:not([readonly]),ui5-textarea', d); if (first) first.focus(); }, 60);
   };
-  const submit = () => {
+  const submit = which => {
     read(); if (!validate()) { draw(); return; }
-    const res = cfg.onSubmit ? cfg.onSubmit(v, close) : null;
+    const res = cfg.onSubmit ? cfg.onSubmit(v, close, which) : null;
     if (typeof res === 'string') { $('#formErr', d).innerHTML = `<ui5-message-strip design="Negative" hide-close-button>${esc(res)}</ui5-message-strip>`; return; }
     if (res !== false) close();
   };

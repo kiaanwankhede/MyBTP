@@ -139,7 +139,7 @@
   /* ---------- step handlers ---------- */
   function mod(rows, target, x, isHdr) {
     (rows || []).forEach(r => { const n = expr(r.name, x); if (!n) return; if (r.action === 'Delete') { if (n.includes('*')) { const re = new RegExp('^' + n.replace(/\*/g, '.*') + '$'); Object.keys(target).forEach(k => { if (re.test(k)) delete target[k]; }); } else delete target[n]; return; }
-      let v; switch (r.src) { case 'Header': v = x.h[r.val]; break; case 'Property': v = x.p[r.val]; break; case 'XPath': try { v = xpath(x.body, r.val, 'str'); } catch (e) { throw new RtError(e.message); } break; case 'Expression': v = expr(r.val, x); break; case 'Global Variable': case 'Local Variable': v = (store().vars[r.val] || {}).value; break; case 'Number Range': { const nr = store().nr.find(z => z.name === r.val); if (!nr) throw new RtError(`Number range ${r.val} does not exist`); nr.cur = (nr.cur || Number(nr.min) - 1) + 1; if (nr.cur > Number(nr.max)) { if (nr.rotate) nr.cur = Number(nr.min); else throw new RtError(`Number range ${r.val} is exhausted`); } v = String(nr.cur).padStart(Number(nr.len) || 0, '0'); break; } default: v = expr(r.val, x); }
+      let v; switch (r.src) { case 'Header': v = x.h[r.val]; break; case 'Property': case 'Exchange Property': v = x.p[r.val]; break; case 'XPath': try { v = xpath(x.body, r.val, 'str'); } catch (e) { throw new RtError(e.message); } break; case 'Expression': v = expr(r.val, x); break; case 'Global Variable': case 'Local Variable': v = (store().vars[r.val] || {}).value; break; case 'Number Range': { const nr = store().nr.find(z => z.name === r.val); if (!nr) throw new RtError(`Number range ${r.val} does not exist`); nr.cur = (nr.cur || Number(nr.min) - 1) + 1; if (nr.cur > Number(nr.max)) { if (nr.rotate) nr.cur = Number(nr.min); else throw new RtError(`Number range ${r.val} is exhausted`); } v = String(nr.cur).padStart(Number(nr.len) || 0, '0'); break; } default: v = expr(r.val, x); }
       if ((v === undefined || v === '') && r.def) v = r.def; target[n] = v === undefined ? '' : v; void isHdr; });
   }
   function exec(n, x) {
@@ -183,6 +183,8 @@
       default: break; // security steps, EDI steps, splitters handled in walk or with no visible effect on the dummy payload
     }
   }
+
+  IS.execStep = exec; // one step outside of a flow: the integration steps of API artifacts
 
   /* ---------- the walker ---------- */
   function walk(seq, x, depth = 0) {

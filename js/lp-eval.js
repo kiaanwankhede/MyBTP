@@ -129,6 +129,7 @@
     if (Array.isArray(v) && s.items) for (const x of v) { const e = schemaErr(s.items, x, `an item of ${here}`); if (e) return e; }
     return '';
   }
+  EV.schemaErr = schemaErr;
   const LANGS = { english: 'en', german: 'de', deutsch: 'de', spanish: 'es', french: 'fr', hindi: 'hi', japanese: 'ja' };
   const langOf = t => LP.orch && LP.orch.detect ? LP.orch.detect(t).slice(0, 2) : 'en';
 

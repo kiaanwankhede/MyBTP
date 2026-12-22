@@ -13,6 +13,7 @@
   const clone = o => JSON.parse(JSON.stringify(o));
   const nid = p => uid(p || 'n');
   const defCfg = (key, variant) => { const s = ST[key]; const c = { name: variant || s.l }; s.tabs.forEach(([, fs]) => fs.forEach(f => { if (f.k !== 'name' && c[f.k] === undefined) c[f.k] = clone(f.d === undefined ? '' : f.d); })); if (variant && /coder$/.test(key)) c.type = variant; return c; };
+  IS.stepDefaults = key => defCfg(key); // for the integration steps of API artifacts (is-mcped.js)
   const N = (m, key, cfg) => { const id = nid(); m.nodes[id] = { id, t: key, cfg: Object.assign(defCfg(key), cfg || {}) }; return id; };
 
   /* ---------- templates ---------- */
@@ -515,7 +516,10 @@
     $$('#ifSheetTabs a').forEach(x => x.addEventListener('click', () => { U().sheetTab = x.dataset.tab; render(); }));
     $('#ifErrTag')?.addEventListener('click', () => { U().sheetTab = 'Problems'; render(); });
     const P = problems(m, a); $$('#ifProblems tr[data-pi]').forEach(r => r.addEventListener('click', () => { const x = P[+r.dataset.pi]; if (x.sel) { U().ifSel = x.sel; U().sheetTab = null; render(); } }));
-    if (!edit) return;
+    if (edit) wireFields(m);
+  }
+  // the fields of the property sheet; the policy editor of API artifacts uses them for its integration steps
+  function wireFields(m) {
     $$('.if-f').forEach(el => { const ev = el.tagName === 'UI5-INPUT' || el.tagName === 'UI5-TEXTAREA' ? 'input' : 'change'; el.addEventListener(ev, () => { const t = target(m, el.dataset.path); if (!t) return; const val = el.tagName === 'UI5-CHECKBOX' ? el.checked : el.tagName === 'UI5-SELECT' ? el.selectedOption.getAttribute('value') : el.value; t[el.dataset.k] = val; if (el.dataset.re) render(); else if (el.dataset.k === 'name') { const lab = $(`[data-node] span, [data-node] label`); void lab; } }); el.addEventListener('change', () => { if (el.dataset.k === 'name' || el.dataset.k === 'def') render(); }); });
     $$('.if-ext').forEach(b => b.addEventListener('click', () => { const t = target(m, b.dataset.path); const k = b.dataset.k; const v = t[k]; if (/^\{\{.+\}\}$/.test(v)) { const pn = v.slice(2, -2); t[k] = (m.ext[pn] || {}).def || ''; render(); return; }
       form({ title: 'Externalize Parameter', size: 'sm', fields: [{ name: 'n', label: 'Parameter', value: k.charAt(0).toUpperCase() + k.slice(1), req: true, validate: x => /^[A-Za-z0-9_.-]+$/.test(x) ? '' : 'Use letters, numbers, dots, hyphens and underscores' }, { name: 'd', label: 'Default Value', value: v }], submit: 'OK', onSubmit: x => { m.ext[x.n] = { def: x.d }; t[k] = `{{${x.n}}}`; render(); } }); }));
@@ -528,7 +532,8 @@
     // the default route is exclusive
     $$('.if-f[data-k="def"]').forEach(el => el.addEventListener('change', () => { const [, rid, bid] = el.dataset.path.split('.'); if (el.checked) m.nodes[rid].br.forEach(x => { x.def = x.id === bid; }); render(); }));
   }
-  function findField(m, path, k) { const s = U().ifSel || {}; let tabs = []; if (s.k === 'node') tabs = ST[m.nodes[s.id].t].tabs; else if (s.k === 'chan') { const c = m.chans.find(x => x.id === s.id); tabs = IS.adapterTabs(c.adapter, m.parts.find(x => x.id === c.to) ? 'r' : 's'); } for (const [, fs] of tabs) { const f = fs.find(x => x.k === k); if (f) return f; } return { cols: [] }; }
+  function findField(m, path, k) { const [t, id] = path.split('.'); let tabs = []; if (t === 'n') tabs = ST[m.nodes[id].t].tabs; else if (t === 'c') { const c = m.chans.find(x => x.id === id); tabs = IS.adapterTabs(c.adapter, m.parts.find(x => x.id === c.to) ? 'r' : 's'); } for (const [, fs] of tabs) { const f = fs.find(x => x.k === k); if (f) return f; } return { cols: [] }; }
+  IS.ifKit = { field: fieldHtml, wireFields, scriptEditor };
 
   /* ---------- resources, scripts, OData wizard ---------- */
   function resourceDlg(m, path, k, kind) {
