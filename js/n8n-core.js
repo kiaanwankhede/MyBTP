@@ -356,13 +356,17 @@
 
   /* ---------- tidy up: columns from left to right, a node in the middle of its branches ---------- */
   N.tidy = wf => {
-    const main = wf.nodes.filter(n => !N.def(n.type).sub && !N.def(n.type).note).map(n => n.name); if (!main.length) return; const links = N.links(wf, 'main'); const col = {}; const y = {};
-    const depth = (n, path) => { if (own(col, n)) return col[n]; path.add(n); const s = links.filter(l => l.to === n && !path.has(l.from)); const v = s.length ? Math.max(...s.map(l => depth(l.from, path))) + 1 : 0; path.delete(n); col[n] = v; return v; };
-    const rank = (a, b) => byTop(wf, a, b); const roots = main.filter(n => !links.some(l => l.to === n)).sort(rank); roots.forEach(n => depth(n, new Set())); main.forEach(n => depth(n, new Set()));
-    let lane = 0; const place = n => { y[n] = 0; const ys = links.filter(l => l.from === n && col[l.to] > col[n]).sort((a, b) => a.o - b.o).filter(l => !own(y, l.to)).map(l => (own(y, l.to) ? null : place(l.to))).filter(v => v !== null); y[n] = ys.length ? (ys[0] + ys[ys.length - 1]) / 2 : lane++; return y[n]; };
+    const main = wf.nodes.filter(n => !N.def(n.type).sub && !N.def(n.type).note).map(n => n.name); if (!main.length) return; const all = N.links(wf, 'main'); const col = {}; const y = {};
+    const rank = (a, b) => byTop(wf, a, b); const roots = main.filter(n => !all.some(l => l.to === n)).sort(rank);
+    // the end of a loop leads back to an earlier node: such links do not count for the columns
+    const back = new Set(); const st = {}; const visit = n => { st[n] = 1; all.filter(l => l.from === n).forEach(l => { if (st[l.to] === 1) back.add(l); else if (!st[l.to]) visit(l.to); }); st[n] = 2; }; roots.concat(main).forEach(n => { if (!st[n]) visit(n); }); const links = all.filter(l => !back.has(l));
+    const depth = n => { if (!own(col, n)) col[n] = Math.max(-1, ...links.filter(l => l.to === n).map(l => depth(l.from))) + 1; return col[n]; }; main.forEach(depth);
+    // every branch gets lanes of its own; so does a link that passes other nodes on its way
+    let lane = 0; const way = new Map(); const place = n => { y[n] = 0; const ys = links.filter(l => l.from === n).sort((a, b) => a.o - b.o).map(l => { const far = col[l.to] - col[n] > 1; const v = !own(y, l.to) ? place(l.to) : far ? lane++ : null; if (far) way.set(l, v); return v; }).filter(v => v !== null); y[n] = ys.length ? (ys[0] + ys[ys.length - 1]) / 2 : lane++; return y[n]; };
     roots.forEach(place); main.forEach(n => { if (!own(y, n)) place(n); });
     const last = Math.max(...main.map(n => col[n])); for (let c = 0; c <= last; c++) {
-      const here = main.filter(n => col[n] === c); here.forEach(n => { const s = [...new Set(links.filter(l => l.to === n && col[l.from] < c).map(l => l.from))]; if (s.length > 1) y[n] = s.reduce((a, f) => a + y[f], 0) / s.length; else if (s.length === 1 && links.filter(l => l.from === s[0]).length === 1) y[n] = y[s[0]]; });
+      const here = main.filter(n => col[n] === c); // a node where branches meet stands on the lane of the longest link, so that this link stays free of other nodes
+      here.forEach(n => { const inn = links.filter(l => l.to === n); if (!inn.length || (inn.length === 1 && links.filter(l => l.from === inn[0].from).length > 1)) return; const first = Math.min(...inn.map(l => col[l.from])); const at = inn.filter(l => col[l.from] === first).map(l => (inn.length > 1 && way.has(l) ? way.get(l) : y[l.from])); y[n] = at.reduce((a, v) => a + v, 0) / at.length; });
       here.sort((a, b) => y[a] - y[b]).forEach((n, i) => { if (i && y[n] - y[here[i - 1]] < 1) y[n] = y[here[i - 1]] + 1; });
     }
     const pos = main.map(n => N.node(wf, n).position); const x0 = Math.min(...pos.map(q => q[0])); const y0 = Math.min(...pos.map(q => q[1])); const top = Math.min(...main.map(n => y[n]));
