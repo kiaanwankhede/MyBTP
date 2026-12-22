@@ -457,10 +457,11 @@
   const b64u = o => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
   M.jwt = o => `${b64u({ alg: 'RS256', typ: 'JWT' })}.${b64u(o)}.${uid()}${uid()}${uid()}`; M.formOf = formOf;
   M.vhostOf = host => vhosts().find(v => v.host.toLowerCase() === String(host).toLowerCase());
-  AIC.extHost = host => { host = String(host).toLowerCase(); return host === tokHost() || !!M.vhostOf(host) || BACKENDS.some(b => b[0] === host); };
+  const mine = host => host === tokHost() || !!M.vhostOf(host) || BACKENDS.some(x => x[0] === host);
+  AIC.extHost = host => mine(String(host).toLowerCase()); // other files wrap this one and add their hosts
   AIC.ext = AIC.ext || [];
   AIC.ext.push((req, u) => {
-    const host = u.host.toLowerCase(); if (!AIC.extHost(host)) return null; const headers = {}; Object.entries(req.headers || {}).forEach(([k, v]) => { headers[k.toLowerCase()] = v; });
+    const host = u.host.toLowerCase(); if (!mine(host)) return null; const headers = {}; Object.entries(req.headers || {}).forEach(([k, v]) => { headers[k.toLowerCase()] = v; });
     const q = Object.fromEntries(u.searchParams); const path = decodeURIComponent(u.pathname);
     if (host === tokHost()) return token(req, path, q, headers);
     if (M.vhostOf(host)) return gateway(host, req.method, path, q, req.body, headers, req.via || '');
