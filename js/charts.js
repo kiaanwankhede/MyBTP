@@ -83,7 +83,8 @@ function lineChart(o) {
     if (series.length <= 4 && !o.noEnd) g += `<text x="${x(li) + 8}" y="${y(s.values[li]) + 4}" class="endlab">${fmtCompact(s.values[li])}</text>`;
   });
   o.labels.forEach((lab, i) => { g += `<rect x="${x(i) - pw / n / 2}" y="${T}" width="${pw / n}" height="${ph}" fill="transparent" data-ci="${i}" data-tip="<b>${esc(lab)}</b>${o.estFrom != null && i >= o.estFrom ? ' (estimated)' : ''}<br>${series.map(s => `${esc(s.name)}: ${fmt(s.values[i])}`).join('<br>')}"/>`;
-    if (i % labelEvery(n, pw) === 0) g += `<text x="${x(i)}" y="${H - 8}" class="tick" text-anchor="middle">${esc(lab)}</text>`; });
+    // a long label at the right edge ends there and is not cut off
+    const wide = x(i) + String(lab).length * 3.1 > W - 2; if (i % labelEvery(n, pw) === 0) g += `<text x="${wide ? W - 2 : x(i)}" y="${H - 8}" class="tick" text-anchor="${wide ? 'end' : 'middle'}">${esc(lab)}</text>`; });
   g += `<line x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}" class="axis"/>`;
   return chartFrame(o, `<svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="${esc(o.title || 'Chart')}">${g}</svg>`, series, fmt);
 }

@@ -194,7 +194,7 @@ window.JWK = (function () {
   const scenarios = (s, t) => {
     if (!free(s)) return; s.chat.push(user(t || 'Generate evaluation scenarios')); if (noAgent(s)) return;
     run(s, [step('Activate Skill', 100, 200), step('Read File', 60, 200), step('Thought', 200, 900), ...many(3, 'Write File')], () => {
-      const old = JWR.scenarios(s).slice(); const kept = []; const l = JWR.makeScenarios(s); l.forEach(q => { const o = old.find(x => x.id === q.id); if (o && JWR.yamlOf(o) !== JWR.yamlOf(q)) kept.push(o.id); else JWR.putScenario(s, q); }); const zero = l.map(q => (/\b[\w-]*0{4,}\w*\b/.exec(q.input) || [])[0]).find(Boolean);
+      const old = JWR.scenarios(s).slice(); const kept = []; const l = JWR.makeScenarios(s); l.forEach(q => { const o = old.find(x => x.id === q.id); if (o && JWR.yamlOf(o) !== JWR.yamlOf(q)) kept.push(o.id); else JWR.putScenario(s, q); }); const zero = l.map(q => (JWR.ZERO.exec(q.input) || [])[0]).find(Boolean);
       s.chat.push(text(`The agent has ${plural(JWR.scenarios(s).length, 'evaluation scenario')} now, in \`${JWR.dir(JWR.agentOf(s))}\`.${kept.length ? ` I kept what you changed in ${kept.map(k => `\`${k}\``).join(', ')}.` : ''}${zero ? `\n\n**Some of them have placeholder values** such as \`${zero}\`. Replace these with real data of your system. As long as they are there, the scenarios fail.` : ''}\n\nThen deploy the solution and run the scenarios under **Manage** › **Monitoring & Analytics** › **Evaluations**.`)); emit('jw-eval', { sol: s.name, prof: s.prof, type: s.type, n: l.length });
     }, 'Writes evaluation scenarios');
   };
@@ -212,6 +212,7 @@ window.JWK = (function () {
     if (s.type === 'Data Product' && JW._.dpChat(s, t)) return;
     if (built && /\bundeploy\b/i.test(t) && !asks) { if (s.status === 'Deployed') JW.undeployDlg(s); else reply(s, t, 'This solution is not deployed.'); return; }
     if (built && /\b(?:re)?deploy\b/i.test(t) && !asks) { JWL.deploy(s, 'Development', { say: t }); commit(); return; }
+    if (built && JWE.chat(s, t)) return;
     if (built && /\b(?:fix|correct|repair)\b[^.]*\btests?\b|\btests?\b[^.]*\b(?:fix|correct|repair)\b/i.test(t) && !/^(?:why|what|how)\b/i.test(t)) { s.chat.push(user(t)); fixTests(s); return; }
     if (built && asks && /\btests?\b/i.test(t) && /\bfail|\bwhy\b|\bwrong\b/i.test(t) && s.report) { reply(s, t, s.report.failed ? `These tests failed:\n\n${list(failed(s.report).map(([n, e]) => `\`${n}\`: ${e}`))}` : 'All tests passed in the last run.'); return; }
     if (/\bwhy\b|what(?:'s| is) wrong|\bfix\b|\berrors?\b.*\?/i.test(t) && built && !mailsIn(t).length) { reply(s, t, why(s)); return; }
