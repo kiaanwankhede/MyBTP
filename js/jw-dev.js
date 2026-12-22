@@ -13,6 +13,10 @@ window.JW = window.JW || {};
   const ui = JW.ui = JW.ui || { list: true, chat: true, view: 'View', asset: {}, files: {}, open: {}, tabs: {}, filter: { st: '', ty: '', tm: '' }, q: '', search: false, traces: true, tsel: 0, tview: 'Traces' };
   const st = () => { S.js = S.js || {}; S.js.solutions = S.js.solutions || []; return S.js; };
   const sol = id => st().solutions.find(s => s.id === id);
+  /* Joule Studio has two layouts here: today's one with the pages Develop and Manage (jw-ga.js), and the one with the phase bar
+     that it had until August 2026 (this file). Older practice tutorials are written for the phase bar and bring it back while they
+     are open; the learner can choose one layout for good in the settings. A solution (s.ga) keeps the form in which it was made. */
+  JW.ga = () => { if (typeof st().old === 'boolean') return !st().old; const P = window.PR && PR.P; const it = P && P.active && PR.items[P.active]; const r = it && it.jwOld && P.items[P.active]; return !(r && (r.st === 'active' || P.open || (PR.demo && PR.demo()))); };
   const I = (n, extra = '') => `<ui5-icon name="${n}" ${extra}></ui5-icon>`;
   const ib = (icon, tip, fn, cls = '', extra = '') => `<ui5-button ${icon ? `icon="${icon}"` : ''} design="Transparent" tooltip="${esc(tip)}" class="${cls}" ${extra} data-cb="${cb(fn)}">${icon ? '' : '@'}</ui5-button>`;
   const ago = iso => { const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} hour${m < 90 ? '' : 's'} ago` : `${Math.round(m / 1440)} day${m < 2160 ? '' : 's'} ago`; };
@@ -56,8 +60,8 @@ window.JW = window.JW || {};
     if (k === 'Custom Data Fields') a.push({ name: assetSlug(s, 'fields'), kind: 'Custom Data Fields' });
     return a;
   }
-  const TAG = { 'AI Agent': 'Agent', 'n8n Workflow': 'Workflow', 'Agent Extension': 'Agent Extension', 'BTP Extension (CAP + React)': 'Application', 'Agent Skill': 'Agent Skill', 'Custom Data Fields': 'Data Extension', 'Data Product': 'Data Product' };
-  const SHORT = { 'Data Product': 'Data Product', 'AI Agent': 'AI Agent', 'n8n Workflow': 'n8n Workflow', 'Agent Extension': 'Agent Extension', 'BTP Extension (CAP + React)': 'BTP Extension', 'Agent Skill': 'Agent Skill', 'Custom Data Fields': 'Custom Data Fields' };
+  const TAG = { 'MCP Server': 'MCP Server', 'AI Agent': 'Agent', 'n8n Workflow': 'Workflow', 'Agent Extension': 'Agent Extension', 'BTP Extension (CAP + React)': 'Application', 'Agent Skill': 'Agent Skill', 'Custom Data Fields': 'Data Extension', 'Data Product': 'Data Product' };
+  const SHORT = { 'MCP Server': 'MCP Server', 'Data Product': 'Data Product', 'AI Agent': 'AI Agent', 'n8n Workflow': 'n8n Workflow', 'Agent Extension': 'Agent Extension', 'BTP Extension (CAP + React)': 'BTP Extension', 'Agent Skill': 'Agent Skill', 'Custom Data Fields': 'Custom Data Fields' };
   function tags(s) { const c = {}; (s.assets || []).forEach(a => { c[TAG[a.kind]] = (c[TAG[a.kind]] || 0) + 1; }); return Object.entries(c).map(([k, n]) => `<span class="jw-tag">${n} ${esc(k)}${n > 1 && !/Extension$/.test(k) ? 's' : ''}</span>`).join(''); }
   const prof = s => D.P[s.prof] || D.P.gen;
   // node names of a workflow: of the learner's version, or of the draft that Joule will write
@@ -67,11 +71,12 @@ window.JW = window.JW || {};
     const s = { id: uid('sol'), v2: 1, name: v.name.trim(), type: v.type, intent: v.intent.trim(), quick: !!v.quick, created: now(), updated: now(), prof: D.pick(v.intent + ' ' + v.name), phase: 0, chat: [], files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] } };
     if (s.type === 'Agent Extension' && v.base) s.base = v.base;
     else if (s.type === 'Agent Extension') { const ag = D.AGENTS.find(a => s.intent.toLowerCase().includes(a.name.toLowerCase().replace(/ agent$/, ''))); s.base = ag ? ag.name : (s.prof === 'ap' ? 'AP Invoice Agent' : ''); }
-    s.assets = assetsFor(s);
-    st().solutions.unshift(s); emitSol(s, 'create'); if (window.PR && s.base) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'base' }); return s;
+    if (JW.ga()) s.ga = 1; s.assets = (s.ga && JWX.assets(s)) || assetsFor(s);
+    st().solutions.unshift(s); emitSol(s, 'create'); if (window.PR && s.base && !JW._mute) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'base' }); return s;
   }
   JW.newSolution = newSolution;
-  function emitSol(s, step) { if (window.PR) PR.emit('jw-sol', { step, sol: s.name, type: s.type, prof: s.prof, quick: !!s.quick, intent: String(s.intent || '').slice(0, 400), qa: (s.qa || []).filter(x => x.a).length, phase: s.phase }); }
+  // samples that MyBTP brings along are no work of the learner
+  function emitSol(s, step) { if (window.PR && !JW._mute) PR.emit('jw-sol', { step, sol: s.name, type: s.type, prof: s.prof, quick: !!s.quick, intent: String(s.intent || '').slice(0, 400), qa: (s.qa || []).filter(x => x.a).length, phase: s.phase }); }
 
   /* ---------- generated documents ---------- */
   function idea(s) {
@@ -203,10 +208,11 @@ window.JW = window.JW || {};
   const tools = list => ({ k: 'tools', items: list.map(x => ({ t: x[0], ms: x[1] })), ms: '' });
   JW.SPEED = 260;
   function run(s, items, done, wait) {
-    s.busy = wait || 'Working…'; const q = items.slice();
+    s.busy = wait || 'Working…'; delete s.halt; const q = items.slice(); const end = () => { s.busy = ''; s.pending = ''; };
     const tick = () => {
       if (!sol(s.id)) return;
-      if (!q.length) { s.busy = ''; s.pending = ''; if (done) done(); s.updated = now(); save(); if (onSol(s)) render(); else paintChat(s); return; }
+      if (s.halt) { delete s.halt; end(); s.chat.push({ k: 'stop' }); s.updated = now(); save(); if (onSol(s)) render(); else paintChat(s); return; }
+      if (!q.length) { end(); if (done) done(); s.updated = now(); save(); if (onSol(s)) render(); else paintChat(s); return; }
       s.chat.push(q.shift()); save(); paintChat(s); setTimeout(tick, JW.SPEED);
     };
     save(); if (onSol(s)) render(); setTimeout(tick, JW.SPEED);
@@ -218,6 +224,7 @@ window.JW = window.JW || {};
     if (m.k === 'tools') return `<div class="jw-tools ${m.open ? 'open' : ''}"><div class="jw-step hd" data-cb="${cb(() => { m.open = !m.open; save(); paintChat(s); })}">${I(m.open ? 'navigation-down-arrow' : 'wrench')}<span class="t">Called ${m.items.length} tools</span><span class="ms">${m.open ? '' : esc(m.items.reduce((a, x) => a + (parseFloat(x.ms) || 0) * (/ms/.test(x.ms) ? 0.001 : 1), 0).toFixed(0) + 's')} ${I('slim-arrow-right')}</span></div>${m.open ? m.items.map(x => `<div class="jw-step sub">${I('wrench')}<span class="t">${esc(x.t)}</span><span class="ms">${esc(x.ms)}</span></div>`).join('') : ''}</div>`;
     if (m.k === 'text') return `<div class="jw-md">${md(m.md)}</div>`;
     if (m.k === 'q') return qHtml(s, m);
+    if (m.k === 'stop') return `<div class="jw-step">${I('stop')}<span class="t">Stopped</span></div>`;
     return '';
   }
   function qHtml(s, m) {
@@ -230,6 +237,7 @@ window.JW = window.JW || {};
     return s.chat.map((m, i) => chatItem(m, i, s)).join('') + (s.busy ? `<div class="jw-busy"><span class="jw-spin"></span>${esc(s.busy)}</div>` : '');
   }
   function paintChat(s) {
+    if (JW.ga()) { JWG.paint(s); return; }
     const el = $('#jwLog'); if (!el || el.dataset.sid !== s.id) return;
     el.innerHTML = chatLog(s); el.scrollTop = el.scrollHeight;
   }
@@ -237,6 +245,7 @@ window.JW = window.JW || {};
 
   /* ---------- phases ---------- */
   function startIntent(s) {
+    if (s.ga) { JWK.start(s); return; }
     const p = prof(s);
     const items = [{ k: 'user', t: s.intent + (s.quick ? ' Fast Track' : '') }, step('Thought'), step('Skill Activated — intent-analysis', 300, 900),
       text(s.quick ? `I'll analyze your requirements in fast track mode. Let me investigate the business landscape simultaneously.` : `I'll start by investigating the business challenge — mapping it to SAP's Reference Business Architecture and discovering relevant APIs and landscape information.`),
@@ -253,6 +262,7 @@ window.JW = window.JW || {};
   }
   JW.startIntent = startIntent;
   function answer(s, qi, a) {
+    if (s.ga) { JWK.answer(s, qi, a); return; }
     if (a === 'Browse Agent Catalog') { agentCatalog(ag => answer(s, qi, ag.name)); return; }
     const q = s.qa[qi]; q.a = a;
     if (/Which SAP agent/.test(q.q)) { s.base = a; }
@@ -265,19 +275,22 @@ window.JW = window.JW || {};
     s.pending = 'intent';
     run(s, [step('List Files', 200, 500), step('Write file: intent.md', 400, 800), text('`intent.md` saved.' + (s.quick ? ' Proceeding immediately to the PRD.' : ' Review the intent on the Idea Board. When it looks right, choose **Create Requirement**.'))], () => { applyIntent(s); ui.ph = 'intent'; if (s.type === 'Data Product') buildDP(s); else if (s.quick) createReq(s); }, 'Writing the intent');
   }
-  function applyIntent(s) { s.files['intent.md'] = intentMd(s); s.files['solution.yaml'] = solutionYaml(s); s.phase = Math.max(s.phase, 1); emitSol(s, 'intent'); }
+  function applyIntent(s) { if (s.ga) { JWK.write.intent(s); return; } s.files['intent.md'] = intentMd(s); s.files['solution.yaml'] = solutionYaml(s); s.phase = Math.max(s.phase, 1); emitSol(s, 'intent'); }
   function createReq(s) {
+    if (s.ga) { JWK.createReq(s); return; }
     if (s.busy) { toast('Joule is still working'); return; }
     s.pending = 'requirement'; if (!s.quick) s.chat.push({ k: 'user', t: 'Create Requirement' });
     run(s, [step('Skill Activated — product-requirements-document', 200, 600), step('Read file: prd-template.md', 60, 200), step('Current Date', 1, 5), step('Write file: product-requirements-document.md', 200, 700), text('`product-requirements-document.md` saved.' + (s.quick ? ' Proceeding immediately to specification.' : ' You can edit it in the view or in the Code tab. Next: **Create Specification**.'))], () => { applyReq(s); if (onSol(s)) go(`${base}/develop/${s.id}/requirement`); if (s.quick) createSpec(s); }, 'Generating the product requirements document');
   }
-  function applyReq(s) { if (!s.files['intent.md']) applyIntent(s); s.files['product-requirements-document.md'] = prdMd(s); s.phase = Math.max(s.phase, 2); emitSol(s, 'requirement'); }
+  function applyReq(s) { if (s.ga) { JWK.write.requirement(s); return; } if (!s.files['intent.md']) applyIntent(s); s.files['product-requirements-document.md'] = prdMd(s); s.phase = Math.max(s.phase, 2); emitSol(s, 'requirement'); }
   function createSpec(s) {
+    if (s.ga) { JWK.createSpec(s); return; }
     if (s.busy) { toast('Joule is still working'); return; }
     s.pending = 'specification'; if (!s.quick) s.chat.push({ k: 'user', t: 'Create Specification' });
     run(s, [step('Skill Activated — specification', 200, 600), step('Thought'), step('Read File', 100, 500), text(`Now generating all specification files.${prof(s).tools && s.prof !== 'ap' ? ' No MCP server discovery needed since the solution uses a simulated data layer.' : ''}`), step('Run: cp /home/user/project/.agent/skills/specification/…', 1000, 3000), ...s.assets.map(() => step('Write File', 200, 600)), text(s.quick ? 'All spec files generated. Now executing the specification.' : 'All spec files generated. Review them, then choose **Build Solution**.')], () => { applySpec(s); if (onSol(s)) go(`${base}/develop/${s.id}/specification`); if (s.quick) buildSol(s); }, 'Let me now generate the specification files.');
   }
   function applySpec(s) {
+    if (s.ga) { JWK.write.specification(s); return; }
     if (!s.files['product-requirements-document.md']) applyReq(s);
     s.files['specification/guidelines.md'] = '# Guidelines\n\n- Work only inside `assets/`.\n- Never invent APIs: use the ones in `intent.md`.\n- Every business step gets a milestone log (M1–M5).\n- Tests must pass before the solution is marked complete.\n';
     s.files['specification/guidelines-agent.md'] = '# Agent guidelines\n\n- Use the `sap-agent-bootstrap` skill; do not create agent files by hand.\n- Expose the agent card at `/.well-known/agent.json` (A2A).\n- Tools are LangChain `StructuredTool`s with typed inputs.\n';
@@ -286,6 +299,7 @@ window.JW = window.JW || {};
     s.phase = Math.max(s.phase, 3); emitSol(s, 'specification');
   }
   function buildSol(s) {
+    if (s.ga) { JWK.build(s); return; }
     if (s.busy) { toast('Joule is still working'); return; }
     s.pending = 'solution'; if (!s.quick) s.chat.push({ k: 'user', t: 'Build Solution' });
     const ag = s.assets[0];
@@ -300,9 +314,9 @@ window.JW = window.JW || {};
     const a = s.assets[0]; const dp = D.DP || {};
     if (!s.files['intent.md']) applyIntent(s);
     s.files[`assets/${a.name}/data-product-definition.json`] = JSON.stringify(dp.dpd || {}, null, 2);
-    s.files[`assets/${a.name}/asset.yaml`] = `name: ${a.name}\ntype: data-product\nformation: Order-to-Cash\n`;
+    if (s.ga) Object.assign(s.files, JWX.files(s)); else s.files[`assets/${a.name}/asset.yaml`] = `name: ${a.name}\ntype: data-product\nformation: Order-to-Cash\n`;
     s.tests = { total: 6, passed: 6, failed: 0 }; s.phase = Math.max(s.phase, 5); ui.view = 'View'; emitSol(s, 'solution');
-    s.chat.push(text(`The data product **${(dp.dpd || {}).title || a.name}** is created. It is shown in the Solution view. Would you like a **data preview**? You can also **publish** the data product to the catalog.`));
+    s.chat.push(text(`The data product **${(dp.dpd || {}).title || a.name}** is created. ${s.ga ? 'You see it on its page' : 'It is shown in the Solution view'}. Would you like a **data preview**? You can also **publish** the data product to the catalog.`));
     if (onSol(s)) go(`${base}/develop/${s.id}/solution`);
   }
   function dpView(s, a) {
@@ -316,6 +330,7 @@ window.JW = window.JW || {};
   }
   function applySol(s) {
     if (s.type === 'Data Product') return applyDP(s);
+    if (s.ga) { JWK.write.solution(s); return; }
     if (!s.files['specification/specification.md']) applySpec(s);
     const p = prof(s); s.tests = { total: p.tests, passed: p.tests, failed: 0 };
     if (s.type === 'Agent Extension') {
@@ -335,6 +350,7 @@ window.JW = window.JW || {};
   /* ---------- dialogs: create ---------- */
   const TILES = [['Agent', 'Create and deploy custom Joule agents tailored to your SAP landscape and business processes.', 'jw-ill-agent'], ['n8n Workflow', 'Build agentic workflows that orchestrate SAP and n8n agents and automations across the enterprise.', 'jw-ill-n8n'], ['Application', 'Build a web application to allow users to manage business data from SAP systems.', 'jw-ill-app'], ['Extension', 'Develop custom solutions, such as agent extensions, data model extensions, and agent skills.', 'jw-ill-ext']];
   function createDlg(type, intent) {
+    if (JW.ga()) { JWG.createDlg(type, intent); return; }
     if (type === 'Extension') { extensionChooser(intent); return; }
     const title = { Agent: 'Create Agent', 'n8n Workflow': 'Create n8n Workflow', Application: 'Create Application', 'Agent Extension': 'Create Agent Extension', 'Agent Skill': 'Create Agent Skill', 'Custom Data Fields': 'Create Custom Data Fields' }[type];
     const sub = { Agent: 'Create and deploy custom agents tailored to your SAP landscape and business processes.', 'n8n Workflow': 'Build agentic workflows that orchestrate SAP and n8n agents and automations across the enterprise.', Application: 'Build a web application to allow users to manage business data from SAP systems.', 'Agent Extension': 'Give your agents additional capabilities or custom instructions to extend what they can do.', 'Agent Skill': 'Give agents specialized skills to enable them to execute every step your workflow.', 'Custom Data Fields': 'Enrich SAP business objects with custom fields to add additional context.' }[type];
@@ -616,9 +632,16 @@ window.JW = window.JW || {};
   }
   /* --- n8n workflows: Joule adds nodes on request, the canvas is the real editor (n8n-ui.js) --- */
   const NODES = [['SAP Task Center', 'task'], ['SAP Human in the Loop', 'task'], ['SAP Agent', 'agent'], ['SAP MCP Client', 'mcp'], ['Send Email', 'mail'], ['Teams', 'teams'], ['Switch', 'sw'], ['IF', 'iff'], ['Code', 'code'], ['Edit Fields', 'set'], ['Loop Over Items', 'loop'], ['AI Agent', 'ai']];
-  function addNode(s, a, name) {
-    const wf = JWF.flow(s, a.name); const key = (NODES.find(n => n[0] === name) || ['', 'code'])[1]; const n = key === 'task' ? JWW.approval(wf, [S.me.email]) : JWW.insert(wf, JWW.T[key]); JWF.mirror(s, a.name);
+  function addNode(s, a, name, users) {
+    const wf = JWF.flow(s, a.name); const key = (NODES.find(n => n[0] === name) || ['', 'code'])[1]; const n = key === 'task' ? JWW.approval(wf, users && users.length ? users : [S.me.email]) : JWW.insert(wf, JWW.T[key]); JWF.mirror(s, a.name);
     if (window.PR) PR.emit('jw-n8n', { sol: s.name, node: name, how: 'intent', nodes: wf.nodes.length }); return n;
+  }
+  // which workflow and which node a message means
+  const nodeIn = (s, t) => { const l = t.toLowerCase(); const w = s.assets.filter(x => x.kind === 'n8n Workflow'); return { a: w.find(x => l.includes(x.name.toLowerCase())) || w[0], name: (NODES.find(n => l.includes(n[0].toLowerCase())) || NODES.find(n => l.includes(n[0].replace(/^SAP /, '').toLowerCase())) || (/approv/.test(l) ? NODES[0] : ['Code']))[0] }; };
+  // adds the node that a message asks for. Returns what Joule says about it
+  function addByText(s, t) {
+    const { a, name } = nodeIn(s, t); if (!a) return ''; const users = [...new Set(t.match(/[\w.+-]+@[\w-]+\.[\w.-]*\w/g) || [])]; const n = addNode(s, a, name, users); const task = n.type === JWW.T.task;
+    return `The workflow \`${a.name}\` has the new node **${n.name}**${name === n.name ? '' : ` (${name})`}${task ? `. It sends a task to ${users.length ? users.join(', ') : `${S.me.email} (tell me who else has to decide)`} and waits. The Switch behind it leads on with “approved”; connect the output “rejected” to what has to happen then` : ''}.`;
   }
   const n8nView = (s, a) => `<div class="jw-n8host" id="jwN8" data-a="${esc(a.name)}"></div>`;
   JW.mountFlow = s => { const h = $('#jwN8'); if (h && s) N8N.ui.mount(h, JWF.edit(s, h.dataset.a)); };
@@ -646,8 +669,16 @@ window.JW = window.JW || {};
     return `<aside class="jw-chat"><div class="jw-cht">${esc(s.name)}</div><div class="jw-log" id="jwLog" data-sid="${s.id}">${chatLog(s)}</div>
       <div class="jw-cin"><textarea id="jwMsg" placeholder="${s.phase ? 'Message Joule...' : 'Create with Joule'}" data-enter="${cb(el => chatSend(s, el.value))}"></textarea><div class="jw-descf">${ib('add', 'Add', el => showMenu(el, [{ label: 'Browse Agent Catalog', icon: 'da', fn: () => agentCatalog(a => chatSend(s, `Use the ${a.name}`)) }, { label: 'Upload file', icon: 'upload', fn: () => attachToTextarea('#jwMsg') }]))}${ib('', 'Mention', () => { const t = $('#jwMsg'); t.value += '@'; t.focus(); })}<span style="flex:1"></span>${s.busy ? ib('stop', 'Stop', () => toast('Joule finishes the current step first')) : ''}${ib('paper-plane', 'Send', () => chatSend(s, $('#jwMsg').value), 'jw-send')}</div></div><p class="jw-ai">AI generated. Verify results.</p></aside>`;
   }
+  // what one can ask about a finished data product: a preview, or to publish it
+  function dpChat(s, t) {
+    const l = t.toLowerCase(); if (s.type !== 'Data Product' || s.phase < 5) return false;
+    if (/preview|first \d+ rows|show (the )?data/.test(l)) { s.chat.push({ k: 'user', t }); run(s, [step('Thought'), step('Query data product', 400, 1200), text('Here are the first 10 rows of the data product:\n\n' + D.DP.preview(10))], () => { s.dpPreview = 1; if (window.PR) PR.emit('jw-dp', { sol: s.name, what: 'preview' }); }, 'Reading the data'); return true; }
+    if (/publish/.test(l)) { s.chat.push({ k: 'user', t }); run(s, [step('Publish data product', 600, 1500), text(`**${D.DP.dpd.title}** is published to the data product catalog of SAP Business Data Cloud (namespace \`${D.DP.dpd.namespace}\`). Analytic models can now be built on it.`)], () => { s.dpPub = 1; if (window.PR) PR.emit('jw-dp', { sol: s.name, what: 'publish' }); }, 'Publishing'); return true; }
+    return false;
+  }
   function chatSend(s, t) {
     t = String(t || '').trim(); if (!t) return;
+    if (s.ga) { JWK.send(s, t); return; }
     if (s.busy) { toast('Joule is still working. Wait for the current step.'); return; }
     const l = t.toLowerCase(); const pend = s.qa.findIndex(q => !q.a);
     if (pend >= 0 && s.phase < 1) { s.chat.push({ k: 'user', t }); answer(s, pend, t); return; }
@@ -655,10 +686,9 @@ window.JW = window.JW || {};
     if (/spec/.test(l) && s.phase === 2) return createSpec(s);
     if (/build|implement|execute/.test(l) && s.phase === 3) return buildSol(s);
     if (/what is the status|status\?/.test(l)) { s.chat.push({ k: 'user', t }); run(s, [text(`${s.phase >= 5 ? 'The solution is built and tested.' : s.phase === 3 ? 'The specification is ready. Say **Build the solution** to continue.' : s.phase === 2 ? 'The PRD is ready. Say **Create specification** to continue.' : s.phase === 1 ? 'The intent is ready. Say **Create requirements** to continue.' : 'I am working on the intent.'}`)], null, ''); return; }
-    if (s.type === 'Data Product' && s.phase >= 5 && /preview|first \d+ rows|show (the )?data/.test(l)) { s.chat.push({ k: 'user', t }); run(s, [step('Thought'), step('Query data product', 400, 1200), text('Here are the first 10 rows of the data product:\n\n' + D.DP.preview(10))], () => { s.dpPreview = 1; if (window.PR) PR.emit('jw-dp', { sol: s.name, what: 'preview' }); }, 'Reading the data'); return; }
-    if (s.type === 'Data Product' && s.phase >= 5 && /publish/.test(l)) { s.chat.push({ k: 'user', t }); run(s, [step('Publish data product', 600, 1500), text(`**${D.DP.dpd.title}** is published to the data product catalog of SAP Business Data Cloud (namespace \`${D.DP.dpd.namespace}\`). Analytic models can now be built on it.`)], () => { s.dpPub = 1; if (window.PR) PR.emit('jw-dp', { sol: s.name, what: 'publish' }); }, 'Publishing'); return; }
+    if (dpChat(s, t)) return;
     if (s.phase >= 5 && /\badd\b.*\bnode\b|\bnode\b.*\b(to|in|within) the\b.*workflow/.test(l) && s.assets.some(x => x.kind === 'n8n Workflow')) {
-      const a = s.assets.find(x => x.kind === 'n8n Workflow'); const nm = (NODES.find(n => l.includes(n[0].toLowerCase())) || NODES.find(n => l.includes(n[0].replace(/^SAP /, '').toLowerCase())) || ['Code'])[0];
+      const { a, name: nm } = nodeIn(s, t);
       s.chat.push({ k: 'user', t }); run(s, [step('Thought'), step(`Read file: assets/${a.name}/workflows/${a.name}.n8n.json`, 60, 200), step('Write File', 200, 600), text(`I added an **${nm}** node to \`${a.name}\`${/approv/.test(l) ? ' that sends the approval to the manager and waits for the decision' : ''}. Open the workflow in the Solution view to see it.`)], () => addNode(s, a, nm), 'Updating the workflow'); return;
     }
     if (/deploy/.test(l) && s.phase >= 5) { s.chat.push({ k: 'user', t }); deploy(s, 'Development'); return; }
@@ -684,6 +714,7 @@ window.JW = window.JW || {};
     const [, id, ph] = ctx.parts; const s = id && sol(id);
     if (id && !s) return { full: true, html: illus('UnableToLoad', 'Solution not found', 'It may have been deleted.', `<ui5-button data-cb="${cb(() => go(base + '/develop'))}">Back to Solutions</ui5-button>`) };
     if (s) normalize(s);
+    if (JW.ga()) return JWG.develop(ctx, s);
     const showList = JW.listOn() && st().solutions.length;
     const main = s ? solutionPage(s, ph) : `<div class="jw-mid">${createPage()}</div>`;
     return { html: `${showList ? listPane(s && s.id) : ''}${main}`, after: () => { JW.mountFlow(s); const l = $('#jwLog'); if (l) l.scrollTop = l.scrollHeight; const t = $('#jwTryLog'); if (t) t.scrollTop = t.scrollHeight; } };
@@ -697,6 +728,7 @@ window.JW = window.JW || {};
       s.assets = assetsFor(s); applyIntent(s); if (old >= 1) applyReq(s); if (old >= 2) applySpec(s); if (old >= 3) applySol(s); if (s.deployed) { s.deploys = [{ no: 1, env: 'Development', at: s.created, by: S.me.email, status: 'Running', done: 'Completed', assets: s.assets.map(a => ({ name: a.name, kind: a.kind, status: 'Running' })) }]; s.status = 'Deployed'; s.phase = 6; }
     }
     if (s.busy && !JW._live) { // the page was reloaded while Joule was working: finish the step at once
+      if (s.ga) { JWK.recover(s); JW._live = true; return; }
       s.busy = ''; const p = s.pending; s.pending = '';
       if (p === 'intent') applyIntent(s); else if (p === 'requirement') applyReq(s); else if (p === 'specification') applySpec(s); else if (p === 'solution') applySol(s);
       if (s.quick && s.phase >= 1 && s.phase < 5) applySol(s);
@@ -705,15 +737,18 @@ window.JW = window.JW || {};
     JW._live = true;
   }
   // a deployment goes on in the background: pages that show the solution are drawn again
-  JW.watch = () => { if (JW._w) return; JW._w = 1; JWF.on.push((type, x) => { if (type !== 'deploy') return; if (onSol(x.s) && !$('.overlay')) render(); else paintChat(x.s); }); };
-  JW._ = { newSolution, applyIntent, applyReq, applySpec, applySol, emitSol, step, text, specSections };
+  JW.watch = () => { if (JW._w) return; JW._w = 1; JWF.on.push((type, x) => { if (type !== 'deploy') return; if (JW.ga()) JWG.refresh(x.s); else if (onSol(x.s) && !$('.overlay')) render(); else paintChat(x.s); }); };
+  JW._ = { newSolution, applyIntent, applyReq, applySpec, applySol, emitSol, step, text, tools, run, specSections, codeFiles, idea, prof, SHORT, tags, stepIcon, addByText, dpChat, buildDP, genEval, startIntent, answer, chatSend, createReq, createSpec, buildSol, describeSend, listPane, renameDlg, delDlg, downloadSol, hookDlg, mcpCatalog, regenExt, logDlg, dpView, appView, trySend };
   JW.seed = function () {
-    if (st().seeded) return; st().seeded = 1;
+    if (st().seeded) return; st().seeded = 1; JW._mute = 1; try { sample(); } finally { JW._mute = 0; }
+  };
+  function sample() {
     const s = newSolution({ name: 'Ap notification', type: 'Agent Extension', intent: 'Create an extension to the AP Invoice Agent. Add a post-hook n8n workflow. For any invoice that cannot be matched: Create a SAP Task Center task. Send a notification to the responsible AP team member via SAP Task Center.', quick: false });
     s.created = new Date(Date.now() - 22 * 60000).toISOString();
     s.qa = D.P.ap.qs.map(q => Object.assign({}, q, { a: q.opts[0] }));
+    if (s.ga) { applyIntent(s); applyReq(s); applySpec(s); applySol(s); s.chat = JWK.story(s); return; }
     s.chat = [{ k: 'user', t: s.intent }, step('Thought'), step('Skill Activated — intent-analysis', 700, 720), text("I'll start by investigating the business challenge — mapping it to SAP's Reference Business Architecture and discovering relevant APIs and landscape information."), step('Mapping to Reference Business Architecture in SAP Knowledge Graph', 19000, 19000), text('I found the AP Invoice Agent. Now let me run the fit-gap analysis and discover relevant SAP Task Center APIs in parallel.'), tools([['Analyzing Fit-Gap in SAP Knowledge Graph', '2s'], ['Discovering APIs in SAP Knowledge Graph', '32s']]), step('Finding MCP Server', 693, 693), { k: 'q', qi: 0 }, step('List Files', 447, 447), step('Write file: intent.md', 690, 690), text('`intent.md` saved. Now let me activate the skills needed to build this — the agent extension and n8n workflow.')];
     applyIntent(s); applyReq(s); applySpec(s); applySol(s);
     s.chat.push(step('Skill Activated — product-requirements-document', 1000, 1000), step('Read file: prd-template.md', 462, 462), step('Current Date', 1, 1), step('Write file: product-requirements-document.md', 665, 665), text('`product-requirements-document.md` saved. Now proceeding directly to the specification and implementation. Let me activate the required skills.'), step('Skill Activated — create-agent-extension', 1000, 1000), text('Everything is in place. Here\'s a complete summary of what was built:\n\n---\n\n' + summaryMd(s)));
-  };
+  }
 })();

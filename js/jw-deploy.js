@@ -117,5 +117,5 @@ window.JWL = (function () {
 
   // after a reload of the page: deployments that were cut off are finished at once. Solutions that were deployed before MyBTP kept a deployed copy get one
   let awake = false; function wake() { if (awake) return; awake = true; JWF.st().solutions.forEach(s => { const d = top(s); if (d && d.status === 'Progressing') { d.assets = d.assets || []; while (next(s, d)); } else if (s.status === 'Deployed' && !s.live && s.v2) { const c = copy(s); JWF.publish(s, Object.assign({ print: print(c), ver: (d || {}).ver || version(s) }, N.clone(c))); } }); }
-  return { STEPS, typeOf, going, current, manifest, version, setVersion, versions, release, copy, changed, check, where, urlOf, deploy, undeploy, releaseError, makeRelease, wake, base };
+  return { STEPS, typeOf, going, current, manifest, version, setVersion, versions, release, copy, changed, hash, check, where, urlOf, deploy, undeploy, releaseError, makeRelease, wake, base };
 })();

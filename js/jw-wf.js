@@ -31,11 +31,13 @@ window.JWW = (function () {
   const chain = (...names) => names.slice(1).map((n, i) => [names[i], n]);
 
   /* ---------- what the intent says ---------- */
-  const textOf = s => [s.intent, ...(s.qa || []).filter(q => q.a).map(q => `${q.q} ${q.a}`)].join('\n');
+  const textOf = s => [s.intent, ...(s.qa || []).filter(q => q.a).map(q => `${q.q} ${q.a}`), ...Object.values(s.adds || {})].join('\n');
   const says = (s, re) => re.test(textOf(s));
   const mailsOf = s => [...new Set((textOf(s).match(/[\w.+-]+@[\w-]+\.[\w.-]*\w/g) || []))];
   const fmt = n => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
-  const limitOf = (s, d) => { const m = N.money(textOf(s)).find(q => q.v > 0); return m ? { v: m.v, c: m.c } : d; };
+  // a limit that the learner changed later wins over the one in the intent
+  const LIMIT = /limit|threshold|\babove\b|\bover\b|more than|exceed|up to|below|instead/i;
+  const limitOf = (s, d) => { const at = t => N.money(t).find(q => q.v > 0); const later = [...(s.qa || []).filter(q => q.own).map(q => q.a), ...Object.values(s.adds || {})].filter(t => LIMIT.test(t)).map(at).filter(Boolean).pop(); const m = later || at(textOf(s)); return m ? { v: m.v, c: m.c } : d; };
   const REJECT = /\breject|\bdeclin|\bnot approved|\bdenie/i;
 
   /* ---------- hooks of the Journal Entry Agent ---------- */
@@ -154,6 +156,9 @@ window.JWW = (function () {
   };
   const BUILD = { gate, before, report, after, refund, invexc: invoices, ap: unmatched, coll: reminders, inc: incidents, gen: general };
   const KNOWN = [[S4SO, /sales orders?\b/i], [S4CM, /credit memo/i], [S4INV, /supplier invoices?\b/i], [S4JE, /universal journal|historical|earlier postings|journal entry items?/i], ['sap-s4-businesspartner-mcp-server', /business partner/i], ['sap-s4-product-mcp-server', /product master|stock|availability/i]];
+  // servers that a request in the chat can mean, also the ones that no draft uses by itself
+  const MORE = [[S4GL, /\bg\/?l (?:account )?line items?|general ledger/i], [COLL, /collections?\b|overdue/i], ['sap-tax-validator-mcp-server', /\btax/i], ['sap-taskcenter-mcp-server', /task center/i]];
+  const known = t => KNOWN.concat(MORE).filter(([, re]) => re.test(t)).map(k => k[0]);
   // servers that belong to the draft of a workflow; the intent can ask for more
   function serversFor(s) { const t = textOf(s); const wfs = (s.assets || []).filter(a => a.kind === 'n8n Workflow').map(a => kindOf(s, a.name)); if (!wfs.length && s.type !== 'Agent Extension') return []; const l = []; if (wfs.includes('invexc')) l.push(S4INV); if (wfs.includes('coll')) l.push(COLL); if (wfs.includes('report')) l.push(S4JE, S4GL); if (wfs.includes('refund') || wfs.includes('gen')) l.push(...KNOWN.filter(([, re]) => re.test(t)).map(k => k[0])); return [...new Set(l)]; }
   const draft = (s, name) => { const wf = BUILD[kindOf(s, name)](s, name); const old = (s.n8nNodes || {})[name]; if (old) old.forEach(n => { const ty = ADD[n]; if (ty) insert(wf, ty); }); return wf; };
@@ -196,5 +201,5 @@ window.JWW = (function () {
 
   // the practice model compares the documents of a blocked invoice when it gets them as JSON
   N.brains.push(user => { const o = N.jsonIn(user); return o && o.invoice && o.purchaseOrder ? JWB.blockReason(o) : null; });
-  return { T, make, draft, samples, kindOf, serversFor, names, insert, approval, hookBody, SMALL, LARGE, MAILS, model, iff, sw, set, raw, js, mcp, task };
+  return { T, make, draft, samples, kindOf, serversFor, known, textOf, limitOf, names, insert, approval, hookBody, SMALL, LARGE, MAILS, model, iff, sw, set, raw, js, mcp, task };
 })();

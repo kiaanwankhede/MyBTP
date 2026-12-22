@@ -1,0 +1,182 @@
+/* Joule Studio, today's form: the conversation that leads from the intent to a deployed solution.
+   Intent, requirements, specification and solution are written one after the other. Before the intent and before the
+   requirements Joule shows a summary: the learner confirms it, or writes what has to change and gets a new summary.
+   After the build the chat changes workflows, the extension and the documents, runs the tests and deploys. */
+'use strict';
+window.JWK = (function () {
+  const D = JWD; const N = N8N; const { step, text, tools, run, emitSol } = JW._; const base = '#/joule-studio/develop'; const T = JWW.T;
+  const emit = (t, d) => { if (window.PR) PR.emit(t, d); }; const onSol = s => location.hash.startsWith(`${base}/${s.id}`); const open = (s, part) => { if (onSol(s)) go(`${base}/${s.id}/${part}`); };
+  const user = t => ({ k: 'user', t }); const list = l => l.map(q => `- ${q}`).join('\n'); const OTHER = 'Other (please describe)'; const many = (n, t) => Array.from({ length: n }, () => step(t, 150, 900));
+
+  /* ---------- the start: what Joule looks up, then its questions ---------- */
+  const KIND = { 'Agent Extension': 'Build an agent extension.', 'n8n Workflow': 'Build an n8n workflow.', Agent: 'Build an agent.', Application: 'Build an application.', 'Agent Skill': 'Build an agent skill.', 'Custom Data Fields': 'Build a data extension.', 'Data Product': 'Build a data product.' };
+  const prompt = s => { const a = JWX.agentOf(s); const t = s.intent.trim(); return `${t}${/[.!?]$/.test(t) ? '' : '.'} ${KIND[s.type] || ''}${a ? ` Extend agent: ${a.name} (${a.ord}).` : ''} start with intent-analysis${s.quick ? '. Fast track.' : ''}`; };
+  const looked = s => { const l = [['Mapping to Reference Business Architecture in SAP Knowledge Graph', '9s'], ['Analyzing Fit-Gap in SAP Knowledge Graph', '1s'], ['Discovering APIs in SAP Knowledge Graph', '19s']]; if (s.type === 'Agent Extension') l.splice(1, 0, ['Get Extensible Agents', '567ms']); if (s.assets.some(a => a.kind === 'MCP Server')) l.push(['Finding MCP Servers', '2s']); return Object.assign(tools(l), { open: true }); };
+  const found = s => { const a = JWX.agentOf(s); return a ? `I found the ${a.name} in your environment and mapped it to the business process.` : s.type === 'Agent Extension' ? 'I mapped the intent to the business process, but it does not name the agent that you want to extend.' : 'I mapped the intent to the business process and looked for APIs.'; };
+  const opening = s => [user(prompt(s)), step('Thought', 200, 700), step('Activate Skill', 100, 200), step('Activate Skill', 100, 200), step('Read File', 60, 200), step('Read 2 files', 60, 200), text('This project is empty, so I start at the beginning. First I look at your business landscape.'), looked(s)];
+  // profiles bring their own questions. Without a profile Joule asks for the reason and the goal of an extension
+  const questions = s => {
+    const own = s.type === 'Agent Extension' && s.prof === 'gen' ? [{ q: 'What is the main business reason for this extension? Choose the answer that fits best, or write your own.', opts: ['Audit or compliance: the company must be able to show that a rule is followed', 'Fewer errors: something is found before it causes work', 'Transparency: the users should see what the agent did', OTHER] }, { q: 'What is the business goal, and how do you measure it? For example: “100% of the entries above the limit are approved by a person, from the first day”.', goal: 1, opts: [] }] : (JWX.prof(s).qs || []).map(q => Object.assign({}, q, { opts: (q.opts || []).filter(o => !/^Other\b/.test(o)).concat(q.opts && q.opts.length ? [OTHER] : []) }));
+    return (s.type === 'Agent Extension' && !s.base ? [{ q: 'Which agent do you want to extend?', agent: 1, opts: [...D.AGENTS.filter(a => !a.extended).slice(0, 5).map(a => a.name), 'Browse Agent Catalog'] }] : []).concat(own).map(q => Object.assign({ a: '' }, q));
+  };
+  const start = s => {
+    s.view = 'questions'; s.pending = 'start'; const p = JWX.prof(s); const items = opening(s);
+    if (s.quick && p.bizq) { s.qa = [Object.assign({ a: '' }, p.bizq)]; run(s, [...items, text('With Quick Create I skip my questions. I only need the business goals from you, because I measure the solution against them.'), { k: 'q', qi: 0 }], null, ''); return; }
+    if (s.quick) { run(s, [...items, text(found(s)), step('Thought', 200, 900), text(JWX.quickMd(s))], () => write(s, 'intent'), 'Looks at your landscape'); return; }
+    s.qa = questions(s); run(s, [...items, text(`${found(s)} Before I write the plan, I need ${s.qa.length > 1 ? 'some details' : 'one detail'} from you.`), { k: 'q', qi: 0 }], null, '');
+  };
+  const answer = (s, qi, a, sel) => {
+    if (a === 'Browse Agent Catalog') { JW.agentCatalog(g => answer(s, qi, g.name)); return; }
+    const q = s.qa[qi]; q.a = a; if (sel) q.sel = sel; if (q.agent) { const g = D.AGENTS.find(x => a.toLowerCase().includes(x.name.toLowerCase())); if (!g) { q.a = ''; toast('Choose one of the agents'); return; } q.a = s.base = g.name; emit('jw-ext', { sol: s.name, base: s.base, what: 'base' }); }
+    const next = s.qa.findIndex(x => !x.a); if (next >= 0) { run(s, [step('Thought', 200, 900), { k: 'q', qi: next }], null, ''); return; }
+    plan(s); if (s.quick) write(s, 'intent'); else ask(s, 'intent', [step('Thought', 200, 900)]);
+  };
+  // assets follow the intent and everything that was said later, as long as nothing is built
+  const plan = s => { if (s.phase < 5) s.assets = JWX.assets(s) || s.assets; };
+
+  /* ---------- summary, confirmation, change ---------- */
+  const SUM = { intent: s => JWX.intentSummary(s), requirement: s => JWX.prdSummary(s) }; const FILE = { intent: 'intent.md', requirement: JWX.PRD };
+  const ask = (s, what, items) => run(s, [...items, text(SUM[what](s))], () => { s.ask = what; }, '');
+  const YES = /^(?:yes|yep|ok|okay|confirm(?:ed)?|proceed|go (?:on|ahead)|continue|looks good|sounds good|fine|sure|correct|do it)\b[\s,.!]*(?:please|thanks|thank you|go on|proceed|continue|confirm|with it)?[\s.!]*$/i;
+  const confirm = (s, t) => { const what = s.ask; if (!what || s.busy) return; s.ask = ''; s.chat.push(user(t || 'confirm')); write(s, what); };
+  const change = (s, t) => {
+    const what = s.ask; const before = JWX.gaps(s); s.ask = ''; s.chat.push(user(t)); s.qa.push({ q: 'Your change:', a: t, own: 1 }); plan(s); const now2 = JWX.gaps(s); const closed = before.filter(g => !now2.includes(g)); if (what === 'requirement') redo(s, t, ['intent.md']);
+    ask(s, what, [step('Thought', 200, 900), text(`I took that in.${closed.length ? ` It answers what was open: ${closed.join(' and ')}.` : ''}${what === 'requirement' ? ' I also updated `intent.md`.' : ''} Here is the new summary.`)]);
+  };
+  // writes documents again after a change. A document that the learner edited keeps its text and gets the change at the end
+  const redo = (s, t, only) => { const done = []; const put = (f, make) => { if (s.files[f] === undefined || (only && !only.includes(f))) return; if ((s.hand || {})[f]) { const l = `- ${t.replace(/\s+/g, ' ')}`; s.files[f] = `${s.files[f].replace(/\n+$/, '')}\n${/\n## Changes\n/.test(s.files[f]) ? '' : '\n## Changes\n'}${l}\n`; if ((s.lines || {})[f]) s.lines[f] += ` ${JWX.mark('## Changes')} ${JWX.mark(l)}`; } else { s.files[f] = make(); JWX.keep(s, f); } done.push(f); }; put('intent.md', () => JWX.intentMd(s)); put(JWX.PRD, () => JWX.prdMd(s)); return done; };
+
+  /* ---------- the four documents ---------- */
+  const specs = s => { const f = JWX.specFiles(s); Object.assign(s.files, f); Object.keys(f).filter(JWX.isDoc).forEach(p => JWX.keep(s, p)); };
+  const APPLY = {
+    intent: s => { s.files['intent.md'] = JWX.intentMd(s); JWX.keep(s, 'intent.md'); s.phase = Math.max(s.phase, 1); s.view = ''; emitSol(s, 'intent'); },
+    requirement: s => { if (!s.files['intent.md']) APPLY.intent(s); s.files[JWX.PRD] = JWX.prdMd(s); JWX.keep(s, JWX.PRD); s.phase = Math.max(s.phase, 2); emitSol(s, 'requirement'); },
+    specification: s => { if (!s.files[JWX.PRD]) APPLY.requirement(s); specs(s); s.phase = Math.max(s.phase, 3); emitSol(s, 'specification'); },
+    solution: s => {
+      if (!s.files['specification/specification.md']) APPLY.specification(s); s.phase = Math.max(s.phase, 5); if (s.type === 'Agent Extension') { JWX.wire(s); JWX.fromSpec(s); }
+      const code = JW._.codeFiles(s); Object.keys(code).filter(f => /test_report\.json$/.test(f)).forEach(f => { delete code[f]; }); Object.assign(s.files, code, JWX.files(s)); s.made = Object.fromEntries(JWF.list(s).map(n => [n, sign(JWF.flow(s, n))]));
+      Object.keys(s.files).filter(f => /^specification\/.+\/specification\.md$/.test(f)).forEach(f => { s.files[f] = s.files[f].replace(/- \[ \]/g, '- [x]'); }); const p = JWX.prof(s); if (s.assets.some(a => a.kind === 'AI Agent')) s.tests = { total: p.tests, passed: p.tests, failed: 0 }; emitSol(s, 'solution');
+    },
+  };
+  const write = (s, what) => {
+    const dp = s.type === 'Data Product'; s.pending = what; const next = { intent: dp ? 'A data product needs no requirements document and no specification: I create it now.' : 'Next come the requirements. Choose **Generate Requirements** or say **create requirements**.', requirement: 'Next comes the specification. Choose **Generate Specifications** or say **create specification**.' }[what];
+    run(s, [step('Thought', 200, 900), step('Write File', 200, 700), text(`\`${FILE[what]}\` is written.${s.quick ? '' : ` ${next}`}`)], () => { APPLY[what](s); open(s, what); if (dp) JW._.buildDP(s); else if (s.quick) (what === 'intent' ? createReq : createSpec)(s); }, 'Writes the document');
+  };
+  const free = s => { if (s.busy) { toast('Joule is still working'); return false; } return true; };
+  const createReq = s => { if (!free(s)) return; if (s.type === 'Data Product') { JW._.buildDP(s); return; } const items = [step('Thought', 200, 900), step('Activate Skill', 100, 200), step('Read File', 60, 200)]; if (s.quick) { run(s, items, () => write(s, 'requirement'), 'Prepares the requirements'); return; } s.chat.push(user('Build requirement for this project')); ask(s, 'requirement', items); };
+  const createSpec = s => {
+    if (!free(s)) return; if (!s.quick) s.chat.push(user('Build specification for this project')); s.ask = ''; s.pending = 'specification';
+    run(s, [step('Thought', 200, 900), step('Activate Skill', 100, 200), step('Activate Skill', 100, 200), step('Read File', 60, 200), text('I have everything that I need. Now I write the specification.'), step('Execute Command', 20, 60), ...many(Math.min(4, s.assets.length + 1), 'Write File'), ...(s.quick ? [] : [text(JWX.specSummary(s))])], () => { APPLY.specification(s); open(s, 'specification'); if (s.quick) build(s); }, 'Writes the specification');
+  };
+  const SKILL = { 'AI Agent': 'the agent', 'n8n Workflow': 'the workflow', 'Agent Extension': 'the extension', 'MCP Server': 'the MCP server' };
+  const build = s => {
+    if (!free(s)) return; if (!s.quick) s.chat.push(user('execute specification/specification.md')); s.ask = ''; s.pending = 'solution'; const work = s.assets.slice(0, 6).flatMap(a => [text(`Now I create ${SKILL[a.kind] || 'the asset'} \`${a.name}\`.`), ...many(a.kind === 'AI Agent' ? 3 : 1, 'Write File')]);
+    run(s, [step('Thought', 200, 900), step('Read File', 60, 200), step('Activate Skill', 100, 200), step('Execute Command', 200, 700), ...work, text('Now I check the files and mark the finished tasks in the specification.'), step('Execute Command', 400, 1200)], () => { APPLY.solution(s); s.chat.push(text(JWX.doneMd(s))); s.quick = false; open(s, 'solution'); }, 'Builds the solution');
+  };
+  const sign = wf => JWL.hash(JSON.stringify([wf.nodes.filter(n => !N.def(n.type).note).map(n => [n.name, n.type, n.parameters, n.disabled]), wf.connections], (k, v) => (k === 'id' ? undefined : v)));
+
+  /* ---------- after a stop or a reload of the page ---------- */
+  const goOn = s => {
+    if (s.busy || s.ask || s.phase >= 1) return false; const q = s.qa.findIndex(x => !x.a); if (q >= 0) { if (!s.chat.some(m => m.k === 'q' && m.qi === q)) s.chat.push({ k: 'q', qi: q }); return true; }
+    if (s.qa.length) { plan(s); s.chat.push(text(SUM.intent(s))); s.ask = 'intent'; return true; } s.qa = questions(s); s.chat.push(text(found(s)), { k: 'q', qi: 0 }); return true;
+  };
+  const recover = s => { const p = s.pending; s.busy = ''; s.pending = ''; delete s.halt; if (s.quick && !(s.qa || []).some(q => !q.a)) { plan(s); APPLY.solution(s); s.chat.push(text(JWX.doneMd(s))); s.quick = false; } else if (p && APPLY[p]) { APPLY[p](s); if (p === 'solution') s.chat.push(text(JWX.doneMd(s))); } else if (s.phase === 1 && !s.ask && p === '' && s.chat.length && s.chat[s.chat.length - 1].k === 'step') { s.chat.push(text(SUM.requirement(s))); s.ask = 'requirement'; } else goOn(s); save(); };
+  const stop = s => { s.halt = 1; };
+
+  /* ---------- changes that Joule makes in a built solution ---------- */
+  const mailsIn = t => [...new Set(t.match(/[\w.+-]+@[\w-]+\.[\w.-]*\w/g) || [])]; const quoted = t => (/["“”„]([^"“”„]{3,600})["“”]/.exec(t) || [])[1] || ''; const names = l => l.join(l.length === 2 ? ' and ' : ', ');
+  const SECS = { s: 1, m: 60, h: 3600, d: 86400 }; const secsIn = t => { const m = /(\d+(?:\.\d+)?)\s*-?\s*(seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?)\b/i.exec(t); return m ? Math.round(+m[1] * SECS[m[2][0].toLowerCase()]) : 0; };
+  // a free place to the right of a node
+  const beside = (wf, n) => { let [x, y] = [n.position[0] + 220, n.position[1] + 140]; while (wf.nodes.some(q => Math.abs(q.position[0] - x) < 110 && Math.abs(q.position[1] - y) < 100)) y += 120; return [x, y]; };
+  const EDIT = [
+    // who gets a task or a mail
+    (s, t, f, did) => {
+      const m = mailsIn(t); if (!m.length) return; const more = /\b(?:also|additional(?:ly)?|too|as well)\b/i.test(t);
+      if (/approv|\btasks?\b|recipient|review|decid|assign|person/i.test(t)) f.wf.nodes.filter(n => n.type === T.task).forEach(n => { const old = ((n.parameters.recipients || {}).recipientValues || []).map(r => r.userId).filter(Boolean); const l = [...new Set([...(more ? old : []), ...m])]; n.parameters.recipients = { recipientValues: l.map(userId => ({ userId })) }; did.push(`**${n.name}** sends its task to ${names(l)}.`); f.hit = 1; });
+      if (/\bmail|notif|inform|tell/i.test(t) || !f.hit) f.wf.nodes.filter(n => n.type === T.mail).forEach(n => { if (/^=/.test(n.parameters.toRecipients || '')) return; n.parameters.toRecipients = m.join(', '); did.push(`**${n.name}** goes to ${names(m)}.`); f.hit = 1; });
+    },
+    // what happens after a rejection
+    (s, t, f, did) => {
+      if (!/reject|declin|refus|not approv|denie/i.test(t)) return; const gate = /^(gate|before)$/.test(JWW.kindOf(s, f.name)); const say = quoted(t); const end = f.wf.nodes.find(n => n.type === T.out);
+      f.wf.nodes.filter(n => n.type === T.sw).forEach(q => {
+        const o = N.outputs(q).findIndex(x => /reject/i.test(x)); if (o < 0) return; const l = N.links(f.wf, 'main').find(k => k.from === q.name && k.o === o); const msg = say || (gate ? 'The journal entry was rejected. Nothing was created.' : 'The request was rejected.');
+        const par = gate ? JWW.raw({ shortCircuit: true, message: msg }) : JWW.set([['status', 'string', 'rejected'], ['message', 'string', msg]]);
+        if (!l) { const n = N.add(f.wf, T.set, beside(f.wf, q), par, gate ? 'Stop the Agent' : 'Rejected'); N.connect(f.wf, q.name, o, n.name, 0); if (end) N.connect(f.wf, n.name, 0, end.name, 0); did.push(`The output **rejected** of **${q.name}** leads to the new node **${n.name}**${gate ? ', which answers with `shortCircuit: true`, so the agent stops' : ''}. The user reads: “${msg}”`); f.hit = 1; } else if (say) { const n = N.node(f.wf, l.to); if (n && n.type === T.set) { n.parameters = par; did.push(`**${n.name}** now answers: “${msg}”`); f.hit = 1; } }
+      });
+    },
+    // the limit of a rule
+    (s, t, f, did) => {
+      if (!/limit|threshold|\babove\b|\bover\b|more than|exceed|up to|below/i.test(t)) return; const m = N.money(t).find(q => q.v > 0); const v = m ? m.v : +((/(?:limit|threshold|above|over|than|to)\D{0,20}?(\d[\d,]*(?:\.\d+)?)/i.exec(t) || [])[1] || '').replace(/,/g, ''); if (!(v > 0)) return; const txt = fmtNum(v, v % 1 ? 2 : 0); const olds = [];
+      f.wf.nodes.forEach(n => { if (n.type === T.code && /const LIMIT = [\d.]+;/.test(n.parameters.jsCode || '')) { olds.push(+/const LIMIT = ([\d.]+);/.exec(n.parameters.jsCode)[1]); n.parameters.jsCode = n.parameters.jsCode.replace(/const LIMIT = [\d.]+;/, `const LIMIT = ${v};`); f.hit = 1; } if (n.type === T.iff) ((n.parameters.conditions || {}).conditions || []).forEach(c => { if ((c.operator || {}).type === 'number' && typeof c.rightValue === 'number' && c.rightValue > 0) { olds.push(c.rightValue); c.rightValue = v; f.hit = 1; } }); });
+      if (!olds.length) return; const was = fmtNum(olds[0], olds[0] % 1 ? 2 : 0); f.wf.nodes.map(n => n.name).filter(n => n.includes(was)).forEach(n => N.rename(f.wf, n, n.replace(was, txt))); f.wf.nodes.forEach(n => { ['content', 'jsCode', 'jsonOutput'].forEach(k => { if (typeof n.parameters[k] === 'string') n.parameters[k] = n.parameters[k].split(was).join(txt); }); }); did.push(`The limit in \`${f.name}\` is ${txt} instead of ${was}.`);
+    },
+  ];
+  // changes of the extension itself: hooks, instruction, MCP servers
+  const editExt = (s, t, did) => {
+    const e = s.ext; if (s.type !== 'Agent Extension') return; const hooks = [...(/post-?hook/i.test(t) ? [] : e.pre.map(h => [h, 'pre-hook'])), ...(/pre-?hook/i.test(t) ? [] : e.post.map(h => [h, 'post-hook']))]; const sec = /time-?out|\bwaits?\b|at most|up to \d+ (?:s|m|h|d)/i.test(t) ? secsIn(t) : 0; const mode = /\bCONTINUE\b/.test(t) ? 'CONTINUE' : /\bFAIL\b/.test(t) ? 'FAIL' : '';
+    if (sec) hooks.forEach(([h, k]) => { h.to = Math.min(86400, sec); did.push(`The ${k} **${h.name}** waits up to ${JWA.secs(h.to)} for its workflow.${sec > 86400 ? ' More than one day is not possible.' : ''}`); }); if (mode) hooks.forEach(([h, k]) => { h.fail = mode; did.push(`The ${k} **${h.name}** has the failure mode ${mode}.`); });
+    const i = /\binstructions?\b/i.test(t) && (/\binstructions?\b[^:\n]{0,80}:\s*([\s\S]{4,})/i.exec(t) || [])[1] || (/\binstructions?\b/i.test(t) && quoted(t)); if (i) { const add = /\b(?:add|append|also)\b/i.test(t) && e.instr; e.instr = add ? `${e.instr}\n${i.trim()}` : i.trim().replace(/^["“]|["”]$/g, ''); did.push(add ? 'The instruction has one more rule.' : 'The instruction is new.'); emit('jw-ext', { sol: s.name, base: s.base, what: 'instr', text: e.instr.slice(0, 600) }); }
+  };
+  const editServers = (s, t, did) => {
+    if (!/\bmcp\b/i.test(t)) return; const l = JWB.SRV.filter(v => t.toLowerCase().includes(v.title.toLowerCase()) || t.includes(v.name)).map(v => v.name); const hit = l.length ? l : JWW.known(t); const out = /\b(?:remove|delete|without|drop)\b/i.test(t); if (!hit.length && !out && s.phase >= 5) { did.push(`I found no MCP server for that. These exist: ${JWB.SRV.map(v => v.title).join(', ')}.`); return; }
+    hit.forEach(n => {
+      const v = JWB.server(n); if (out) { if (s.ext) s.ext.mcp = s.ext.mcp.filter(q => q !== v.title && q !== v.name); if (s.assets.some(a => a.name === n)) { s.assets = s.assets.filter(a => a.name !== n); Object.keys(s.files).filter(f => f.startsWith(`assets/${n}/`)).forEach(f => { delete s.files[f]; }); } did.push(`The **${v.title}** is no longer part of the solution.`); return; }
+      const fresh = JWF.addServer(s, n); if (s.type === 'Agent Extension' && !s.ext.mcp.includes(v.title)) { s.ext.mcp.push(v.title); emit('jw-ext', { sol: s.name, base: s.base, what: 'mcp', server: v.title }); } did.push(fresh ? `The MCP server \`${n}\` (${v.title}, ${plural(v.tools.length, 'tool')}: ${v.tools.map(q => `\`${q.name}\``).slice(0, 5).join(', ')}${v.tools.length > 5 ? ', …' : ''}) is a new asset of the solution.${JWF.list(s).length ? ' In a workflow, the node **SAP MCP Client** can use it now.' : ''}` : `The **${v.title}** was already part of the solution.`);
+    });
+  };
+  // the requirements say more than before: workflows that nobody changed by hand are written again
+  const rewrite = (s, t, did, miss) => {
+    const old = JWF.list(s).map(n => [n, JWF.flow(s, n)]); const mine = old.filter(([n, wf]) => (s.made || {})[n] !== sign(wf)).map(q => q[0]); s.qa.push({ q: 'Your change:', a: t, own: 1 }); const fresh = JWX.assets(s) || [];
+    old.forEach(([n, wf]) => { const d = JWW.draft(s, n); if (sign(d) === sign(wf) || (s.made || {})[n] === sign(d)) return; if (mine.includes(n)) { miss.push(`You changed \`${n}\` yourself, so I did not write it again.`); return; } s.flows[n] = d; JWF.mirror(s, n); s.made[n] = sign(d); did.push(`I wrote the workflow \`${n}\` again: ${JWW.names(d).join(' → ')}.`); });
+    fresh.filter(a => !s.assets.some(q => q.name === a.name)).forEach(a => { if (a.kind === 'n8n Workflow' && JWF.list(s).some(n => JWW.kindOf(s, n) === a.draft)) return; s.assets.splice(Math.max(0, s.assets.findIndex(q => q.kind === 'MCP Server') < 0 ? s.assets.length : s.assets.findIndex(q => q.kind === 'MCP Server')), 0, a); did.push(`New asset: \`${a.name}\`.`); if (a.kind === 'n8n Workflow') { const pre = /^(gate|before)$/.test(a.draft); (pre ? s.ext.pre : s.ext.post).push({ name: a.name, wf: a.name, fail: pre ? 'FAIL' : 'CONTINUE', to: 60 }); JWF.mirror(s, (JWF.flow(s, a.name), a.name)); s.made[a.name] = sign(s.flows[a.name]); } });
+  };
+  // applies a change to a built solution. Returns the answer of Joule
+  const adapt = (s, t) => {
+    const did = []; const miss = []; const nodeText = /\b(?:add|insert)\b[^.]*\bnode\b/i.test(t) && JWF.list(s).length ? JW._.addByText(s, t) : ''; if (nodeText) did.push(nodeText);
+    if (!nodeText) { JWF.list(s).forEach(n => { const f = { name: n, wf: JWF.flow(s, n), hit: 0 }; EDIT.forEach(e => e(s, t, f, did)); if (f.hit) { JWF.mirror(s, n); emit('jw-flow', { sol: s.name, asset: n, act: 'param', node: '', how: 'intent' }); } }); editExt(s, t, did); editServers(s, t, did); if (!did.length) rewrite(s, t, did, miss); else s.qa.push({ q: 'Your change:', a: t, own: 1 }); }
+    const docs = redo(s, t); const extra = JWX.files(s); s.assets.forEach(a => { Object.keys(extra).filter(f => f.startsWith(`assets/${a.name}/`) && s.files[f] === undefined).forEach(f => { s.files[f] = extra[f]; }); }); JWX.rewrite(s); const err = JWL.check(s).filter(p => p.level === 'error'); const warn = JWL.check(s).filter(p => p.level !== 'error');
+    return `${did.length ? `Done:\n\n${list(did)}` : miss.length ? list(miss) : 'I added this to the requirements, but I found nothing in the solution that I can change for it. Please change it yourself: open the artifact on the left.'}${did.length && miss.length ? `\n\n${list(miss)}` : ''}${docs.length ? `\n\nI also updated ${docs.map(d => `\`${d}\``).join(' and ')}.` : ''}${err.length ? `\n\n**Still missing before you can deploy**\n${list(err.map(p => `**${JWL.where(p)}**: ${p.text}`))}` : warn.length ? `\n\n**Please check**\n${list(warn.map(p => `**${JWL.where(p)}**: ${p.text}`))}` : s.status === 'Deployed' ? '\n\nThe deployed version does not know this change yet. Deploy again to use it.' : '\n\nThe solution has no open errors. You can test and deploy it.'}`;
+  };
+
+  /* ---------- questions about the solution ---------- */
+  const HELP = [
+    [/short-?circuit|stop(?:s|ping)? the agent|pre-?hook/i, 'A **pre-hook** runs before the agent. Its workflow gets the message of the user and the data that the agent works with. It answers with JSON:\n\n- `{ "shortCircuit": false }`: the agent goes on.\n- `{ "shortCircuit": true, "message": "…" }`: the agent does not start, and the user reads the message.\n\nOnly the value `true` stops the agent. An empty answer lets it go on, so give every branch of the workflow an answer.'],
+    [/post-?hook/i, 'A **post-hook** runs after the agent. Its workflow also gets the answer of the agent. It answers with JSON:\n\n- `{}`: the answer stays as it is.\n- `{ "message": "…" }`: replaces the text of the agent.\n- `{ "html": "…" }`: is shown below the text.'],
+    [/on failure|\bFAIL\b|\bCONTINUE\b|failure mode/i, '**On failure** says what happens when the workflow behind a hook has an error or needs too long.\n\n- **FAIL**: the agent stops, and the user reads that the hook failed. Use it for hooks that protect something, such as an approval.\n- **CONTINUE**: the agent goes on without the hook. Use it for extras, such as a report.'],
+    [/time-?out/i, 'The **timeout** is the longest time that the agent waits for the workflow of a hook. 60 seconds are enough for a calculation. When a person has to approve something, set it to hours: 86400 seconds are one day.'],
+    [/snapshot|release|version/i, 'Each deployment makes a **snapshot** such as `1.0.0+snapshot.3`. Snapshots are for the development environment. A **release** has a clean number such as `1.1.0`: raise `metadata.version` in `solution.yaml`, push, then choose **Release** in the Git menu.'],
+    [/undeploy/i, 'To take the solution away from the runtime, choose **Actions** › **Undeploy**. The files stay, and you can deploy again later.'],
+    [/\bmcp\b/i, 'An **MCP server** of a solution is a description, not a program. It lists the operations of one SAP API as tools. The Agent Gateway reads it, calls the API with the rights of the user and gives the result back.'],
+    [/test|try/i, 'A workflow: open it and choose **Execute workflow** with one of the test messages. An agent: open its **Preview**. An extension: deploy it, then start a new conversation with the agent.'],
+  ];
+  const status = s => { const l = s.phase >= 5 ? JWL.check(s) : []; const err = l.filter(p => p.level === 'error'); const warn = l.filter(p => p.level !== 'error'); return s.phase < 5 ? { 1: 'The intent is written. Say **create requirements** to go on.', 2: 'The requirements are written. Say **create specification** to go on.', 3: 'The specification is written. Say **execute specification/specification.md** to build the solution.' }[s.phase] || 'I am still working on the intent.' : `${JWX.summary(s).replace(/^./, c => c.toUpperCase())}, status ${s.status || 'Draft'}.${err.length ? `\n\n**Errors, a deployment would fail**\n${list(err.map(p => `**${JWL.where(p)}**: ${p.text}`))}` : ''}${warn.length ? `\n\n**Warnings**\n${list(warn.map(p => `**${JWL.where(p)}**: ${p.text}`))}` : ''}${l.length ? '' : '\n\nI found no errors.'}`; };
+  // hints for the errors of the last deployment
+  const why = s => { const d = (s.deploys || [])[0]; const err = JWL.check(s).filter(p => p.level === 'error'); if (!err.length) return d && d.done === 'Failed' ? `Deployment ${d.no} failed, but these errors are corrected now. Deploy again.` : 'I found no errors in this solution.'; const how = p => (/recipient/i.test(p.text) ? `Tell me who gets the task, for example: *The approval goes to ${S.me.email}*. Or open the node and add a recipient.` : /already has/.test(p.text) ? 'Undeploy the other solution, or add your rules to it.' : /timeout|On failure/i.test(p.text) ? 'Open the extension and edit the hook.' : /cannot be read|missing|version/.test(p.text) ? 'Open the file in the file tree and correct it.' : 'Open the artifact and correct it.'); return `This stops the deployment:\n\n${err.map(p => `- **${JWL.where(p)}**: ${p.text}. ${how(p)}`).join('\n')}`; };
+
+  /* ---------- a message of the learner ---------- */
+  const reply = (s, t, md, items) => { s.chat.push(user(t)); run(s, [...(items || [step('Thought', 200, 900)]), text(md)], null, ''); };
+  const test = s => { if (!free(s)) return; const t = s.tests; if (!t) { run(s, [text('Generated tests exist for agents only. Test a workflow with **Execute workflow**, and an extension in a conversation after the deployment.')], null, ''); return; } run(s, [step('Execute Command', 2000, 5000), text(`Test run finished: ${t.passed} of ${t.total} tests pass.`)], () => { s.testedAt = now(); s.testRuns = (s.testRuns || 0) + 1; s.assets.filter(a => a.kind === 'AI Agent').forEach(a => { s.files[`assets/${a.name}/test_report.json`] = JSON.stringify({ total: t.total, passed: t.passed, failed: t.failed, coverage: 0.94, testedAt: s.testedAt }, null, 2); }); emit('jw-test', { sol: s.name, prof: s.prof, type: s.type, total: t.total, passed: t.passed }); }, 'Runs the tests'); };
+  const send = (s, raw) => {
+    const t = String(raw || '').trim(); if (!t || !free(s)) return; const qi = s.qa.findIndex(q => !q.a); if (qi >= 0 && s.phase < 1) { answer(s, qi, t, []); return; } if (s.ask) { if (YES.test(t)) confirm(s, t); else change(s, t); return; } const asks = /\?\s*$|^(?:what|why|how|which|who|when|where|is|are|does|do|can|could)\b/i.test(t); const built = s.phase >= 5;
+    if (/\b(?:create|build|generate|write)\b[^.]*\b(?:requirements?|prd)\b/i.test(t) && !asks) { if (s.phase === 1) createReq(s); else reply(s, t, s.phase < 1 ? 'The intent comes first.' : 'The requirements are written already. Tell me what should change.'); return; }
+    if (/execute\s+specification|\b(?:build|generate|implement)\b[^.]*\bsolution\b|^(?:build|implement)(?: it)?[.!]?$/i.test(t) && !asks) { if (s.phase === 3) build(s); else reply(s, t, built ? 'The solution is built already. Tell me what should change.' : status(s)); return; }
+    if (/\b(?:create|build|generate|write)\b[^.]*\bspecifications?\b/i.test(t) && !asks) { if (s.phase === 2) createSpec(s); else reply(s, t, s.phase < 2 ? 'The requirements come first.' : 'The specification is written already. Tell me what should change.'); return; }
+    if (s.phase < 1) { s.chat.push(user(t)); if (!goOn(s)) s.chat.push(text(status(s))); commit(); return; }
+    if (s.type === 'Data Product' && JW._.dpChat(s, t)) return;
+    if (built && /\bundeploy\b/i.test(t) && !asks) { if (s.status === 'Deployed') JW.undeployDlg(s); else reply(s, t, 'This solution is not deployed.'); return; }
+    if (built && /\b(?:re)?deploy\b/i.test(t) && !asks) { JWL.deploy(s, 'Development', { say: t }); commit(); return; }
+    if (/\bwhy\b|what(?:'s| is) wrong|\bfix\b|\berrors?\b.*\?/i.test(t) && built && !mailsIn(t).length) { reply(s, t, why(s)); return; }
+    if (/\bstatus\b|what(?:'s| is) (?:open|missing|next)|\bcheck (?:the|my) solution\b/i.test(t)) { reply(s, t, status(s)); return; }
+    if (built && /\b(?:run|execute|start|repeat)\b[^.]*\btests?\b|^test\b/i.test(t) && !asks) { s.chat.push(user(t)); test(s); return; }
+    if (built && /generate[^.]*\bscenarios?\b/i.test(t)) { s.chat.push(user(t)); JW._.genEval(s); return; }
+    if (asks && !/^(?:can|could) you\b/i.test(t)) { const h = HELP.find(([re]) => re.test(t)); reply(s, t, h ? h[1] : `${status(s)}\n\nYou can also ask me about hooks, failure modes, timeouts, versions and MCP servers, or tell me what to change.`); return; }
+    if (built) { s.chat.push(user(t)); let md = ''; run(s, [step('Thought', 200, 900), step('Read 2 files', 60, 200), step('Write File', 200, 600)], () => { md = adapt(s, t); s.chat.push(text(md)); }, 'Changes the solution'); return; }
+    // before the build: the documents follow the change
+    const before = JWX.gaps(s); s.chat.push(user(t)); s.qa.push({ q: 'Your change:', a: t, own: 1 }); plan(s); const closed = before.filter(g => !JWX.gaps(s).includes(g));
+    run(s, [step('Thought', 200, 900), step('Read File', 60, 200), step('Write File', 200, 600)], () => { const docs = redo(s, t); if (s.phase >= 3) { Object.keys(s.files).filter(f => /^specification\//.test(f)).forEach(f => { delete s.files[f]; }); specs(s); docs.push('specification/'); } s.chat.push(text(`I updated ${docs.map(d => `\`${d}\``).join(', ')}.${closed.length ? ` This was open and is clear now: ${closed.join(' and ')}.` : ''} The solution will have ${JWX.summary(s)}.`)); }, 'Updates the documents');
+  };
+
+  // the chat of a solution that was finished before the learner opens it
+  const story = s => [...opening(s), text(found(s)), ...s.qa.flatMap((q, i) => (q.own ? [] : [{ k: 'q', qi: i }])), text(JWX.intentSummary(s)), user('confirm'), step('Write File', 200, 700), text('`intent.md` is written.'), step('Activate Skill', 100, 200), step('Write File', 200, 700), text(`\`${JWX.PRD}\` is written.`), step('Activate Skill', 100, 200), ...many(3, 'Write File'), text(JWX.doneMd(s))];
+  return { OTHER, start, answer, ask, confirm, change, send, stop, goOn, recover, createReq, createSpec, build, test, adapt, sign, status, why, story, write: APPLY, questions, prompt };
+})();

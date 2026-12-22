@@ -438,10 +438,10 @@
 
   // a pre-deployed solution for the Test step of joule-studio-bdc-agent-create (SAP's Agent Lab has it ready)
   D.seed2 = () => {
-    const js = S.js; if (js.seeded2 || !window.JW || !JW._) return; js.seeded2 = 1; const X = JW._;
+    const js = S.js; if (js.seeded2 || !window.JW || !JW._) return; js.seeded2 = 1; const X = JW._; JW._mute = 1; // a sample is no work of the learner
     const s = X.newSolution({ name: 'Billing completeness and revenue recognition agent', type: 'Agent', intent: D.P.billing.intent, quick: true });
     s.prof = 'billing'; s.created = s.updated = new Date(Date.now() - 3 * 86400000).toISOString();
-    X.applyIntent(s); X.applyReq(s); X.applySpec(s); X.applySol(s);
+    X.applyIntent(s); X.applyReq(s); X.applySpec(s); X.applySol(s); JW._mute = 0; if (s.ga) s.chat = JWK.story(s);
     s.deploys = [{ no: 1, env: 'Development', at: s.created, by: 'agent-lab@example.com', status: 'Running', done: 'Completed', assets: s.assets.map(a => ({ name: a.name, kind: a.kind, status: 'Running' })) }]; s.status = 'Deployed'; s.phase = 6;
     js.solutions.splice(js.solutions.indexOf(s), 1); js.solutions.push(s);
   };

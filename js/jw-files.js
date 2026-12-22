@@ -6,7 +6,7 @@
 window.JWX = (function () {
   const D = JWD; const N = N8N; const PRD = 'product-requirements-document.md'; const TASKS = 'sap.afc:apiResource:TaskProviderV2:v1';
   const prof = s => D.P[s.prof] || D.P.gen; const lower = t => (/^[A-Z][A-Z\d/]/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1)); const upper = t => t.charAt(0).toUpperCase() + t.slice(1); const end = t => t.trim().replace(/[.\s]+$/, '') + '.';
-  const answers = s => (s.qa || []).filter(q => q.a); const textOf = s => [s.intent, ...answers(s).map(q => `${q.q} ${q.a}`)].join('\n');
+  const answers = s => (s.qa || []).filter(q => q.a); const textOf = JWW.textOf;
   const agentOf = s => D.AGENTS.find(a => a.name === s.base) || null; const ordOf = a => (a ? a.ord : 'sap.agt:agent:not-selected:v1');
   const said = t => t.split(/(?<=[.!?])\s+|\n+/).map(q => q.trim()).filter(Boolean); const cell = v => String(v || '—').replace(/\|/g, '/').replace(/\n+/g, ' ');
   const table = (head, rows) => `| ${head.join(' | ')} |\n|${head.map(() => '---').join('|')}|\n${rows.map(r => `| ${r.map(cell).join(' | ')} |`).join('\n')}`; const list = l => l.map(q => `- ${q}`).join('\n');
@@ -46,7 +46,7 @@ window.JWX = (function () {
   /* ---------- requirements: from the plan of an extension, the steps of a workflow or the goals of the profile ---------- */
   const steps = (s, name) => { const wf = (s.flows || {})[name] || JWW.draft(s, name); return JWW.names(wf).map(n => N.node(wf, n)); };
   const kind = n => { const d = N.def(n.type); return d.label || d.name; };
-  const limit = s => { const m = N.money(textOf(s)).find(q => q.v > 0); return m ? `${fmtNum(m.v, m.v % 1 ? 2 : 0)} ${m.c}` : 'the limit'; };
+  const limit = s => { const m = JWW.limitOf(s); return m ? `${fmtNum(m.v, m.v % 1 ? 2 : 0)} ${m.c}` : 'the limit'; };
   const reqs = s => {
     const p = prof(s); const open = gaps(s); const no = q => open.some(o => q.test(o)); const l = [];
     if (s.type === 'Agent Extension') {
@@ -132,6 +132,8 @@ window.JWX = (function () {
   const intentSummary = s => { const p = prof(s); const proc = p.proc || ['Record to Report', []]; const down = []; let n = proc; while (Array.isArray(n) && (n[1] || []).length) { n = n[1][0]; down.push(Array.isArray(n) ? n[0] : n); } const sv = s.assets.filter(a => a.kind === 'MCP Server'); const a = agentOf(s);
     return ['This is what I have understood. Please check it before I go on.\n\n---\n\n**Intent Analysis Summary**', `**Business Challenge:** ${challenge(s)}`, `**Affected User Roles:** ${personas(s).map(q => q[0]).join(', ')}`, `**Business Goals & Success Criteria:**\n${table(['Metric', 'Baseline', 'Target', 'Timeline', 'Process / Capability', 'Source'], metrics(s))}`, `**Business Architecture (RBA):**\n${list([`End-to-End Process: ${proc[0]}`, ...(down.length ? [`Sub-process: ${down.slice(0, 2).join(' → ')}`] : [])])}`,
       `**Fit Gap Analysis – Key Findings:**\n${list([...(s.type === 'Agent Extension' && a ? [`The ${a.name} (\`${a.ord}\`) can be extended with ${a.ext.map(q => EXT[q]).join(', ')}`] : []), ...reqs(s).slice(0, 4).map(r => `${r.t}: ${r.asset || 'part of this solution'}`), sv.length ? `MCP servers: ${sv.map(q => `\`${q.name}\``).join(', ')}` : 'No MCP server is needed'])}`, missing(s), `**Recommended Solution:**\n${list([`Category: **${KINDS[s.type] || s.type}**`, `Approach: ${solution(s)}`, `Assets: ${summary(s)}`, `Intent Fit: **${fitOf(s)}%**`])}`, '---\n\nType **confirm** to go on, or tell me what I should change.'].join('\n\n'); };
+  // Quick Create asks nothing: Joule says in short what it understood and goes on
+  const quickMd = s => { const sv = s.assets.filter(a => a.kind === 'MCP Server'); const f = fits(s); const own = f.filter(r => r[7] === 'Yes').length; return ['**Quick Confirmation**', `**Challenge:** ${challenge(s)}`, `**Solution:** ${solution(s)}`, `**Fit gap:** ${own ? `standard assets cover ${f.length - own} of ${f.length} requirements, the solution builds the rest` : 'standard assets cover all requirements'}${sv.length ? `. MCP servers: ${sv.map(a => `\`${a.name}\``).join(', ')}` : ''}.`, missing(s), 'I write all documents now and build the solution.'].join('\n\n'); };
   const EXT = { Instruction: 'instructions', 'MCP Server': 'MCP servers', 'Pre-Hook': 'pre-hooks', 'Post-Hook': 'post-hooks' };
   const prdSummary = s => { const R = reqs(s); return ['This will be in the requirements document.\n\n---\n\n**Product Requirements Document Summary**', `**Solution Category:** ${KINDS[s.type] || s.type}`, `**Product Purpose & Value Proposition:** ${solution(s)}`, `**User Personas:**\n${list(personas(s).map(q => `${q[0]}: ${q[1]}`))}`, `**Key Requirements (Must-Have):**\n${list(R.filter(r => r.prio === 'must').map(r => r.t))}`, `**Solution Architecture:** ${summary(s)}`, `**Key Milestones:**\n${list(milestones(s).map(m => `${m[0]}: ${m[1]}`))}`, `**Scope Boundaries:**\n${list([`In scope: ${R.map(r => r.t).join(', ')}`, `Out of scope: ${nonGoals(s).map(lower).join(', ')}`])}`, missing(s), `---\n\nType **confirm** and I write \`${PRD}\`, or tell me what I should change.`].join('\n\n'); };
   const specSummary = s => `The specification is ready.\n\n---\n\n**Specification Summary**\n\n**${plural(s.assets.length, 'asset')}:**\n${list(s.assets.map(a => `\`${a.name}\` (${KIND2[a.kind] || a.kind}), ${plural(spec(s, a).reduce((n, q) => n + q[1].length, 0), 'task')}`))}\n\n---\n\nTo build the solution, choose **Generate Solution** or say **execute specification/specification.md**.`;
@@ -178,7 +180,7 @@ window.JWX = (function () {
   const files = s => {
     const f = { 'solution.yaml': solutionYaml(s) };
     s.assets.forEach(a => {
-      const r = `assets/${a.name}/`; if (a.kind === 'MCP Server') { Object.assign(f, serverFiles(s, a.name)); return; } if (!['n8n Workflow', 'Agent Extension', 'AI Agent'].includes(a.kind)) return; f[r + 'asset.yaml'] = assetYaml(s, a);
+      const r = `assets/${a.name}/`; if (a.kind === 'MCP Server') { Object.assign(f, serverFiles(s, a.name)); return; } f[r + 'asset.yaml'] = assetYaml(s, a);
       if (a.kind === 'n8n Workflow') f[JWF.path(a.name)] = N.toJson(JWF.flow(s, a.name)); else if (a.kind === 'Agent Extension') f[r + 'extension.yaml'] = extensionYaml(s, a);
     }); return f;
   };
@@ -188,6 +190,23 @@ window.JWX = (function () {
   const manifest = s => { const m = JWL.manifest(s); return m.error || !m.metadata ? { apiVersion: 'solution.sap/v1', kind: 'Solution', metadata: { name: slug(s.name), version: JWL.version(s), description: brief(s) } } : m; };
 
   /* ---------- the way back: a file was edited ---------- */
+  // Joule remembers the lines that it wrote. What is new in a document comes from the learner and counts like the intent
+  const mark = l => JWL.hash(l.trim().replace(/^- \[[ xX]\]\s*/, '- ')).slice(-5); const marks = t => t.split('\n').filter(l => l.trim()).map(mark);
+  const keep = (s, p) => { const t = s.files[p] || ''; s.lines = s.lines || {}; s.lines[p] = `${mark(marks(t).join(' '))} ${[...new Set(marks(t))].join(' ')}`; ['adds', 'hand'].forEach(k => { if (s[k]) delete s[k][p]; }); };
+  const isDoc = p => p === 'intent.md' || p === PRD || /^specification\/.*\.md$/.test(p);
+  const readDoc = (s, p) => {
+    const t = s.files[p] || ''; const [all, ...known] = ((s.lines || {})[p] || '').split(' '); s.adds = s.adds || {}; s.hand = s.hand || {}; if (mark(marks(t).join(' ')) === all) { delete s.adds[p]; delete s.hand[p]; return; }
+    s.hand[p] = 1; const mine = t.split('\n').filter(l => l.trim() && !known.includes(mark(l))); if (mine.length) s.adds[p] = mine.join('\n'); else delete s.adds[p];
+  };
+  // failure mode, timeout and short circuit of the hooks, as the specification of the extension says it
+  const SEC = { s: 1, m: 60, h: 3600, d: 86400 };
+  const fromSpec = s => {
+    const a = s.assets.find(q => q.kind === 'Agent Extension'); const t = a && s.files[`specification/${a.name}/specification.md`]; if (!t || !s.ext) return;
+    [...s.ext.pre, ...s.ext.post].forEach(h => {
+      const l = t.split('\n').find(q => q.includes(`\`${h.name}\` as p`)); if (!l) return; const f = /on failure\W+(FAIL|CONTINUE)/i.exec(l); const to = /timeout\W+(\d+)\s*([smhd])?/i.exec(l);
+      if (f) h.fail = f[1].toUpperCase(); if (to) h.to = Math.min(86400, Math.max(1, to[1] * SEC[(to[2] || 's').toLowerCase()])); if (s.ext.pre.includes(h)) { if (/\b(?:cannot|can not|never|not)\b[^,]*short-?circuit/i.test(l)) h.stop = false; else delete h.stop; }
+    });
+  };
   const need = (ok, msg) => { if (!ok) throw new Error(msg); };
   const readExtension = (s, t) => {
     const y = IS.yaml(t); need(y && y.spec && typeof y.spec === 'object', 'the part “spec” is missing'); const q = y.spec; const L = (v, n) => { need(v === undefined || v === null || Array.isArray(v), `spec.${n} must be a list`); return v || []; };
@@ -197,12 +216,12 @@ window.JWX = (function () {
   const readServer = (s, name, t) => { const o = JSON.parse(t); need(o && Array.isArray(o.tools), 'the list “tools” is missing'); const v = JWB.server(name); if (!v) return; const there = o.tools.map(q => (q || {}).name); const odd = there.find(n => !v.tools.some(q => q.name === n)); need(odd === undefined, `the API has no operation for the tool ${odd}`); s.srv = s.srv || {}; s.srv[name] = { off: v.tools.map(q => q.name).filter(n => !there.includes(n)) }; };
   // takes over a changed file. Returns '' or what is wrong with it
   const read = (s, p) => {
-    if (!s.ga) return /\.n8n\.json$/.test(p) ? JWF.fromFile(s, p) : ''; const t = s.files[p] || ''; let bad = ''; const ext = s.assets.find(a => a.kind === 'Agent Extension' && p === `assets/${a.name}/extension.yaml`); const srv = s.assets.find(a => a.kind === 'MCP Server' && p === `assets/${a.name}/mcp-translation/translation.json`);
+    if (!s.ga) return /\.n8n\.json$/.test(p) ? JWF.fromFile(s, p) : ''; if (isDoc(p)) { readDoc(s, p); return ''; } const t = s.files[p] || ''; let bad = ''; const ext = s.assets.find(a => a.kind === 'Agent Extension' && p === `assets/${a.name}/extension.yaml`); const srv = s.assets.find(a => a.kind === 'MCP Server' && p === `assets/${a.name}/mcp-translation/translation.json`);
     try {
       if (ext) readExtension(s, t); else if (srv) readServer(s, srv.name, t); else if (/\.n8n\.json$/.test(p)) bad = JWF.fromFile(s, p);
       else if (p === 'solution.yaml') { const y = IS.yaml(t); need(y && y.metadata && y.metadata.version, 'metadata.version is missing'); s.ver = String(y.metadata.version); } else if (/\.ya?ml$/.test(p)) IS.yaml(t); else if (/\.json$/.test(p)) JSON.parse(t);
     } catch (e) { bad = upper(String(e.message || e)); }
     s.bad = s.bad || {}; if (bad) s.bad[p] = bad; else delete s.bad[p]; return bad;
   };
-  return { PRD, CATEGORY, KINDS, GUIDE, prof, plan, assets, wire, gaps, reqs, agentOf, ordOf, titleOf, summary, solution, fitOf, taskOf, steps, kind, intentMd, prdMd, intentSummary, prdSummary, specSummary, doneMd, spec, specMd, specFiles, solutionYaml, files, serverFiles, rewrite, read, textOf, answers };
+  return { PRD, CATEGORY, KINDS, GUIDE, prof, plan, assets, wire, gaps, reqs, agentOf, ordOf, titleOf, summary, solution, fitOf, taskOf, steps, kind, intentMd, prdMd, intentSummary, prdSummary, specSummary, quickMd, doneMd, spec, specMd, specFiles, solutionYaml, files, serverFiles, extensionYaml, rewrite, read, isDoc, keep, mark, fromSpec, textOf, answers };
 })();
