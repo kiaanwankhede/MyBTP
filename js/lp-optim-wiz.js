@@ -20,8 +20,8 @@
       return { kind, step: 0, max: j ? 3 : 0, v, errs: {}, mf: { scen: '', llm: false, comp: false, imp: false, sys: false, hide: false }, mq: '' };
     }
     if (kind === 'optimization') {
-      const v = { tpl: '', tplVersion: '', origin: '', targets: [], ds: '', file: '', metric: '', maps: [], fewshot: false };
-      if (j) Object.assign(v, JSON.parse(JSON.stringify(j.cfg)));
+      const v = { tpl: '', tplVersion: '', origin: '', targets: [], ds: '', split: 'single', ftype: 'json', file: '', testFile: '', metric: '', maps: [], varMaps: [blankMap()], mapMode: 'list', mapJson: '', fewshot: false };
+      if (j) { Object.assign(v, JSON.parse(JSON.stringify(j.cfg))); v.split = v.testFile ? 'files' : 'single'; v.varMaps = (v.varMaps || []).map(x => Object.assign(blankMap(), x)); if (!v.varMaps.length) v.varMaps = [blankMap()]; }
       if (preset && preset.tplTid) { const t = LP.templates().find(x => x.tid === preset.tplTid); if (t) { v.tpl = t.name; v.tplVersion = t.version; v.origin = t.model || ''; } }
       return { kind, step: 0, max: j ? 3 : 0, v, errs: {}, mf: { scen: P.SC_O, llm: false, comp: false, imp: false, sys: false, hide: false }, mq: '' };
     }
@@ -116,28 +116,50 @@
   function metricStep() {
     const w = W(); const v = w.v; const opt = w.kind === 'optimization';
     const base = P.metrics().filter(m => m.scenario === (opt ? P.SC_O : P.SC_E)); const list = LP.opMFilter(base, w.mf, w.mq);
-    const sel = opt ? [(P.metByName(v.metric) || {}).id].filter(Boolean) : v.metrics.map(n => (P.metByName(n) || {}).id).filter(Boolean);
+    const sel = (opt ? [v.metric] : v.metrics).map(n => (P.metByName(n, null, opt ? P.SC_O : P.SC_E) || {}).id).filter(Boolean);
     return `${h(2, opt ? 'Select Metric' : 'Select Metrics', opt ? 'Select an optimizer metric to evaluate the optimization results.' : 'Select the metrics to be calculated in this evaluation.')}
       ${w.errs.metrics ? `<ui5-message-strip design="Negative" hide-close-button class="op-werr">${esc(w.errs.metrics)}</ui5-message-strip>` : ''}
       <div class="op-mwrap ${w.mf.hide ? 'nof' : ''}">${LP.opFilterPanel(w.mf, [opt ? P.SC_O : P.SC_E])}
         <div class="op-mright"><div class="op-mbar"><h2>Metric Evaluators (${list.length})${opt ? '' : `<span class="op-msel">${sel.length} selected</span>`}</h2><span class="grow"></span><ui5-input class="op-wmq" placeholder="Search" value="${esc(w.mq)}" accessible-name="Search"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input><ui5-button icon="${w.mf.hide ? 'show' : 'hide'}" tooltip="${w.mf.hide ? 'Show Filters' : 'Hide Filters'}" class="mf-hide"></ui5-button></div>
         <div class="op-mcards pick">${LP.opMetricCards(list, { check: !opt, single: opt, sel })}</div></div></div>`;
   }
+  /* ---------- variable mappings as a list or as JSON (screenshot image_29) ----------
+     An evaluation maps "prompt/<variable>" and "<metric>/<variable>" to "data/<column>"; an optimization maps the variables of
+     the prompt template to columns, both without a prefix (SAP Help "Variable Mapping" of both kinds). */
+  const MAPS = { evaluation: { list: 'maps', ph: '{ "prompt/question": "data/question" }' }, optimization: { list: 'varMaps', ph: '{ "user_query": "input_text" }' } };
+  const blankMap = () => ({ tv: 'prompt', tn: '', ds: 'data', da: '' });
+  function mapEditor() {
+    const w = W(); const v = w.v; const e = w.errs; const ev = w.kind === 'evaluation'; const list = v[MAPS[w.kind].list]; const cols = (fileInfo(v) || { cols: [] }).cols; w.lm = w.lm || false;
+    const kinds = m => [...new Set(['prompt', 'metric', 'all_metrics', ...v.metrics.map(n => P.metByName(n)).filter(y => y && y.vars.length).map(y => LP.ev.slug(y.name)), m.tv])];
+    const maps = v.mapMode === 'json' ? `<ui5-textarea class="ev-mjson" rows="6" value="${esc(v.mapJson)}" placeholder='${MAPS[w.kind].ph}' ${vs(e.maps)} accessible-name="Variable Mappings JSON"></ui5-textarea>${e.maps ? `<div class="op-ferr">${esc(e.maps)}</div>` : ''}`
+      : `<table class="op-mtab"><thead><tr><th>Target Variable</th><th>Data Source</th><th></th></tr></thead><tbody>${list.map((m, i) => `<tr data-i="${i}"><td><div class="op-pair">${ev ? `<ui5-select class="ev-tv" accessible-name="Target Variable type">${kinds(m).map(k => `<ui5-option value="${esc(k)}" ${m.tv === k ? 'selected' : ''}>${esc(k)}</ui5-option>`).join('')}</ui5-select>` : ''}<ui5-input class="ev-tn" value="${esc(m.tn)}" placeholder="Enter variable name" accessible-name="Target variable name"></ui5-input></div></td>
+          <td><div class="op-pair">${ev ? '<ui5-select disabled accessible-name="Data Source type"><ui5-option selected>data</ui5-option></ui5-select>' : ''}<ui5-input class="ev-da" value="${esc(m.da)}" placeholder="Enter data attribute" accessible-name="Data attribute" ${cols.length ? 'show-suggestions' : ''}>${cols.map(c => `<ui5-suggestion-item text="${esc(c)}"></ui5-suggestion-item>`).join('')}</ui5-input></div></td>
+          <td class="x"><ui5-button design="Transparent" icon="delete" tooltip="Delete" class="ev-mdel" ${list.length < 2 && !m.tn && !m.da ? 'disabled' : ''}></ui5-button></td></tr>`).join('')}</tbody></table>${e.maps ? `<div class="op-ferr">${esc(e.maps)}</div>` : ''}`;
+    return `${sec('Variable Mappings', '', `<ui5-button design="Transparent" icon="add" tooltip="Add Mapping" class="ev-madd" ${v.mapMode === 'json' ? 'disabled' : ''}></ui5-button><ui5-segmented-button class="ev-mm" accessible-name="Mapping view"><ui5-segmented-button-item data-v="json" ${v.mapMode === 'json' ? 'selected' : ''}>JSON</ui5-segmented-button-item><ui5-segmented-button-item data-v="list" ${v.mapMode === 'list' ? 'selected' : ''}>List</ui5-segmented-button-item></ui5-segmented-button>`)}
+      <p class="op-wd dark ${w.lm ? '' : 'clamp'}">${ev ? 'When prompt and metric evaluator variable names are mismatched from the dataset, relate them by applying variable mappings. Variable mappings are key-value pairs in JSON format. The following keywords are available: <b>prompt/&lt;variable&gt;</b> for a variable of the prompt template, <b>metric/&lt;variable&gt;</b> for a variable of a metric evaluator (for example metric/reference; <b>all_metrics/reference</b> means the same, and the name of a metric limits the mapping to this metric), and <b>data/&lt;column&gt;</b> for a column of the dataset. Example: { "prompt/ticket": "data/ticket_text" }.' : 'When a variable of the baseline prompt has another name than the attribute in the dataset, relate them by applying variable mappings. Variable mappings are key-value pairs in JSON format: the variable of the prompt template, then the attribute of the dataset. Names that are the same need no mapping. Example: { "user_query": "input_text" }.'}</p>
+      <ui5-link class="ev-lm">${w.lm ? 'Show Less' : 'Learn More'}</ui5-link>${maps}`;
+  }
+  // the mapping of the form as the JSON object of the configuration, and back
+  const mapObj = v => Object.fromEntries((v.maps || []).filter(m => m.tn.trim() && m.da.trim()).map(m => [`${m.tv}/${m.tn.trim()}`, `data/${m.da.trim()}`]));
+  const varObj = v => Object.fromEntries((v.varMaps || []).filter(m => m.tn.trim() && m.da.trim()).map(m => [m.tn.trim(), m.da.trim()]));
+  function checkMaps(w) {
+    const v = w.v; const k = MAPS[w.kind]; const ev = w.kind === 'evaluation';
+    if (v.mapMode !== 'json') return v[k.list].some(m => !m.tn.trim() !== !m.da.trim()) ? 'Fill in both the target variable and the data attribute of each mapping, or delete the row' : '';
+    try {
+      const o = JSON.parse(v.mapJson || '{}'); if (typeof o !== 'object' || Array.isArray(o)) throw 0;
+      const l = Object.entries(o).map(([key, val]) => ev ? { tv: key.split('/')[0], tn: key.split('/').slice(1).join('/'), ds: 'data', da: String(val).replace(/^data\//, '') } : { tv: 'prompt', tn: key, ds: 'data', da: String(val) }); v[k.list] = l.length ? l : [blankMap()]; return '';
+    } catch (x) { return `Enter a JSON object, for example ${k.ph}`; }
+  }
+
   /* ---------- Evaluation step 3 (screenshot image_29) ---------- */
   function evStep3() {
-    const w = W(); const v = w.v; const e = w.errs; const dep = LP.orchDeployment(); w.lm = w.lm || false;
-    const maps = v.mapMode === 'json' ? `<ui5-textarea class="ev-mjson" rows="6" value="${esc(v.mapJson)}" placeholder='{ "prompt/question": "data/question" }' ${vs(e.maps)} accessible-name="Variable Mappings JSON"></ui5-textarea>${e.maps ? `<div class="op-ferr">${esc(e.maps)}</div>` : ''}`
-      : `<table class="op-mtab"><thead><tr><th>Target Variable</th><th>Data Source</th><th></th></tr></thead><tbody>${v.maps.map((m, i) => `<tr data-i="${i}"><td><div class="op-pair"><ui5-select class="ev-tv" accessible-name="Target Variable type"><ui5-option value="prompt" ${m.tv === 'prompt' ? 'selected' : ''}>prompt</ui5-option><ui5-option value="metric" ${m.tv === 'metric' ? 'selected' : ''}>metric</ui5-option></ui5-select><ui5-input class="ev-tn" value="${esc(m.tn)}" placeholder="Enter variable name" accessible-name="Target variable name"></ui5-input></div></td>
-          <td><div class="op-pair"><ui5-select disabled accessible-name="Data Source type"><ui5-option selected>data</ui5-option></ui5-select><ui5-input class="ev-da" value="${esc(m.da)}" placeholder="Enter data attribute" accessible-name="Data attribute" ${fileInfo(v) ? 'show-suggestions' : ''}>${(fileInfo(v) || { cols: [] }).cols.map(c => `<ui5-suggestion-item text="${esc(c)}"></ui5-suggestion-item>`).join('')}</ui5-input></div></td>
-          <td class="x"><ui5-button design="Transparent" icon="delete" tooltip="Delete" class="ev-mdel" ${v.maps.length < 2 && !m.tn && !m.da ? 'disabled' : ''}></ui5-button></td></tr>`).join('')}</tbody></table>${e.maps ? `<div class="op-ferr">${esc(e.maps)}</div>` : ''}`;
+    const w = W(); const v = w.v; const e = w.errs; const dep = LP.orchDeployment();
     return `${h(3, 'Additional Configurations')}
       <div class="op-wsh plain"><b>Number of repetitions</b></div>
       ${row('Repetitions', `<ui5-step-input class="ev-reps" value="${v.reps}" min="1" max="10" accessible-name="Repetitions"></ui5-step-input>`, false, 'Each test sample is sent this many times; LLM answers vary, so repetitions make the scores more stable.')}
       <div class="op-wsh plain"><b>Orchestration Inference Endpoint</b></div><p class="op-wd">Select an orchestration deployment</p>
       ${row('Orchestration Deployment', `<ui5-input readonly value="${esc(dep ? dep.id : '')}" placeholder="No running orchestration deployment" ${vs(e.dep)} accessible-name="Orchestration Deployment"></ui5-input>`, false, 'The evaluation calls the models through the orchestration deployment of this resource group.', e.dep)}
-      ${sec('Variable Mappings', '', `<ui5-button design="Transparent" icon="add" tooltip="Add Mapping" class="ev-madd" ${v.mapMode === 'json' ? 'disabled' : ''}></ui5-button><ui5-segmented-button class="ev-mm" accessible-name="Mapping view"><ui5-segmented-button-item data-v="json" ${v.mapMode === 'json' ? 'selected' : ''}>JSON</ui5-segmented-button-item><ui5-segmented-button-item data-v="list" ${v.mapMode === 'list' ? 'selected' : ''}>List</ui5-segmented-button-item></ui5-segmented-button>`)}
-      <p class="op-wd dark ${w.lm ? '' : 'clamp'}">When prompt and metric evaluator variable names are mismatched from the dataset, relate them by applying variable mappings. Variable mappings are key-value pairs in JSON format. The following keywords are available: <b>prompt/&lt;variable&gt;</b> for a variable of the prompt template, <b>metric/&lt;variable&gt;</b> for a variable of a metric evaluator (for example metric/reference), and <b>data/&lt;column&gt;</b> for a column of the dataset. Example: { "prompt/ticket": "data/ticket_text" }.</p>
-      <ui5-link class="ev-lm">${w.lm ? 'Show Less' : 'Learn More'}</ui5-link>${maps}
+      ${mapEditor()}
       ${sec(`Tags (${v.tags.filter(t => t.k.trim()).length})`, '', '<ui5-button design="Transparent" icon="add" tooltip="Add Tag" class="ev-tadd"></ui5-button>')}<p class="op-wd">Tags will apply to all runs in the job.</p>
       <table class="op-mtab tags"><thead><tr><th>Key</th><th>Value</th><th></th></tr></thead><tbody>${v.tags.map((t, i) => `<tr data-i="${i}"><td><ui5-input class="ev-tk" value="${esc(t.k)}" placeholder="Enter key" accessible-name="Tag key"></ui5-input></td><td><ui5-input class="ev-tval" value="${esc(t.v)}" placeholder="Enter value" accessible-name="Tag value"></ui5-input></td><td class="x"><ui5-button design="Transparent" icon="delete" tooltip="Delete" class="ev-tdel"></ui5-button></td></tr>`).join('')}</tbody></table>`;
   }
@@ -148,14 +170,14 @@
     return `${h(4, 'Review')}
       ${rsec(1, 'Selected Test Input', 0, (v.mode === 'pm' ? rv('Selected Prompt Template', esc(v.tpl)) + rv('Models', esc(v.models.map(P.mLabel).join(','))) : rv('Orchestration Configurations', esc(v.ocs.map(x => x.replace('@', ' ')).join(', '))))
         + rv('Test Dataset', esc(ds ? ds.name : '')) + rv('File Type', v.ftype) + rv('Dataset File', esc(v.file)) + rv('Number of test samples', esc(v.samples || 'All')))}
-      ${rsec(2, 'Selected Metrics', 1, `<div class="op-rtt"><b>Metrics (${mets.length})</b></div><table class="pm-tab op-tab op-rmt"><thead><tr><th>Evaluator</th><th>Description</th></tr></thead><tbody>${mets.map(m => `<tr><td>${esc(m.name)}</td><td><div class="op-rdesc ${SM[m.id] ? 'full' : ''}">${esc(m.desc)}</div>${m.desc.length > 110 ? `<ui5-link data-cb="${cb(() => { SM[m.id] = !SM[m.id]; render(); })}">${SM[m.id] ? 'Show Less' : 'Show More'}</ui5-link>` : ''}</td></tr>`).join('')}</tbody></table>`)}
+      ${rsec(2, 'Selected Metrics', 1, `<div class="op-rtt"><b>Metrics (${mets.length})</b></div><table class="pm-tab op-tab op-rmt"><thead><tr><th>Evaluator</th><th>Description</th></tr></thead><tbody>${mets.map(m => `<tr><td>${esc(P.metKey(m))}</td><td><div class="op-rdesc ${SM[m.id] ? 'full' : ''}">${esc(m.desc)}</div>${m.desc.length > 110 ? `<ui5-link data-cb="${cb(() => { SM[m.id] = !SM[m.id]; render(); })}">${SM[m.id] ? 'Show Less' : 'Show More'}</ui5-link>` : ''}</td></tr>`).join('')}</tbody></table>`)}
       ${rsec(3, 'Additional Configurations', 2, rv('Repetitions', v.reps) + rv('Orchestration Deployment', esc(dep ? dep.id : '-')) + rv('Variable Mappings', esc(JSON.stringify(mapObj(v)) === '{}' ? '-' : JSON.stringify(mapObj(v)))) + rv('Tags', esc(v.tags.filter(t => t.k.trim()).map(t => `${t.k}: ${t.v}`).join(', ') || '-')))}`;
   }
-  const mapObj = v => Object.fromEntries(v.maps.filter(m => m.tn.trim() && m.da.trim()).map(m => [`${m.tv}/${m.tn.trim()}`, `data/${m.da.trim()}`]));
 
   /* ---------- Prompt optimization (screenshots image_ail05, 07, 08) ---------- */
   function opStep1() {
-    const w = W(); const v = w.v; const e = w.errs; const ds = dsArt(v); const fi = fileInfo(v);
+    const w = W(); const v = w.v; const e = w.errs; const ds = dsArt(v); const fi = fileInfo(v); const two = v.split === 'files';
+    const fileIn = (cls, val, name, err) => `<ui5-input class="${cls}" value="${esc(val)}" placeholder="Enter the path of the file" show-suggestions ${vs(err)} accessible-name="${name}">${ds ? ds.files.map(f => `<ui5-suggestion-item text="${esc(f.path)}" additional-text="${f.rows} records"></ui5-suggestion-item>`).join('') : ''}</ui5-input>`;
     return `${h(1, 'Select Test Input', 'Select your baseline input, one or more target models to optimize and a dataset to run the job.')}
       ${sec('Baseline Run', 'Select a baseline prompt optimize. Optionally, select an origin model to establish a baseline score for comparison.')}
       ${row('Baseline Prompt', vh('op-tpl', v.tpl, 'Select a prompt template', e.tpl, 'Baseline Prompt'), true, '', e.tpl)}
@@ -163,10 +185,13 @@
       ${sec(`Target Models (${v.targets.length})`, 'Select one or more target models to optimise your baseline prompt. A maximum of 4 target models can be selected.')}
       ${row('Selected Models', `<ui5-multi-input class="op-targets" show-value-help-icon placeholder="${v.targets.length ? '' : 'Select target models'}" ${vs(e.targets)} accessible-name="Selected Models">${v.targets.map(k => `<ui5-token slot="tokens" text="${esc(P.mLabel(k))}" data-k="${esc(k)}"></ui5-token>`).join('')}</ui5-multi-input>`, true, '', e.targets)}
       ${sec('Dataset', 'Select a dataset artifact to run the optimization job. Your dataset must contain template variable values and ground truth references. Click the link to <ui5-link class="op-dlm">Learn More.</ui5-link>')}
-      ${w.dlm ? '<ui5-message-strip design="Information" class="op-dlms" hide-close-button>The dataset is a JSON or CSV file with 25 to 200 examples. Each example holds a value for every variable of the baseline prompt template, and a <b>reference</b> with the expected answer (for JSON_Match, the expected JSON). The optimizer uses part of the examples to rewrite the prompt and the rest to score it.</ui5-message-strip>' : ''}
+      ${w.dlm ? '<ui5-message-strip design="Information" class="op-dlms" hide-close-button>The dataset is a JSON or CSV file with 25 to 200 examples. Each example holds a value for every variable of the baseline prompt template, and an <b>answer</b> (or <b>reference</b>) with the expected answer (for JSON_Match, the expected JSON). With a single dataset, the optimizer uses part of the examples to rewrite the prompt and the rest to score it. With separate files you decide which examples are kept for the score: at least 25 for the training and one for the test, together not more than 200.</ui5-message-strip>' : ''}
+      ${row('Dataset Split Type', `<ui5-segmented-button class="op-split" accessible-name="Dataset Split Type"><ui5-segmented-button-item data-v="single" ${two ? '' : 'selected'}>Single Dataset</ui5-segmented-button-item><ui5-segmented-button-item data-v="files" ${two ? 'selected' : ''}>Train and Test Datasets</ui5-segmented-button-item></ui5-segmented-button>`, true, 'Single Dataset: the job splits the file into a training part and a test part. Train and Test Datasets: you give one file for each.')}
       ${row('Select Dataset', vh('op-ds', ds ? ds.name : '', 'Select a dataset', e.ds, 'Select Dataset'), true, '', e.ds)}
-      ${row('Dataset File', `<ui5-input class="op-file" value="${esc(v.file)}" placeholder="Enter the path of the file" show-suggestions ${vs(e.file)} accessible-name="Dataset File">${ds ? ds.files.map(f => `<ui5-suggestion-item text="${esc(f.path)}" additional-text="${f.rows} records"></ui5-suggestion-item>`).join('') : ''}</ui5-input>`, true, 'The path of the file relative to the URL of the dataset artifact, for example facility-train.json.', e.file)}
-      ${fi ? `<div class="op-fhint">${fi.rows} records, columns: ${esc(fi.cols.join(', '))}</div>` : ''}`;
+      ${row('File Type', `<ui5-segmented-button class="op-ft" accessible-name="File Type"><ui5-segmented-button-item data-v="csv" ${v.ftype === 'csv' ? 'selected' : ''}>CSV</ui5-segmented-button-item><ui5-segmented-button-item data-v="json" ${v.ftype === 'json' ? 'selected' : ''}>JSON</ui5-segmented-button-item></ui5-segmented-button>`, true)}
+      ${row(two ? 'Training Dataset File' : 'Dataset File', fileIn('op-file', v.file, two ? 'Training Dataset File' : 'Dataset File', e.file), true, 'The path of the file relative to the URL of the dataset artifact, for example facility-train.json.', e.file)}
+      ${fi ? `<div class="op-fhint">${fi.rows} records, columns: ${esc(fi.cols.join(', '))}</div>` : ''}
+      ${two ? row('Test Dataset File', fileIn('op-tfile', v.testFile, 'Test Dataset File', e.testFile), true, 'The examples that the optimizer never sees. The scores come from this file.', e.testFile) : ''}`;
   }
   // Auto Generate: <template>-<model> with the first version that is not taken in the prompt registry
   const freeVer = n => { let i = 1; while ((ai().templates || []).some(t => t.name === n && t.version === `0.0.${i}`)) i++; return `0.0.${i}`; };
@@ -176,15 +201,17 @@
     return `${h(3, 'Additional Configurations')}
       ${sec('Target Output Mapping', 'Enter names for optimized target outputs to store the optimization results in registry in addition to the object store. All outputs are saved as an artifact by default. A optimization run will be created for each target model.', `<ui5-link class="op-auto">Auto Generate</ui5-link>`)}
       <table class="op-mtab op-tom"><thead><tr><th>Target Model</th><th>Adapted Prompt Template Name</th><th>Version</th></tr></thead><tbody>${v.maps.map((m, i) => `<tr data-i="${i}"><td>${esc(P.mLabel(m.target))}</td><td><ui5-input class="op-mn" value="${esc(m.name)}" ${vs(e['n' + i])} accessible-name="Adapted Prompt Template Name">${e['n' + i] ? `<div slot="valueStateMessage">${esc(e['n' + i])}</div>` : ''}</ui5-input></td><td><ui5-input class="op-mv" value="${esc(m.version)}" ${vs(e['v' + i])} accessible-name="Version">${e['v' + i] ? `<div slot="valueStateMessage">${esc(e['v' + i])}</div>` : ''}</ui5-input></td></tr>`).join('')}</tbody></table>${Object.keys(e).filter(k => /^[nv]\d+$/.test(k) && e[k]).map(k => `<div class="op-ferr blk">${esc(P.mLabel(v.maps[+k.slice(1)].target))}: ${esc(e[k])}</div>`).join('')}
+      ${mapEditor()}
       ${sec('Advanced Settings')}
       <div class="op-fs"><ui5-label show-colon>Enable Few-shot Prompting</ui5-label><ui5-switch class="op-few" ${v.fewshot ? 'checked' : ''} accessible-name="Enable Few-shot Prompting"></ui5-switch><ui5-icon name="information" interactive class="op-info" title="The optimizer adds examples from your dataset to the adapted prompt (few-shot prompting). This often raises the score but makes every request longer."></ui5-icon></div>`;
   }
   function opReview() {
-    const v = W().v; const ds = dsArt(v); const m = P.metByName(v.metric) || {};
+    const v = W().v; const ds = dsArt(v); const m = P.metByName(v.metric, null, P.SC_O) || {}; const url = f => esc(ds ? `${ds.url.replace(/\/$/, '')}/${f}` : f); const two = v.split === 'files';
     return `${h(4, 'Review')}<ui5-message-strip design="Information" hide-close-button class="op-rstrip">Starting this optimization initiates large language model requests and both the number of requests and the runtime depend on dataset size.</ui5-message-strip>
-      ${rsec(1, 'Selected Test Input', 0, rv('Baseline Prompt', esc(v.tpl)) + rv('Origin Model', esc(v.origin ? P.mLabel(v.origin) : '-')) + rv('Target Models', esc(v.targets.map(P.mLabel).join(', '))) + rv('Selected Dataset', esc(ds ? ds.name : '')) + rv('Dataset File', esc(ds ? `${ds.url.replace(/\/$/, '')}/${v.file}` : v.file)))}
+      ${rsec(1, 'Selected Test Input', 0, rv('Baseline Prompt', esc(v.tpl)) + rv('Origin Model', esc(v.origin ? P.mLabel(v.origin) : '-')) + rv('Target Models', esc(v.targets.map(P.mLabel).join(', '))) + rv('Dataset Split Type', two ? 'Train and Test Datasets' : 'Single Dataset') + rv('Selected Dataset', esc(ds ? ds.name : '')) + rv('File Type', v.ftype) + rv(two ? 'Training Dataset File' : 'Dataset File', url(v.file)) + (two ? rv('Test Dataset File', url(v.testFile)) : ''))}
       ${rsec(2, 'Selected Metric', 1, rv('Optimizer Metric', esc(`${m.name}:${m.version}`)))}
       ${rsec(3, 'Additional Configurations', 2, `<div class="op-rtt"><b>Target Output Mapping</b></div><table class="pm-tab op-tab"><thead><tr><th>Target Model</th><th>Adapted Prompt Template Name</th><th>Version</th></tr></thead><tbody>${v.maps.map(x => `<tr><td>${esc(P.mLabel(x.target))}</td><td>${esc(x.name)}</td><td>${esc(x.version)}</td></tr>`).join('')}</tbody></table>
+        ${rv('Variable Mappings', esc(JSON.stringify(varObj(v)) === '{}' ? '-' : JSON.stringify(varObj(v))))}
         <div class="op-rtt"><b>Advanced Settings</b></div>${rv('Enable Few-shot Prompting', v.fewshot ? 'ON' : 'OFF')}`)}`;
   }
 
@@ -245,11 +272,12 @@
       }
       if (s === 1 && !v.metrics.length) e.metrics = 'Select at least one metric.';
       if (s === 2) { if (!LP.orchDeployment()) e.dep = 'No running orchestration deployment in this resource group. Create one in ML Operations > Deployments.';
-        if (v.mapMode === 'json') { try { const o = JSON.parse(v.mapJson || '{}'); if (typeof o !== 'object' || Array.isArray(o)) throw 0; v.maps = Object.entries(o).map(([k, val]) => ({ tv: k.split('/')[0], tn: k.split('/').slice(1).join('/'), ds: 'data', da: String(val).replace(/^data\//, '') })); if (!v.maps.length) v.maps = [{ tv: 'prompt', tn: '', ds: 'data', da: '' }]; } catch (x) { e.maps = 'Enter a JSON object, for example { "prompt/question": "data/question" }'; } }
-        else if (v.maps.some(m => !m.tn.trim() !== !m.da.trim())) e.maps = 'Fill in both the target variable and the data attribute of each mapping, or delete the row'; }
+        const bad = checkMaps(w); if (bad) e.maps = bad; }
     } else if (w.kind === 'optimization') {
-      if (s === 0) { if (!v.tpl) e.tpl = 'Select a baseline prompt'; if (!v.targets.length) e.targets = 'Select at least one target model'; if (v.targets.length > 4) e.targets = 'A maximum of 4 target models can be selected'; if (!v.ds) e.ds = 'Select a dataset'; if (!v.file.trim()) e.file = 'Enter the dataset file'; }
+      if (s === 0) { if (!v.tpl) e.tpl = 'Select a baseline prompt'; if (!v.targets.length) e.targets = 'Select at least one target model'; if (v.targets.length > 4) e.targets = 'A maximum of 4 target models can be selected'; if (!v.ds) e.ds = 'Select a dataset'; if (!v.file.trim()) e.file = 'Enter the dataset file';
+        if (v.split === 'files') { if (!v.testFile.trim()) e.testFile = 'Enter the test dataset file'; else if (v.testFile.trim() === v.file.trim()) e.testFile = 'Use another file than for the training: scores of examples that the optimizer has seen say little'; } }
       if (s === 1 && !v.metric) e.metrics = 'Select an optimizer metric.';
+      if (s === 2) { const bad = checkMaps(w); if (bad) e.maps = bad; }
       if (s === 2) v.maps.forEach((m, i) => { if (!/^[\w.-]{1,120}$/.test(m.name)) e['n' + i] = 'Use letters, digits, hyphens, underscores and periods'; if (!/^\d+\.\d+\.\d+$/.test(m.version)) e['v' + i] = 'Enter a version like 0.0.1';
         if ((ai().templates || []).some(t => t.name === m.name && t.version === m.version)) e['v' + i] = `Template ${m.name} ${m.version} exists; choose another version`; });
     } else {
@@ -271,7 +299,9 @@
       U.ow = null; go(L('optimizations/metric/' + id)); commit(`Metric evaluator ${v.name} ${v.version} ${w.edit ? 'saved as a new version' : 'created'}`); return;
     }
     const cfg = JSON.parse(JSON.stringify(v));
-    if (w.kind === 'evaluation') { cfg.maps = cfg.maps.filter(m => m.tn.trim() && m.da.trim()); cfg.tags = cfg.tags.filter(t => t.k.trim()); cfg.samples = cfg.samples === '' ? ((fileInfo(v) || {}).rows || 20) : +cfg.samples; delete cfg.mapMode; delete cfg.mapJson; }
+    if (w.kind === 'evaluation') { cfg.maps = cfg.maps.filter(m => m.tn.trim() && m.da.trim()); cfg.tags = cfg.tags.filter(t => t.k.trim()); cfg.samples = cfg.samples === '' ? ((fileInfo(v) || {}).rows || 20) : +cfg.samples; }
+    else { cfg.varMaps = Object.entries(varObj(v)).map(([tn, da]) => ({ tn, da })); cfg.file = cfg.file.trim(); cfg.testFile = cfg.split === 'files' ? cfg.testFile.trim() : ''; delete cfg.split; }
+    delete cfg.mapMode; delete cfg.mapJson;
     const j = LP.opMkJob(w.kind, cfg); LP.opCfgFor(j); save(); U.ow = null; P.OF().jtab = 'overview';
     go(L('optimizations?tab=jobs')); commit(`${w.kind === 'evaluation' ? 'Evaluation' : 'Optimization'} job ${j.id} created`);
   }
@@ -283,6 +313,15 @@
     const hint = () => { const fi = fileInfo(v); let el = $('.op-fhint'); const at = $('.ev-file, .op-file'); if (!at) return; const rowEl = at.closest('.op-frow');
       if (!fi) { if (el) el.remove(); return; } if (!el) { el = document.createElement('div'); el.className = 'op-fhint'; rowEl.after(el); } el.textContent = `${fi.rows} records, columns: ${fi.cols.join(', ')}`; };
     const vhOpen = (s, fn) => { const el = $(s); if (!el) return; el.addEventListener('click', ev => { if (ev.composedPath().some(n => n.tagName === 'UI5-TOKEN')) return; fn(); }); el.addEventListener('keydown', e => { if (e.key === 'F4' || e.key === 'Enter') fn(); }); };
+    if (MAPS[w.kind]) {
+      const key = MAPS[w.kind].list; const list = () => v[key];
+      on('.ev-madd', 'click', () => { list().push(blankMap()); render(); });
+      on('.ev-mm', 'selection-change', e => { const m = e.detail.selectedItems[0].dataset.v; if (m === v.mapMode) return; if (m === 'json') { v.mapJson = JSON.stringify(w.kind === 'evaluation' ? mapObj(v) : varObj(v), null, 2); v.mapMode = 'json'; w.errs = {}; render(); return; } const err = checkMaps(w); if (err) { w.errs = { maps: err }; render(); return; } v.mapMode = 'list'; w.errs = {}; render(); });
+      on('.ev-mjson', 'input', e => { v.mapJson = val(e.target); });
+      on('.ev-lm', 'click', () => { w.lm = !w.lm; render(); });
+      each('.ev-tv', 'change', el => { list()[rowI(el)].tv = el.selectedOption.value; }); each('.ev-tn', 'input', el => { list()[rowI(el)].tn = el.value; }); each('.ev-da', 'input', el => { list()[rowI(el)].da = el.value; }); each('.ev-da', 'change', el => { list()[rowI(el)].da = el.value; });
+      each('.ev-mdel', 'click', el => { list().splice(rowI(el), 1); if (!list().length) list().push(blankMap()); render(); });
+    }
     if (w.kind === 'evaluation') {
       on('.ev-mode', 'selection-change', e => { v.mode = e.detail.selectedItems[0].dataset.v; w.errs = {}; render(); });
       vhOpen('.ev-tpl', () => pickTpl(t => { v.tpl = t.name; v.tplVersion = t.version; w.errs.tpl = ''; render(); }));
@@ -295,12 +334,6 @@
       on('.ev-file', 'change', e => { v.file = val(e.target).trim(); const fi = fileInfo(v); if (fi && fi.type !== v.ftype) { v.ftype = fi.type; const sb = $('.ev-ft'); if (sb) [...sb.children].forEach(it => { it.selected = it.dataset.v === v.ftype; }); } hint(); }); on('.ev-file', 'input', e => { v.file = val(e.target); });
       on('.ev-n', 'input', e => { v.samples = val(e.target); });
       on('.ev-reps', 'change', e => { v.reps = +e.target.value || 1; });
-      on('.ev-madd', 'click', () => { v.maps.push({ tv: 'prompt', tn: '', ds: 'data', da: '' }); render(); });
-      on('.ev-mm', 'selection-change', e => { const m = e.detail.selectedItems[0].dataset.v; if (m === 'json') { v.mapJson = JSON.stringify(mapObj(v), null, 2); v.mapMode = 'json'; render(); } else { const err = validate(Object.assign({}, w, { step: 2 })).maps; if (err && v.mapMode === 'json') { w.errs = { maps: err }; render(); return; } v.mapMode = 'list'; w.errs = {}; render(); } });
-      on('.ev-mjson', 'input', e => { v.mapJson = val(e.target); });
-      on('.ev-lm', 'click', () => { w.lm = !w.lm; render(); });
-      each('.ev-tv', 'change', el => { v.maps[rowI(el)].tv = el.selectedOption.value; }); each('.ev-tn', 'input', el => { v.maps[rowI(el)].tn = el.value; }); each('.ev-da', 'input', el => { v.maps[rowI(el)].da = el.value; }); each('.ev-da', 'change', el => { v.maps[rowI(el)].da = el.value; });
-      each('.ev-mdel', 'click', el => { v.maps.splice(rowI(el), 1); if (!v.maps.length) v.maps.push({ tv: 'prompt', tn: '', ds: 'data', da: '' }); render(); });
       on('.ev-tadd', 'click', () => { v.tags.push({ k: '', v: '' }); render(); });
       each('.ev-tk', 'input', el => { v.tags[rowI(el)].k = el.value; }); each('.ev-tval', 'input', el => { v.tags[rowI(el)].v = el.value; });
       each('.ev-tdel', 'click', el => { v.tags.splice(rowI(el), 1); if (!v.tags.length) v.tags.push({ k: '', v: '' }); render(); });
@@ -314,8 +347,10 @@
         mi.addEventListener('value-help-trigger', open); mi.addEventListener('token-delete', e => { const ts = e.detail.tokens || [e.detail.token]; ts.forEach(t => { v.targets = v.targets.filter(k => k !== t.dataset.k); }); v.maps = []; render(); });
       }
       on('.op-dlm', 'click', () => { w.dlm = !w.dlm; render(); });
-      vhOpen('.op-ds', () => pickDataset(P.SC_O, id => { v.ds = id; const a = P.artById(id); if (a && a.files.length === 1) v.file = a.files[0].path; w.errs.ds = ''; render(); }));
-      on('.op-file', 'change', e => { v.file = val(e.target).trim(); hint(); }); on('.op-file', 'input', e => { v.file = val(e.target); });
+      vhOpen('.op-ds', () => pickDataset(P.SC_O, id => { v.ds = id; const a = P.artById(id); if (a && a.files.length === 1) { v.file = a.files[0].path; v.ftype = a.files[0].type === 'csv' ? 'csv' : 'json'; } w.errs.ds = ''; render(); }));
+      on('.op-split', 'selection-change', e => { v.split = e.detail.selectedItems[0].dataset.v; w.errs = {}; render(); }); on('.op-ft', 'selection-change', e => { v.ftype = e.detail.selectedItems[0].dataset.v; });
+      on('.op-file', 'change', e => { v.file = val(e.target).trim(); const fi = fileInfo(v); const ty = fi && (fi.type === 'csv' ? 'csv' : 'json'); if (ty && ty !== v.ftype) { v.ftype = ty; const sb = $('.op-ft'); if (sb) [...sb.children].forEach(it => { it.selected = it.dataset.v === ty; }); } hint(); }); on('.op-file', 'input', e => { v.file = val(e.target); });
+      on('.op-tfile', 'change', e => { v.testFile = val(e.target).trim(); }); on('.op-tfile', 'input', e => { v.testFile = val(e.target); });
       on('.op-auto', 'click', () => { v.maps = []; v.maps = autoMaps(v); w.errs = {}; render(); });
       each('.op-mn', 'input', el => { v.maps[rowI(el)].name = el.value; }); each('.op-mv', 'input', el => { v.maps[rowI(el)].version = el.value; });
       on('.op-few', 'change', e => { v.fewshot = e.target.checked; });
@@ -339,7 +374,9 @@
     if (mw) {
       LP.opWireMetricFilters(mw, w.mf, () => render());
       const cards = () => $$('.op-mcards.pick .op-mcard').forEach(c => c.addEventListener('click', ev => { if (ev.target.closest('.op-msm')) return; const m = P.metById(c.dataset.id);
-        if (w.kind === 'optimization') v.metric = v.metric === m.name ? '' : m.name; else v.metrics = v.metrics.includes(m.name) ? v.metrics.filter(x => x !== m.name) : v.metrics.concat(m.name);
+        // a custom metric with several versions is chosen with its version
+        const opt = w.kind === 'optimization'; const is = n => (P.metByName(n, null, opt ? P.SC_O : P.SC_E) || {}).id === m.id;
+        if (opt) v.metric = is(v.metric) ? '' : P.metKey(m); else v.metrics = v.metrics.some(is) ? v.metrics.filter(n => !is(n)) : v.metrics.concat(P.metKey(m));
         w.errs = {}; render(); }));
       on('.op-wmq', 'input', e => { w.mq = val(e.target); const tmp = document.createElement('div'); tmp.innerHTML = metricStep(); $('.op-mcards.pick').innerHTML = $('.op-mcards.pick', tmp).innerHTML; $('.op-wbody .op-mbar h2').innerHTML = $('.op-mbar h2', tmp).innerHTML; cards(); });
       cards();

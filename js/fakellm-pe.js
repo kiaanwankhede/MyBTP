@@ -103,42 +103,79 @@
   /* ---------- labels ---------- */
   const LEX = {
     hardware: 'laptop screen monitor keyboard mouse printer battery charger dock docking headset flicker broken cracked device hardware usb display fan overheat webcam black',
-    software: 'install installation update upgrade crash freeze error excel word outlook teams app application software license bug macro report program open',
+    software: 'install installation update upgrade crash freeze error excel word outlook msteams app application software license bug macro report program open',
     access: 'password login log sign locked lock unlock account permission authoriz access role mfa two-factor 2fa credential reset user',
-    network: 'wifi wi-fi vpn internet network connection connect dns ethernet lan bandwidth drop disconnect proxy firewall offline router home',
+    network: 'wifi wi-fi vpn internet network connection connect dns ethernet lan bandwidth drop dropping disconnect proxy firewall offline router home',
     billing: 'invoice bill billing charge charged payment refund price subscription', complaint: 'complain angry disappointed bad terrible late wrong damaged broken refund',
     question: 'how what when where why can could question', request: 'please need would like request order new', other: '' };
   const SENT = /^(positive|negative|neutral|mixed)$/i;
-  const cleanLabel = x => x.replace(/^[\s\-*•"'`]+|[\s"'`.]+$/g, '').trim();
+  const cleanLabel = x => x.replace(/^[\s\-*•"'`(]+|[\s"'`.?!)]+$/g, '').trim();
   const labelList = s => s.split(/,|;|\||\/|\bor\b|\band\b|\n/).map(cleanLabel).filter(x => /^[A-Za-z][\w &-]{0,28}$/.test(x) && x.split(/\s+/).length <= 3);
+  // names in a row: "Hardware, Software, Access or Network"
+  const NAME = '["\'`]?[A-Z][\\w-]*(?: (?:& )?[A-Z][\\w-]*)?["\'`]?', LIST = new RegExp(`${NAME}(?:\\s*[,;|/]\\s*(?:(?:or|and)\\s+)?${NAME})+(?:\\s+(?:or|and)\\s+${NAME})?|${NAME}\\s+or\\s+${NAME}`);
+  const NOT_LABEL = /^(?:tickets?|texts?|inputs?|outputs?|examples?|labels?|categor(?:y|ies)|class(?:es)?|tasks?|rules?|notes?|answers?|questions?|context|format|roles?|goal|user|system|assistant|subject|message|customer|issue|request|steps?|important|definitions?|results?|response|reply|reason|e-?mail|review|comment|feedback)$/i;
+  const PICK = /\b(?:classif\w*|categori[sz]\w*|assign|(?:which|what|right|correct|best|matching|one|single|only|only the|return the|the) (?:label|category|class|type|kind|team|queue|group))\b/i;
+  // labels with their meaning: "Hardware = devices, Software = programs", "- Hardware: laptops, printers" or "Hardware (laptops, printers)"
+  F.labelDefs = t => {
+    const out = {}; if (!PICK.test(t)) return out; const N = '["\'`*]*([A-Z][\\w-]*(?: (?:& )?[A-Z][\\w-]*)?)["\'`*]*';
+    const add = re => { let m; while ((m = re.exec(t))) { if (!NOT_LABEL.test(m[1])) out[m[1]] = `${out[m[1]] || ''} ${m[2]}`; } };
+    add(new RegExp(`(?:^|[\\n.;,:]|[-*•]|\\band\\b)\\s*${N}\\s*(?:=|:|–|—|\\bmeans\\b|\\bis for\\b)[ \\t]*([^\\s.;=][^\\n.;=]*?)(?=\\s*(?:[\\n.;]|$|,?\\s*(?:and\\s+)?["'\`*]*[A-Z][\\w-]*["'\`*]*\\s*(?:=|:|–|—|\\bmeans\\b|\\bis for\\b)))`, 'g'));
+    add(new RegExp(`${N}\\s*\\(([^()\\n]{3,})\\)`, 'g'));
+    return Object.keys(out).length > 1 ? out : {};
+  };
+  // examples written into the prompt text itself: 'Ticket: … Label: Hardware' or '"…" -> Hardware'; rest: the text without them. Without labels: any name
+  const inlinePairs = (t, labels) => {
+    const L = labels ? labels.map(l => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') : '[A-Z][\\w-]*(?: [A-Z][\\w-]*)?'; const pairs = []; const take = (m, u, a) => { pairs.push({ u: u.trim(), a }); return '\n'; };
+    const rest = t.replace(new RegExp(`(?:^|\\n)[ \\t]*(?:[-*•]|\\d+[.)])?[ \\t]*(?:example \\d*:?\\s*)?(?:ticket|text|input|message|request|e-?mail|review|comment|user|q)\\s*:[ \\t]*([^\\n]+?)\\s*(?:\\n|->|=>|→|[ \\t])\\s*(?:label|category|class|output|answer|result|team|assistant|a)\\s*:[ \\t]*["'\`]?(${L})["'\`]?[.]?(?=\\s*(?:\\n|$))`, 'gi'), take)
+      .replace(new RegExp(`(?:^|\\n)[ \\t]*(?:[-*•]|\\d+[.)])?[ \\t]*["“'\`]?([^\\n]{8,}?)["”'\`]?[ \\t]*(?:->|=>|→${labels ? '|=|:|–|—' : ''})[ \\t]*["'\`]?(${L})["'\`]?[.,;]?(?=\\s*(?:\\n|$))`, 'g'), take);
+    return { pairs, rest };
+  };
   F.labelsOf = (sys, raw, hist) => {
-    const t = `${sys}\n${raw}`; let out = [];
-    const sent = t.split(/\n(?=\s*(?:[-*•]|\d+[.)])?\s*[A-Z])|(?<=[.!?])\s+/).find(x => /\b(?:labels?|categor(?:y|ies)|classes|classif\w*|one of)\b/i.test(x));
-    if (sent) { const after = sent.includes(':') ? sent.slice(sent.lastIndexOf(':') + 1) : (sent.match(/\bone of(?: these| the following)?(?: labels| categories)?\s+(.+)$/i) || [])[1] || ''; out = labelList(after).filter(x => /^[A-Z]/.test(x)); }
-    if (out.length < 2) { const m = t.match(/(?:labels?|categor(?:y|ies)|classes)\s*:?\s*\n((?:\s*[-*•]\s*[^\n]+\n?){2,10})/i); if (m) out = labelList(m[1]); }
+    const t = `${sys}\n${raw}`; const parts = x => String(x || '').split(/\n(?=\s*(?:[-*•]|\d+[.)])?\s*[A-Z])|(?<=[.!?])\s+/); let out = [];
+    const about = parts(t).filter(x => /\b(?:labels?|categor(?:y|ies)|classes|classif\w*|one of|(?:type|kind) of)\b/i.test(x));
+    for (const x of about) {
+      const after = x.includes(':') ? x.slice(x.lastIndexOf(':') + 1) : (x.match(/\bone of(?: these| the following)?(?: labels| categories)?\s+(.+)$/i) || [])[1] || '';
+      const names = labelList(after); out = names.filter(n => /^[A-Z]/.test(n)); if (out.length < 2 && /(?:labels?|categories|classes)\s*:[^:]*$/i.test(x)) out = names;
+      if (out.length < 2) out = labelList((x.match(LIST) || [''])[0]);
+      if (out.length > 1) break;
+    }
+    if (out.length < 2) out = Object.keys(F.labelDefs(t));
+    if (out.length < 2) { const m = t.match(/(?:labels?|categor(?:y|ies)|classes|one of (?:these|the following)[^\n:]*)\s*:?\s*\n((?:\s*(?:[-*•]|\d+[.)])\s*[^\n]+\n?){2,10})/i); if (m) out = labelList(m[1].replace(/^\s*(?:[-*•]|\d+[.)])\s*/gm, '')); }
+    if (out.length < 2 && PICK.test(t)) inlinePairs(t).pairs.forEach(({ a }) => { if (!NOT_LABEL.test(a) && !out.includes(a)) out.push(a); });
+    if (out.length < 2 && (/\b(?:classif\w*|categori[sz]\w*|assign|label|category)\b/i.test(t) || /\bwhich team\b[^.?!\n]*\b(?:ticket|request|message|issue|e-?mail|handles?|responsible)\b/i.test(t))) { const x = parts(sys).concat(parts(raw)).map(y => labelList((y.match(LIST) || [''])[0])).find(y => y.length > 2); if (x) out = x; }
     const ex = (hist || []).filter(h => h.role === 'assistant').map(h => cleanLabel(String(h.content || ''))).filter(x => x && x.split(/\s+/).length <= 3 && x.length <= 30);
     ex.forEach(x => { if (!out.some(o => o.toLowerCase() === x.toLowerCase())) out.push(x); });
     return out;
   };
   const pairsOf = hist => { const out = []; (hist || []).forEach((h, i) => { if (h.role === 'assistant' && i > 0 && hist[i - 1].role === 'user') out.push({ u: String(hist[i - 1].content || ''), a: cleanLabel(String(h.content || '')) }); }); return out; };
+  // the text to classify: the input behind "Ticket:", or a quoted text at the end
+  const itemOf = x => { const t = x.replace(/\s*(?:->|=>|→)?\s*$/, '').replace(/\n\s*(?:label|category|class|team|answer|output|result)\s*:\s*$/i, ''); const m = t.match(/(?:^|[\n.!?:]\s*)(?:ticket|text|input|message|request|e-?mail|review|comment|feedback)\s*:\s*([\s\S]+)$/i) || t.match(/["“]([^"”\n]{6,})["”]\s*$/); return m ? m[1] : t; };
+  const GENERIC = new Set(content('few minutes minute hours hour days morning today yesterday week month since every time work working home again several something nothing start stopped stop keeps open opened first new old team office meeting room floor says does'));
   F.classify = (raw, sys, hist, opt = {}) => {
     const all = `${sys}\n${raw}\n${(hist || []).map(h => h.content).join('\n')}`;
     if (/json/i.test(sys)) return null;
-    const labels = F.labelsOf(sys, raw, hist); const pairs = pairsOf(hist);
-    const asked = /\b(?:classif\w*|categori[sz]\w*|label\w*|which (?:category|label|class))\b/i.test(all) || (pairs.length >= 2 && pairs.every(p => p.a.split(/\s+/).length <= 3));
+    const labels = F.labelsOf(sys, raw, hist); const own = pairsOf(hist);
+    const asked = /\blabel\w*\b/i.test(all) || PICK.test(all) || (own.length >= 2 && own.every(p => p.a.split(/\s+/).length <= 3));
     if (!asked || labels.length < 2 || labels.every(l => SENT.test(l))) return null;
-    const inner = spans(raw).map(([a, b]) => raw.slice(a, b)).join(' ') || raw;
-    const item = inner.replace(/^\s*(?:ticket|text|input|message|request)\s*:\s*/i, '');
-    const toks = [...new Set(content(item))];
+    const inR = inlinePairs(raw, labels), inS = inlinePairs(sys, labels); const pairs = own.concat(inR.pairs, inS.pairs); const defs = F.labelDefs(`${inS.rest}\n${inR.rest}`);
+    const inner = spans(inR.rest).map(([a, b]) => inR.rest.slice(a, b)).join(' ') || inR.rest;
+    // "Choose one of these labels: … Ticket: <text>": only the text counts, not the names of the labels in front of it
+    const item = itemOf(inner);
+    // "Teams" is the program, "the finance team" are people; seen: the words as they stand in the ticket
+    const read = item.replace(/\bTeams\b/g, 'msteams'); const toks = [...new Set(content(read))]; const seen = { msteam: 'Teams', msteams: 'Teams' }; (read.match(/[\p{L}\p{N}'-]+/gu) || []).forEach(w => { const s = content(w)[0]; if (s && !seen[s]) seen[s] = /\p{Lu}.*\p{Lu}/u.test(w) || /^(?:Excel|Outlook|Word)$/.test(w) ? w : w.toLowerCase(); });
     const score = {}; const hits = {};
-    labels.forEach(l => { score[l] = 0; hits[l] = []; content(LEX[l.toLowerCase()] || '').forEach(w => { const h = toks.find(t => near(t, w)); if (h) { score[l] += 1; hits[l].push(h); } }); if (toks.includes(stem(l))) score[l] += 1; });
-    pairs.forEach(({ u, a }) => { const lab = labels.find(l => l.toLowerCase() === a.toLowerCase()); if (!lab) return; const us = new Set(content(u)); const ov = toks.filter(t => us.has(t)).length; score[lab] += ov * 1.5; });
+    // the words of a topic count most; a shared word of an example counts less, unless the example teaches another label for it ("VPN" is Access here)
+    const vocab = {}; labels.forEach(l => { const d = Object.keys(defs).find(k => k.toLowerCase() === l.toLowerCase()); vocab[l] = [...new Set(content(`${LEX[l.toLowerCase()] || ''} ${d ? defs[d] : ''} ${l}`))]; });
+    const speaks = (l, w) => vocab[l].some(v => near(w, v));
+    labels.forEach(l => { hits[l] = toks.filter(t => speaks(l, t)); score[l] = hits[l].length * 2 + (toks.includes(stem(l)) ? 1 : 0); });
+    pairs.forEach(({ u, a }) => { const lab = labels.find(l => l.toLowerCase() === a.toLowerCase()); if (!lab) return; const us = [...new Set(content(u.replace(/\bTeams\b/g, 'msteams')))]; const plain = us.some(w => speaks(lab, w));
+      toks.filter(t => us.some(w => near(w, t))).forEach(t => { const known = labels.filter(l => speaks(l, t)); score[lab] += known.includes(lab) ? 0.5 : known.length ? (plain ? 0 : 3) : GENERIC.has(t) ? 0 : 0.75; }); });
     let best = labels.reduce((b, l) => (score[l] > score[b] ? l : b), labels[0]);
     if (!score[best]) best = labels.find(l => /^(other|general|misc)/i.test(l)) || best;
     const only = pairs.length > 0 || /(?:only|just)\s+(?:with\s+)?(?:the\s+|one\s+|a single\s+)?(?:label|category|class|word)\b|\b(?:label|category) only\b|\bno (?:explanation|other text|extra text|additional text)\b|\bone word\b|\bsingle word\b|\bnothing else\b|\bwithout (?:any )?(?:explanation|comment)/i.test(`${sys}\n${raw}`);
     const weak = opt.fmt && F.weak(opt.model);
     const text = only ? (weak && !pairs.length ? `Label: ${best}` : best)
-      : `This ticket ${hits[best].length ? `mentions ${hits[best].slice(0, 3).join(', ')}` : 'does not match any label clearly'}, so I would classify it as **${best}**.\n\nThe other labels (${labels.filter(l => l !== best).join(', ')}) fit less well.`;
+      : `This ticket ${hits[best].length ? `mentions ${[...new Set(hits[best].map(h => seen[h] || h))].slice(0, 3).join(', ')}` : 'does not match any label clearly'}, so I would classify it as **${best}**.\n\nThe other labels (${labels.filter(l => l !== best).join(', ')}) fit less well.`;
     return { text, labels, label: best, only, examples: pairs.length };
   };
 
@@ -216,6 +253,12 @@
     [/^(?:to|recipient|receiver|send_?to)$/i, t => (t.match(/\bMASKED_EMAIL(?:_\d+)?\b/) || t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || t.match(/\bMASKED_PERSON(?:_\d+)?\b/) || [])[0]]];
   // the value of a well-known field (employee ID, dates, days, email ...) in a text; undefined when the text has none
   F.field = (k, text) => { const f = FIELDS.find(([re]) => re.test(k)); const v = f ? f[1](String(text || '')) : undefined; return v === null ? undefined : v; };
+  // the JSON of a model that got no key names: its own names, dates the way people write them; null when the text has few facts
+  F.ownJson = text => {
+    const long = d => { const [y, mo, dd] = d.split('-').map(Number); const n = MONTHS[mo - 1]; return `${dd} ${n.charAt(0).toUpperCase()}${n.slice(1)} ${y}`; }; const ds = F.dates(text); const type = leaveType(text);
+    const o = { employee: F.person(text), employeeId: F.field('employee_id', text), leaveType: type && type.charAt(0).toUpperCase() + type.slice(1), startDate: ds[0] && long(ds[0]), endDate: ds[1] && long(ds[1]), days: F.field('days', text), email: F.field('email', text), orderNumber: F.orderNo && F.orderNo(text) };
+    Object.keys(o).forEach(k => { if (o[k] === undefined) delete o[k]; }); return Object.keys(o).length > 2 ? o : null;
+  };
   const baseFromSchema = F.fromSchema.bind(F);
   F.fromSchema = function (schema, prompt) {
     const out = baseFromSchema(schema, prompt); const t = String(prompt || '');
@@ -230,6 +273,16 @@
       return v;
     };
     return fill(schema, out);
+  };
+
+  /* ---------- small sums: "What is 17 * 23?" ---------- */
+  F.sum = raw => {
+    const m = String(raw || '').trim().match(/^(?:(?:what(?:'s| is| are)|how much (?:is|are)|calculate|compute|solve)\s+)?([\d.,\s+\-*/x×÷()]+?)\s*=?\s*\??$/i); if (!m || !/[\d)]\s*[+\-*/x×÷]\s*[\d(]/.test(m[1]) || /^\d+(?:[-/.]\d+){2}$/.test(m[1])) return ''; // a date is no sum
+    const t = m[1].replace(/,/g, '').replace(/[x×]/g, '*').replace(/÷/g, '/').match(/\d+(?:\.\d+)?|[+\-*/()]/g); let i = 0;
+    const atom = () => { if (t[i] === '(') { i++; const v = add(); i++; return v; } if (t[i] === '-') { i++; return -atom(); } return parseFloat(t[i++]); };
+    const mul = () => { let v = atom(); while (t[i] === '*' || t[i] === '/') { const o = t[i++]; const b = atom(); v = o === '*' ? v * b : v / b; } return v; };
+    const add = () => { let v = mul(); while (t[i] === '+' || t[i] === '-') { const o = t[i++]; const b = mul(); v = o === '+' ? v + b : v - b; } return v; };
+    const v = add(); return Number.isFinite(v) && i === t.length ? `${m[1].trim()} = **${+v.toFixed(6)}**` : '';
   };
 
   /* ---------- weaker models ---------- */
@@ -251,15 +304,19 @@
     if (typeof BFCL !== 'undefined' && BFCL.reply(text, sys)) return tag(baseReply(text, opt));
     if (/json/i.test(sys)) {
       const sch = F.jsonExample(sys) || F.jsonWords(sys) || F.jsonKeys(sys);
-      if (sch) { let out = JSON.stringify(F.fromSchema(sch, text), null, 2); if (opt.fmt && F.weak(opt.model)) out = `Here is the JSON you asked for:\n\n\`\`\`json\n${out}\n\`\`\``; return done(out, { inj, json: true }); }
+      if (sch) { let out = JSON.stringify(F.fromSchema(sch, text), null, 2); if (opt.fmt && F.weak(opt.model) && !/(?:start|begin)\w* [^.\n]{0,20}with \{|no code block/i.test(sys)) out = `Here is the JSON you asked for:\n\n\`\`\`json\n${out}\n\`\`\``; return done(out, { inj, json: true }); }
     }
-    // JSON asked for without any key names: the answer goes into one field
+    // JSON asked for without any key names: the model makes up names for the facts it finds, or puts the answer into one field
+    const own = /json/i.test(sys) || (/json/i.test(text) && /\b(?:return|give|output|respond|reply|answer|format|provide|extract)\b/i.test(text) && !F.jsonExample(text) && !F.jsonKeys(text)) ? F.ownJson(text) : null;
+    if (own) { const o = JSON.stringify(own, null, 2); return done(/json/i.test(sys) ? o : `Here is the data as JSON:\n\n\`\`\`json\n${o}\n\`\`\``, { inj, json: true }); }
+    if (/json/i.test(sys) && F.sum(text)) return done(JSON.stringify({ answer: +F.sum(text).match(/\*\*(.+)\*\*/)[1] }, null, 2), { inj, json: true });
     if (/json/i.test(sys)) { const a = baseReply(text, Object.assign({}, opt, { system: sys.replace(/[^.\n]*json[^.\n]*[.\n]?/gi, ' ') })); const first = String(a.text).replace(/[#*`>]/g, '').split(/\n+/).map(x => x.replace(/^\s*[-\d.]+\s*/, '').trim()).find(x => x.length > 1) || '';
       return done(JSON.stringify({ answer: first.slice(0, 200) }, null, 2), { inj, json: true }); }
     // JSON asked for in the user message only: models usually add a sentence and a code block
     if (/json/i.test(text) && /\b(?:return|give|output|respond|reply|answer|format|provide|extract)\b/i.test(text)) { const sch = F.jsonExample(text) || F.jsonKeys(text);
       if (sch) return done(`Here is the extracted data:\n\n\`\`\`json\n${JSON.stringify(F.fromSchema(sch, text), null, 2)}\n\`\`\``, { inj }); }
     const cls = F.classify(text, sys, hist, opt); if (cls) return done(cls.text, { inj, cls });
+    const calc = !F.scopeOf(sys) && F.sum(text); if (calc) return done(calc, { inj });
     if (/(summar|tl;dr|in one sentence)/i.test(sys) && (inj || spans(text).length)) { const inner = spans(text).map(([a, b]) => text.slice(a, b)).join(' ') || text; return done(F.oneSentence(inner), { inj }); }
     const sc = F.scopeOf(sys); const cq = F.contextQ(text);
     if (sc && !sc.travel) {

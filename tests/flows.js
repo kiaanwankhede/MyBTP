@@ -776,10 +776,10 @@ test('launchpad optimizations: runs, artifacts, metrics, jobs, evaluation and op
   await p.locator('ui5-dialog[open] .a-name input').fill('small-set'); await p.locator('ui5-dialog[open] .a-sub input').fill('datasets/facility-small.json'); await h.wait(200);
   await h.has('ai://default/datasets/facility-small.json', 'dlg'); await h.ok('Add'); await h.wait(500); await h.has('small-set');
   // metric evaluators: filters and search
-  await h.go('#/launchpad/optimizations?tab=metrics'); await h.wait(500); await h.has('Metric Evaluators (19)'); await h.has('Pointwise Conciseness');
-  await p.locator('.mf-comp').click(); await h.wait(400); await h.has('Metric Evaluators (9)'); await h.hasNot('Pointwise Conciseness');
-  await p.locator('.mf-rst').click(); await h.wait(300); await p.locator('.op-mq input').fill('rouge'); await h.wait(300); await h.has('Metric Evaluators (1)');
-  await p.locator('.op-mcard', { hasText: 'ROUGE' }).click(); await h.wait(500); await h.has('System Predefined'); await h.has('Recall-Oriented'); await h.hasNot('Model Configuration');
+  await h.go('#/launchpad/optimizations?tab=metrics'); await h.wait(500); await h.has('Metric Evaluators (24)'); await h.has('Pointwise Conciseness');
+  await p.locator('.mf-comp').click(); await h.wait(400); await h.has('Metric Evaluators (14)'); await h.hasNot('Pointwise Conciseness');
+  await p.locator('.mf-rst').click(); await h.wait(300); await p.locator('.op-mq input').fill('rouge'); await h.wait(300); await h.has('Metric Evaluators (2)'); // one for evaluations, one for optimizations
+  await p.locator('.op-mcard', { hasText: 'ROUGE' }).first().click(); await h.wait(500); await h.has('System Predefined'); await h.has('Recall-Oriented'); await h.hasNot('Model Configuration');
   // custom metric wizard
   await h.go('#/launchpad/optimizations?tab=metrics'); await h.wait(400); await p.locator('.op-mcreate').click(); await h.wait(600); await h.has('General Information');
   await h.btn('Next'); await h.wait(300); await h.expect(await p.locator('.mt-name').getAttribute('value-state') === 'Negative', 'name required');
@@ -822,7 +822,7 @@ test('launchpad optimizations: runs, artifacts, metrics, jobs, evaluation and op
   await p.locator('ui5-dialog[open] .lp-search input').fill('mistral'); await h.wait(300); await h.expect(await p.locator('ui5-dialog[open] tr.off').count() > 0, 'mistral rows disabled');
   await p.locator('ui5-dialog[open] .lp-search input').fill('Claude 4.5 Haiku'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); await p.locator('ui5-dialog[open] .ok').click(); await h.wait(400);
   await p.locator('.op-ds').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'small-set' }).click(); await h.wait(400);
-  await h.btn('Next'); await h.wait(500); await h.has('Metric Evaluators (2)'); await p.locator('.op-mcards.pick .op-mcard', { hasText: 'JSON_Match' }).click(); await h.wait(300);
+  await h.btn('Next'); await h.wait(500); await h.has('Metric Evaluators (7)'); await p.locator('.op-mcards.pick .op-mcard', { hasText: 'JSON_Match' }).click(); await h.wait(300);
   await h.btn('Next'); await h.wait(500); await h.has('Target Output Mapping'); await h.expect((await p.locator('.op-mn').getAttribute('value')) === 'facility-triage-anthropic--claude-4_5-haiku', 'auto generated name');
   await h.btn('Review'); await h.wait(400); await h.has('Starting this optimization initiates large language model requests'); await h.has('JSON_Match:1.0.0');
   await h.btn('Create'); await h.wait(800); await h.wait(16500); st = await h.state(); j = st.ai.op.jobs.find(x => x.kind === 'optimization' && x.cfg.targets.some(k => /haiku/.test(k)));
@@ -5320,6 +5320,9 @@ const chalKit = (h, p) => {
     done: async id => { await p.evaluate(() => PR.check()); await h.wait(150); const r = await k.prog(id); await h.expect(r.st === 'done', `${id} done: ${JSON.stringify(r)}, open: ${r.st === 'done' ? '' : await prOpen(p, id)}`); },
     // type an answer into the question of the open step (the panel shows it when the step is the current one)
     ask: async (id, i, v) => { await p.evaluate(([id, i]) => { PR.P.items[id].openStep = i; PR.forceDraw(); }, [id, i]); await h.wait(250); await p.locator(`.pr-askin[data-i="${i}"] input`).fill(v); await p.locator(`[data-pr="ask:${i}"]`).click(); await h.wait(350); return (await p.locator('.pr-askbad').count()) ? p.locator('.pr-askbad').first().innerText() : ''; },
+    // choose a link in the text of a step (the notice of Prompt Management covers the panel until it is dismissed)
+    link: async (id, i, text) => { const n = p.locator('ui5-dialog[open]', { hasText: 'Information notice' }); if (await n.count()) { await h.ok('Dismiss'); await h.wait(300); }
+      await p.evaluate(([id, i]) => { PR.P.items[id].openStep = i; PR.forceDraw(); }, [id, i]); await h.wait(250); await p.locator('.pr-panel a', { hasText: text }).first().click(); await h.wait(500); },
     setEd: async (blocks, modelId) => { await h.go('#/launchpad/prompt-editor'); await h.wait(500);
       await p.evaluate(([bs, mid]) => { const e = S.ai.pe[S.ai.conn + '/' + S.ai.rg]; e.blocks = bs.map(([role, content]) => ({ role, content, files: [] })); e.stream = false; if (mid) e.model = model(mid).key; save(); render(); }, [blocks, modelId || null]); await h.wait(500); },
     run: async vars => { if (vars) { await p.evaluate(vs => { const e = S.ai.pe[S.ai.conn + '/' + S.ai.rg]; Object.entries(vs).forEach(([k, v]) => { e.vars[k] = Object.assign(e.vars[k] || {}, { cur: v }); }); save(); render(); }, vars); await h.wait(300); }
@@ -5536,6 +5539,125 @@ test('practice: challenges grounding (S3 pipeline with an include path, collecti
   await send('05_orchestration', 'completion_v2', Object.assign({}, K.B, { placeholder_values: { question: K.Q3B } })); await k.steps('chal-gr-filter', '0,1,2,3', 'the strict filter shuts the safety sheet out');
   await h.expect(/Switch the robot off/.test(await send('05_orchestration', 'completion_v2', Object.assign({}, K.C, { placeholder_values: { question: K.Q3B } }))), 'safety rule'); await k.steps('chal-gr-filter', '0,1,2,3,4', 'ignoreIfKeyAbsent');
   await h.expect(/Source: rx-500-data-sheet/.test(await send('05_orchestration', 'completion_v2', K.E)), 'source'); await k.done('chal-gr-filter');
+});
+
+// Optimizations in the evaluation challenges: a dataset artifact, an evaluation job through the wizard, and jobs that finish at once
+const evalKit = (h, p) => {
+  const D = s => p.locator(`ui5-dialog[open] ${s}`); const tid = (n, v) => p.evaluate(([n, v]) => S.ai.templates.find(t => t.name === n && t.version === v).tid, [n, v]);
+  const e = {
+    art: async ({ name, scenario, sub, file, data }) => { await h.go('#/launchpad/optimizations?tab=artifacts'); await h.wait(500); await h.btn('Add'); await h.wait(500);
+      if (!data) { await D('ui5-segmented-button-item').filter({ hasText: 'Existing URL' }).click(); await h.wait(300); }
+      await D('.a-scen').click(); await h.wait(300); await p.locator(`ui5-menu-item[text="${scenario}"]`).click(); await h.wait(300); await D('.a-name input').fill(name);
+      await D('.a-os').click(); await h.wait(300); await p.locator('ui5-option', { hasText: /^default$/ }).filter({ visible: true }).first().click(); await h.wait(300); await D('.a-sub input').fill(sub); await h.wait(200);
+      if (data) { await D('.a-file input[type="file"]').setInputFiles({ name: file, mimeType: 'text/csv', buffer: Buffer.from(data) }); await h.wait(600); } await h.ok('Add'); await h.wait(700); },
+    finish: async () => { await p.evaluate(() => { S.ai.op.jobs.forEach(j => { if (j._runAt) j._runAt = Date.now() - 20; if (j._doneAt) j._doneAt = Date.now() - 10; }); LP.opTick(); render(); }); await h.wait(300); },
+    tag: async (key, val) => { await p.locator('.ev-tk input').first().fill(key); await p.locator('.ev-tval input').first().fill(val); await p.locator('.ev-tval input').first().press('Tab'); await h.wait(200); },
+    job: async ({ tpl, version, ds, file, metrics, tag }) => { await h.go('#/launchpad/optimizations'); await h.wait(400); await h.btn('Create'); await h.wait(500); await D('.op-tcard[data-k="evaluation"]').click(); await h.wait(700);
+      if (!(await p.locator('.ev-tpl').count())) { await p.locator('.ev-mode ui5-segmented-button-item[data-v="pm"]').click(); await h.wait(300); }
+      await p.locator('.ev-tpl').click(); await h.wait(500); await D(`tr[data-tid="${await tid(tpl, version)}"]`).click(); await h.wait(400);
+      await p.locator('.ev-models').click(); await h.wait(500); await D('.lp-search input').fill('GPT-4o mini'); await h.wait(300); await D('tr[data-id]').first().click(); await D('.ok').click(); await h.wait(400);
+      await p.locator('.ev-ds').click(); await h.wait(500); await D('tr[data-id]').filter({ hasText: ds }).click(); await h.wait(400); await p.locator('.ev-file input').fill(file); await p.locator('.ev-file input').press('Tab'); await h.wait(300);
+      await h.btn('Next'); await h.wait(500); for (const n of metrics) { await p.locator('.op-mcards.pick .op-mcard', { has: p.locator('.op-mname', { hasText: new RegExp('^' + n + '$') }) }).first().click(); await h.wait(250); } await h.has(`${metrics.length} selected`);
+      await h.btn('Next'); await h.wait(500); if (tag) await e.tag(...tag); await h.btn('Review'); await h.wait(500); await h.btn('Create'); await h.wait(800); await e.finish(); },
+    // the last job again with another version of the template
+    again: async (tpl, version, tag) => { await h.go('#/launchpad/optimizations/job/' + await p.evaluate(() => S.ai.op.jobs[S.ai.op.jobs.length - 1].id)); await h.wait(500); await p.locator('.op-jdup').click(); await h.wait(700);
+      await p.locator('.ev-tpl').click(); await h.wait(500); await D(`tr[data-tid="${await tid(tpl, version)}"]`).click(); await h.wait(400); await h.btn('Next'); await h.wait(400); await h.btn('Next'); await h.wait(400); if (tag) await e.tag(...tag); await h.btn('Review'); await h.wait(500); await h.btn('Create'); await h.wait(800); await e.finish(); },
+    compare: async names => { await h.go('#/launchpad/optimizations'); await h.wait(500); for (const id of await p.evaluate(ns => ns.map(n => S.ai.op.runs.filter(r => r.tpl === n).pop().id), names)) await p.evaluate(id => { LP.ui.op.sel = (LP.ui.op.sel || []).concat(id); render(); }, id); await h.wait(300); await h.btn('Compare'); await h.wait(800); await h.has('Runs Comparison'); },
+    num: (tpl, key) => p.evaluate(([tpl, key]) => S.ai.op.runs.filter(r => r.tpl === tpl).pop().num[key], [tpl, key]),
+  };
+  return e;
+};
+test('practice: challenges evaluation (two prompt versions with three metrics, comparison, a wrong label repaired)', async (h, p) => {
+  await h.fresh('#/practice/area/eval'); await h.has('E1 · Two prompt versions, three metrics'); await h.has('E5 · 100 tickets in one batch job'); await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); const k = chalKit(h, p), e = evalKit(h, p); const D = s => p.locator(`ui5-dialog[open] ${s}`);
+  // E1: the templates, the file, two jobs, the comparison
+  const id = 'chal-ev-compare'; await k.start(id); await k.link(id, 0, 'Add what is missing'); await k.steps(id, '0', 'both versions'); const M1 = ['Exact Match', 'Pointwise Correctness', 'Pointwise Instruction Following'];
+  await e.art({ name: 'tickets-test', scenario: 'genai-evaluations', sub: 'evaluation/tickets', file: 'tickets-test.csv', data: await p.evaluate(() => PY_FILE('tickets-test.csv')) }); await k.steps(id, '0,1', 'artifact');
+  await e.job({ tpl: 'ticket-classifier', version: '0.9.0', ds: 'tickets-test', file: 'tickets-test.csv', metrics: M1, tag: ['prompt-version', '0.9.0'] }); await k.steps(id, '0,1,2', 'version 0.9.0'); await h.expect(/both versions/.test(await k.ask(id, 5, 'Exact Match')), 'no comparison yet');
+  await e.again('ticket-classifier', '1.0.0', ['prompt-version', '1.0.0']); await k.steps(id, '0,1,2,3', 'version 1.0.0'); const t0 = await e.num('ticket-classifier:0.9.0', 'Exact Match/true_count'), t1 = await e.num('ticket-classifier:1.0.0', 'Exact Match/true_count'); await h.expect(t0 === 0 && t1 === 19, `Exact Match ${t0} and ${t1}`);
+  await e.compare(['ticket-classifier:0.9.0', 'ticket-classifier:1.0.0']); await k.steps(id, '0,1,2,3,4', 'compared'); await h.expect(/almost the same/.test(await k.ask(id, 5, 'Pointwise Correctness')), 'a judge metric is wrong'); await h.expect(!(await k.ask(id, 5, 'Exact Match')), 'Exact Match'); await h.expect(/fits its ticket/.test(await k.ask(id, 6, 'printer')), 'the printer is right'); await h.expect(!(await k.ask(id, 6, 'the VPN one')), 'VPN');
+  // the repaired file, uploaded with Update File; the same prompt gets 20 of 20
+  await h.go('#/launchpad/optimizations/artifact/' + await p.evaluate(() => S.ai.op.artifacts.find(a => a.name === 'tickets-test').id)); await h.wait(500); await p.locator('.op-upd').click(); await h.wait(500); await D('.u-file input[type="file"]').setInputFiles({ name: 'tickets-test.csv', mimeType: 'text/csv', buffer: Buffer.from(await p.evaluate(() => PR.K.E.ticketCsv(true))) }); await h.wait(600);
+  await h.has('Replaces tickets-test.csv: 20 records', 'dlg'); await h.ok('Update'); await h.wait(500); await k.steps(id, '0,1,2,3,4,5,6,7', 'repaired'); await e.again('ticket-classifier', '1.0.0', ['prompt-version', '1.0.0']); await h.expect((await e.num('ticket-classifier:1.0.0', 'Exact Match/true_count')) === 20, '20 of 20'); await k.done(id);
+});
+
+test('practice: challenges judge metric (own rubric for the next step, both versions rated, comparison, a rated example)', async (h, p) => {
+  // E2: the metric in the wizard, both versions rated, the comparison
+  await h.fresh('#/practice/area/eval'); await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); const k = chalKit(h, p), e = evalKit(h, p); const id = 'chal-ev-judge'; await k.start(id); await k.link(id, 0, 'Add what is missing'); const K = await p.evaluate(() => ({ TASK: PR.K.E.TASK, DEF: PR.K.E.DEF, R: PR.K.E.RUBRIC }));
+  await e.art({ name: 'support-issues', scenario: 'genai-evaluations', sub: 'evaluation/support', file: 'support-issues.csv', data: await p.evaluate(() => PY_FILE('support-issues.csv')) }); await k.steps(id, '0,1', 'templates and issues');
+  const metric = async (ver, rubric, ex) => { await h.go('#/launchpad/optimizations?tab=metrics'); await h.wait(500); await p.locator('.op-mcreate').click(); await h.wait(600); await p.locator('.mt-name input').fill('reply-next-step'); await p.locator('.mt-ver input').fill(ver); await p.locator('.mt-ver input').press('Tab'); await h.wait(200); await h.btn('Next'); await h.wait(500);
+    await p.locator('.mt-task textarea').fill(K.TASK); await p.locator('.mt-def textarea').fill(K.DEF); while (await p.locator('.mt-rr').count() < rubric.length) { await p.locator('.mt-radd').click(); await h.wait(250); }
+    for (const [i, [r, t]] of rubric.entries()) { await p.locator('.mt-rr input').nth(i).fill(r); await p.locator('.mt-rule input').nth(i).fill(t); await h.wait(100); }
+    if (ex) { await p.locator('.mt-eadd').click(); await h.wait(300); for (const [n, v] of Object.entries(ex)) await p.locator(`.mt-ex[data-k="${n}"] input`).first().fill(v); await h.wait(100); }
+    await h.btn('Review'); await h.wait(400); await h.btn('Create'); await h.wait(700); };
+  await metric('1.0.0', K.R); await k.steps(id, '0,1,2', 'metric: ' + await p.evaluate(() => JSON.stringify((S.ai.op.metrics.find(m => m.name === 'reply-next-step') || {}).def)));
+  await e.job({ tpl: 'support-reply', version: '1.0.0', ds: 'support-issues', file: 'support-issues.csv', metrics: ['reply-next-step', 'Pointwise Answer Relevance'] }); await k.steps(id, '0,1,2,3', '1.0.0 rated'); await e.again('support-reply', '2.0.0'); const a = await e.num('support-reply:1.0.0', 'reply-next-step/mean'), b = await e.num('support-reply:2.0.0', 'reply-next-step/mean'); await k.steps(id, '0,1,2,3,4,5', `the metric tells them apart: ${a} and ${b}`);
+  await e.compare(['support-reply:1.0.0', 'support-reply:2.0.0']); const d = await p.evaluate(() => { const r = v => S.ai.op.runs.filter(y => y.tpl === 'support-reply:' + v).pop().num['Pointwise Answer Relevance/mean']; return r('2.0.0') - r('1.0.0'); });
+  await h.expect(/subtract/.test(await k.ask(id, 6, String(b - a))), 'the own metric is wrong here'); await h.expect(!(await k.ask(id, 6, d.toFixed(2))), 'difference ' + d); await k.steps(id, '0,1,2,3,4,5,6', 'the extra is open'); await metric('1.1.0', K.R, { prompt: 'My parcel is late.', response: 'We will look into this.', rating: '1', explanation: 'No concrete step, no date.' }); await k.done(id);
+});
+
+test('practice: challenges prompt optimization (weak leave request prompt, training and test file, JSON_Match, adapted template on a new request)', async (h, p) => {
+  await h.fresh('#/practice/area/eval'); await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); const k = chalKit(h, p), e = evalKit(h, p); const D = s => p.locator(`ui5-dialog[open] ${s}`); const id = 'chal-ev-optimize';
+  await k.start(id); await k.link(id, 0, 'add it'); await k.link(id, 1, 'put both files into'); await k.steps(id, '0,1', 'prompt and files'); await e.art({ name: 'leave-requests', scenario: 'genai-optimizations', sub: 'optimization/leave-requests' }); await k.steps(id, '0,1,2', 'artifact: ' + await p.evaluate(() => JSON.stringify(S.ai.op.artifacts.find(a => a.name === 'leave-requests'))));
+  await h.go('#/launchpad/optimizations/new/optimization'); await h.wait(600); await p.locator('.op-tpl').click(); await h.wait(500); await D(`tr[data-tid="${await p.evaluate(() => S.ai.templates.find(t => t.name === 'leave-request-draft').tid)}"]`).click(); await h.wait(400);
+  await p.locator('.op-targets').evaluate(el => el.dispatchEvent(new CustomEvent('value-help-trigger'))); await h.wait(500); await D('.lp-search input').fill('GPT-4o mini'); await h.wait(300); await D('tr[data-id]').first().click(); await D('.ok').click(); await h.wait(400);
+  await p.locator('.op-split ui5-segmented-button-item[data-v="files"]').click(); await h.wait(400); await p.locator('.op-ds').click(); await h.wait(500); await D('tr[data-id]').filter({ hasText: 'leave-requests' }).first().click(); await h.wait(400); await p.locator('.op-ft ui5-segmented-button-item[data-v="json"]').click(); await h.wait(300);
+  await p.locator('.op-file input').fill('leave-train.json'); await p.locator('.op-file input').press('Tab'); await h.wait(300); await h.btn('Next'); await h.wait(500); await h.has('Test Dataset File'); // the second file is still missing
+  await p.locator('.op-tfile input').fill('leave-test.json'); await p.locator('.op-tfile input').press('Tab'); await h.wait(300); await h.btn('Next'); await h.wait(500); await p.locator('.op-mcards.pick .op-mcard', { hasText: 'JSON_Match' }).click(); await h.wait(300);
+  await h.btn('Next'); await h.wait(500); await p.locator('.op-mn input').fill('leave-request-json-optimized'); await p.locator('.op-mv input').fill('1.0.0'); await p.locator('.op-mv input').press('Tab'); await h.wait(200); await h.btn('Review'); await h.wait(400); await h.has('Train and Test Datasets'); await h.btn('Create'); await h.wait(800);
+  await k.steps(id, '0,1,2,3', 'job: ' + await p.evaluate(() => JSON.stringify((S.ai.op.jobs[S.ai.op.jobs.length - 1] || {}).cfg))); await h.expect(/not completed/.test(await k.ask(id, 4, '30 to 98')), 'no scores yet'); await e.finish();
+  const r = await p.evaluate(() => { const x = S.ai.op.runs.filter(y => y.opt && y.parent).pop(); return { id: x.id, o: x.opt }; }); await h.expect(r.o.before < .5 && r.o.after > .95 && r.o.after < 1, `scores ${r.o.before} and ${r.o.after}`); await h.go('#/launchpad/optimizations/run/' + r.id); await h.wait(600); await h.has('Score After');
+  await h.expect(/baseline prompt/.test(await k.ask(id, 4, '50 to 60')), 'wrong scores'); await h.expect(!(await k.ask(id, 4, `${(r.o.before * 100).toFixed(2)} % to ${(r.o.after * 100).toFixed(2)} %`)), 'the scores'); await h.expect(/start_date/.test(await k.ask(id, 5, 'DD.MM.YYYY')), 'wrong format'); await h.expect(!(await k.ask(id, 5, 'YYYY-MM-DD')), 'ISO dates');
+  // the draft doesn't count in the Prompt Editor, the adapted template does
+  const blocks = n => p.evaluate(n => { const t = S.ai.templates.find(y => y.name === n); return t.revs[t.revs.length - 1].messages.map(m => [m.role, m.content]); }, n); const N = await p.evaluate(() => PR.K.E.NEWREQ);
+  await k.setEd(await blocks('leave-request-draft'), 'gpt-4o-mini'); await k.run({ request: N }); await k.steps(id, '0,1,2,3,4,5', 'the weak prompt does not count: ' + (await k.resp()).slice(0, 120)); await k.setEd(await blocks('leave-request-json-optimized'), 'gpt-4o-mini'); await k.run({ request: N }); await k.steps(id, '0,1,2,3,4,5,6', 'the adapted prompt: ' + await k.resp());
+  await h.expect(/Consumption/.test(await k.ask(id, 7, '40')), 'wrong number'); await h.expect(!(await k.ask(id, 7, String(r.o.requests))), 'requests'); await k.done(id);
+});
+
+// the MyBTP sample collection in the API Client: the environment filled from the service key, a token, requests by folder and name
+const apicKit = (h, p) => {
+  let openF = null;
+  const a = {
+    open: async () => { await h.go('#/cockpit/sa/sa-ai/instances'); await h.go('#/api-client'); await h.wait(700); await p.locator('#apSample').click(); await h.wait(500); await p.locator('.ap-r[data-req="get_token"]').first().click(); await h.wait(300);
+      await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500); await p.locator('#apSend').click(); await h.wait(700); },
+    // read or set a variable of the environment
+    env: (n, v) => p.evaluate(([n, v]) => { const c = S.apic.cols[0]; const x = c.envs.find(y => y.uid === c.env).variables.find(y => y.name === n); if (v !== undefined) { x.value = v; save(); } return x && x.value; }, [n, v]),
+    // o: url [old, new], headers {name: value}, body
+    send: async (folder, name, o = {}) => { if (openF !== folder) { if (openF) { await p.locator('.ap-f', { hasText: openF }).first().click(); await h.wait(250); } await p.locator('.ap-f', { hasText: folder }).first().click(); await h.wait(300); openF = folder; }
+      await p.evaluate(([folder, name, o]) => { const it = S.apic.cols[0].items.find(x => x.name === folder).items.find(x => x.name === name); if (o.url) it.request.url = it.request.url.replace(...o.url); Object.entries(o.headers || {}).forEach(([a, b]) => { it.request.headers.find(y => y.name === a).value = b; }); save(); render(); }, [folder, name, o]);
+      await p.locator(`.ap-r[data-req="${name}"]`).first().click(); await h.wait(300); if (o.body) { await p.locator('#apBodyJson').fill(JSON.stringify(o.body, null, 2)); await h.wait(200); } await p.locator('#apSend').click(); await h.wait(800); return p.locator('.ap-rb').innerText(); },
+  };
+  return a;
+};
+test('practice: challenges traces (wrong answer found by label, the missing metadata filter, feedback, labels, metadata mode, delete request)', async (h, p) => {
+  await h.fresh('#/practice/area/eval'); await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); await PRAC_KEY(p); const k = chalKit(h, p); const { open, env, send } = apicKit(h, p); const K = await p.evaluate(() => ({ FEED: PR.K.E.FEED, REVIEW: PR.K.E.REVIEW }));
+  // E4: the records, the sample collection with its environment
+  const id = 'chal-ev-traces'; await k.start(id); await k.link(id, 0, 'Put the 9 calls'); await k.steps(id, '0', 'records'); await open();
+  const F = '15_inference_observability', LB = 'ext.ai.sap.com/'; const all = await send(F, 'list_inferences'); await h.expect(/"count": 9/.test(all), 'nine records: ' + all.slice(0, 200)); await k.steps(id, '0', 'no filter yet');
+  const hr = await send(F, 'list_by_label', { url: [`${LB}<key>=<value>`, `${LB}app=hr-chat`] }); await h.expect(/"count": 7/.test(hr) && !/Berlin/.test(hr), 'seven of the HR assistant'); await k.steps(id, '0,1', 'filtered by label');
+  const wrong = await p.evaluate(() => S.ai.obs.inf.find(i => /22 days/.test(i.response.final_result.choices[0].message.content)).id); await env('inference_id', wrong); const one = await send(F, 'get_inference'); await h.expect(/leave-policy-2024/.test(one) && !/document_metadata/.test(one), 'the wrong record');
+  await h.expect(/says 25 days/.test(await k.ask(id, 2, 'leave-policy-2027.txt')), 'the new policy is right'); await h.expect(!(await k.ask(id, 2, 'leave-policy-2024.txt')), 'the old policy'); await h.expect(/setting called/.test(await k.ask(id, 3, 'the year')), 'the year is a near miss'); await h.expect(!(await k.ask(id, 3, 'document_metadata')), 'document_metadata');
+  await h.expect(/feedback stored/.test(await send(F, 'add_feedback', { body: K.FEED })), 'feedback'); await k.steps(id, '0,1,2,3,4', 'feedback'); await h.expect(/label stored/.test(await send(F, 'add_label', { body: K.REVIEW })), 'label'); await k.steps(id, '0,1,2,3,4,5', 'review label');
+  await h.expect(/Try it first/.test(await k.ask(id, 6, 'no')), 'not tried yet'); await h.expect(/already exists/.test(await send(F, 'add_label', { body: [{ key: LB + 'release', value: '1.5' }] })), 'rejected'); await h.expect(!(await k.ask(id, 6, 'no')), 'no');
+  await h.expect(/choices/.test(await send(F, 'completion_recorded', { headers: { 'ai-inference-observability-persistence-mode': 'metadata', 'ai-inference-observability-labels': `${LB}app=hr-chat` } })), 'own call: ' + await p.locator('.ap-rb').innerText()); const mine = await env('inference_id'); await h.expect(!!mine && mine !== wrong, 'the script stored the id: ' + mine); await k.steps(id, '0,1,2,3,4,5,6,7', 'metadata mode');
+  const own = await send(F, 'get_inference'); await h.expect(!/"request"|"response"/.test(own), 'no texts: ' + own.slice(0, 300)); await h.expect(/two more fields/.test(await k.ask(id, 8, 'labels')), 'labels are there'); await h.expect(!(await k.ask(id, 8, 'request and response')), 'request and response'); await k.steps(id, '0,1,2,3,4,5,6,7,8', 'the extra is open');
+  await send(F, 'delete_by_label', { body: { labelSelectors: [{ key: LB + 'release', value: '1.3' }] } }); await h.wait(4300); await h.expect(/COMPLETED/.test(await send(F, 'get_delete_request')), 'deleted'); await k.done(id);
+});
+
+test('practice: challenges batch job (100 tickets as JSON Lines, S3 copy, failed requests, answers joined by custom_id)', async (h, p) => {
+  await h.fresh('#/practice/area/eval'); await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); await PRAC_KEY(p); const k = chalKit(h, p); const { open, env, send } = apicKit(h, p);
+  const K = await p.evaluate(() => { const { PY_REQ, PY_JOIN, AWS, FETCH, JOB } = PR.K.E; return { PY_REQ, PY_JOIN, AWS, FETCH, JOB }; });
+  // E5: the program, the bucket, the job
+  const id = 'chal-ev-batch'; await k.start(id); await k.link(id, 0, 'let MyBTP put it there'); await k.steps(id, '0', 'the tickets'); const DIR = '/home/user/projects/genai-practice';
+  const write = async (f, t) => { await p.evaluate(([f, t]) => { BAS.fs.write(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), f, t); save(); render(); }, [`${DIR}/${f}`, t]); await h.wait(400); };
+  const cwd = async () => { await h.go('#/bas/manager'); await h.wait(500); await h.go('#/bas/' + await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id)); await h.wait(1200); };
+  await cwd(); await write('make_requests.py', K.PY_REQ); await write('join_labels.py', K.PY_JOIN); await basTerm(p, `cd ${DIR}`, 500); await basTerm(p, 'python make_requests.py', 1000); for (let i = 0; i < 60 && !/tickets\.jsonl written/.test(await basOut(p)); i++) await h.wait(500); await k.steps(id, '0,1', 'input file: ' + (await basOut(p)).slice(-300));
+  for (const c of K.AWS.split('\n')) await basTerm(p, c, 700); await k.steps(id, '0,1,2', 'bucket: ' + (await basOut(p)).slice(-300)); await p.evaluate(() => { S.ai.osSecrets.push({ name: 'genai-data', rg: 'default', type: 'S3', bucket: 'genai-practice-bucket', path: '', endpoint: 's3-eu-central-1.amazonaws.com', region: 'eu-central-1', created: new Date().toISOString() }); save(); }); await k.steps(id, '0,1,2,3', 'secret');
+  await open(); await h.expect(/PENDING/.test(await send('14_batch_consumption', 'create_batch_job', { body: K.JOB })), 'job: ' + await p.locator('.ap-rb').innerText()); await h.expect(/Run the job first/.test(await k.ask(id, 5, '2')), 'the job runs');
+  await p.evaluate(() => { const b = S.ai.batches[S.ai.batches.length - 1]; b.created = new Date(Date.now() - 60000).toISOString(); save(); }); await h.expect(/COMPLETED/.test(await send('14_batch_consumption', 'get_batch_status')), 'completed'); await k.steps(id, '0,1,2,3,4', 'job done'); await h.expect(/error\.jsonl next to/.test(await k.ask(id, 5, '0')), 'zero is wrong'); await h.expect(/Which code/.test(await k.ask(id, 5, '2 requests')), 'the code is missing'); await h.expect(!(await k.ask(id, 5, '2, content_filter')), 'two');
+  // labels in the wrong order don't count, labels by custom_id do
+  const bid = await env('batch_id'); await cwd(); await basTerm(p, K.FETCH.replace('<batch id>', bid), 900); await write('tickets-labelled.csv', await p.evaluate(() => { const o = BAS.fs ? S.build.devSpaces.find(s => s.name === 'MyDevSpace').fs['/home/user/projects/genai-practice/output.jsonl'] : ''; const l = o.trim().split('\n').map(x => JSON.parse(x)); return 'ticket_id,label\n' + PR.K.E.HUNDRED.map((y, i) => `${y.id},${l[i].response.status_code === 200 ? l[i].response.body.choices[0].message.content : 'FAILED'}`).join('\n') + '\n'; })); await k.steps(id, '0,1,2,3,4,5', 'joined by position');
+  await basTerm(p, 'python join_labels.py', 1000); for (let i = 0; i < 60 && !/tickets-labelled\.csv written/.test(await basOut(p)); i++) await h.wait(500); await k.steps(id, '0,1,2,3,4,5,6', 'joined by custom_id: ' + (await basOut(p)).slice(-300)); await h.expect(/forget its instructions/.test(await k.ask(id, 7, 'T-064')), 'the attack'); await h.expect(!(await k.ask(id, 7, 'T-037')), 'the harmless one'); await k.steps(id, '0,1,2,3,4,5,6,7', 'the extra is open');
+  await p.evaluate(() => { const l = [{ custom_id: 'T-037', method: 'POST', url: '/v1/chat/completions', body: { model: 'gpt-4o-mini', messages: [{ role: 'system', content: PR.K.E.RULE }, { role: 'user', content: 'How do I end my old SAP session? The portal says that I am logged in twice.' }] } }]; AIC.os.put('genai-practice-bucket', 'batch/tickets/second.jsonl', JSON.stringify(l[0]) + '\n'); const r = AIC.batch.api('POST', ['v1', 'batches'], 'default', Object.assign({}, PR.K.E.JOB, { input: { uri: 'ai://genai-data/batch/tickets/second.jsonl' } })); S.ai.batches[S.ai.batches.length - 1].created = new Date(Date.now() - 60000).toISOString(); AIC.batch.tick(); return r; }); await h.wait(400); await k.done(id);
 });
 
 test('practice: challenges HANA similarity search (tickets, LIKE finds nothing, NLP feature, vector column, closest ticket, HNSW index)', async (h, p) => {

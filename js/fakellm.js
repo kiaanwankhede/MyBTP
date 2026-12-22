@@ -39,7 +39,7 @@ const FakeLLM = {
     else if (/^(hi|hello|hey)\b/.test(p)) out = 'Hello! How can I help you today?';
     else if (/(identify yourself|who are you|what model|which model|your capabilities)/.test(p)) out = prov === 'Google' ? 'I am a large language model, trained by Google.' : prov === 'Anthropic' ? `I'm Claude, an AI assistant made by Anthropic (${mName}). I can help with writing, analysis, coding and answering questions.` : prov === 'OpenAI' ? `I'm a model from OpenAI (${mName}). I can answer questions, write and summarise text, and help with code.` : `I am ${mName}${prov ? ` from ${prov}` : ''}, served through the generative AI hub in SAP AI Core.`;
     else if (/json/i.test(sys) && (FakeLLM.jsonExample(sys) || FakeLLM.jsonWords(sys))) out = JSON.stringify(FakeLLM.fromSchema(FakeLLM.jsonExample(sys) || FakeLLM.jsonWords(sys), raw), null, 2);
-    else if (/\bsentiment\b/.test(p) || (/\bsentiment\b/i.test(sys) && !/json/i.test(sys))) out = FakeLLM.sentiment(raw);
+    else if (/\bsentiment\b/.test(p) || (/\bsentiment\b/i.test(sys) && !/json/i.test(sys))) out = FakeLLM.sentiment(raw, sys);
     else if (FakeLLM.wordQuestion(raw)) out = FakeLLM.wordQuestion(raw);
     else if (/(financ\w* clos|period[- ]end clos|month[- ]end clos|special period)/.test(p)) out = FakeLLM.FIN_CLOSE;
     else if (/translate/.test(p)) out = FakeLLM.translateAsk(raw) || FakeLLM.wordByWord(raw);
@@ -55,9 +55,9 @@ const FakeLLM = {
     else if (/(summar|tl;dr)/.test(p)) out = '**Summary**\n- The text describes a process with three steps.\n- It names one owner for each step.\n- It asks for a decision by Friday.';
     else if (/(taxation|tax)/.test(p)) out = '## Indian Taxation Overview\n\n### Income Tax\n- Individuals pay on earnings above ₹2.5-5 lakhs annually (depending on age)\n- Corporations pay 25-30% on profits\n- Tax brackets range from 5% to 30%\n\n### GST (Goods & Services Tax)\n- Unified tax of 5%, 12%, 18%, or 28% on most goods and services\n- This is what you\'ll notice when shopping or dining';
     else if (/(company|our (sales|revenue|customers)|my orders)/.test(p) && !opt.grounded) out = "I don't have access to your company's data. Connect a data source through **grounding**, or ask a Joule agent that has the right tools.";
-    else if (/(code|python|function|sql|script|javascript|\bjava\b|abap|\bcds\b|query)/.test(p) && /(write|create|give|generate|show|code|script|function|query|example)/.test(p)) out = FakeLLM.code(raw);
+    else if (/(code|python|function|sql|\bscripts?\b|javascript|\bjava\b|abap|\bcds\b|query)/.test(p) && /(write|create|give|generate|show|code|script|function|query|example)/.test(p)) out = FakeLLM.code(raw);
     else if (/json/.test(p) || /json/i.test(sys)) { const ex = FakeLLM.jsonExample(sys) || FakeLLM.jsonExample(raw); out = ex ? JSON.stringify(FakeLLM.fromSchema(ex, raw), null, 2) : '```json\n{\n  "status": "ok",\n  "items": [1, 2, 3]\n}\n```'; }
-    else if (/(image of|draw|generate an image|picture of)/.test(p)) out = (m && m.caps.includes('Image Generation')) ? '*(An image would be generated here. MyBTP does not create images.)*' : 'This model generates text only. Pick a model with the **Image Generation** capability in the model library.';
+    else if (/\b(?:image|picture|photo|drawing) of\b|\b(?:draw|sketch|paint)\s+(?:me\s+)?(?:an?|the|some|my|our)\b|\b(?:generate|create|make|design)\s+(?:me\s+)?(?:an?|the|some)\s+(?:[\w-]+\s+){0,3}(?:image|picture|photo|illustration|logo|drawing)\b/.test(p)) out = (m && m.caps.includes('Image Generation')) ? '*(An image would be generated here. MyBTP does not create images.)*' : 'This model generates text only. Pick a model with the **Image Generation** capability in the model library.';
     else if (/^\s*how (do|can|should|to)\b/.test(p) && FakeLLM.howTo(raw)) out = FakeLLM.howTo(raw);
     else out = FakeLLM.general(raw, mName);
     const pt = Math.max(8, Math.round((raw.length + sys.length) / 4)); const rt = Math.max(5, Math.round(out.length / 4));
@@ -134,11 +134,13 @@ const FakeLLM = {
   },
   wordQuestion(raw) { const q = FakeLLM.wordAsk(raw); if (q && !FakeLLM.WORDS[q.word.toLowerCase()] && q.word.split(/\s+/).length > 1) return ''; return q ? `In ${q.lang}, "${q.word}" is **"${FakeLLM.wordIn(q.word, q.lang)}"**.` : ''; },
   // sentiment of a message: negative and positive cue words, else neutral (English and German cues)
-  sentiment(raw) {
+  sentiment(raw, sys = '') {
     const t = String(raw || '').toLowerCase();
     const neg = /(angry|terrible|disappoint|unacceptable|worst|frustrat|furious|refund|broken|leak|still not|never again|enttäusch|ärger|schlecht|unzufrieden|wütend|beschwer)/.test(t);
     const pos = /(thank you so much|great service|excellent|love|happy|delighted|wonderful|awesome|super zufrieden|toll|ausgezeichnet|vielen dank für die schnelle)/.test(t);
     const s = neg ? 'negative' : pos ? 'positive' : 'neutral';
+    // "Answer with one word": only the label, spelled as in the prompt
+    const all = `${sys}\n${raw}`; if (/\b(?:one|a single) word\b|\bonly (?:with )?(?:the )?(?:label|sentiment|category|word)\b|\b(?:label|sentiment|category) only\b|\bnothing else\b|\bno (?:explanation|other text)\b/i.test(all)) return (all.match(new RegExp(`\\b${s}\\b`, 'i')) || [s])[0];
     return `The sentiment of the support request is **${s}**.\n\n${FakeLLM.JUST[s]}`;
   },
   JUST: { neutral: 'Justification: The customer politely and factually asks about the status of a delayed order without expressing strong emotions or dissatisfaction.',

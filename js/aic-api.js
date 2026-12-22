@@ -310,7 +310,7 @@
       if (f !== '' || row.length) { row.push(f); out.push(row); } return out; },
     // results of finished evaluation jobs go to the bucket of the "default" secret: <id>/tmp/results.db and <id>/evaluation_result/results.db
     sync() { if (!(window.LP && LP.op)) return; try { LP.opTick && LP.opTick(); } catch (e) { /* screens not loaded */ }
-      LP.op.op().jobs.filter(j => j.api && j.status === 'COMPLETED' && !j._osOut).forEach(j => { const ds = LP.op.artById(j.cfg.ds); const s = OS.secret('default', j.rg) || (ds && ds.os && ds.os.bucket ? { bucket: ds.os.bucket, path: '' } : null); j._osOut = true; if (!s || !s.bucket) return;
+      LP.op.op().jobs.filter(j => (j.api || j.real) && j.status === 'COMPLETED' && !j._osOut).forEach(j => { const ds = LP.op.artById(j.cfg.ds); const s = OS.secret('default', j.rg) || (ds && ds.os && ds.os.bucket ? { bucket: ds.os.bucket, path: '' } : null); j._osOut = true; if (!s || !s.bucket) return;
         const base = [s.path, j.id].filter(Boolean).join('/');
         if (j.kind === 'evaluation') { ['tmp', 'evaluation_result'].forEach(d => OS.put(s.bucket, `${base}/${d}/results.db`, '', { gen: 'evaldb', job: j.id, size: 49152, ct: 'application/vnd.sqlite3' })); OS.put(s.bucket, `${base}/evaluation_result/aggregate_results.json`, J(OS.aggregate(j)), { ct: 'application/json' }); }
         else OS.put(s.bucket, `${base}/optimization_result.json`, J(OS.optResult(j)), { ct: 'application/json' }); }); },
@@ -321,6 +321,7 @@
     evalDb(jobId) {
       const j = LP.op.jobById(jobId); if (!j) return null; const c = j.cfg; const ds = LP.op.artById(c.ds);
       const f = ds && ds.os ? OS.get(ds.os.bucket, [ds.os.prefix, c.file].filter(Boolean).join('/')) || OS.get(ds.os.bucket, ds.os.prefix) : null;
+      const real = LP.ev && OS.runsOf(j).every(r => r.vals) ? OS.runsOf(j).map(r => LP.ev.answers(j, { key: r.model, oc: r.oc }, j.started, r.rev)) : []; if (real.length && real.every(Boolean)) return OS.realDb(j, real);
       let rows = f ? OS.rows(c.file, f.text) : []; const n = Math.max(1, Math.min(+c.samples || rows.length || 5, 25)); rows = rows.length ? rows.slice(0, n) : Array.from({ length: n }, (_, i) => ({ question: `Test question ${i + 1}` }));
       const T = { run: [], configuration: [], submission: [], submission_result: [], evaluation_result: [] }; let sid = 0;
       OS.runsOf(j).forEach((r, ri) => {
@@ -340,8 +341,22 @@
       });
       return T;
     },
+    // the same tables from the answers that the metrics rated (js/lp-eval.js)
+    realDb(j, real) {
+      const c = j.cfg; const T = { run: [], configuration: [], submission: [], submission_result: [], evaluation_result: [] }; let sid = 0;
+      OS.runsOf(j).forEach((r, ri) => {
+        const mname = r.model ? String(r.model).split('@')[0] : ''; const sub = LP.ev.subject(c, { key: r.model, oc: r.oc }, r.rev); const { list } = real[ri]; const why = LP.ev.rateAll(c, list);
+        T.run.push({ id: r.id, name: r.name, tags: J(Object.fromEntries(r.tags.map(x => [x.k, x.v]))), config: J(sub.config), created_at: r.created });
+        T.configuration.push({ id: guid(), run_id: r.id, model: mname || sub.key, prompt_template: r.tpl || r.oc || '', metrics: c.metrics.join(','), repetitions: +c.reps || 1 });
+        list.forEach((x, i) => { const id = ++sid;
+          T.submission.push({ id, run_id: r.id, row_index: i, prompt: x.prompt, reference: x.ref });
+          T.submission_result.push({ id, submission_id: id, response: x.err || x.text, latency_ms: Math.round(x.s * 1000), prompt_tokens: x.ptok, completion_tokens: x.ctok });
+          why.forEach(({ nm, vals }) => { const v = (r.vals[nm] || [])[i]; if (v != null) T.evaluation_result.push({ id: guid(), submission_id: id, run_id: r.id, metric_name: nm, metric_value: v, explanation: vals[i].v === v ? vals[i].why || '' : '' }); }); });
+      });
+      return T;
+    },
     // one row's value consistent with the run's aggregates (counts of ratings, true counts, means)
-    rowValue(r, nm, i, n) { const cat = (r.cat || {})[nm]; if (cat) { const list = cat.flatMap((k, x) => Array(k).fill(x + 1)); return list[i % Math.max(1, list.length)] || 3; }
+    rowValue(r, nm, i, n) { if (r.vals && r.vals[nm]) return r.vals[nm][i] ?? null; const cat = (r.cat || {})[nm]; if (cat) { const list = cat.flatMap((k, x) => Array(k).fill(x + 1)); return list[i % Math.max(1, list.length)] || 3; }
       const t = (r.num || {})[`${nm}/true_count`]; if (t != null) return i < t ? 1 : 0;
       const mean = (r.num || {})[`${nm}/mean`]; if (mean != null) return +(mean * (0.85 + (hid(r.id + nm + i) % 300) / 1000)).toFixed(4);
       return null; },
@@ -386,6 +401,12 @@
   /* executions: genai-evaluations and genai-optimizations become jobs of AI Launchpad's Optimizations; other scenarios are ML executions */
   const SC_JOB = { 'genai-evaluations': 'evaluation', 'genai-optimizations': 'optimization' };
   const mAt = s => String(s || '').trim().replace(/^openai\//, '').replace(/--(?=[^-]+$)/, '@').replace(/:/, '@').replace(/-(\d{4}-\d{2}-\d{2})$/, '@$1');
+  // the parameter variableMapping: a JSON dictionary "<prefix>/<variable>": "data/<column>" (evaluation) or "<variable>": "<column>" (optimization)
+  function varMap(p) {
+    if (!p || /^none$/i.test(String(p).trim())) return { list: [] }; let o; try { o = typeof p === 'string' ? JSON.parse(p) : p; } catch (e) { return { e: `variableMapping must be JSON: ${e.message}` }; }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return { e: 'variableMapping must be a JSON object' };
+    return { list: Object.entries(o).map(([k, v]) => { const i = k.indexOf('/'); return { pre: i < 0 ? '' : k.slice(0, i), name: k.slice(i + 1), src: String(v) }; }) };
+  }
   function jobCfg(kind, c, rg) {
     const P = c.params || {}; const art = (c.artifacts || {})[kind === 'evaluation' ? 'datasetFolder' : 'prompt-data'] || Object.values(c.artifacts || {})[0];
     if (kind === 'evaluation') {
@@ -396,11 +417,13 @@
       const t = P.promptTemplate ? (ai().templates || []).find(x => x.id === P.promptTemplate || `${x.scenario}/${x.name}:${x.version}` === P.promptTemplate || `${x.name}:${x.version}` === P.promptTemplate) : null;
       if (P.promptTemplate && !t) return { e: `Prompt template ${P.promptTemplate} not found in the prompt registry` };
       if (!t && !ocs.length) return { e: 'Set the parameter promptTemplate (with models) or orchestrationRegistryIds' };
-      const ms = LP.op.metrics(); const metrics = String(P.metrics || '').split(',').map(x => x.trim()).filter(Boolean).map(x => (ms.find(m => m.id === x) || {}).name || x);
+      const ms = LP.op.metrics(); const metrics = String(P.metrics || '').split(',').map(x => x.trim()).filter(Boolean).map(x => { const m = ms.find(y => y.id === x); return m ? LP.op.metKey(m) : x; });
       if (!metrics.length) return { e: 'Set the parameter metrics: a comma-separated list such as "BLEU,Pointwise Correctness"' };
       const models = String(P.models || '').split(',').map(mAt).filter(Boolean);
       if (t && !models.length) return { e: 'Set the parameter models, for example "gpt-4o:2024-08-06"' };
-      return { cfg: { mode: ocs.length ? 'oc' : 'pm', tpl: t ? t.name : '', tplVersion: t ? t.version : '', models: ocs.length ? [] : models, ocs, ds: art, ftype: td.type || 'csv', file: td.path || '', samples: P.testRowCount || '', reps: +P.repetitions || 1, metrics, maps: [], tags: [] } };
+      const vm = varMap(P.variableMapping); if (vm.e) return vm; if (vm.list.some(m => !m.pre || !/^data\//.test(m.src))) return { e: 'variableMapping needs prefixes, for example {"prompt/question": "data/topic", "all_metrics/reference": "data/answer"}' };
+      return { cfg: { mode: ocs.length ? 'oc' : 'pm', tpl: t ? t.name : '', tplVersion: t ? t.version : '', models: ocs.length ? [] : models, ocs, ds: art, ftype: td.type || 'csv', file: td.path || '', samples: +P.testRowCount > 0 ? P.testRowCount : '', reps: +P.repetitions || 1, metrics,
+        maps: vm.list.map(m => ({ tv: m.pre, tn: m.name, ds: 'data', da: m.src.replace(/^data\//, '') })), tags: [] } };
     }
     const bp = /^(?:([^/]+)\/)?([^:]+):?(.*)$/.exec(String(P.basePrompt || '')); if (!bp) return { e: 'Set the parameter basePrompt: <scenario>/<name>:<version>' };
     const t = (ai().templates || []).find(x => x.name === bp[2] && (!bp[3] || x.version === bp[3])); if (!t) return { e: `Base prompt ${P.basePrompt} not found in the prompt registry` };
@@ -408,12 +431,13 @@
     const maps = String(P.targetPromptMapping || '').split(',').filter(x => x.includes('=')).map(x => { const [k, v] = x.split('='); const [name, version] = v.split(':'); return { target: mAt(k), name: name.trim(), version: (version || '0.0.1').trim() }; });
     // the metric: a system metric by name, or a custom metric by customMetricId (optimizationMetric "custom" or left out)
     const none = v => !v || /^none$/i.test(String(v).trim());
-    let metric = String(P.optimizationMetric || '').trim(); let customId = '';
+    let metric = String(P.optimizationMetric || '').trim().replace(/^LLMaaJ:Sem_Sim_1(?:0)?$/, 'Semantic Similarity'); let customId = '';
     if (!none(P.customMetricId)) { const cm = LP.op.op().metrics.find(x => x.id === String(P.customMetricId).trim() && (!x.rg || x.rg === rg)); if (!cm) return { e: `Custom metric ${P.customMetricId} not found: create it with POST /v2/lm/evaluationMetrics and use the returned id` };
       if (metric && !/^custom$/i.test(metric) && metric !== cm.name) return { e: `Set optimizationMetric to "custom" (or leave it out) when you set customMetricId` }; metric = cm.name; customId = cm.id; }
     else if (/^custom$/i.test(metric)) return { e: 'optimizationMetric is "custom": set customMetricId to the id of your metric (GET /v2/lm/evaluationMetrics)' };
     const file = String(P.trainDataset || P.dataset || '').trim(); const testFile = none(P.testDataset) ? '' : String(P.testDataset).trim();
-    return { cfg: { tpl: t.name, tplVersion: t.version, origin: mAt(P.baseModel) || null, targets, ds: art, file, testFile, metric: metric || 'JSON_Match', customId, maps, fewshot: /^true$/i.test(String(P.includeFewShotExamples || '')) } };
+    const vm = varMap(P.variableMapping); if (vm.e) return vm; if (vm.list.some(m => m.pre)) return { e: 'variableMapping of an optimization has no prefixes, for example {"user_query": "input_text"}' };
+    return { cfg: { tpl: t.name, tplVersion: t.version, origin: mAt(P.baseModel) || null, targets, ds: art, file, testFile, metric: metric || 'JSON_Match', customId, maps, varMaps: vm.list.map(m => ({ tn: m.name, da: m.src })), proto: /^true$/i.test(String(P.prototypeMode || '')), fewshot: /^true$/i.test(String(P.includeFewShotExamples || '')) } };
   }
   const exOut = j => { const c = ai().configs.find(x => x.id === j.configId) || {}; const outs = (j.outIds || []).map(id => LP.op.artById(id)).filter(Boolean);
     return { id: j.id, configurationId: j.configId || '', configurationName: c.name || j.conf, scenarioId: c.scenario || (j.kind === 'evaluation' ? 'genai-evaluations' : 'genai-optimizations'), executableId: c.executable || '', targetStatus: j.target || 'COMPLETED', status: j.status,
@@ -465,7 +489,7 @@
     const ts = r => r.changed || r.created;
     return [200, { count: runs.length, resources: runs.map(r => ({ executionId: r.jobId,
       metrics: Object.entries(r.num || {}).map(([name, value]) => ({ name, value, timestamp: ts(r), step: 0, labels: [] }))
-        .concat(...Object.entries(r.cat || {}).map(([nm, c]) => c.map((k, i) => ({ name: `${nm}/${i + 1}/count`, value: k, timestamp: ts(r), step: 0, labels: [] })).concat([{ name: `${nm}/mode`, value: Math.max(...c), timestamp: ts(r), step: 0, labels: [{ name: 'evaluation.ai.sap.com/mode_category', value: String(c.indexOf(Math.max(...c)) + 1) }] }])))
+        .concat(...Object.entries(r.cat || {}).map(([nm, c]) => { const st = i => ((r.cats || {})[nm] || [])[i] ?? String(i + 1); return c.map((k, i) => ({ name: `${nm}/${st(i)}/count`, value: k, timestamp: ts(r), step: 0, labels: [] })).concat([{ name: `${nm}/mode`, value: Math.max(...c), timestamp: ts(r), step: 0, labels: [{ name: 'evaluation.ai.sap.com/mode_category', value: st(c.indexOf(Math.max(...c))) }] }]); }))
         .concat(Object.entries(r.agg || {}).map(([name, value]) => ({ name, value, timestamp: ts(r), step: 0, labels: [] })))
         .concat(r.opt && r.opt.target ? [{ name: `${r.opt.metric}/before`, value: r.opt.before, timestamp: ts(r), step: 0, labels: [] }, { name: `${r.opt.metric}/after`, value: r.opt.after, timestamp: ts(r), step: 1, labels: [] }] : []),
       tags: r.tags.map(t => ({ name: t.k, value: t.v })).concat([{ name: 'evaluation.ai.sap.com/run-name', value: r.name }]), customInfo: [] })) }];
@@ -478,12 +502,16 @@
     const all = LP.op.op().metrics.filter(m => !m.rg || m.rg === rg);
     if (!seg[3] && method === 'GET') return [200, { count: all.length, resources: all.map(out) }];
     if (!seg[3] && method === 'POST') {
-      for (const f of ['scenario', 'name', 'version', 'evaluationMethod', 'metricType']) if (!body[f]) return err(400, `${f} is required`);
+      for (const f of ['scenario', 'name', 'version', 'evaluationMethod']) if (!body[f]) return err(400, `${f} is required`);
+      if (String(body.name).length > 120 || /\//.test(body.name)) return err(400, 'name must have 1 to 120 characters and no forward slashes'); if (String(body.version).length > 10) return err(400, 'version must have 1 to 10 characters'); if (String(body.description || '').length > 512) return err(400, 'description must have at most 512 characters');
+      if (all.filter(m => !m.system).length >= 50) return err(400, 'The tenant has the maximum of 50 custom metrics (all versions count)');
       if (all.some(m => m.scenario === body.scenario && m.name === body.name && m.version === body.version)) return err(409, `Metric ${body.scenario}/${body.name} version ${body.version} already exists`);
-      const pc = ((body.spec || {}).configuration || {}).promptConfiguration || body.promptConfiguration || {};
-      const m = { id: guid(), name: body.name, version: body.version, scenario: body.scenario, method: /computed/i.test(body.evaluationMethod) ? 'Computed' : 'LLM-as-a-judge', ref: false, vars: [], desc: body.description || '', kind: (k => /categ/i.test(k) ? 'cat' : /bool/i.test(k) ? 'bool' : 'num')(((body.spec || {}).outputType) || body.metricType), exp: false, system: false, managedBy: 'imperative', rg, created: nowIso(),
-        def: { task: pc.evaluationTask || '', definition: pc.definition || '', criteria: pc.criteria || '', rubric: (pc.ratingRubric || []).map(x => ({ rating: x.rating, rule: x.rule })), steps: pc.evaluationSteps || [], examples: [], type: 'structured', outType: 'numeric' }, model: ((body.spec || {}).configuration || {}).modelConfiguration || null };
-      LP.op.op().metrics.push(m); save(); if (window.PR) PR.emit('eval-metric', { via: AIC._via, name: m.name }); return [201, { id: m.id, message: 'Metric created' }];
+      const pc = ((body.spec || {}).configuration || {}).promptConfiguration || body.promptConfiguration || {}; const props = [].concat(body.includeProperties || pc.includeProperties || []); const rub = pc.ratingRubric || [];
+      // numbers or ratings: from the output type, else from the rubric (metricType is deprecated in the current API and optional)
+      const kindOf = k => /categ/i.test(k) ? 'cat' : /bool/i.test(k) ? 'bool' : /num/i.test(k) ? 'num' : rub.length && rub.length <= 10 ? 'cat' : 'num';
+      const m = { id: guid(), name: body.name, version: body.version, scenario: body.scenario, method: /computed/i.test(body.evaluationMethod) ? 'Computed' : 'LLM-as-a-judge', ref: props.includes('reference'), vars: props.filter(x => x === 'reference'), desc: body.description || '', kind: kindOf(`${(body.spec || {}).outputType || body.metricType || ''}`), exp: false, system: false, managedBy: 'imperative', rg, created: nowIso(),
+        def: { task: pc.evaluationTask || '', definition: pc.definition || '', criteria: pc.criteria || '', rubric: rub.map(x => ({ rating: x.rating, rule: x.rule })), steps: pc.evaluationSteps || [], examples: pc.examples || [], props: ['prompt', 'response'].concat(props.filter(x => x !== 'prompt')), type: 'structured', outType: 'numeric' }, model: ((body.spec || {}).configuration || {}).modelConfiguration || null };
+      LP.op.op().metrics.push(m); save(); if (window.PR) PR.emit('eval-metric', { via: AIC._via, name: m.name }); return [201, { message: 'Metric created', id: m.id, scenario: m.scenario, name: m.name, version: m.version }];
     }
     const m = all.find(x => x.id === seg[3]); if (!m) return err(404, `Metric ${seg[3]} not found`);
     if (method === 'GET') return [200, out(m)];
@@ -733,7 +761,7 @@
       if (n.g.input.some(k => vals[k] == null)) return fail(400, 'Grounding Module', `Missing value for grounding input ${n.g.input.find(k => vals[k] == null)}`);
       const found = AIC.ground(qtext, n.g.filters, rg); chunks = found.flatMap(x => x.chunks);
       vals[n.g.output] = AIC.groundText(found, n.g.meta);
-      AIC.lastGround = { q: qtext, n: chunks.length, docs: [...new Set(chunks.map(c => c.doc))] };
+      if (!AIC._quiet) AIC.lastGround = { q: qtext, n: chunks.length, docs: [...new Set(chunks.map(c => c.doc))] };
       inter.grounding = { message: 'grounding result', data: { grounding_query: 'grounding call', grounding_result: vals[n.g.output] } };
     }
     const miss = o.vars ? o.vars(J(n.tmpl)).filter(k => vals[k] == null) : [];
@@ -759,7 +787,9 @@
     if (fi) { const r = o.filter(msgs.map(m => m.content).join('\n'), fi, 'input'); if (r.blocked) { inter.input_filtering = { message: 'Prompt filtered due to safety violations. Please modify the prompt and try again.', data: { [r.blocked.by]: r.blocked.cats } }; return fail(400, 'Filtering Module - Input Filter', 'Prompt filtered due to safety violations. Please modify the prompt and try again.'); }
       inter.input_filtering = { message: 'Input filter passed successfully.', data: { azure_content_safety: r.az } }; }
     // the model
-    const sys = msgs.filter(m => m.role === 'system').map(m => m.content).join('\n'); let li = -1; msgs.forEach((m, i) => { if (m.role === 'user') li = i; });
+    // a prompt without a user message: the model answers its last message
+    let li = -1; msgs.forEach((m, i) => { if (m.role === 'user') li = i; }); if (li < 0 && msgs.length && msgs[msgs.length - 1].role === 'system') li = msgs.length - 1;
+    const sys = msgs.filter((m, i) => m.role === 'system' && i !== li).map(m => m.content).join('\n');
     const prompt = li >= 0 ? msgs[li].content : ''; const history = msgs.filter((m, i) => i !== li && m.role !== 'system');
     const bad = FakeLLM.strictErrs(n.tools, n.rf && n.rf.json_schema, n.model); if (bad) return fail(400, 'LLM Module', bad);
     let text; let calls = null; const rawAll = (n.hist || []).concat(n.tmpl || []); const lastRaw = rawAll[rawAll.length - 1] || {};
@@ -776,7 +806,7 @@
       else if (n.g && chunks.length && o.vars(J(n.tmpl)).includes(n.g.output)) { const c = chunks[0]; text = `According to the provided context, ${c.text.replace(/^Section [\d.]+(?: [A-Za-z ]+)?:\s*/, '')}${AIC.groundCite(c, n.g.meta, J(n.tmpl))}${chunks.length > 1 ? `\n\nRelated: ${chunks[1].text}${AIC.groundCite(chunks[1], n.g.meta, J(n.tmpl))}` : ''}`; }
       else if (n.g && !chunks.length) text = honestIn(J(n.tmpl)) ? DONT : 'The provided context does not contain information about this request.';
       else if (omedia.length && FakeLLM.media(omedia, prompt, n.model)) text = FakeLLM.media(omedia, prompt, n.model);
-      else text = AIC.rag(prompt, sys) || FakeLLM.reply(prompt, { model: (mod || {}).key || n.model, system: sys, history }).text;
+      else text = AIC.rag(prompt, sys) || FakeLLM.reply(prompt, { model: (mod || {}).key || n.model, system: sys, history, fmt: !!AIC._quiet }).text;
     }
     const cap = n.params.max_tokens ?? n.params.max_completion_tokens; let finish = calls ? 'tool_calls' : 'stop';
     if (text && cap != null && cap < Math.round(text.length / 4)) { text = text.slice(0, Math.max(4, cap * 4)); finish = 'length'; }
@@ -789,7 +819,7 @@
     const ptoks = Math.max(1, Math.round(J(msgs).length / 4)); const ctoks = Math.max(1, Math.round((text || '').length / 4));
     const llm = { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mod ? mod.id : n.model, system_fingerprint: 'fp_' + uid(), choices: [{ index: 0, message: msg, finish_reason: finish }], usage: { completion_tokens: ctoks, prompt_tokens: ptoks, total_tokens: ptoks + ctoks } };
     inter.llm = llm;
-    if (window.PR) PR.emit('orch-api', { ...(extra || {}), tpl: n.ref ? refName(n.ref) : '', answer: String(text || '').slice(0, 600), calls: (calls || []).map(c => (c.function || {}).name), via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, gr: n.g ? AIC.groundEvt(n.g.filters, n.g.meta, chunks) : null, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });
+    if (window.PR && !AIC._quiet) PR.emit('orch-api', { ...(extra || {}), tpl: n.ref ? refName(n.ref) : '', answer: String(text || '').slice(0, 600), calls: (calls || []).map(c => (c.function || {}).name), via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, gr: n.g ? AIC.groundEvt(n.g.filters, n.g.meta, chunks) : null, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });
     return v === 1 ? [200, { request_id: rid, module_results: inter, orchestration_result: llm }] : [200, { request_id: rid, intermediate_results: inter, final_result: llm }];
   };
 })();

@@ -20,7 +20,14 @@
   const jobById = id => op().jobs.find(j => j.id === id);
   const artById = id => op().artifacts.find(x => x.id === id);
   const metById = id => op().metrics.find(m => m.id === id);
-  const metByName = (n, v) => metrics().find(m => m.name === n && (!v || m.version === v));
+  // a metric by its name or by "name:version"; without a version the newest one. sc: the scenario, because both have a BLEU and a ROUGE
+  const verNum = v => String(v).split('.').reduce((p, x) => p * 1000 + (+x || 0), 0);
+  const metByName = (n, v, sc) => {
+    const x = /^(.+):(\d+\.\d+\.\d+)$/.exec(String(n || '')); if (x && !v) { n = x[1]; v = x[2]; }
+    const l = metrics().filter(m => m.name === n && (!v || m.version === v)).sort((a, b) => verNum(b.version) - verNum(a.version)); return l.find(m => m.scenario === (sc || SC_E)) || l[0];
+  };
+  // how a job names a metric: with the version when the custom metric has several
+  const metKey = m => !m.system && metrics().filter(x => x.name === m.name && x.scenario === m.scenario).length > 1 ? `${m.name}:${m.version}` : m.name;
   const OF = () => U.op = U.op || { sel: [], open: {}, rf: { name: '', tk: '', tv: '' }, af: { type: 'dataset', scen: '' }, aq: '', jf: { status: '', id: '' }, jsel: [], mf: { scen: '', llm: false, comp: false, imp: false, sys: false, hide: false }, mq: '', cmp: null, jtab: 'overview', jcol: false, rcat: {} };
   const dt = iso => iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '-';
   const hid = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
@@ -32,12 +39,12 @@
   const CR = [{ label: 'Generative AI', href: L('models') }, { label: 'Optimizations', href: L('optimizations') }];
 
   /* ---------- system-defined metric evaluators (tutorial table "Computed Metrics" / "model-as-a-judge metrics", wizard screenshots) ---------- */
-  const RUB = (a, b, c, d, e) => [[5, a], [4, b], [3, c], [2, d], [1, e]].map(([rating, rule]) => ({ rating, rule }));
+  const RUB = (...rules) => rules.map((rule, i) => ({ rating: rules.length - i, rule })); // the best rating first
   const SYS = [
     ['BERT Score', '1.0.0', SC_E, 'Computed', true, ['reference'], 'BERTScore compares the response with the reference using contextual embeddings from a BERT model and reports precision, recall and F1. It rewards answers that mean the same thing even with different words.', 'num'],
     ['BLEU', '1.0.0', SC_E, 'Computed', true, ['reference'], 'BLEU (Bilingual Evaluation Understudy) evaluates machine-translated text quality by calculating n-gram precision between candidate and reference texts, with a brevity penalty for candidates that are shorter than the reference.', 'num'],
     ['ROUGE', '1.0.0', SC_E, 'Computed', true, ['reference'], 'ROUGE (Recall-Oriented Understudy for Gisting Evaluation) is a set of metrics for evaluating summarization and machine translation. It measures the overlap of n-grams and of the longest common subsequence between the response and the reference.', 'num'],
-    ['JSON Schema Match', '1.0.0', SC_E, 'Computed', true, ['reference'], 'Validates the LLM-generated response against a predefined JSON schema and returns a boolean result.', 'bool'],
+    ['JSON Schema Match', '1.0.0', SC_E, 'Computed', false, ['json_schema'], 'Validates the LLM-generated response against a predefined JSON schema and returns a boolean result.', 'bool'],
     ['Content Filter on Input', '1.0.0', SC_E, 'Computed', false, [], 'Boolean indicating whether the input content filter was invoked.', 'bool'],
     ['Content Filter on Output', '1.0.0', SC_E, 'Computed', false, [], 'Boolean indicating whether the output content filter was invoked.', 'bool'],
     ['Exact Match', '1.0.0', SC_E, 'Computed', true, ['reference'], 'Boolean indicating whether the output exactly matches the reference.', 'bool'],
@@ -50,24 +57,34 @@
       { task: 'You are an expert evaluator. Rate how relevant the AI response is to the user prompt.', definition: 'A relevant response addresses the question that was asked and stays on topic.', criteria: 'Does the response answer the question? Does it contain off-topic content?', rubric: RUB('Fully relevant.', 'Relevant with small digressions.', 'Partly relevant.', 'Mostly off topic.', 'Not relevant at all.'), props: ['prompt', 'response'] }],
     ['Pointwise Conciseness', '1.0.0', SC_E, 'LLM-as-a-judge', false, [], "Measures whether the model's response is a short and concise answer to the user prompt, without repetition or unnecessary detail. Scores range from 1 to 5.", 'cat', true,
       { task: 'You are an expert evaluator. Rate how concise the AI response is.', definition: 'A concise response gives the needed information in as few words as possible.', criteria: 'Repetition, filler sentences and unrequested detail lower the rating.', rubric: RUB('Very concise.', 'Concise with a little extra text.', 'Some unnecessary content.', 'Wordy.', 'Very wordy and repetitive.'), props: ['prompt', 'response'] }],
-    ['Pointwise RAG Groundedness', '1.0.0', SC_E, 'LLM-as-a-judge', false, ['context'], 'Measures whether every statement in the response is supported by the retrieved context of a grounding (RAG) scenario. Scores range from 1 to 5.', 'cat', true,
-      { task: 'Rate whether the response is supported by the retrieved context.', definition: 'A grounded response only states what the context supports.', criteria: 'Statements without support in the context lower the rating.', rubric: RUB('Fully grounded.', 'Almost fully grounded.', 'Partly grounded.', 'Mostly unsupported.', 'Not grounded.'), props: ['prompt', 'response', 'context'] }],
-    ['Pointwise RAG Context Relevance', '1.0.0', SC_E, 'LLM-as-a-judge', false, ['context'], 'Measures whether the retrieved context is relevant to the user question, which tells you how good the retrieval step of a grounding scenario is. Scores range from 1 to 5.', 'cat', true,
-      { task: 'Rate how relevant the retrieved context is for the question.', definition: 'Relevant context contains the information needed to answer.', criteria: 'Irrelevant chunks lower the rating.', rubric: RUB('Fully relevant.', 'Mostly relevant.', 'Partly relevant.', 'Mostly irrelevant.', 'Irrelevant.'), props: ['prompt', 'context'] }],
-    ['Pointwise RAG Context Precision', '1.0.0', SC_E, 'LLM-as-a-judge', true, ['context', 'reference'], 'Measures whether the chunks that contain the reference answer are ranked at the top of the retrieved context. Scores range from 1 to 5.', 'cat', true,
-      { task: 'Rate whether the useful chunks are at the top of the retrieved context.', definition: 'Precise retrieval ranks the chunks with the answer first.', criteria: 'Useful chunks that come late lower the rating.', rubric: RUB('Useful chunks first.', 'Mostly first.', 'Mixed.', 'Mostly late.', 'No useful chunks.'), props: ['prompt', 'context', 'reference'] }],
+    ['Pointwise RAG Groundedness', '1.0.0', SC_E, 'LLM-as-a-judge', false, ['context'], 'Measures whether every statement in the response is supported by the retrieved context of a grounding (RAG) scenario. Scores range from 1 to 3.', 'cat', false,
+      { task: 'Rate whether the response is supported by the retrieved context.', definition: 'A grounded response only states what the context supports.', criteria: 'Statements without support in the context lower the rating.', rubric: RUB('Every statement is supported by the context.', 'Some statements are supported, others are not.', 'The response is not supported by the context.'), props: ['prompt', 'response', 'context'] }, [1, 2, 3]],
+    ['Pointwise RAG Context Relevance', '1.0.0', SC_E, 'LLM-as-a-judge', false, ['context'], 'Measures whether the retrieved context is relevant to the user question, which tells you how good the retrieval step of a grounding scenario is. Scores range from 1 to 3.', 'cat', false,
+      { task: 'Rate how relevant the retrieved context is for the question.', definition: 'Relevant context contains the information needed to answer.', criteria: 'Irrelevant chunks lower the rating.', rubric: RUB('The context addresses the question directly.', 'The context is related to the question, but does not answer it fully.', 'The context has nothing to do with the question.'), props: ['prompt', 'context'] }, [1, 2, 3]],
+    ['Pointwise RAG Context Precision', '1.0.0', SC_E, 'LLM-as-a-judge', true, ['context', 'reference'], 'Measures how much of the retrieved context is relevant and useful for the question and its reference answer. Scores range from 1 to 3.', 'cat', true,
+      { task: 'Rate how much of the retrieved context is useful for the answer.', definition: 'Precise retrieval returns the chunks with the answer and few others.', criteria: 'Useful chunks that come late and chunks without use lower the rating.', rubric: RUB('Most of the context is useful, and the useful part comes first.', 'Useful and useless parts are mixed.', 'Hardly anything in the context is useful.'), props: ['prompt', 'context', 'reference'] }, [1, 2, 3]],
     ['Pointwise RAG Completeness', '1.0.0', SC_E, 'LLM-as-a-judge', true, ['context', 'reference'], 'Measures whether the response uses all the information from the retrieved context that the reference answer needs. Scores range from 1 to 5.', 'cat', true,
       { task: 'Rate whether the response covers everything the reference needs from the context.', definition: 'A complete response leaves out nothing relevant from the context.', criteria: 'Each missing point lowers the rating.', rubric: RUB('Complete.', 'One small point missing.', 'Some points missing.', 'Most points missing.', 'Nothing relevant used.'), props: ['prompt', 'response', 'context', 'reference'] }],
     ['Semantic Similarity', '1.0.1', SC_O, 'LLM-as-a-judge', true, ['reference'], 'This metric uses an LLM-as-a-judge to evaluate the semantic similarity of the model response relative target golden response. The score is between 0 and 1, where 1 means the response has the same meaning as the golden response.', 'num', false,
       { task: 'Rate how similar in meaning the response is to the golden response.', definition: 'Two texts are similar when they state the same facts and intent, whatever the wording.', criteria: 'Differences in facts or intent lower the score; differences in wording do not.', rubric: RUB('Same meaning.', 'Nearly the same meaning.', 'Partly the same.', 'Mostly different.', 'Unrelated.'), props: ['response', 'reference'] }],
     ['JSON_Match', '1.0.0', SC_O, 'Computed', true, ['reference'], "This metric determines if the LLM's JSON output matches the golden JSON output.", 'num'],
+    ['FC:ExactMatch', '1.0.0', SC_O, 'Computed', true, ['reference'], 'Exact match for function calling: the tool calls of the response must have the same names and arguments as those of the golden response.', 'bool'],
+    ['BLEU', '1.0.0', SC_O, 'Computed', true, ['reference'], 'Precision of the n-grams of the response compared with the golden response, from 0 to 1. Higher values mean more similar wording.', 'num'],
+    ['ROUGE', '1.0.0', SC_O, 'Computed', true, ['reference'], 'Overlap of word sequences between the response and the golden response, for summaries and translations. Upper and lower case make no difference.', 'num'],
+    ['METEOR', '1.0.0', SC_O, 'Computed', true, ['reference'], 'Precision and recall with word stems and synonyms, so a paraphrase scores higher than with BLEU. Useful for languages with many word forms.', 'num'],
+    ['EXACT_MATCH', '1.0.0', SC_O, 'Computed', true, ['reference'], 'Boolean indicating whether the output exactly matches the golden response.', 'bool'],
   ];
-  const sysMetric = r => ({ id: guid(), name: r[0], version: r[1], scenario: r[2], method: r[3], ref: r[4], vars: r[5], desc: r[6], kind: r[7], exp: !!r[8], system: true, managedBy: 'imperative', rg: null,
-    created: '2026-08-14T09:00:00.000Z', def: r[9] ? Object.assign({ steps: [], examples: [], outType: 'numeric' }, r[9]) : null, model: r[9] ? JSON.parse(JSON.stringify(JUDGE)) : null });
+  const sysMetric = r => Object.assign({ id: guid(), name: r[0], version: r[1], scenario: r[2], method: r[3], ref: r[4], vars: r[5], desc: r[6], kind: r[7], exp: !!r[8], system: true, managedBy: 'imperative', rg: null,
+    created: '2026-08-14T09:00:00.000Z', def: r[9] ? Object.assign({ steps: [], examples: [], outType: 'numeric' }, r[9]) : null, model: r[9] ? JSON.parse(JSON.stringify(JUDGE)) : null }, r[10] ? { scale: r[10] } : {});
+  // system metrics that changed or came later reach data saved with an older MyBTP: the ids stay, custom metrics are not touched
+  function renewMetrics(a) {
+    SYS.map(sysMetric).forEach(m => { const old = a.op.metrics.find(x => x.system && x.name === m.name && x.scenario === m.scenario); if (old) Object.assign(old, m, { id: old.id }); else a.op.metrics.push(m); });
+  }
 
   /* ---------- seed data: datasets, one completed evaluation job with three runs, a grounding evaluation, a prompt optimization and a failed job ---------- */
   function seed(a) {
-    if ((a._opv || 0) >= 1) return;
+    if (a._opv === 1 && a.op) { renewMetrics(a); a._opv = 2; }
+    if ((a._opv || 0) >= 2) return;
     const prev = a.op; /* things made through the API before the first visit stay */
     a.op = { artifacts: [], metrics: SYS.map(sysMetric), jobs: [], runs: [] };
     const o = a.op; const at = (d, h, m, s) => { const x = new Date(); x.setDate(x.getDate() - d); x.setHours(h, m, s || 0, 0); return x.toISOString(); };
@@ -94,7 +111,7 @@
     const dj = mkJob('evaluation', { mode: 'pm', tpl: 'email-reply', tplVersion: '1.1.0', models: ['gpt-4o-mini@2024-07-18'], ds: evalData.id, ftype: 'json', file: 'testdata/tickets.json', samples: 10, reps: 1, metrics: ['politeness_judge'], maps: [], tags: [] }, at(0, 8, 3, 55), 'grounding');
     failJob(dj, at(0, 8, 4, 31));
     if (prev) ['artifacts', 'metrics', 'jobs', 'runs'].forEach(k => { (prev[k] || []).forEach(x => { if (!a.op[k].some(y => y.id === x.id)) a.op[k].push(x); }); });
-    a._opv = 1;
+    a._opv = 2;
   }
   LP.hooks.push(seed);
 
@@ -116,8 +133,9 @@
     const params = j.kind === 'evaluation' ? Object.assign({ testDataset: JSON.stringify({ path: c.file, type: c.ftype || 'csv' }), metrics: (c.metrics || []).join(','), repetitions: String(c.reps || 1), testRowCount: String(c.samples || -1) },
       c.mode === 'oc' ? { orchestrationRegistryIds: (c.ocs || []).map(k => { const x = (ai().orchCfgs || []).find(y => `${y.name}@${y.version}` === k); return x ? x.cid || x.revs[x.revs.length - 1].id : k; }).join(',') } : { promptTemplate: tref(tpl), models: (c.models || []).map(mTag).join(',') },
       dep ? { orchestrationDeploymentURL: `${conn.url || ''}/v2/inference/deployments/${dep.id}` } : {}, (c.maps || []).length ? { variableMapping: JSON.stringify(Object.fromEntries(c.maps.map(x => [`${x.tv}/${x.tn}`, `data/${x.da}`]))) } : {})
-      : Object.assign({ basePrompt: tref(tpl), targetModels: (c.targets || []).map(mTag).join(','), optimizationMetric: c.metric || 'JSON_Match', trainDataset: c.file || '', includeFewShotExamples: String(!!c.fewshot),
-        targetPromptMapping: (c.maps || []).map(x => `${mTag(x.target)}=${x.name}:${x.version}`).join(',') }, c.origin ? { baseModel: mTag(c.origin) } : {});
+      : Object.assign({ basePrompt: tref(tpl), targetModels: (c.targets || []).map(mTag).join(','), includeFewShotExamples: String(!!c.fewshot),
+        targetPromptMapping: (c.maps || []).map(x => `${mTag(x.target)}=${x.name}:${x.version}`).join(',') }, c.testFile ? { trainDataset: c.file || '', testDataset: c.testFile } : { dataset: c.file || '' }, (m => m && !m.system ? { customMetricId: m.id } : { optimizationMetric: c.metric || 'JSON_Match' })(metByName(c.metric, null, SC_O)),
+        c.origin ? { baseModel: mTag(c.origin) } : {}, (c.varMaps || []).length ? { variableMapping: JSON.stringify(Object.fromEntries(c.varMaps.map(x => [x.tn, x.da]))) } : {});
     const cfg = { id: guid(), name: j.kind === 'evaluation' ? 'genai-evaluation_autogenerated' : 'genai-optimizations_autogenerated', rg: j.rg, scenario: EXEC[j.kind][0], executable: j.kind === 'evaluation' ? 'genai-evaluations-simplified' : 'genai-optimizations', version: EXEC[j.kind][1],
       params, artifacts: { [j.kind === 'evaluation' ? 'datasetFolder' : 'prompt-data']: c.ds }, created: j.created, auto: true };
     ai().configs.push(cfg); j.configId = cfg.id; j.conf = cfg.name; return cfg.id;
@@ -126,13 +144,17 @@
     const c = j.cfg; const ds = artById(c.ds); const f = ds && (ds.files || []).find(x => x.path === c.file);
     if (!ds) return 'Input artifact not found. It may have been deleted.';
     if (!f) return `FileNotFoundError: ${ds.url.replace(/\/$/, '')}/${c.file} does not exist in the object store.`;
-    if (j.kind === 'evaluation' && f.type !== c.ftype) return `ValueError: ${c.file} is not a valid ${c.ftype.toUpperCase()} file.`;
-    if (j.kind === 'optimization' && (f.rows < 25 || f.rows > 200)) return `ValueError: the dataset must contain between 25 and 200 examples; ${c.file} contains ${f.rows}.`;
-    if (j.kind === 'optimization' && c.testFile && !(ds.files || []).some(x => x.path === c.testFile)) return `FileNotFoundError: ${ds.url.replace(/\/$/, '')}/${c.testFile} does not exist in the object store.`;
-    const need = (j.kind === 'evaluation' ? c.metrics : [c.metric]).map(n => metByName(n)).filter(m => m && m.ref);
-    const refMap = j.kind === 'evaluation' && (c.maps || []).find(m => m.tv === 'metric' && m.tn === 'reference' && f.cols.includes(m.da));
-    if (need.length && !f.cols.includes('reference') && !refMap && !(j.kind === 'optimization' && f.cols.includes('answer'))) return `KeyError: 'reference'. ${need.map(m => m.name).join(', ')} need a reference column in the dataset.`;
-    return '';
+    if (j.kind === 'evaluation' && f.type !== c.ftype && !(f.type === 'jsonl' && c.ftype === 'json')) return `ValueError: ${c.file} is not a valid ${c.ftype.toUpperCase()} file.`;
+    const opt = j.kind === 'optimization'; const min = c.proto ? 3 : 25; const tf = c.testFile && (ds.files || []).find(x => x.path === c.testFile);
+    if (opt && c.ftype && (f.type === 'csv') !== (c.ftype === 'csv')) return `ValueError: ${c.file} is not a valid ${c.ftype.toUpperCase()} file.`;
+    if (opt && (f.rows < min || f.rows > 200)) return `ValueError: the dataset must contain between ${min} and 200 examples; ${c.file} contains ${f.rows}.`;
+    if (opt && c.testFile && !tf) return `FileNotFoundError: ${ds.url.replace(/\/$/, '')}/${c.testFile} does not exist in the object store.`;
+    if (tf && !tf.rows) return `ValueError: the test dataset ${c.testFile} has no examples.`; if (opt && tf && f.rows + tf.rows > 200) return `ValueError: train and test dataset together must contain at most 200 examples; they contain ${f.rows + tf.rows}.`;
+    // the reference column: "reference" ("answer" in an optimization), or the one that a variable mapping names for the metric
+    const col = m => LP.ev ? LP.ev.metricCol(c, m, 'reference') : 'reference';
+    const lack = (opt ? [c.metric] : c.metrics).map(n => metByName(n, null, opt ? SC_O : SC_E)).filter(m => m && m.ref && (opt ? !f.cols.includes('reference') && !f.cols.includes('answer') : !f.cols.includes(col(m))));
+    if (lack.length) return `KeyError: 'reference'. ${lack.map(m => m.name).join(', ')} need a reference column in the dataset.`;
+    return LP.ev ? LP.ev.check(j) : '';
   }
   function log(j, t, line) { j.logs.push({ t, line }); }
   function startJob(j, t) {
@@ -149,8 +171,8 @@
   }
   function finishJob(j, t) {
     if (!j.started) startJob(j, j.submitted);
-    if (j.err || checkJob(j)) { failJob(j, t); return; }
-    (j.kind === 'evaluation' ? evalRuns : optRuns)(j, t);
+    j.err = j.err || checkJob(j) || (j.kind === 'evaluation' ? evalRuns : optRuns)(j, t);
+    if (j.err) { failJob(j, t); return; }
     log(j, t, `Uploading output artifacts`); log(j, t, 'Execution completed successfully.');
     j.status = 'COMPLETED'; j.finished = t; j.changed = t; j.msgs.push({ t, status: 'COMPLETED', sev: 'Info', msg: 'Execution completed successfully.' });
   }
@@ -174,50 +196,60 @@
     return { num, cat };
   }
   const tagsFor = (j, key, extra) => [{ k: 'evaluation.ai.sap.com/child-of', v: j.id }, { k: 'evaluation.ai.sap.com/scenario-name', v: EXEC[j.kind][0] }].concat(key ? [{ k: 'evaluation.ai.sap.com/model', v: mTag(key) }] : []).concat(extra || []);
+  // writes one run per model or configuration; returns an error text when no run got an answer
   function evalRuns(j, t) {
-    const c = j.cfg; const n = (+c.samples || 20) * (+c.reps || 1); const o = op();
+    const c = j.cfg; const o = op(); let n = (+c.samples || 20) * (+c.reps || 1); let done = 0; let bad = '';
     const subj = c.mode === 'oc' ? c.ocs.map(x => ({ key: null, oc: x, name: c.runName || `Run-${x.replace('@', '-')}`, q: .82 })) : c.models.map(k => ({ key: k, name: `Run-${c.tpl}-${model(k).id}-${model(k).version}`, q: qual(k) }));
     subj.forEach((s, i) => {
-      const sc = score(j.id + s.name, s.q, c.metrics, n); const r = rng(j.id + s.name + 'agg');
+      // the rows of the dataset file, sent through the prompt (lp-eval.js); without the file, estimated scores
+      const real = LP.ev && LP.ev.run(j, s, j.started); if (real && real.err) { bad = bad || real.err; log(j, t, `ERROR Run ${s.name}: ${real.err}`); return; }
+      const sc = real || score(j.id + s.name, s.q, c.metrics, n); const r = rng(j.id + s.name + 'agg'); done++; if (real) { n = real.agg.completion_count; j.real = true; }
       const run = { id: guid(), name: s.name, task: 'evaluation', jobId: j.id, rg: j.rg, created: new Date(new Date(t).getTime() - i * 1000).toISOString(), changed: t, parent: null, model: s.key, oc: s.oc || null, tpl: c.mode === 'oc' ? null : `${c.tpl}:${c.tplVersion || ''}`,
-        num: sc.num, cat: sc.cat, agg: { average_latency: +(1.1 + r() * 2 + (/gpt-5|pro/.test(s.key || '') ? 1.6 : 0)).toFixed(3), completion_count: n, total_prompt_tokens: Math.round(n * (160 + r() * 140)), total_completion_tokens: Math.round(n * (60 + r() * 120)) },
+        num: sc.num, cat: sc.cat, ...(real ? { vals: real.vals, rev: real.rev } : {}), ...(real && Object.keys(real.cats).length ? { cats: real.cats } : {}), agg: real ? real.agg : { average_latency: +(1.1 + r() * 2 + (/gpt-5|pro/.test(s.key || '') ? 1.6 : 0)).toFixed(3), completion_count: n, total_prompt_tokens: Math.round(n * (160 + r() * 140)), total_completion_tokens: Math.round(n * (60 + r() * 120)) },
         tags: tagsFor(j, s.key, (c.tags || []).filter(x => x.k)) };
       o.runs.push(run); j.runIds.push(run.id); log(j, t, `Run ${run.name}: ${n} completions evaluated with ${c.metrics.length} metrics`);
+      if (real && real.failed) log(j, t, `WARNING Run ${run.name}: ${real.failed} requests without an answer`);
     });
+    if (!done && bad) return bad;
+    const jm = c.metrics.map(x => metByName(x)).filter(m => m && m.method === 'LLM-as-a-judge'); if (jm.length) log(j, t, `LLM-as-a-judge: ${jm.length} metrics x ${n * done} completions = ${jm.length * n * done} more requests to ${[...new Set(jm.map(m => (m.model || JUDGE).name))].join(', ')}`);
     const res = { id: guid(), name: 'evaluation_result', desc: `Evaluation results of execution ${j.id}`, kind: 'resultset', scenario: SC_E, url: `ai://default/${j.id}/evaluation_result`, labels: [], created: t, modified: t, rg: j.rg, files: [] };
     const dbg = { id: guid(), name: 'debug_files', desc: `Debug files of execution ${j.id}`, kind: 'resultset', scenario: SC_E, url: `ai://default/${j.id}/debug_files`, labels: [], created: t, modified: t, rg: j.rg, files: [] };
-    o.artifacts.push(res, dbg); j.outIds.push(res.id, dbg.id);
+    o.artifacts.push(res, dbg); j.outIds.push(res.id, dbg.id); return '';
   }
   function optRuns(j, t) {
-    const c = j.cfg; const o = op(); const met = metByName(c.metric) || { name: c.metric, version: '1.0.0' };
+    const c = j.cfg; const o = op(); const met = metByName(c.metric, null, SC_O) || { name: c.metric, version: '1.0.0' };
+    // scores of the real rows, when the dataset file is in the object store and the practice model can do the task
+    const real = LP.ev && !toolsOf(c) ? LP.ev.optimize(j) : null; if (real && real.err) return real.err; if (real) log(j, t, `Optimizing on ${real.train} training examples, scoring on ${real.test} test examples`);
     const base = .6 + qual(c.origin || 'gpt-4o') * .3; const res = { id: guid(), name: 'result-data', desc: '', kind: 'dataset', scenario: SC_O, url: `ai://default/${hex16().slice(0, 12)}-${j.id}`, labels: [], created: t, modified: t, rg: j.rg, files: [{ path: 'optimization_result.json', type: 'json', rows: c.targets.length, cols: ['target_model', 'prompt_template', 'score'] }] };
     o.artifacts.push(res); j.outIds.push(res.id);
     const parent = { id: guid(), name: c.tpl, task: 'optimization', jobId: j.id, rg: j.rg, created: t, changed: t, parent: null, model: c.origin || null, tpl: `${c.tpl}:${c.tplVersion || ''}`, num: {}, cat: {},
       tags: tagsFor(j, c.origin, [{ k: 'evaluation.ai.sap.com/promptTemplateId', v: (tplByName(c.tpl, c.tplVersion) || {}).id || guid() }]),
-      opt: { metric: `${met.name}:${met.version}`, baseScore: c.origin ? +(toolsOf(c) ? .11 : base).toFixed(4) : null, out: res.id, scores: [] } };
+      opt: { metric: `${met.name}:${met.version}`, baseScore: c.origin ? +(real ? real.base : toolsOf(c) ? .11 : base).toFixed(4) : null, out: res.id, scores: [] } };
     o.runs.push(parent); j.runIds.push(parent.id);
     c.targets.forEach((k, i) => {
-      const r = rng(j.id + k); const tc = !!toolsOf(c);
+      const r = rng(j.id + k); const tc = !!toolsOf(c); const x = real && real.by[k];
       // tool calling: the base prompt ("You are a helpful assistant.") answers in prose, so it scores close to 0; the optimized one returns the JSON tool calls
-      const before = tc ? .06 + r() * .1 : Math.min(.99, base - .05 + (qual(k) - .8) * .5 + (r() - .5) * .04); const after = tc ? Math.min(.97, .74 + qual(k) * .12 + r() * .06) : Math.min(.995, before + r() * .09 + (c.fewshot ? .02 : 0));
+      const before = x ? x.before : tc ? .06 + r() * .1 : Math.min(.99, base - .05 + (qual(k) - .8) * .5 + (r() - .5) * .04); const after = x ? x.after : tc ? Math.min(.97, .74 + qual(k) * .12 + r() * .06) : Math.min(.995, before + r() * .09 + (c.fewshot ? .02 : 0));
       const mp = (c.maps || []).find(x => x.target === k) || { name: `${c.tpl}-${model(k).id.replace(/\./g, '_')}`, version: '0.0.1' };
       const ch = { id: guid(), name: `${model(k).id}:${model(k).version}`, task: 'optimization', jobId: j.id, rg: j.rg, created: new Date(new Date(t).getTime() + (i + 1) * 1000).toISOString(), changed: t, parent: parent.id, model: k, tpl: `${mp.name}:${mp.version}`, num: {}, cat: {},
         tags: tagsFor(j, k, [{ k: 'evaluation.ai.sap.com/parent-run', v: parent.id }]),
-        opt: { target: k, adapted: mp.name, adaptedVersion: mp.version, before: +before.toFixed(4), after: +after.toFixed(4), metric: `${met.name}:${met.version}`, requests: 40 + Math.round(r() * 60), ptok: 52000 + Math.round(r() * 30000), ctok: 9000 + Math.round(r() * 8000) } };
+        opt: { target: k, adapted: mp.name, adaptedVersion: mp.version, before: +before.toFixed(4), after: +after.toFixed(4), metric: `${met.name}:${met.version}`, requests: x ? x.requests : 40 + Math.round(r() * 60), ptok: x ? x.ptok : 52000 + Math.round(r() * 30000), ctok: x ? x.ctok : 9000 + Math.round(r() * 8000) } };
       o.runs.push(ch); j.runIds.push(ch.id); parent.opt.scores.push(ch.id);
       log(j, t, `Target ${mLabel(k)}: ${met.name} ${pct(before)} -> ${pct(after)}`);
-      adaptTemplate(c, k, mp, j.rg, t);
+      adaptTemplate(c, k, mp, j.rg, t, x && x.messages);
     });
+    return '';
   }
   const tplByName = (n, v) => (ai().templates || []).find(x => x.name === n && (!v || x.version === v));
   // the optimizer writes the adapted template to the prompt registry (it appears in Prompt Management)
-  function adaptTemplate(c, k, mp, rg, t) {
+  // msgs: the messages that the optimizer found on the real rows; without them the usual rules are added to the base prompt
+  function adaptTemplate(c, k, mp, rg, t, best) {
     const a = ai(); const b = tplByName(c.tpl, c.tplVersion); if (!b || !LP.mirrorTemplate || (a.templates || []).some(x => x.name === mp.name && x.version === mp.version)) return;
-    const msgs = (b.messages || []).map(m => Object.assign({}, m)); const sys = msgs.find(m => m.role === 'system');
+    const msgs = (best || b.messages || []).map(m => Object.assign({}, m)); const sys = msgs.find(m => m.role === 'system');
     const extra = `\n\nFollow these rules exactly:\n1. Read the whole input before you answer.\n2. Answer only in the format that the response format defines; add no text before or after it.\n3. If a value is unclear, choose the most likely value instead of leaving it empty.${c.fewshot ? '\n\nExamples:\nInput: The heating in room 2.14 has failed and it is 12 degrees.\nOutput: {"urgency": "high", "sentiment": "negative", "categories": {"emergency_repair_services": true, "routine_maintenance_requests": false}}' : ''}`;
     // a tool-calling dataset (a tools file next to the goldens, as in SAP's BFCL tutorials): the optimizer learns the JSON tool-call format
     const tl = toolsOf(c); const custom = !!c.customId;
-    if (tl && window.BFCL) { const sysTxt = BFCL.optimizedSystem(sys ? sys.content : '', tl.tools, tl.golden, custom); if (sys) sys.content = sysTxt; else msgs.unshift({ role: 'system', content: sysTxt }); }
+    if (best) { /* finished prompt */ } else if (tl && window.BFCL) { const sysTxt = BFCL.optimizedSystem(sys ? sys.content : '', tl.tools, tl.golden, custom); if (sys) sys.content = sysTxt; else msgs.unshift({ role: 'system', content: sysTxt }); }
     else if (sys) sys.content += extra; else msgs.unshift({ role: 'system', content: extra.trim() });
     const rev = { id: guid(), created: t, messages: msgs, defaults: Object.assign({}, b.defaults), model: model(k).key || k, params: Object.assign({}, b.params), stream: true, tools: (b.tools || []).slice(), rf: b.rf || '', tags: ['optimized'], notes: `Adapted by prompt optimization from ${b.name} ${b.version} for ${mLabel(k)}.` };
     a.templates.push(LP.mirrorTemplate({ tid: uid('t'), name: mp.name, version: mp.version, scenario: b.scenario, access: 'Resource Group', rg, managedBy: 'imperative', revs: [rev] }));
@@ -254,7 +286,7 @@
   const idCell = id => `<div class="op-idc"><span class="lnk" title="${esc(id)}">${esc(id)}</span><ui5-icon name="copy" interactive class="op-cpy" title="Copy ID" data-cb="${cb(() => copy(id))}"></ui5-icon></div>`;
   const tokens = (list, clear) => list.length ? `<div class="op-ftok"><span class="l">Filtered By:</span>${list.map(([l, fn]) => `<span class="op-tok">${esc(l)}<ui5-icon name="decline" interactive title="Remove" data-cb="${cb(fn)}"></ui5-icon></span>`).join('')}<span class="grow"></span><ui5-button design="Transparent" class="op-clr" data-cb="${cb(clear)}">Clear All Filters</ui5-button></div>` : '';
   const kvRow = (k, v) => `<div class="op-kv"><div class="k">${esc(k)}:</div><div class="v">${v}</div></div>`;
-  LP.op = { op, runs, jobs, arts, metrics, metById, metByName, artById, runById, jobById, SC_E, SC_O, stHtml, mLabel, mTag, CR, OF, qual, JUDGE, dt, idCell, kvRow };
+  LP.op = { op, runs, jobs, arts, metrics, metById, metByName, metKey, artById, runById, jobById, SC_E, SC_O, stHtml, mLabel, mTag, CR, OF, qual, JUDGE, dt, idCell, kvRow };
 
   /* ---------- the page ---------- */
   LP.pages.optimizations = ctx => LP.needRg(() => {
@@ -326,7 +358,7 @@
     const f = OF(); const sel = f.sel.map(runById).filter(Boolean);
     if (sel.length > 5) { infoDlg('Compare Runs', '<p>You can compare the metrics of up to five runs. Clear some selections and try again.</p>'); return; }
     if (new Set(sel.map(r => r.task)).size > 1) { infoDlg('Compare Runs', '<p>Only runs of the same type can be compared. Select only evaluation runs or only optimization runs.</p>'); return; }
-    U.op.cmp = null; go(L('optimizations/compare') + '?ids=' + sel.map(r => r.id).join(','));
+    openCompare(sel);
   }
   // Create: "Select a task type" (screenshot)
   function taskDlg() {
@@ -376,6 +408,8 @@
     $('.ok', d).addEventListener('click', () => { f.af = { type: $('.f-t', d).selectedOption.value, scen: $('.f-s', d).selectedOption.value }; close(); render(); });
     $('.no', d).addEventListener('click', close);
   }
+  // reads a chosen file and counts its records and columns (used by the wizards and the job checks): done({ text, rows, cols })
+  const readData = (f, done) => { const rd = new FileReader(); rd.onload = () => { const text = String(rd.result || ''); const OS = window.AIC && AIC.os; const i = OS ? OS.info(f.name, text) : { rows: 0, cols: [] }; done({ text, rows: i.rows, cols: i.cols }); }; rd.readAsText(f); };
   // Add a new Artifact (SAP Help screenshot and tutorial screenshot): Upload File | Existing URL
   function addArtifactDlg() {
     const oss = LP.inRg(ai().osSecrets).map(s => s.name); if (!oss.includes('default')) oss.unshift('default');
@@ -420,17 +454,13 @@
       $$('.a-ldel', d).forEach(b => b.addEventListener('click', () => { v.labels.splice(+b.dataset.i, 1); draw(); }));
       $('.ok', d).addEventListener('click', submit); $('.no', d).addEventListener('click', close);
     };
-    // read the chosen file to count its records and columns (used by the wizards and the job checks)
-    const readFile = f => { const rd = new FileReader(); rd.onload = () => { const t = String(rd.result || ''); v.text = t; let rows = 0, cols = [];
-      if (/\.csv$/i.test(f.name)) { const ls = t.split(/\r?\n/).filter(Boolean); cols = (ls[0] || '').split(',').map(s => s.trim().replace(/^"|"$/g, '')); rows = Math.max(0, ls.length - 1); }
-      else { try { const j = JSON.parse(t); const arr = Array.isArray(j) ? j : (j.data || j.examples || []); rows = arr.length; cols = Object.keys(arr[0] || {}); } catch (e) { const ls = t.split(/\r?\n/).filter(Boolean); rows = ls.length; try { cols = Object.keys(JSON.parse(ls[0])); } catch (e2) { cols = []; } } }
-      v.fileInfo = { rows, cols }; }; rd.readAsText(f); };
+    const readFile = f => readData(f, r => { v.text = r.text; v.fileInfo = r; });
     const submit = () => {
       errs = {}; if (!/^[\w.-]{1,64}$/.test(v.name.trim())) errs.name = 'Use letters, digits, hyphens (-), underscores (_) and periods (.) only';
       if (Object.values(errs).some(Boolean)) { draw(); return; }
       const t = now(); const fname = v.file ? v.file.name : v.sub.trim().split('/').pop() || 'data.csv'; const OS = window.AIC && AIC.os; const rs = OS ? OS.resolve(ctUrl(), ai().rg) : null;
       const x = { id: guid(), name: v.name.trim(), desc: v.desc.trim(), kind: 'dataset', scenario: v.scen, url: ctUrl(), labels: v.labels.filter(l => l.k.trim()).map(l => ({ k: 'ext.ai.sap.com/' + l.k.trim(), v: l.v.trim() })),
-        created: t, modified: t, rg: ai().rg, files: [{ path: fname, type: /\.csv$/i.test(fname) ? 'csv' : 'json', rows: (v.fileInfo || {}).rows ?? 50, cols: (v.fileInfo || {}).cols && v.fileInfo.cols.length ? v.fileInfo.cols : ['prompt', 'reference'] }] };
+        created: t, modified: t, rg: ai().rg, files: [{ path: fname, type: /\.csv$/i.test(fname) ? 'csv' : /\.jsonl$/i.test(fname) ? 'jsonl' : 'json', rows: (v.fileInfo || {}).rows ?? 50, cols: (v.fileInfo || {}).cols && v.fileInfo.cols.length ? v.fileInfo.cols : ['prompt', 'reference'] }] };
       if (rs && !rs.err && rs.bucket) x.os = { bucket: rs.bucket, prefix: rs.prefix };
       if (v.mode === 'upload' && x.os && v.text != null) { OS.put(rs.bucket, [rs.prefix, fname].filter(Boolean).join('/'), v.text); if (window.PR) PR.emit('s3-put', { bucket: rs.bucket, key: OS.key([rs.prefix, fname].filter(Boolean).join('/')), via: 'launchpad' }); }
       if (v.mode === 'url') { // data that is already in the object store: the files under the URL (or what other artifacts know about them)
@@ -444,9 +474,30 @@
     draw();
   }
   LP.opAddArtifact = addArtifactDlg;
+  const openCompare = rs => { U.op.cmp = null; if (window.PR) PR.emit('op-compare', { ids: rs.map(r => r.id), tpls: rs.map(r => r.tpl || r.oc || '') }); go(L('optimizations/compare') + '?ids=' + rs.map(r => r.id).join(',')); };
+  /* Update File (SAP Help "Add an Artifact for Optimizations": users can update their artifact with new contents on the artifact
+     details view): the chosen file goes into the folder of the artifact, a file with the same name is replaced. Jobs that ran
+     before keep the version they read. */
+  const canUpdate = x => !!(x.kind === 'dataset' && x.os && x.os.bucket && window.AIC && AIC.os);
+  function updateFileDlg(x) {
+    const { d, close } = dialogShell('Update File', ''); d.classList.add('lp-dlg', 'op-udlg'); let f = null, data = null;
+    d.innerHTML = `<div class="dlg-content lp-form"><p class="op-dnote">Upload new contents for <b>${esc(x.name)}</b>. The file is stored in <span class="mono-ish">${esc(x.url)}</span>. A file with the same name is replaced.</p>
+      ${LP.field('Select file', '<ui5-file-uploader class="u-file" placeholder="Browse or drop a file" accept=".csv,.json,.jsonl" accessible-name="Select file"></ui5-file-uploader>', true)}<div class="op-fhint u-hint"></div></div>
+      <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" class="ok" disabled>Update</ui5-button><ui5-button design="Transparent" class="no">Cancel</ui5-button></div>`;
+    $('.u-file', d).addEventListener('change', e => { f = e.detail.files && e.detail.files[0]; if (f) readData(f, r => { data = r; $('.u-hint', d).textContent = `${(x.files || []).some(y => y.path.split('/').pop() === f.name) ? 'Replaces' : 'Adds'} ${f.name}: ${r.rows} records, columns: ${r.cols.join(', ')}`; $('.ok', d).disabled = false; }); });
+    $('.ok', d).addEventListener('click', () => { close(); LP.opPutFile(x, f.name, data.text); commit(`${f.name} updated`); }); $('.no', d).addEventListener('click', close);
+  }
+  // stores new contents for a file of a dataset artifact; up to three older versions stay for the jobs that read them
+  LP.opPutFile = (x, name, text) => {
+    const OS = AIC.os; const known = (x.files || []).find(y => y.path === name || y.path.split('/').pop() === name); const single = String(x.os.prefix || '').split('/').pop() === name; const path = known ? known.path : name;
+    const key = single ? x.os.prefix : [x.os.prefix, path].filter(Boolean).join('/'); const old = OS.get(x.os.bucket, key);
+    OS.put(x.os.bucket, key, text, old && old.text ? { prev: [{ t: old.t, text: old.text }].concat(old.prev || []).slice(0, 3) } : {});
+    const i = OS.info(name, text); const file = { path, type: i.type, rows: i.rows, cols: i.cols }; if (known) Object.assign(known, file); else (x.files = x.files || []).push(file); x.modified = now(); save();
+    if (window.PR) { PR.emit('s3-put', { bucket: x.os.bucket, key: OS.key(key), via: 'launchpad' }); PR.emit('op-artifact-file', { id: x.id, name: x.name, file: path, rows: i.rows, replaced: !!known }); }
+  };
   function artPage(x) {
     const used = jobs().filter(j => j.cfg.ds === x.id || j.outIds.includes(x.id));
-    const html = `<div class="lp-head">${crumbs(CR.concat({ label: 'Artifact Details' }))}<div class="lp-tl"><h1>${esc(x.name)}</h1><div class="acts"><ui5-button design="Transparent" icon="refresh" tooltip="Refresh" data-cb="${cb(() => render())}"></ui5-button></div></div>
+    const html = `<div class="lp-head">${crumbs(CR.concat({ label: 'Artifact Details' }))}<div class="lp-tl"><h1>${esc(x.name)}</h1><div class="acts">${canUpdate(x) ? `<ui5-button class="op-upd" data-cb="${cb(() => updateFileDlg(x))}">Update File</ui5-button>` : ''}<ui5-button design="Transparent" icon="refresh" tooltip="Refresh" data-cb="${cb(() => render())}"></ui5-button></div></div>
         <div class="op-attrs">${[['ID', idCell(x.id)], ['Type', KIND[x.kind] || x.kind], ['Scenario', esc(x.scenario)], ['Created On', dt(x.created)], ['Modified On', dt(x.modified)]].map(([k, v]) => `<div class="a"><div class="k">${k}:</div><div class="v">${v}</div></div>`).join('')}</div></div>
       <div class="lp-body op-dbody">
         ${LP.sec('gen', 'General Information', `<div class="op-kvs">${kvRow('URL', `<span class="mono-ish">${esc(x.url)}</span> <ui5-icon name="copy" interactive class="op-cpy" title="Copy URL" data-cb="${cb(() => copy(x.url))}"></ui5-icon>`)}${kvRow('Description', esc(x.desc || '-'))}</div>`)}
@@ -507,7 +558,7 @@
         <h3 class="op-h3">Rating Rubric (${(df.rubric || []).length})</h3><table class="pm-tab op-tab"><thead><tr><th>Rating</th><th>Rule</th></tr></thead><tbody>${(df.rubric || []).map(x => `<tr><td>${esc(x.rating)}</td><td>${esc(x.rule)}</td></tr>`).join('')}</tbody></table>
         ${(df.steps || []).length ? `<h3 class="op-h3">Evaluation Steps (${df.steps.length})</h3><ol class="op-steps">${df.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
         ${(df.examples || []).length ? `<h3 class="op-h3">Few-Shot Examples (${df.examples.length})</h3><table class="pm-tab op-tab"><thead><tr><th>Prompt</th><th>Response</th><th>Reference</th><th>Rating</th><th>Explanation</th></tr></thead><tbody>${df.examples.map(x => `<tr><td>${esc(x.prompt)}</td><td>${esc(x.response)}</td><td>${esc(x.reference || '')}</td><td>${esc(x.rating)}</td><td>${esc(x.explanation)}</td></tr>`).join('')}</tbody></table>` : ''}`
-      : `<div class="op-kvs">${kvRow('Evaluation Method', 'Computed')}${kvRow('Output', m.kind === 'bool' ? 'Boolean per response; the run reports true_count and false_count' : 'Number between 0 and 1 per response; the run reports mean, median, stddev, min and max')}${kvRow('Reference Required', m.ref ? 'Yes' : 'No')}${kvRow('Required Variables', esc(m.vars.join(', ') || '-'))}</div><h3 class="op-h3">Description</h3><p class="op-pre">${esc(m.desc)}</p>`;
+      : `<div class="op-kvs">${kvRow('Evaluation Method', 'Computed')}${kvRow('Output', m.kind === 'bool' ? 'Boolean per response; the run reports true_count and false_count' : 'Number between 0 and 1 per response; the run reports mean, median, stddev, p90 and p95')}${kvRow('Reference Required', m.ref ? 'Yes' : 'No')}${kvRow('Required Variables', esc(m.vars.join(', ') || '-'))}</div><h3 class="op-h3">Description</h3><p class="op-pre">${esc(m.desc)}</p>`;
     const modelHtml = m.model ? `<div class="op-kvs">${kvRow('Judge Model', esc(mLabel(m.model.name)))}${kvRow('Model Name', esc(m.model.name))}${kvRow('Model Version', esc(m.model.version))}</div><h3 class="op-h3">Parameters</h3><table class="pm-tab op-tab"><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody>${Object.entries(m.model.params || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</tbody></table>` : '';
     const acts = `${m.system ? '' : `<ui5-button design="Transparent" icon="edit" tooltip="Edit" class="op-medit" data-cb="${cb(() => { U.ow = null; U.owFrom = { metric: m.id, edit: true }; go(L('optimizations/new/metric')); })}"></ui5-button>`}
       ${m.def ? `<ui5-button class="op-mdup" data-cb="${cb(() => { U.ow = null; U.owFrom = { metric: m.id }; go(L('optimizations/new/metric')); })}">Duplicate</ui5-button>` : ''}
@@ -581,7 +632,7 @@
     const logsT = `<div class="op-logbar"><span class="grow"></span><ui5-button icon="download" class="op-logdl" data-cb="${cb(() => { const b = new Blob([j.logs.map(l => `${l.t} ${l.line}`).join('\n')], { type: 'text/plain' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `${j.id}-logs.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); })}">Download</ui5-button></div>
       <div class="op-logs">${j.logs.map(l => `<div class="${/ERROR/.test(l.line) ? 'err' : ''}"><span class="ts">${esc(l.t)}</span> ${esc(l.line)}</div>`).join('') || '<div>No logs yet.</div>'}</div>`;
     const runsT = `<table class="pm-tab op-tab"><thead><tr><th>Run Name</th><th>Created On</th><th>Task</th><th class="nav"></th></tr></thead><tbody>${rs.map(r => `<tr tabindex="0" data-cb="${cb(() => go(L('optimizations/run/' + r.id)))}"><td><b>${esc(r.name)}</b></td><td>${esc(LP.ts(r.created))}</td><td>${r.task}</td><td class="nav"><ui5-icon name="slim-arrow-right"></ui5-icon></td></tr>`).join('') || `<tr class="none"><td colspan="4">No runs${j.status === 'COMPLETED' ? '' : ' yet'}.</td></tr>`}</tbody></table>
-      ${rs.filter(r => r.task === 'evaluation').length >= 2 ? `<div class="op-cmpl"><ui5-button data-cb="${cb(() => { U.op.cmp = null; go(L('optimizations/compare') + '?ids=' + rs.slice(0, 5).map(r => r.id).join(',')); })}">Compare Runs</ui5-button></div>` : ''}`;
+      ${rs.filter(r => r.task === 'evaluation').length >= 2 ? `<div class="op-cmpl"><ui5-button data-cb="${cb(() => openCompare(rs.slice(0, 5)))}">Compare Runs</ui5-button></div>` : ''}`;
     const T = [['overview', 'Overview'], ['status', 'Status'], ['metric', 'Metric Resource'], ['logs', 'Logs'], ['runs', `Associated Runs (${rs.length})`]];
     const html = `<div class="lp-head op-jhead ${f.jhide ? 'hd-col' : ''}">${crumbs(CR.concat({ label: 'Job Details' }))}<div class="lp-tl"><h1>${j.id}</h1><div class="acts">
         <ui5-button class="op-jdup" data-cb="${cb(() => duplicate(j))}">Duplicate</ui5-button><ui5-button class="op-jstop1" ${CAN_STOP.includes(j.status) ? '' : 'disabled'} data-cb="${cb(() => stopJobs([j]))}">Stop</ui5-button>
@@ -642,7 +693,7 @@
   function evalBody(r, j) {
     const c = j ? j.cfg : {}; const ds = artById(c.ds); const f = OF(); const cats = Object.keys(r.cat);
     f.rcat[r.id] = f.rcat[r.id] || cats.slice(0, 2);
-    const meta = `<div class="op-kvs two">${r.oc ? kvRow('Orchestration Configuration', esc(r.oc.replace('@', ' '))) : kvRow('Prompt Template', tplLink(r.tpl)) + kvRow('Model', modelLink(r.model))}${kvRow('Test Dataset', ds ? `<ui5-link data-cb="${cb(() => go(L('optimizations/artifact/' + ds.id)))}">${esc(ds.name)}</ui5-link>` : '-')}${kvRow('Dataset File', esc(c.file || '-'))}${kvRow('Number of test samples', esc(c.samples || '-'))}${kvRow('Repetitions', esc(c.reps || 1))}</div>`;
+    const meta = `<div class="op-kvs two">${r.oc ? kvRow('Orchestration Configuration', esc(r.oc.replace('@', ' '))) : kvRow('Prompt Template', `${tplLink(r.tpl)}${(r.tpl || '').split(':')[1] ? ` <span class="op-ver">(version ${esc(r.tpl.split(':')[1])})</span>` : ''}`) + kvRow('Model', modelLink(r.model))}${kvRow('Test Dataset', ds ? `<ui5-link data-cb="${cb(() => go(L('optimizations/artifact/' + ds.id)))}">${esc(ds.name)}</ui5-link>` : '-')}${kvRow('Dataset File', esc(c.file || '-'))}${kvRow('Number of test samples', esc(c.samples || '-'))}${kvRow('Repetitions', esc(c.reps || 1))}</div>`;
     const agg = `<div class="op-aggs">${Object.entries(r.agg).map(([k, v]) => `<div class="op-agg"><div class="k">${k}</div><div class="v">${typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(3) : v.toLocaleString('en-US')}${k === 'average_latency' ? '<small> s</small>' : ''}</div></div>`).join('')}</div>`;
     const num = `<table class="pm-tab op-tab"><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody>${Object.entries(r.num).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')}</tbody></table>`;
     const catCards = f.rcat[r.id].map((m, i) => catCard({ run: r, metric: m }, i, { opts: cats.map(x => [x, x]), onSel: v => { f.rcat[r.id][i] = v; render(); }, onDel: () => { f.rcat[r.id].splice(i, 1); render(); } })).join('');
@@ -661,7 +712,8 @@
   function hbars(rows, axis, big) {
     const W = big ? 900 : 560, LW = big ? 330 : 250, H = Math.max(160, rows.length * (big ? 110 : 90) + 60), top = 20, bot = 50, pw = W - LW - 110, ph = H - top - bot; const sc = scale(Math.max(...rows.map(r => r[1]), 0) * 1.05, 4); const mx = sc.mx, ticks = sc.ticks;
     const bh = Math.min(70, ph / rows.length * .65);
-    const trunc = s => s.length > (big ? 46 : 34) ? s.slice(0, big ? 45 : 33) + '...' : s;
+    // a long name is cut, the "(version …)" at its end stays
+    const trunc = s => { const max = big ? 46 : 34; if (s.length <= max) return s; const end = (s.match(/ \([^()]*\)$/) || [''])[0]; return end ? `${s.slice(0, Math.max(8, max - end.length - 1))}…${end}` : s.slice(0, max - 1) + '...'; };
     return `<svg class="op-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(axis)} by run">
       ${Array.from({ length: ticks + 1 }, (_, i) => { const x = LW + pw * i / ticks; return `<line x1="${x}" y1="${top}" x2="${x}" y2="${top + ph}" stroke="#a8b3bd" stroke-width="1"/><text x="${x}" y="${top + ph + 18}" text-anchor="middle" class="tk">${sc.f(mx * i / ticks)}</text>`; }).join('')}
       ${rows.map(([n, v], i) => { const cy = top + ph * (i + .5) / rows.length; const w = Math.max(1, pw * v / mx); return `<text x="${LW - 8}" y="${cy + 4}" text-anchor="end" class="lb"><title>${esc(n)}</title>${esc(trunc(n))}</text>
@@ -669,12 +721,14 @@
       <text x="${LW + pw / 2}" y="${H - 8}" text-anchor="middle" class="ax">${esc(axis)}</text><text transform="translate(14 ${top + ph / 2}) rotate(-90)" text-anchor="middle" class="ax">Runs</text>
       <rect x="${W - 96}" y="${top}" width="12" height="12" fill="${BAR}"/><text x="${W - 78}" y="${top + 10}" class="lg"><title>${esc(axis.split('/')[0])}</title>${esc(axis.split('/')[0].length > 12 ? axis.split('/')[0].slice(0, 11) + '…' : axis.split('/')[0])}</text></svg>`;
   }
-  function vbars(counts, axis, rel, big) {
+  // steps: the ratings of the metric, 1 to 5 unless it has others
+  const STEPS5 = ['1', '2', '3', '4', '5']; const stepsOf = (r, m) => (r.cats || {})[m] || STEPS5;
+  function vbars(counts, axis, rel, big, steps) {
     const W = big ? 760 : 520, H = big ? 460 : 380, L0 = 60, top = 30, bot = 60, pw = W - L0 - 100, ph = H - top - bot; const tot = counts.reduce((p, c) => p + c, 0) || 1; const vals = rel ? counts.map(c => c / tot) : counts;
-    const sc = scale(Math.max(...vals, rel ? .01 : 1) * 1.05, 6); const mx = sc.mx, ticks = sc.ticks; const bw = pw / 5 * .6;
+    const sc = scale(Math.max(...vals, rel ? .01 : 1) * 1.05, 6); const mx = sc.mx, ticks = sc.ticks; const nb = counts.length; const bw = Math.min(pw / nb * .6, pw / 5 * .8);
     return `<svg class="op-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(axis)} rating distribution">
       ${Array.from({ length: ticks + 1 }, (_, i) => { const y = top + ph - ph * i / ticks; return `<line x1="${L0}" y1="${y}" x2="${L0 + pw}" y2="${y}" stroke="#a8b3bd" stroke-width="1"/><text x="${L0 - 10}" y="${y + 4}" text-anchor="end" class="tk">${sc.f(mx * i / ticks)}</text>`; }).join('')}
-      ${vals.map((v, i) => { const cx = L0 + pw * (i + .5) / 5; const h = ph * v / mx; return `<rect x="${cx - bw / 2}" y="${top + ph - h}" width="${bw}" height="${Math.max(0, h)}" fill="${BAR}"><title>Rating ${i + 1}: ${rel ? (v * 100).toFixed(1) + '%' : v}</title></rect><text x="${cx}" y="${top + ph - h - 6}" text-anchor="middle" class="vl">${rel ? fmtV(v) : v}</text><text x="${cx}" y="${top + ph + 18}" text-anchor="middle" class="tk">${i + 1}</text>`; }).join('')}
+      ${vals.map((v, i) => { const cx = L0 + pw * (i + .5) / nb; const h = ph * v / mx; return `<rect x="${cx - bw / 2}" y="${top + ph - h}" width="${bw}" height="${Math.max(0, h)}" fill="${BAR}"><title>Rating ${esc(steps[i])}: ${rel ? (v * 100).toFixed(1) + '%' : v}</title></rect><text x="${cx}" y="${top + ph - h - 6}" text-anchor="middle" class="vl">${rel ? fmtV(v) : v}</text><text x="${cx}" y="${top + ph + 18}" text-anchor="middle" class="tk">${esc(steps[i])}</text>`; }).join('')}
       <text x="${L0 + pw / 2}" y="${H - 12}" text-anchor="middle" class="ax">${esc(axis)}</text><text transform="translate(16 ${top + ph / 2}) rotate(-90)" text-anchor="middle" class="ax">${rel ? 'Relative Frequency' : 'Count'}</text>
       <rect x="${W - 86}" y="${top}" width="12" height="12" fill="${BAR}"/><text x="${W - 68}" y="${top + 10}" class="lg">${rel ? 'Frequency' : 'Count'}</text></svg>`;
   }
@@ -682,14 +736,16 @@
   const CARDS = [];
   // a categorical card: Metric select, info, delete, full screen; Count | Relative Frequency; Mode and Total Entropy
   function catCard(sel, i, o) {
-    const counts = sel.run.cat[sel.metric] || [0, 0, 0, 0, 0]; const id = CARDS.push({ sel, o }) - 1; const rel = !!sel.rel; const mode = counts.indexOf(Math.max(...counts)) + 1;
+    const counts = sel.run.cat[sel.metric] || [0, 0, 0, 0, 0]; const steps = stepsOf(sel.run, sel.metric); const id = CARDS.push({ sel, o }) - 1; const rel = !!sel.rel; const mode = counts.indexOf(Math.max(...counts));
     return `<div class="lp-card op-ccard" data-card="${id}"><div class="op-cctl"><ui5-label show-colon>Metric</ui5-label><ui5-select class="op-csel" accessible-name="Metric">${o.opts.map(([v, l]) => `<ui5-option value="${esc(v)}" ${v === (o.cur || sel.metric) ? 'selected' : ''}>${esc(l)}</ui5-option>`).join('')}</ui5-select>
         <ui5-icon name="information" interactive class="op-cinfo" title="${esc((metByName(sel.metric) || {}).desc || sel.metric)}"></ui5-icon><span class="grow"></span><ui5-button design="Transparent" icon="delete" tooltip="Delete" class="op-cdel"></ui5-button><ui5-button design="Transparent" icon="full-screen" tooltip="Full Screen" class="op-cfs"></ui5-button></div>
       <ui5-segmented-button class="op-crel" accessible-name="Show"><ui5-segmented-button-item data-v="0" ${rel ? '' : 'selected'}>Count</ui5-segmented-button-item><ui5-segmented-button-item data-v="1" ${rel ? 'selected' : ''}>Relative Frequency</ui5-segmented-button-item></ui5-segmented-button>
-      ${vbars(counts, sel.metric, rel)}<div class="op-cfoot"><div><div class="k">Mode</div><div>${mode} : ${counts[mode - 1]}</div></div><div class="r"><div class="k">Total Entropy</div><div>${entropy(counts).toFixed(3)}</div></div></div></div>`;
+      ${vbars(counts, sel.metric, rel, false, steps)}<div class="op-cfoot"><div><div class="k">Mode</div><div>${esc(steps[mode])} : ${counts[mode]}</div></div><div class="r"><div class="k">Total Entropy</div><div>${entropy(counts).toFixed(3)}</div></div></div></div>`;
   }
+  // runs of one comparison with the same name (another version of the template, or a repeated job) get what tells them apart
+  const nameIn = (rs, r) => { const twins = rs.filter(x => x.name === r.name); if (twins.length < 2) return r.name; const v = x => String(x.tpl || x.oc || '').split(/[:@]/)[1] || ''; return `${r.name} (${new Set(twins.map(v)).size === twins.length ? `version ${v(r)}` : LP.ts(r.created)})`; };
   function numCard(rs, key, i, o) {
-    const id = CARDS.push({ num: true, rs, key, o }) - 1; const rows = rs.map(r => [r.name, r.num[key] ?? 0]);
+    const id = CARDS.push({ num: true, rs, key, o }) - 1; const rows = rs.map(r => [nameIn(rs, r), r.num[key] ?? 0]);
     return `<div class="lp-card op-ccard num" data-card="${id}"><div class="op-cctl"><ui5-label show-colon>Metric</ui5-label><ui5-select class="op-csel" accessible-name="Metric">${o.opts.map(v => `<ui5-option value="${esc(v)}" ${v === key ? 'selected' : ''}>${esc(v)}</ui5-option>`).join('')}</ui5-select>
         <ui5-icon name="information" interactive class="op-cinfo" title="${esc((metByName(key.split('/')[0]) || {}).desc || key)}"></ui5-icon><span class="grow"></span><ui5-button design="Transparent" icon="delete" tooltip="Delete" class="op-cdel"></ui5-button><ui5-button design="Transparent" icon="full-screen" tooltip="Full Screen" class="op-cfs"></ui5-button></div>
       ${hbars(rows, key)}</div>`;
@@ -699,8 +755,8 @@
       $('.op-csel', el).addEventListener('change', e => c.o.onSel(e.detail.selectedOption.value));
       $('.op-cdel', el).addEventListener('click', () => c.o.onDel());
       const rb = $('.op-crel', el); if (rb) rb.addEventListener('selection-change', e => { c.sel.rel = e.detail.selectedItems[0].dataset.v === '1'; if (c.o.onRel) c.o.onRel(c.sel.rel); else render(); });
-      $('.op-cfs', el).addEventListener('click', () => { const { d, close } = dialogShell(c.num ? c.key : `${c.sel.run.name}/${c.sel.metric}`, 'xl'); d.classList.add('lp-dlg', 'op-fsdlg');
-        d.innerHTML = `<div class="dlg-content">${c.num ? hbars(c.rs.map(r => [r.name, r.num[c.key] ?? 0]), c.key, true) : vbars(c.sel.run.cat[c.sel.metric] || [0, 0, 0, 0, 0], c.sel.metric, c.sel.rel, true)}</div><div slot="footer" class="dlg-foot"><ui5-button class="no">Close</ui5-button></div>`; $('.no', d).addEventListener('click', close); });
+      $('.op-cfs', el).addEventListener('click', () => { const { d, close } = dialogShell(c.num ? c.key : `${c.o.title || c.sel.run.name}/${c.sel.metric}`, 'xl'); d.classList.add('lp-dlg', 'op-fsdlg');
+        d.innerHTML = `<div class="dlg-content">${c.num ? hbars(c.rs.map(r => [nameIn(c.rs, r), r.num[c.key] ?? 0]), c.key, true) : vbars(c.sel.run.cat[c.sel.metric] || [0, 0, 0, 0, 0], c.sel.metric, c.sel.rel, true, stepsOf(c.sel.run, c.sel.metric))}</div><div slot="footer" class="dlg-foot"><ui5-button class="no">Close</ui5-button></div>`; $('.no', d).addEventListener('click', close); });
     });
   }
 
@@ -717,7 +773,7 @@
     const cmp = f.cmp; const isOpt = rs[0].task === 'optimization';
     const optT = isOpt ? `<div class="lp-card op-dcard"><table class="pm-tab op-tab"><thead><tr><th>Run</th><th>Target Model</th><th>Metric</th><th>Before</th><th>After</th></tr></thead><tbody>${rs.map(r => r.opt && r.parent ? `<tr><td>${esc(r.name)}</td><td>${esc(mLabel(r.opt.target))}</td><td>${esc(r.opt.metric)}</td><td>${pct(r.opt.before)}</td><td>${pct(r.opt.after)}</td></tr>` : `<tr><td>${esc(r.name)}</td><td>${esc(mLabel(r.model))}</td><td>${esc((r.opt || {}).metric || '-')}</td><td>${r.opt && r.opt.baseScore != null ? pct(r.opt.baseScore) : '-'}</td><td>-</td></tr>`).join('')}</tbody></table></div>` : '';
     const numHtml = cmp.num.map((k, i) => numCard(rs, k, i, { opts: keys, onSel: v => { cmp.num[i] = v; render(); }, onDel: () => { cmp.num.splice(i, 1); render(); } })).join('');
-    const catHtml = cmp.cat.map((c, i) => { const r = runById(c.rid); if (!r) return ''; return catCard({ run: r, metric: c.metric, rel: c.rel }, i, { opts: catPairs.map(([rr, m]) => [`${rr.id}|${m}`, `${rr.name}/${m}`]), cur: `${r.id}|${c.metric}`,
+    const catHtml = cmp.cat.map((c, i) => { const r = runById(c.rid); if (!r) return ''; return catCard({ run: r, metric: c.metric, rel: c.rel }, i, { title: nameIn(rs, r), opts: catPairs.map(([rr, m]) => [`${rr.id}|${m}`, `${nameIn(rs, rr)}/${m}`]), cur: `${r.id}|${c.metric}`,
       onSel: v => { const [rid, m] = v.split('|'); cmp.cat[i] = { rid, metric: m, rel: c.rel }; render(); }, onDel: () => { cmp.cat.splice(i, 1); render(); }, onRel: rel => { c.rel = rel; render(); } }); }).join('');
     const html = `<div class="lp-head">${crumbs(CR.concat({ label: 'Runs Comparison' }))}<div class="lp-tl"><h1>Runs Comparison</h1></div></div>
       <div class="lp-body op-dbody op-cmp"><p class="op-csub">Compare run performance across your selected metrics. Metrics are aggregated at run level.</p>${optT}

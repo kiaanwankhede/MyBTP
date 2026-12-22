@@ -17,13 +17,15 @@
   /* ======================= inference observability ======================= */
   const store = () => { const a = ai(); a.obs = a.obs || { inf: [], del: [] }; return a.obs; };
   const LABEL_RE = /^ext\.ai\.sap\.com\//;
+  // have: the labels that the record already has. SAP Help: only new labels can be added, an existing key is rejected
   function labelErr(list, have) {
     for (const l of list) {
       if (!l || typeof l.key !== 'string' || l.value == null) return 'Each label needs a key and a value';
       if (!LABEL_RE.test(l.key)) return `Label key ${l.key} must start with the prefix ext.ai.sap.com/`;
       if (l.key.length > 64 || String(l.value).length > 64) return `Label ${l.key}: keys and values must not exceed 64 characters`;
+      if (!/^[A-Za-z0-9./-]+$/.test(l.key) || !/^[A-Za-z0-9./-]*$/.test(String(l.value))) return `Label ${l.key}: only letters, numbers and the characters - . / are permitted`;
     }
-    const keys = new Set((have || []).map(x => x.key)); list.forEach(l => keys.add(l.key));
+    const keys = new Set((have || []).map(x => x.key)); const twice = list.find(l => keys.has(l.key)); if (twice) return `Label ${twice.key} already exists. Only new labels can be added to an inference`; list.forEach(l => keys.add(l.key));
     if (keys.size > 16) return 'An inference can have at most 16 labels';
     return '';
   }
@@ -64,6 +66,8 @@
   }
   function osWrite(rec, file, data) { const s = rec.secret && OS().secret(rec.secret, rec.rg); if (!s || !s.bucket) return;
     OS().put(s.bucket, [s.path, 'inference-observability', rec.rg, rec.id, file].filter(Boolean).join('/'), J(data, null, 2), { ct: 'application/json' }); }
+  // records of other apps, with their payloads in the object store (practice exercises)
+  const add = list => { list.forEach(rec => { store().inf.push(rec); if (rec.mode === 'full') { osWrite(rec, 'request.json', rec.request); osWrite(rec, 'response.json', rec.response); } }); store().inf.sort((a, b) => a.createdAt < b.createdAt ? -1 : 1); save(); };
   // delete requests complete a few seconds after they were submitted; then the matching metadata goes
   const DEL_MS = 4000;
   function tick() { const o = store(); let ch = false;
@@ -112,7 +116,7 @@
         if (method === 'POST') {
           const list = Array.isArray(body) ? body : [body]; if (!list.length) return err(400, 'The body is a list of labels: [{"key": "ext.ai.sap.com/...", "value": "..."}]');
           const e = labelErr(list, i.labels); if (e) return err(400, e);
-          list.forEach(l => { const ex = i.labels.find(x => x.key === l.key); if (ex) ex.value = String(l.value); else i.labels.push({ key: l.key, value: String(l.value) }); }); save();
+          list.forEach(l => i.labels.push({ key: l.key, value: String(l.value) })); save();
           if (window.PR) PR.emit('obs-label', { id: i.id, labels: list.map(l => `${l.key}=${l.value}`), via: AIC._via || 'api' });
           return [201, { message: 'inference label stored.' }];
         }
@@ -200,22 +204,25 @@
       if (v != null) { const ty = (props[k] || {}).type; base[k] = ty === 'number' ? parseFloat(String(v).replace(/[^\d.]/g, '')) : ty === 'integer' ? parseInt(String(v).replace(/[^\d]/g, ''), 10) : v; } });
     return base;
   }
+  // the content filter that Azure OpenAI runs on its own: medium and high severity, and jailbreak attempts
+  const filtered = t => { const O = window.LP && LP.orch; if (!O || !O.filter) return ''; const r = O.filter(t, { azSel: O.AZ.map(a => a[0]), az: { hate: 2, self_harm: 2, sexual: 2, violence: 2 }, extra: true, lg: [] }, 'input').blocked; return r ? r.over.join(', ').replace('prompt_shield', 'jailbreak') : ''; };
   // the answers: each line goes through the same fake model as a chat completion
   function process(b) {
     const out = []; const errs = [];
     lines(b).forEach(l => { const o = JSON.parse(l); const msgs = o.body.messages || [];
       const text = m => typeof m.content === 'string' ? m.content : (m.content || []).filter(x => x.type === 'text').map(x => x.text).join(' ');
-      const sys = msgs.filter(m => m.role === 'system').map(text).join('\n'); const lastU = [...msgs].reverse().find(m => m.role === 'user') || { content: '' }; const q = text(lastU);
+      const sys = msgs.filter(m => m.role === 'system').map(text).join('\n'); const hist = msgs.filter(m => m.role !== 'system').slice(0, -1).map(m => ({ role: m.role, content: text(m) })); const lastU = [...msgs].reverse().find(m => m.role === 'user') || { content: '' }; const q = text(lastU);
       const imgs = Array.isArray(lastU.content) ? lastU.content.filter(x => x.type === 'image_url').map(x => (x.image_url || {}).url || '') : [];
       const bad = imgs.find(u => /<base64|your-public-cdn|^data:image\/\w+;base64,$/i.test(u) || /raw\.githubusercontent\.com/.test(u));
       if (bad) { const e = { custom_id: o.custom_id, response: { body: { error: { code: 'invalid_image_url', message: /^data:/.test(bad) ? 'The base64 image data is not a valid image.' : `The image URL could not be downloaded by the provider: ${bad.slice(0, 120)}` } }, status_code: 400 }, error: null }; out.push(e); errs.push({ custom_id: o.custom_id, error: { code: 'invalid_image_url', message: e.response.body.error.message } }); return; }
+      const hit = filtered(q); if (hit) { const message = `The response was filtered due to the prompt triggering Azure OpenAI's content management policy (${hit}). Please modify your prompt and retry.`; out.push({ custom_id: o.custom_id, response: { body: { error: { code: 'content_filter', message } }, status_code: 400 }, error: null }); errs.push({ custom_id: o.custom_id, error: { code: 'content_filter', message } }); return; }
       let content = '';
       const rf = o.body.response_format;
       const asked = jsonKeys(q);
       if (rf && rf.type === 'json_schema' && FakeLLM.fromSchema) content = J(bySchema((rf.json_schema || {}).schema, q, sys));
       else if (asked) content = J(asked);
       else if (imgs.length && FakeLLM.mediaParts && FakeLLM.media) { const mp = FakeLLM.mediaParts(lastU.content); content = (mp.length && FakeLLM.media(mp, q, b.model)) || FakeLLM.reply(q, { model: b.model, system: sys }).text; }
-      else content = (AIC.rag && AIC.rag(q, sys)) || FakeLLM.reply(q, { model: b.model, system: sys }).text;
+      else content = (AIC.rag && AIC.rag(q, sys)) || FakeLLM.reply(q, { model: b.model, system: sys, history: hist }).text;
       out.push({ custom_id: o.custom_id, response: { body: { choices: [{ message: { content } }] }, status_code: 200 }, error: null }); });
     // output order is not guaranteed: keep the first, then the rest in a different order
     const shuffled = out.length > 2 ? [out[0]].concat(out.slice(1).reverse()) : out;
@@ -266,6 +273,6 @@
     return err(405, 'Method not allowed');
   }
 
-  AIC.obs = { pre, after, api: obsApi, tick, isInference };
+  AIC.obs = { pre, after, api: obsApi, tick, isInference, add };
   AIC.batch = { api: batchApi, tick: () => bstore().forEach(btick) };
 })();
