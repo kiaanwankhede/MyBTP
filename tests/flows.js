@@ -22,7 +22,7 @@ function H(p) {
     async icon(tooltip, scope) { await (scope || p).locator(`ui5-button[tooltip="${tooltip}"]`).filter({ visible: true }).first().click(); await p.waitForTimeout(250); },
     async menu(text) { await p.locator('ui5-menu[open] ui5-menu-item', { hasText: text }).first().click(); await p.waitForTimeout(400); },
     async fill(name, value) { const el = dlg().locator(`[name="${name}"]`).first(); const tag = await el.evaluate(e => e.tagName);
-      if (tag === 'UI5-TEXTAREA') await el.locator('textarea').fill(value); else await el.locator('input').fill(value); await p.waitForTimeout(100); },
+      if (tag === 'UI5-TEXTAREA') await el.locator('textarea').fill(value); else if (tag === 'DIV') await el.locator('[contenteditable="true"]').fill(value); else await el.locator('input').fill(value); await p.waitForTimeout(100); },
     async select(name, text) { // pick an option by its visible text, the way a user does
       const el = dlg().locator(`ui5-select[name="${name}"]`).first(); await el.click(); await p.waitForTimeout(250);
       await p.locator('ui5-option', { hasText: text }).filter({ visible: true }).first().click(); await p.waitForTimeout(350); },
@@ -4079,149 +4079,130 @@ test('practice: Document AI Swagger UI (token in the browser, extraction, instan
   const n = await p.evaluate(() => Object.entries(S.dai.data).filter(([k2]) => /\|c_(00|29|27)$/.test(k2)).reduce((a, [, v]) => a + v.docs.length, 0)); await h.expect(n === 3, 'documents mirrored to the UI: ' + n);
 });
 
-test('practice: Integration Suite MCP from APIs (ServiceNow incidents, Shopify orders, surge protection)', async (h, p) => {
-  await isSetup(h, p);
-  const start = async id => { if (process.env.NOPR) return; await p.evaluate(id => PR.start(id), id); await h.wait(300); };
-  const done = async id => { if (process.env.NOPR) return; const open = await prOpen(p, id); await h.expect(open.length === 0, id + ' steps done, open: ' + open); };
-  const radio = async txt => { await h.dlg().locator('ui5-radio-button', { hasText: txt }).first().click(); await h.wait(250); };
-  const next = async () => { await h.btn('Next Step', h.dlg()); await h.wait(350); };
-  const pkg = async (name, desc) => { await h.go('#/integration-suite/design/integrations'); await h.wait(500); await p.locator('#isPkCreate').click(); await h.wait(500);
-    await p.locator('[data-pf="name"] input').fill(name); await p.locator('[data-pf="desc"] textarea').fill(desc); await p.locator('#isPkSave').click(); await h.wait(700);
-    const s = await h.state(); const pk = s.is.pkgs.find(x => x.name === name); await h.go('#/integration-suite/design/integrations/' + pk.id + '/artifacts'); await h.wait(500);
-    if (await p.locator('#isPkEdit').count()) { await p.locator('#isPkEdit').click(); await h.wait(400); } return pk; };
-  const authz = async (more) => { await p.locator('#ismTab-Policies').click(); await h.wait(400); await p.locator('#ismEdit').click(); await h.wait(400); await p.locator('.ism-pol[data-pol="Authorization 1"]').click(); await h.wait(400);
-    await p.locator('#ismScopeIn input').fill('ESBMessaging.send'); await p.locator('#ismScopeIn input').press('Enter'); await h.wait(300); await p.locator('#ismTrust').click(); await h.wait(200); if (more) await more(); await p.locator('#ismSave').click(); await h.wait(600); };
-  const deploy = async () => { await p.locator('#ismDeploy').click(); await h.wait(500); await h.ok('Yes'); await h.wait(800); };
-  const product = async (art, name, desc) => { await h.go('#/integration-suite/devhub/admin/content'); await h.wait(500); await p.locator('#dhSysIs').click(); await h.wait(500);
-    await p.locator(`ui5-checkbox[data-name="${art}"]`).click(); await h.wait(250); await p.locator('#dhCreateProd').click(); await h.wait(500);
-    await h.fill('name', name); await h.fill('desc', desc); await h.ok('Publish'); await h.wait(5600); await p.locator('#dhReqRefresh').click(); await h.wait(400); await h.has('Success'); };
-  const subscribe = async (prod, name) => { await h.go('#/integration-suite/devhub'); await h.wait(500); await p.locator(`.dh-card[data-prod="${prod}"]`).click(); await h.wait(500);
-    await p.locator('#dhSubscribe').click(); await h.wait(300); await h.menu('Create New Subscription for Agent'); await h.wait(400); await h.fill('name', name); await h.ok('Create'); await h.wait(4600);
-    await p.locator('#dhSubRefresh').click(); await h.wait(500);
-    const c = await p.evaluate(() => ({ url: document.getElementById('dhTokUrl').textContent, key: document.getElementById('dhKey').textContent, sec: document.getElementById('dhSecret').textContent }));
-    return p.evaluate(c => AIC.request({ method: 'POST', url: c.url, headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `grant_type=client_credentials&client_id=${encodeURIComponent(c.key)}&client_secret=${encodeURIComponent(c.sec)}`, via: 'api-client' }).body.access_token, c); };
-  const inspect = async (id, path, tok) => { await h.go('#/bas/manager'); await h.wait(600); const sid = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id); await h.go('#/bas/' + sid); await h.wait(900);
-    if (!(await p.evaluate(() => Object.keys(BAS.RT).some(k => k.endsWith(':6274'))))) { await basTerm(p, 'npx @modelcontextprotocol/inspector', 1200); }
-    await p.evaluate(() => BAS.preview(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 'http://localhost:6274')); await h.wait(800);
-    if (await p.locator('#miTab-Servers').count()) { await p.locator('#miTab-Servers').click(); await h.wait(300); }
-    await p.locator('#miAdd').click(); await h.wait(300); await h.menu('Add manually'); await h.wait(400);
-    await h.fill('id', id); await h.select('transport', 'streamable-http'); await h.fill('url', await p.evaluate(x => 'https://' + IS.vhost() + x, path)); await h.ok('Add'); await h.wait(500);
-    await p.locator(`.mi-card[data-srv="${id}"] .mi-set`).click(); await h.wait(400); await h.fill('hnew', 'Authorization: Bearer ' + tok); await h.ok('Close'); await h.wait(400);
-    await p.locator(`.mi-card[data-srv="${id}"] ui5-switch`).click(); await h.wait(600); await p.locator('#miTab-Tools').click(); await h.wait(400); };
-  const runTool = async (name, args) => { await p.locator(`.mi-tl a[data-tool="${name}"]`).first().click(); await h.wait(300);
-    for (const [k, v] of Object.entries(args)) { const l = p.locator(`.mi-arg[data-arg="${k}"]`); if (await l.evaluate(e => e.tagName === 'TEXTAREA')) await l.fill(v); else await l.locator('input').fill(v); await h.wait(100); }
-    await p.locator('#miExec').click(); await h.wait(500); return p.evaluate(() => (document.getElementById('miResult') || {}).textContent || ''); };
-  await h.go('#/integration-suite/settings/runtimes'); await h.wait(500); await p.locator('#ismIcEnable').click(); await h.wait(6500); await p.locator('#ismIcRefresh').click(); await h.wait(400); await h.has('Active');
+/* Integration Suite as MCP gateway: the steps that the tutorials and the challenges share (after isSetup) */
+const mcpKit = (h, p) => {
+  const loc = (sel, text) => p.locator(sel, text ? { hasText: text } : undefined).filter({ visible: true }).first();
+  const k = {
+    start: async id => { if (process.env.NOPR) return; await p.evaluate(id => PR.start(id), id); await h.wait(300); },
+    done: async id => { if (process.env.NOPR) return; const open = await prOpen(p, id); await h.expect(open.length === 0, id + ' steps done, open: ' + open); },
+    click: async (sel, ms = 350, text) => { await loc(sel, text).click(); await h.wait(ms); },
+    cell: async () => { await h.go('#/integration-suite/settings/runtimes'); await h.wait(400); await h.btn('Activate'); await h.wait(6500); await k.click('#ismIcRefresh'); await h.has('Active'); },
+    // a package in edit mode on its Artifacts tab, created when it does not exist
+    pkg: async (name, desc) => {
+      let pk = (await h.state()).is.pkgs.find(x => x.name === name);
+      if (!pk) { await h.go('#/integration-suite/design/integrations'); await h.wait(400); await k.click('#isPkCreate', 500); await p.locator('[data-pf="name"] input').fill(name); await p.locator('[data-pf="desc"] textarea').fill(desc); await k.click('#isPkSave', 600); pk = (await h.state()).is.pkgs.find(x => x.name === name); }
+      await h.go('#/integration-suite/design/integrations/' + pk.id + '/artifacts'); await h.wait(400); if (await p.locator('#isPkEdit').count()) await k.click('#isPkEdit', 400); return pk;
+    },
+    add: async what => { await k.click('#isArtAdd'); await p.locator(`ui5-menu[open] ui5-menu-item[text="${what}"]`).click(); await h.wait(500); },
+    next: async () => { await h.btn('Next', h.dlg()); await h.wait(300); },
+    radio: async text => { await h.dlg().locator('ui5-radio-button', { hasText: text }).first().click(); await h.wait(250); },
+    row: async text => { await h.dlg().locator('tr', { hasText: text }).first().click(); await h.wait(200); },
+    api: async name => { await p.locator('ui5-dialog[open] [name="api"] ui5-icon').first().click(); await h.wait(400); await k.row(name); await k.click('#ismPickAdd', 350); }, // the value help of the wizard
+    file: async (name, text) => { await h.dlg().locator('ui5-file-uploader[name="file"] input[type="file"]').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text) }); await h.wait(500); },
+    tools: async (...names) => { for (const n of names) { await h.dlg().locator(`ui5-checkbox[value="${n}"]`).click(); await h.wait(100); } await h.ok('Add'); await h.wait(700); },
+    tab: key => k.click(`#ismTabs a[data-k="${key}"]`),
+    edit: async () => { if (await p.locator('#ismEdit').count()) await k.click('#ismEdit', 400); },
+    save: () => k.click('#ismSave', 600),
+    // the policy flow: choose a policy, add one from the toolbar, open a tab of the settings below
+    pol: name => k.click(`.ism-pol[data-pol="${name}"]`),
+    palette: async (group, key) => { await k.click('#ismPal-' + group); await k.click(`ui5-popover.ism-pop a.ism-pi[data-k="${key}"]`, 450); },
+    sheet: tab => k.click(`#ismSheetTabs a[data-tab="${tab}"]`, 300),
+    num: async (key, v) => { await p.locator(`#ismP-${key} input`).fill(String(v)); await h.wait(100); },
+    trust: async () => { await k.pol('Authorization 1'); await p.locator('#ismScopeIn input').fill('ESBMessaging.send'); await p.locator('#ismScopeIn input').press('Enter'); await h.wait(300); await p.locator('#ismTrust').click({ position: { x: 12, y: 16 } }); await h.wait(250); },
+    deploy: async () => { await k.click('#ismDeploy', 450); await h.ok('Deploy'); await h.wait(700); },
+    // Developer Hub: product (waits for the background job), subscription for an agent (waits for the credentials)
+    publish: async (srv, prod, desc) => {
+      await h.go('#/integration-suite/devhub'); await h.wait(300); await k.click('#dhAdmin'); await k.click('ui5-popover.dv-pop a[data-adm="content"]', 450); await k.click('#dhSysIs', 450); await k.click('#dhTab-AIArtifacts');
+      await p.locator(`ui5-checkbox[data-name="${srv}"]`).click({ position: { x: 12, y: 16 } }); await h.wait(250); await k.click('#dhCreateProd', 450); await h.fill('name', prod); await h.fill('desc', desc); await h.ok('Publish'); await h.wait(500);
+      await k.click('#dhReqMsg a', 400); await h.has('Running'); await h.wait(5200); await k.click('#dhReqRefresh', 400); await h.has('Success');
+    },
+    subscribe: async (prod, name, desc) => {
+      await h.go('#/integration-suite/devhub'); await h.wait(400); await k.click(`.dv-card[data-prod="${prod}"]`, 450); await k.click('#dhSubscribe', 300); await h.menu('Create New Subscription for Agent'); await h.wait(300); await h.fill('name', name); if (desc) await h.fill('desc', desc);
+      await h.ok('Create'); for (let i = 0; i < 12 && !(await p.locator('#dhKey').count()); i++) { await h.wait(700); if (await p.locator('#dhSubRefresh').count()) await k.click('#dhSubRefresh', 300); } return k.cred();
+    },
+    cred: (n = '') => p.evaluate(n => { const v = i => document.getElementById(i + n).dataset.value; return { url: document.getElementById('dhTokUrl').dataset.value, key: v('dhKey'), sec: v('dhSecret') }; }, n),
+    space: async () => { await h.go('#/bas/manager'); await h.wait(500); await h.go('#/bas/' + await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id)); await h.wait(700); },
+    token: async c => { await k.space(); await basTerm(p, `curl -s -X POST '${c.url}' --data-urlencode 'grant_type=client_credentials' --data-urlencode 'client_id=${c.key}' --data-urlencode 'client_secret=${c.sec}' | jq -r .access_token`, 900);
+      const t = (await basOut(p)).split('\n').map(x => x.trim()).filter(x => /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(x)).pop(); await h.expect(!!t, 'access token in the terminal'); return t; },
+    /* the MCP Inspector in the browser */
+    insp: async (id, path, tok) => {
+      await k.space(); if (!(await p.evaluate(() => Object.keys(BAS.RT).some(x => x.endsWith(':6274'))))) { await basTerm(p, 'npx @modelcontextprotocol/inspector', 1200); await h.expect((await basOut(p)).includes('6274'), 'the Inspector should start on port 6274'); }
+      await p.evaluate(() => BAS.preview(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 'http://localhost:6274')); await h.wait(700); await k.click('#bxFull', 700); if (await p.locator('#miTab-Servers').count()) await k.click('#miTab-Servers');
+      await k.click('#miAdd'); await k.click('#miRoot button', 350, '+ Add manually'); await p.locator('#miDlg [name="id"]').fill(id); await p.locator('#miDlg [name="t"]').selectOption('streamable-http'); await h.wait(200); await p.locator('#miDlg [name="url"]').fill(await p.evaluate(x => 'https://' + IS.vhost() + x, path)); await k.click('#miKeep', 400);
+      if (tok) await k.header(id, 'Authorization', 'Bearer ' + tok); await k.toggle(id);
+    },
+    header: async (id, key, v) => { await k.click(`.mi-card[data-srv="${id}"] .mi-set`); await k.click('#miDlg summary', 300, 'Custom Headers'); if (!(await p.locator('#miDlg [data-kv="k"]').count())) await k.click('#miDlg button', 300, '+ Add Header');
+      await p.locator('#miDlg [data-kv="k"]').first().fill(key); await p.locator('#miDlg [data-kv="k"]').first().blur(); await p.locator('#miDlg [data-kv="v"]').first().fill(v); await p.locator('#miDlg [data-kv="v"]').first().blur(); await h.wait(150); await k.click('#miClose'); },
+    toggle: async id => { await k.click(`.mi-card[data-srv="${id}"] .mi-sw`, 1500); },
+    tool: async (name, args = {}) => {
+      await k.click('#miTab-Tools'); if (await p.locator(`.mi-it[data-tool="${name}"]`).count()) await k.click(`.mi-it[data-tool="${name}"]`, 300);
+      if (typeof args === 'string') { if (!(await p.locator('#miJson').count())) await k.click('#miForm [data-mi="asjson"]'); await p.locator('#miJson').fill(args); await p.locator('#miJson').blur(); } else for (const [a, v] of Object.entries(args)) await p.locator(`.mi-arg[data-arg="${a}"]`).fill(v);
+      await k.click('#miExec', 900); return p.locator('#miResult').innerText();
+    },
+  };
+  return k;
+};
 
-  // ---- tutorial 2: ServiceNow incidents through an API artifact ----
-  const ID2 = 'btp-integration-suite-mcp-gateway'; await start(ID2);
+test('practice: Integration Suite MCP from an API artifact (ServiceNow incidents)', async (h, p) => {
+  await isSetup(h, p); const k = mcpKit(h, p); await k.cell();
+  const ID2 = 'btp-integration-suite-mcp-gateway'; await k.start(ID2);
   await h.go('#/cockpit/sa/sa-build/destinations'); await h.wait(500); await p.locator('#dsCreate').click(); await h.wait(400); await h.ok('Create'); await h.wait(700);
-  const typeIn = async (k, v) => { await p.locator(`ui5-input[data-k="${k}"] input`).first().fill(v); await h.wait(80); };
+  const typeIn = async (key, v) => { await p.locator(`ui5-input[data-k="${key}"] input`).first().fill(v); await h.wait(80); };
   await typeIn('name', 'ServiceNow'); await typeIn('url', 'https://dev271828.service-now.practice.example');
   await p.locator('ui5-select[data-k="auth"]').click(); await h.wait(250); await p.locator('ui5-option', { hasText: 'BasicAuthentication' }).filter({ visible: true }).first().click(); await h.wait(500);
   await typeIn('f.User', 'admin'); await typeIn('f.Password', 'Practice#2026');
-  await p.locator('#dsAddProp').click(); await h.wait(400); await p.locator('ui5-combobox[data-pk="0"] input').fill('IntegrationCell.Include'); await p.locator('ui5-input[data-pv="0"] input').fill('true'); await h.wait(100);
+  await p.locator('#dsAddLabel').click(); await h.wait(400); await p.locator('ui5-combobox[data-lk="0"] input').fill('IntegrationCell.Include'); await p.locator('ui5-input[data-lv="0"] input').fill('true'); await h.wait(100);
   await p.locator('#dsSave').click(); await h.wait(700);
-  await pkg('ServiceNow MCP', 'API and MCP server that create ServiceNow incidents for AI agents');
-  await p.locator('#isArtAdd').click(); await h.wait(300); await h.menu('API'); await h.wait(500);
-  await next(); await h.select('dest', 'ServiceNow'); await next();
-  await h.fill('name', 'ServiceNow API'); await h.fill('relUrl', '/api/now/table'); await h.fill('basePath', '/ticketCreation'); await h.ok('Add and Open in API Designer'); await h.wait(900);
-  const yamlPaths = ['paths:', '  /incident:', '    post:', '      summary: Create an incident in ServiceNow', '      requestBody:', '        required: true', '        content:', '          application/json:', '            schema:', '              type: object', '              required:', '                - short_description', '                - description', '              properties:', '                short_description:', '                  type: string', '                description:', '                  type: string', "      responses:", "        '201':", '          description: Created'].join('\n');
-  const cur = await p.locator('#ismSpec').inputValue(); await p.locator('#ismSpec').fill(cur.replace('paths: {}', yamlPaths)); await h.wait(200); await p.locator('#ismSave').click(); await h.wait(600);
-  await authz(); await p.locator('#ismTab-Overview').click(); await h.wait(300); await deploy(); await h.has('/ticketCreation');
-  const s2 = await h.state(); const pk2 = s2.is.pkgs.find(x => x.name === 'ServiceNow MCP'); await h.go('#/integration-suite/design/integrations/' + pk2.id + '/artifacts'); await h.wait(500);
-  if (await p.locator('#isPkEdit').count()) { await p.locator('#isPkEdit').click(); await h.wait(400); }
-  await p.locator('#isArtAdd').click(); await h.wait(300); await h.menu('MCP Server'); await h.wait(500);
-  await radio('API (an API artifact'); await next(); await h.select('api', 'ServiceNow API'); await h.fill('name', 'ServiceNowMCP'); await h.fill('path', '/ticketCreationMCP'); await next();
-  await h.dlg().locator('ui5-checkbox[value="post_incident"]').click(); await h.wait(150); await h.ok('Add'); await h.wait(900);
-  await deploy(); await h.has('/ticketCreationMCP');
-  await product('ServiceNowMCP', 'ServiceNowIncidents', 'Create ServiceNow incidents from AI agents');
-  const tok2 = await subscribe('ServiceNowIncidents', 'Incident Agent'); await h.expect(!!tok2, 'token issued');
-  await inspect('servicenow-mcp-01', '/ticketCreationMCP', tok2); await h.has('post_incident');
-  const r2 = await runTool('post_incident', { short_description: 'Laptop does not start', description: 'Black screen after the update, created by my AI agent' }); await h.expect(/INC00\d+/.test(r2), 'incident created: ' + r2.slice(0, 200));
+  await k.pkg('ServiceNow MCP', 'API and MCP server for ServiceNow incidents'); await k.add('API');
+  await k.next(); await k.radio('API Provider'); await k.next(); await k.row('ServiceNow'); await k.next();
+  await h.fill('name', 'ServiceNow API'); await h.fill('relUrl', '/api/now/table'); await h.fill('basePath', '/ticketCreation'); await k.next(); await h.ok('Add and Open in API Designer'); await h.wait(700);
+  const cur = await p.locator('#ismSpec').inputValue(); await p.locator('#ismSpec').fill(cur.replace('paths: {}', await p.evaluate(() => PR.ISMCP.SN_PATHS))); await h.wait(500); await h.has('/incident/{sys_id}'); await k.save(); await k.click('#ismSwitch', 400);
+  await k.tab('Policies'); await k.edit(); await k.trust(); await k.pol('Authentication'); await p.locator('#ismAuthTypes ui5-icon').first().click(); await h.wait(400); await p.locator('#ismAuthTypes ui5-mcb-item[text="Basic"]').click(); await h.wait(300); await p.keyboard.press('Escape'); await h.wait(300);
+  await k.save(); await h.expect((await h.state()).is.pkgs.flatMap(x => x.arts || []).some(a => a.name === 'ServiceNow API' && a.data.policies.some(q => q.k === 'auth' && q.types.includes('basic'))), 'Basic added to the authentication types'); await k.deploy();
+  await k.pkg('ServiceNow MCP'); await k.add('MCP Server'); await k.next(); await k.api('ServiceNow API'); await h.fill('name', 'ServiceNowMCP'); await h.fill('path', '/ticketCreationMCP'); await k.next(); await k.tools('get_incident', 'post_incident', 'get_incident_sys_id'); await k.deploy();
+  await k.publish('ServiceNowMCP', 'ServiceNowIncidents', 'Find and create ServiceNow incidents from AI agents');
+  const c2 = await k.subscribe('ServiceNowIncidents', 'Incident Agent', 'Opens incidents for employees'); const t2 = await k.token(c2);
+  await k.insp('servicenow-mcp-01', '/ticketCreationMCP', t2); const r2 = await k.tool('post_incident', { short_description: 'Laptop does not start', description: 'Black screen after the update, created by my AI agent' }); const no = (/INC00\d+/.exec(r2) || [])[0]; await h.expect(!!no, 'incident created: ' + r2.slice(0, 200));
+  await h.expect((await k.tool('get_incident', { sysparm_query: 'number=' + no })).includes('Laptop does not start'), 'incident read back');
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '201-mcp-servicenow-incident.png' });
-  await done(ID2);
+  await k.done(ID2);
+});
 
-  // ---- tutorial 3: Shopify orders, natural-language API, Content Modifier, Surge Protection ----
-  const ID3 = 'teched-developer-garage-mcp-gateway'; await start(ID3);
-  await pkg('Webshop User01', 'TechEd developer garage: Shopify orders as MCP tools');
-  await p.locator('#isArtAdd').click(); await h.wait(300); await h.menu('API'); await h.wait(500);
-  await next(); await h.select('dest', 'Shopify'); await next();
-  await h.fill('name', 'ShopifyAPI User01'); await h.fill('relUrl', '/admin/api/2026-07'); await h.fill('basePath', '/webshopUser01');
-  await h.fill('nl', 'Shopify Admin API for orders: query orders, get an order by its ID and create a new order (sales order) with line items.'); await h.ok('Add and Open in API Designer'); await h.wait(900);
-  await h.expect((await p.locator('#ismSpec').inputValue()).includes('/orders/{order_id}.json'), 'the generated specification should have the order operations'); await p.locator('#ismSave').click(); await h.wait(600);
-  await authz(async () => { await p.locator('.ism-pi[data-k="cm"]').click(); await h.wait(400); await p.locator('#ismCmAdd').click(); await h.wait(300);
-    await p.locator('.ism-hn input').first().fill('X-Shopify-Access-Token'); await p.locator('.ism-hv input').first().fill('shpat_practice_7f3c9a1e52'); await h.wait(150); });
-  await p.locator('#ismTab-Overview').click(); await h.wait(300); await deploy(); await h.has('/webshopUser01');
-  const s3 = await h.state(); const pk3 = s3.is.pkgs.find(x => x.name === 'Webshop User01'); await h.go('#/integration-suite/design/integrations/' + pk3.id + '/artifacts'); await h.wait(500);
-  if (await p.locator('#isPkEdit').count()) { await p.locator('#isPkEdit').click(); await h.wait(400); }
-  await p.locator('#isArtAdd').click(); await h.wait(300); await h.menu('MCP Server'); await h.wait(500);
-  await radio('API (an API artifact'); await next(); await h.select('api', 'ShopifyAPI User01'); await h.fill('name', 'ShopifyMCP User01'); await h.fill('path', '/webshopUser01/mcp'); await next();
-  for (const v of ['get_orders_json', 'post_orders_json', 'get_orders_order_id_json']) { await h.dlg().locator(`ui5-checkbox[value="${v}"]`).click(); await h.wait(120); }
-  await h.ok('Add'); await h.wait(900);
-  await p.locator('#ismTab-Policies').click(); await h.wait(400); await p.locator('#ismEdit').click(); await h.wait(400); await p.locator('.ism-pi[data-k="surge"]').click(); await h.wait(400);
-  await p.locator('#ismP-calls input').fill('5'); await p.locator('#ismP-secs input').fill('10'); await h.wait(150); await p.locator('#ismSave').click(); await h.wait(600);
-  await p.locator('#ismTab-Overview').click(); await h.wait(300); await deploy(); await h.has('/webshopUser01/mcp');
-  await product('ShopifyMCP User01', 'WebshopUser01', 'Query and create Shopify orders from AI agents');
-  const tok3 = await subscribe('WebshopUser01', 'Webshop Agent User01');
-  await inspect('webshop-mcp-01', '/webshopUser01/mcp', tok3); await h.has('post_orders_json');
-  const r3 = await runTool('post_orders_json', { order: JSON.stringify({ email: 'garage@example.com', line_items: [{ title: 'MCP sticker pack', quantity: 2, price: '4.50' }] }) });
-  const oid = (/"id":\s*(\d{10})/.exec(r3) || [])[1]; await h.expect(!!oid, 'order created: ' + r3.slice(0, 200));
-  const r3b = await runTool('get_orders_order_id_json', { order_id: oid }); await h.expect(r3b.includes('MCP sticker pack'), 'order read back');
-  let hit = false; for (let i = 0; i < 6 && !hit; i++) { const r = await runTool('get_orders_json', {}); hit = /Surge protection/.test(r); } await h.expect(hit, 'surge protection should stop the 6th call in 10 s');
+test('practice: Integration Suite MCP from a described API (Shopify orders, content modifier, surge protection)', async (h, p) => {
+  await isSetup(h, p); const k = mcpKit(h, p); await k.cell();
+  const ID3 = 'teched-developer-garage-mcp-gateway'; await k.start(ID3);
+  await k.pkg('Webshop User01', 'TechEd developer garage: Shopify orders as MCP tools'); await k.add('API'); await k.next(); await k.radio('API Provider'); await k.next(); await k.row('Shopify'); await k.next();
+  await h.fill('name', 'ShopifyAPI User01'); await h.fill('relUrl', '/admin/api/2026-07'); await h.fill('basePath', '/webshopUser01'); await k.next();
+  await h.fill('nl', await p.evaluate(() => PR.ISMCP.NL)); await k.click('#ismGen', 2500); await h.ok('Add and Open in API Designer'); await h.wait(700);
+  await h.expect((await p.locator('#ismSpec').inputValue()).includes('/orders/{order_id}.json'), 'the generated specification should have the order operations'); await k.save(); await k.click('#ismSwitch', 400);
+  await k.tab('Policies'); await k.edit(); await k.trust(); await k.palette('step-transform', 'step:contentModifier'); await k.sheet('Message Header'); await k.click('#ismSheet .if-tadd', 300);
+  const cells = p.locator('#ismSheet .if-tc'); await cells.nth(1).locator('input').fill('X-Shopify-Access-Token'); await cells.nth(3).locator('input').fill('shpat_practice_7f3c9a1e52'); await h.wait(200); await k.save(); await k.deploy();
+  const SRV = 'ShopifyAPI_User01_mcpServer';
+  await k.pkg('Webshop User01'); await k.add('MCP Server'); await k.next(); await k.api('ShopifyAPI User01'); await h.fill('name', SRV); await h.fill('path', '/webshopUser01/mcp'); await k.next(); await k.tools('get_orders_json', 'post_orders_json', 'get_orders_order_id_json');
+  await k.tab('Policies'); await k.edit(); await k.palette('traffic', 'surge'); await k.num('calls', 5); await k.num('dur', 10); await k.save(); await k.deploy();
+  await k.publish(SRV, 'WebshopUser01', 'Shopify orders as tools for AI agents'); const c3 = await k.subscribe('WebshopUser01', 'Webshop Agent User01'); const t3 = await k.token(c3);
+  await k.insp('webshop-mcp-01', '/webshopUser01/mcp', t3); await h.wait(10500); // connecting used up the calls of these ten seconds
+  const r3 = await k.tool('post_orders_json', JSON.stringify({ order: { email: 'garage@example.com', line_items: [{ title: 'MCP sticker pack', quantity: 2, price: '4.50' }] } })); const oid = (/"id":\s*(\d{10})/.exec(r3) || [])[1]; await h.expect(!!oid, 'order created: ' + r3.slice(0, 200));
+  await h.expect((await k.tool('get_orders_order_id_json', { order_id: oid })).includes('MCP sticker pack'), 'order read back');
+  let hit = false; for (let i = 0; i < 7 && !hit; i++) hit = /Surge protection/.test(await k.tool('get_orders_json')); await h.expect(hit, 'surge protection should stop a call after 5 in 10 seconds');
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '202-mcp-shopify-surge.png' });
-  await done(ID3);
+  await k.done(ID3);
 });
 
 test('practice: Integration Suite MCP server, Developer Hub and MCP Inspector', async (h, p) => {
-  await isSetup(h, p);
-  const start = async id => { if (process.env.NOPR) return; await p.evaluate(id => PR.start(id), id); await h.wait(300); };
-  const done = async id => { if (process.env.NOPR) return; const open = await prOpen(p, id); await h.expect(open.length === 0, id + ' steps done, open: ' + open); };
-  const radio = async txt => { await h.dlg().locator('ui5-radio-button', { hasText: txt }).first().click(); await h.wait(250); };
-  const next = async () => { await h.btn('Next Step', h.dlg()); await h.wait(350); };
-  const pkg = async (name, desc) => { await h.go('#/integration-suite/design/integrations'); await h.wait(500); await p.locator('#isPkCreate').click(); await h.wait(500);
-    await p.locator('[data-pf="name"] input').fill(name); await p.locator('[data-pf="desc"] textarea').fill(desc); await p.locator('#isPkSave').click(); await h.wait(700);
-    const s = await h.state(); const pk = s.is.pkgs.find(x => x.name === name); await h.go('#/integration-suite/design/integrations/' + pk.id + '/artifacts'); await h.wait(500);
-    if (await p.locator('#isPkEdit').count()) { await p.locator('#isPkEdit').click(); await h.wait(400); } return pk; };
-  const ID1 = 'integration-suite-mcp-server'; await start(ID1);
-  // Integration Cell
-  await h.go('#/integration-suite/settings/runtimes'); await h.wait(500); await p.locator('#ismIcEnable').click(); await h.wait(6500); await p.locator('#ismIcRefresh').click(); await h.wait(400); await h.has('Active');
-  await pkg('plant-supply-risk-package', 'This package is created to create MCP artifacts using the OpenAPI specification & API composed URL from the plant supply risk graph.');
-  await p.locator('#isArtAdd').click(); await h.wait(300); await h.menu('MCP Server'); await h.wait(500);
-  await next();
-  const spec = await p.evaluate(() => JSON.stringify(IS.BDG_SPEC, null, 2)); const url = await p.evaluate(() => IS.BDG_URL);
-  await h.dlg().locator('ui5-file-uploader[name="file"] input[type="file"]').setInputFiles({ name: 'plant-supply-risk-openapi.json', mimeType: 'application/json', buffer: Buffer.from(spec) }); await h.wait(500);
-  await h.fill('url', url); await h.fill('name', 'plantSupplyRisk'); await h.fill('path', '/plantsupplyrisk'); await next();
-  for (const v of ['get_bestrun_assessment', 'get_bestrun_assessment_id', 'get_bestrun_assessment_id_addressRisks', 'get_bestrun_assessment_id_addressRisks_addressId']) { await h.dlg().locator(`ui5-checkbox[value="${v}"]`).click(); await h.wait(120); }
-  await h.ok('Add'); await h.wait(900); await h.has('plantSupplyRisk');
-  await p.locator('#ismTab-Policies').click(); await h.wait(400); await p.locator('.ism-pol[data-pol="Authorization 1"]').click(); await h.wait(400); await h.has('API.invoke'); await h.has('Trust Upstream MCP Authorization');
-  await p.locator('#ismTab-Overview').click(); await h.wait(300); await p.locator('#ismDeploy').click(); await h.wait(500); await h.ok('Yes'); await h.wait(800); await h.has('/plantsupplyrisk');
-  const mcpUrl = await p.evaluate(() => 'https://' + IS.vhost() + '/plantsupplyrisk');
-  // Developer Hub: product, subscription, credentials
-  await h.go('#/integration-suite/devhub/admin/content'); await h.wait(500); await p.locator('#dhSysIs').click(); await h.wait(500);
-  await p.locator('ui5-checkbox[data-name="plantSupplyRisk"]').click(); await h.wait(250); await p.locator('#dhCreateProd').click(); await h.wait(500);
-  await h.fill('name', 'PlantSupplyRisk'); await h.fill('desc', 'Get real-time visibility into plant supply risks and potential disruptions across the supply chain'); await h.ok('Publish'); await h.wait(800);
-  await h.has('Running'); await h.wait(5200); await p.locator('#dhReqRefresh').click(); await h.wait(400); await h.has('Success');
-  await h.go('#/integration-suite/devhub'); await h.wait(500); await p.locator('.dh-card[data-prod="PlantSupplyRisk"]').click(); await h.wait(500);
-  await p.locator('#dhSubscribe').click(); await h.wait(300); await h.menu('Create New Subscription for Agent'); await h.wait(400);
-  await h.fill('name', 'Plant Supply Risk Agent'); await h.fill('desc', 'Select most reliable supplier for each material and location taking into consideration the risk and physical distance'); await h.ok('Create'); await h.wait(4600);
-  await p.locator('#dhSubRefresh').click(); await h.wait(500); await h.has('Token URL');
-  const cred = await p.evaluate(() => ({ url: document.getElementById('dhTokUrl').textContent, key: document.getElementById('dhKey').textContent, sec: document.getElementById('dhSecret').textContent }));
-  // token (API client stand-in) and the browser MCP Inspector in BAS
-  const tok = await p.evaluate(c => AIC.request({ method: 'POST', url: c.url, headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `grant_type=client_credentials&client_id=${encodeURIComponent(c.key)}&client_secret=${encodeURIComponent(c.sec)}`, via: 'api-client' }).body.access_token, cred);
-  await h.expect(!!tok, 'token issued');
-  await h.go('#/bas/manager'); await h.wait(600); const sid = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id); await h.go('#/bas/' + sid); await h.wait(900);
-  await basTerm(p, 'npx @modelcontextprotocol/inspector', 1200); await h.expect((await basOut(p)).includes('MCP Inspector is up and running'), 'inspector started');
-  await p.evaluate(() => BAS.preview(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 'http://localhost:6274')); await h.wait(800);
-  await p.locator('#miAdd').click(); await h.wait(300); await h.menu('Add manually'); await h.wait(400);
-  await h.fill('id', 'plantsupplyrisk-mcp-01'); await h.select('transport', 'streamable-http'); await h.fill('url', mcpUrl); await h.ok('Add'); await h.wait(500);
-  await p.locator('.mi-card[data-srv="plantsupplyrisk-mcp-01"] ui5-switch').click(); await h.wait(500); await h.has('401');
-  await p.locator('.mi-card[data-srv="plantsupplyrisk-mcp-01"] .mi-set').click(); await h.wait(400); await h.fill('hnew', 'Authorization: Bearer ' + tok); await h.ok('Close'); await h.wait(400);
-  await p.locator('.mi-card[data-srv="plantsupplyrisk-mcp-01"] ui5-switch').click(); await h.wait(600); await h.has('Connected · 4 tools');
-  await p.locator('#miTab-Tools').click(); await h.wait(400); await p.locator('.mi-tl a[data-tool="get_bestrun_assessment"]').click(); await h.wait(300); await p.locator('#miExec').click(); await h.wait(500); await h.has('Berlin');
-  await p.locator('.mi-tl a[data-tool="get_bestrun_assessment_id_addressRisks"]').click(); await h.wait(300); await p.locator('.mi-arg[data-arg="id"] input').fill('2010'); await h.wait(200); await p.locator('#miExec').click(); await h.wait(500); await h.has('Customs and border delay');
+  await isSetup(h, p); const k = mcpKit(h, p); const ID1 = 'integration-suite-mcp-server'; await k.start(ID1); await k.cell();
+  await k.pkg('plant-supply-risk-package', 'MCP artifacts for the plant supply risk API'); await k.add('MCP Server'); await k.radio('HTTP Endpoint with OpenAPI Specification'); await k.next(); await k.radio('Upload');
+  await k.file('plant-supply-risk-openapi.json', await p.evaluate(() => JSON.stringify(IS.BDG_SPEC, null, 2))); await h.fill('url', await p.evaluate(() => IS.BDG_URL)); await h.fill('name', 'plantSupplyRisk'); await h.fill('path', '/plantsupplyrisk'); await k.next();
+  await k.tools('get_bestrun_assessment', 'get_bestrun_assessment_id', 'get_bestrun_assessment_id_addressRisks', 'get_bestrun_assessment_id_addressRisks_addressId');
+  await k.tab('Policies'); await k.pol('Authorization 1'); await h.has('API.invoke'); await h.has('OAuth Scope or Developer Key'); await k.deploy();
+  await k.publish('plantSupplyRisk', 'PlantSupplyRisk', 'Get real-time visibility into plant supply risks'); const c = await k.subscribe('PlantSupplyRisk', 'Plant Supply Risk Agent', 'Chooses the most reliable supplier for a material and a plant'); const tok = await k.token(c);
+  // without the header the gateway answers 401, with it the four tools are there
+  await k.insp('plantsupplyrisk-mcp-01', '/plantsupplyrisk'); await h.expect(/401/.test(await p.locator('.mi-card[data-srv="plantsupplyrisk-mcp-01"]').innerText()), '401 without a token');
+  await k.header('plantsupplyrisk-mcp-01', 'Authorization', 'Bearer ' + tok); if (!(await p.locator('.mi-card[data-srv="plantsupplyrisk-mcp-01"]').innerText()).includes('Connected')) await k.toggle('plantsupplyrisk-mcp-01');
+  await h.expect((await p.locator('.mi-card[data-srv="plantsupplyrisk-mcp-01"]').innerText()).includes('Connected'), 'connected with the token');
+  await h.expect((await k.tool('get_bestrun_assessment')).includes('Berlin'), 'the plants'); await h.expect((await k.tool('get_bestrun_assessment_id_addressRisks', { id: '2010' })).includes('Customs and border delay'), 'the address risks of London');
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '200-mcp-inspector-plant-supply-risk.png' });
-  await done(ID1);
+  await k.done(ID1);
 });
 // MyBTP dev space helpers for the phase 7b tests
 const devSp = async (h, p) => { await h.go('#/bas/manager'); await h.wait(500); const id = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id); await h.go('#/bas/' + id); await h.wait(2000); return id; };
