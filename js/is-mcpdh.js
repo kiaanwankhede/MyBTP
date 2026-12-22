@@ -381,6 +381,7 @@
     return V.page({ cur: 'home', title: V.site().title, sub: V.site().sub, body: none('BeforeSearch', wait ? 'Your request is being checked' : 'Register to use the Developer Hub', wait ? 'You get an e-mail as soon as an administrator accepts it.' : 'Registered developers can search the catalog, subscribe to products and test APIs.', wait ? '' : b('Register', register, 'Emphasized', 'id="dvRegister"')) + learn(`Your user has no role collection of the Developer Hub. You are also the administrator of this practice landscape: assign <b>${RC.dev}</b> to your user in the cockpit, <a href="#/cockpit/sa/${sa.id}/users">${esc(sa.name)} › Security › Users</a>.`, 'docs') }); };
 
   IS.pages.devhub = ctx => {
+    if (!IS.active('ci') && !IS.active('apim')) return { title: 'Developer Hub', html: `<div class="is-page">${IS.objHead([], 'Developer Hub', 'developer-settings', '')}${IS.needs(['apim'])}${illus('NoData', 'The Developer Hub opens with API Management', 'It is the catalog where agents and applications find your APIs and MCP servers.')}</div>` };
     onboard(); M.tick(); if (U().hello !== location.hash) U().hello = ''; const [, r, ...rest] = ctx.parts; const open = D().gov.access !== 'Authorised Users'; const key = r || 'home';
     if (!member() && !(open && ['home', 'search', 'product', 'apiproduct', 'apiref'].includes(key))) return V.welcome();
     const f = V.routes[key]; return f ? f(ctx, ...rest) : V.missing('Page not found', 'Choose an entry in the bar at the top.');

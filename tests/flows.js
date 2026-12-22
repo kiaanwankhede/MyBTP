@@ -4079,6 +4079,33 @@ test('practice: Document AI Swagger UI (token in the browser, extraction, instan
   const n = await p.evaluate(() => Object.entries(S.dai.data).filter(([k2]) => /\|c_(00|29|27)$/.test(k2)).reduce((a, [, v]) => a + v.docs.length, 0)); await h.expect(n === 3, 'documents mirrored to the UI: ' + n);
 });
 
+test('integration suite analyze: MCP calls by agent, error and policy, filter, own view with a chart, runtime Integration Cell on the monitor, log level, trace of a call', async (h, p) => {
+  await h.fresh('#/integration-suite/devhub'); await h.has('First the capability'); await p.evaluate(() => PR_M2()); await h.wait(700);
+  // 9 calls of the HR agent (4 of them yesterday, 1 for an unknown employee), 3 of the payroll agent, 2 without a token, 1 with the token of the travel team
+  const send = list => p.evaluate(async list => {
+    const M = IS.mcp; const url = M.urlOf(IS.allArts().find(a => a.name === 'leave_tools'), true); const post = (url, headers, body) => AIC.request({ via: 'curl', method: 'POST', url, headers, body }); const out = [];
+    const tok = n => { const c = M.credsOf(M.DH().subs.find(s => s.name === n))[0]; return post(M.tokenUrl(), { 'content-type': 'application/x-www-form-urlencoded' }, `grant_type=client_credentials&client_id=${encodeURIComponent(c.key)}&client_secret=${encodeURIComponent(c.secret)}`).body.access_token; };
+    for (const [who, id, day] of list) { const from = IS.st().mcpLog.length; const r = await post(url, Object.assign({ 'content-type': 'application/json' }, who ? { authorization: 'Bearer ' + tok(who) } : {}), JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_leave_balance', arguments: { employeeId: id } } })); out.push(r.status); if (day) IS.st().mcpLog.slice(from).forEach(e => { e.t -= day * 864e5; }); }
+    save(); return out.join();
+  }, list);
+  const HR = 'HR Helpdesk Agent', PAY = 'Payroll Agent', OK = 'ACM-20417'; const st = await send([...Array(4)].map(() => [HR, OK, 1]).concat([...Array(4)].map(() => [HR, OK]), [[HR, 'ACM-9']], [...Array(3)].map(() => [PAY, OK]), [['', OK], ['', OK], ['Travel Agent', OK]]));
+  await h.expect(st === '200,200,200,200,200,200,200,200,200,200,200,200,401,401,403', 'answers of the gateway: ' + st);
+  await h.go('#/integration-suite/analyze?type=mcp&page=overview'); await h.wait(700); const card = t => p.locator(`.an-card[data-chart="${t}"]`), cur = id => p.locator('#' + id).getAttribute('data-cur').then(Number); await h.expect(await cur('anKpiCalls') === 15 && await cur('anKpiErr') === 4, `15 calls, 4 errors: ${await cur('anKpiCalls')}, ${await cur('anKpiErr')}`);
+  const top = await card('Top Subscriptions for Agents for the Week').innerText(); await h.expect(top.indexOf(HR) >= 0 && top.indexOf(HR) < top.indexOf(PAY), 'the agent with the most calls first: ' + top.replace(/\s+/g, ' ').slice(0, 200));
+  await p.locator('#anPages a[data-page="health"]').click(); await h.wait(500); const pol = await card('MCP Policy Errors').innerText(); await h.expect(/Authentication/.test(pol) && /Authorization/.test(pol), 'policies that refused calls: ' + pol.replace(/\s+/g, ' ').slice(0, 200));
+  // a filter goes to every chart of the page; its chip removes it
+  await p.locator('#anFilter').click(); await h.wait(300); const mcb = p.locator('.an-f[data-k="agent"]'); await mcb.locator('ui5-icon').first().click(); await h.wait(400); await p.locator(`.an-f[data-k="agent"] ui5-mcb-item[text="${PAY}"]`).click(); await h.wait(200); await p.keyboard.press('Escape'); await h.wait(400);
+  await h.expect((await p.locator('#anActive').innerText()).includes(PAY), 'chip of the filter'); await h.expect(!/Authentication/.test(await card('MCP Policy Errors').innerText()), 'no refused call of this agent'); await p.locator('#anClearF').click(); await h.wait(300); await h.expect(/Authentication/.test(await card('MCP Policy Errors').innerText()), 'all calls again');
+  // own view with one chart
+  const opt = async (loc, v) => { await loc.click(); await h.wait(250); await p.locator(`ui5-option[value="${v}"]`).filter({ visible: true }).last().click(); await h.wait(300); };
+  await p.locator('#anAdd').click(); await h.wait(400); await h.fill('name', 'Agent tools'); await h.ok('OK'); await h.wait(600); await p.locator('ui5-dialog[open] [name="title"] input').fill('Calls per tool and agent'); await opt(h.dlg().locator('.anDim').first(), 'mcp|tool'); await h.dlg().locator('#anDimAdd').click(); await h.wait(300); await opt(h.dlg().locator('.anDim').nth(1), 'mcp|agent'); await h.dlg().locator('#anMeaAdd').click(); await h.wait(300); await h.dlg().locator('#anChOk').click(); await h.wait(600);
+  await h.has('Calls per tool and agent'); await h.has('get_leave_balance'); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '209-analyze-own-view.png' }); await h.go('#/integration-suite/analyze?type=mcp&page=overview'); await h.wait(400); await h.expect(await p.locator('#anPages a', { hasText: 'Agent tools' }).count() === 1, 'the view stays');
+  // the monitor: log level Trace keeps request and answer of a call, None keeps nothing
+  const art = await p.evaluate(() => IS.allArts().find(a => a.name === 'leave_tools').id); const level = async t => { await h.go('#/integration-suite/monitor/integrations/content?rt=cell&a=' + art); await h.wait(500); await p.locator('#isCiLevel').click(); await h.wait(250); await p.locator('#isCiLevel ui5-option', { hasText: t }).click(); await h.wait(400); }; const n = () => p.evaluate(() => IS.st().mcpLog.length);
+  await level('Trace'); await send([[HR, OK]]); await h.go('#/integration-suite/monitor/integrations/messages?rt=cell&time=week'); await h.wait(500); await p.locator('#isMpTbl tr[data-mid]').first().click(); await h.wait(400); await h.has('leave_tools'); await p.locator('#isMpTabs a[data-k="logs"]').click(); await h.wait(300); await p.locator('#isMpRun1').click(); await h.wait(500); await h.expect(await p.locator('#isRunSteps tr[data-k]').count() >= 3, 'steps of the call'); await h.ok('Close');
+  await level('None'); const before = await n(); await send([[HR, OK]]); await h.expect(await n() === before, 'the level None records nothing');
+});
+
 /* Integration Suite as MCP gateway: the steps that the tutorials and the challenges share (after isSetup) */
 const mcpKit = (h, p) => {
   const loc = (sel, text) => p.locator(sel, text ? { hasText: text } : undefined).filter({ visible: true }).first();
@@ -5985,7 +6012,7 @@ test('practice: challenge M3 limits (loop, Surge Protection for everybody, Quota
   await ready(); out = await T.run(C.slow, 24500); await h.expect(/30 200/.test(out) && /5 429/.test(out), 'the quota refuses 5 of 35: ' + JSON.stringify(out.slice(-200))); await h.expect(/"remaining": 12/.test(await T.run(C.other)), 'the other agent works on'); await c.steps(ID, '0,1,2,3,4,5,6', 'one is done, the other works on');
   await h.expect(/quota identifier/.test(await c.ask(ID, 7, '30')), 'not 30'); await h.expect((await c.ask(ID, 7, '60')) === '', 'two pairs, 60 calls');
   // the number of calls as a parameter: externalized in the editor, raised with Configure
-  await open(); await k.edit(); await k.pol('Quota'); await k.sheet('Configure for Quota'); await k.click('#ismShExt', 400); await p.locator('#ismExtEd tr[data-k="calls"] .ism-exp input').fill('{{calls_per_hour}}'); await k.click('#ismExtOk', 400); await k.save(); await k.click('#ismConfigure', 400); await h.fill('x0', '60'); await h.ok('Save'); await c.steps(ID, '0,1,2,3,4,5,6,7', 'the new number counts after the deployment'); await k.deploy(); await c.steps(ID, '0,1,2,3,4,5,6,7,8', 'Configure');
+  await open(); await k.edit(); await k.pol('Quota 1'); await k.sheet('Configure for Quota'); await k.click('#ismShExt', 400); await p.locator('#ismExtEd tr[data-k="calls"] .ism-exp input').fill('{{calls_per_hour}}'); await k.click('#ismExtOk', 400); await k.save(); await k.click('#ismConfigure', 400); await h.fill('x0', '60'); await h.ok('Save'); await c.steps(ID, '0,1,2,3,4,5,6,7', 'the new number counts after the deployment'); await k.deploy(); await c.steps(ID, '0,1,2,3,4,5,6,7,8', 'Configure');
   await h.go('#/integration-suite/analyze?type=mcp&page=health'); await h.wait(1200); await h.has('MCP Policy Errors'); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '208-challenge-m3-analyze.png' });
   await h.expect(/MCP Policy Errors/.test(await c.ask(ID, 9, 'Authentication')), 'not Authentication'); await h.expect((await c.ask(ID, 9, 'Surge Protection')) === '', 'Surge Protection refused most calls'); await c.done(ID);
 });
@@ -5998,6 +6025,7 @@ function shotStep(p, slug, i, pth, sel) {
   if (SHOT_KEEP.includes(slug) || pth && pth !== 'lp' && pth !== 'ui') return;
   const run = async () => { try {
     const m = shotMf[slug] = shotMf[slug] || []; if (m[i]) return;
+    await p.waitForFunction(() => !document.querySelector('#miExec[disabled], #app ui5-button[loading]'), null, { timeout: 2500 }).catch(() => {}); // a call that still runs: wait for its answer
     const box = await p.evaluate(sel => { const a = (sel && document.querySelector(sel)) || document.getElementById('app') || document.body; const r = a.getBoundingClientRect(); return { x: Math.max(0, r.x), y: Math.max(0, r.y), width: Math.min(r.width, innerWidth), height: Math.min(r.height, innerHeight) }; }, sel || '');
     const dir = path.join(__dirname, '..', 'img', 'steps', slug); fs.mkdirSync(dir, { recursive: true });
     await p.screenshot({ path: path.join(dir, `${i + 1}.jpg`), type: 'jpeg', quality: 72, clip: box }); m[i] = `img/steps/${slug}/${i + 1}.jpg`;

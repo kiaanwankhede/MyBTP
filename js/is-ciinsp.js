@@ -1,4 +1,4 @@
-/* SAP Integration Suite, Cloud Integration: Monitor › Inspect (resource consumption of the tenant).
+/* SAP Integration Suite, Cloud Integration: Inspect (resource consumption of the tenant).
    Overview tiles for Database Resources (Connections, Data Store, Transactions, Monitoring Storage), System Resources
    (Memory, Temporary Storage) and Content Resources (Content Size, Integration Flows), each for the past 24 hours; one usage
    page per resource with the Time filter (Past Day, Past Week, Past Month, Custom, Previous and Next), level-coloured bars
@@ -476,7 +476,7 @@
     const T = tilesData(X); const W = W24(); const bad = Object.values(T).some(t => t.lv !== 'ok');
     const tile = k => { const t = T[k]; return `<a class="ins-tile ${t.lv}" id="insT-${k}" href="${P(k)}"><div class="h">${I(RES[k].icon)}<b>${esc(RES[k].tile)}</b></div><div class="n"><span>${esc(t.v)}</span></div><div class="s">${k === 'flows' ? '' : lvTag(t.lv)}<span class="muted small">${esc(t.sub)}</span></div>${spark(t.spark, t.sl || (() => 'ok'), W)}<div class="f">Past 24 Hours</div></a>`; };
     const sec = (h, sub, keys) => `<section class="ins-sec"><h3>${esc(h)}</h3><p class="muted small">${esc(sub)}</p><div class="ins-tiles">${keys.map(tile).join('')}</div></section>`;
-    const html = `<div class="is-page ins">${IS.objHead([['Monitor', null], ['Inspect', null]], 'Inspect', 'inspection', bad ? B('Recommendations', () => recDlg(T), 'Emphasized', 'id="insRec"') : '', 'Consumption of integration resources by your active integration flows')}
+    const html = `<div class="is-page ins">${IS.objHead([], 'Inspect', 'inspection', bad ? B('Recommendations', () => recDlg(T), 'Emphasized', 'id="insRec"') : '', 'Consumption of integration resources by your active integration flows')}
       <div class="ins-wrap">${learn('Every tenant has limited resources: database connections, data store space, memory, temporary storage and file space for deployed content. Inspect shows how your integration flows use them. Try it: deploy an integration flow whose integration process uses Transaction Handling <b>Required for JDBC</b> and has data store steps, send it a few messages quickly, and watch Connections turn critical. Then switch it to <b>Not Required</b>, redeploy and compare.', 'docs')}
       ${sec('Database Resources', 'Usage of the tenant database and its connection pool.', ['connections', 'datastore', 'transactions', 'monitoring'])}
       ${sec('System Resources', 'System memory and temporary files used by your integration flows.', ['memory', 'tempstorage'])}

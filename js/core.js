@@ -208,6 +208,7 @@ const SWITCH = [
   { t: 'SAP Build', s: 'Lobby, apps, processes, Joule', i: 'puzzle', h: '#/build' },
   { t: 'Work Zone', s: 'Site Manager', i: 'home', h: '#/workzone' },
   { t: 'Integration Suite', s: 'Cloud Integration, APIs', i: 'combine', h: '#/integration-suite' },
+  { t: 'Developer Hub', s: 'API and MCP products, subscriptions', i: 'developer-settings', h: '#/integration-suite/devhub' },
   { t: 'Joule Studio', s: 'New edition', i: 'da', h: '#/joule-studio' },
   { t: 'Joule', s: 'Chat', i: 'discussion', h: '#/joule' },
   { t: 'AI Skills Library', s: 'Skills, plugins and MCP servers', i: 'learning-assistant', h: '#/skills' },

@@ -35,7 +35,7 @@
   IS.touch = touch;
 
   /* ---------- shared bits ---------- */
-  const objHead = (crumbs, title, icon, acts, sub = '') => `<div class="is-oh"><div class="is-ohi">${I(icon)}</div><div class="is-oht"><ui5-breadcrumbs class="is-bc" ${crumbs.length && crumbs[crumbs.length - 1][1] ? 'design="NoCurrentPage"' : ''}>${crumbs.map(([l, h]) => `<ui5-breadcrumbs-item ${h ? `href="${h}"` : ''}>${esc(l)}</ui5-breadcrumbs-item>`).join('')}</ui5-breadcrumbs><h1>${esc(title)}</h1>${sub ? `<div class="is-ohs">${sub}</div>` : ''}</div><div class="is-oha">${acts}</div></div>`;
+  const objHead = (crumbs, title, icon, acts, sub = '') => `<div class="is-oh"><div class="is-ohi">${I(icon)}</div><div class="is-oht">${crumbs.length ? `<ui5-breadcrumbs class="is-bc" ${crumbs[crumbs.length - 1][1] ? 'design="NoCurrentPage"' : ''}>${crumbs.map(([l, h]) => `<ui5-breadcrumbs-item ${h ? `href="${h}"` : ''}>${esc(l)}</ui5-breadcrumbs-item>`).join('')}</ui5-breadcrumbs>` : ''}<h1>${esc(title)}</h1>${sub ? `<div class="is-ohs">${sub}</div>` : ''}</div><div class="is-oha">${acts}</div></div>`;
   IS.objHead = objHead;
   const tabBar = (list, cur, fn, id) => `<div class="is-tabs" id="${id}">${list.map(([k, l]) => `<a class="${cur === k ? 'on' : ''}" data-k="${k}" data-cb="${cb(() => fn(k))}">${esc(l)}</a>`).join('')}</div>`;
   IS.tabBar = tabBar;
