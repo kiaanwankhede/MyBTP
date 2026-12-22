@@ -142,7 +142,7 @@ window.JW = window.JW || {};
   function codeFiles(s) {
     const f = {}; const p = prof(s);
     s.assets.forEach(a => {
-      const r = `assets/${a.name}/`;
+      if (a.kind === 'MCP Server') return; const r = `assets/${a.name}/`; if (s.ga && a.kind === 'AI Agent') { Object.assign(f, JWR.files(s, a)); return; }
       f[r + 'asset.yaml'] = `name: ${a.name}\ntype: ${a.kind === 'AI Agent' ? 'agent' : a.kind === 'n8n Workflow' ? 'n8n-workflow' : a.kind === 'Agent Extension' ? 'agent-extension' : a.kind === 'Agent Skill' ? 'agent-skill' : a.kind === 'Custom Data Fields' ? 'data-extension' : 'btp-extension'}\nversion: 1.0.0\ndescription: ${s.intent.slice(0, 120)}\n`;
       if (a.kind === 'AI Agent') {
         const tools = p.tools.map(t => t[0].replace(/-/g, '_'));
@@ -418,24 +418,26 @@ window.JW = window.JW || {};
   // titles and parameters of the catalog servers; new solutions also see the servers that Joule generates from SAP APIs
   const catalog = s => (s.ga ? JWB.SRV : D.MCP.map(m => JWB.server(m.name))).map(v => ({ name: v.title, id: v.name, desc: v.desc, ver: v.ver, tools: v.tools }));
   const paramText = t => { const q = Object.keys((t.schema || {}).properties || {}); return q.length ? `${plural(q.length, 'parameter')}: ${q.map(k => (((t.schema || {}).required || []).includes(k) ? `${k}*` : k)).join(', ')}` : 'no parameters'; };
-  function mcpCatalog(s) {
+  // o: for an agent of one's own, has(name) and add(server) say what is there and what happens
+  function mcpCatalog(s, o = {}) {
+    const has = o.has || (n => s.ext.mcp.includes(n));
     const { d, close } = dialogShell('MCP Server Catalog', 'xl'); d.classList.add('jw-dlg'); d.removeAttribute('header-text');
-    let tab = 'SAP Catalog'; let q = ''; let det = null; let az = 1; let tq = ''; const CAT = catalog(s); const add = m => { s.ext.mcp.push(m.name); regenExt(s); close(); if (window.PR) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'mcp', server: m.name }); commit(`${m.name} added`); };
+    let tab = 'SAP Catalog'; let q = ''; let det = null; let az = 1; let tq = ''; const CAT = catalog(s); const add = m => { if (o.add) { close(); o.add(m); return; } s.ext.mcp.push(m.name); regenExt(s); close(); if (window.PR) PR.emit('jw-ext', { sol: s.name, base: s.base, what: 'mcp', server: m.name }); commit(`${m.name} added`); };
     const draw = () => {
       if (det) {
         d.innerHTML = `<div slot="header" class="jw-dh"><ui5-button design="Transparent" icon="nav-back" id="jwBack" tooltip="Back"></ui5-button><div><div class="jw-dt">${esc(det.name)}</div><div class="jw-ds">${esc(det.desc)}</div></div></div>
           <div class="dlg-content"><div class="jw-catbar" style="justify-content:space-between"><b>Tools (${det.tools.length})</b><ui5-input id="jwTQ" placeholder="Search..." value="${esc(tq)}" style="width:14rem"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>
           <table class="jw-tbl full"><thead><tr><th>Tool Name</th><th>Description</th><th>Parameters</th></tr></thead><tbody>${det.tools.filter(t => !tq || (t.name + t.desc).toLowerCase().includes(tq.toLowerCase())).map(t => `<tr><td>${esc(t.name)}</td><td>${esc(t.desc)}</td><td>${esc(paramText(t))}</td></tr>`).join('') || '<tr><td colspan="3">No tool with this text</td></tr>'}</tbody></table></div>
-          <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" icon="add" id="jwAddM" ${s.ext.mcp.includes(det.name) ? 'disabled' : ''}>Add MCP Server</ui5-button><ui5-button design="Transparent" id="jwCancel">Close</ui5-button></div>`;
+          <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" icon="add" id="jwAddM" ${has(det.name) ? 'disabled' : ''}>Add MCP Server</ui5-button><ui5-button design="Transparent" id="jwCancel">Close</ui5-button></div>`;
         $('#jwBack', d).onclick = () => { det = null; tq = ''; draw(); }; $('#jwCancel', d).onclick = close; $('#jwTQ', d).addEventListener('change', e => { tq = e.target.value; draw(); });
         $('#jwAddM', d).onclick = () => add(det);
         return;
       }
-      const all = tab === 'SAP Catalog' ? CAT : CAT.filter(m => s.ext.mcp.includes(m.name));
+      const all = tab === 'SAP Catalog' ? CAT : CAT.filter(m => has(m.name));
       const list = all.filter(m => !q || (m.name + m.desc).toLowerCase().includes(q.toLowerCase())).sort((a, b) => az * a.name.localeCompare(b.name));
       d.innerHTML = `<div slot="header" class="jw-dh">${I('world')}<div class="jw-dt">MCP Server Catalog</div></div>
         <div class="dlg-content"><div class="jw-catbar"><div class="jw-tabs">${['SAP Catalog', 'My MCP Servers'].map(t => `<a class="${t === tab ? 'on' : ''}" data-t="${t}">${t}</a>`).join('')}</div><span style="flex:1"></span><ui5-input id="jwQ" placeholder="Search..." value="${esc(q)}" style="width:12rem"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input><ui5-button icon="sort" id="jwAZ">${az > 0 ? 'A-Z' : 'Z-A'}</ui5-button></div>
-        <div class="jw-cgrid">${list.map(m => `<div class="jw-mcard"><div class="jw-mh">${I('world')}<b>${esc(m.name)}</b></div><p>${esc(m.desc)}</p><div><span class="jw-tag grey">${m.ver}</span> <span class="jw-tag grey" title="Tools">${I('wrench')} ${m.tools.length}</span> <span class="jw-tag grey" title="Resources">${I('document')} 0</span> <span class="jw-tag grey" title="Prompts">${I('discussion')} 0</span></div><div class="jw-af"><ui5-button class="jwAdd" data-n="${esc(m.name)}" ${s.ext.mcp.includes(m.name) ? 'disabled' : ''}>${s.ext.mcp.includes(m.name) ? 'Added' : 'Add MCP Server'}</ui5-button><ui5-button class="jwDet" data-n="${esc(m.name)}">View Details</ui5-button></div></div>`).join('') || illus('NoEntries', tab === 'SAP Catalog' ? 'No MCP servers found' : 'No MCP servers added yet', '')}</div></div>
+        <div class="jw-cgrid">${list.map(m => `<div class="jw-mcard"><div class="jw-mh">${I('world')}<b>${esc(m.name)}</b></div><p>${esc(m.desc)}</p><div><span class="jw-tag grey">${m.ver}</span> <span class="jw-tag grey" title="Tools">${I('wrench')} ${m.tools.length}</span> <span class="jw-tag grey" title="Resources">${I('document')} 0</span> <span class="jw-tag grey" title="Prompts">${I('discussion')} 0</span></div><div class="jw-af"><ui5-button class="jwAdd" data-n="${esc(m.name)}" ${has(m.name) ? 'disabled' : ''}>${has(m.name) ? 'Added' : 'Add MCP Server'}</ui5-button><ui5-button class="jwDet" data-n="${esc(m.name)}">View Details</ui5-button></div></div>`).join('') || illus('NoEntries', tab === 'SAP Catalog' ? 'No MCP servers found' : 'No MCP servers added yet', '')}</div></div>
         <div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="jwCancel">Close</ui5-button></div>`;
       $('#jwCancel', d).onclick = close; $('#jwAZ', d).onclick = () => { az = -az; draw(); };
       $$('.jw-tabs a', d).forEach(a => a.addEventListener('click', () => { tab = a.dataset.t; draw(); }));

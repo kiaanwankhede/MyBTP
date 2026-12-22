@@ -9,7 +9,7 @@ window.JWA = (function () {
   const secs = s => (s >= 86400 && s % 86400 === 0 ? plural(s / 86400, 'day') : s >= 3600 && s % 3600 === 0 ? plural(s / 3600, 'hour') : s >= 60 && s % 60 === 0 ? plural(s / 60, 'minute') : plural(s, 'second'));
 
   /* ---------- the extension of an agent: one for each agent, for everybody in the tenant ---------- */
-  const extOf = name => { const s = st().solutions.find(q => q.type === 'Agent Extension' && q.base === name && q.status === 'Deployed'); if (s && !s.live) JWF.publish(s); return s || null; };
+  const extOf = name => { const s = st().solutions.find(q => q.assets.some(a => a.kind === 'Agent Extension') && q.base === name && q.status === 'Deployed'); if (s && !s.live) JWF.publish(s); return s || null; };
   const liveExt = t => { const s = t.ext && JWF.sol(t.ext); return (s && s.live && s.live.ext) || {}; };
   const hooksOf = (t, kind) => liveExt(t)[kind] || [];
 
@@ -227,8 +227,9 @@ window.JWA = (function () {
   const attempt = (s, key, text, table) => { s.tries[key] = s.tries[key] || []; s.dlg = s.dlg || {}; s.dlg[key] = s.dlg[key] || {}; const more = table ? (table.error ? { err: table.error } : { table }) : {}; const m = NAMED.exec(text); if (m && !table && /agent_lab_journal_entry/i.test(m[1])) more.table = JSON.parse(JSON.stringify(SAMPLE)); return say(s.base, text, s.tries[key], s.dlg[key], { k: 'try', sol: s.name, prof: s.prof, ext: s }, more); };
   // the SAP Agent node of a workflow: waits for the answer. o: {env, session, context, file}
   const ask = async (name, text, o = {}, x) => {
-    const own = st().solutions.find(s => s.status === 'Deployed' && s.assets.some(a => a.kind === 'AI Agent' && a.name === name)); if (own) return { text: JW.agentAnswer(own, text).md }; const a = JWD.AGENTS.find(q => q.name === name); if (!a) return N.fail(`The agent “${name}” is not available`, 'Choose an agent from the list. Your own agents appear after their deployment.');
+    const own = st().solutions.find(s => s.status === 'Deployed' && s.assets.some(a => a.kind === 'AI Agent' && a.name === name)); const a = JWD.AGENTS.find(q => q.name === name); if (!own && !a) return N.fail(`The agent “${name}” is not available`, 'Choose an agent from the list. Your own agents appear after their deployment.');
     const depth = (o.env || {}).depth || 0; const key = o.session || o.context || ''; const ctx = st().ctx = st().ctx || {}; const box = key ? (ctx[key] = ctx[key] || { at: now(), dlg: {} }) : { dlg: {} }; Object.keys(ctx).sort((p, q) => ctx[q].at.localeCompare(ctx[p].at)).slice(20).forEach(k => { delete ctx[k]; });
+    if (own) { const r = await JWR.ask(own, text, { live: true, mem: box.mem = box.mem || {}, where: 'flow' }); save(); return { text: r.md }; }
     const more = { where: { k: 'flow' } }; if (o.file && o.file.data) { const f = await readFile(/sheet|excel/.test(o.file.mime || '') ? 'attachment.xlsx' : 'attachment.csv', N.fileBytes(o.file)); if (f.error) more.err = f.error; else more.table = f; }
     const agent = routeOf(name, text); const probe = Object.assign({ agent, text }, more); const act = AG[agent] && AG[agent].plan ? AG[agent].plan(probe, box.dlg) : null; const t = make(name, text, { ctx: key || guid(), depth, more: Object.assign(more, { act: act ? { k: act.k } : null, entry: act && act.entries ? act.entries[0] : null }) }); JWF.wake();
     const r = await new Promise(ok => { mem.set(t.id, { t, box, ok }); go(t); }); if (r.fail && x && x.fail) x.fail(plain(r.text), ''); return r;
@@ -244,10 +245,11 @@ window.JWA = (function () {
     const k = waitsFor(t); const x = t.hook; const who = k ? [...k.users, ...k.groups].map(q => `<b>${esc(q)}</b>`).join(', ') : '';
     return `<div class="jwc-run">${line('da', 'ok', `${t.via ? `${esc(t.via)} › ` : ''}${esc(t.agent)}${t.doc ? ` · document ${esc(t.doc)}` : ''}`)}${t.log.map(hookLine).join('')}${!x ? line('refresh', 'run', 'The agent works on your request') : ''}</div>${k ? `<div class="jwc-wait"><ui5-icon name="pending"></ui5-icon><div><b>Waiting for an approval</b><p>The task “${esc(k.subject)}” is with ${who}. The agent goes on after the decision.</p><div class="jwc-waitf"><ui5-button design="Emphasized" class="jwcTask" data-cb="${cb(() => JWF.openTask(k.id))}">Open Task</ui5-button><span class="jw-small">Time limit of the hook: ${esc(secs(x.to))}, <span class="jwc-left" data-until="${x.t0 + x.to * 1000}">${left(x.t0 + x.to * 1000)}</span> left</span></div></div></div>` : ''}`;
   };
+  const pending = name => `<div class="jwc-run">${line('da', 'ok', esc(name))}${line('refresh', 'run', 'The agent works on your request')}</div>`;
   const left = until => { const s = Math.max(0, Math.round((until - Date.now()) / 1000)); const p = n => String(n).padStart(2, '0'); return s >= 3600 ? `${Math.floor(s / 3600)}:${p(Math.floor(s % 3600 / 60))}:${p(s % 60)}` : `${Math.floor(s / 60)}:${p(s % 60)}`; };
   JWF.watch.push(() => $$('.jwc-left').forEach(e => { e.textContent = left(+e.dataset.until); }));
   // people in Joule do not see the hooks; learners do
   const hookBox = t => (t && t.log.length ? `<details class="jwc-hooks"><summary>${plural(t.log.length, 'hook')} of the extension “${esc(t.extName)}” took part</summary>${t.log.map(hookLine).join('')}</details>` : '');
 
-  return { view, hookBox, waitsFor, time, extOf, obey, limitIn, FIELDS, LABEL, PART, mapping, documents, missing, checks, readFile, SAMPLE, AG, apInv, apNos, route, attempt, ask, agentOf, turnOf, find, active, watchers, steps, secs, go, ST };
+  return { view, pending, hookBox, waitsFor, time, extOf, obey, limitIn, FIELDS, LABEL, PART, mapping, documents, missing, checks, readFile, SAMPLE, AG, apInv, apNos, route, attempt, ask, agentOf, turnOf, find, active, watchers, steps, secs, go, ST };
 })();

@@ -21,11 +21,12 @@ window.JWL = (function () {
   const higher = (a, b) => { const x = a.split('.').map(Number); const y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
   const versions = s => (s.versions = s.versions || []); const release = s => versions(s).filter(v => v.kind === 'release');
   // the content that a deployment takes along; later changes of the solution do not touch it
-  const copy = s => ({ flows: Object.fromEntries(JWF.list(s).map(n => [n, N.clone(JWF.flow(s, n))])), servers: s.assets.filter(a => a.kind === 'MCP Server').map(a => a.name), tools: N.clone(s.srv || {}), ext: N.clone(s.ext || {}), agent: N.clone(s.agent || {}), base: s.base || '', assets: s.assets.map(a => ({ name: a.name, kind: a.kind })) });
+  const copy = s => ({ flows: Object.fromEntries(JWF.list(s).map(n => [n, N.clone(JWF.flow(s, n))])), servers: s.assets.filter(a => a.kind === 'MCP Server').map(a => a.name), tools: N.clone(s.srv || {}), ext: N.clone(s.ext || {}), agent: N.clone(s.agent || {}), skills: N.clone(JWR.skills(s)), docs: N.clone(s.docs || []), scen: N.clone(s.scen || []), base: s.base || '', assets: s.assets.map(a => ({ name: a.name, kind: a.kind })) });
   const hash = t => { let a = 0xdeadbeef; let b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } return ((b >>> 0).toString(36) + (a >>> 0).toString(36)); };
-  const print = c => hash(JSON.stringify([c.flows, c.servers, c.tools, c.ext, c.agent, c.base], (k, v) => (k === 'active' || k === 'position' || k === 'pinData' ? undefined : v)));
+  const print = c => hash(JSON.stringify([c.flows, c.servers, c.tools, c.ext, c.agent, c.base, ...[c.skills, c.docs, c.scen].filter(l => l && l.length)], (k, v) => (k === 'active' || k === 'position' || k === 'pinData' ? undefined : v)));
   const add = (s, v) => { const l = versions(s); l.unshift(v); let n = 0; l.forEach(q => { if (q.kind === 'snapshot' && q.snap && ++n > KEEP) delete q.snap; }); if (l.length > 60) l.splice(60); return v; };
-  const snapshot = s => { const b = version(s); const n = 1 + Math.max(0, ...versions(s).map(v => +(/\+snapshot\.(\d+)$/.exec(v.v) || [])[1] || 0)); return add(s, { v: `${b}+snapshot.${n}`, kind: 'snapshot', at: now(), by: S.me.email, snap: copy(s) }); };
+  const nextSnapshot = s => `${version(s)}+snapshot.${1 + Math.max(0, ...versions(s).map(v => +(/\+snapshot\.(\d+)$/.exec(v.v) || [])[1] || 0))}`;
+  const snapshot = s => add(s, { v: nextSnapshot(s), kind: 'snapshot', at: now(), by: S.me.email, snap: copy(s) });
   // did the solution change after its deployment?
   const changed = s => !!(s.live && s.live.print && s.live.print !== print(copy(s)));
 
@@ -34,9 +35,9 @@ window.JWL = (function () {
     const l = []; const add = (asset, node, text, level) => l.push({ asset, node, text, level: level || 'error' }); const m = manifest(s); const v = version(s);
     if (m.error) add('solution.yaml', '', m.error); else if (!SEMVER.test(v)) add('solution.yaml', '', `the version “${v}” is not a version number such as 1.0.0`);
     Object.entries(s.bad || {}).forEach(([f, t]) => { if (t) add(f.split('/').pop(), '', t); });
-    const ext = s.type === 'Agent Extension' ? s.ext || {} : null; const a = s.assets.find(q => q.kind === 'Agent Extension'); const flows = JWF.list(s);
+    const a = s.assets.find(q => q.kind === 'Agent Extension'); const ext = a ? s.ext || {} : null; const flows = JWF.list(s);
     if (ext && a) {
-      const ag = agentOf(s); const hooks = [...(ext.pre || []).map(h => [h, 'Pre-Hook']), ...(ext.post || []).map(h => [h, 'Post-Hook'])]; const other = JWF.st().solutions.find(q => q !== s && q.type === 'Agent Extension' && q.base === s.base && q.status === 'Deployed');
+      const ag = agentOf(s); const hooks = [...(ext.pre || []).map(h => [h, 'Pre-Hook']), ...(ext.post || []).map(h => [h, 'Post-Hook'])]; const other = JWF.st().solutions.find(q => q !== s && q.assets.some(x => x.kind === 'Agent Extension') && q.base === s.base && q.status === 'Deployed');
       if (!s.base) add(a.name, '', 'No agent is selected. An extension needs the agent that it extends');
       else if (other) add(a.name, '', `The ${s.base} already has the extension “${other.name}”. An agent can have one extension: undeploy that solution first`);
       else if (ag && ag.extended) add(a.name, '', `The ${s.base} already has an extension of another team. An agent can have one extension`);
@@ -47,11 +48,11 @@ window.JWL = (function () {
         if (!flows.includes(h.wf)) add(a.name, h.name, h.wf ? `The workflow ${h.wf} is not part of this solution` : 'Choose the workflow of this hook'); if (!['FAIL', 'CONTINUE'].includes(h.fail)) add(a.name, h.name, 'On failure must be FAIL or CONTINUE'); const t = Number(h.to); if (!(t >= 1 && t <= 86400)) add(a.name, h.name, 'The timeout must be between 1 and 86400 seconds');
         const wf = flows.includes(h.wf) && JWF.flow(s, h.wf); const hook = wf && N.triggers(wf).find(q => q.type === 'n8n-nodes-base.webhook' && !q.disabled); if (wf && !hook) add(h.wf, '', 'A hook starts its workflow through a Webhook node. This workflow has none'); else if (hook && k === 'Pre-Hook' && N.full(hook).responseMode === 'onReceived') add(h.wf, hook.name, 'answers before the workflow is done, so this hook can never stop the agent', 'warning');
       });
-      flows.filter(n => !hooks.some(([h]) => h.wf === n)).forEach(n => add(n, '', 'No hook calls this workflow', 'warning'));
+      s.assets.filter(q => q.kind === 'n8n Workflow' && q.part === a.part && !hooks.some(([h]) => h.wf === q.name)).forEach(q => add(q.name, '', 'No hook calls this workflow', 'warning'));
       (ext.mcp || []).filter(n => !JWB.server(n)).forEach(n => add(a.name, 'MCP Servers', `There is no MCP server with the name ${n}`));
     }
     s.assets.filter(q => q.kind === 'MCP Server').forEach(q => { if (((s.srv || {})[q.name] || {}).off && JWB.server(q.name) && JWB.server(q.name).tools.every(t => s.srv[q.name].off.includes(t.name))) add(q.name, '', 'No tool is selected'); });
-    s.assets.filter(q => q.kind === 'AI Agent').forEach(q => { if (s.agent && s.agent.prompt !== undefined && !String(s.agent.prompt).trim()) add(q.name, 'System Prompt', 'The agent needs a system prompt'); });
+    s.assets.filter(q => q.kind === 'AI Agent').forEach(q => { const c = JWR.conf(s); if (!String(c.prompt).trim()) add(q.name, 'System Prompt', 'The agent needs a system prompt'); if (s.ga) { const ok = m => JWR.models().includes(m); const l = [c.model, ...String(c.fallback || '').split(',')].map(m => `sap/${JWR.bare(m)}`).filter(m => m !== 'sap/'); if (!l.some(ok)) add(q.name, 'Model', `The model ${c.model} is not enabled for Joule Studio, and no fallback model is`); else if (!ok(l[0])) add(q.name, 'Model', `The model ${c.model} is not enabled for Joule Studio. The agent starts with a fallback model`, 'warning'); if (!JWR.tools(s).length) add(q.name, '', 'The agent has no tools, so it cannot read data', 'warning'); } });
     return l.concat(JWF.problems(s));
   };
   const where = p => (p.node ? `${p.asset} › ${p.node}` : p.asset);
@@ -95,7 +96,7 @@ window.JWL = (function () {
     d.status = 'Running'; d.assets.forEach(a => { a.status = 'Running'; }); delete d.snap; chat(s, text(okText(s, d))); fire(s, d); done(s, d); return false;
   }
   const failText = (s, d) => `**Deployment ${d.no} failed** in the step ${STEPS[d.step]}.\n\n${d.errors.slice(0, 6).map(p => `- **${where(p)}**: ${p.text}`).join('\n')}\n\n${current(s) ? `Version ${current(s).ver} stays active. ` : ''}Correct this in the solution and deploy again.`;
-  const okText = (s, d) => `**${s.name}** is deployed and running.\n\n| Asset | Type |\n|---|---|\n${d.assets.map(a => `| \`${a.name}\` | ${typeOf(a.kind)} |`).join('\n')}\n\n- Version: \`${d.ver}\`\n- Environment: ${d.env}\n- Time: ${fmtDate(d.t1 || d.at)}${d.assets.some(a => a.kind === 'AI Agent') ? `\n- Agent URL: \`${urlOf(d.assets.find(a => a.kind === 'AI Agent').name)}\`` : ''}\n\n${(d.warnings || []).length ? `${plural(d.warnings.length, 'warning')}:\n${d.warnings.slice(0, 5).map(p => `- **${where(p)}**: ${p.text}`).join('\n')}\n\n` : ''}${s.type === 'Agent Extension' ? `The extension now applies to everybody who uses the ${s.base}. Open a new conversation to try it.` : d.assets.some(a => a.kind === 'AI Agent') ? 'Choose **Try now** to talk to it.' : ''}`;
+  const okText = (s, d) => `**${s.name}** is deployed and running.\n\n| Asset | Type |\n|---|---|\n${d.assets.map(a => `| \`${a.name}\` | ${typeOf(a.kind)} |`).join('\n')}\n\n- Version: \`${d.ver}\`\n- Environment: ${d.env}\n- Time: ${fmtDate(d.t1 || d.at)}${d.assets.some(a => a.kind === 'AI Agent') ? `\n- Agent URL: \`${urlOf(d.assets.find(a => a.kind === 'AI Agent').name)}\`` : ''}\n\n${(d.warnings || []).length ? `${plural(d.warnings.length, 'warning')}:\n${d.warnings.slice(0, 5).map(p => `- **${where(p)}**: ${p.text}`).join('\n')}\n\n` : ''}${d.assets.some(a => a.kind === 'Agent Extension') ? `The extension now applies to everybody who uses the ${s.base}. Open a new conversation to try it.` : d.assets.some(a => a.kind === 'AI Agent') ? 'Choose **Try now** to talk to it.' : ''}`;
   const loop = (s, d) => { const id = setTimeout(() => { timers.delete(id); if (next(s, d)) loop(s, d); }, TIME[Math.min(d.step || 0, 4)]); timers.add(id); };
 
   /* starts a deployment. o.version: an earlier version, o.quiet: no line in the chat */
@@ -117,5 +118,5 @@ window.JWL = (function () {
 
   // after a reload of the page: deployments that were cut off are finished at once. Solutions that were deployed before MyBTP kept a deployed copy get one
   let awake = false; function wake() { if (awake) return; awake = true; JWF.st().solutions.forEach(s => { const d = top(s); if (d && d.status === 'Progressing') { d.assets = d.assets || []; while (next(s, d)); } else if (s.status === 'Deployed' && !s.live && s.v2) { const c = copy(s); JWF.publish(s, Object.assign({ print: print(c), ver: (d || {}).ver || version(s) }, N.clone(c))); } }); }
-  return { STEPS, typeOf, going, current, manifest, version, setVersion, versions, release, copy, changed, hash, check, where, urlOf, deploy, undeploy, releaseError, makeRelease, wake, base };
+  return { STEPS, typeOf, going, current, manifest, version, nextSnapshot, setVersion, versions, release, copy, changed, hash, check, where, urlOf, deploy, undeploy, releaseError, makeRelease, wake, base };
 })();
