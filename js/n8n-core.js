@@ -366,8 +366,11 @@
       here.sort((a, b) => y[a] - y[b]).forEach((n, i) => { if (i && y[n] - y[here[i - 1]] < 1) y[n] = y[here[i - 1]] + 1; });
     }
     const pos = main.map(n => N.node(wf, n).position); const x0 = Math.min(...pos.map(q => q[0])); const y0 = Math.min(...pos.map(q => q[1])); const top = Math.min(...main.map(n => y[n]));
-    main.forEach(n => { N.node(wf, n).position = [x0 + col[n] * 224, y0 + Math.round((y[n] - top) * 192)]; });
+    // wide nodes make their column wider, nodes with sub-nodes need more room below them
+    const slots = n => N.slots(N.node(wf, n)).length; const left = []; let x = x0; for (let c = 0; c <= last; c++) { left.push(x); x += main.some(n => col[n] === c && slots(n)) ? 384 : 224; }
+    const hung = main.filter(n => wf.nodes.some(m => N.def(m.type).sub && N.links(wf).some(l => l.from === m.name && l.to === n))); const extra = v => hung.filter(n => y[n] < v - 0.01 && main.some(m => y[m] > y[n] + 0.01 && Math.abs(col[m] - col[n]) < 2)).reduce((s, n) => s.add(Math.round(y[n] * 10)), new Set()).size * 208;
+    main.forEach(n => { N.node(wf, n).position = [left[col[n]], y0 + Math.round((y[n] - top) * 192 + extra(y[n]))]; });
     // sub-nodes hang below their node
-    wf.nodes.filter(n => N.def(n.type).sub).forEach(n => { const l = N.links(wf).find(c => c.from === n.name); const q = l && N.node(wf, l.to); if (q) n.position = [q.position[0], q.position[1] + 208]; });
+    wf.nodes.filter(n => N.def(n.type).sub).forEach(n => { const l = N.links(wf).find(c => c.from === n.name); const q = l && N.node(wf, l.to); if (!q) return; const l2 = N.slots(q); const j = Math.max(0, l2.findIndex(z => z.t === l.type)); n.position = [q.position[0] + Math.round(256 * (j + 1) / (l2.length + 1) - 40), q.position[1] + 208]; });
   };
 })();
