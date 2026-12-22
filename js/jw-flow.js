@@ -41,10 +41,10 @@ window.JWF = (function () {
   };
   const cancelTasks = ex => tasks().forEach(t => { if (t.ex === ex && t.status === 'READY') { t.status = 'CANCELED'; t.done = now(); fire('task', t); } });
   // the decision of a person: closes the task and lets the workflow go on
-  const decide = async (id, decision, comment) => {
-    const t = taskOf(id); if (!t || t.status !== 'READY') return false; Object.assign(t, { status: 'COMPLETED', decision, comment: comment || '', by: S.me.email, done: now() });
+  const decide = async (id, decision, comment, who) => {
+    const t = taskOf(id); if (!t || t.status !== 'READY') return false; Object.assign(t, { status: 'COMPLETED', decision, comment: comment || '', by: who || S.me.email, done: now() });
     emit('jw-task', { act: 'complete', id: t.id, subject: t.subject, decision, comment: !!comment, live: t.live, sol: (sol(t.sol) || {}).name || '' }); save(); fire('task', t);
-    const r = st().nx.find(q => q.ex && q.ex.id === t.ex && q.ex.status === 'waiting'); if (r) await resume(r, { response: decision, comment: comment || '', by: S.me.email }); return true;
+    const r = st().nx.find(q => q.ex && q.ex.id === t.ex && q.ex.status === 'waiting'); if (r) await resume(r, { response: decision, comment: comment || '', by: t.by }); return true;
   };
 
   /* ---------- sent mails and Teams messages: they stay in the browser ---------- */

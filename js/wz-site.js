@@ -282,6 +282,7 @@
     t.status = 'COMPLETED'; t.processor = S.me.email; t.decision = ok ? 'approve' : 'reject';
     if (i) { i.logs.push({ t: `Task "${t.subject}" completed by ${S.me.email} (${ok ? 'Approve' : 'Reject'})`, at: Date.now() }, { t: 'Workflow Completed', at: Date.now() + 2e3 }); i.status = 'Completed'; i.completed = Date.now(); }
   }
+  WZ.inbox = { list: inboxTasks, decide }; // also used by SAP Task Center
   const tfVals = () => Object.fromEntries([...document.querySelectorAll('[data-tf]')].map(el => [el.dataset.tf, el.tagName === 'UI5-CHECKBOX' ? el.checked : el.value]));
   function inboxApp(s, a, ctx) {
     const list = inboxTasks(); const sel = list.find(t => t.id === ctx.parts[4]) || list[0];

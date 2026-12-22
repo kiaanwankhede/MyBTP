@@ -52,10 +52,10 @@
       <a class="jw-av" title="${esc(S.me.name)}" data-cb="${cb(el => openProfile(el))}">${esc(S.me.initials)}</a><a class="jw-ri" title="${ui.list ? 'Hide' : 'Show'} side panel" data-cb="${cb(() => { ui.list = !ui.list; render(); })}">${I('screen-split-one')}</a></nav>`;
   }
   function page(ctx) {
-    st(); JW.seed(); if (D.seed2) D.seed2();
+    st(); JWF.wake(); JW.seed(); if (D.seed2) D.seed2();
     const area = ctx.parts[0] || 'develop';
     let r;
-    if (area === 'conversations') r = conversations(ctx);
+    if (area === 'conversations') r = JW.conversations(ctx);
     else if (area === 'spaces') r = spaces(ctx);
     else if (area === 'agent') r = agentPage(ctx);
     else r = JW.develop(ctx);
@@ -74,8 +74,6 @@
       <div class="jw-tryin"><textarea id="jwAgIn" placeholder="Can I help with anything else?" data-enter="${cb(el => send(el.value))}"></textarea><div class="jw-descf"><span style="flex:1"></span>${ib('paper-plane', 'Send', () => send($('#jwAgIn').value), 'jw-send')}</div></div><p class="jw-ai">Joule uses AI. Verify results.</p></div>`, after: () => { const l = $('#jwAgLog'); if (l) l.scrollTop = l.scrollHeight; } };
   }
 
-  /* ---------------- Conversations ---------------- */
-  const ASSISTANTS = ['HR', 'Finance', 'Financial Closing', 'Procurement', 'IT'];
   /* drafting an agent intent with Joule Work (tutorial "Draft a Financial Close Recommendation Agent Intent"):
      turn 1 names the gap, turn 2 gives a structured breakdown and a paste-ready intent paragraph built from the message */
   const AREAS = [['accrual', 'accruals'], ['journal', 'journal entries'], ['reconcil', 'reconciliations'], ['intercompany', 'intercompany'], ['\\bfx\\b|foreign exchange|currency', 'FX'], ['sub-?ledger|tie-?out', 'sub-ledger-to-GL tie-outs']];
@@ -101,63 +99,7 @@
     if (window.PR) PR.emit('jw-msg', { kind: 'intent', name: nm, areas: ar, prio, anchors: Object.keys(A).filter(k => A[k] && (typeof A[k] !== 'object' || A[k].length)), para });
     return true;
   }
-  /* @Financial Closing Assistant: journal entry proposal from a file (create-agent-extension, SAP's agent_lab_journal_entry.xlsx) */
-  const JE_ROWS = [['1710', '', 'TR1150', 'US902_CC2', 120], ['1710', '61060000', '', '17101201', 60], ['1710', '52541000', '', 'US10_FM', 60]];
-  function jeAnswer(c, text) {
-    const t = text.toLowerCase(); const say = (md, kind, extra) => { c.msgs.push({ r: 'a', t: '', md, src: { agent: 'Financial Closing Assistant', steps: ['Understand request', 'Route to Journal Entry Agent', 'Compose answer'] } }); if (window.PR) PR.emit('jw-msg', Object.assign({ kind: 'je', step: kind }, extra || {})); };
-    const ext = st().solutions.find(s => s.type === 'Agent Extension' && s.base === 'Journal Entry Agent' && s.status === 'Deployed');
-    const disc = ext && /disclaimer/i.test(ext.ext.instr || '') ? '\n\n_PUT DISCLAIMER: This is an AI-generated response._' : '';
-    if (/@financial closing assistant/.test(t) && /journal entry/.test(t) && !/\[attached:/.test(t)) { c.je = 'file'; say('I can create a journal entry proposal from a file. **Select your files or drag and drop** an Excel (.xlsx, .xls) or CSV (.csv) file with the journal entry data (Company Code, Posting Date, GL Account columns), then choose **Send**.' + disc, 'ask'); return true; }
-    if (c.je === 'file' && /\[attached: [^\]]+\.(xlsx|xls|csv)\]/.test(t)) {
-      const name = /\[attached: ([^\]]+)\]/i.exec(text)[1]; const sap = /agent_lab_journal_entry/i.test(name); c.je = 'map'; c.jeFile = name;
-      say(`I read **${name}**${sap ? ': 3 line items, company code 1710, posting date 17.8.2026, USD' : ''}. Please check the column mapping:\n\n| Column in your file | Journal entry field |\n|---|---|\n${[['CoCd', 'Company Code'], ['GL account debit', 'G/L Account (Debit)'], ['GL account credit', 'G/L Account (Credit)'], ['cost center', 'Cost Center'], ['wbs element', 'WBS Element'], ['amount', 'Amount in Transaction Currency'], ['currency', 'Transaction Currency'], ['posting date', 'Posting Date'], ['document header text', 'Document Header Text'], ['item text', 'Item Text']].map(r => `| ${r[0]} | ${r[1]} |`).join('\n')}\n\nReply **Approve Mapping** to proceed.` + disc, 'mapping', { file: name }); return true; }
-    if (c.je === 'map' && /approve mapping/.test(t)) {
-      c.je = 'done'; const no = 'JEP' + String(100000 + (c.msgs.length * 7919) % 900000);
-      const over = JE_ROWS.some(r => r[4] > 45) && ext && /45/.test(ext.ext.instr || '');
-      say((over ? '**Approval needed:** line item 1 has an amount of 120.00 USD, which exceeds €45. Your extension asks for explicit approval before continuing. I continued because you approved the mapping.\n\n' : '') + `The journal entry proposal **${no}** is ready for review in the **Manage Journal Entry Proposals** app.\n\n| Item | G/L account | Cost center / WBS | Debit | Credit |\n|---|---|---|---|---|\n${JE_ROWS.map((r, i) => `| ${i + 1} | ${r[1] || r[2]} | ${r[3]} | ${r[1] ? r[4].toFixed(2) + ' USD' : ''} | ${r[2] ? r[4].toFixed(2) + ' USD' : ''} |`).join('\n')}\n\nDebit and credit balance (120.00 USD).` + disc, 'proposal', { no, ext: !!ext }); return true; }
-    return false;
-  }
-  function convAnswer(c, text) {
-    if (intentAnswer(c, text)) return;
-    if (jeAnswer(c, text)) return;
-    // deployed agents from the new Joule Studio first, then the general Joule rules (joule.js)
-    const dep = st().solutions.filter(s => s.status === 'Deployed' && s.assets.some(a => a.kind === 'AI Agent'));
-    const t = text.toLowerCase();
-    const hit = dep.find(s => t.includes(s.name.toLowerCase()) || (D.P[s.prof] && s.prof !== 'gen' && D.P[s.prof].re.test(text)));
-    if (hit && !/leave balance/.test(t)) { const r = JW.agentAnswer(hit, text); c.msgs.push({ r: 'a', t: '', md: r.md, src: { agent: hit.name, steps: ['Understand request', `Route to agent ${hit.assets.find(a => a.kind === 'AI Agent').name} (A2A)`, ...r.tools.map(x => 'Tool: ' + x), 'Compose answer'], th: r.th } }); return; }
-    Joule.ctx = 'site'; Joule.msgs = c.msgs; Joule.jconv = c.jconv = c.jconv || {};
-    const n = c.msgs.length; Joule.msgs.push({ r: 'u', t: text });
-    try { Joule.respond(text); } catch (e) { Joule.say('Something went wrong: ' + e.message); }
-    c.msgs.splice(n, 1); // the user message is already in the list
-    c.msgs.slice(n).forEach(m => { m.src = m.src || { steps: ['Understand request', 'Match intent', 'Compose answer'] }; });
-  }
-  function conversations(ctx) {
-    const cs = st().convs; const id = ctx.parts[1]; const c = cs.find(x => x.id === id);
-    const q = (ui.cvq || '').toLowerCase();
-    const list = cs.filter(x => !q || x.title.toLowerCase().includes(q)).sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || b.at.localeCompare(a.at));
-    const newConv = () => { const n = { id: uid('cv'), title: 'New conversation', at: now(), msgs: [] }; cs.unshift(n); save(); go(`${base}/conversations/${n.id}`); };
-    const left = ui.list ? `<aside class="jw-list"><div class="jw-lh"><span class="jw-lt">Conversations</span>${ib('search', 'Search', () => { ui.cvs = !ui.cvs; render(); })}${ib('sort', 'Sort', el => showMenu(el, [{ label: 'Most recent first', fn: () => render() }]))}<ui5-button icon="add" id="jwNewConv" data-cb="${cb(newConv)}">New</ui5-button></div>
-      ${ui.cvs ? `<div style="padding:0 1rem .5rem"><ui5-input placeholder="Search" value="${esc(ui.cvq || '')}" style="width:100%" data-chg="${cb(el => { ui.cvq = el.value; render(); })}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>` : ''}
-      <div class="jw-cards">${list.map(x => `<div class="jw-cv ${x === c ? 'sel' : ''}" data-cb="${cb(() => go(`${base}/conversations/${x.id}`))}">${x.pin ? I('pushpin-off', 'class="jw-pin"') : ''}<span class="jw-cvt">${esc(x.title)}</span>${ib('overflow', 'More', el => showMenu(el, [{ label: x.pin ? 'Unpin' : 'Pin', icon: 'pushpin-off', fn: () => { x.pin = !x.pin; commit(); } }, { label: 'Rename', icon: 'edit', fn: () => form({ title: 'Rename Conversation', fields: [{ name: 't', label: 'Title', req: true, value: x.title }], submit: 'Save', onSubmit: v => { x.title = v.t; commit(); } }) }, { label: 'Related spaces', icon: 'chain-link', fn: () => { const sp = st().spaces.filter(y => y.conv === x.id); if (sp.length) go(`${base}/spaces/${sp[0].id}`); else toast('No related spaces. Ask Joule to "create a space for …"'); } }, null, { label: 'Delete', icon: 'delete', fn: () => confirmDlg('Delete Conversation', `Delete "${esc(x.title)}"?`, () => { st().convs = cs.filter(y => y !== x); commit('Conversation deleted'); go(`${base}/conversations`); }, 'Delete', true) }]), 'jw-more')}<div class="jw-small">${JW.ago(x.at)}</div></div>`).join('') || '<p class="muted small" style="padding:0 1rem">No conversations yet.</p>'}</div></aside>` : '';
-    const send = t => {
-      t = String(t || '').trim(); if (!t) return;
-      let cv = c; if (!cv) { cv = { id: uid('cv'), title: '', at: now(), msgs: [] }; cs.unshift(cv); }
-      if (!cv.title || cv.title === 'New conversation') cv.title = t.length > 40 ? t.slice(0, 40) + '…' : t;
-      cv.msgs.push({ r: 'u', t }); cv.at = now();
-      if (/^(create|make|build) (a |me a )?space/i.test(t) || ui.jmode === 'Space') { const sp = makeSpace(t.replace(/^(create|make|build) (a |me a )?space (for|about|on)?\s*/i, ''), cv.id); cv.msgs.push({ r: 'a', t: '', md: `I created the space **${sp.title}** with ${sp.secs.reduce((a, x) => a + x.cards.length, 0)} cards.`, link: `${base}/spaces/${sp.id}`, src: { steps: ['Understand request', 'Space mode', 'Generate cards', 'Save space'] } }); save(); go(`${base}/conversations/${cv.id}`); return; }
-      convAnswer(cv, t); save(); if (cv === c) render(); else go(`${base}/conversations/${cv.id}`);
-    };
-    const msgs = c ? c.msgs : [];
-    const srcM = c && ui.src != null ? msgs[ui.src] : null;
-    const msgHtml = (m, i) => m.r === 'u' ? `<div class="jw-u"><div>${esc(m.t)}</div></div>` : m.r === 'sys' ? `<div class="jw-small muted" style="text-align:center">${esc(m.t)}</div>` : `<div class="jw-am">${m.md ? `<div class="jw-md">${md(m.md)}</div>` : `<div class="jw-md">${m.t ? `<p>${esc(m.t)}</p>` : ''}${m.html ? `<div class="jw-card">${m.html}</div>` : ''}</div>`}${m.link ? `<ui5-button icon="dimension" data-cb="${cb(() => go(m.link))}">Open space</ui5-button>` : ''}
-      <div class="jw-acts">${ib('copy', 'Copy', () => copy(m.t || (m.md || '').replace(/[*`#|]/g, '')))}${ib('thumb-up', 'Good response', () => { m.rate = 1; save(); toast('Thanks for your feedback'); }, m.rate === 1 ? 'on' : '')}${ib('thumb-down', 'Bad response', () => { m.rate = -1; save(); toast('Thanks for your feedback'); }, m.rate === -1 ? 'on' : '')}${ib('refresh', 'Retry', () => { const u = msgs.slice(0, i).reverse().find(x => x.r === 'u'); if (u) { msgs.splice(i, 1); convAnswer(c, u.t); commit(); } })}${ib('bookmark', 'Save to memory', () => { (st().memory = st().memory || []).push((m.t || m.md || '').slice(0, 200)); save(); toast('Saved to memory'); })}<a class="jw-lnk" data-cb="${cb(() => { ui.src = ui.src === i ? null : i; render(); })}">${I('hint')} Sources</a></div></div>`;
-    const hero = `<div class="jw-chero"><span class="jw-gem lg">${I('ai')}</span><h1>Hi ${esc(S.me.name.split(' ')[0])}, how can I help?</h1><div class="jw-sugg">${['What is my leave balance?', 'Show my subaccounts', 'Create a space for my BTP landscape', 'What can you do?'].map(x => `<a class="jw-pchip" data-cb="${cb(() => send(x))}">${esc(x)}</a>`).join('')}</div></div>`;
-    const main = `<div class="jw-mid conv"><div class="jw-sh">${ib(ui.list ? 'collapse-group' : 'expand-group', 'Expand or collapse', () => { ui.list = !ui.list; render(); }, 'jw-sq')}<b class="jw-qt">${esc(c ? c.title : 'New conversation')}</b>${c ? ib('edit', 'Edit title', () => form({ title: 'Rename Conversation', fields: [{ name: 't', label: 'Title', req: true, value: c.title }], submit: 'Save', onSubmit: v => { c.title = v.t; commit(); } })) : ''}<span style="flex:1"></span>${c ? ib('chain-link', 'Related spaces, documents and contacts', el => showMenu(el, st().spaces.filter(y => y.conv === c.id).map(y => ({ label: y.title, icon: 'dimension', fn: () => go(`${base}/spaces/${y.id}`) })).concat([{ label: 'No related documents or contacts', disabled: true, fn: () => { } }]))) : ''}</div>
-      <div class="jw-cbody"><div class="jw-clog" id="jwCLog">${msgs.length ? msgs.map(msgHtml).join('') : hero}</div>
-      <div class="jw-cin wide"><textarea id="jwCIn" placeholder="Message Joule..." data-enter="${cb(el => send(el.value))}"></textarea><div class="jw-descf">${ib('add', 'Attach file', () => attachToTextarea('#jwCIn'))}${ib('', 'Mention an assistant', el => showMenu(el, ASSISTANTS.map(a => ({ label: `@${a} assistant`, fn: () => { const t = $('#jwCIn'); t.value = `@${a} ` + t.value; t.focus(); } }))))}<a class="jw-mode" data-cb="${cb(el => showMenu(el, [{ label: 'Chat', icon: 'discussion-2', fn: () => { ui.jmode = ''; render(); } }, { label: 'Space', icon: 'dimension', fn: () => { ui.jmode = 'Space'; render(); } }]))}">${I(ui.jmode ? 'dimension' : 'discussion-2')} ${ui.jmode || 'Chat'} ${I('slim-arrow-down')}</a><span style="flex:1"></span>${ib('microphone', 'Speak', () => toast('Voice needs a microphone; type instead'))}${ib('paper-plane', 'Send', () => send($('#jwCIn').value), 'jw-send')}</div></div><p class="jw-ai">Joule uses AI. Verify results.</p></div></div>
-      ${srcM ? `<aside class="jw-chat"><div class="jw-cht">Sources ${ib('decline', 'Close', () => { ui.src = null; render(); })}</div><div class="jw-log"><h4>Reasoning steps</h4>${(srcM.src?.steps || []).map((x, i) => `<div class="jw-step">${I('sys-enter-2', 'class="pos"')}<span class="t">${esc(x)}</span><span class="ms">${Math.round(80 + i * 110)}ms</span></div>`).join('')}<h4>Referenced sources</h4>${srcM.src?.agent ? `<p>${I('da')} Agent: ${esc(srcM.src.agent)}</p>` : '<p>MyBTP dummy data (subaccounts, SAP Build, Joule skills)</p>'}<h4>Saved memory</h4>${(st().memory || []).map(x => `<p class="jw-small">${esc(x)}</p>`).join('') || '<p class="jw-small muted">Nothing saved yet.</p>'}</div></aside>` : ''}`;
-    return { html: left + main, after: () => { const l = $('#jwCLog'); if (l) l.scrollTop = l.scrollHeight; } };
-  }
+  JW.intentAnswer = intentAnswer;
 
   /* ---------------- Spaces: AI-generated dashboards made of sections and cards ---------------- */
   function cardsFor(topic) {

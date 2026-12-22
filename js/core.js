@@ -211,7 +211,9 @@ const SWITCH = [
   { t: 'Developer Hub', s: 'API and MCP products, subscriptions', i: 'developer-settings', h: '#/integration-suite/devhub' },
   { t: 'Joule Studio', s: 'New edition', i: 'da', h: '#/joule-studio' },
   { t: 'Joule', s: 'Chat', i: 'discussion', h: '#/joule' },
+  { t: 'Task Center', s: 'Approval tasks of all solutions', i: 'task', h: '#/task-center' },
   { t: 'AI Skills Library', s: 'Skills, plugins and MCP servers', i: 'learning-assistant', h: '#/skills' },
+  { t: 'S/4HANA Cloud', s: 'Practice tenant for agents', i: 'accounting-document-verification', h: '#/s4cloud' },
   { t: 'GitHub (practice)', s: 'Repositories, commits, webhooks', i: 'source-code', h: '#/github' },
   { t: 'CI/CD', s: 'Build, test and deploy after a push', i: 'synchronize', h: '#/cicd' },
   { t: 'Practice', s: 'SAP tutorials with checks', i: 'learning-assistant', h: '#/practice' },
@@ -251,7 +253,7 @@ function openNotifications(opener) {
     $('#nAllRead', pop)?.addEventListener('click', () => { items.forEach(n => { n.read = true; }); save(); draw(); render(); });
     $('#nClear', pop)?.addEventListener('click', () => { items.splice(0); save(); draw(); render(); });
   };
-  pop.addEventListener('item-click', e => { const it = e.detail.item; const n = items.find(x => x.id === it.dataset.id); if (n && !n.read) { n.read = true; it.read = true; save(); render(); } });
+  pop.addEventListener('item-click', e => { const it = e.detail.item; const n = items.find(x => x.id === it.dataset.id); if (n && !n.read) { n.read = true; it.read = true; save(); render(); } if (n && n.h) { pop.open = false; go(n.h); } });
   pop.addEventListener('item-close', e => { const it = e.detail.item; const i = items.findIndex(x => x.id === it.dataset.id); if (i >= 0) items.splice(i, 1); save(); draw(); render(); });
   pop.addEventListener('close', () => pop.remove());
   draw(); document.body.appendChild(pop); pop.opener = opener; pop.open = true;

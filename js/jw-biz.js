@@ -3,7 +3,7 @@
    An MCP server of Joule Studio is only a description of an SAP API; the Agent Gateway makes the calls. All data here is made up. */
 'use strict';
 window.JWB = (function () {
-  const st = () => { S.js = S.js || {}; const b = S.js.biz = S.js.biz || {}; ['credits', 'released', 'entries', 'reminders'].forEach(k => { b[k] = b[k] || []; }); return b; };
+  const st = () => { S.js = S.js || {}; const b = S.js.biz = S.js.biz || {}; ['credits', 'released', 'entries', 'reminders', 'posted'].forEach(k => { b[k] = b[k] || []; }); return b; };
   const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   const r2 = n => Math.round(n * 100) / 100;
   const no = (message, description) => ({ isError: true, message, description: description || '' });
@@ -41,21 +41,32 @@ window.JWB = (function () {
   };
 
   /* ---------- journal entries of the last months ---------- */
-  const ACC = { 65100000: 'Office supplies', 65300000: 'Consulting services', 65400000: 'Travel expenses', 61060000: 'Freight costs', 52541000: 'External services', 21120000: 'Accrued liabilities', 11001000: 'Bank, main account' };
-  const CC = { 10101201: 'IT', 10101301: 'Finance', 10101601: 'Marketing', 17101201: 'Financials (US)' };
-  let posted = null;
-  const postings = () => {
-    if (posted) return posted; const list = []; const T = [['65100000', '10101301', 420], ['65300000', '10101201', 3150], ['65400000', '10101601', 780], ['61060000', '17101201', 60], ['52541000', '17101201', 65], ['65300000', '10101301', 4400], ['65100000', '10101201', 260]];
+  const ACC = { 65100000: 'Office supplies', 65300000: 'Consulting services', 65400000: 'Travel expenses', 61060000: 'Freight costs', 52541000: 'External services', 21120000: 'Accrued liabilities', 11001000: 'Bank, main account', TR1150: 'Clearing account' };
+  const COMPANY = { 1010: 'Acme Learning GmbH', 1110: 'Acme Learning Ltd.', 1710: 'Acme Learning Inc.' };
+  const CC = { 10101201: 'IT', 10101301: 'Finance', 10101601: 'Marketing', 17101201: 'Financials (US)', US902_CC2: 'Shared services (US)', US10_FM: 'Facility management (US)' };
+  let history = null;
+  const old = () => {
+    if (history) return history; const list = []; const T = [['65100000', '10101301', 420], ['65300000', '10101201', 3150], ['65400000', '10101601', 780], ['61060000', '17101201', 60], ['52541000', '17101201', 65], ['65300000', '10101301', 4400], ['65100000', '10101201', 260]];
     for (let i = 0; i < 28; i++) { const [acc, cc, base] = T[i % T.length]; const us = cc[0] === '1' && cc[1] === '7'; const amount = r2(base * (0.8 + ((i * 37) % 41) / 100)); const doc = String(100000210 + i * 3); const d = day(-4 - i * 3); const row = (item, a, dc, am, c) => ({ companyCode: us ? '1710' : '1010', ledger: '0L', fiscalYear: d.slice(0, 4), journalEntry: doc, item, glAccount: a, glAccountName: ACC[a], costCenter: c || '', debitCredit: dc, amount: dc === 'D' ? am : -am, currency: us ? 'USD' : 'EUR', postingDate: d, itemText: `${ACC[acc]} ${d.slice(0, 7)}` }); list.push(row('1', acc, 'D', amount, cc), row('2', '21120000', 'C', amount)); }
-    return (posted = list);
+    return (history = list);
+  };
+  // posted proposals come on top of the postings of the last months
+  const postings = () => st().posted.concat(old());
+  const post = p => {
+    const doc = String(100000400 + new Set(st().posted.map(q => q.journalEntry)).size); Object.assign(p, { status: 'Posted', doc, postedAt: now() });
+    st().posted.unshift(...p.lines.map(l => ({ companyCode: p.companyCode, ledger: '0L', fiscalYear: String(p.postingDate).slice(0, 4), journalEntry: doc, item: String(l.item), glAccount: l.glAccount, glAccountName: l.glAccountName || ACC[l.glAccount] || '', costCenter: l.costCenter || '', debitCredit: l.debitCredit, amount: l.debitCredit === 'D' ? l.amount : -l.amount, currency: p.currency, postingDate: p.postingDate, itemText: l.itemText || p.headerText || '' }))); return doc;
   };
   const items = a => { const hit = (k, v) => !a[k] || String(v) === String(a[k]); return postings().filter(p => hit('companyCode', p.companyCode) && hit('glAccount', p.glAccount) && hit('costCenter', p.costCenter) && hit('journalEntry', p.journalEntry) && (!a.fromDate || p.postingDate >= a.fromDate) && (!a.toDate || p.postingDate <= a.toDate)); };
   const cut = (list, a, key) => ({ [key]: list.slice(0, Math.min(100, +a.maxResults || 20)), count: list.length });
   const codes = (o, k, t) => Object.entries(o).map(([v, l]) => ({ [k]: v, [t]: l }));
 
-  /* a journal entry as the Journal Entry Agent builds it from a file: every row gives a debit and a credit line.
-     rows: [debit account, credit account, cost center, amount, item text] */
-  const entry = (head, rows) => ({ companyCode: head.companyCode, postingDate: head.postingDate, documentType: 'SA', headerText: head.headerText, currency: head.currency, totalAmount: r2(rows.reduce((t, r) => t + r[3], 0)), lineItems: rows.flatMap(([debit, credit, costCenter, amount, itemText], i) => [{ item: i * 2 + 1, debitCredit: 'D', glAccount: debit, glAccountName: ACC[debit] || '', costCenter, amount, itemText }, { item: i * 2 + 2, debitCredit: 'C', glAccount: credit, glAccountName: ACC[credit] || '', costCenter: '', amount, itemText }]) });
+  /* a journal entry as the Journal Entry Agent builds it from a file: a row gives a debit line, a credit line, or both.
+     rows: [debit account, credit account, cost center, amount, item text, more fields] */
+  const entry = (head, rows) => {
+    const line = (debitCredit, glAccount, costCenter, amount, itemText, more) => Object.assign({ item: 0, debitCredit, glAccount, glAccountName: ACC[glAccount] || '', costCenter, amount, itemText }, more);
+    const lineItems = rows.flatMap(([debit, credit, costCenter, amount, itemText, more]) => [...(debit || !credit ? [line('D', debit, costCenter, amount, itemText, more)] : []), ...(credit ? [line('C', credit, debit ? '' : costCenter, amount, itemText, more)] : [])]); lineItems.forEach((l, i) => { l.item = i + 1; });
+    return { companyCode: head.companyCode, postingDate: head.postingDate, documentType: 'SA', headerText: head.headerText, currency: head.currency, totalAmount: r2(lineItems.filter(l => l.debitCredit === 'D').reduce((t, l) => t + l.amount, 0)), lineItems };
+  };
 
   /* ---------- overdue items of the collections workbench ---------- */
   const DUE = [['10100002', 'Acme Corporation', 'accounts@acme.example', 'INV-2024-001', 12400, 64], ['10100033', 'Global Logistics Inc.', 'ap@globallogistics.example', 'INV-2024-045', 8900, 41], ['10100035', 'Sunrise Retail Group', 'finance@sunrise.example', 'INV-2024-089', 3100, 95], ['10100003', 'Globex Retail GmbH', 'invoices@globex.example', 'INV-2024-102', 2250, 12]];
@@ -124,5 +135,5 @@ window.JWB = (function () {
       [r + 'mcp-translation/translation.json']: JSON.stringify({ api: s.api.ord, protocol: s.api.kind, tools: s.tools.map(t => ({ name: t.name, description: t.desc, request: t.path, inputSchema: t.schema })) }, null, 2),
       [r + 'mcp-translation/api-spec.json']: JSON.stringify({ info: { title: s.api.t, version: '1.0' }, 'x-sap-ord-id': s.api.ord, paths: Object.fromEntries(s.tools.map(t => { const [m, p] = t.path.split(' '); return [p, { [m.toLowerCase()]: { operationId: t.name, summary: t.desc } }]; })) }, null, 2) };
   };
-  return { st, day, money, ORDERS, order, INV, invOf, contextOf, blockReason, postings, entry, ACC, CC, SRV, server, call, files, args };
+  return { st, day, money, ORDERS, order, INV, invOf, contextOf, blockReason, postings, post, entry, ACC, CC, COMPANY, SRV, server, call, files, args };
 })();

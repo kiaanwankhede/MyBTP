@@ -15,6 +15,8 @@ Products.home = {
         ${tile('#/workzone', 'world', 'SAP Build Work Zone', 'Site Manager: Site Directory, Content Manager (apps, catalogs, groups, roles), Channel Manager. Open a site and use Joule in it.')}
         ${tile('#/joule-studio/develop', 'da', 'Joule Studio (new)', 'Intent-based: describe an agent, then let Joule write requirements, specification, code and tests, and deploy it.')}
         ${tile('#/joule', 'discussion', 'Joule', 'Chat with Joule. It knows a few rules plus any skill or agent you deploy.')}
+        ${tile('#/task-center', 'task', 'SAP Task Center', 'One inbox for the approval tasks of your workflows and processes. Approve, reject, claim, forward, and name a substitute.')}
+        ${tile('#/s4cloud', 'accounting-document-verification', 'SAP S/4HANA Cloud (practice)', 'The company behind your agents: journal entry proposals, line items, supplier invoices, sales orders, credit memo requests.')}
         ${tile('#/github', 'source-code', 'GitHub (practice)', 'The repositories you push from Business Application Studio: files, commits, branches, webhooks. AI Core and CI/CD read from here.')}
         ${tile('#/cicd', 'synchronize', 'SAP Continuous Integration and Delivery', 'Jobs that build, test and deploy your project after every push to GitHub. Repositories, credentials, webhooks, stages and logs.')}
       </div>
