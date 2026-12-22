@@ -340,11 +340,11 @@
   // the OpenAPI document of a new API artifact: gen = generated or uploaded paths
   M.apiSpec = (v, gen) => { const d = v.source === 'provider'; const info = { title: v.name, description: `This is ${v.name} API.`, version: v.apiVer || '1.0.0' }; if (d) info['x-apiProvider'] = v.dest; if (v.relUrl) info['x-relativeUrl'] = v.relUrl;
     return yamlOut({ openapi: '3.0.1', info, servers: [{ url: `https://${hostOf(v)}${v.basePath}` }], tags: M.tagsOf(gen), paths: gen || {}, components: { securitySchemes: { oauth2: { type: 'oauth2', flows: { clientCredentials: { tokenUrl: tokenUrl(), scopes: {} } } } } }, security: [{ oauth2: [] }] }) + '\n'; };
-  // the AI-powered OpenAPI specification generator: knows Shopify orders and ServiceNow incidents, and reads "GET /path: text" from any description
   // tags of a document with a description made from the summaries of their operations
   M.tagsOf = paths => { const T = {}; Object.values(paths || {}).forEach(it => Object.values(it || {}).forEach(op => { const t = op && Array.isArray(op.tags) && op.tags[0]; if (t) (T[t] = T[t] || []).push(op.summary || ''); })); const l = Object.entries(T).map(([name, x]) => ({ name, description: x.filter(Boolean).join(', ').replace(/, (\w)/g, (y, c) => ', ' + c.toLowerCase()) })); return l.length ? l : undefined; };
   // operations get the first part of their path as tag and the usual order: texts, parameters, request body, responses
   const tidy = paths => Object.fromEntries(Object.entries(paths).map(([p, it]) => { const seg = (p.split('/').find(x => x && x[0] !== '{') || 'default').replace(/\.\w+$/, ''); const tag = seg[0].toUpperCase() + seg.slice(1); return [p, Object.fromEntries(Object.entries(it).map(([m, o]) => [m, Object.assign({ tags: [tag], summary: o.summary, description: o.description, parameters: o.parameters, requestBody: o.requestBody }, o)]))]; }));
+  // the AI-powered OpenAPI specification generator: knows Shopify orders and ServiceNow incidents, and reads "GET /path: text" from any description
   M.nlSpec = prompt => { const r = nl(prompt); return r && tidy(r); };
   const nl = prompt => {
     const text = String(prompt || ''); const p = text.toLowerCase(); const o200 = d => ({ 200: { description: d } }); const s = (type, description, more) => Object.assign({ type, description }, more || {});
@@ -488,11 +488,14 @@
     const app = window.BAS && BAS.findCfApp(u.host); if (app) { let o = body; try { o = body ? JSON.parse(body) : undefined; } catch (e) { /* text */ } return BAS.cfRequest(app, method, u.pathname + u.search, o, h); }
     return { status: 502, body: { error: 'bad_gateway', error_description: `The gateway could not reach ${u.host}.` } };
   }
+  // compares a path or URI with a template such as /employees/{employeeId}; returns the values of its parameters or null
+  const match = (tpl, text) => { const names = []; const re = tpl.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{([^{}/]+)\}/g, (x, n) => { names.push(n.replace(/\\/g, '')); return '([^/]+)'; }); const m = new RegExp('^' + re + '$').exec(text); return m && Object.fromEntries(names.map((n, i) => [n, m[i + 1]])); };
+  const paramsOf = path => (path.match(/\{[^{}/]+\}/g) || []).map(x => x.slice(1, -1));
   // an operation with the arguments of a tool call: path, query, headers, body
   function build(op, args) {
-    let path = op.path; const q = {}; const h = {}; const body = {}; const inPath = (op.path.match(/\{(\w+)\}/g) || []).map(x => x.slice(1, -1)); let has = false;
+    let path = op.path; const q = {}; const h = {}; const body = {}; const inPath = paramsOf(op.path); let has = false;
     Object.entries(args || {}).forEach(([k, v]) => { const w = inPath.includes(k) ? 'path' : (op.where || {})[k] || (/^(GET|DELETE)$/.test(op.method) ? 'query' : 'body'); if (w === 'path') path = path.replace(`{${k}}`, encodeURIComponent(v)); else if (w === 'header') h[k.toLowerCase()] = String(v); else if (w === 'body') { body[k] = v; has = true; } else q[k] = Array.isArray(v) ? v.join(',') : v; });
-    const miss = /\{(\w+)\}/.exec(path); return miss ? { err: `The argument ${miss[1]} is missing.` } : { path, q, h, text: has ? JSON.stringify(body) : '' };
+    const miss = paramsOf(path)[0]; return miss ? { err: `The argument ${miss} is missing.` } : { path, q, h, text: has ? JSON.stringify(body) : '' };
   }
   const qs = q => { const u = new URLSearchParams(); Object.entries(q).forEach(([k, v]) => u.set(k, v)); const t = u.toString(); return t ? '?' + t : ''; };
   // the integration steps of an API artifact run with the engine of the integration flows
@@ -504,7 +507,7 @@
   const pipe = (list, h) => { const t = String(list || '').trim(); const l = t.toLowerCase().split('|').map(x => x.trim()); return t === '*' ? Object.assign({}, h) : Object.fromEntries(Object.entries(h).filter(([k]) => l.includes(k.toLowerCase()))); };
   function direct(p, c, x) {
     const a = IS.art(p.ref); if (!a || !a.rt || a.rt.status !== 'Started') return { status: 503, body: { error: 'service_unavailable', error_description: `${p.name}: the reusable API ${a ? a.name + ' is not deployed' : 'was deleted'}.` } };
-    const c2 = newCtx(a, { method: c.method, rest: c.rest, q: c.q, h: Object.assign({}, pipe(p.reqH, Object.assign({}, c.h, x.h)), c.h.authorization ? { authorization: c.h.authorization } : {}), text: p.sendBody ? x.body : '', ip: c.ip, via: c.via, op: c.op, pathArgs: c.pathArgs }); const r = runPolicies(c2) || (y => y.out || (y.err ? { status: 500, body: { error: 'step_failed', error_description: y.err } } : Object.assign(c2, { y }) && null))(runSteps(c2));
+    const c2 = newCtx(a, Object.assign({ method: c.method, rest: c.rest, q: c.q, h: Object.assign({}, pipe(p.reqH, Object.assign({}, c.h, x.h)), c.h.authorization ? { authorization: c.h.authorization } : {}), text: p.sendBody ? x.body : '', ip: c.ip, via: c.via, op: c.op, pathArgs: c.pathArgs }, c.up ? { up: true, sub: c.sub, cid: c.cid, claims: c.claims } : {})); const r = runPolicies(c2) || (y => y.out || (y.err ? failed(c, uid(), `${p.name}: ${y.err}`) : Object.assign(c2, { y }) && null))(runSteps(c2));
     if (r) return r; Object.assign(x.h, pipe(p.resH || '*', c2.y.h)); if (!p.keepBody) x.body = c2.y.body; return null;
   }
   // request headers of the caller that the receiver adapter lets through; the credentials of the caller never go to the target
@@ -518,7 +521,7 @@
     return then(send(c.method, url, x.body, h), r => (r.status >= 400 && (c.d.rcv || {}).thr !== false ? failed(c, x.msg.id, `HTTP operation failed invoking ${url} with statusCode: ${r.status}`) : r));
   }
   const newCtx = (a, x) => Object.assign({ a, d: a.rt.snap || a.data, notes: [], vars: {}, claims: {}, cid: '', sub: null, op: null, pathArgs: {}, q: {}, h: {}, text: '', up: false, t0: tnow() }, x);
-  const matchOp = (d, method, rest) => { let ops = []; try { ops = IS.opsOf(d.spec); } catch (e) { /* the document is broken */ } for (const o of ops) { if (o.method !== method) continue; const m = new RegExp('^' + o.path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\w+)\}/g, '(?<$1>[^/]+)') + '$').exec(rest); if (m) return { op: o, pathArgs: Object.assign({}, m.groups) }; } return { op: null, pathArgs: {} }; };
+  const matchOp = (d, method, rest) => { let ops = []; try { ops = IS.opsOf(d.spec); } catch (e) { /* the document is broken */ } for (const o of ops) { if (o.method !== method) continue; const pathArgs = match(o.path, rest); if (pathArgs) return { op: o, pathArgs }; } return { op: null, pathArgs: {} }; };
   // one request of an MCP server to its target
   function callOp(c, op, args) {
     const d = c.d; const b = build(op, args); if (b.err) return { status: 400, body: { error: 'bad_request', error_description: b.err } }; const h = Object.assign(d.source === 'api' ? {} : passOn(c), { accept: op.mime || 'application/json' }, b.text ? { 'content-type': 'application/json' } : {}, b.h);
@@ -559,7 +562,7 @@
       return then(d.source === 'rfc' ? M.rfcCall(c, t, args) : callOp(c, t, args), r => { const good = r.status < 400; const v = good && r.body && typeof r.body === 'object' ? dropOut(r.body, t.hideOut || [], '') : r.body; return fin({ good, st: r.status, out: say(textOf(v), !good, good && v && typeof v === 'object' && !Array.isArray(v) ? { structuredContent: v } : null) }); });
     }
     if (m === 'resources/read') {
-      const uri = String(P.uri || ''); let g = null; const r = R.find(x => { const k = new RegExp('^' + x.uri.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\w+)\}/g, '(?<$1>[^/]+)') + '$').exec(uri); if (k) g = Object.assign({}, k.groups); return !!k; }); if (!r) return er(-32002, `Resource not found: ${uri}`); c.res = r.name;
+      const uri = String(P.uri || ''); let g = null; const r = R.find(x => (g = match(x.uri, uri))); if (!r) return er(-32002, `Resource not found: ${uri}`); c.res = r.name;
       if (d.source === 'remote') return then(remote(c, 'resources/read', { uri: uri.replace(/^[^:]+:\/*/, x => (r.src || '').match(/^[^:]+:\/*/) ? r.src.match(/^[^:]+:\/*/)[0] : x) }), x => { c.tst = x.status; return x.body && x.body.result ? ok(x.body.result) : er(-32603, `The remote MCP server answered ${x.status}.`); });
       const args = {}; Object.entries(g).forEach(([k, v]) => { args[k] = decodeURIComponent(v); });
       return then(callOp(c, { method: 'GET', path: r.path, where: r.where, mime: r.mime }, args), x => { c.tst = x.status; if (x.status >= 400) return er(x.status === 404 ? -32002 : -32603, `The resource ${uri} could not be read: ${x.status} ${textOf((x.body || {}).message || (x.body || {}).error_description || (x.body || {}).error || x.body)}`); return ok({ contents: [{ uri, mimeType: r.mime || 'application/json', text: textOf(x.body) }] }); });

@@ -150,9 +150,9 @@
     m.parts.forEach(pt => { const p = P[pt.id]; const on = sel.k === 'part' && sel.id === pt.id; const tgt = conn && conn.from && pt.kind === 'r' && conn.kind !== 'sender';
       html += `<div class="if-part ${on ? 'sel' : ''} ${tgt ? 'target' : ''}" data-part="${pt.id}" style="left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px"><div class="if-pth">${I('it-system')}<span>${esc(pt.name)}</span></div></div>`;
       if (on && edit) html += `<div class="if-ctx" style="left:${p.x + p.w + 6}px;top:${p.y + 20}px">${pt.kind === 's' ? `<a data-act="connect" title="Connect to a start event or a Poll Enrich step">${I('arrow-right')}</a>` : ''}<a data-act="delete" title="Delete">${I('delete')}</a></div>`; });
-    return `<div class="if-canvas" id="ifCanvas"><div class="if-zoom" style="transform:scale(${z});width:${L.width}px;height:${L.height}px">
+    return `<div class="if-cvw"><div class="if-canvas" id="ifCanvas"><div class="if-zoom" style="transform:scale(${z});width:${L.width}px;height:${L.height}px">
       <svg class="if-svg" width="${L.width}" height="${L.height}"><defs><marker id="ifArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4c6a8c"/></marker><marker id="ifArrowO" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10" fill="none" stroke="#4c6a8c" stroke-width="1.5"/></marker></defs>${svg}</svg>${html}${plus}</div>
-      <div class="if-nav">${['slim-arrow-up', 'slim-arrow-left', 'slim-arrow-right', 'slim-arrow-down'].map(i => `<a data-pan="${i}">${I(i)}</a>`).join('')}<b></b></div>
+      </div><div class="if-nav">${['slim-arrow-up', 'slim-arrow-left', 'slim-arrow-right', 'slim-arrow-down'].map(i => `<a data-pan="${i}">${I(i)}</a>`).join('')}<b></b></div>
       <div class="if-zbtn"><a id="ifZoomIn" title="Zoom In">${I('zoom-in')}</a><a id="ifZoomOut" title="Zoom Out">${I('zoom-out')}</a><span>${Math.round(z * 100)}%</span></div></div>`;
   }
   const isEventPlace = p => { const k = p.split(':')[0]; return ST[k] && ST[k].shape === 'ev' && ST[k].ev !== 'mid'; };
@@ -482,7 +482,7 @@
     cv.addEventListener('click', e => {
       const smEl = e.target.closest('.if-simm');
       if (smEl) { if (smEl.dataset.env) { U().ifSel = { k: 'env', id: smEl.dataset.env }; U().sheet = Math.max(U().sheet || 0, 1); U().sheetTab = null; return render(); } if (smEl.dataset.simk === 'start') return simInput(); return; }
-      if (e.target.closest('.if-plus,.if-ctx,.if-nav,.if-zbtn')) return;
+      if (e.target.closest('.if-plus,.if-ctx')) return;
       const sqEl = e.target.closest('.if-seqhit');
       if (sqEl && !U().conn && !U().place) { U().ifSel = { k: 'seq', from: sqEl.dataset.from, to: sqEl.dataset.to }; U().sheetTab = null; return render(); }
       const nEl = e.target.closest('.if-node'); const ptEl = e.target.closest('.if-part'); const chEl = e.target.closest('[data-chan]'); const brEl = e.target.closest('[data-br]'); const plEl = e.target.closest('.if-pool');
