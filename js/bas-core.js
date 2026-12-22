@@ -260,7 +260,7 @@
   // application preview: CAP index page or the response of a URL
   BAS.preview = (sp, url) => { openTab(sp, { k: 'preview', url, res: null }, 'preview:' + url.replace(/\/.*$/, '')); };
   function previewView(sp, tb) {
-    const own = BAS.serverByUrl(sp, tb.url); if (own && own.view) return `<div class="bx-prev"><div class="bx-url"><ui5-button design="Transparent" icon="refresh" tooltip="Reload" data-cb="${cb(() => { own.reload && own.reload(); render(); })}"></ui5-button><ui5-input id="bxUrl" value="${esc(tb.url)}"></ui5-input></div><div class="bx-pbody">${own.view(sp, tb)}</div></div>`;
+    const own = BAS.serverByUrl(sp, tb.url); if (own && own.view) return `<div class="bx-prev"><div class="bx-url"><ui5-button design="Transparent" icon="refresh" tooltip="Reload" data-cb="${cb(() => { own.reload && own.reload(); render(); })}"></ui5-button><ui5-input id="bxUrl" value="${esc(tb.url)}"></ui5-input><ui5-button id="bxFull" design="Transparent" icon="action" tooltip="Open in the web browser" data-cb="${cb(() => go('#/web?u=' + encodeURIComponent(BAS.portUrl(sp, own.port))))}"></ui5-button></div><div class="bx-pbody">${own.view(sp, tb)}</div></div>`;
     if (!tb.res && !tb.loading) { tb.loading = true; BAS.http(sp, 'GET', tb.url, null, tb.auth ? { authorization: tb.auth } : {}).then(r => { tb.res = r; tb.loading = false; render(); }).catch(e => { tb.res = { status: 0, body: e.message }; tb.loading = false; render(); }); }
     const r = tb.res; let page = '<div class="bx-pad muted">Loading…</div>';
     if (r) {
@@ -278,6 +278,7 @@
     return `<div class="bx-auth"><h3>Sign in</h3><p>http://${esc(host)}</p>${tb.auth ? '<p class="err small">The server did not accept this user.</p>' : ''}<label>Username<input id="bxAuU" autocomplete="off"></label><label>Password<input id="bxAuP" type="password" autocomplete="off"></label>
       <div><ui5-button design="Emphasized" id="bxAuGo" data-cb="${cb(send)}">Sign in</ui5-button><ui5-button id="bxAuNo" data-cb="${cb(() => { tb.res = { status: 0, headers: {}, body: '401 Unauthorized' }; render(); })}">Cancel</ui5-button></div><p class="muted small">Mocked users of a CAP app have no password unless package.json sets one, for example alice with an empty password.</p></div>`;
   }
+  BAS.portUrl = (sp, port) => `https://port${port}-workspaces-${sp.id}.eu10.applicationstudio.cloud.sap/`; // address of an exposed port outside the dev space
   BAS.serverByUrl = (sp, url) => { const m = /localhost:(\d+)/.exec(url); return m ? BAS.RT[`${sp.id}:${m[1]}`] : null; };
   function capIndex(s, tb) {
     const base = tb.url.replace(/\/$/, '');

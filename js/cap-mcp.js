@@ -457,8 +457,8 @@
   }
   const npx0 = BAS.npxExt;
   BAS.npxExt = (sp, t, a, io) => {
-    const k = a.findIndex(x => /^@modelcontextprotocol\/inspector(@.*)?$/.test(x)); if (k < 0) return npx0 ? npx0(sp, t, a, io) : false;
-    const rest = a.slice(k + 1); if (!rest.includes('--tui')) { io.errOut('The web UI of the inspector does not run inside MyBTP. Use the terminal UI: npx @modelcontextprotocol/inspector --tui --catalog mcp-servers.json'); return io.fin(false); }
+    const k = a.findIndex(x => /^@modelcontextprotocol\/inspector(@.*)?$/.test(x)); if (k < 0 || !a.includes('--tui')) return npx0 ? npx0(sp, t, a, io) : false; // the web and the command line client: is-mcpweb.js
+    const rest = a.slice(k + 1);
     const ci = rest.indexOf('--catalog'); const cf = ci >= 0 ? rest[ci + 1] : ''; const servers = [];
     if (cf) { const p = FS.resolve(t.cwd, cf); if (!FS.isFile(sp, p)) { io.errOut(`Error: catalog file not found: ${cf}`); return io.fin(false); }
       let o; try { o = JSON.parse(sp.fs[p]); } catch (e) { io.errOut(`Error: ${cf} is not valid JSON: ${e.message}`); return io.fin(false); }

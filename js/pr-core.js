@@ -169,10 +169,11 @@
     if (changed || manual) PR.draw();
     if (manual) { const left = steps.filter((s, i) => !r.done[i]); if (left.length && r.st === 'active') toast(`Not done yet: ${left[0].t}`); }
   };
+  let soon = 0;
   PR.emit = (t, data) => {
     const id = PR.P.active; if (!id || !PR.items[id]) return; const r = rec(id); if (r.st !== 'active') return;
     r.ev = (r.ev || []).concat([Object.assign({ t, at: new Date().toISOString() }, data || {})]).slice(-60); PR.saveP(true);
-    setTimeout(() => PR.check(), 50);
+    if (!soon) soon = setTimeout(() => { soon = 0; PR.check(); }, 50); // many events in a row: one check
   };
   PR.onRender = ctx => {
     const id = PR.P.active; if (id && PR.items[id]) { const r = rec(id); if (r.st === 'active' && ctx && ctx.hash && !(r.vis || []).includes(ctx.hash)) { r.vis = (r.vis || []).concat([ctx.hash]).slice(-150); PR.saveP(true); } }

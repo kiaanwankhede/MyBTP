@@ -8,7 +8,7 @@
 'use strict';
 (function () {
   const T = BAS.term; const FS = BAS.fs;
-  const RUNS = /^(cds(-tsx)?\s+(w|watch|s|serve|run)|npm\s+(start|run|test)|npx\s+(cds\s+(w|watch|s|serve|run)|@modelcontextprotocol\/)|streamlit|opencode|cf\s+(login|l)|aws\s+configure|clear)\b/;
+  const RUNS = /^(cds(-tsx)?\s+(w|watch|s|serve|run)|npm\s+(start|run|test)|npx\s+(-y\s+)?(cds\s+(w|watch|s|serve|run)|@modelcontextprotocol\/(?!.*--cli))|streamlit|opencode|cf\s+(login|l)|aws\s+configure|clear)\b/;
 
   /* ---------- parsing ---------- */
   // position after the quote or bracket that starts at s[i]

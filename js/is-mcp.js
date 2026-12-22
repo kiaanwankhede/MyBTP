@@ -14,7 +14,7 @@
 (function () {
   const IS = window.IS; if (!IS) return;
   const H = IS.H; const B = (...a) => IS.B(...a);
-  const emit = (t, d) => { if (window.PR) PR.emit(t, d || {}); };
+  const EACH = /^(is-gw|mcp-tool|is-surge|is-quota)$/; const emit = (t, d) => { if (window.PR && !(M.hush && EACH.test(t))) PR.emit(t, d || {}); }; // a load test (M.hush) makes one event of its own, not one for each request
   const J = o => JSON.stringify(o, null, 2);
   const copyOf = o => JSON.parse(JSON.stringify(o));
   const tnow = () => Date.now();
@@ -279,14 +279,14 @@
     },
     surge(p, c) {
       const win = num(p.dur) * UNIT_MS[p.unit]; if (!(win > 0)) return bad(400, 'invalid_unit', 'The duration of the Surge Protection policy is not valid.'); const k = c.a.id + '|' + p.id; const t = tnow(); hits[k] = (hits[k] || []).filter(x => t - x < win);
-      if (hits[k].length >= num(p.calls)) { emit('is-surge', { name: c.a.name, n: hits[k].length + 1 }); return bad(429, 'too_many_requests', `Surge protection: more than ${p.calls} requests in ${p.dur} ${p.unit}. Try again later (HTTP 429).`); }
+      if (hits[k].length >= num(p.calls)) { emit('is-surge', { name: c.a.name, n: hits[k].length + 1 }); return bad(429, 'too_many_requests', `Surge protection: more than ${p.calls} requests in ${p.dur} ${p.unit}. Try again later.`); }
       hits[k].push(t); return null;
     },
     quota(p, c) {
       const i = ident(p.ident, c); if (i.err || !i.v) return bad(500, 'invalid_counter_key', i.err || `The quota identifier ${p.ident} has no value in this request.`); if (!UNIT_MS[p.unit]) return bad(400, 'invalid_unit', 'The duration unit of the Quota policy is not valid.');
       const Q = st().quota; const k = [c.a.id, p.id, p.mode, p.start, p.dur, p.unit, i.v].join('|'); const q = Q[k] || {}; const w = quotaWin(p, tnow(), q.w); if (!w.id) return null; // the start time is in the future
       if (q.w !== w.id) { q.w = w.id; q.n = 0; } q.end = w.end; Q[k] = q; Object.keys(Q).forEach(x => { if (Q[x].end < tnow() - 864e5) delete Q[x]; });
-      if (q.n >= num(p.calls)) { emit('is-quota', { name: c.a.name, key: i.v, n: q.n + 1 }); return bad(429, 'quota_exceeded', `Quota: ${p.calls} calls per ${+p.dur === 1 ? '' : p.dur + ' '}${p.unit}${+p.dur === 1 ? '' : 's'} are used up. The next window starts at ${new Date(w.end).toISOString().slice(0, 19).replace('T', ' ')} UTC (HTTP 429).`); }
+      if (q.n >= num(p.calls)) { emit('is-quota', { name: c.a.name, key: i.v, n: q.n + 1 }); return bad(429, 'quota_exceeded', `Quota: ${p.calls} calls per ${+p.dur === 1 ? '' : p.dur + ' '}${p.unit}${+p.dur === 1 ? '' : 's'} are used up. The next window starts at ${new Date(w.end).toISOString().slice(0, 19).replace('T', ' ')} UTC.`); }
       q.n++; saveSoon(); return null;
     },
     jsontp(p, c) {
@@ -605,8 +605,8 @@
     return { status: 404, body: { error: 'not_found', error_description: `No API or MCP server is deployed at ${path} on this virtual host.` } };
   }
   function mcpRequest(c) {
-    if (c.method === 'GET') return { status: 405, headers: { allow: 'POST' }, body: { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed. This server offers no event stream; send JSON-RPC requests with POST.' }, id: null } };
-    if (c.method === 'DELETE') return { status: 204, body: '' }; // the client ends its session
+    // the policies count every HTTP request, also the GET for the event stream and the DELETE that ends a session
+    if (c.method === 'GET' || c.method === 'DELETE') { c.op = null; c.rest = '/'; return runPolicies(c) || (c.method === 'DELETE' ? { status: 204, body: '' } : { status: 405, headers: { allow: 'POST' }, body: { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed. This server offers no event stream; send JSON-RPC requests with POST.' }, id: null } }); }
     let b = null; try { b = JSON.parse(c.text); } catch (e) { /* reported after the policies */ } const o = b && typeof b === 'object' && !Array.isArray(b) ? b : {}; const id = o.id === undefined ? null : o.id; c.op = null; c.rest = '/';
     const end = (r, err) => { const kind = c.tool ? 'tool' : c.res ? 'resource' : c.prompt ? 'prompt' : ''; const st2 = r.status >= 400 ? r.status : c.tst || r.status; note(c, { kind: 'MCP', m: o.method || '', what: kind, tool: c.tool || c.res || c.prompt || (o.params || {}).name || '', st: st2, err: err ? 'policy' : st2 >= 400 ? 'target' : r.rpc ? 'protocol' : '', pol: r.pol || '' });
       emit('is-gw', { name: c.a.name, status: r.status, m: o.method, tool: (o.params || {}).name || '', uri: (o.params || {}).uri || '', via: c.via, sub: (c.sub || {}).name || '', key: c.cid, pol: r.pol || '', ip: c.ip }); return Object.assign({}, r, { ms: c.ms }); };
