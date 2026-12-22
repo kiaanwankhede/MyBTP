@@ -492,7 +492,8 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
     return `<div class="card" style="max-width:720px;margin:40px auto;text-align:center"><div style="font-size:40px">🔒</div><h2>${esc(c.name)}</h2><p>To run this application, you need at least the Viewer role. Please contact your administrator.</p></div>` +
       learn(`<b>Why:</b> subscribing does not give anyone access. An admin must assign one of these role collections to you: ${(c.roleNeeded || []).map(r => `<b>${esc(r)}</b>`).join(', ')}.<br><b>Fix it:</b> <a href="${saH(sa, 'users')}">Security → Users</a> → select yourself → Assign Role Collection. Then come back to Instances and Subscriptions → Go to Application. (In a real system, log out and in again.)`);
   }
-  function keyJson(tech, sa) {
+  function keyJson(tech, sa, inst) {
+    if (tech === 'xsuaa' && inst && window.XSUAA) return XSUAA.key(sa, inst); // client id and scopes belong to the instance
     const id = 'sb-' + uid() + '!b' + (Math.random() * 9000 | 0); const secret = uid() + uid() + '$' + uid();
     const xs = `https://${sa.subdomain}.authentication.${sa.region}.hana.ondemand.com`;
     if (tech === 'aicore') return { clientid: id + '|aicore!b540', clientsecret: secret, url: xs, identityzone: sa.subdomain, identityzoneid: sa.tenantId, appname: id + '|aicore!b540', serviceurls: { AI_API_URL: S.ai.connections[0].url } };
@@ -506,11 +507,11 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
   }
   function createKey(sa, inst) {
     form({ title: 'New Service Key', fields: [{ name: 'name', label: 'Service Key Name', req: true, value: inst.name + '-key', validate: v => inst.keys.some(k => k.name === v) ? 'Name already used' : '' }, { name: 'params', label: 'Configure parameters (JSON, optional)', type: 'textarea', mono: true }], submit: 'Create',
-      onSubmit: v => { inst.keys.push({ name: v.name, created: now(), json: keyJson(inst.svc, sa) }); commit('Service key created'); } });
+      onSubmit: v => { inst.keys.push({ name: v.name, created: now(), json: keyJson(inst.svc, sa, inst) }); commit('Service key created'); } });
   }
   function instDetail(sa, id) {
     const i = sa.insts.find(x => x.id === id); if (!i) return missing();
-    i.keys.forEach(k => { if (!k.json) k.json = keyJson(i.svc, sa); });
+    i.keys.forEach(k => { if (!k.json) k.json = keyJson(i.svc, sa, i); });
     const apps = (sa.cf?.spaces.find(s => s.name === i.space)?.apps) || [];
     return head(`Instance: ${esc(i.name)}`, btn('Create Service Key', () => createKey(sa, i), 'primary')) +
       `<div class="card">${kv([['Service', esc(svc(i.svc).name)], ['Technical Name', `<span class="mono">${esc(i.svc)}</span>`], ['Plan', esc(i.plan)], ['Runtime Environment', esc(i.env)], ['Scope', esc(i.space || '-')], ['Instance ID', `<span class="mono">${esc(i.id)}</span>`], ['Status', badge(i.status)], ['Created On', fmtDate(i.created)]])}</div>` +

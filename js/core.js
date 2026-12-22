@@ -199,6 +199,7 @@ const SWITCH = [
   { t: 'Joule Studio', s: 'New edition', i: 'da', h: '#/joule-studio' },
   { t: 'Joule', s: 'Chat', i: 'discussion', h: '#/joule' },
   { t: 'AI Skills Library', s: 'Skills, plugins and MCP servers', i: 'learning-assistant', h: '#/skills' },
+  { t: 'GitHub (practice)', s: 'Repositories, commits, webhooks', i: 'source-code', h: '#/github' },
   { t: 'Practice', s: 'SAP tutorials with checks', i: 'learning-assistant', h: '#/practice' },
   { t: 'MyBTP start', s: 'Learning paths', i: 'education', h: '#/' },
 ];

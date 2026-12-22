@@ -105,7 +105,13 @@
     }).join('');
     return walk(PROJ, 0) || `<div class="bx-pad small muted">The projects folder is empty. Create a project from the Get Started page, or run cds init in the terminal.</div>`;
   }
-  function gitMark(sp, p) { const root = FS.projectOf(sp, p); if (!root || !sp.git || !sp.git[root]) return ''; const rel = p.slice(root.length + 1); const c = BAS.gitChanges(sp, root).find(x => x.f === rel); return c ? (c.k === 'A' ? 'U' : c.k) : ''; }
+  // git marks of the Explorer; the changes of a repository are read once per redraw
+  const marks = new Map();
+  function gitMark(sp, p) {
+    const root = Object.keys(sp.git || {}).filter(r => p.startsWith(r + '/')).sort((a, b) => b.length - a.length)[0]; if (!root) return '';
+    if (!marks.has(root)) { marks.set(root, new Map(BAS.gitChanges(sp, root).map(x => [x.f, x.k === 'A' ? 'U' : x.k]))); Promise.resolve().then(() => marks.clear()); }
+    return marks.get(root).get(p.slice(root.length + 1)) || '';
+  }
   function treeMenu(sp, el, p, kind) {
     const dir = kind === 'dir' ? p : p.replace(/\/[^/]*$/, '');
     showMenu(el, [{ label: 'New File...', icon: 'add-document', fn: () => newItem(sp, dir, 'file') }, { label: 'New Folder...', icon: 'add-folder', fn: () => newItem(sp, dir, 'dir') }, { label: 'Upload...', icon: 'upload', fn: () => BAS.upload(sp, dir) }, null,
@@ -137,14 +143,7 @@
       <div class="bx-sec">${I('navigation-down-arrow')} PROJECTS (WORKSPACE)</div><div class="bx-tree" id="bxTree">${tree(sp)}</div>`;
     if (v === 'search') { const q = ui.q || ''; let res = ''; if (q.length > 1) { const hits = []; Object.entries(sp.fs).forEach(([f, c]) => { if (/\/node_modules\//.test(f)) return; String(c).split('\n').forEach((l, i) => { if (l.toLowerCase().includes(q.toLowerCase())) hits.push({ f, i, l }); }); }); const byF = {}; hits.forEach(h => (byF[h.f] = byF[h.f] || []).push(h)); res = `<div class="small muted bx-pad">${hits.length} result${hits.length === 1 ? '' : 's'} in ${Object.keys(byF).length} file${Object.keys(byF).length === 1 ? '' : 's'}</div>` + Object.entries(byF).slice(0, 40).map(([f, hs]) => `<div class="bx-sf">${I(fileIcon(f))}<b>${esc(f.split('/').pop())}</b><span class="muted small">${esc(f.replace(PROJ + '/', '').replace(/\/[^/]*$/, ''))}</span></div>${hs.slice(0, 8).map(h => `<div class="bx-sl" data-cb="${cb(() => { BAS.openFile(sp, f); ui.gotoLine = h.i; })}">${esc(h.l.trim().slice(0, 80))}</div>`).join('')}`).join(''); }
       return `<div class="bx-sh"><span>SEARCH</span></div><div class="bx-pad"><ui5-input id="bxQ" placeholder="Search" value="${esc(q)}" show-clear-icon></ui5-input></div><div class="bx-sres">${res}</div>`; }
-    if (v === 'scm') {
-      const roots = Object.keys(sp.git || {}); const projs = FS.list(sp, PROJ).filter(([, k]) => k === 'dir').map(([n]) => PROJ + '/' + n);
-      return `<div class="bx-sh"><span>SOURCE CONTROL</span></div>${roots.length ? roots.map(r => { const ch = BAS.gitChanges(sp, r); const g = sp.git[r]; return `<div class="bx-sec">${I('navigation-down-arrow')} ${esc(r.split('/').pop().toUpperCase())} <span class="muted small">${esc(g.branch)}</span></div>
-        <div class="bx-pad"><ui5-textarea class="bx-cmsg" data-r="${esc(r)}" rows="2" placeholder="Message (Ctrl+Enter to commit on '${esc(g.branch)}')"></ui5-textarea><ui5-button design="Emphasized" class="bx-commit" style="width:100%" data-cb="${cb(() => { const ta = $(`.bx-cmsg[data-r="${r}"]`); const m = ta && ta.value.trim(); if (!m) { toast('Enter a commit message'); return; } if (!ch.length) { toast('There are no changes to commit.'); return; } ch.forEach(x => { if (x.k === 'D') delete g.base[x.f]; else g.base[x.f] = sp.fs[r + '/' + x.f]; }); g.commits.unshift({ id: uid() + uid().slice(0, 4), msg: m, at: now(), n: ch.length }); g.staged = {}; commit(`Committed ${ch.length} file(s)`); })}">${I('accept')} Commit</ui5-button></div>
-        <div class="bx-sec small">Changes <span class="bx-cnt">${ch.length}</span></div>${ch.map(x => `<div class="bx-tn file g${x.k === 'A' ? 'U' : x.k}" style="padding-left:18px" data-cb="${cb(() => { if (x.k !== 'D') BAS.openFile(sp, r + '/' + x.f); })}">${I(fileIcon(x.f), 'fi')}<span>${esc(x.f.split('/').pop())}</span><span class="muted small">${esc(x.f.includes('/') ? x.f.replace(/\/[^/]*$/, '') : '')}</span><em class="bx-gm">${x.k === 'A' ? 'U' : x.k}</em></div>`).join('')}
-        ${g.commits.length ? `<div class="bx-sec small">Commits</div>${g.commits.slice(0, 8).map(c => `<div class="bx-cm">${I('accept')} ${esc(c.msg)} <span class="muted small">${esc(c.id.slice(0, 7))}</span></div>`).join('')}` : ''}`; }).join('') :
-        `<div class="bx-pad small">The folders of this dev space have no Git repository.<br><br>${projs.map(p => `<ui5-button design="Emphasized" style="width:100%;margin-bottom:.4rem" data-cb="${cb(() => { sp.git[p] = { branch: 'main', commits: [], base: {}, staged: {} }; FS.mkdir(sp, p + '/.git'); commit('Repository initialized'); })}">Initialize Repository: ${esc(p.split('/').pop())}</ui5-button>`).join('')}<p class="muted">You can also clone a repository from the Get Started page, or run git init in the terminal.</p></div>`}`;
-    }
+    if (v === 'scm') return BAS.scmView(sp, fileIcon);
     if (v === 'run') {
       sp.runCfgs = sp.runCfgs || [];
       const projs = FS.list(sp, PROJ).filter(([n, k]) => k === 'dir' && FS.isFile(sp, PROJ + '/' + n + '/package.json')).map(([n]) => n);
@@ -249,7 +248,7 @@
   }
   async function sendHttp(sp, r) {
     let body = r.body; if (r.headers['content-type'] && /json/.test(r.headers['content-type']) && body) { try { body = JSON.parse(body); } catch (e) { toast('The request body is not valid JSON'); return; } }
-    const hdr = { ...r.headers }; let user = null; const ba = /^Basic\s+(.+)$/i.exec(hdr.authorization || ''); if (ba) { user = ba[1].includes(':') ? ba[1] : atob(ba[1]); }
+    const hdr = { ...r.headers }; const ba = CAP.basic(hdr.authorization); const user = ba ? `${ba.user}:${ba.password}` : null;
     try { const res = await BAS.http(sp, r.method, r.url, typeof body === 'string' ? body : body ? JSON.stringify(body) : null, hdr, user); openTab(sp, { k: 'resp', req: r, res: { status: res.status, headers: res.headers, body: res.body }, ms: res.ms || 12 }, 'resp'); }
     catch (e) { openTab(sp, { k: 'resp', req: r, res: { status: 0, headers: {}, body: e.message }, ms: 0 }, 'resp'); }
   }
@@ -268,10 +267,16 @@
       if (r.status === 0) page = `<div class="bx-perr"><h2>This site can't be reached</h2><p>${esc(r.body)}</p></div>`;
       else if (r.body && r.body.__agentPreview && BAS.agentPreview) page = BAS.agentPreview(sp, tb, BAS.serverByUrl(sp, tb.url), r.body.__agentPreview);
       else if (r.body === 'index') { const s = BAS.serverByUrl(sp, tb.url); page = s ? capIndex(s, tb) : '<p>No server</p>'; }
+      else if (r.status === 401 && BAS.serverByUrl(sp, tb.url)) page = signIn(sp, tb); // the browser asks for a user when a local server answers 401
       else if (r.status === 401) page = `<div class="bx-perr"><h2>401 Unauthorized</h2><p>The app is protected by XSUAA. Requests need a JWT: get one with the client credentials of a service key of the XSUAA instance (cf create-service-key, then POST &lt;url&gt;/oauth/token), and send it as <code>Authorization: Bearer &lt;token&gt;</code>, for example from a .http file.</p></div>`;
       else page = `<pre class="bx-pre">${esc(typeof r.body === 'string' ? r.body : JSON.stringify(r.body, null, 2))}</pre>`;
     }
     return `<div class="bx-prev"><div class="bx-url"><ui5-button design="Transparent" icon="nav-back" tooltip="Back" data-cb="${cb(() => { if (tb.hist && tb.hist.length) { tb.url = tb.hist.pop(); tb.res = null; render(); } })}"></ui5-button><ui5-button design="Transparent" icon="refresh" tooltip="Reload" data-cb="${cb(() => { tb.res = null; render(); })}"></ui5-button><ui5-input id="bxUrl" value="${esc(tb.url)}"></ui5-input></div><div class="bx-pbody">${page}</div></div>`;
+  }
+  function signIn(sp, tb) {
+    const host = (/^(?:https?:\/\/)?([^/]+)/.exec(tb.url) || ['', tb.url])[1]; const send = () => { const u = document.getElementById('bxAuU').value.trim(); if (!u) return toast('Enter a user name'); tb.auth = 'Basic ' + btoa(unescape(encodeURIComponent(`${u}:${document.getElementById('bxAuP').value}`))); tb.res = null; render(); };
+    return `<div class="bx-auth"><h3>Sign in</h3><p>http://${esc(host)}</p>${tb.auth ? '<p class="err small">The server did not accept this user.</p>' : ''}<label>Username<input id="bxAuU" autocomplete="off"></label><label>Password<input id="bxAuP" type="password" autocomplete="off"></label>
+      <div><ui5-button design="Emphasized" id="bxAuGo" data-cb="${cb(send)}">Sign in</ui5-button><ui5-button id="bxAuNo" data-cb="${cb(() => { tb.res = { status: 0, headers: {}, body: '401 Unauthorized' }; render(); })}">Cancel</ui5-button></div><p class="muted small">Mocked users of a CAP app have no password unless package.json sets one, for example alice with an empty password.</p></div>`;
   }
   BAS.serverByUrl = (sp, url) => { const m = /localhost:(\d+)/.exec(url); return m ? BAS.RT[`${sp.id}:${m[1]}`] : null; };
   function capIndex(s, tb) {

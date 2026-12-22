@@ -30,8 +30,8 @@
   const fmtT = iso => { const d = new Date(iso || Date.now()); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
   const sizeOf = v => { const s = String(v || ''); if (BAS.isBin(s)) { const b = s.slice(BAS.BIN.length); return Math.floor(b.length * 3 / 4) - (b.endsWith('==') ? 2 : b.endsWith('=') ? 1 : 0); } return new Blob([s]).size; };
 
-  BAS.extCmd.export = (sp, t, a, io) => { a.forEach(x => { const m = /^(\w+)=(.*)$/.exec(x); if (m) env(t)[m[1]] = m[2].replace(/^['"]|['"]$/g, ''); }); save(); return io.fin(); };
-  BAS.extCmd.unset = (sp, t, a, io) => { a.forEach(x => delete env(t)[x]); save(); return io.fin(); };
+  BAS.extCmd.export = (sp, t, a, io) => { a.forEach(x => { const m = /^(\w+)=([\s\S]*)$/.exec(x); if (m) env(t)[m[1]] = m[2]; }); save(); return io.fin(); };
+  BAS.extCmd.unset = (sp, t, a, io) => { a.forEach(x => { delete env(t)[x]; if (t.vars) delete t.vars[x]; }); save(); return io.fin(); };
 
   BAS.extCmd.aws = (sp, t, a, io) => {
     const { out, errOut, fin } = io; const FS = BAS.fs;

@@ -315,7 +315,7 @@
     comps.filter(c => c[2] === 'instance').forEach(([t, p]) => {
       const name = t === 'abap' ? `abap-${(v.sid || 'h01').toLowerCase()}` : t === 'aicore' ? 'default_aicore' : `${t}-instance`;
       work.push([`Create service instance ${name}`, () => { if (!sa.insts.some(i => i.svc === t && i.plan === p)) sa.insts.push({ id: guid(), name, svc: t, plan: p, env: b.cf ? 'Cloud Foundry' : 'Other', space: b.cf ? spaceName() : '', status: 'Created', created: now(), keys: [], bindings: [], params: t === 'abap' ? { sap_system_name: v.sid, admin_email: v.abapAdmin, size_of_runtime: +v.acu, size_of_persistence: +v.hcu } : undefined }); }]);
-      work.push([`Create service key for ${name}`, () => { const i = sa.insts.find(x => x.svc === t && x.plan === p); if (i && !i.keys.length) i.keys.push({ name: `${name}-key`, created: now(), json: C.keyJson(t, sa) }); }]);
+      work.push([`Create service key for ${name}`, () => { const i = sa.insts.find(x => x.svc === t && x.plan === p); if (i && !i.keys.length) i.keys.push({ name: `${name}-key`, created: now(), json: C.keyJson(t, sa, i) }); }]);
     });
     if (b.id === 'joule') work.push(['Create formation Integration with Joule', () => { const ias = S.ga.systems.find(s => s.type === 'SAP Cloud Identity Services'); syncSubSystems(); const mine = S.ga.systems.filter(s => s.derived && s.derived.startsWith(sa.id + ':')); S.ga.formations.push({ id: guid(), name: `Joule-${sa.name}`.slice(0, 40), type: 'Integration with Joule', sa: sa.id, systems: [ias && ias.id, ...mine.map(s => s.id)].filter(Boolean), status: 'Ready', created: now(), by: S.me.email }); }]);
     const admins = splitMails(v.admins); const devs = splitMails(v.devs);

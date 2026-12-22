@@ -46,7 +46,7 @@
     const list = PLATFORM_APPS.map(a => ({ ...a }));
     if (/^sa-leave/.test(sa.id)) list.push(LEAVE_APP);
     sa.subs.filter(s => s.status === 'Subscribed').forEach(s => { const sv = svc(s.svc); if ((sv.roleCollections || []).length) list.push({ name: s.svc, id: `${s.svc}!t${(s.svc.length * 37) % 900 + 100}`, desc: sv.name, sub: true, tmpls: sv.roleCollections.map(r => T(r.name.replace(/_RC$/, ''), r.desc, [`$XSAPPNAME.${r.name.replace(/_RC$/, '')}`])) }); });
-    sa.insts.forEach(i => { if (i.svc === 'xsuaa') list.push({ name: i.name, id: `${i.name}!t${(i.name.length * 31) % 900 + 100}`, desc: `Service instance ${i.name} (plan ${i.plan || 'application'})`, tmpls: [T('Viewer', `Role template of your app ${i.name}`, ['$XSAPPNAME.Display'])], role: { Viewer: `${i.name}_Viewer` } }); });
+    sa.insts.forEach(i => { if (i.svc === 'xsuaa') list.push(XSUAA.templates(i) ? { name: XSUAA.descOf(i).xsappname, id: XSUAA.appId(i), desc: `Service instance ${i.name} (plan ${i.plan || 'application'})`, tmpls: XSUAA.templates(i) } : { name: i.name, id: XSUAA.appId(i), desc: `Service instance ${i.name} (plan ${i.plan || 'application'})`, tmpls: [T('Viewer', `Role template of your app ${i.name}`, ['$XSAPPNAME.Display'])], role: { Viewer: `${i.name}_Viewer` } }); });
     return list.sort((x, y) => x.name.localeCompare(y.name));
   }
   function custom(sa) {

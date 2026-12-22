@@ -238,11 +238,11 @@
       readDir: async function* (p) { for (const [n, k] of FS.list(sp, FS.resolve(cx.cwd, p))) yield { name: n, isFile: k !== 'dir', isDirectory: k === 'dir' }; }, mkdir: async p => FS.mkdir(sp, FS.resolve(cx.cwd, p)), remove: async p => { delete sp.fs[FS.resolve(cx.cwd, p)]; }, exit: c => cx.process.exit(c), args: [] };
     return cx;
   }
-  const NODE_BUILTIN = /^(node:)?(fs|fs\/promises|path|util|process|os|events|http)$/;
+  const NODE_BUILTIN = /^((node:)?(fs|fs\/promises|path|util|process|os|events|http|assert|assert\/strict)|node:test)$/;
   function requireFrom(cx, fromFile) {
     return name => {
       const n = String(name).replace(/^npm:/, '').replace(/^(@[^/]+\/[^@/]+|[^@/]+)@[^/]+/, '$1'); // npm:@sap-ai-sdk/orchestration@2 -> @sap-ai-sdk/orchestration
-      if (NODE_BUILTIN.test(n)) return cx.builtins[n.replace(/^node:/, '')];
+      if (NODE_BUILTIN.test(n)) { const b = n.replace(/^node:/, ''); if (/^assert/.test(b) && !cx.builtins[b] && BAS.nodeAssert) cx.builtins[b] = BAS.nodeAssert(); return cx.builtins[b]; }
       if (/^jsr:|^https?:/.test(n)) throw new Error(`Module not found "${name}". MyBTP's dev space has no internet access for modules; use the npm packages of the SAP Cloud SDK for AI.`);
       if (/^\.{0,2}\//.test(n)) return loadFile(cx, FS.resolve(fromFile.replace(/\/[^/]*$/, ''), n));
       const pkg = n.startsWith('@') ? n.split('/').slice(0, 2).join('/') : n.split('/')[0];
@@ -251,6 +251,7 @@
       const root = FS.projectOf(cx.sp, fromFile) || FS.projectOf(cx.sp, cx.cwd + '/x');
       const inst = root && BAS.installedOf(cx.sp, root)[pkg];
       if (!inst && !(cx.deno && (/^npm:/.test(name) || known.includes(pkg) || pkg === '@sap-cloud-sdk/resilience'))) { const e = new Error(cx.deno ? `Could not find a matching package for 'npm:${pkg}' in the node_modules directory. Ensure you have all your JSR and npm dependencies listed in your deno.json or package.json, then run \`deno install\`. Alternatively, turn on auto-install by specifying \`"nodeModulesDir": "auto"\` in your deno.json file, or import it with the npm: prefix.` : `Cannot find module '${name}'\nRequire stack:\n- ${fromFile}`); e.code = 'MODULE_NOT_FOUND'; throw e; }
+      if (BAS.nodeModules && BAS.nodeModules[pkg]) return BAS.nodeModules[pkg](cx); // @sap/cds and cds.test, see bas-test.js
       if (pkg === 'dotenv') return n === 'dotenv/config' ? cx.builtins['dotenv/config'] : cx.builtins.dotenv;
       if (known.includes(pkg)) { cx.sdk = cx.sdk || sdkOf(cx); return cx.sdk[pkg]; }
       if (pkg === 'xlsx') return xlsxOf();
@@ -287,8 +288,8 @@
     if (/\.json$/.test(f)) return JSON.parse(cx.sp.fs[f]);
     const module = { exports: {} }; cx.cache[f] = module;
     const code = compile(cx.sp.fs[f], f);
-    const fn = new AsyncFunctionCtor('require', 'module', 'exports', '__filename', '__dirname', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', code);
-    module.p = fn(requireFrom(cx, f), module, module.exports, f, f.replace(/\/[^/]*$/, ''), cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno);
+    const G = cx.globals || {}; const fn = new AsyncFunctionCtor('require', 'module', 'exports', '__filename', '__dirname', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', ...Object.keys(G), `{${code}\n}`); // in a block, so that a file may declare names such as process or expect itself
+    module.p = fn(requireFrom(cx, f), module, module.exports, f, f.replace(/\/[^/]*$/, ''), cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, ...Object.values(G));
     return module.exports;
   }
   const AsyncFunctionCtor = Object.getPrototypeOf(async function () {}).constructor;
@@ -299,10 +300,19 @@
     return head + (e.cause ? `\n  [cause]: ${inspect(e.cause, 1)}` : '') + `\n\nNode.js ${NODEV}`;
   };
 
+  BAS.sucrase = sucrase;
+  // loads one file for the test runner: prep(cx) sets the globals and modules of the runner
+  BAS.nodeRun = async (sp, cwd, file, io, prep) => { const cx = makeCx(sp, cwd, io, false); if (prep) prep(cx); await sucrase(); loadFile(cx, file); await cx.cache[file].p; if (cx.uncaught) throw cx.uncaught; return cx; };
+
   /* ---------- terminal: node, npx tsx, npx ts-node ---------- */
   function runFile(kind) {
     return (sp, t, a, io) => {
-      const args = a.filter(x => !/^--/.test(x)); const file = args[0];
+      if (kind === 'node' && BAS.runTests && a.includes('--test')) return BAS.runTests(sp, t, 'node', a.filter(x => x !== '--test'), io);
+      // node -e 'code' and node -p 'expression'
+      const ev = kind === 'node' ? a.findIndex(x => /^(-e|-p|-pe|--eval|--print)$/.test(x)) : -1;
+      if (ev >= 0) { const f = `${t.cwd}/[eval].js`; const show = /p/.test(a[ev].replace('--eval', '')); sp.fs[f] = show ? `console.log(eval(${JSON.stringify(a[ev + 1] || '')}))` : a[ev + 1] || ''; const done = io.fin; t.busy = { name: 'node', stop: () => { t.busy = null; done(false); } };
+        return BAS.nodeRun(sp, t.cwd, f, { out: io.out, err: io.errOut }).then(() => true, e => { if (e && e.exitCode !== undefined) return !e.exitCode; io.errOut(errText(e, '[eval]')); return false; }).then(ok => { delete sp.fs[f]; if (!t.busy) return; t.busy = null; done(ok); }); }
+      const args = a.filter(x => !/^--/.test(x)); const file = args[0]; if (kind === 'node' && BAS.runTests && file && /['"]node:test['"]/.test(sp.fs[FS.resolve(t.cwd, file)] || '')) return BAS.runTests(sp, t, 'node', [file], io); // a file with node:test runs its tests
       if (!file) { io.out(kind === 'node' ? `Welcome to Node.js ${NODEV}.\nThe interactive REPL is not available in this practice dev space: run a file with node <file>.js.` : `tsx: run a TypeScript file: npx tsx <file>.ts`); return io.fin(); }
       const f = FS.resolve(t.cwd, file); const t0 = performance.now();
       if (!FS.isFile(sp, f)) { io.errOut(kind === 'node' ? `node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '${f}'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js ${NODEV}` : `Error: Cannot find module '${f}'`); return io.fin(false); }

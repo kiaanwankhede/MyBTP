@@ -15,6 +15,7 @@ Products.home = {
         ${tile('#/workzone', 'world', 'SAP Build Work Zone', 'Site Manager: Site Directory, Content Manager (apps, catalogs, groups, roles), Channel Manager. Open a site and use Joule in it.')}
         ${tile('#/joule-studio/develop', 'da', 'Joule Studio (new)', 'Intent-based: describe an agent, then let Joule write requirements, specification, code and tests, and deploy it.')}
         ${tile('#/joule', 'discussion', 'Joule', 'Chat with Joule. It knows a few rules plus any skill or agent you deploy.')}
+        ${tile('#/github', 'source-code', 'GitHub (practice)', 'The repositories you push from Business Application Studio: files, commits, branches, webhooks. AI Core and CI/CD read from here.')}
       </div>
       <h2>Suggested learning paths</h2>
       <div class="grid2">

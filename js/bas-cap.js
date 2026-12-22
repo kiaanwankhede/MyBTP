@@ -12,9 +12,11 @@
 'use strict';
 (function () {
   const CAP = window.CAP = {};
-  const strip = s => String(s || '').replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, m => ' '.repeat(m.length));
+  // comments become spaces, so positions stay the same; // and /* inside strings are text
+  const strip = s => String(s || '').replace(/'(?:[^'\n]|'')*'|`[^`]*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, m => /^['`]/.test(m) ? m : m.replace(/[^\n]/g, ' '));
   const kebab = s => s.replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/_/g, '-').toLowerCase();
-  CAP.svcPath = (name, ann) => { const p = /@\(?\s*path\s*:\s*'([^']+)'/.exec(ann || '') || /@path\s*:\s*'([^']+)'/.exec(ann || ''); const base = p ? p[1].replace(/^\//, '') : kebab(name.split('.').pop().replace(/Service$/, '') || name); return '/odata/v4/' + base; };
+  // @path: '/x' is absolute, @path: 'x' and the default name are below /odata/v4
+  CAP.svcPath = (name, path) => path && path.startsWith('/') ? path.replace(/\/$/, '') : '/odata/v4/' + (path || kebab(name.split('.').pop().replace(/Service$/, '') || name));
   class CdsErr extends Error { constructor(file, line, col, msg) { super(`${file}:${line}:${col}: ${msg}`); this.file = file; this.line = line; this.col = col; this.short = msg; } }
   CAP.CdsErr = CdsErr;
   const lineOf = (src, off) => { const pre = src.slice(0, off); return [pre.split('\n').length, off - pre.lastIndexOf('\n')]; };
@@ -26,18 +28,18 @@
     temporal: [{ name: 'validFrom', type: 'Timestamp' }, { name: 'validTo', type: 'Timestamp' }],
   };
   const KNOWN = /^(cds\.)?(UUID|Boolean|Integer|Int16|Int32|Int64|UInt8|Decimal|Double|Date|Time|DateTime|Timestamp|String|LargeString|Binary|LargeBinary|Vector|Association|Composition|array|many|Map)\b/;
-  function fields(body, file, src, off, types) {
-    const out = []; const re = /(?:@[\w.]+(?:\s*:\s*(?:'[^']*'|[\w.#]+)|\s*\([^)]*\))?\s*)*(key\s+)?(\w+)\s*:\s*([^;]+);/g; let m;
-    // remove inline annotation lines before parsing
+  // body: the elements between the braces, without annotations; els: the same elements with their annotations (CAP.scan)
+  function fields(body, file, src, off, types, els) {
+    const out = []; const re = /(?:(?:virtual|localized)\s+)?(key\s+)?(\w+)\s*:\s*([^;]+);/g; let m; body = body.replace(/\benum\s*\{[^}]*\}/g, x => x.replace(/[^\n]/g, ' '));
     while ((m = re.exec(body))) {
-      let [, key, name, rest] = m; rest = rest.trim();
+      let [, key, name, rest] = m; rest = rest.trim(); const el = (els || []).find(x => x.name === name);
       const def = /\s+default\s+(.+)$/i.exec(rest); if (def) rest = rest.slice(0, def.index).trim();
       const nn = /\s+not\s+null\s*$/i.test(rest); rest = rest.replace(/\s+not\s+null\s*$/i, '');
       const loc = /^localized\s+/.test(rest); if (loc) rest = rest.replace(/^localized\s+/, '');
       const typeName = rest.split(/[\s(]/)[0];
       if (!KNOWN.test(rest) && !types[typeName] && !/^[A-Z]/.test(typeName)) { const [l, c] = lineOf(src, off + m.index + m[0].indexOf(rest)); throw new CdsErr(file, l, c, `No artifact has been found with name “${typeName}”`); }
       const cm = /^(?:sap\.common\.)?(Currency|Country|Language)$/.exec(rest); if (cm) { name = name + '_code'; rest = cm[1] === 'Currency' ? 'String(3)' : cm[1] === 'Country' ? 'String(3)' : 'String(14)'; }
-      const f = { name, type: rest, key: !!key, nn }; if (loc) f.localized = true;
+      const f = { name, type: rest, key: !!key, nn }; if (loc) f.localized = true; if (el) { f.a = Object.assign({}, el.a); f.doc = el.doc; }
       if (def) f.def = def[1].trim().replace(/^'(.*)'$/, '$1');
       const as = /^(Association|Composition)\s+(?:to|of)\s+(?:many\s+|one\s+)?([\w.]+)/.exec(rest); if (as) { f.assoc = as[1]; f.target = as[2]; f.many = /\bmany\b/.test(rest); }
       const vec = /^(?:cds\.)?Vector\s*\(\s*(\d+)\s*\)/.exec(rest); if (vec) f.vec = +vec[1];
@@ -49,9 +51,9 @@
   CAP.model = files => {
     const M = { entities: {}, services: {}, errors: [], files: [] };
     const cds = Object.keys(files).filter(f => /\.cds$/.test(f) && !/node_modules|\/gen\//.test(f)).sort((a, b) => (/\/db\//.test(b) - /\/db\//.test(a)) || a.localeCompare(b));
-    const types = {};
+    const types = {}; const scans = []; const opOf = o => ({ kind: o.kind, name: o.name, params: o.params.map(x => ({ name: x.name, type: x.type, a: Object.assign({}, x.a), doc: x.doc })), returns: o.returns.replace(/^array\s+of\s+/, 'many '), a: Object.assign({}, o.a), doc: o.doc });
     cds.forEach(file => {
-      const raw = files[file]; const src = strip(raw); M.files.push(file);
+      const raw = files[file]; const X = CAP.scan(raw); const src = X.blank(strip(raw)); M.files.push(file);
       try {
         // brace balance
         let d = 0; for (let i = 0; i < src.length; i++) { if (src[i] === '{') d++; if (src[i] === '}') { d--; if (d < 0) { const [l, c] = lineOf(src, i); throw new CdsErr(file, l, c, 'Extraneous input “}”'); } } }
@@ -59,23 +61,22 @@
         const ns = (/^\s*namespace\s+([\w.]+)\s*;/m.exec(src) || [])[1] || '';
         const q = n => (ns ? ns + '.' : '') + n;
         const usings = {}; src.replace(/using\s*\{([^}]*)\}\s*from\s*'([^']+)'/g, (_, list, from) => { list.split(',').forEach(x => { const mm = /([\w.]+)(?:\s+as\s+(\w+))?/.exec(x.trim()); if (mm) usings[mm[2] || mm[1].split('.').pop()] = mm[1]; }); });
-        src.replace(/using\s+([\w.]+)\s+as\s+(\w+)\s+from/g, (_, full, al) => { usings[al] = full; });
+        src.replace(/using\s+([\w.]+)\s+as\s+(\w+)\s+from/g, (_, full, al) => { usings[al] = full; }); src.replace(/using\s+([\w.]+)\s+from/g, (_, full) => { usings[full.split('.').pop()] = full; }); scans.push({ X, usings });
         src.replace(/\btype\s+(\w+)\s*:\s*([^;{]+);/g, (_, n, t) => { types[n] = t.trim(); });
         src.replace(/\btype\s+(\w+)\s*:?\s*\{([^}]*)\}/g, (_, n, b) => { types[n] = 'struct'; M.types = M.types || {}; M.types[n] = b.split(';').map(x => x.trim()).filter(Boolean).map(x => { const [fn, ft] = x.split(':').map(y => y.trim()); return { name: fn, type: ft || 'String' }; }); });
-        // services
-        const svcRe = /((?:@[^\n]*\n\s*)*)service\s+([\w.]+)\s*(@\([^)]*\)|@path\s*:\s*'[^']*')?\s*\{/g; let sm; const svcRanges = [];
-        while ((sm = svcRe.exec(src))) {
-          const open = src.indexOf('{', sm.index + sm[0].length - 1); const close = block(src, open); svcRanges.push([sm.index, close]);
-          const body = src.slice(open + 1, close); const name = q(sm[2]);
-          const S = M.services[name] = { name, short: sm[2], path: CAP.svcPath(sm[2], (sm[1] || '') + (sm[3] || '')), file, entities: {}, ops: {}, requires: (/@requires\s*:\s*'([^']+)'/.exec(sm[1] || '') || [])[1] || '', annos: (sm[1] || '') + (sm[3] || ''), mcp: /@mcp\b/.test(sm[1] || ''), agent: /@agent\b/.test(sm[1] || '') };
-          // entities defined inline in the service (cds init --add tiny-sample)
-          { const ieRe = /entity\s+(\w+)\s*\{/g; let ie; while ((ie = ieRe.exec(body))) { const o2 = body.indexOf('{', ie.index + ie[0].length - 1); const c2 = block(body, o2); const full = name + '.' + ie[1];
-            M.entities[full] = { name: full, short: ie[1], ns: name, file, fields: fields(body.slice(o2 + 1, c2), file, src, open + 1 + o2 + 1, types) }; S.entities[ie[1]] = { name: ie[1], base: full, excl: [] }; } }
-          body.replace(/entity\s+(\w+)\s+as\s+(?:projection\s+on|select\s+from)\s+([\w.]+)(\s+excluding\s*\{([^}]*)\})?/g, (_, en, base, _x, excl) => { const parts = base.split('.'); let full = base; if (usings[parts[0]]) full = usings[parts[0]] + (parts.length > 1 ? '.' + parts.slice(1).join('.') : ''); S.entities[en] = { name: en, base: full, excl: (excl || '').split(',').map(x => x.trim()).filter(Boolean) }; });
-          body.replace(/\b(function|action)\s+(\w+)\s*\(([^)]*)\)\s*(?:returns\s+([^;]+))?;/g, (_, kind, on, params, ret) => {
-            S.ops[on] = { kind, name: on, params: params.split(',').map(p => p.trim()).filter(Boolean).map(p => { const [pn, pt] = p.split(':').map(x => x.trim()); return { name: pn, type: pt || 'String' }; }), returns: (ret || '').trim().replace(/^array\s+of\s+/, 'many ') };
+        // services with their entities (projections, or entities defined in the service), actions and functions
+        const svcRanges = [];
+        X.defs.filter(d => d.kind === 'service' && d.open !== undefined).forEach(d => {
+          svcRanges.push([d.s, d.close === undefined ? src.length : d.close]); const name = q(d.name);
+          const S = M.services[name] = { name, short: d.name, path: '', file, line: d.line, entities: {}, ops: {}, a: Object.assign({}, d.a), doc: d.doc, mcp: false, agent: false };
+          X.defs.filter(e => e.svc === d && !e.ent).forEach(e => {
+            if (e.kind === 'action' || e.kind === 'function') { S.ops[e.name] = opOf(e); return; }
+            if (e.kind !== 'entity') return;
+            const pe = S.entities[e.name] = { name: e.name, base: name + '.' + e.name, excl: e.excl || [], cols: e.cols || null, a: Object.assign({}, e.a), doc: e.doc, ea: {}, actions: Object.fromEntries((e.actions || []).map(o => [o.name, opOf(o)])) };
+            if (e.base) { const parts = e.base.split('.'); pe.base = usings[parts[0]] ? usings[parts[0]] + (parts.length > 1 ? '.' + parts.slice(1).join('.') : '') : e.base; if (e.where) pe.where = e.where; }
+            else if (e.open !== undefined) M.entities[pe.base] = { name: pe.base, short: e.name, ns: name, file, a: {}, doc: e.doc, fields: fields(src.slice(e.open + 1, e.close), file, src, e.open + 1, types, e.elements) };
           });
-        }
+        });
         // entities outside services
         const entRe = /entity\s+(\w+)\s*(?::\s*([\w.,\s]+?))?\s*\{/g; let em;
         while ((em = entRe.exec(src))) {
@@ -84,15 +85,18 @@
           const aspects = (em[2] || '').split(',').map(x => x.trim()).filter(Boolean);
           let fl = [];
           aspects.forEach(a => { const n = a.split('.').pop(); if (ASPECTS[n]) fl.push(...ASPECTS[n].map(x => ({ ...x }))); else if (!usings[n] && !M.entities[q(n)]) { const [l, c] = lineOf(src, em.index); throw new CdsErr(file, l, c, `No artifact has been found with name “${a}”`); } });
-          fl = fl.concat(fields(src.slice(open + 1, close), file, src, open + 1, types));
-          M.entities[q(em[1])] = { name: q(em[1]), short: em[1], ns, file, fields: fl };
+          const d = X.defs.find(x => x.kind === 'entity' && x.s === em.index) || { a: {}, doc: '', elements: [] };
+          fl = fl.concat(fields(src.slice(open + 1, close), file, src, open + 1, types, d.elements));
+          M.entities[q(em[1])] = { name: q(em[1]), short: em[1], ns, file, fields: fl, a: Object.assign({}, d.a), doc: d.doc };
         }
       } catch (e) { M.errors.push(e instanceof CdsErr ? e : new CdsErr(file, 1, 1, e.message)); }
     });
-    // resolve service projections
+    CAP.annotate(M, scans);
+    Object.values(M.services).forEach(S => { S.path = CAP.svcPath(S.short, CAP.annoText(S.a.path)); ['mcp', 'agent'].forEach(k => { S[k] = S.a[k] !== undefined && S.a[k] !== false; }); });
+    // resolve service projections; annotations of the base entity count too, own ones win
     Object.values(M.services).forEach(S => Object.values(S.entities).forEach(e => {
       const base = M.entities[e.base] || Object.values(M.entities).find(x => x.short === e.base.split('.').pop());
-      if (!base) M.errors.push(new CdsErr(S.file, 1, 1, `No artifact has been found with name “${e.base}”`)); else e.ent = base;
+      if (!base) M.errors.push(new CdsErr(S.file, 1, 1, `No artifact has been found with name “${e.base}”`)); else { e.ent = base; e.a = Object.assign({}, base.a, e.a); e.doc = e.doc || base.doc; }
     }));
     return M;
   };
@@ -142,7 +146,7 @@
   };
   CAP.Query = Query;
   const match = (r, w) => !w || Object.entries(w).every(([k, v]) => String(r[k]) === String(v));
-  function execOn(D, M, q) {
+  function execOn(D, M, q, user) {
     let name = q.target; let rows = D[name];
     if (!rows) { const e = Object.values(M.entities).find(x => x.short === name || x.name.endsWith('.' + name)); if (e) { name = e.name; rows = D[name]; } }
     if (!rows) { for (const S of Object.values(M.services)) { const pe = S.entities[name.split('.').pop()]; if (pe && pe.ent) { name = pe.ent.name; rows = D[name]; break; } } }
@@ -156,7 +160,7 @@
       return q._one ? (out[0] || null) : out;
     }
     if (q.kind === 'INSERT' || q.kind === 'UPSERT') {
-      (q._entries || []).forEach(e => { const o = {}; ent.fields.forEach(f => { if (!f.assoc) o[f.name] = e[f.name] !== undefined ? e[f.name] : f.def !== undefined ? conv(f, f.def) : null; }); if (ent.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); if (ent.fields.some(f => f.name === 'createdAt')) { o.createdAt = o.modifiedAt = new Date().toISOString(); o.createdBy = o.modifiedBy = 'anonymous'; }
+      (q._entries || []).forEach(e => { const o = {}; ent.fields.forEach(f => { if (!f.assoc) o[f.name] = e[f.name] !== undefined ? e[f.name] : f.def !== undefined ? conv(f, f.def) : null; }); if (ent.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); if (ent.fields.some(f => f.name === 'createdAt')) { o.createdAt = o.modifiedAt = new Date().toISOString(); o.createdBy = o.modifiedBy = user || 'anonymous'; }
         const k = CAP.keyOf(ent); const ex = rows.findIndex(r => String(r[k]) === String(o[k]));
         if (ex >= 0) { if (q.kind === 'INSERT') throw Object.assign(new Error('Entity already exists'), { code: 400 }); rows[ex] = Object.assign(rows[ex], e); } else rows.push(o); });
       return { affectedRows: (q._entries || []).length };
@@ -221,7 +225,7 @@
       const rs = runSql(srv, `SELECT ${cols} FROM ${T}${whereSql(q, ent)}${order}${lim}`);
       const out = rowsOf(rs, ent); return q._one ? (out[0] || null) : out;
     }
-    if (!srv.hana) return execOn(srv.D, M, q);
+    if (!srv.hana) return execOn(srv.D, M, q, srv.user);
     const cols = CAP.columns(ent);
     if (q.kind === 'INSERT' || q.kind === 'UPSERT') {
       const key = CAP.keyOf(ent); let n = 0;
@@ -373,17 +377,17 @@
     if (M.errors.length) { M.errors.forEach(e => srv.log(`[ERROR] ${e.message.replace(root + '/', '')}`)); throw new Error('CDS compilation failed'); }
     const D = CAP.db(M, own, root); srv.D = D;
     const pkg = (() => { try { return JSON.parse(own[root + '/package.json'] || '{}'); } catch (e) { return {}; } })(); srv.pkg = pkg;
-    const installed = srv.installed || {};
+    const installed = srv.installed || {}; srv.conf = srv.conf || CAP.conf(own, root, srv.profile, srv.env);
     srv.handlers = {};
     // the cds facade given to handler files
-    const services = {};
+    const services = {}; const entMap = l => Object.assign(() => Object.fromEntries(l), Object.fromEntries(l)); // this.entities and this.entities('ns')
     class ApplicationService {
       constructor(name) { this.name = name; this._h = []; }
       on(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'on', ev: e, ent, fn })); return this; }
       before(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'before', ev: e, ent, fn })); return this; }
       after(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'after', ev: e, ent, fn })); return this; }
       init() { return Promise.resolve(); }
-      get entities() { const S2 = M.services[this.name]; return Object.fromEntries(Object.keys((S2 || {}).entities || {}).map(n => [n, { name: n }])); }
+      get entities() { const S2 = M.services[this.name]; return entMap(Object.keys((S2 || {}).entities || {}).map(n => [n, { name: n }])); }
       run(q, p) { return CAP.runAny(srv, q, p); }
     }
     const cdsLog = id => { const f = (...a) => srv.log(`[${id || 'cds'}] - ` + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')); return { info: f, log: f, warn: f, error: f, debug: () => {}, trace: () => {} }; };
@@ -391,12 +395,13 @@
       ApplicationService, Service: ApplicationService,
       service: { impl: fn => { const C = class extends ApplicationService { init() { return fn.call(this, this); } }; C._impl = true; return C; } },
       ql: CAP.ql, ...CAP.ql,
-      log: cdsLog, env: { requires: srv.ai ? { aicore: { kind: 'aicore', credentials: srv.ai } } : {}, profiles: [srv.profile] },
+      User: CAP.User, context: { user: CAP.User.anonymous }, log: cdsLog, env: { requires: Object.assign({}, (srv.conf || {}).requires, srv.ai ? { aicore: { kind: 'aicore', credentials: srv.ai } } : {}), profiles: CAP.profiles(srv.profile) },
       run: (q, p) => CAP.runAny(srv, q, p), get db() { return { run: (q, p) => CAP.runAny(srv, q, p), kind: srv.hana ? 'hana' : 'sqlite' }; }, connect: { to: async n => ({ run: (q, p) => CAP.runAny(srv, q, p), kind: n === 'db' ? (srv.hana ? 'hana' : 'sqlite') : n }) },
-      get entities() { return Object.fromEntries(Object.values(M.entities).map(e => [e.short, { name: e.name }])); },
+      get entities() { return entMap(Object.values(M.entities).map(e => [e.short, { name: e.name }])); },
       utils: { uuid: guid }, version: '9.4.1',
     };
-    srv.exec = q => (srv.hana || q._raw || (q._cols || []).some(c => /[()]/.test(c)) ? sqlExec(srv, q) : execOn(srv.D, M, q));
+    srv.cds = cds;
+    srv.exec = q => (srv.hana || q._raw || (q._cols || []).some(c => /[()]/.test(c)) ? sqlExec(srv, q) : execOn(srv.D, M, q, srv.user));
     Query.exec = srv.exec;
     const sdkMods = sdk(srv);
     const env = Object.assign({}, srv.env || {});
@@ -450,26 +455,32 @@
 
   /* ---------- request handling ---------- */
   const err = (code, msg) => ({ status: code, body: { error: { code: String(code), message: msg } } });
+  const STD = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 500: 'Internal Server Error', 501: 'Not Implemented' };
+  // the answer for a request that CAP.check refused
+  const refused = (srv, c) => { if (c.reason) srv.log(`[cds] - ${c.st} > ${c.reason}`); return c.st === 401 ? { status: 401, type: 'text/plain', headers: { 'www-authenticate': ['mocked', 'basic'].includes(srv.authKind) ? 'Basic realm="Users"' : 'Bearer' }, body: 'Unauthorized' } : c.st === 403 ? { status: 403, body: { error: { message: 'Forbidden', code: '403' } } } : err(c.st, c.reason || STD[c.st]); };
+  CAP.refused = refused;
   function parseArgs(s) { const o = {}; if (!s) return o; s.split(/,(?=(?:[^']*'[^']*')*[^']*$)/).forEach(p => { const [k, ...v] = p.split('='); let val = decodeURIComponent(v.join('=').trim()); if (/^'.*'$/.test(val)) val = val.slice(1, -1).replace(/''/g, "'"); else if (!isNaN(val) && val !== '') val = Number(val); else if (val === 'true' || val === 'false') val = val === 'true'; o[k.trim()] = val; }); return o; }
   async function runHandlers(srv, S2, ev, entName, data, extra = {}) {
     const inst = S2.inst; const hs = (inst._h || []).filter(h => (h.ev === ev || h.ev === '*') && (!h.ent || [].concat(h.ent).some(x => (x && x.name || x) === entName)));
-    let replied; let rejected = null;
-    const req = { event: ev, data: data || {}, params: extra.params || [], target: entName ? { name: entName } : null, query: extra.query || null, user: { id: srv.user || 'anonymous', is: r => r === 'authenticated-user' && srv.user && srv.user !== 'anonymous' }, headers: {}, http: { req: {}, res: {} },
-      error(c, m) { if (typeof c !== 'number') { m = c; c = 500; } rejected = { status: c, message: m }; return this; }, reject(c, m) { if (typeof c !== 'number') { m = c; c = 400; } const e = Object.assign(new Error(m), { status: c, rejected: true }); throw e; },
+    let replied; let rejected = null; const user = extra.user || CAP.User.anonymous; if (srv.cds) srv.cds.context = { user, tenant: user.tenant, event: ev };
+    // req.reject(403), req.reject(403, 'text'), req.reject('text'), req.reject({ code, message })
+    const why = (c, m, std) => { if (c && typeof c === 'object') { m = c.message; c = +(c.status || c.code) || std; } else if (typeof c !== 'number') { m = c; c = std; } return { status: c, message: m === undefined ? STD[c] || 'Error' : m }; };
+    const req = { event: ev, data: data || {}, params: extra.params || [], target: entName ? { name: entName } : null, query: extra.query || null, user, tenant: user.tenant, headers: extra.headers || {}, http: { req: { headers: extra.headers || {} }, res: {} },
+      error(c, m) { const x = why(c, m, 500); rejected = x; return this; }, reject(c, m) { const x = why(c, m, 400); throw Object.assign(new Error(x.message), { status: x.status, rejected: true }); },
       reply(x) { replied = x; return x; }, notify() {}, warn() {}, info() {} };
     try {
       for (const h of hs.filter(h => h.phase === 'before')) { await h.fn(req); if (rejected) break; }
       if (rejected) return err(rejected.status, rejected.message);
       let result;
       const ons = hs.filter(h => h.phase === 'on');
-      if (ons.length) { for (const h of ons) { const r = await h.fn(req, async () => extra.generic ? extra.generic() : undefined); if (r !== undefined) { result = r; break; } if (replied !== undefined) { result = replied; break; } if (rejected) break; } }
-      else if (extra.generic) result = await extra.generic();
+      if (ons.length) { for (const h of ons) { const r = await h.fn(req, async () => extra.generic ? extra.generic(req) : undefined); if (r !== undefined) { result = r; break; } if (replied !== undefined) { result = replied; break; } if (rejected) break; } }
+      else if (extra.generic) result = await extra.generic(req);
       else return err(501, `Service "${S2.short}" has no handler for "${ev}".`);
       if (rejected) return err(rejected.status, rejected.message);
       for (const h of hs.filter(h => h.phase === 'after')) await h.fn(result, req);
       return { status: 200, result };
     } catch (e) {
-      if (e.rejected) return err(e.status, e.message);
+      if (e.rejected) { if (e.status === 401 || e.status === 403) srv.log(`[cds] - ${e.status} > rejected by a handler: ${e.message}`); return err(e.status, e.message); }
       srv.log(`[cds] - ${e.status ? '' : 'Error: '}${e.message}`);
       return err(e.status || 500, e.message);
     }
@@ -484,21 +495,30 @@ ${Object.values(S2.entities).map(e => `        <EntitySet Name="${e.name}" Entit
 ${Object.values(S2.ops).map(o => o.kind === 'function' ? `        <FunctionImport Name="${o.name}" Function="${S2.short}.${o.name}"/>` : `        <ActionImport Name="${o.name}" Action="${S2.short}.${o.name}"/>`).join('\n')}
       </EntityContainer>
 ${Object.values(S2.entities).filter(e => e.ent).map(e => `      <EntityType Name="${e.name}">
-        <Key><PropertyRef Name="${CAP.keyOf(e.ent)}"/></Key>
-${CAP.columns(e.ent).map(f => `        <Property Name="${f.name}" Type="${xmlType(f.type)}"${f.key ? ' Nullable="false"' : ''}/>`).join('\n')}
+        <Key><PropertyRef Name="${CAP.keyName(e)}"/></Key>
+${CAP.elementsOf(e).map(x => `        <Property Name="${x.name}" Type="${xmlType(x.f.type)}"${x.f.key ? ' Nullable="false"' : ''}/>`).join('\n')}
       </EntityType>`).join('\n')}
 ${Object.values(S2.ops).map(o => `      <${o.kind === 'function' ? 'Function' : 'Action'} Name="${o.name}" IsBound="false">
 ${o.params.map(p => `        <Parameter Name="${p.name}" Type="${xmlType(p.type)}"/>`).join('\n')}
 ${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
-      </${o.kind === 'function' ? 'Function' : 'Action'}>`).join('\n')}
+      </${o.kind === 'function' ? 'Function' : 'Action'}>`).concat(Object.values(S2.entities).flatMap(e => Object.values(e.actions || {}).map(o => `      <${o.kind === 'function' ? 'Function' : 'Action'} Name="${o.name}" IsBound="true">
+        <Parameter Name="in" Type="${S2.short}.${e.name}"/>
+${o.params.map(p => `        <Parameter Name="${p.name}" Type="${xmlType(p.type)}"/>\n`).join('')}${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>\n` : ''}      </${o.kind === 'function' ? 'Function' : 'Action'}>`))).join('\n')}
     </Schema>
   </edmx:DataServices>
 </edmx:Edmx>`;
+  const PRIM = /^(cds\.)?(UUID|Boolean|Integer|Int16|Int32|Int64|UInt8|Decimal|Double|Date|Time|DateTime|Timestamp|String|LargeString|Binary|LargeBinary)\b/;
+  function opResult(S2, op, result) {
+    const v = result === undefined ? null : result; if (v === null && op.kind === 'action') return { status: 204, body: '' };
+    const many = /^many /.test(op.returns); const base = op.returns.replace(/^many /, ''); const prim = PRIM.test(base) || !base; const t = prim ? xmlType(base).split('"')[0] : S2.entities[base] ? base : `${S2.short}.${base}`; const ctx = { '@odata.context': `$metadata#${many ? `Collection(${t})` : t}` };
+    return { status: 200, body: !prim && !many && v && typeof v === 'object' && !Array.isArray(v) ? Object.assign(ctx, v) : Object.assign(ctx, { value: v }) };
+  }
+  CAP.run = (srv, S2, ev, target, data, x) => runHandlers(srv, S2, ev, target, data, x); // for the MCP adapter and agents
   // handle one HTTP request against a running server: returns { status, headers, body, type }
   CAP.handle = async (srv, method, url, body, headers = {}) => {
     const tr = srv.trace = { sql: [], ai: [] }; const r = await handleDb(srv, method, url, body, headers);
-    if (window.PR && srv.M && !/^\/(?:$|favicon|\$fiori|mcp\/|a2a\/)/.test(url)) { const last = (decodeURIComponent(url.split('?')[0]).split('/').pop() || ''); const name = last.split('(')[0]; const op = Object.values(srv.M.services).map(x => x.ops[name]).find(Boolean); const t = r.body && typeof r.body === 'object' ? JSON.stringify(r.body) : String(r.body || '');
-      PR.emit('cap-req', { root: srv.root || '', port: srv.port || 0, app: srv.app || '', profile: srv.profile || '', hana: !!srv.hana, auth: srv.auth || '', user: srv.user || '', m: String(method).toUpperCase(), url: decodeURIComponent(url).slice(0, 300), op: op ? name : '', kind: op ? op.kind : '', body: body && typeof body === 'object' ? JSON.stringify(body).slice(0, 600) : '', st: r.status, res: t.slice(0, 700), sql: tr.sql.slice(0, 6), ai: tr.ai.slice(0, 4) }); }
+    if (window.PR && !srv.quiet && srv.M && !/^\/(?:$|favicon|\$fiori|mcp\/|a2a\/)/.test(url)) { const last = (decodeURIComponent(url.split('?')[0]).split('/').pop() || ''); const name = last.split('(')[0]; const op = Object.values(srv.M.services).map(x => x.ops[name] || Object.values(x.entities).map(e => (e.actions || {})[name.split('.').pop()]).find(Boolean)).find(Boolean); const t = r.body && typeof r.body === 'object' ? JSON.stringify(r.body) : String(r.body || '');
+      PR.emit('cap-req', { root: srv.root || '', port: srv.port || 0, app: srv.app || '', profile: srv.profile || '', hana: !!srv.hana, auth: srv.authKind || '', user: srv.user || '', m: String(method).toUpperCase(), url: decodeURIComponent(url).slice(0, 300), op: op ? op.name : '', kind: op ? op.kind : '', body: body && typeof body === 'object' ? JSON.stringify(body).slice(0, 600) : '', st: r.status, res: t.slice(0, 700), sql: tr.sql.slice(0, 6), ai: tr.ai.slice(0, 4) }); }
     return r;
   };
   const handleDb = async (srv, method, url, body, headers) => {
@@ -519,66 +539,77 @@ ${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
     if (path !== '/' && path !== '' && !/^\/(favicon|\$fiori|mcp\/|a2a\/)/.test(path)) srv.log(`[odata] - ${method} ${url}`);
     const done = r => { if (r.status >= 400) srv.log(`[error] - ${r.status} > ${method} ${url}`); r.ms = Math.round(performance.now() - t0 + 3); r.headers = Object.assign({ 'content-type': r.type || 'application/json;odata.metadata=minimal', 'x-correlation-id': guid(), 'odata-version': '4.0' }, r.headers || {}); return r; };
     if (path === '/' || path === '') return done({ status: 200, type: 'text/html', body: 'index' });
-    if (BAS.capProto) { const pr = BAS.capProto(srv, method, path, body, headers, q); if (pr) return done(await pr); }
+    const L = CAP.login(srv, headers); srv.user = L.user ? L.user.id : 'anonymous'; if (L.st) return done(refused(srv, { st: 401, reason: ['mocked', 'basic'].includes(srv.authKind) ? 'invalid credentials' : 'invalid or expired token, or a token for another application' }));
+    const user = L.user; const run = (S3, ev, t, d, x) => runHandlers(srv, S3, ev, t, d, Object.assign({ user, headers }, x));
+    if (BAS.capProto) { const pr = BAS.capProto(srv, method, path, body, headers, q, user); if (pr) return done(await pr); }
     const S2 = Object.values(M.services).filter(s => path === s.path || path.startsWith(s.path + '/')).sort((a, b) => b.path.length - a.path.length)[0];
     if (!S2) return done({ status: 404, type: 'text/html', body: `Cannot ${method} ${path}` });
-    // authentication (production with xsuaa, or @requires)
-    if ((srv.auth === 'xsuaa' && !headers.authorization) || (S2.requires && srv.auth === 'xsuaa' && !headers.authorization)) return done({ status: 401, type: 'text/plain', body: 'Unauthorized' });
+    const sc = CAP.checkService(srv, S2, user); if (sc) return done(refused(srv, sc));
     const rest = path.slice(S2.path.length).replace(/^\//, '');
     if (!rest) return done({ status: 200, body: { '@odata.context': '$metadata', value: [...Object.keys(S2.entities).map(n => ({ name: n, url: n })), ...Object.values(S2.ops).filter(o => o.kind === 'function').map(o => ({ name: o.name, url: o.name, kind: 'FunctionImport' }))] } });
     if (rest === '$metadata') return done({ status: 200, type: 'application/xml', body: CAP.metadata(S2) });
-    const m = /^(\w+)(?:\((.*)\))?(?:\/(\w+))?$/.exec(rest); if (!m) return done(err(404, `Invalid resource path "${rest}"`));
-    const [, name, args] = m;
+    const m = /^(\w+)(?:\(((?:'(?:[^']|'')*'|[^')])*)\))?(?:\/([\w.$]+)(?:\((.*)\))?)?$/.exec(rest) || /^(\w+)\((.*)\)$/.exec(rest); if (!m) return done(err(404, `Invalid resource path "${rest}"`));
+    const [, name, args, sub, subArgs] = m;
+    const callOp = async (op, ev, data, target, x) => {
+      if (op.kind === 'function' && method !== 'GET') return err(405, `Method ${method} is not allowed for function ${op.name}`);
+      if (op.kind === 'action' && method !== 'POST') return err(405, `Method ${method} is not allowed for action ${op.name}. Use POST.`);
+      for (const p of op.params) if (data[p.name] === undefined) data[p.name] = null;
+      const r = await run(S2, ev, target, data, x); return r.body ? r : opResult(S2, op, r.result);
+    };
     // functions and actions
     if (S2.ops[name]) {
-      const op = S2.ops[name];
-      if (op.kind === 'function' && method !== 'GET') return done(err(405, `Method ${method} is not allowed for function ${name}`));
-      if (op.kind === 'action' && method !== 'POST') return done(err(405, `Method ${method} is not allowed for action ${name}. Use POST.`));
-      const data = op.kind === 'function' ? parseArgs(args) : (body || {});
-      for (const p of op.params) if (data[p.name] === undefined) data[p.name] = null;
-      const r = await runHandlers(srv, S2, name, null, data);
-      if (r.body) return done(r);
-      const v = r.result === undefined ? null : r.result;
-      return done({ status: v === null && op.kind === 'action' ? 204 : 200, body: v === null && op.kind === 'action' ? '' : (() => { const base = op.returns.replace(/^many /, ''); const prim = /^(cds\.)?(UUID|Boolean|Integer|Int16|Int32|Int64|UInt8|Decimal|Double|Date|Time|DateTime|Timestamp|String|LargeString|Binary|LargeBinary)\b/.test(base) || !base; const t = prim ? xmlType(base).split('"')[0] : (S2.entities[base] ? base : `${S2.short}.${base}`); const ctx = { '@odata.context': `$metadata#${/^many /.test(op.returns) ? `Collection(${t})` : t}` }; return !prim && !/^many /.test(op.returns) && v && typeof v === 'object' && !Array.isArray(v) ? Object.assign(ctx, v) : Object.assign(ctx, { value: v }); })() });
+      const op = S2.ops[name]; const c = CAP.check(op.a, name, user); if (c && c.st) return done(refused(srv, c));
+      return done(await callOp(op, name, op.kind === 'function' ? parseArgs(args) : Object.assign({}, body), null));
     }
     const pe = S2.entities[name]; if (!pe) return done(err(404, `Invalid resource path "${name}"`));
-    const ent = pe.ent; const key = CAP.keyOf(ent); const rows = srv.D[ent.name];
-    let keyVal = null; if (args !== undefined) { const a = parseArgs(args.includes('=') ? args : `${key}=${args}`); keyVal = a[key] !== undefined ? a[key] : Object.values(a)[0]; }
-    const target = name;
+    const ent = pe.ent; const key = CAP.keyOf(ent); const vkey = CAP.keyName(pe); const rows = srv.D[ent.name]; const target = name; const full = `${S2.short}.${name}`;
+    let keyVal = null; if (args !== undefined && args !== '') { const a = parseArgs(args.includes('=') ? args : `${vkey}=${args}`); keyVal = a[vkey] !== undefined ? a[vkey] : Object.values(a)[0]; }
+    const shown = CAP.elementsOf(pe).map(e => e.name); const show = x => CAP.project(pe, x); const cut = x => { if (!x || typeof x !== 'object') return x; const o = Object.assign({}, x); (pe.excl || []).forEach(k => delete o[k]); return o; };
+    // a bound action or function: /Tickets(1)/DeskService.suggestReply
+    const bo = sub && pe.actions[sub.split('.').pop()];
+    const ev = bo ? bo.name : { GET: 'READ', POST: 'CREATE', PATCH: 'UPDATE', PUT: 'UPDATE', DELETE: 'DELETE' }[method] || method;
+    const ec = CAP.checkEntity(pe, ev, user, full); if (ec && ec.st) return done(refused(srv, ec)); const only = ec && ec.where; const mine = x => (!only || CAP.matches(show(x), only, user)) && (!pe.where || CAP.matches(x, pe.where, user));
+    if (bo) {
+      const c = CAP.check(bo.a, bo.name, user); if (c && c.st) return done(refused(srv, c)); const row = rows.find(x => String(x[key]) === String(keyVal)); if (!row) return done(err(404, 'Not Found')); if (!mine(row)) return done(refused(srv, { st: 403, reason: `${full}(${keyVal}) does not match the condition of @restrict` }));
+      return done(await callOp(bo, bo.name, bo.kind === 'function' ? parseArgs(subArgs) : Object.assign({}, body), target, { params: [keyVal] }));
+    }
+    if (sub && sub !== '$count' && !(keyVal !== null && shown.includes(sub))) return done(err(404, `Invalid resource path "${rest}"`));
     if (method === 'GET') {
       if (keyVal !== null) {
-        const r = await runHandlers(srv, S2, 'READ', target, {}, { params: [keyVal], generic: async () => rows.find(x => String(x[key]) === String(keyVal)) || null });
+        const r = await run(S2, 'READ', target, {}, { params: [keyVal], generic: async () => { const x = rows.find(y => String(y[key]) === String(keyVal)); return x && mine(x) ? show(x) : null; } });
         if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found'));
-        const one = Object.assign({}, Array.isArray(r.result) ? r.result[0] : r.result); (pe.excl || []).forEach(k => delete one[k]);
-        return done({ status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, one) });
+        const one = cut(Array.isArray(r.result) ? r.result[0] : r.result);
+        return done(sub ? { status: 200, body: { '@odata.context': `$metadata#${name}(${keyVal})/${sub}`, value: one[sub] === undefined ? null : one[sub] } } : { status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, one) });
       }
-      const r = await runHandlers(srv, S2, 'READ', target, {}, { query: q, generic: async () => {
-        let out = rows.slice();
+      const r = await run(S2, 'READ', target, {}, { query: q, generic: async () => {
+        let out = rows.filter(mine).map(show);
         if (q.$filter) { const parts = q.$filter.split(/\s+and\s+/i); out = out.filter(row => parts.every(p => { const mm = /^(\w+)\s+(eq|ne|gt|lt|ge|le)\s+(.+)$/.exec(p.trim()); if (!mm) { const c = /^contains\((\w+),\s*'([^']*)'\)$/.exec(p.trim()); return c ? String(row[c[1]] || '').toLowerCase().includes(c[2].toLowerCase()) : true; } let v = mm[3].trim(); v = /^'.*'$/.test(v) ? v.slice(1, -1) : v === 'null' ? null : isNaN(v) ? v : Number(v); const x = row[mm[1]]; return { eq: x == v, ne: x != v, gt: x > v, lt: x < v, ge: x >= v, le: x <= v }[mm[2]]; })); }
         if (q.$orderby) { const [c, d] = q.$orderby.split(/\s+/); out.sort((a, b) => (a[c] > b[c] ? 1 : a[c] < b[c] ? -1 : 0) * (d === 'desc' ? -1 : 1)); }
-        if (q.$skip) out = out.slice(+q.$skip); if (q.$top) out = out.slice(0, +q.$top);
+        q._n = out.length; if (q.$skip) out = out.slice(+q.$skip); if (q.$top) out = out.slice(0, +q.$top);
         return out;
       } });
       if (r.body) return done(r);
-      let out = Array.isArray(r.result) ? r.result : r.result ? [r.result] : [];
-      if (pe.excl && pe.excl.length) out = out.map(x => { const o = Object.assign({}, x); pe.excl.forEach(k => delete o[k]); return o; });
-      if (q.$select) { const cols = q.$select.split(',').map(s => s.trim()); if (!cols.includes(key)) cols.unshift(key); out = out.map(x => Object.fromEntries(cols.map(c => [c, x[c] === undefined ? null : x[c]]))); }
-      const b = { '@odata.context': `$metadata#${name}` }; if (q.$count === 'true') b['@odata.count'] = rows.length; b.value = out;
+      let out = Array.isArray(r.result) ? r.result : r.result ? [r.result] : []; if (sub === '$count') return done({ status: 200, type: 'text/plain', body: String(q._n === undefined ? out.length : q._n) });
+      if (pe.excl && pe.excl.length) out = out.map(cut);
+      if (q.$select) { const cols = q.$select.split(',').map(s => s.trim()); if (!cols.includes(vkey)) cols.unshift(vkey); out = out.map(x => Object.fromEntries(cols.map(c => [c, x[c] === undefined ? null : x[c]]))); }
+      const b = { '@odata.context': `$metadata#${name}` }; if (q.$count === 'true') b['@odata.count'] = q._n === undefined ? out.length : q._n; b.value = out;
       return done({ status: 200, body: b });
     }
     if (method === 'POST') {
       if (keyVal !== null) return done(err(405, 'Method POST is not allowed on a single entity'));
-      const r = await runHandlers(srv, S2, 'CREATE', target, body || {}, { generic: async () => { await new Query('INSERT', ent.name).entries(body || {}); const k = (body || {})[key]; return k !== undefined ? rows.find(x => String(x[key]) === String(k)) : rows[rows.length - 1]; } });
+      const r = await run(S2, 'CREATE', target, Object.assign({}, body), { generic: async rq => { const data = CAP.unproject(pe, rq.data); await new Query('INSERT', ent.name).entries(data); const k = data[key]; return show(k !== undefined ? rows.find(x => String(x[key]) === String(k)) : rows[rows.length - 1]); } });
       if (r.body) return done(r); return done({ status: 201, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, r.result) });
     }
+    // changing a row that exists but is not covered by the condition of @restrict: 403, not 404
+    const row = keyVal === null ? null : rows.find(x => String(x[key]) === String(keyVal)); if (row && !mine(row)) return done(refused(srv, { st: 403, reason: `${full}(${keyVal}) does not match the condition of @restrict` }));
     if (method === 'PATCH' || method === 'PUT') {
-      if (keyVal === null) return done(err(405, `Method ${method} is only allowed on a single entity, like ${name}(${key}=...)`));
-      const r = await runHandlers(srv, S2, 'UPDATE', target, body || {}, { params: [keyVal], generic: async () => { const row = rows.find(x => String(x[key]) === String(keyVal)); if (!row) return null; Object.assign(row, body || {}); if ('modifiedAt' in row) row.modifiedAt = new Date().toISOString(); return row; } });
+      if (keyVal === null) return done(err(405, `Method ${method} is only allowed on a single entity, like ${name}(${vkey}=...)`));
+      const r = await run(S2, 'UPDATE', target, Object.assign({}, body), { params: [keyVal], generic: async rq => { if (!row) return null; Object.assign(row, CAP.unproject(pe, rq.data)); if ('modifiedAt' in row) { row.modifiedAt = new Date().toISOString(); row.modifiedBy = user.id; } return show(row); } });
       if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found')); return done({ status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, r.result) });
     }
     if (method === 'DELETE') {
       if (keyVal === null) return done(err(405, 'Method DELETE is only allowed on a single entity'));
-      const r = await runHandlers(srv, S2, 'DELETE', target, {}, { params: [keyVal], generic: async () => { const i = rows.findIndex(x => String(x[key]) === String(keyVal)); if (i < 0) return null; rows.splice(i, 1); return 1; } });
+      const r = await run(S2, 'DELETE', target, {}, { params: [keyVal], generic: async () => { const i = rows.findIndex(x => String(x[key]) === String(keyVal)); if (i < 0) return null; rows.splice(i, 1); return 1; } });
       if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found')); return done({ status: 204, body: '' });
     }
     return done(err(405, `Method ${method} is not allowed`));

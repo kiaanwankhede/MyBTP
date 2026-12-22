@@ -53,7 +53,7 @@
       { name: 'mode', label: 'Configure binding parameters', type: 'radio', value: 'json', options: [{ v: 'json', l: 'JSON' }, { v: 'file', l: 'File Upload' }] },
       { name: 'params', label: 'JSON', type: 'textarea', mono: true, rows: 5, show: v => v.mode === 'json', value: i.svc === 'xsuaa' ? '{\n  "credential-type": "binding-secret"\n}' : '', hint: i.svc === 'aicore' ? 'For X.509 credentials (needed by an SAP HANA Cloud remote source) enter {"xsuaa": {"credential-type": "x509", "x509": {"key-length": 2048, "validity": 365, "validity-type": "DAYS"}}}' : '', validate: v => { if (!String(v).trim()) return ''; try { JSON.parse(v); return ''; } catch (e) { return 'Not valid JSON'; } } },
       { name: 'file', label: 'JSON file', type: 'file', show: v => v.mode === 'file', accept: '.json' }], submit: 'Create',
-    onSubmit: v => { const json = C.keyJson(i.svc, sa);
+    onSubmit: v => { const json = C.keyJson(i.svc, sa, i);
       // X.509 credentials (SAP AI Core: {"xsuaa": {"credential-type": "x509", ...}}) add certificate, key and certurl
       if (/"credential-type"\s*:\s*"x509"/i.test(v.params || '')) { const b64 = n => Array.from({ length: n }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[Math.random() * 64 | 0]).join('');
         const pem = (t, n) => `-----BEGIN ${t}-----\n${Array.from({ length: n }, () => b64(64)).join('\n')}\n-----END ${t}-----\n`;
@@ -68,7 +68,7 @@
     form({ title: 'Create Binding', size: 'sm', fields: [{ name: 'app', label: 'Application', type: 'select', req: true, options: apps.map(a => a.name).filter(n => !i.bindings.some(b => b.app === n)), hint: apps.length ? `Applications in space ${i.space}` : `No applications in space ${i.space}. Deploy one from the space page first.` }, { name: 'bname', label: 'Binding Name', value: '' }, { name: 'params', label: 'Binding parameters (JSON, optional)', type: 'textarea', mono: true, rows: 3 }], submit: 'Create', onSubmit: v => { i.bindings.push({ app: v.app, name: v.bname || `${v.app}-${i.name}`, created: now() }); U.dtab = 'keys'; commit('Binding created. The application reads the credentials from VCAP_SERVICES after a restage.'); } });
   }
   function showKey(sa, i, k) {
-    if (!k.json) k.json = C.keyJson(i.svc, sa);
+    if (!k.json) k.json = C.keyJson(i.svc, sa, i);
     const { d, close } = dialogShell(k.name, 'wide'); let view = 'form';
     const draw = () => { d.innerHTML = `<div class="wz-tabs">${['Form', 'JSON'].map(t => `<a class="${view === t.toLowerCase() ? 'on' : ''}" data-v="${t.toLowerCase()}">${t}</a>`).join('')}</div>${view === 'json' ? `<pre class="is-json">${esc(JSON.stringify(k.json, null, 2))}</pre>` : `<div class="mk-kv">${Object.entries(k.json).map(([a, b]) => `<span>${esc(a)}</span><b class="mono small" style="word-break:break-all">${esc(typeof b === 'object' ? JSON.stringify(b) : b)}</b>`).join('')}</div>`}
       <ui5-button slot="footer" icon="copy" data-cb="${cb(() => copy(JSON.stringify(k.json, null, 2)))}">Copy JSON</ui5-button><ui5-button slot="footer" icon="download" data-cb="${cb(() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(k.json, null, 2)], { type: 'application/json' })); a.download = k.name + '.json'; a.click(); })}">Download</ui5-button><ui5-button slot="footer" design="Emphasized" data-cb="${cb(close)}">Close</ui5-button>`; };

@@ -18,7 +18,7 @@
     const i = sa && sa.insts.find(x => x.name === name); if (!i) return { err: `Service instance ${name} not found in the targeted space` };
     i.keys = i.keys || []; let k = keyName ? i.keys.find(x => x.name === keyName) : i.keys[0];
     if (!k) { k = { name: `${name}-key`, created: now() }; i.keys.push(k); }
-    if (!k.json) k.json = C.keyJson(i.svc, sa);
+    if (!k.json) k.json = C.keyJson(i.svc, sa, i);
     return { i, k };
   }
 
@@ -34,7 +34,7 @@
     const [inst, keyName] = to.split(':'); const r = keyOfInstance(sa, inst, keyName);
     if (r.err) { err(`[bind] - Error: ${r.err} (org ${c.org}, space ${c.space}).`); return fin(false); }
     const kind = { aicore: 'aicore', xsuaa: 'xsuaa', hana: 'hana', destination: 'destination' }[r.i.svc] || r.i.svc;
-    const svcName = name || (kind === 'hana' ? 'db' : kind); const p = priv(sp, root); p.requires = p.requires || {}; p.requires[`[${prof}]`] = p.requires[`[${prof}]`] || {};
+    const svcName = name || ({ hana: 'db', xsuaa: 'auth' }[kind] || kind); const p = priv(sp, root); p.requires = p.requires || {}; p.requires[`[${prof}]`] = p.requires[`[${prof}]`] || {};
     p.requires[`[${prof}]`][svcName] = { binding: { type: 'cf', apiEndpoint: c.api, org: c.org, space: c.space, instance: inst, key: r.k.name, resolved: false }, kind, vcap: { name: svcName } };
     out('[bind] - Retrieving data from Cloud Foundry...');
     setTimeout(() => { FS.write(sp, root + '/.cdsrc-private.json', JSON.stringify(p, null, 2) + '\n'); out(`[bind] - Binding ${svcName} to Cloud Foundry managed service ${inst}:${r.k.name} with kind ${kind}.\n[bind] - Saving bindings to .cdsrc-private.json in profile ${prof}.\n\nTIP: Run with cloud bindings: cds watch --profile ${prof}`); BAS.refreshTree && BAS.refreshTree(sp); fin(); }, 700);
@@ -43,6 +43,14 @@
   /* ---------- cds watch / serve ---------- */
   const rtKey = (sp, port) => `${sp.id}:${port}`;
   BAS.servers = sp => Object.entries(RT).filter(([k]) => k.startsWith(sp.id + ':')).map(([, v]) => v);
+  // the server that cds.test starts: development profile, in-memory database, nothing of it counts as a request of yours
+  BAS.testServer = async (sp, root, log, env) => {
+    const files = FS.files(sp, root); const installed = BAS.installedOf(sp, root); const M = CAP.model(files); if (M.errors.length) throw new Error(M.errors.map(e => `[ERROR] ${e.message.replace(root + '/', '')}`).join('\n'));
+    if (!Object.keys(M.services).length) throw new Error(`No service definitions found in ${root}. Pass the project folder to cds.test(), for example cds.test(__dirname + '/..').`);
+    const srv = { id: `test:${sp.id}:${root}`, sp: sp.id, root, port: 0, profile: 'development', quiet: true, files: Object.assign({}, files), installed, user: 'anonymous', env: Object.assign(envFile(sp, root), env || {}), logs: [], log };
+    srv.conf = CAP.conf(files, root, srv.profile, srv.env); srv.authKind = (srv.conf.requires.auth || {}).kind || 'mocked'; if (srv.env.AICORE_SERVICE_KEY) { try { const k = JSON.parse(srv.env.AICORE_SERVICE_KEY); if (k.clientid && k.serviceurls) srv.ai = k; } catch (e) { /* reported by the call that needs it */ } }
+    CAP.start(srv); await srv.ready; return srv;
+  };
   BAS.startServer = (sp, t, root, profile, port, watch, fin) => {
     const out = s => T.print(sp, t, s); const err = s => T.print(sp, t, s, 'err');
     if (RT[rtKey(sp, port)]) { err(`[cds] - Error: listen EADDRINUSE: address already in use :::${port}\n(Stop the other process with Ctrl+C in its terminal, or use --port)`); return fin(false); }
@@ -60,6 +68,7 @@
         if (M.errors.length) { M.errors.forEach(e => err(`[ERROR] ${rel(e.message)}`)); if (watch) { out('\nWaiting for some file changes...'); RT[srv.id] = Object.assign(srv, { failed: true }); t.busy = { name: 'cds watch', server: srv.id, stop: () => BAS.stopServer(sp, port) }; BAS.refreshTerm && BAS.refreshTerm(sp, t, true); return; } t.busy = null; return fin(false); }
         const xf = BAS.capPlugFiles ? BAS.capPlugFiles(srv, M) : []; out(`[cds] - loaded model from ${M.files.length + 1 + xf.length} file(s):\n\n${M.files.map(f => '  ' + rel(f)).concat(xf.map(f => '  ' + f)).join('\n')}\n  node_modules/@sap/cds/common.cds\n`);
         // bindings
+        srv.conf = CAP.conf(sp.fs, root, profile, srv.env); srv.authKind = (srv.conf.requires.auth || {}).kind || (profile === 'production' ? 'none' : 'mocked');
         const p = priv(sp, root); const hy = profile === 'hybrid' ? ((p.requires || {})['[hybrid]'] || {}) : {};
         if (Object.keys(hy).length) {
           out('[cds] - resolving cloud service bindings...');
@@ -71,6 +80,7 @@
             if (r.err) { err(`[cds] - Error: ${r.err}`); t.busy = null; return fin(false); }
             out(`[cds] - bound ${name} to cf managed service ${b.binding.instance}:${b.binding.key}`);
             if (b.kind === 'aicore') srv.ai = r.k.json;
+            if (b.kind === 'xsuaa' && name === 'auth') { srv.authKind = 'xsuaa'; srv.xsuaa = b.binding.instance; }
             if (b.kind === 'hana') { const hi = bsa.insts.find(x => x.name === b.binding.instance); if (hi && hi.hana) srv.hana = { inst: hi.hana, schema: hi.schema, name, host: r.k.json.host, user: r.k.json.user }; }
           }
         }
@@ -81,7 +91,8 @@
         CAP.start(srv);
         if (srv.hana) { try { CAP.hanaLoad(srv); } catch (e) { err(`[cds] - ${e.message}`); } out(''); }
         else { Object.values(srv.M.entities).forEach(e => { if (srv.D[e.name]._csv) out(`  > init from ${rel(srv.D[e.name]._csv)}`); }); out('/> successfully deployed to in-memory database.\n'); }
-        out("[cds] - using auth strategy {\n  kind: 'mocked',\n  impl: 'node_modules/@sap/cds/lib/srv/middlewares/auth/basic-auth'\n}\n");
+        out(`[cds] - using auth strategy {\n  kind: '${srv.authKind === 'none' ? 'mocked' : srv.authKind}',\n  impl: 'node_modules/@sap/cds/lib/srv/middlewares/auth/${{ xsuaa: 'jwt-auth', jwt: 'jwt-auth', ias: 'ias-auth', dummy: 'dummy-auth' }[srv.authKind] || 'basic-auth'}'\n}\n`);
+        if (srv.authKind === 'xsuaa' && !installed['@sap/xssec']) { err("[cds] - Error: Cannot find '@sap/xssec'. Make sure to install it with 'npm add @sap/xssec'"); t.busy = null; return fin(false); }
         out('[cds] - using new OData adapter');
         const xp = BAS.capPlug ? BAS.capPlug(srv, out, err) : {};
         Object.values(srv.M.services).forEach(s => { if (xp[s.name]) { xp[s.name].before.forEach(l => out(l)); out(`[cds] - serving ${s.short} {\n  at: [ ${[s.path].concat(xp[s.name].at).map(x => `'${x}'`).join(', ')} ],\n  decl: '${rel(s.file)}:${xp[s.name].line || 1}'${s.impl ? `,\n  impl: '${s.impl}'` : ''}\n}`); xp[s.name].after.forEach(l => out(l)); } else out(`[cds] - serving ${s.short} { ${s.impl ? `impl: '${s.impl}', ` : ''}path: '${s.path}' }`); });
@@ -104,13 +115,15 @@
   };
 
   /* ---------- HTTP ---------- */
-  const parseUrl = u => { const m = /^(?:(https?):\/\/)?([^/:]+)(?::(\d+))?(\/.*)?$/.exec(u); return m ? { proto: m[1] || 'http', host: m[2], port: m[3] ? +m[3] : (m[1] === 'https' ? 443 : 80), path: m[4] || '/' } : null; };
+  const parseUrl = u => { const m = /^(?:(https?):\/\/)?(?:([^/@]*)@)?([^/:]+)(?::(\d+))?(\/.*)?$/.exec(u); return m ? { proto: m[1] || 'http', cred: m[2], host: m[3], port: m[4] ? +m[4] : (m[1] === 'https' ? 443 : 80), path: m[5] || '/' } : null; };
   BAS.http = async (sp, method, url, body, headers = {}, user) => {
     const u = parseUrl(url); if (!u) throw new Error(`curl: (3) URL using bad/illegal format or missing URL`);
+    if (u.cred !== undefined && !user) user = decodeURIComponent(u.cred); if (u.cred !== undefined) url = url.replace(u.cred + '@', ''); // http://alice:@localhost:4004/…
     let data = body; if (typeof data === 'string' && data.trim()) { try { data = JSON.parse(data); } catch (e) { if (!/x-www-form-urlencoded/.test(headers['content-type'] || '') && !/grant_type/.test(data)) throw new Error('400 Bad Request: the body is not valid JSON'); } }
     // other simulated hosts registered in AIC.ext (Integration Suite gateway, Developer Hub, practice backends)
     // a token request with the client id of a key that has its own clientid (XSUAA of an app, SAP AI Core) is not for the AIC.ext hosts (Document AI keys share the XSUAA host)
-    const cidU = String(user || '').split(':')[0]; const ownKey = /\/oauth\/token/.test(u.path) && cidU && S.subaccounts.some(sa => (sa.insts || []).some(i => (i.keys || []).some(k => k.json && typeof k.json === 'object' && k.json.clientid === cidU)));
+    const formT = typeof body === 'string' && /(^|&)grant_type=|(^|&)client_id=/.test(body) ? Object.fromEntries(body.split('&').map(x => { const k = x.indexOf('='); const d = t => { try { return decodeURIComponent(t.replace(/\+/g, ' ')); } catch (e) { return t; } }; return k < 0 ? [x, ''] : [d(x.slice(0, k)), d(x.slice(k + 1))]; })) : {};
+    const cidU = String(user || '').split(':')[0] || formT.client_id || ''; const ownKey = /\/oauth\/token/.test(u.path) && cidU && S.subaccounts.some(sa => (sa.insts || []).some(i => (i.keys || []).some(k => k.json && typeof k.json === 'object' && k.json.clientid === cidU)));
     if (!ownKey && window.AIC && AIC.extHost && AIC.extHost(u.host)) { const h = Object.assign({}, headers); if (user) h.authorization = 'Basic ' + btoa(String(user)); const r = AIC.request({ method, url: /^https?:/.test(url) ? url : 'https://' + url, headers: h, body: typeof body === 'string' && body.trim() ? body : undefined, via: 'curl' }); if (r.status) return { status: r.status, headers: r.headers || {}, body: r.body == null ? '' : r.body }; } // not answered there (e.g. an XSUAA host shared with a Document AI key): the normal routes below
     // SAP AI Core: its token URL and AI_API_URL answer through the same REST layer as the API client and the notebooks
     if (window.AIC && AIC.keys) { const hk = x => { try { return new URL(x).host.toLowerCase(); } catch (e) { return ''; } };
@@ -121,18 +134,13 @@
         return { status: r.status, headers: r.headers || {}, body: r.body == null ? '' : r.body }; } }
     // xsuaa token endpoint
     if (/\.authentication\.(cert\.)?[\w-]+\.hana\.ondemand\.com$/.test(u.host) && /\/oauth\/token/.test(u.path)) {
-      const [cid, sec] = String(user || '').split(':'); const keys = []; S.subaccounts.forEach(sa => (sa.insts || []).forEach(i => (i.keys || []).forEach(k => { if (k.json && k.json.clientid) keys.push({ sa, i, k: k.json }); })));
-      const hit = keys.find(x => x.k.clientid === cid && (x.k.clientsecret === sec || !x.k.clientsecret));
-      if (!hit) return { status: 401, headers: { 'content-type': 'application/json' }, body: { error: 'unauthorized', error_description: 'Bad credentials' } };
-      const tok = 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.' + btoa(JSON.stringify({ client_id: cid, zid: hit.sa.tenantId, scope: ['uaa.resource', `${hit.i.name}!t.read`], exp: Math.floor(Date.now() / 1000) + 43199 })).replace(/=+$/, '') + '.' + uid() + uid();
-      BAS.store().tokens[tok] = { app: hit.i.name, sa: hit.sa.id, exp: Date.now() + 43199000 }; save();
-      return { status: 200, headers: { 'content-type': 'application/json' }, body: { access_token: tok, token_type: 'bearer', expires_in: 43199, scope: `uaa.resource ${hit.i.name}!t.read`, jti: uid() } };
+      const qs = u.path.split('?')[1]; const form = Object.assign(qs ? Object.fromEntries(new URLSearchParams(qs)) : {}, data && typeof data === 'object' ? data : formT); return XSUAA.token(form, user || (/^Basic\s+/i.test(headers.authorization || '') ? (b => b ? `${b.user}:${b.password}` : '')(CAP.basic(headers.authorization)) : ''));
     }
     // local servers
     if (u.host === 'localhost' || u.host === '127.0.0.1' || /^port-\d+-/.test(u.host)) {
       const port = u.host.startsWith('port-') ? +u.host.split('-')[1] : u.port === 80 ? 4004 : u.port;
       const s = RT[rtKey(sp, port)]; if (!s || s.failed) throw new Error(`curl: (7) Failed to connect to localhost port ${port} after 0 ms: Couldn't connect to server`);
-      const auth = headers.authorization || (user ? 'Basic ' + user : ''); s.user = auth ? (/Basic\s+(\w+)/.exec(auth) || [])[1] || 'alice' : 'anonymous';
+      if (user && !headers.authorization) headers = Object.assign({}, headers, { authorization: 'Basic ' + user }); const bc = CAP.basic(headers.authorization); s.user = bc ? bc.user : headers.authorization ? 'alice' : 'anonymous';
       return s.handle ? s.handle(method, u.path, data, headers) : CAP.handle(s, method, u.path, data, headers);
     }
     // deployed apps
@@ -179,36 +187,48 @@
   /* ---------- MTA deploy (cf deploy) ---------- */
   const yamlBlocks = (y, section) => { const s = y.indexOf('\n' + section + ':'); if (s < 0) return []; const rest = y.slice(s + section.length + 2); const end = rest.search(/\n[A-Za-z_-]+:/); const body = end < 0 ? rest : rest.slice(0, end); return body.split(/\n\s{2}-\s+name:\s*/).slice(1).map(b => { const name = b.split('\n')[0].trim(); const g = k => (new RegExp(`\\n\\s*${k}:\\s*([^\\n]+)`).exec(b) || [])[1]; const req = [...b.matchAll(/requires:[ \t]*\n((?:[ \t]+-[ \t]*name:[ \t]*\S+[^\n]*(?:\n|$))+)/g)].flatMap(m => [...m[1].matchAll(/name:\s*(\S+)/g)].map(x => x[1])); return { name, type: g('type'), path: g('path'), service: g('service'), plan: g('service-plan'), serviceName: g('service-name'), memory: g('memory'), requires: req }; }); };
   BAS.findCfApp = host => { const st = BAS.store(); return Object.values(st.cfApps).find(a => a.host === host.split('.')[0]); };
+  // the security descriptor of an xsuaa resource: the file of parameters.path merged with parameters.config (config wins)
+  function xsDescriptor(meta, name) {
+    let Y = null; try { Y = IS.yaml(meta.mta); } catch (e) { throw new Error(`Error: Error parsing the deployment descriptor mta.yaml: ${e.message}`); }
+    const pr = (((Y || {}).resources || []).find(x => x && x.name === name) || {}).parameters || {}; let d = {};
+    if (pr.path) { const f = (meta.root + '/' + String(pr.path).replace(/^\.\//, '')); if (meta.snapshot[f] === undefined) throw new Error(`Error: The file ${pr.path} of resource "${name}" is not in the archive`); try { d = JSON.parse(meta.snapshot[f]); } catch (e) { throw new Error(`Error: The file ${pr.path} of resource "${name}" is not valid JSON: ${e.message}`); } }
+    return Object.assign({}, d, pr.config || {});
+  }
   BAS.mtaDeploy = (sp, t, a, fin) => {
     const out = s => T.print(sp, t, s); const err = s => T.print(sp, t, s, 'err');
     const file = a.find(x => !x.startsWith('-')); if (!file) { err('Error: missing MTA archive argument. Usage: cf deploy MTA_ARCHIVE'); return fin(false); }
     const p = FS.resolve(t.cwd, file); const meta = (sp.mtar || {})[p];
     if (!FS.isFile(sp, p)) { err(`Error: Could not find file ${file}: no such file or directory\nFAILED`); return fin(false); }
     if (!meta) { err(`Error: ${file} is not a valid MTA archive. Build it with mbt build.\nFAILED`); return fin(false); }
-    const { c, sa, space } = BAS.cfTarget(sp); C.cfEnsure && C.cfEnsure(sa);
+    const { c, sa, space } = BAS.cfTarget(sp); t.busy = { name: 'cf deploy' };
+    T.stream(sp, t, BAS.mtaSteps({ meta, file, path: p, c, sa, space }), () => { save(); fin(); }, 260, () => fin(false));
+  };
+  // the steps of a deployment: texts, or functions that do something and return their output (or throw)
+  BAS.mtaSteps = ({ meta, file, path: p, c, sa, space }) => {
+    C.cfEnsure && C.cfEnsure(sa); const old = BAS.store().mtas.find(x => x.id === meta.id && x.org === c.org && x.space === c.space);
     const y = meta.mta; const mods = yamlBlocks(y, 'modules'); const res = yamlBlocks(y, 'resources');
     const procId = guid(); const dom = `cfapps.${sa.region}.hana.ondemand.com`; const slug = s => s.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
-    const steps = [`Deploying multi-target app archive ${file.replace(/^.*\/(mta_archives\/)/, '$1')} in org ${c.org} / space ${c.space} as ${c.user}...`, '', 'Uploading 1 files...', `  ${p}`, 'OK', `Operation ID: ${procId}`, `Deploying in org "${c.org}" and space "${c.space}"`, 'Detected MTA schema version: "3"', 'No deployed MTA detected - this is initial deployment', `Detected new MTA version: "${meta.ver}"`];
+    const steps = [`Deploying multi-target app archive ${file.replace(/^.*\/(mta_archives\/)/, '$1')} in org ${c.org} / space ${c.space} as ${c.user}...`, '', 'Uploading 1 files...', `  ${p}`, 'OK', `Operation ID: ${procId}`, `Deploying in org "${c.org}" and space "${c.space}"`, 'Detected MTA schema version: "3"', old ? `Detected deployed MTA version: "${old.version}"` : 'No deployed MTA detected - this is initial deployment', `Detected new MTA version: "${meta.ver}"`];
     const created = {};
-    const vcapOf = names => { const v = {}; names.forEach(n => { const r = res.find(x => x.name === n); if (!r) return; const inst = created[n]; if (!inst) return; if (!inst.keys || !inst.keys.length) { inst.keys = inst.keys || []; } const cred = inst.svc === 'hana' ? { schema: inst.schema, host: (HC.inst(inst.hana) ? HC.host(HC.inst(inst.hana)) : ''), port: '443' } : C.keyJson(inst.svc, sa); (v[inst.svc] = v[inst.svc] || []).push({ name: inst.name, label: inst.svc, plan: inst.plan, credentials: inst.svc === 'aicore' ? ((inst.keys[0] && inst.keys[0].json) || cred) : cred }); }); return v; };
+    const vcapOf = names => { const v = {}; names.forEach(n => { const r = res.find(x => x.name === n); if (!r) return; const inst = created[n]; if (!inst) return; if (!inst.keys || !inst.keys.length) { inst.keys = inst.keys || []; } const cred = inst.svc === 'hana' ? { schema: inst.schema, host: (HC.inst(inst.hana) ? HC.host(HC.inst(inst.hana)) : ''), port: '443' } : C.keyJson(inst.svc, sa, inst); (v[inst.svc] = v[inst.svc] || []).push({ name: inst.name, label: inst.svc, plan: inst.plan, credentials: inst.svc === 'aicore' ? ((inst.keys[0] && inst.keys[0].json) || cred) : cred }); }); return v; };
     res.forEach(r => {
       steps.push(() => {
         if (r.type === 'org.cloudfoundry.existing-service') { const ex = sa.insts.find(x => x.name === (r.serviceName || r.name)); if (!ex) throw new Error(`Error: Service instance "${r.serviceName || r.name}" does not exist in space "${c.space}". The resource ${r.name} is of type org.cloudfoundry.existing-service; create the instance first or change the resource type.\nProcess failed.\nUse "cf deploy -i ${procId} -a abort" to abort the process.`); created[r.name] = ex; return `Service "${ex.name}" is existing; it will be bound`; }
         const svc = r.type === 'com.sap.xs.hdi-container' ? 'hana' : r.service; const plan = r.type === 'com.sap.xs.hdi-container' ? 'hdi-shared' : r.plan;
         if (svc === 'hana') { const h = hanaOf(sa); if (!h || h.state !== 'Running') throw new Error(`Error creating service "${r.name}" from offering "hana" and plan "hdi-shared": Service broker error: There is no running SAP HANA Cloud database in subaccount ${sa.name}. Create or start one in SAP HANA Cloud Central.\nProcess failed.`); }
         else if (!sa.ents.some(e => e.svc === svc && e.plan === plan)) throw new Error(`Error creating service "${r.name}" from offering "${svc}" and plan "${plan}": Service plan ${plan} of offering ${svc} not found. Add the entitlement ${svc} (${plan}) to subaccount ${sa.name}.\nProcess failed.`);
-        let inst = sa.insts.find(x => x.name === r.name);
-        if (!inst) { inst = { id: guid(), name: r.name, svc, plan, env: 'Cloud Foundry', space: c.space, status: 'Created', created: now(), keys: [], bindings: [] }; if (svc === 'hana') { const h = hanaOf(sa); inst.hana = h.id; inst.schema = guid().replace(/-/g, '').toUpperCase().slice(0, 32); } sa.insts.push(inst); created[r.name] = inst; return `Creating service "${r.name}" from MTA resource "${r.name}"...`; }
-        created[r.name] = inst; return `Updating service "${r.name}"...`;
+        let inst = sa.insts.find(x => x.name === r.name); const isNew = !inst; const desc = svc === 'xsuaa' ? xsDescriptor(meta, r.name) : null;
+        const secure = i => { if (desc) { try { XSUAA.apply(sa, i, desc, { org: c.org, space: c.space }); } catch (e) { if (isNew) sa.insts = sa.insts.filter(x => x !== i); throw new Error(`Error ${isNew ? 'creating' : 'updating'} service "${r.name}" from offering "xsuaa" and plan "${plan}": Service broker error: Service broker xsuaa failed with: org.springframework.cloud.servicebroker.exception.ServiceBrokerException: ${e.message}\nProcess failed.`); } } };
+        if (!inst) { inst = { id: guid(), name: r.name, svc, plan, env: 'Cloud Foundry', space: c.space, status: 'Created', created: now(), keys: [], bindings: [] }; if (svc === 'hana') { const h = hanaOf(sa); inst.hana = h.id; inst.schema = guid().replace(/-/g, '').toUpperCase().slice(0, 32); } sa.insts.push(inst); secure(inst); created[r.name] = inst; return `Creating service "${r.name}" from MTA resource "${r.name}"...`; }
+        secure(inst); created[r.name] = inst; return `Updating service "${r.name}"...`;
       });
     });
-    const appRecs = [];
     mods.forEach(m => {
       const cfName = m.name; const host = slug(`${c.org}-${c.space}-${cfName}`).slice(0, 63);
       steps.push(() => {
         let ap = space.apps.find(x => x.name === cfName); const mem = parseInt(m.memory || (m.type === 'hdb' ? '256' : '256'), 10) || 256;
         if (!ap) { ap = { id: guid(), name: cfName, state: 'Stopped', mem, disk: 1024, n: 1, buildpack: 'nodejs_buildpack', created: ts(), env: {}, logs: [], events: [] }; space.apps.push(ap); }
-        appRecs.push({ m, ap, host }); return `Creating application "${cfName}" from MTA module "${m.name}"...`;
+        return `${BAS.store().cfApps[ap.id] ? 'Updating' : 'Creating'} application "${cfName}" from MTA module "${m.name}"...`;
       });
       m.requires.filter(n => res.some(r => r.name === n)).forEach(n => steps.push(() => { const inst = created[n]; const ap = space.apps.find(x => x.name === cfName); inst.bindings = inst.bindings || []; if (!inst.bindings.some(b => b.app === cfName)) inst.bindings.push({ app: cfName, name: `${cfName}-${inst.name}`, created: now() }); return `Binding service instance "${inst.name}" to application "${cfName}"...`; }));
       steps.push(`Uploading application "${cfName}"...`, `Started async upload of application "${cfName}"`, `Staging application "${cfName}"...`);
@@ -219,14 +239,13 @@
         if (!(space.routes || []).some(r => r.host === host)) space.routes.push({ id: guid(), host, domain: dom, path: '', apps: [cfName] });
         ap.state = 'Started'; ap.started = now(); ap.logs.push({ t: ts(), type: 'STDOUT', src: '[APP/PROC/WEB/0]', msg: `[cds] - server listening on { url: 'http://localhost:8080' }` });
         const reqNames = m.requires; const vcap = vcapOf(reqNames);
-        BAS.store().cfApps[ap.id] = { id: ap.id, name: cfName, sa: sa.id, org: c.org, space: c.space, host, url: `https://${host}.${dom}`, root: meta.root, files: meta.snapshot, vcap, auth: !!vcap.xsuaa, ai: vcap.aicore ? vcap.aicore[0].credentials : null, hana: vcap.hana ? { inst: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].hana, schema: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].schema } : null, deployed: now() };
+        BAS.store().cfApps[ap.id] = { id: ap.id, name: cfName, sa: sa.id, org: c.org, space: c.space, host, url: `https://${host}.${dom}`, root: meta.root, files: meta.snapshot, vcap, auth: !!vcap.xsuaa, commit: meta.commit || '', ai: vcap.aicore ? vcap.aicore[0].credentials : null, hana: vcap.hana ? { inst: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].hana, schema: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].schema } : null, deployed: now() };
         delete RT['cf:' + ap.id];
         return `Starting application "${cfName}"...\nApplication "${cfName}" started and available at "${host}.${dom}"`;
       });
     });
     steps.push(() => { const st = BAS.store(); st.mtas = st.mtas.filter(x => !(x.id === meta.id && x.org === c.org && x.space === c.space)); st.mtas.push({ id: meta.id, version: meta.ver, org: c.org, space: c.space, at: now() }); return `Process finished.\nUse "cf dmol -i ${procId}" to download the logs of the process.`; });
-    t.busy = { name: 'cf deploy' };
-    T.stream(sp, t, steps, () => { save(); fin(); }, 260);
+    return steps;
   };
   // a request to a deployed app: starts its runtime from the archive on first use
   BAS.cfRequest = async (rec, method, path, data, headers) => {
@@ -238,13 +257,10 @@
     if (!srv) {
       const pkg = (() => { try { return JSON.parse(rec.files[rec.root + '/package.json']); } catch (e) { return {}; } })();
       const installed = Object.fromEntries(Object.keys({ ...(pkg.dependencies || {}) }).map(k => [k, '1']));
-      srv = { id: 'cf:' + rec.id, root: rec.root, profile: 'production', files: rec.files, installed, ai: rec.ai, hana: rec.hana ? Object.assign({ name: 'db' }, rec.hana) : null, auth: rec.auth ? 'xsuaa' : null, env: { VCAP_SERVICES: JSON.stringify(rec.vcap || {}) }, logs: [], log };
-      try { CAP.start(srv); await srv.ready; } catch (e) { log(e.message); return { status: 502, headers: { 'content-type': 'text/plain' }, body: `502 Bad Gateway: Registered endpoint failed to handle the request.\n${e.message}` }; }
+      srv = { id: 'cf:' + rec.id, root: rec.root, profile: 'production', files: rec.files, installed, ai: rec.ai, hana: rec.hana ? Object.assign({ name: 'db' }, rec.hana) : null, app: rec.name, authKind: rec.auth ? 'xsuaa' : 'none', xsuaa: rec.auth && rec.vcap.xsuaa ? rec.vcap.xsuaa[0].name : '', env: { VCAP_SERVICES: JSON.stringify(rec.vcap || {}) }, logs: [], log };
+      try { log(`[cds] - using auth strategy { kind: '${rec.auth ? 'xsuaa' : 'mocked'}' }`); CAP.start(srv); await srv.ready; } catch (e) { log(e.message); return { status: 502, headers: { 'content-type': 'text/plain' }, body: `502 Bad Gateway: Registered endpoint failed to handle the request.\n${e.message}` }; }
       RT[srv.id] = srv;
     }
-    if (rec.auth) { const tk = (/^Bearer\s+(\S+)/i.exec(headers.authorization || '') || [])[1]; const ok = tk && BAS.store().tokens[tk] && BAS.store().tokens[tk].exp > Date.now(); if (!ok) { log(`[cds] - 401 > ${method} ${path} (no valid JWT)`); return { status: 401, headers: { 'content-type': 'text/plain', 'www-authenticate': 'Bearer' }, body: 'Unauthorized' }; } }
-    srv.user = rec.auth ? 'client-credentials' : 'anonymous';
-    const s2 = Object.assign({}, srv, { auth: null });
-    const r = await CAP.handle(Object.assign(srv, { auth: null }), method, path, data, headers); srv.auth = rec.auth ? 'xsuaa' : null; save(); return r;
+    const r = await CAP.handle(srv, method, path, data, headers); save(); return r;
   };
 })();
