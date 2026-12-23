@@ -122,32 +122,67 @@
   };
   const b64 = n => Array.from({ length: n }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[Math.random() * 64 | 0]).join('');
   X.key = (sa, i) => { const id = X.appId(i); const dom = `authentication.${sa.region}.hana.ondemand.com`; return { apiurl: `https://api.${dom}`, clientid: 'sb-' + id, clientsecret: b64(27) + '=', 'credential-type': 'binding-secret', identityzone: sa.subdomain, identityzoneid: sa.tenantId, sburl: `https://internal-xsuaa.${dom}`, serviceInstanceId: i.id, subaccountid: sa.tenantId, tenantid: sa.tenantId, tenantmode: (i.xs || {}).tenantMode || 'dedicated', uaadomain: dom, url: `https://${sa.subdomain}.${dom}`, verificationkey: `-----BEGIN PUBLIC KEY-----\n${b64(64)}\n-----END PUBLIC KEY-----`, xsappname: id, zoneid: sa.tenantId }; };
+  // a person has one user record for each identity provider: the record for this origin key, or without one that of the default identity provider first
+  X.originOf = (sa, u) => u.origin || ((sa.trust || []).find(t => t.name === u.idp) || {}).origin || 'sap.default';
+  X.userOf = (sa, email, origin) => { const l = (sa.users || []).filter(x => x.email.toLowerCase() === String(email).toLowerCase()); return origin ? l.find(u => X.originOf(sa, u) === origin) : l.find(u => X.originOf(sa, u) === 'sap.default') || l[0]; };
   // the scopes a person has through role collections, and the attribute values of these roles
-  X.grants = (sa, i, email) => {
-    const u = (sa.users || []).find(x => x.email.toLowerCase() === String(email).toLowerCase()); const id = X.appId(i); const out = { scopes: [], attr: {}, rcs: u ? u.rcs.slice() : [] }; if (!u || !window.Cockpit || !Cockpit.saRoleList) return out;
+  X.grants = (sa, i, email, origin) => {
+    const u = X.userOf(sa, email, origin); const id = X.appId(i); const out = { scopes: [], attr: {}, rcs: u ? u.rcs.slice() : [] }; if (!u || !window.Cockpit || !Cockpit.saRoleList) return out;
     const names = new Set(u.rcs.flatMap(n => (sa.rcs.find(r => r.name === n) || { roles: [] }).roles));
     Cockpit.saRoleList(sa).filter(r => r.app === id && names.has(r.name)).forEach(r => { (r.t.scopes || []).forEach(s => out.scopes.push(String(s).replace('$XSAPPNAME', id))); Object.entries(r.attrs || {}).forEach(([k, a]) => { if (a && a.vals && a.vals.length) out.attr[k] = [...new Set([...(out.attr[k] || []), ...a.vals])]; }); });
     out.scopes = [...new Set(out.scopes)]; return out;
   };
   const jwt = p => `eyJhbGciOiJSUzI1NiIsImprdSI6Imh0dHBzOi8v${b64(12)}IiwidHlwIjoiSldUIn0.${btoa(unescape(encodeURIComponent(JSON.stringify(p)))).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.${b64(43).replace(/[+/]/g, 'x')}`;
-  // POST /oauth/token: form = the fields of the body, basic = "id:secret" of the Authorization header
-  X.token = (form, basic) => {
-    const [bid, bsec] = String(basic || '').split(/:(.*)/s); const cid = bid || form.client_id || ''; const sec = basic ? bsec : form.client_secret; const bad = { status: 401, headers: { 'content-type': 'application/json' }, body: { error: 'unauthorized', error_description: 'Bad credentials' } };
+  const JSONH = { 'content-type': 'application/json' }; const refuse = (status, error, why) => ({ status, headers: JSONH, body: { error, error_description: why } });
+  // the instance and its credentials that belong to a client ID and secret: { sa, i, k }, or null
+  const clientOf = (cid, sec) => {
     let hit = null; S.subaccounts.forEach(sa => (sa.insts || []).forEach(i => (i.keys || []).forEach(k => { if (k.json && k.json.clientid === cid && (k.json.clientsecret === sec || !k.json.clientsecret)) hit = hit || { sa, i, k: k.json }; })));
     if (!hit) { const apps = Object.values(BAS.store().cfApps).filter(a => a.vcap && a.vcap.xsuaa).map(a => ({ a, c: a.vcap.xsuaa[0].credentials })).find(x => x.c.clientid === cid && x.c.clientsecret === sec); if (apps) { const sa = S.subaccounts.find(x => x.id === apps.a.sa); const i = sa && sa.insts.find(x => x.name === apps.a.vcap.xsuaa[0].name); if (i) hit = { sa, i, k: apps.c }; } }
-    if (!hit) return bad; const { sa, i } = hit; const id = X.appId(i); const grant = form.grant_type || ''; const bodyErr = (e, d) => ({ status: 400, headers: { 'content-type': 'application/json' }, body: { error: e, error_description: d } });
-    if (!grant) return bodyErr('invalid_request', 'Missing grant type'); if (!['client_credentials', 'password'].includes(grant)) return bodyErr('unsupported_grant_type', `Unsupported grant type: ${grant}`);
-    let who = ''; let scopes = ['uaa.resource']; let attr = {}; let rcs = [];
-    if (grant === 'password') { const u = (sa.users || []).find(x => x.email.toLowerCase() === String(form.username || '').toLowerCase()); if (!u || !form.password) return bad; who = u.email; const g = X.grants(sa, i, who); scopes = ['openid', ...g.scopes]; attr = g.attr; rcs = g.rcs; }
-    else ((X.descOf(i) || {}).authorities || []).forEach(a => scopes.push(String(a).replace('$XSAPPNAME', id)));
+    return hit;
+  };
+  const ids = basic => { const [id, sec] = String(basic || '').split(/:(.*)/s); return [id, sec]; };
+  // POST /oauth/token: form = the fields of the body, basic = "id:secret" of the Authorization header
+  X.token = (form, basic) => {
+    const [bid, bsec] = ids(basic); const hit = clientOf(bid || form.client_id || '', basic ? bsec : form.client_secret); const bad = refuse(401, 'unauthorized', 'Bad credentials'); const grant = form.grant_type || '';
+    if (!hit) return bad; if (!grant) return refuse(400, 'invalid_request', 'Missing grant type'); if (!['client_credentials', 'password'].includes(grant)) return refuse(400, 'unsupported_grant_type', `Unsupported grant type: ${grant}`);
+    if (grant === 'client_credentials') return issue(hit, grant);
+    let origin = ''; try { origin = JSON.parse(form.login_hint || '{}').origin || ''; } catch (e) { return refuse(400, 'invalid_request', 'login_hint is not valid JSON'); } // which identity provider knows the person
+    const u = X.userOf(hit.sa, form.username || '', origin); return u && form.password ? issue(hit, grant, u) : bad;
+  };
+  /* POST /oauth/token/alias/<alias> with the SAML assertion a = { issuer, cert, user, audience } that the Destination service of another
+     subaccount signed. The subaccount of the address must trust this issuer: an active SAML trust configuration with its entity ID and
+     its certificate. The person needs a user for that trust configuration, and its role collections decide on the scopes. */
+  X.saml = (a, url, basic) => {
+    let u; try { u = new URL(url); } catch (e) { return { status: 0, error: `Invalid URL: ${url}` }; } const C = window.Cockpit; const sa = C.saOfUaa(u.host); if (!sa) return { status: 0, error: `getaddrinfo ENOTFOUND ${u.host}` };
+    const al = /^\/oauth\/token\/alias\/([^/]+)\/?$/.exec(u.pathname); if (!al) return refuse(400, 'invalid_request', 'A SAML assertion needs the token address with the alias of the subaccount (/oauth/token/alias/...).');
+    if (decodeURIComponent(al[1]) !== C.samlAlias(sa)) return refuse(404, 'not_found', `There is no token service with the alias ${decodeURIComponent(al[1])} at ${u.host}.`);
+    const hit = clientOf(...ids(basic)); if (!hit || hit.sa !== sa) return refuse(401, 'unauthorized', 'Bad credentials');
+    if (a.audience !== C.samlAlias(sa)) return refuse(401, 'unauthorized', `The assertion is meant for the audience ${a.audience || '(empty)'}, not for this subaccount.`);
+    const all = C.trustList(sa).filter(t => t.saml && t.saml.entity === a.issuer); const t = all.find(x => x.status === 'Active') || all[0];
+    if (!t) return refuse(401, 'unauthorized', `The issuer ${a.issuer} is not a trusted identity provider of this subaccount.`); if (t.status !== 'Active') return refuse(401, 'unauthorized', `The trust configuration ${t.name} is inactive.`);
+    if (t.saml.cert !== a.cert) return refuse(401, 'unauthorized', `The signature of the assertion does not match the certificate in the trust configuration ${t.name}.`);
+    let who = X.userOf(sa, a.user, t.origin);
+    if (!who) { if (!t.shadow) return refuse(401, 'unauthorized', `${a.user} is not a user of the identity provider ${t.name}, and Create Shadow Users on User Logon is off.`); who = { email: a.user, mail: a.user, idp: t.name, origin: t.origin, rcs: [], created: now() }; sa.users.push(who); }
+    return issue(hit, 'urn:ietf:params:oauth:grant-type:saml2-bearer', who);
+  };
+  // the token of a signed-in person of subaccount `from`, exchanged for a token of another client: only the same subaccount knows the issuer
+  X.exchange = (from, email, url, basic) => {
+    const sa = window.Cockpit.saOfUaa((() => { try { return new URL(url).host; } catch (e) { return ''; } })()); if (!sa) return { status: 0, error: `getaddrinfo ENOTFOUND ${url}` };
+    const hit = clientOf(...ids(basic)); if (!hit || hit.sa !== sa) return refuse(401, 'unauthorized', 'Bad credentials'); if (sa !== from) return refuse(401, 'invalid_token', `The token of the person was issued in the subaccount ${from.name}. The token service of ${sa.name} does not accept this issuer.`);
+    const u = X.userOf(sa, email); return u ? issue(hit, 'urn:ietf:params:oauth:grant-type:jwt-bearer', u) : refuse(401, 'invalid_token', `${email} is not a user of the subaccount.`);
+  };
+  // the access token of a client, and with the user record u for this person
+  function issue(hit, grant, u) {
+    const { sa, i } = hit; const id = X.appId(i); const who = u ? u.email : ''; const origin = u ? X.originOf(sa, u) : ''; let scopes = ['uaa.resource']; let attr = {}; let rcs = [];
+    if (u) { const g = X.grants(sa, i, who, origin); scopes = ['openid', ...g.scopes]; attr = g.attr; rcs = g.rcs; } else ((X.descOf(i) || {}).authorities || []).forEach(a => scopes.push(String(a).replace('$XSAPPNAME', id)));
     const now0 = Math.floor(Date.now() / 1000); const jti = guid().replace(/-/g, '');
     const p = { jti, ext_attr: { enhancer: 'XSUAA', subaccountid: sa.tenantId, zdn: sa.subdomain, serviceinstanceid: i.id } }; if (who) Object.assign(p, { 'xs.system.attributes': { 'xs.saml.groups': [], 'xs.rolecollections': rcs }, given_name: who.split('@')[0], family_name: who.split('@')[1], 'xs.user.attributes': attr });
-    Object.assign(p, { sub: who ? guid() : 'sb-' + id, scope: scopes, client_id: 'sb-' + id, cid: 'sb-' + id, azp: 'sb-' + id, grant_type: grant }, who ? { user_id: guid(), origin: 'sap.default', user_name: who, email: who } : {}, { iat: now0, exp: now0 + 43199, iss: `${hit.k.url}/oauth/token`, zid: sa.tenantId, aud: ['uaa', 'sb-' + id, id] });
+    Object.assign(p, { sub: who ? guid() : 'sb-' + id, scope: scopes, client_id: 'sb-' + id, cid: 'sb-' + id, azp: 'sb-' + id, grant_type: grant }, who ? { user_id: guid(), origin, user_name: who, email: u.mail || who } : {}, { iat: now0, exp: now0 + 43199, iss: `${hit.k.url}/oauth/token`, zid: sa.tenantId, aud: ['uaa', 'sb-' + id, id] });
     const tok = jwt(p); const st = BAS.store(); Object.keys(st.tokens).forEach(t => { if (st.tokens[t].exp < Date.now()) delete st.tokens[t]; }); const keep = Object.keys(st.tokens); keep.slice(0, Math.max(0, keep.length - 40)).forEach(t => { delete st.tokens[t]; });
     st.tokens[tok] = { app: i.name, sa: sa.id, exp: Date.now() + 43199000, cid: 'sb-' + id, user: who, scopes, attr }; save();
-    if (window.PR) PR.emit('xs-token', { inst: i.name, sa: sa.name, grant, user: who, scopes: scopes.map(s => s.split('.').pop()) });
+    if (window.PR) PR.emit('xs-token', { inst: i.name, sa: sa.name, grant: grant.split(':').pop(), user: who, origin, scopes: scopes.map(s => s.split('.').pop()) });
     return { status: 200, headers: { 'content-type': 'application/json;charset=UTF-8' }, body: Object.assign({ access_token: tok, token_type: 'bearer' }, who ? { refresh_token: b64(32).replace(/[+/]/g, 'x') + '-r' } : {}, { expires_in: 43199, scope: scopes.join(' '), jti }) };
-  };
+  }
   // a token of this account that is valid for the bound instance: the scopes without the prefix are the CAP roles
   X.verify = (tok, bound) => {
     const t = BAS.store().tokens[tok]; if (!t || t.exp < Date.now()) return null; if (bound && t.app !== bound) return null; const scopes = t.scopes || []; const user = t.user || '';

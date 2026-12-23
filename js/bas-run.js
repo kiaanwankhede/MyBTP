@@ -140,6 +140,8 @@
         const r = AIC.request({ method, url: full, headers: h, body: form || (typeof body === 'string' && body.trim() ? (isTok ? body : data) : undefined), via: 'curl' });
         if (!r.status) throw new Error(`curl: (6) Could not resolve host: ${u.host}`);
         return { status: r.status, headers: r.headers || {}, body: r.body == null ? '' : r.body }; } }
+    // the SAML metadata of a subaccount
+    const meta = method === 'GET' && window.Cockpit && Cockpit.samlAt && Cockpit.samlAt(u.host, u.path.split('?')[0]); if (meta) return meta;
     // xsuaa token endpoint
     if (/\.authentication\.(cert\.)?[\w-]+\.hana\.ondemand\.com$/.test(u.host) && /\/oauth\/token/.test(u.path)) {
       const qs = u.path.split('?')[1]; const form = Object.assign(qs ? Object.fromEntries(new URLSearchParams(qs)) : {}, data && typeof data === 'object' ? data : formT); return XSUAA.token(form, user || (/^Basic\s+/i.test(headers.authorization || '') ? (b => b ? `${b.user}:${b.password}` : '')(CAP.basic(headers.authorization)) : ''));

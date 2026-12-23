@@ -28,6 +28,8 @@
     temporal: [{ name: 'validFrom', type: 'Timestamp' }, { name: 'validTo', type: 'Timestamp' }],
   };
   const KNOWN = /^(cds\.)?(UUID|Boolean|Integer|Int16|Int32|Int64|UInt8|Decimal|Double|Date|Time|DateTime|Timestamp|String|LargeString|Binary|LargeBinary|Vector|Association|Composition|array|many|Map)\b/;
+  // "many X" and "array of X" are lists of X
+  const isMany = t => /^(many|array\s+of)\s/.test(String(t || '').trim()); const bareType = t => String(t || 'String').trim().replace(/^(many|array\s+of)\s+/, '').trim();
   // body: the elements between the braces, without annotations; els: the same elements with their annotations (CAP.scan)
   function fields(body, file, src, off, types, els) {
     const out = []; const re = /(?:(?:virtual|localized)\s+)?(key\s+)?(\w+)\s*:\s*([^;]+);/g; let m; body = body.replace(/\benum\s*\{[^}]*\}/g, x => x.replace(/[^\n]/g, ' '));
@@ -98,6 +100,12 @@
       const base = M.entities[e.base] || Object.values(M.entities).find(x => x.short === e.base.split('.').pop());
       if (!base) M.errors.push(new CdsErr(S.file, 1, 1, `No artifact has been found with name “${e.base}”`)); else { e.ent = base; e.a = Object.assign({}, base.a, e.a); e.doc = e.doc || base.doc; }
     }));
+    // the structured types that the operations and elements of a service use, also inside of each other: its $metadata describes them
+    Object.values(M.services).forEach(S => {
+      S.types = {}; S.alias = types; const use = t => { const n = bareType(t).split('.').pop(); if (!M.types || !M.types[n] || S.types[n]) return; S.types[n] = M.types[n]; M.types[n].forEach(f => use(f.type)); };
+      [...Object.values(S.ops), ...Object.values(S.entities).flatMap(e => Object.values(e.actions || {}))].forEach(o => { use(o.returns); o.params.forEach(p => use(p.type)); });
+      Object.values(S.entities).forEach(e => ((e.ent || {}).fields || []).forEach(f => use(f.type)));
+    });
     return M;
   };
   CAP.keyOf = ent => (ent.fields.find(f => f.key) || ent.fields[0] || { name: 'ID' }).name;
@@ -169,7 +177,7 @@
     if (q.kind === 'INSERT' || q.kind === 'UPSERT') {
       (q._entries || []).forEach(e => { const o = {}; ent.fields.forEach(f => { if (!f.assoc) o[f.name] = e[f.name] !== undefined ? e[f.name] : dflt(f); }); if (ent.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); if (ent.fields.some(f => f.name === 'createdAt')) { o.createdAt = o.modifiedAt = new Date().toISOString(); o.createdBy = o.modifiedBy = user || 'anonymous'; }
         const k = CAP.keyOf(ent); const ex = rows.findIndex(r => String(r[k]) === String(o[k]));
-        if (ex >= 0) { if (q.kind === 'INSERT') throw Object.assign(new Error('Entity already exists'), { code: 400 }); rows[ex] = Object.assign(rows[ex], e); } else rows.push(o); });
+        if (ex >= 0) { if (q.kind === 'INSERT') throw Object.assign(new Error('Entity already exists'), { code: 400 }); rows[ex] = Object.assign(rows[ex], e); } else rows.push(o); (q._made = q._made || []).push(ex >= 0 ? rows[ex] : o); });
       return { affectedRows: (q._entries || []).length };
     }
     if (q.kind === 'UPDATE') { let n = 0; rows.forEach(r => { if (seen(r) && match(view(r), q._where)) { Object.entries((pe ? CAP.unproject(pe, q._data) : q._data) || {}).forEach(([k, v]) => { const c = change(v); r[k] = c ? Number(r[k] || 0) + (c === '+=' ? 1 : -1) * Number(v[c]) : v; }); n++; } }); return n; }
@@ -242,7 +250,7 @@
       (q._entries || []).forEach(e0 => { const e = Object.assign({}, e0); if (cols.some(c => c.name === 'ID' && c.type === 'UUID') && !e.ID) e.ID = guid(); if (cols.some(c => c.name === 'createdAt')) { e.createdAt = e.modifiedAt = new Date().toISOString(); e.createdBy = e.modifiedBy = srv.user || 'anonymous'; }
         cols.forEach(c => { if (e[c.name] === undefined && c.def !== undefined) e[c.name] = dflt(c); });
         if (q.kind === 'UPSERT') runSql(srv, `DELETE FROM ${T} WHERE ${col(key)} = ${CAP.lit(e[key])}`);
-        runSql(srv, `INSERT INTO ${T} (${cols.map(c => col(c.name)).join(', ')}) VALUES (${cols.map(c => CAP.lit(e[c.name], c)).join(', ')})`); n++; });
+        runSql(srv, `INSERT INTO ${T} (${cols.map(c => col(c.name)).join(', ')}) VALUES (${cols.map(c => CAP.lit(e[c.name], c)).join(', ')})`); n++; (q._made = q._made || []).push(Object.fromEntries(cols.map(c => [c.name, e[c.name] === undefined ? null : e[c.name]]))); });
       return { affectedRows: n };
     }
     if (q.kind === 'UPDATE') { const d = (pe ? CAP.unproject(pe, q._data) : q._data) || {}; const set = Object.entries(d).map(([k, v]) => { const c = change(v); return `${col(k)} = ${c ? `${col(k)} ${c[0]} ${Number(v[c])}` : CAP.lit(v, cols.find(x => x.name === k))}`; }); if (!set.length) return 0; const r = runSql(srv, `UPDATE ${T} SET ${set.join(', ')}${whereSql(q, ent, pe)}`); return r.n || 0; }
@@ -529,6 +537,11 @@
     }
   }
   const xmlType = t => { const b = String(t || 'String').replace(/^cds\./, ''); const m = /^(\w+)(?:\((\d+)(?:,\s*(\d+))?\))?/.exec(b) || []; const T = { UUID: 'Edm.Guid', String: 'Edm.String', LargeString: 'Edm.String', Integer: 'Edm.Int32', Int16: 'Edm.Int16', Int32: 'Edm.Int32', Int64: 'Edm.Int64', UInt8: 'Edm.Byte', Decimal: 'Edm.Decimal', Double: 'Edm.Double', Boolean: 'Edm.Boolean', Date: 'Edm.Date', Time: 'Edm.TimeOfDay', DateTime: 'Edm.DateTimeOffset', Timestamp: 'Edm.DateTimeOffset', Binary: 'Edm.Binary', LargeBinary: 'Edm.Binary', Vector: 'Edm.String' }[m[1]] || 'Edm.String'; return T + (m[2] && m[1] === 'String' ? `" MaxLength="${m[2]}` : '') + (m[1] === 'Decimal' && m[2] ? `" Precision="${m[2]}" Scale="${m[3] || 0}` : ''); };
+  // the EDM type of an element, a parameter or a result: a structured type of the service has its own name, "many X" and "array of X" are collections
+  const edmType = (S2, t) => {
+    const b = bareType(t); const n = b.split('.').pop(); const own = (S2.types || {})[n] || (S2.entities[n] && !PRIM.test(b)); const al = (S2.alias || {})[n]; const one = own ? `${S2.short}.${n}` : xmlType(al && al !== 'struct' && !PRIM.test(b) ? al : b);
+    return isMany(t) ? `Collection(${one.split('"')[0]})" Nullable="true` : one;
+  };
   CAP.metadata = (S2) => `<?xml version="1.0" encoding="utf-8"?>
 <edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
   <edmx:DataServices>
@@ -539,14 +552,15 @@ ${Object.values(S2.ops).map(o => o.kind === 'function' ? `        <FunctionImpor
       </EntityContainer>
 ${Object.values(S2.entities).filter(e => e.ent).map(e => `      <EntityType Name="${e.name}">
         <Key><PropertyRef Name="${CAP.keyName(e)}"/></Key>
-${CAP.elementsOf(e).map(x => `        <Property Name="${x.name}" Type="${xmlType(x.f.type)}"${x.f.key ? ' Nullable="false"' : ''}/>`).join('\n')}
-      </EntityType>`).join('\n')}
+${CAP.elementsOf(e).map(x => `        <Property Name="${x.name}" Type="${edmType(S2, x.f.type)}"${x.f.key ? ' Nullable="false"' : ''}/>`).join('\n')}
+      </EntityType>`).concat(Object.entries(S2.types || {}).map(([n, fs]) => `      <ComplexType Name="${n}">
+${fs.map(f => `        <Property Name="${f.name}" Type="${edmType(S2, f.type)}"/>`).join('\n')}
+      </ComplexType>`)).join('\n')}
 ${Object.values(S2.ops).map(o => `      <${o.kind === 'function' ? 'Function' : 'Action'} Name="${o.name}" IsBound="false">
-${o.params.map(p => `        <Parameter Name="${p.name}" Type="${xmlType(p.type)}"/>`).join('\n')}
-${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>` : ''}
+${[...o.params.map(p => `        <Parameter Name="${p.name}" Type="${edmType(S2, p.type)}"/>`), ...(o.returns ? [`        <ReturnType Type="${edmType(S2, o.returns)}"/>`] : [])].join('\n')}
       </${o.kind === 'function' ? 'Function' : 'Action'}>`).concat(Object.values(S2.entities).flatMap(e => Object.values(e.actions || {}).map(o => `      <${o.kind === 'function' ? 'Function' : 'Action'} Name="${o.name}" IsBound="true">
         <Parameter Name="in" Type="${S2.short}.${e.name}"/>
-${o.params.map(p => `        <Parameter Name="${p.name}" Type="${xmlType(p.type)}"/>\n`).join('')}${o.returns ? `        <ReturnType Type="${xmlType(o.returns)}"/>\n` : ''}      </${o.kind === 'function' ? 'Function' : 'Action'}>`))).join('\n')}
+${o.params.map(p => `        <Parameter Name="${p.name}" Type="${edmType(S2, p.type)}"/>\n`).join('')}${o.returns ? `        <ReturnType Type="${edmType(S2, o.returns)}"/>\n` : ''}      </${o.kind === 'function' ? 'Function' : 'Action'}>`))).join('\n')}
     </Schema>
   </edmx:DataServices>
 </edmx:Edmx>`;
@@ -640,7 +654,7 @@ ${o.params.map(p => `        <Parameter Name="${p.name}" Type="${xmlType(p.type)
     }
     if (method === 'POST') {
       if (keyVal !== null) return done(err(405, 'Method POST is not allowed on a single entity'));
-      const r = await run(S2, 'CREATE', target, Object.assign({}, body), { generic: async rq => { const data = CAP.unproject(pe, rq.data); await new Query('INSERT', ent.name).entries(data); const k = data[key]; return show(k !== undefined ? rows.find(x => String(x[key]) === String(k)) : rows[rows.length - 1]); } });
+      const r = await run(S2, 'CREATE', target, Object.assign({}, body), { generic: async rq => { const q1 = new Query('INSERT', ent.name).entries(CAP.unproject(pe, rq.data)); await q1; return show(q1._made[0]); } }); // the new row with its generated values
       if (r.body) return done(r); return done({ status: 201, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, r.result) });
     }
     // changing a row that exists but is not covered by the condition of @restrict: 403, not 404

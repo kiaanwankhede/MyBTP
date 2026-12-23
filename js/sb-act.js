@@ -70,7 +70,7 @@
   function opsOf(specId) {
     const sp = SPECS[specId]; if (!sp) return []; const out = [];
     Object.entries(sp.sets).forEach(([set, e]) => {
-      const k = `${e.key}`; const byKey = sp.v4 ? `/${set}(${e.keyType === 'integer' ? `{${k}}` : `'{${k}}'`})` : `/${set}('{${k}}')`;
+      const k = `${e.key}`; const byKey = sp.v4 ? `/${set}(${['integer', 'guid'].includes(e.keyType) ? `{${k}}` : `'{${k}}'`})` : `/${set}('{${k}}')`;
       // SAP API summaries where the API has them (API_BUSINESS_PARTNER), else the names that SAP Build gives OData operations
       const nm = e.names || {}; const ds = e.descs || {};
       out.push({ method: 'GET', path: `/${set}`, name: nm.list || `Get entities from ${set}`, desc: ds.list || `Retrieves ${e.desc}.`, group: set, set, list: true });
@@ -82,23 +82,46 @@
       out.push({ method: 'DELETE', path: byKey, name: `Delete entity from ${set}`, desc: `Deletes ${e.desc}.`, group: set, set, keyP: k });
     });
     (sp.extra || []).forEach(x => out.push(Object.assign({ set: 'Badges', body: true, desc: x.name }, x)));
-    return out;
+    return out.concat(sp.ops || []);
   }
+  /* The specification of an OData V4 service from its $metadata: the entity sets with their fields, and the actions and functions with
+     their parameters and results. Fields of structured types and collections have children. */
+  const EDM = { Byte: 'integer', SByte: 'integer', Int16: 'integer', Int32: 'integer', Int64: 'integer', Decimal: 'number', Double: 'number', Single: 'number', Boolean: 'boolean', Date: 'date', DateTimeOffset: 'date-time' };
+  function specOfEdmx(xml, title) {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml'); if (doc.querySelector('parsererror')) throw new Error('The answer is not valid XML.');
+    const all = n => [...doc.getElementsByTagNameNS('*', n)]; const at = (e, n) => e.getAttribute(n) || ''; const kids = (e, n) => [...e.children].filter(c => c.localName === n); const last = t => t.split('.').pop(); const ns = at(all('Schema')[0] || doc.documentElement, 'Namespace');
+    const types = Object.fromEntries([...all('EntityType'), ...all('ComplexType')].map(e => [at(e, 'Name'), e]));
+    const field = (name, t, max, depth = 0) => { const m = /^Collection\((.+)\)$/.exec(t); const b = m ? m[1] : t; const own = !/^Edm\./.test(b) && types[last(b)]; const f = F(name, m ? 'array' : own ? 'object' : EDM[last(b)] || 'string'); if (m || own) f.children = own && depth < 4 ? fieldsOf(own, depth + 1) : []; if (+max) f.max = max; return f; };
+    const fieldsOf = (e, depth) => kids(e, 'Property').map(p => field(at(p, 'Name'), at(p, 'Type'), at(p, 'MaxLength'), depth));
+    const sp = { title, cap: true, v4: true, sets: {}, ops: [] };
+    all('EntitySet').forEach(s => { const e = types[last(at(s, 'EntityType'))]; if (!e) return; const key = at(e.getElementsByTagNameNS('*', 'PropertyRef')[0] || e, 'Name'); const kt = at(kids(e, 'Property').find(p => at(p, 'Name') === key) || e, 'Type');
+      sp.sets[at(s, 'Name')] = { key, keyType: kt === 'Edm.Guid' ? 'guid' : EDM[last(kt)] || 'string', desc: at(s, 'Name'), fields: fieldsOf(e), nav: kids(e, 'NavigationProperty').map(p => at(p, 'Name')) }; });
+    [...all('Action'), ...all('Function')].forEach(o => {
+      const name = at(o, 'Name'); const isF = o.localName === 'Function'; const bound = at(o, 'IsBound') === 'true'; let ps = kids(o, 'Parameter'); const on = bound && ps.shift(); const set = on && Object.keys(sp.sets).find(k => k === last(at(on, 'Type'))); if (bound && !set) return;
+      const e = set && sp.sets[set]; const quote = (p, v) => (/^Edm\.(String|Date)/.test(at(p, 'Type')) ? `'${v}'` : v); const base = bound ? `/${set}(${e.keyType === 'string' ? `'{${e.key}}'` : `{${e.key}}`})/${ns}.${name}` : `/${name}`; const ret = kids(o, 'ReturnType')[0]; const out = ret ? field('value', at(ret, 'Type')) : null;
+      sp.ops.push({ method: isF ? 'GET' : 'POST', path: base + (isF ? `(${ps.map(p => `${at(p, 'Name')}=${quote(p, `{${at(p, 'Name')}}`)}`).join(',')})` : ''), name: `Invoke ${isF ? 'function' : 'action'} ${name}`, desc: `Invoke ${isF ? 'function' : 'action'} ${name}`, group: set || 'Service Operations', set: set || '', keyP: e ? e.key : '',
+        body: !isF, bodyF: isF ? [] : ps.map(p => field(at(p, 'Name'), at(p, 'Type'), at(p, 'MaxLength'))), outF: !out ? [] : out.type === 'object' ? out.children : [out], code: ret ? '200' : '204' });
+    });
+    if (!Object.keys(sp.sets).length && !sp.ops.length) throw new Error('The service has no entity sets and no actions.'); return sp;
+  }
+  const keepSpec = (id, sp) => { SPECS[id] = sp; (B().specs = B().specs || {})[id] = sp; return id; };
+  const loadSpecs = () => Object.entries(B().specs || {}).forEach(([id, sp]) => { if (!SPECS[id]) SPECS[id] = sp; }); // after a reload of the page
   const specForUrl = u => (SB.s4Spec && SB.s4Spec(u)) || (/BUSINESS_PARTNER/i.test(u) ? 'bp' : /SALES_ORDER/i.test(u) ? 'so' : /northwind/i.test(u) ? 'nw' : /badge/i.test(u) ? 'badge' : null);
   function mkAction(op, specId) {
     const sp = SPECS[specId]; const set = sp && op.set && sp.sets[op.set];
     const params = []; (op.path.match(/\{(\w+)\}/g) || []).forEach(m => { const k = m.slice(1, -1); params.push({ key: k, in: 'path', type: set && set.keyType === 'integer' ? 'integer' : 'string', label: k, req: true, static: false, value: '', tags: [] }); });
     if (op.method === 'GET' && op.list) (sp && (sp.v4 || sp.cap) ? ['$top', '$skip', '$filter', '$select', '$orderby', '$search', '$count'] : ['$top', '$skip', '$filter', '$orderby', '$select', '$inlinecount']).forEach(k => params.push({ key: k, in: 'query', type: k === '$top' || k === '$skip' ? 'integer' : k === '$count' ? 'boolean' : 'string', label: k, req: false, static: false, value: '', tags: k === '$top' ? ['$top'] : k === '$skip' ? ['$skip'] : k === '$search' ? ['$search'] : [] }));
     const fset = (sp && op.tset && sp.sets[op.tset]) || set; const flds = fset ? fset.fields.map(f => Object.assign({}, f)) : [];
-    const body = op.body ? (op.path === '/createBadge' ? ['status', 'lastname', 'firstname', 'communityId', 'businesspartnerId', 'processInstanceId'].map(k => F(k)) : flds.map(f => Object.assign({}, f))) : [];
+    const copy = l => JSON.parse(JSON.stringify(l)); const code = op.code || (op.method === 'POST' ? '201' : op.method === 'DELETE' ? '204' : '200');
+    const body = op.bodyF ? copy(op.bodyF) : op.body ? (op.path === '/createBadge' ? ['status', 'lastname', 'firstname', 'communityId', 'businesspartnerId', 'processInstanceId'].map(k => F(k)) : flds.map(f => Object.assign({}, f))) : [];
     const wrapD = !(sp && (sp.v4 || sp.cap));
-    const outBody = op.method === 'DELETE' ? [] : op.list ? [{ key: wrapD ? 'd' : 'value', type: wrapD ? 'object' : 'array', label: wrapD ? 'd' : 'value', children: wrapD ? [{ key: 'results', type: 'array', label: 'results', children: flds }] : flds }] : wrapD ? [{ key: 'd', type: 'object', label: 'd', children: flds }] : flds;
-    return { id: uid('ac'), method: op.method, path: op.path, name: op.name, desc: op.desc || '', set: op.set, spec: specId, input: { params, body }, outputs: { [op.method === 'POST' ? '201' : op.method === 'DELETE' ? '204' : '200']: { header: [], body: outBody } }, out: op.method === 'POST' ? '201' : op.method === 'DELETE' ? '204' : '200', variants: [] };
+    const outBody = op.outF ? copy(op.outF) : op.method === 'DELETE' ? [] : op.list ? [{ key: wrapD ? 'd' : 'value', type: wrapD ? 'object' : 'array', label: wrapD ? 'd' : 'value', children: wrapD ? [{ key: 'results', type: 'array', label: 'results', children: flds }] : flds }] : wrapD ? [{ key: 'd', type: 'object', label: 'd', children: flds }] : flds;
+    return { id: uid('ac'), method: op.method, path: op.path, name: op.name, desc: op.desc || '', set: op.set, spec: specId, input: { params, body }, outputs: { [code]: { header: [], body: outBody } }, out: code, variants: [] };
   }
 
   /* ---------- data ---------- */
   function ensure() {
-    const b = B(); b.actions = b.actions || []; b.events = b.events || [];
+    const b = B(); b.actions = b.actions || []; b.events = b.events || []; loadSpecs();
     const s = sa();
     if (s && !s.dests.some(d => d.name === 'tutorial_Badge_Service')) s.dests.push({ name: 'tutorial_Badge_Service', type: 'HTTP', url: 'https://badges.cfapps.eu10.hana.ondemand.com/service/BadgeRequests', proxy: 'Internet', auth: 'NoAuthentication', desc: 'CAP badge service (tutorial)', props: [{ k: 'sap.applicationdevelopment.actions.enabled', v: 'true' }, { k: 'sap.processautomation.enabled', v: 'true' }, { k: 'sap.build.usage', v: 'CAP' }] });
     if (s && !s.dests.some(d => d.name === 'S4H_RFC')) s.dests.push({ name: 'S4H_RFC', type: 'RFC', url: '', proxy: 'OnPremise', auth: 'BasicAuthentication', desc: 'S/4HANA on-premise RFC (through Cloud Connector)', props: [{ k: 'jco.client.ashost', v: 's4h.internal' }, { k: 'jco.client.client', v: '100' }, { k: 'sap.applicationdevelopment.actions.enabled', v: 'true' }] });
@@ -164,9 +187,9 @@
         if (s === 'IS') { title = 'Integration Suite'; body = `<ui5-segmented-button id="isCap">${['Integration Flow', 'API Composition'].map(c => `<ui5-segmented-button-item ${v.cap === c ? 'selected' : ''}>${c}</ui5-segmented-button-item>`).join('')}</ui5-segmented-button>` + (v.cap === 'Integration Flow' ? `<p class="small muted">Integration flows with an HTTPS sender adapter, read through the design-time destination of your Integration Suite tenant.</p><div class="ac-cards">${pickList(IFLOWS.map(x => [x.name, x.name, x.pkg + ' · ' + x.path]))}</div>` : `<div class="sb-none">No API Composition destination found. Create a destination with authentication OAuth2JWTBearer to the API Composition instance first.</div>`); next = !!v.pick; }
         if (s === 'HUB') { title = 'SAP Business Accelerator Hub'; body = `<ui5-label>Product</ui5-label><ui5-select id="hubProd">${Object.keys(HUB).map(p => `<ui5-option ${p === v.prod ? 'selected' : ''}>${p}</ui5-option>`).join('')}</ui5-select><div class="ac-cards" style="margin-top:.75rem">${pickList(HUB[v.prod].map(([t, api, id]) => [id, t, api]))}</div><p class="small muted">Customer extensions of the APIs are not included in Business Accelerator Hub specifications.</p>`; next = !!v.pick; }
         if (s === 'UP') { title = 'Upload API Specification'; body = `<div class="ac-drop"><ui5-icon name="upload-to-cloud"></ui5-icon><p>Drop an EDMX, XML or JSON (OpenAPI 2.x or 3.x) file here, or</p><ui5-file-uploader id="upF" accept=".edmx,.xml,.json" hide-input><ui5-button>Browse Files</ui5-button></ui5-file-uploader>${v.file ? `<p><b>${esc(v.file.name)}</b> · ${v.file.ops.length} operations found</p>` : ''}${v.err ? `<p class="sb-err">${esc(v.err)}</p>` : ''}</div>`; next = !!v.file; }
-      } else { title = 'Give your project a name'; body = `<div class="ac-name"><ui5-label required show-colon>Project Name</ui5-label><ui5-input id="apName" value="${esc(v.name)}" ${v.err ? 'value-state="Negative"' : ''}>${v.err ? `<div slot="valueStateMessage">${esc(v.err)}</div>` : ''}</ui5-input><ui5-label show-colon>Description</ui5-label><ui5-textarea id="apDesc" rows="3" value="${esc(v.desc)}"></ui5-textarea></div>`; }
+      } else { title = 'Give your project a name'; body = `<div class="ac-name"><ui5-label required show-colon>Project Name</ui5-label><ui5-input id="apName" value="${esc(v.name)}" ${v.err ? 'value-state="Negative"' : ''}>${v.err ? `<div slot="valueStateMessage">${esc(v.err)}</div>` : ''}</ui5-input><ui5-label show-colon>Description</ui5-label><ui5-textarea id="apDesc" rows="3" value="${esc(v.desc)}"></ui5-textarea>${v.fail ? `<ui5-message-strip id="srcFail" design="Negative" hide-close-button>${v.fail}</ui5-message-strip>` : ''}${v.busy ? '<div class="small" id="srcBusy"><ui5-busy-indicator active size="S"></ui5-busy-indicator> Reading the service…</div>' : ''}</div>`; }
       d.innerHTML = `<div class="sb-cphead ac-hd">${v.step === 2 ? '<div class="small muted">Create an Action project</div>' : ''}<h2>${esc(title)}</h2></div><div class="sb-cpbody">${body}</div>
-        <div slot="footer" class="dlg-foot sb-cpfoot">${v.step ? '<ui5-button design="Transparent" id="srcBack">Back</ui5-button>' : ''}${v.step === 2 ? '<ui5-button design="Emphasized" id="srcCreate">Create</ui5-button>' : v.step === 1 ? `<ui5-button design="Emphasized" id="srcNext" ${next ? '' : 'disabled'}>Next</ui5-button>` : ''}<ui5-button design="Transparent" id="srcCancel">Cancel</ui5-button></div>`;
+        <div slot="footer" class="dlg-foot sb-cpfoot">${v.step ? '<ui5-button design="Transparent" id="srcBack">Back</ui5-button>' : ''}${v.step === 2 ? `<ui5-button design="Emphasized" id="srcCreate" ${v.busy ? 'disabled' : ''}>Create</ui5-button>` : v.step === 1 ? `<ui5-button design="Emphasized" id="srcNext" ${next ? '' : 'disabled'}>Next</ui5-button>` : ''}<ui5-button design="Transparent" id="srcCancel">Cancel</ui5-button></div>`;
       $$('.ac-card[data-k]', d).forEach(c => c.addEventListener('click', () => { v.src = c.dataset.k; v.pick = null; v.q = ''; v.step = v.src === 'NEW' ? 2 : 1; draw(); }));
       $$('.ac-card[data-p]', d).forEach(c => c.addEventListener('click', () => { v.pick = c.dataset.p; v.api = null; draw(); }));
       $$('[data-back]', d).forEach(c => c.addEventListener('click', () => { v.step = 0; draw(); }));
@@ -177,25 +200,37 @@
       const ic = $('#isCap', d); if (ic) ic.addEventListener('selection-change', e => { v.cap = e.detail.selectedItems[0].textContent; v.pick = null; draw(); });
       const uf = $('#upF', d); if (uf) uf.addEventListener('change', e => { const f = (e.detail && e.detail.files && e.detail.files[0]) || (uf.files && uf.files[0]); if (!f) return; if (f.size > 5 * 1024 * 1024) { v.err = 'The file is larger than 5 MB.'; draw(); return; }
         const r = new FileReader(); r.onload = () => { try { v.file = { name: f.name, ops: parseSpec(r.result, f.name) }; v.err = v.file.ops.length ? '' : 'No operations found in the file.'; if (!v.file.ops.length) v.file = null; } catch (err) { v.file = null; v.err = err.message; } draw(); }; r.readAsText(f); });
-      const bk = $('#srcBack', d); if (bk) bk.addEventListener('click', () => { v.step = v.step === 2 && v.src !== 'NEW' ? 1 : 0; v.err = ''; draw(); });
+      const bk = $('#srcBack', d); if (bk) bk.addEventListener('click', () => { v.step = v.step === 2 && v.src !== 'NEW' ? 1 : 0; v.err = ''; v.fail = ''; draw(); });
       const nx = $('#srcNext', d); if (nx) nx.addEventListener('click', () => { v.step = 2; v.name = v.name || defaultName(v); draw(); });
       $('#srcCancel', d).addEventListener('click', close);
-      const cr = $('#srcCreate', d); if (cr) cr.addEventListener('click', () => { v.name = $('#apName', d).value.trim(); v.desc = $('#apDesc', d).value; v.err = SB.nameErr(v.name) || (B().actions.some(x => x.name === v.name) ? 'A project with this name already exists' : ''); if (v.err) { draw(); return; } create(v); close(); });
+      const cr = $('#srcCreate', d); if (cr) cr.addEventListener('click', () => { v.name = $('#apName', d).value.trim(); v.desc = $('#apDesc', d).value; v.err = SB.nameErr(v.name) || (B().actions.some(x => x.name === v.name) ? 'A project with this name already exists' : ''); if (v.err) { draw(); return; }
+        const dst = ['CAP', 'RAP', 'OData'].includes(v.src) && sa().dests.find(x => x.name === v.pick); if (!dst || specForUrl(dst.url) || !onCF(dst)) { create(v); close(); return; }
+        v.busy = true; v.fail = ''; draw(); readService(dst).then(r => { v.busy = false; if (!d.isConnected) return; if (r.err) { v.fail = r.err; draw(); return; } create(v, r.spec); close(); }); });
     };
     draw();
   }
+  /* ---------- a service on Cloud Foundry behind a destination ---------- */
+  const REASON = { 200: 'OK', 201: 'Created', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable' };
+  const onCF = d => { try { return !!DST.app(d) || /^acme-learning[\w-]*\.cfapps\./.test(new URL(d.url).host); } catch (e) { return false; } };
+  // reads $metadata as the person who is signed in: { spec } or { err } as html
+  const readService = dst => Promise.resolve(DST.send(sa(), dst, ME(), 'GET', '/$metadata', undefined, { accept: 'application/xml' })).then(r => {
+    const no = why => ({ err: `<b>The service could not be read.</b> ${why}` }); const url = `<span class="mono">${esc(r.url || dst.url)}</span>`;
+    if (!r.status) return no(esc(r.error || '')); if (r.status !== 200) return no(`${url} answered ${r.status} ${REASON[r.status] || ''}.${r.status === 404 ? ' The destination needs the address of the OData service, not only that of the app.' : ''}`);
+    try { const sp = specOfEdmx(String(r.body || ''), dst.name); sp.live = true; return { spec: keepSpec('cf_' + uid('s'), sp) }; } catch (e) { return no(`${url}: ${esc(e.message)}`); }
+  });
   const defaultName = v => v.src === 'HUB' ? (HUB[v.prod].find(x => x[2] === v.pick) || [])[1] || 'API_PROJECT' : v.src === 'UCL' ? 'API_' + (v.api || '').toUpperCase() : v.src === 'UP' ? v.file.name.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9_-]/g, '_') : v.src === 'IS' ? v.pick.replace(/\W+/g, '_') : v.src === 'RFC' ? 'BAPI_Actions' : 'API_' + (v.pick || '').replace(/\W+/g, '_');
   function parseSpec(text, name) {
     if (/\.json$/i.test(name)) { const j = JSON.parse(text); if (!j.paths) throw new Error('The JSON file is not an OpenAPI 2.x or 3.x specification (no "paths").');
       return Object.entries(j.paths).flatMap(([p, o]) => Object.entries(o).filter(([m]) => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(([m, x]) => ({ method: m.toUpperCase(), path: p, name: x.summary || `${m.toUpperCase()} ${p}`, desc: x.description || x.summary || '', group: (x.tags || ['Default'])[0], body: ['post', 'put', 'patch'].includes(m), list: m === 'get' && !/\{/.test(p) }))); }
+    if (/<edmx:Edmx[^>]*Version="4/.test(text)) { const id = keepSpec('up_' + uid('s'), specOfEdmx(text, name)); return opsOf(id).map(o => Object.assign(o, { spec: id })); }
     const sets = [...text.matchAll(/<EntitySet\s+Name="(\w+)"\s+EntityType="[\w.]*\.(\w+)"/g)]; if (!sets.length) throw new Error('No EntitySet found. Upload a valid EDMX ($metadata) file.');
     const sp = { title: name, sets: {} }; sets.forEach(([, set, type]) => { const et = (text.match(new RegExp(`<EntityType\\s+Name="${type}"[\\s\\S]*?</EntityType>`)) || [''])[0]; const key = ((et.match(/<PropertyRef\s+Name="(\w+)"/) || [])[1]) || 'ID';
       sp.sets[set] = { key, desc: set, fields: [...et.matchAll(/<Property\s+Name="(\w+)"\s+Type="Edm\.(\w+)"/g)].map(([, k, t]) => F(k, /Int|Decimal|Double/.test(t) ? 'number' : t === 'Boolean' ? 'boolean' : /Date/.test(t) ? 'date' : 'string')) }; });
-    const id = 'up_' + uid('s'); SPECS[id] = sp; (B().specs = B().specs || {})[id] = sp; return opsOf(id).map(o => Object.assign(o, { spec: id }));
+    const id = keepSpec('up_' + uid('s'), sp); return opsOf(id).map(o => Object.assign(o, { spec: id }));
   }
-  function create(v) {
+  function create(v, live) {
     let spec = null, avail = [];
-    if (['CAP', 'RAP', 'OData'].includes(v.src)) { const dst = sa().dests.find(x => x.name === v.pick); spec = specForUrl(dst.url); if (!spec) { infoDlg('Could not read the service', `<p>Reading <span class="mono">${esc(dst.url)}/$metadata</span> through destination <b>${esc(dst.name)}</b> did not return an OData service document. Check the URL of the destination in the BTP cockpit.</p>`); return; } avail = opsOf(spec); }
+    if (['CAP', 'RAP', 'OData'].includes(v.src)) { const dst = sa().dests.find(x => x.name === v.pick); spec = live || specForUrl(dst.url); if (!spec) { infoDlg('Could not read the service', `<p>Reading <span class="mono">${esc(dst.url)}/$metadata</span> through destination <b>${esc(dst.name)}</b> did not return an OData service document. Check the URL of the destination in the BTP cockpit.</p>`); return; } avail = opsOf(spec); }
     if (v.src === 'UCL') { spec = v.api; avail = opsOf(spec); }
     if (v.src === 'HUB') { spec = v.pick; avail = opsOf(spec); }
     if (v.src === 'UP') { avail = v.file.ops; spec = avail[0].spec || null; }
@@ -409,14 +444,14 @@
   function fieldDlg(list) {
     form({ title: 'Add Field', size: 'sm', values: { type: 'string' }, fields: [{ name: 'key', label: 'Key', req: true, validate: k => list.some(f => f.key === k) ? 'This key exists' : '' }, { name: 'type', label: 'Type', type: 'select', placeholder: false, options: ['string', 'number', 'integer', 'boolean', 'date', 'date-time', 'object', 'array'] }, { name: 'label', label: 'Label' }], submit: 'Add', onSubmit: v => { list.push({ key: v.key, type: v.type, label: v.label || v.key, ...(['object', 'array'].includes(v.type) ? { children: [] } : {}) }); commit('Field added'); } });
   }
-  const fromJson = o => Object.entries(o).map(([k, v]) => Array.isArray(v) ? { key: k, type: 'array', label: k, children: v[0] && typeof v[0] === 'object' ? fromJson(v[0]) : [] } : v && typeof v === 'object' ? { key: k, type: 'object', label: k, children: fromJson(v) } : { key: k, type: typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'boolean' : 'string', label: k });
+  const fromJson = o => Object.entries(o).filter(([k]) => !k.startsWith('@')).map(([k, v]) => Array.isArray(v) ? { key: k, type: 'array', label: k, children: v[0] && typeof v[0] === 'object' ? fromJson(v[0]) : [] } : v && typeof v === 'object' ? { key: k, type: 'object', label: k, children: fromJson(v) } : { key: k, type: typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'boolean' : 'string', label: k });
   function sampleDlg(list) {
     form({ title: 'Fields from Sample JSON', fields: [{ name: 'j', label: 'Sample JSON', type: 'textarea', req: true, placeholder: '{"firstName":"John","address":{"city":"Berlin"}}' }], submit: 'Add',
       onSubmit: v => { let o; try { o = JSON.parse(v.j); } catch (e) { return 'Not valid JSON: ' + e.message; } if (typeof o !== 'object' || Array.isArray(o)) return 'Enter a JSON object'; const n = fromJson(o).filter(f => !list.some(x => x.key === f.key)); list.push(...n); commit(`${n.length} field${n.length === 1 ? '' : 's'} added`); } });
   }
   function updSpec(x) {
     form({ title: 'Update API Specification', intro: 'Upload a new or changed version of the specification (EDMX, XML, or OpenAPI 2.x/3.x JSON). Actions already in the project are kept; new operations can be added.', fields: [{ name: 'file', label: 'File', type: 'file', accept: '.edmx,.xml,.json', req: true }], submit: 'Update',
-      onSubmit: v => { try { const ops = parseSpec(v.file, v.file__name); if (!ops.length) return 'No operations found'; x.avail = ops; x.spec = ops[0].spec || x.spec; x.updated = Date.now(); commit(`Specification updated: ${ops.length} operations available`); } catch (e) { return e.message; } } });
+      onSubmit: v => { try { const ops = parseSpec(v.file, v.file__name); if (!ops.length) return 'No operations found'; if ((SPECS[x.spec] || {}).live && SPECS[ops[0].spec]) SPECS[ops[0].spec].live = true; x.avail = ops; x.spec = ops[0].spec || x.spec; x.updated = Date.now(); commit(`Specification updated: ${ops.length} operations available`); } catch (e) { return e.message; } } });
   }
   const openapi = x => ({ openapi: '3.0.1', info: { title: x.name, version: x.versions.length ? x.versions.at(-1).v : '0.0.1', description: x.desc }, paths: Object.fromEntries([...new Set(x.acts.map(a => a.path))].map(p => [p, Object.fromEntries(x.acts.filter(a => a.path === p).map(a => [a.method.toLowerCase(), { summary: a.name, description: a.desc, parameters: a.input.params.map(q => ({ name: q.key, in: q.in, required: !!q.req, schema: { type: q.type } })) }]))])) });
 
@@ -429,17 +464,20 @@
       ${U.conn === 'Destination' ? `<div class="ac-row"><ui5-label required show-colon>Destination</ui5-label><ui5-icon name="hint" title="Destinations of ${esc(sa().name)} with sap.applicationdevelopment.actions.enabled and sap.processautomation.enabled = true. Values of sap-language and sap-client in the destination win over the action."></ui5-icon></div><ui5-select id="tDest">${dests.map(d => `<ui5-option value="${esc(d.name)}" ${d.name === T.dest ? 'selected' : ''}>${esc(d.name)}</ui5-option>`).join('')}</ui5-select>`
         : `<ui5-label required>Service URL</ui5-label><ui5-input id="tUrl" placeholder="https://host/path" value="${esc(T.url)}"></ui5-input><ui5-label>Authentication Type</ui5-label><ui5-select id="tAuth">${['None', 'Basic Authentication'].map(o => `<ui5-option ${o === T.auth ? 'selected' : ''}>${o}</ui5-option>`).join('')}</ui5-select>${T.auth !== 'None' ? '<ui5-input id="tUser" placeholder="User"></ui5-input><ui5-input id="tPw" type="Password" placeholder="Password"></ui5-input>' : ''}`}</div></div>
       <div class="ac-sec"><h4>Test Input Values</h4><div class="ct-card"><div class="ct-lh"><ui5-button design="Transparent" end-icon="slim-arrow-down" id="tVar" data-cb="${cb(el => showMenu(el, [...vs.map(v => ({ label: (v.fav ? '★ ' : '') + v.name + (v.def ? ' (default)' : ''), fn: () => { T.vals = Object.assign({}, v.vals); T.body = Object.assign({}, v.body); T.variant = v.name; render(); } })), null, { label: 'Save As', icon: 'save', fn: () => saveVariant(a, T) }, { label: 'Save', disabled: !T.variant, fn: () => { const v = vs.find(y => y.name === T.variant); readTest(T); v.vals = Object.assign({}, T.vals); v.body = Object.assign({}, T.body); commit('Test variant saved'); } }, { label: 'Manage', icon: 'action-settings', disabled: !vs.length, fn: () => manageVariants(a) }]))}">${esc(T.variant || 'Blank Test')}*</ui5-button><span class="grow"></span>
-        <ui5-button design="Transparent" id="tRun">Test</ui5-button><ui5-button design="Transparent" id="tClear">Clear</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { readTest(T); infoDlg('Test Input as JSON', `<pre class="mono mon-ctx">${esc(JSON.stringify(Object.assign({}, T.vals, Object.keys(T.body).length ? { body: T.body } : {}), null, 2))}</pre>`); })}">Convert to JSON</ui5-button></div>
+        <ui5-button design="Transparent" id="tRun" ${T.busy ? 'disabled' : ''}>Test</ui5-button><ui5-button design="Transparent" id="tClear">Clear</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { readTest(T); infoDlg('Test Input as JSON', `<pre class="mono mon-ctx">${esc(JSON.stringify(Object.assign({}, T.vals, Object.keys(T.body).length ? { body: T.body } : {}), null, 2))}</pre>`); })}">Convert to JSON</ui5-button></div>
         ${table([{ h: 'Label', f: p => `${esc(p.label)}${p.req ? '<span class="sb-err">*</span>' : ''}` }, { h: 'Value', f: p => `<ui5-input class="tIn" data-k="${esc(p.key)}" value="${esc(T.vals[p.key] !== undefined ? T.vals[p.key] : p.value || '')}" placeholder="${esc(p.type)}"></ui5-input>` }], prm, { empty: 'No input parameters' })}
         ${['POST', 'PUT', 'PATCH'].includes(a.method) ? `<h4>Body</h4>${table([{ h: 'Label', f: f => esc(f.label) }, { h: 'Value', f: f => `<ui5-input class="tBody" data-k="${esc(f.key)}" value="${esc(T.body[f.key] !== undefined ? T.body[f.key] : f.value || '')}" placeholder="${esc(f.type)}"></ui5-input>` }], a.input.body.filter(f => !f.children && !f.static), { empty: 'No body fields' })}` : ''}</div></div>
       <div class="ac-sec"><div class="ct-lh"><h4>Test Preview</h4><span class="grow"></span><ui5-button design="Transparent" data-cb="${cb(() => { T.res = null; render(); })}">Clear</ui5-button></div><div class="ct-card">${T.res ? `<div class="ct-lh">${seg(['Request', 'Response'], U.prev, p => { U.prev = p; render(); })}<span class="grow"></span><b class="${T.res.code < 300 ? 'ac-ok' : 'sb-err'}">${T.res.code}: ${esc(T.res.text)}</b></div>
-        ${T.res.warn ? `<ui5-message-strip design="Critical" hide-close-button>${esc(T.res.warn)}</ui5-message-strip>` : ''}<pre class="mono ac-code" id="tOut">${esc(U.prev === 'Request' ? T.res.req : T.res.body)}</pre>${T.res.code < 300 && T.res.json ? `<ui5-button icon="generate-shortcut" data-cb="${cb(() => { const o = a.outputs[a.out] || (a.outputs[a.out] = { header: [], body: [] }); o.body = fromJson(T.res.json); commit('Output generated from the response'); })}">Generate Output</ui5-button>` : ''}` : '<div class="muted small">Enter the test values and choose Test. The API response is limited to 1 MB.</div>'}</div></div>`;
+        ${T.res.warn ? `<ui5-message-strip design="Critical" hide-close-button>${esc(T.res.warn)}</ui5-message-strip>` : ''}<pre class="mono ac-code" id="tOut">${esc(U.prev === 'Request' ? T.res.req : T.res.body)}</pre>${T.res.code < 300 && T.res.json ? `<ui5-button icon="generate-shortcut" data-cb="${cb(() => { const o = a.outputs[a.out] || (a.outputs[a.out] = { header: [], body: [] }); o.body = fromJson(T.res.json); commit('Output generated from the response'); })}">Generate Output</ui5-button>` : ''}` : T.busy ? '<div class="small"><ui5-busy-indicator active size="S"></ui5-busy-indicator> Waiting for the answer…</div>' : '<div class="muted small">Enter the test values and choose Test. The API response is limited to 1 MB.</div>'}</div></div>`;
   }
   function readTest(T) { $$('.tIn').forEach(i => { T.vals[i.dataset.k] = i.value; }); $$('.tBody').forEach(i => { T.body[i.dataset.k] = i.value; }); const d = $('#tDest'); if (d) T.dest = d.value; const u = $('#tUrl'); if (u) T.url = u.value; }
   function wireTest(x, a) {
     if (!a || U.itab !== 'Test') return; const T = U.test[a.id];
     const au = $('#tAuth'); if (au) au.addEventListener('change', () => { readTest(T); T.auth = au.selectedOption.textContent; render(); });
-    const run = $('#tRun'); if (run) run.addEventListener('click', () => { readTest(T); T.res = runTest(x, a, T); U.prev = 'Response'; if (window.PR) PR.emit('action-test', { proj: x.id, name: x.name, spec: x.spec, set: a.set || '', method: a.method, path: a.path, code: T.res.code, dest: T.dest || '' }); render(); });
+    const run = $('#tRun'); if (run) run.addEventListener('click', () => {
+      readTest(T); const at = location.hash;
+      const fin = r => { T.busy = false; T.res = r; U.prev = 'Response'; if (window.PR) PR.emit('action-test', Object.assign({ proj: x.id, name: x.name, spec: x.spec, set: a.set || '', method: a.method, path: a.path, code: T.res.code, dest: T.dest || '' }, r.auth !== undefined ? { live: true, auth: r.auth, res: String(r.body).slice(0, 300) } : {})); if (location.hash === at) render(); };
+      const r = runTest(x, a, T); if (r && r.then) { T.busy = true; T.res = null; render(); r.then(fin); } else fin(r); });
     const cl = $('#tClear'); if (cl) cl.addEventListener('click', () => { T.vals = {}; T.body = {}; T.variant = null; render(); });
   }
   function runTest(x, a, T) {
@@ -457,6 +495,7 @@
     const body = Object.fromEntries(Object.entries(T.body).filter(([, v]) => v !== ''));
     const req = `${a.method} ${url}\n${hdrs.join('\n')}${['POST', 'PUT', 'PATCH'].includes(a.method) ? '\n\n' + JSON.stringify(body, null, 2) : ''}`;
     const sp = SPECS[a.spec]; const set = sp && a.set && sp.sets[a.set];
+    if ((sp || SPECS[x.spec] || {}).live) return callService(x, a, T, (x.settings.resPath ? '/' + x.settings.resPath.replace(/^\/|\/$/g, '') : '') + path + (qs ? '?' + qs : ''), Object.fromEntries(a.input.params.filter(p => p.in === 'header' && vals[p.key]).map(p => [p.key.toLowerCase(), vals[p.key]])), url);
     // the practice S/4HANA and SuccessFactors systems answer from their own data (js/sb-s4.js)
     if (SB.s4Run) { const r = SB.s4Run(x, a, set, vals, body, T); if (r) return Object.assign({ req, warn: '' }, r, { body: r.body !== undefined ? r.body : JSON.stringify(r.json, null, 2) }); }
     // the tutorial's mock business partner service: reads by key and lists with $filter, $orderby, $skip, $top and $inlinecount; the
@@ -511,6 +550,18 @@
     const out = (a.outputs[a.out] || { body: [] }).body; const top = Object.keys(data); const miss2 = out.filter(f => f.req && !top.includes(f.key));
     const code = a.method === 'POST' ? 201 : 200;
     return { code, text: code === 201 ? 'Created' : 'OK', req, body: JSON.stringify(data, null, 2), json: data, warn: miss2.length ? `Failed to validate received response against output schema defined in action metadata: # required key [${miss2[0].key}] not found` : '' };
+  }
+  // an action of a service on Cloud Foundry sends a real request, with the token that its destination gives the signed-in person. A promise of the test result
+  function callService(x, a, T, path, headers, url) {
+    const dst = T.sim || U.conn === 'Destination' ? sa().dests.find(d => d.name === (T.sim ? T.destName || x.dest : T.dest)) : { name: 'Manual', url: T.url, auth: 'NoAuthentication', props: [], f: {} };
+    const typed = (f, v) => (['number', 'integer'].includes(f.type) && v !== '' && !isNaN(+v) ? +v : f.type === 'boolean' ? /^true$/i.test(v) : v); const sends = ['POST', 'PUT', 'PATCH'].includes(a.method); const body = {};
+    a.input.body.forEach(f => { const v = f.static ? f.value : T.body[f.key]; if (v !== undefined && v !== '') body[f.key] = typed(f, v); });
+    const base = String((dst || {}).url || '').replace(/\/$/, ''); const req = `${a.method} ${base ? base + path : url}\n${Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\n')}${sends ? '\n\n' + JSON.stringify(body, null, 2) : ''}`;
+    const answer = (code, json, text) => ({ code, text: REASON[code] || '', req, body: json ? JSON.stringify(json, null, 2) : text || '', json: json || undefined, warn: '', auth: (dst || {}).auth || '' });
+    if (!dst) return Promise.resolve(answer(500, { error: { code: '500', message: `The destination ${T.destName || T.dest || x.dest} does not exist in the subaccount ${sa().name}.` } }));
+    return Promise.resolve(DST.send(sa(), dst, ME(), a.method, path, sends ? body : undefined, headers)).then(r => {
+      if (!r.status) return answer(500, { error: { code: '500', message: r.error } }); const json = r.body && typeof r.body === 'object' ? r.body : null; const out = (a.outputs[a.out] || { body: [] }).body; const miss = json && r.status < 300 && out.find(f => f.req && !(f.key in json));
+      return Object.assign(answer(r.status, json, String(r.body || '')), miss ? { warn: `The answer does not fit the output of the action: the mandatory field ${miss.key} is missing.` } : {}); });
   }
   function saveVariant(a, T) { readTest(T); form({ title: 'Save Test Variant', size: 'sm', fields: [{ name: 'n', label: 'Test variant name', req: true, validate: s => a.variants.some(v => v.name === s) ? 'This name exists' : '' }], submit: 'Save', onSubmit: v => { a.variants.push({ name: v.n, vals: Object.assign({}, T.vals), body: Object.assign({}, T.body), def: !a.variants.length, fav: false }); T.variant = v.n; commit('Test variant saved'); } }); }
   function manageVariants(a) {
@@ -605,8 +656,8 @@
   }
 
   SB.ACT_SPECS = SPECS;
-  /* used by Joule skills to call an action at runtime: a fake call through the action's own test logic */
-  SB.actSim = (x, a, vals, destName) => { const c = U.conn; U.conn = 'Manual'; try { return runTest(x, a, { destName, vals: Object.assign({}, vals), body: Object.fromEntries(Object.entries(vals || {}).filter(([k]) => !a.input.params.some(p => p.key === k))), url: 'https://' + String(x.dest || 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.example.com' }); } finally { U.conn = c; } };
+  /* used by Joule skills to call an action at runtime, through the action's own test logic. An action of a service on Cloud Foundry gives a promise */
+  SB.actSim = (x, a, vals, destName) => { const c = U.conn; U.conn = 'Manual'; loadSpecs(); try { return runTest(x, a, { sim: true, destName, vals: Object.assign({}, vals), body: Object.fromEntries(Object.entries(vals || {}).filter(([k]) => !a.input.params.some(p => p.key === k))), url: 'https://' + String(x.dest || 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.example.com' }); } finally { U.conn = c; } };
   SB.actMk = mkAction; SB.ACT_HUB = HUB; SB.ACT_UCL = UCL; SB.actOps = opsOf; SB.actEnsure = () => { SB.ensure(); ensure(); };
   SB.pages.actions = ctx => { SB.ensure(); ensure(); const id = ctx.parts[1]; return id ? editor(id) : listPage('actions'); };
   SB.pages.action = ctx => { go(H('actions/' + (ctx.parts[1] || ''))); return { full: true, html: '' }; };

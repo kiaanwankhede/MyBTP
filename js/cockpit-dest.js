@@ -86,8 +86,12 @@
   }
 
   /* ---------- check connection (SAP Help: Check the Availability of a Destination) ---------- */
+  const HTTP = { 200: 'OK', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' };
   function checkConn(sa, d) {
     const host = (() => { try { return new URL(d.url).hostname; } catch (e) { return ''; } })();
+    // an app of this account on Cloud Foundry is really called, without a token: every status below 500 counts as reached, also 401 and 404
+    const app = d.type === 'HTTP' && (d.proxy || 'Internet') === 'Internet' && window.DST && DST.app(d); const none = !app && d.type === 'HTTP' && /^acme-learning[\w-]*\.cfapps\./.test(host);
+    if (app || none) { const u = new URL(d.url); (app ? BAS.cfRequest(app, 'GET', u.pathname + u.search, undefined, {}) : Promise.resolve({ status: 404 })).then(r => checkDone(sa, d, r.status < 500, r.status < 500 ? `Connection to "${d.name}" established. Response returned: "${r.status}: ${HTTP[r.status] || ''}"` : `Failed to reach the target: the system returned "${r.status}: ${HTTP[r.status] || ''}".`, r.status)); return; }
     let ok, msg;
     if (d.type !== 'HTTP') { ok = false; msg = 'The connection check is available for HTTP destinations only.'; }
     else if (d.proxy === 'PrivateLink') { ok = false; msg = 'The connection check is supported for destinations with proxy type Internet and OnPremise only.'; }
@@ -100,7 +104,10 @@
         else { ok = true; msg = `Connection to "${d.name}" established. Response returned: "200: OK"`; } } }
     if (ok && /OAuth2ClientCredentials/.test(d.auth || '') && Object.entries(d.f || {}).some(([k, v]) => /^(clientId|clientSecret|tokenServiceURL)$/.test(k) && /<[^>]+>|^\s*$/.test(String(v)))) { ok = false; msg = 'Failed to fetch an OAuth token: the client ID, client secret or token service URL still contains a placeholder (<...>). Fill in the values from the service key.'; }
     if (ok && (d.props || []).some(p => /^(bucket|region|username)$/.test(p.k) && /<[^>]+>/.test(p.v))) { ok = false; msg = 'An additional property still contains a placeholder (<...>). Fill in the values from the service key.'; }
-    if (window.PR) PR.emit('dest-check', { sa: sa.id, name: d.name, ok });
+    checkDone(sa, d, ok, msg);
+  }
+  function checkDone(sa, d, ok, msg, st) {
+    if (window.PR) PR.emit('dest-check', Object.assign({ sa: sa.id, name: d.name, ok }, st ? { st } : {}));
     const o = infoDlg('Check Connection', `<div class="ds-chk ${ok ? 'ok' : 'err'}"><ui5-icon name="${ok ? 'sys-enter-2' : 'error'}"></ui5-icon><span>${esc(msg)}</span></div>${!ok && d.proxy === 'OnPremise' && d.type === 'HTTP' ? `<p class="small muted">Possible reasons: no Cloud Connector${d.loc ? ` with Location ID "${esc(d.loc)}"` : ''} is connected to the subaccount, the virtual host is not mapped, or the back end returns a server error. Check Connectivity &gt; Cloud Connectors.</p>` : ''}`, 'sm');
     o?.querySelector('ui5-dialog')?.setAttribute('state', ok ? 'Positive' : 'Negative');
   }

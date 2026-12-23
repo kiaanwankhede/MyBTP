@@ -71,7 +71,7 @@
       const idp = ed.getElementsByTagNameNS('*', 'IDPSSODescriptor')[0]; if (!idp) return { err: 'The metadata contains no IDPSSODescriptor: it is not identity provider metadata.' };
       const ent = ed.getAttribute('entityID') || ''; const host = (() => { try { return new URL(ent).host; } catch (e) { return ent; } })();
       const svc = tag => [...idp.getElementsByTagNameNS('*', tag)].map(e => ({ binding: (e.getAttribute('Binding') || '').split(':').pop(), url: e.getAttribute('Location') }));
-      return { entity: ent, host, subject: `CN=${host}`, issuer: `CN=${host}`, sso: svc('SingleSignOnService'), slo: svc('SingleLogoutService'), cert: !!idp.getElementsByTagNameNS('*', 'X509Certificate')[0] };
+      return { entity: ent, host, subject: `CN=${host}`, issuer: `CN=${host}`, sso: svc('SingleSignOnService'), slo: svc('SingleLogoutService'), cert: ((idp.getElementsByTagNameNS('*', 'X509Certificate')[0] || {}).textContent || '').replace(/-----[A-Z ]+-----|\s/g, '') };
     } catch (e) { return { err: 'The metadata could not be parsed.' }; }
   }
   function newSaml(sa) {
@@ -100,18 +100,28 @@
     bar.querySelector('#trSample').addEventListener('click', () => { area.value = sampleMeta((tenants()[0] || { host: 'acme.accounts.example.com' }).host); f.values.meta = area.value; parse(); });
   }
 
-  function downloadMeta(sa) {
-    const host = `${sa.subdomain}.authentication.${sa.region}.hana.ondemand.com`;
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="${sa.subdomain}.aws-live-${sa.region}">
+  /* ---------- the subaccount as a SAML service provider: Download SAML Metadata and https://<subdomain>.authentication.<region>…/saml/metadata ---------- */
+  C.uaaHost = sa => `${sa.subdomain}.authentication.${sa.region}.hana.ondemand.com`;
+  C.samlAlias = sa => `${sa.subdomain}.aws-live-${sa.region}`; // also the entity ID, and so the audience of an assertion for this subaccount
+  C.samlMeta = sa => {
+    const host = C.uaaHost(sa); const al = C.samlAlias(sa);
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" entityID="${al}">
   <md:SPSSODescriptor AuthnRequestsSigned="true" WantAssertionsSigned="true" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+    <md:KeyDescriptor use="signing"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>${C.certText(`${sa.saId || sa.id}|uaa`)}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>
     <md:NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</md:NameIDFormat>
-    <md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://${host}/saml/SSO/alias/${sa.subdomain}.aws-live-${sa.region}" index="0" isDefault="true"/>
-    <md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://${host}/saml/SingleLogout/alias/${sa.subdomain}.aws-live-${sa.region}"/>
+    <md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://${host}/saml/SSO/alias/${al}" index="0" isDefault="true"/>
+    <md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:URI" Location="https://${host}/oauth/token/alias/${al}" index="1"/>
+    <md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://${host}/saml/SingleLogout/alias/${al}"/>
   </md:SPSSODescriptor>
 </md:EntityDescriptor>
 `;
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([xml], { type: 'application/xml' })); a.download = `saml-${sa.subdomain}-sp.xml`; document.body.appendChild(a); a.click(); a.remove();
+  };
+  // the subaccount whose XSUAA answers at this host; the answer of its metadata address, or null for every other address
+  C.saOfUaa = host => S.subaccounts.find(sa => C.uaaHost(sa) === String(host).toLowerCase()) || null;
+  C.samlAt = (host, path) => { if (!/^\/saml\/metadata\/?$/.test(path)) return null; const sa = C.saOfUaa(host); return sa ? { status: 200, headers: { 'content-type': 'application/xml; charset=utf-8' }, body: C.samlMeta(sa) } : null; };
+  function downloadMeta(sa) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([C.samlMeta(sa)], { type: 'application/xml' })); a.download = `saml-${sa.subdomain}-sp.xml`; document.body.appendChild(a); a.click(); a.remove();
     toast(`saml-${sa.subdomain}-sp.xml downloaded. Import it in your identity provider to register the subaccount.`);
   }
 
@@ -172,7 +182,7 @@
     const sw = (k, on, dis) => `<ui5-switch data-k="${k}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}></ui5-switch>`;
     const val = (k, v, editable = true) => ed && editable ? (k === 'status' ? `<ui5-select data-k="status"><ui5-option value="Active" ${ed.status === 'Active' ? 'selected' : ''}>Active</ui5-option><ui5-option value="Inactive" ${ed.status !== 'Active' ? 'selected' : ''}>Inactive</ui5-option></ui5-select>` : typeof v === 'boolean' ? sw(k, ed[k]) : `<ui5-input data-k="${k}" value="${esc(ed[k] || '')}"></ui5-input>`)
       : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : k === 'status' ? status(t) : (v ? esc(v) : '<span class="muted">-</span>');
-    const saml = t.saml ? `<div class="ds-card"><h4>SAML 2.0 Metadata</h4>${kv('Entity ID', esc(t.saml.entity))}${kv('Subject', esc(t.saml.subject))}${kv('Issuer', esc(t.saml.issuer))}${kv('Single Sign-On URLs', t.saml.sso.map(s => `${esc(s.url)} <span class="muted small">(${esc(s.binding)})</span>`).join('<br>'))}${kv('Single Logout URLs', t.saml.slo.map(s => `${esc(s.url)} <span class="muted small">(${esc(s.binding)})</span>`).join('<br>') || '-')}</div>` : '';
+    const saml = t.saml ? `<div class="ds-card"><h4>SAML 2.0 Metadata</h4>${kv('Entity ID', esc(t.saml.entity))}${kv('Subject', esc(t.saml.subject))}${kv('Issuer', esc(t.saml.issuer))}${kv('Single Sign-On URLs', t.saml.sso.map(s => `${esc(s.url)} <span class="muted small">(${esc(s.binding)})</span>`).join('<br>'))}${kv('Single Logout URLs', t.saml.slo.map(s => `${esc(s.url)} <span class="muted small">(${esc(s.binding)})</span>`).join('<br>') || '-')}${ed ? kv('New Metadata', '<ui5-textarea data-k="meta" id="trNewMeta" rows="5" placeholder="Paste metadata here only if the identity provider has a new certificate or new addresses"></ui5-textarea>') : ''}</div>` : '';
     const acts = ed ? `<ui5-button design="Emphasized" id="trSave" data-cb="${cb(() => save1(sa, t))}">Save</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { U.edit = null; render(); })}">Cancel</ui5-button>`
       : `<ui5-button design="Emphasized" id="trEdit" data-cb="${cb(() => { U.edit = { ...t }; render(); })}">Edit</ui5-button>${!isDef && t.protocol === 'OpenID Connect' ? `<ui5-button id="trRefresh" data-cb="${cb(() => refresh(sa, t))}">Refresh</ui5-button><ui5-button id="trSwitch" data-cb="${cb(() => switchTenant(sa, t))}">Switch Tenant</ui5-button>` : ''}<ui5-button id="trDelete" ${isDef ? 'disabled tooltip="The default identity provider cannot be deleted"' : ''} data-cb="${cb(() => delTrust(sa, t))}">Delete</ui5-button>`;
     return head(`${esc(t.name)}`, acts, `<span class="tr-hsub">Trust Configuration · ${isDef ? 'Default' : 'Custom Identity Provider for Applications'} · <a href="${H(sa)}">Back to list</a></span>`)
@@ -187,6 +197,7 @@
     if (t.origin === 'sap.default' && e.status !== 'Active' && !custom(sa).some(x => x.status === 'Active')) return toast('To deactivate the default identity provider, at least one active custom trust configuration for application users is needed.');
     if (e.status !== 'Active' && !others.length) return toast('At least one trust configuration must stay active.');
     if (!String(e.name || '').trim()) return toast('Enter a name');
+    if (t.saml && String(e.meta || '').trim()) { const p = parseMeta(e.meta); if (p.err) return toast(p.err); t.saml = p; t.tenant = p.host; }
     if (e.cli) list(sa).forEach(x => { x.cli = false; });
     Object.assign(t, { status: e.status, name: e.name, desc: e.desc, link: e.link, logon: e.logon, shadow: e.shadow, cli: e.cli });
     U.edit = null; commit('Trust configuration saved');
