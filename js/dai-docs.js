@@ -175,9 +175,10 @@
       const push = (x, li) => { if (!x.box || x.value === '' || x.value == null) return; const b = DAI.band(x.conf); boxes.push(`<div class="dai-bb" data-f="${esc(x.fid)}" data-li="${li == null ? '' : li}" style="left:${x.box[0] * s}px;top:${x.box[1] * s}px;width:${x.box[2] * s}px;height:${x.box[3] * s}px;border-color:${DAI.bandColor(b)}"><span class="dai-bbt">${esc(x.label || x.name)}${li != null ? ' (Line Item ' + (li + 1) + ')' : ''}</span></div>`); };
       res.header.forEach(x => push(x)); res.lines.forEach((l, i) => l.forEach(x => push(x, i)));
     }
-    const txt = d.blocks.map((b, i) => `<span class="dai-w ${b.b ? 'b' : ''}" data-i="${i}" style="left:${b.x * s}px;top:${(b.y - b.fs * 0.85) * s}px;font-size:${b.fs * s}px">${esc(b.t)}</span>`).join('');
+    const txt = d.blocks.map((b, i) => `<span class="dai-w ${b.b ? 'b' : ''}" data-i="${i}" style="left:${b.x * s}px;top:${(b.y - b.fs * 0.85) * s}px;font-size:${b.fs * s}px${b.c ? ';color:' + b.c : ''}">${esc(b.t)}</span>`).join('');
+    const fills = (d.fills || []).map(f => `<i class="dai-fl" style="left:${f[0] * s}px;top:${f[1] * s}px;width:${f[2] * s}px;height:${f[3] * s}px;background:${f[4]}"></i>`).join('');
     const rules = d.rules.map(r => r[1] === r[3] ? `<i class="dai-rl" style="left:${r[0] * s}px;top:${r[1] * s}px;width:${(r[2] - r[0]) * s}px;height:1px"></i>` : `<i class="dai-rl" style="left:${r[0] * s}px;top:${r[1] * s}px;width:1px;height:${(r[3] - r[1]) * s}px"></i>`).join('');
-    return `<div class="dai-page" id="${o.id || 'daiPage'}" style="width:${612 * s}px;height:${792 * s}px">${rules}${txt}${boxes.join('')}<div class="dai-draw" id="daiDraw"></div></div>`;
+    return `<div class="dai-page" id="${o.id || 'daiPage'}" style="width:${612 * s}px;height:${792 * s}px">${fills}${rules}${txt}${boxes.join('')}<div class="dai-draw" id="daiDraw"></div></div>`;
   };
 
   /* ---------- details ---------- */

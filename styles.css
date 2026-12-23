@@ -3697,6 +3697,8 @@ body[data-shell=dai] .main{background:#e7e9eb;padding:0;overflow:hidden}
 .dai-page.cross{cursor:crosshair}
 .dai-w{position:absolute;white-space:pre;line-height:1.15}.dai-w.b{font-weight:700}
 .dai-rl{position:absolute;background:#9aa4ad}
+.dai-fl{position:absolute}
+.dai-why{border-collapse:collapse;width:100%;font-size:.8125rem;margin:.5rem 0}.dai-why th{text-align:left;font-weight:600;border-bottom:1px solid var(--line,#d9d9d9);padding:.3rem .5rem .3rem 0}.dai-why td{vertical-align:top;border-bottom:1px solid #eee;padding:.3rem .5rem .3rem 0}.dai-why tr.on td{font-weight:600}
 .dai-bb{position:absolute;border:1.5px solid;border-radius:1px;cursor:pointer}.dai-bb:hover,.dai-bb.hl{background:rgba(0,100,217,.12);outline:2px solid #0064d9}
 .dai-bbt{display:none;position:absolute;left:0;top:-1.5rem;background:#354a5f;color:#fff;font-size:.75rem;padding:.125rem .375rem;border-radius:.25rem;white-space:nowrap;z-index:3;font-family:var(--sapFontFamily)}
 .dai-bb:hover .dai-bbt{display:block}

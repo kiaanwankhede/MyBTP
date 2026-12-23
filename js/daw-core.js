@@ -101,14 +101,10 @@
   DAW.stHtml = k => { const s = DAW.STATUS[k] || [k, 'None']; const c = { Critical: 'warn', Positive: 'ok', Negative: 'err', Information: 'info', None: '' }[s[1]]; return `<span class="daw-st ${c}">${esc(s[0])}</span>`; };
 
   /* ---------- extraction engine ---------- */
-  const words = s => String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 1);
+  // generative AI: the same practice model as in the basic UI; the instruction of the field is part of its prompt
   function aiHit(doc, f, li, instr) {
-    const want = new Set(words(f.name + ' ' + f.label + ' ' + (f.desc || '') + ' ' + (instr || '')));
-    let best = null;
-    doc.blocks.forEach((b, i) => { if (!b.lbl || (li != null ? b.li !== li : b.li != null)) return; const have = words(b.lbl); const hit = have.filter(w => want.has(w)).length; if (!hit) return; const sc = hit / Math.max(have.length, 1) + hit * 0.2; if (!best || sc > best.sc) best = { sc, i }; });
-    if (!best) return null;
-    const lb = doc.blocks[best.i]; const idx = doc.blocks.map((b, i) => i).filter(i => doc.blocks[i].lbl === lb.lbl && doc.blocks[i].k === lb.k && (li != null ? doc.blocks[i].li === li : doc.blocks[i].li == null));
-    return { v: idx.map(i => doc.blocks[i].t).join(' ').replace(/,$/, ''), c: Math.min(0.96, 0.55 + best.sc * 0.3), box: DAI.union(idx.map(i => DAI.brect(doc.blocks[i]))) };
+    const g = DAI.gen.field(doc, { name: f.name, label: f.label, desc: [f.desc, instr].filter(Boolean).join('. '), type: f.type }, li, '');
+    return g ? { v: g.value, c: g.conf, box: g.idx.length ? DAI.union(g.idx.map(i => DAI.brect(doc.blocks[i]))) : null } : null;
   }
   const KIND_WORDS = { invoice: ['invoice', 'rechnung'], 'purchase order': ['purchase order', 'order'], 'payment advice': ['payment advice', 'remittance'], 'delivery note': ['delivery note', 'delivery'] };
   // a field whose prompt asks for "true"/"false" classifies the document (see "Configure a Schema for Classifying Documents by Type")

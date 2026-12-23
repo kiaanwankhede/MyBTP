@@ -124,9 +124,12 @@
 
   function layout() {
     const L = { blocks: [], rules: [], fmap: {}, lmap: [] };
+    // k: name of the place on the page, lbl: the label printed next to the text, m and nr: what the text is about (words of
+    // DAI.gen) when the label alone does not say it, gt: the heading a table row belongs to, c: colour
     const add = (x, y, t, o = {}) => {
       const fs = o.fs || 9; t = String(t); if (o.al === 'r') x -= W(t, fs, o.b);
       const b = { x: Math.round(x * 10) / 10, y, t, fs, b: !!o.b, k: o.k || '', lbl: o.lbl || '', g: o.g || '' };
+      ['m', 'nr', 'gt', 'c'].forEach(z => { if (o[z]) b[z] = o[z]; });
       L.blocks.push(b); const i = L.blocks.length - 1;
       [].concat(o.f || []).forEach(f => (L.fmap[f] = L.fmap[f] || []).push(i));
       if (o.li != null) { const m = L.lmap[o.li] = L.lmap[o.li] || {}; [].concat(o.lf || []).forEach(f => (m[f] = m[f] || []).push(i)); b.li = o.li; }
@@ -135,8 +138,10 @@
     // a line made of pieces, each piece can belong to fields
     const row = (x, y, pieces, o = {}) => { let cx = x; pieces.forEach(([t, f, k]) => { if (t === '' || t == null) return; add(cx, y, t, Object.assign({}, o, { f: (o.f ? [].concat(o.f) : []).concat(f || []), k: k || o.k })); cx += W(t + ' ', o.fs || 9, o.b); }); };
     const rule = (x1, y1, x2, y2) => L.rules.push([x1, y1, x2, y2]);
-    return { L, add, row, rule };
+    const fill = (x, y, w, h, c) => (L.fills = L.fills || []).push([x, y, w, h, c]);
+    return { L, add, row, rule, fill };
   }
+  DAI.layout = layout;
   function addrRows(row, x, y, p, pre, o) {
     const lines = [];
     if (p.extra) lines.push([[p.extra, [pre + 'ExtraAddressPart', pre + 'Address'], pre + '.extra']]);
@@ -147,11 +152,12 @@
     return y + lines.length * 13;
   }
   DAI.genDoc = (type, name) => {
+    const own = DAI.sampleOf && DAI.sampleOf(name); if (own) return own; // the documents of the Practice challenges (dai-samples.js)
     const r = rng(type + '|' + name);
     const { L, add, row, rule } = layout();
     // sample-invoice-abc.pdf: the invoice of SAP's tutorial series on SAP Build Process Automation (ABC Communication, 174221, 220.00)
-    const ABC = /invoice-abc\b/.test(name);
-    const sup = ABC ? ABC_SUP : /invoice-1\b|invoice_1\b/.test(name) ? SUPPLIERS[0] : pick(r, SUPPLIERS); const buy = /invoice-1\b/.test(name) ? BUYERS[0] : /^dox-sample-invoice-2\b/.test(name) ? BUYERS[1] : pick(r, BUYERS);
+    const ABC = /invoice-abc\b/.test(name); const GENAI = /invoice-genai\b/.test(name); // sample-invoice-genai.pdf has a source number, like the one of SAP's tutorial
+    const sup = ABC ? ABC_SUP : GENAI || /invoice-1\b|invoice_1\b/.test(name) ? SUPPLIERS[0] : pick(r, SUPPLIERS); const buy = /invoice-1\b/.test(name) ? BUYERS[0] : /^dox-sample-invoice-2\b/.test(name) ? BUYERS[1] : pick(r, BUYERS);
     const base = new Date(Date.UTC(2025 + Math.floor(r() * 2), Math.floor(r() * 12), 13 + Math.floor(r() * 15)));
     const T = { h: {}, l: [] }; const style = sup.style;
     const lineCount = 1 + Math.floor(r() * 4);
@@ -184,6 +190,7 @@
         : [['Invoice Number', no, 'documentNumber', 'no'], ['Order Number', po, 'purchaseOrderNumber', 'po'], ['Invoice Date', dfmt(d), 'documentDate', 'date'], ['Due Date', dfmt(due), 'dueDate', 'due'], ['Total Due', money(gross, sup), 'grossAmount', 'total']];
       rows.forEach(([l, v, f, k], i) => { const yy = by + i * 20; rule(bx, yy - 4, bx + 234, yy - 4); add(bx + 6, yy + 8, l, { fs: 10, b: i === 4, k: 'lab.' + k }); add(bx + 118, yy + 8, v, { fs: 10, b: i === 4, f: i === 4 ? [] : [f], k: 'box.' + k, lbl: l }); });
       rule(bx, by + 96, bx + 234, by + 96); rule(bx, by - 4, bx, by + 96); rule(bx + 112, by - 4, bx + 112, by + 96); rule(bx + 234, by - 4, bx + 234, by + 96);
+      if (GENAI) { add(bx + 6, by + 112, 'Source No.', { fs: 9, k: 'lab.src' }); add(bx + 118, by + 112, 'S-20417', { fs: 9, k: 'src', lbl: 'Source No.' }); }
       // receiver
       const ty = style === 2 ? 250 : style === 1 ? 300 : 312; const tx = 48;
       add(tx, ty, style === 1 ? 'Rechnungsempfänger:' : 'To:', { fs: 10, b: true, k: 'lab.to' });
@@ -307,53 +314,45 @@
   DAI.norm = (v, type) => {
     v = String(v ?? '').trim(); if (!v) return '';
     if (type === 'date') { const m = v.match(/^(\d{2})\.(\d{2})\.(\d{4})$/); if (m) return `${m[3]}-${m[2]}-${m[1]}`; const zh = v.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日$/); if (zh) return `${zh[1]}-${zh[2].padStart(2, '0')}-${zh[3].padStart(2, '0')}`; const t = Date.parse(v + (/\d{4}-\d{2}-\d{2}/.test(v) ? '' : ' UTC')); return isNaN(t) ? v : new Date(t).toISOString().slice(0, 10); }
-    if (type === 'number') { let s = v.replace(/[^\d,.\-]/g, ''); if (/,\d{2}$/.test(s) && !/\.\d{2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); const n = parseFloat(s); return isNaN(n) ? '' : String(n); }
+    if (type === 'number') { let s = v.replace(/[^\d,.\-]/g, ''); if (/,\d{1,2}$/.test(s) && !/\.\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); const n = parseFloat(s); return isNaN(n) ? '' : String(n); }
     if (type === 'currency') { const m = v.match(/\b[A-Z]{3}\b/); if (m) return m[0]; const k = Object.keys(CUR).sort((a, b) => b.length - a.length).find(s => v.includes(s)); return k ? CUR[k] : v.slice(0, 3).toUpperCase(); }
     if (type === 'country/region') return COUNTRY[v] || (/^[A-Z]{2}$/.test(v) ? v : v.slice(0, 2).toUpperCase());
     return v;
   };
 
   /* ---------- extraction ---------- */
-  const words = s => String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 1 && !['no', 'the', 'of', 'and', 'id'].includes(w) || w === 'id');
-  // generative AI: find the value whose printed label best matches the field name, label and description (the description acts as the prompt)
-  function genAI(doc, f, li) {
-    const want = new Set(words(f.name + ' ' + f.label + ' ' + f.desc)); if (!want.size) return null;
-    let best = null;
-    doc.blocks.forEach((b, i) => { if (!b.lbl || (li != null ? b.li !== li : b.li != null)) return; const have = words(b.lbl); const hit = have.filter(w => want.has(w)).length; if (!hit) return; const sc = hit / Math.max(have.length, 1) + hit * 0.2; if (!best || sc > best.sc) best = { sc, i }; });
-    if (!best) return null;
-    const lbl = doc.blocks[best.i].lbl; const idx = doc.blocks.map((b, i) => i).filter(i => doc.blocks[i].lbl === lbl && (li != null ? doc.blocks[i].li === li : doc.blocks[i].li == null) && doc.blocks[i].k === doc.blocks[best.i].k);
-    return { idx, conf: Math.min(0.97, 0.55 + best.sc * 0.3) };
-  }
   const bySlot = (doc, k, li) => doc.blocks.map((b, i) => i).filter(i => doc.blocks[i].k === k && (li != null ? doc.blocks[i].li === li : doc.blocks[i].li == null));
   DAI.blocksIn = (doc, rect) => doc.blocks.map((b, i) => i).filter(i => { const r = DAI.brect(doc.blocks[i]); return r[0] < rect[0] + rect[2] && r[0] + r[2] > rect[0] && r[1] < rect[1] + rect[3] && r[1] + r[3] > rect[1]; });
   const valOf = (doc, idx, type) => DAI.norm(idx.map(i => doc.blocks[i].t).join(' ').replace(/,$/, ''), type);
   const conf = (r, q) => { const x = r(); return q === 'low' ? 0.2 + x * 0.3 : x < 0.72 ? 0.8 + r() * 0.19 : x < 0.9 ? 0.52 + r() * 0.27 : 0.25 + r() * 0.25; };
+  const KEYF = /^(?:documentNumber|documentDate|senderName|receiverName|grossAmount|netAmount|currencyCode|purchaseOrderNumber|description|quantity|unitPrice|materialNumber)$/;
   DAI.extract = (d) => {
     const sch = DAI.schema(d.schema); const ver = DAI.ver(sch, d.ver); const tpl = d.tpl ? DAI.template(d.tpl) : null;
-    const r = rng(d.id + d.name); const prem = DAI.premium(); const learn = ((DAI.store().learn || {})[d.schema]) || {}; const only = d.fields ? new Set(d.fields) : null;
+    const prem = DAI.premium(); const learn = ((DAI.store().learn || {})[d.schema]) || {}; const only = d.fields ? new Set(d.fields) : null;
+    const boxOf = idx => idx.length ? union(idx.map(i => DAI.brect(d.blocks[i]))) : null; const textOf = idx => idx.map(i => d.blocks[i].t).join(' ').replace(/,$/, '');
+    // m: how the value was found (tpl template, fix fixed value, il instant learning, ml default extractor, ai generative AI); the same file always gives the same results
     const one = (f, li) => {
-      const t = tpl && tpl.fields[f.id] || {}; const method = t.method || 'Template with AI';
-      if (t.fixed) return { value: t.fixed, conf: 1, box: null };
-      const viaTpl = () => { const k = tpl && tpl.anchors && tpl.anchors[f.name + (li != null ? '#l' : '')]; if (!k) return null; const idx = bySlot(d, k, li); return idx.length ? { value: valOf(d, idx, f.type), conf: 0.9 + r() * 0.09, box: union(idx.map(i => DAI.brect(d.blocks[i]))) } : null; };
+      const r = rng([d.name, f.name, li == null ? '' : li].join('|')); const t = tpl && tpl.fields[f.id] || {}; const method = t.method || 'Template with AI';
+      if (t.fixed) return { value: t.fixed, conf: 1, box: null, m: 'fix' };
+      const viaTpl = () => { const k = tpl && tpl.anchors && tpl.anchors[f.name + (li != null ? '#l' : '')]; if (!k) return null; const idx = bySlot(d, k, li); return idx.length ? { value: valOf(d, idx, f.type), raw: textOf(idx), conf: 0.9 + r() * 0.09, box: boxOf(idx), m: 'tpl' } : null; };
       const viaAI = () => {
-        const lk = learn[f.name + (li != null ? '#l' : '')]; if (lk && f.setup === 'auto') { const idx = bySlot(d, lk, li); if (idx.length) return { value: valOf(d, idx, f.type), conf: 0.93 + r() * 0.06, box: union(idx.map(i => DAI.brect(d.blocks[i]))) }; }
+        const lk = learn[f.name + (li != null ? '#l' : '')]; if (lk && f.setup === 'auto') { const idx = bySlot(d, lk, li); if (idx.length) return { value: valOf(d, idx, f.type), raw: textOf(idx), conf: 0.93 + r() * 0.06, box: boxOf(idx), m: 'il' }; }
         if (f.setup !== 'auto') return null;
         if (f.ext && d.type !== 'custom') {
           const tv = li != null ? (d.truth.l[li] || {})[f.ext] : d.truth.h[f.ext];
-          if (!tv || r() < 0.06) return null;
+          // now and then a less important value is overlooked
+          if (!tv || (!KEYF.test(f.ext) && !d.form && r() < 0.05)) return null;
           const idx = li != null ? ((d.lmap[li] || {})[f.ext] || []) : (d.fmap[f.ext] || []);
-          return { value: DAI.norm(tv, f.type), conf: conf(r), box: idx.length ? union(idx.map(i => DAI.brect(d.blocks[i]))) : null };
+          return { value: DAI.norm(tv, f.type), raw: idx.length ? textOf(idx) : tv, conf: conf(r), box: boxOf(idx), m: 'ml' };
         }
         if (!prem) return null; // generative AI needs the premium or embedded edition
-        if (f.type === 'list of values') { const txt = d.blocks.map(b => b.t).join(' ').toLowerCase(); const hit = (f.lov || []).find(x => txt.includes(String(x.v).toLowerCase().replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()) || txt.includes(String(x.v).toLowerCase())); const title = d.blocks.find(b => b.k === 'title'); const guess = hit || (f.lov || []).find(x => title && words(title.t).some(w => words(x.v).includes(w))); return guess ? { value: guess.v, conf: 0.7 + r() * 0.25, box: null } : null; }
-        const g = genAI(d, f, li); if (!g) return null;
-        return { value: valOf(d, g.idx, f.type), conf: g.conf, box: union(g.idx.map(i => DAI.brect(d.blocks[i]))) };
+        const g = DAI.gen.field(d, f, li, sch.desc); return g ? { value: g.value, raw: g.raw, conf: g.conf, box: boxOf(g.idx), m: 'ai' } : null;
       };
       if (method === 'AI Only') return viaAI();
       if (method === 'Template Only') return viaTpl();
       return viaTpl() || viaAI();
     };
-    const pack = (f, res) => ({ fid: f.id, name: f.name, label: f.label, type: f.type, value: res ? res.value : '', conf: res && res.value !== '' ? Math.round(res.conf * 100) / 100 : 0, box: res ? res.box : null, cat: f.cat || '' });
+    const pack = (f, res) => Object.assign({ fid: f.id, name: f.name, label: f.label, type: f.type, value: res ? res.value : '', conf: res && res.value !== '' ? Math.round(res.conf * 100) / 100 : 0, box: res ? res.box : null, cat: f.cat || '' }, res && res.m ? { m: res.m } : {}, res && res.raw && String(res.raw) !== String(res.value) ? { raw: String(res.raw) } : {});
     const header = (ver ? ver.header : []).filter(f => !only || only.has(f.id)).map(f => pack(f, one(f)));
     const n = d.type === 'custom' ? (ver && ver.line.length ? d.truth.l.length : 0) : d.truth.l.length;
     const lf = (ver ? ver.line : []).filter(f => !only || only.has(f.id)); const lines = []; for (let i = 0; i < n; i++) lines.push(lf.map(f => pack(f, one(f, i))));
@@ -386,16 +385,23 @@
 
   /* ---------- downloads: CSV/JSON/TXT, a small PDF writer and a store-only ZIP writer and reader ---------- */
   DAI.download = (name, data, mime) => { const blob = data instanceof Blob ? data : new Blob([data], { type: mime || 'application/octet-stream' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); };
+  const MARK = 'mybtp-document:';
   DAI.pdf = d => {
-    const pe = s => String(s).replace(/[\\()]/g, m => '\\' + m).replace(/[^\x20-\x7e]/g, c => ({ 'ß': 'ss', 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'Ä': 'Ae', 'Ö': 'Oe', 'Ü': 'Ue', '€': 'EUR', '·': '-' }[c] || '?'));
-    const ops = d.blocks.map(b => `BT /${b.b ? 'F2' : 'F1'} ${b.fs} Tf ${b.x} ${792 - b.y} Td (${pe(b.t)}) Tj ET`).concat(d.rules.map(r => `${r[0]} ${792 - r[1]} m ${r[2]} ${792 - r[3]} l S`)).join('\n');
+    // the standard fonts know the characters of Windows code page 1252; they are written as octal codes, so the file stays ASCII
+    const WIN = { '€': 128, '…': 133, '‘': 145, '’': 146, '“': 147, '”': 148, '•': 149, '–': 150, '—': 151 };
+    const pe = s => String(s).replace(/[\\()]/g, m => '\\' + m).replace(/[^\x20-\x7e]/g, c => { const n = WIN[c] || (c.charCodeAt(0) > 159 && c.charCodeAt(0) < 256 ? c.charCodeAt(0) : 0); return n ? '\\' + n.toString(8) : '?'; });
+    const rgb = c => { const h = String(c || '#000000').replace('#', ''); const x = h.length === 3 ? h.replace(/./g, z => z + z) : h; return [0, 2, 4].map(i => Math.round(parseInt(x.slice(i, i + 2), 16) / 2.55) / 100).join(' '); };
+    const ops = (d.fills || []).map(f => `${rgb(f[4])} rg ${f[0]} ${792 - f[1] - f[3]} ${f[2]} ${f[3]} re f`).concat(d.blocks.map(b => `${rgb(b.c)} rg BT /${b.b ? 'F2' : 'F1'} ${b.fs} Tf ${b.x} ${792 - b.y} Td (${pe(b.t)}) Tj ET`), '0.5 w 0.6 G', d.rules.map(r => `${r[0]} ${792 - r[1]} m ${r[2]} ${792 - r[3]} l S`)).join('\n');
     const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>', `<< /Length ${ops.length} >>\nstream\n${ops}\nendstream`];
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>', `<< /Length ${ops.length} >>\nstream\n${ops}\nendstream`,
+      `<< /Producer (MyBTP practice) /Subject (${MARK}${pe(d.file || d.name || '')}) >>`];
     let out = '%PDF-1.4\n'; const off = [];
     objs.forEach((o, i) => { off.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
-    const x = out.length; out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + off.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
+    const x = out.length; out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + off.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${objs.length} 0 R >>\nstartxref\n${x}\n%%EOF`;
     return new Blob([out], { type: 'application/pdf' });
   };
+  // a practice document carries its first file name, so a renamed file still shows the right page: resolves to the name or ''
+  DAI.fileMark = async file => { if (!file || !file.slice || file.size > 300000) return ''; try { const t = await file.text(); const at = t.lastIndexOf(MARK); return at < 0 ? '' : t.slice(at + MARK.length, t.indexOf(')', at)); } catch (e) { return ''; } };
   const CRC = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ c >>> 1 : c >>> 1; t[n] = c >>> 0; } return t; })();
   const crc32 = u => { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 0xFF] ^ c >>> 8; return (c ^ 0xFFFFFFFF) >>> 0; };
   DAI.zip = async files => {
