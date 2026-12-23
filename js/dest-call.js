@@ -38,7 +38,7 @@
       case 'OAuth2UserTokenExchange': case 'OAuth2JWTBearer': return person ? bearer(d, XSUAA.exchange(sa, person, tokenUrl(d), basic)) : { st: 0, err: `The destination ${d.name} needs a signed-in person.` };
       case 'OAuth2SAMLBearerAssertion': {
         if (!person) return { st: 0, err: `The destination ${d.name} needs a signed-in person.` }; const T = Cockpit.destTrust(sa); if (!T || !T.active) return { st: 0, err: `Subaccount ${sa.name} has no trust certificate, so no assertion can be signed. Generate it in Connectivity › Destination Trust.` };
-        return bearer(d, XSUAA.saml({ issuer: Cockpit.dtEntity(sa), cert: Cockpit.dtCert(sa, T.active), user: person, audience: val(d, 'audience') }, val(d, 'tokenServiceURL'), `${val(d, 'tokenServiceUser')}:${val(d, 'tokenServicePassword')}`));
+        return bearer(d, XSUAA.saml({ issuer: Cockpit.dtEntity(sa), cert: Cockpit.dtCert(sa, T.active), until: T.active.to, user: person, audience: val(d, 'audience') }, val(d, 'tokenServiceURL'), `${val(d, 'tokenServiceUser')}:${val(d, 'tokenServicePassword')}`));
       }
       default: return { st: 0, err: `The authentication type ${d.auth} of the destination ${d.name} cannot be used for this call.` };
     }

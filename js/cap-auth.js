@@ -149,7 +149,7 @@
     let origin = ''; try { origin = JSON.parse(form.login_hint || '{}').origin || ''; } catch (e) { return refuse(400, 'invalid_request', 'login_hint is not valid JSON'); } // which identity provider knows the person
     const u = X.userOf(hit.sa, form.username || '', origin); return u && form.password ? issue(hit, grant, u) : bad;
   };
-  /* POST /oauth/token/alias/<alias> with the SAML assertion a = { issuer, cert, user, audience } that the Destination service of another
+  /* POST /oauth/token/alias/<alias> with the SAML assertion a = { issuer, cert, until, user, audience } that the Destination service of another
      subaccount signed. The subaccount of the address must trust this issuer: an active SAML trust configuration with its entity ID and
      its certificate. The person needs a user for that trust configuration, and its role collections decide on the scopes. */
   X.saml = (a, url, basic) => {
@@ -161,6 +161,7 @@
     const all = C.trustList(sa).filter(t => t.saml && t.saml.entity === a.issuer); const t = all.find(x => x.status === 'Active') || all[0];
     if (!t) return refuse(401, 'unauthorized', `The issuer ${a.issuer} is not a trusted identity provider of this subaccount.`); if (t.status !== 'Active') return refuse(401, 'unauthorized', `The trust configuration ${t.name} is inactive.`);
     if (t.saml.cert !== a.cert) return refuse(401, 'unauthorized', `The signature of the assertion does not match the certificate in the trust configuration ${t.name}.`);
+    if (a.until < Date.now()) return refuse(401, 'unauthorized', `The certificate in the trust configuration ${t.name} expired on ${new Date(a.until).toISOString().slice(0, 10)}.`);
     let who = X.userOf(sa, a.user, t.origin);
     if (!who) { if (!t.shadow) return refuse(401, 'unauthorized', `${a.user} is not a user of the identity provider ${t.name}, and Create Shadow Users on User Logon is off.`); who = { email: a.user, mail: a.user, idp: t.name, origin: t.origin, rcs: [], created: now() }; sa.users.push(who); }
     return issue(hit, 'urn:ietf:params:oauth:grant-type:saml2-bearer', who);

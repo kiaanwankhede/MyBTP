@@ -2171,7 +2171,7 @@ ui5-dialog.sb-cp::part(content){padding:0;display:flex;flex-direction:column;bac
 .pe-bl{display:inline-block;background:#fff;border:1px solid #89919a;border-radius:.75rem;padding:.125rem .75rem;font-size:.8125rem;color:#1d2d3e;cursor:pointer;white-space:nowrap}
 .pe-bl.def{background:#eaecee}
 .pe-bline{width:1px;flex:1;min-height:.75rem;background:#89919a}
-.pe-gw > .pe-brs > .pe-br > .pe-list{flex:1}
+.pe-gw > .pe-brs > .pe-br > .pe-list{flex:none}
 .pe-smart{background:#fff;border-radius:1rem;box-shadow:0 0 .125rem rgba(34,53,72,.2),0 .5rem 1rem rgba(34,53,72,.2);padding:1rem 1.5rem 1.25rem;width:32rem;max-width:80vw;position:relative;z-index:2}
 .pe-smh{display:flex;align-items:center;gap:.5rem;margin-bottom:.75rem;font-size:1rem}
 .pe-sml{font-weight:700;margin:.75rem 0 .5rem;color:#1d2d3e}

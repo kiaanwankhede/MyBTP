@@ -113,7 +113,8 @@
   const actOf = s => { const x = actProj(s.cfg.proj); return x && (x.acts || []).find(y => y.id === s.cfg.act); };
   const flat = (fields, pre = '') => (fields || []).flatMap(f => f.children && f.children.length ? flat(f.children, pre + f.key + '.') : [{ k: pre + f.key, t: f.type }]);
   const resultFields = ac => { const body = (ac.outputs[ac.out] || { body: [] }).body; const top = body.length === 1 && body[0].children && body[0].children.length ? (body[0].children.length === 1 && body[0].children[0].children ? body[0].children[0].children : body[0].children) : body; return flat(top); };
-  const isListAct = ac => ((ac.outputs[ac.out] || { body: [] }).body).some(f => f.type === 'array' || (f.children || []).some(c => c.type === 'array'));
+  // an operation of a service may return one record with a list in it: that is no list of records
+  const isListAct = ac => ((ac.outputs[ac.out] || { body: [] }).body).some(f => (f.type === 'array' && (ac.set !== '' || f.key === 'value')) || (f.children || []).some(c => c.type === 'array'));
   const actInputs = ac => [...ac.input.params.filter(x => !x.static && !x.key.startsWith('$')).map(x => ({ key: x.key, req: x.req, t: x.type })), ...ac.input.params.filter(x => ['$top', '$filter', '$select'].includes(x.key)).map(x => ({ key: x.key, req: false, t: x.type })), ...flat(ac.input.body).map(f => ({ key: f.k, req: false, t: f.t }))];
   // Joule Studio lists the processes of the library: the latest version of a process project that was published to the library
   // (lobby › project › Versions › … › Publish to Library), not every released one
