@@ -26,7 +26,19 @@ Checks the supplier invoices that SAP Document AI has read, and posts the good o
 | test/ | finished: what the app has to do |
 | document-ai/ | the schema for SAP Document AI, two fields are missing |
 
+## Run the tests
+
 \`npm test\` runs all tests, \`cds test test/match.test.js\` only the ones of the rules.
+
+## The APIs in SAP S/4HANA
+
+| API | What it holds | Path |
+|---|---|---|
+| CE_PURCHASEORDER_0001 | purchase orders, OData V4 | /sap/opu/odata4/sap/api_purchaseorder_2/srvd_a2x/sap/purchaseorder/0001 |
+| API_MATERIAL_DOCUMENT_SRV | goods receipts, OData V2 | /sap/opu/odata/sap/API_MATERIAL_DOCUMENT_SRV |
+| API_SUPPLIERINVOICE_PROCESS_SRV | supplier invoices, OData V2 | /sap/opu/odata/sap/API_SUPPLIERINVOICE_PROCESS_SRV |
+
+In BTP all three are behind the destination \`S4HANA\`.
 `,
     'db/schema.cds': `namespace payables;
 using { managed } from '@sap/cds/common';
@@ -613,7 +625,7 @@ module.exports = class PayablesService extends cds.ApplicationService {
 
       const invoice = JSON.parse(row.data)
       const supplierInvoice = await s4.post(invoice, await s4.order(invoice.purchaseOrder))
-      await UPDATE(Invoices, row.documentId).with({ status: 'posted', supplierInvoice, decidedBy: req.user.id, note })
+      await UPDATE(Invoices).with({ status: 'posted', supplierInvoice, decidedBy: req.user.id, note }).where({ documentId: row.documentId })
       return { ok: true, message: \`Invoice \${invoiceNumber} is posted as \${supplierInvoice}.\`, supplierInvoice }
     })
 
