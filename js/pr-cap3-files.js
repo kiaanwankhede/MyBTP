@@ -64,10 +64,14 @@ entity Invoices : managed {
 `,
     'srv/document-service.cds': `// The door for SAP Document AI: one document at a time
 service DocumentService {
-  action check (documentId : String(36), invoice : InvoiceData) returns CheckResult;
+  action check (documentId : String(36), extraction : Extraction) returns CheckResult;
 }
 
-// the fields have the names of the schema in SAP Document AI
+// what SAP Document AI has read: its schema has one group, invoice, with the table lines in it
+type Extraction {
+  invoice : InvoiceData;
+}
+
 type InvoiceData {
   supplierName   : String;
   supplierNumber : String;
@@ -183,21 +187,23 @@ module.exports = srv => {
   "description": "Invoices of our suppliers",
   "version": 1,
   "entities": [
-    {"id": "supplierName", "kind": "field", "name": "supplierName", "label": "Supplier", "type": "string", "proc": "Auto", "ref": "", "desc": "Name of the company that sends the invoice."},
-    {"id": "supplierNumber", "kind": "field", "name": "supplierNumber", "label": "Supplier number", "type": "string", "proc": "Auto", "ref": "", "desc": "The number under which we keep this supplier. Printed as Supplier no., Vendor number or Lieferanten-Nr. Not the customer number."},
-    {"id": "invoiceNumber", "kind": "field", "name": "invoiceNumber", "label": "Invoice number", "type": "string", "proc": "Auto", "ref": "", "desc": "Number of the invoice, given by the supplier."},
-    {"id": "invoiceDate", "kind": "field", "name": "invoiceDate", "label": "Invoice date", "type": "date", "proc": "Auto", "ref": "", "desc": "Date of the invoice, not the due date."},
-    {"id": "currency", "kind": "field", "name": "currency", "label": "Currency", "type": "currency", "proc": "Auto", "ref": "", "desc": "Currency of the amounts."},
-    {"id": "netAmount", "kind": "field", "name": "netAmount", "label": "Net amount", "type": "number", "proc": "Auto", "ref": "", "desc": "Sum of all lines before tax."},
-    {"id": "taxAmount", "kind": "field", "name": "taxAmount", "label": "Tax", "type": "number", "proc": "Auto", "ref": "", "desc": "Tax amount of the whole invoice."},
-    {"id": "grossAmount", "kind": "field", "name": "grossAmount", "label": "Gross amount", "type": "number", "proc": "Auto", "ref": "", "desc": "Total amount to pay, tax included."},
-    {"id": "bankAccount", "kind": "field", "name": "bankAccount", "label": "Bank account", "type": "string", "proc": "Auto", "ref": "", "desc": "IBAN of the account that the supplier wants the money on, without spaces."},
-    {"id": "remark", "kind": "field", "name": "remark", "label": "Remark", "type": "string", "proc": "Auto", "ref": "", "desc": "Free text that the supplier adds, such as a remark or a notice. Empty when there is none."},
-    {"id": "lines", "kind": "table", "name": "lines", "label": "Lines", "proc": "Auto", "ref": "", "desc": "", "children": [
-      {"id": "description", "kind": "field", "name": "description", "label": "Description", "type": "string", "proc": "Auto", "ref": "", "desc": "What the line is about, in the words of the supplier."},
-      {"id": "quantity", "kind": "field", "name": "quantity", "label": "Quantity", "type": "number", "proc": "Auto", "ref": "", "desc": "Quantity of the line."},
-      {"id": "unitPrice", "kind": "field", "name": "unitPrice", "label": "Unit price", "type": "number", "proc": "Auto", "ref": "", "desc": "Price of one piece."},
-      {"id": "amount", "kind": "field", "name": "amount", "label": "Amount", "type": "number", "proc": "Auto", "ref": "", "desc": "Amount of the line without tax."}
+    {"id": "invoice", "kind": "group", "name": "invoice", "label": "Invoice", "desc": "", "children": [
+      {"id": "supplierName", "kind": "field", "name": "supplierName", "label": "Supplier", "type": "string", "proc": "Auto", "ref": "", "desc": "Name of the company that sends the invoice."},
+      {"id": "supplierNumber", "kind": "field", "name": "supplierNumber", "label": "Supplier number", "type": "string", "proc": "Auto", "ref": "", "desc": "The number under which we keep this supplier. Printed as Supplier no., Vendor number or Lieferanten-Nr. Not the customer number."},
+      {"id": "invoiceNumber", "kind": "field", "name": "invoiceNumber", "label": "Invoice number", "type": "string", "proc": "Auto", "ref": "", "desc": "Number of the invoice, given by the supplier."},
+      {"id": "invoiceDate", "kind": "field", "name": "invoiceDate", "label": "Invoice date", "type": "date", "proc": "Auto", "ref": "", "desc": "Date of the invoice, not the due date."},
+      {"id": "currency", "kind": "field", "name": "currency", "label": "Currency", "type": "currency", "proc": "Auto", "ref": "", "desc": "Currency of the amounts."},
+      {"id": "netAmount", "kind": "field", "name": "netAmount", "label": "Net amount", "type": "number", "proc": "Auto", "ref": "", "desc": "Sum of all lines before tax."},
+      {"id": "taxAmount", "kind": "field", "name": "taxAmount", "label": "Tax", "type": "number", "proc": "Auto", "ref": "", "desc": "Tax amount of the whole invoice."},
+      {"id": "grossAmount", "kind": "field", "name": "grossAmount", "label": "Gross amount", "type": "number", "proc": "Auto", "ref": "", "desc": "Total amount to pay, tax included."},
+      {"id": "bankAccount", "kind": "field", "name": "bankAccount", "label": "Bank account", "type": "string", "proc": "Auto", "ref": "", "desc": "IBAN of the account that the supplier wants the money on, without spaces."},
+      {"id": "remark", "kind": "field", "name": "remark", "label": "Remark", "type": "string", "proc": "Auto", "ref": "", "desc": "Free text that the supplier adds, such as a remark or a notice. Empty when there is none."},
+      {"id": "lines", "kind": "table", "name": "lines", "label": "Lines", "proc": "Auto", "ref": "", "desc": "", "children": [
+        {"id": "description", "kind": "field", "name": "description", "label": "Description", "type": "string", "proc": "Auto", "ref": "", "desc": "What the line is about, in the words of the supplier."},
+        {"id": "quantity", "kind": "field", "name": "quantity", "label": "Quantity", "type": "number", "proc": "Auto", "ref": "", "desc": "Quantity of the line."},
+        {"id": "unitPrice", "kind": "field", "name": "unitPrice", "label": "Unit price", "type": "number", "proc": "Auto", "ref": "", "desc": "Price of one piece."},
+        {"id": "amount", "kind": "field", "name": "amount", "label": "Amount", "type": "number", "proc": "Auto", "ref": "", "desc": "Amount of the line without tax."}
+      ] }
     ] }
   ]
 }
@@ -319,7 +325,8 @@ const { GET, POST, expect, data } = cds.test(__dirname + '/..')
 const docai = { auth: { username: 'docai' } }   // a program: SAP Document AI
 const amira = { auth: { username: 'amira' } }   // a person: an accountant
 
-const check = async (documentId, invoice) => (await POST('/odata/v4/document/check', { documentId, invoice }, docai)).data
+const read = (documentId, invoice) => ({ documentId, extraction: { invoice } })   // the message of the extension workflow
+const check = async (documentId, invoice) => (await POST('/odata/v4/document/check', read(documentId, invoice), docai)).data
 const waiting = async () => (await POST('/odata/v4/payables/waiting', {}, amira)).data
 const release = async (invoiceNumber, note) => (await POST('/odata/v4/payables/release', { invoiceNumber, note }, amira)).data
 const S4 = '/odata/v4/api-supplierinvoice-process-srv'
@@ -409,11 +416,11 @@ describe('An accountant decides', () => {
 
 describe('Two doors', () => {
   it('stay closed without a user', async () => {
-    await expect(POST('/odata/v4/document/check', { documentId: 'd1', invoice: bearings() })).to.be.rejectedWith('401')
+    await expect(POST('/odata/v4/document/check', read('d1', bearings()))).to.be.rejectedWith('401')
     await expect(POST('/odata/v4/payables/waiting', {})).to.be.rejectedWith('401')
   })
   it('the one for documents is for programs, not for people', async () => {
-    await expect(POST('/odata/v4/document/check', { documentId: 'd1', invoice: bearings() }, amira)).to.be.rejectedWith('403')
+    await expect(POST('/odata/v4/document/check', read('d1', bearings()), amira)).to.be.rejectedWith('403')
   })
   it('the one for payables is for accountants, not for programs', async () => {
     await expect(POST('/odata/v4/payables/release', { invoiceNumber: '88107', note: 'Pay' }, docai)).to.be.rejectedWith('403')
@@ -567,7 +574,7 @@ module.exports = class DocumentService extends cds.ApplicationService {
     const { Invoices } = cds.entities('payables')
 
     this.on('check', async req => {
-      const { documentId, invoice } = req.data
+      const { documentId, extraction: { invoice } } = req.data
 
       // the same document again, for example after a timeout: posted stays posted
       const before = await SELECT.one.from(Invoices).where({ documentId })
@@ -646,10 +653,14 @@ module.exports = cds.server
     'srv/document-service.cds': `// The door for SAP Document AI: one document at a time
 @requires: 'system-user'
 service DocumentService {
-  action check (documentId : String(36), invoice : InvoiceData) returns CheckResult;
+  action check (documentId : String(36), extraction : Extraction) returns CheckResult;
 }
 
-// the fields have the names of the schema in SAP Document AI
+// what SAP Document AI has read: its schema has one group, invoice, with the table lines in it
+type Extraction {
+  invoice : InvoiceData;
+}
+
 type InvoiceData {
   supplierName   : String;
   supplierNumber : String;
@@ -717,7 +728,7 @@ const cds = require('@sap/cds')
 const { POST, expect, data } = cds.test(__dirname + '/..')
 
 const docai = { auth: { username: 'docai' } }
-const check = async (documentId, invoice) => (await POST('/odata/v4/document/check', { documentId, invoice }, docai)).data
+const check = async (documentId, invoice) => (await POST('/odata/v4/document/check', { documentId, extraction: { invoice } }, docai)).data
 
 const bearings = (bankAccount, price = 4.1) => {
   const amount = Math.round(200 * price * 100) / 100

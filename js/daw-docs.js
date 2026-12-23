@@ -311,9 +311,7 @@
   function page(d, st, res, ver) {
     const s = 1 + st.zoom * 0.2; const rng = ver ? ver.conf.range : [50, 80];
     const boxes = st.showBoxes && res ? DAW.allCells(res).filter(c => c.x.box && c.x.v !== '').map(c => { const f = DAW.find(ver.entities, c.fid) || {}; const b = c.x.box; return `<div class="dai-bb" data-f="${c.fid}" data-li="${c.li ?? ''}" style="left:${b[0] * s}px;top:${b[1] * s}px;width:${b[2] * s}px;height:${b[3] * s}px;border-color:${BCOL[band(c.x.c, f.crange || rng)]}"><span class="dai-bbt">${esc(f.label || f.name || '')}${c.li != null ? ` (Row ${c.li + 1})` : ''}</span></div>`; }).join('') : '';
-    const txt = d.blocks.map((b, i) => `<span class="dai-w ${b.b ? 'b' : ''}" data-i="${i}" style="left:${b.x * s}px;top:${(b.y - b.fs * 0.85) * s}px;font-size:${b.fs * s}px">${esc(b.t)}</span>`).join('');
-    const rules = d.rules.map(r => r[1] === r[3] ? `<i class="dai-rl" style="left:${r[0] * s}px;top:${r[1] * s}px;width:${(r[2] - r[0]) * s}px;height:1px"></i>` : `<i class="dai-rl" style="left:${r[0] * s}px;top:${r[1] * s}px;width:1px;height:${(r[3] - r[1]) * s}px"></i>`).join('');
-    return `<div class="dai-page ${editing(d, st) ? 'cross' : ''}" id="dawPage" data-s="${s}" style="width:${612 * s}px;height:${792 * s}px">${rules}${txt}${boxes}<div class="dai-draw" id="dawDraw"></div></div>`;
+    return `<div class="dai-page ${editing(d, st) ? 'cross' : ''}" id="dawPage" data-s="${s}" style="width:${612 * s}px;height:${792 * s}px">${DAI.ink(d, s)}${boxes}<div class="dai-draw" id="dawDraw"></div></div>`;
   }
 
   /* ---------- extraction results ---------- */
@@ -325,9 +323,11 @@
   }
   function results(d, st, res, ver) {
     const ed = editing(d, st); const rng = ver.conf.range;
+    // fields as rows. A schema file from elsewhere can also hold fields outside of every group: they come first
+    const fieldsHtml = list => { const fl = list.filter(e => e.kind === 'field' && !e.hide); return fl.length ? `<div class="daw-fl">${fl.map(f => { const x = res.vals[f.id]; return `<div class="daw-fr ${U.hl === f.id ? 'hl' : ''}" data-f="${f.id}"><label>${esc(f.label || f.name)}${f.mand ? '<i class="req">*</i>' : ''}</label><div class="v">${ed ? valInput(f, x, `data-f="${f.id}"`) : `<span class="${x && x.v !== '' ? '' : 'muted'}">${esc(x && x.v !== '' ? x.v : '–')}</span>`}</div><div class="c">${confHtml(x, f, rng)}</div></div>`; }).join('')}</div>` : ''; };
     const groupHtml = (g, depth) => {
-      const kids = g.children || []; const fl = kids.filter(e => e.kind === 'field' && !e.hide);
-      const body = `${fl.length ? `<div class="daw-fl">${fl.map(f => { const x = res.vals[f.id]; return `<div class="daw-fr ${U.hl === f.id ? 'hl' : ''}" data-f="${f.id}"><label>${esc(f.label || f.name)}${f.mand ? '<i class="req">*</i>' : ''}</label><div class="v">${ed ? valInput(f, x, `data-f="${f.id}"`) : `<span class="${x && x.v !== '' ? '' : 'muted'}">${esc(x && x.v !== '' ? x.v : '–')}</span>`}</div><div class="c">${confHtml(x, f, rng)}</div></div>`; }).join('')}</div>` : ''}
+      const kids = g.children || [];
+      const body = `${fieldsHtml(kids)}
         ${kids.filter(e => e.kind === 'group').map(c => groupHtml(c, depth + 1)).join('')}${kids.filter(e => e.kind === 'table').map(t => tableHtml(t, res.tabs[t.id] || [], `tab:${t.id}`)).join('')}`;
       const coll = st.coll[g.id];
       return `<div class="daw-grp d${depth}"><div class="daw-gh2" data-coll="${g.id}">${I(coll ? 'slim-arrow-right' : 'slim-arrow-down')}<span>${esc(g.label || g.name)}</span></div>${coll ? '' : `<div class="daw-gb">${body}</div>`}</div>`;
@@ -346,7 +346,7 @@
     if (st.child) { const t = DAW.find(ver.entities, st.child.t); const n = DAW.find(ver.entities, st.child.n); const rows = ((res.tabs[t.id] || [])[st.child.row] || { kids: {} }).kids[n.id] || []; return `<div class="daw-crumb2"><a data-cb="${cb(() => { st.child = null; render(); })}">${esc(t.label || t.name)}</a> / Row ${st.child.row + 1} / ${esc(n.label || n.name)}</div>${tableHtml(n, rows, 'child')}`; }
     const top = ver.entities;
     if (!top.length) return `<div class="daw-pad muted">The schema ${esc(DAW.schema(d.schema).name)} has no entities. Only the text of the document was read (OCR).</div><pre class="daw-ocr">${esc(d.blocks.map(b => b.t).join(' '))}</pre>`;
-    return top.map(e => e.kind === 'group' ? groupHtml(e, 0) : e.kind === 'table' ? tableHtml(e, res.tabs[e.id] || [], '') : '').join('') + aggHtml(d, st, res, ver);
+    return fieldsHtml(top) + top.map(e => e.kind === 'group' ? groupHtml(e, 0) : e.kind === 'table' ? tableHtml(e, res.tabs[e.id] || [], '') : '').join('') + aggHtml(d, st, res, ver);
   }
   function aggHtml(d, st, res, ver) {
     if (!st.agg) return '';
