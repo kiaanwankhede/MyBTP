@@ -62,7 +62,7 @@ window.JWM = (function () {
   const env = (st, title, name, text, act, more = '') => `<div class="jwm-env ${st}" data-e="${name}"><span class="jwm-dot">${st === 'busy' ? '<span class="jw-spin"></span>' : I(DOT[st])}</span><div class="jwm-et"><b>${esc(title)}</b> ${tag(name, 'blue')}<p>${text}</p>${more}</div><div class="jwm-ea">${act}</div></div>`;
   // who can talk to the deployed solution: its agent, or SAP's agent with the extension
   const talker = s => { const a = JWP.speaker(s); return a && JWL.current(s) && (s.live.assets || s.assets).some(q => q.name === a.name) ? a : null; };
-  const chat = s => { const a = talker(s); if (a) JW.openConv(`@${a.kind === 'Agent Extension' ? s.base : s.name} `); };
+  const flowsOf = s => (JWL.current(s) ? JWC.list().filter(w => w.s === s) : []); const chat = (s, flow) => { const a = flow ? null : talker(s); const w = a ? null : flowsOf(s).find(q => !flow || q.name === flow); if (a || w) JW.openConv(`@${w ? w.label : a.kind === 'Agent Extension' ? s.base : s.name} `); };
   // what the overview tells about a deployed asset: [label, value]
   function facts(s, a) {
     const L = s.live || {}; const own = JWX.part(s, a); const id = (t, tip) => `<span class="mono">${esc(t)}</span> ${copyB(t, tip)}`;
@@ -82,7 +82,7 @@ window.JWM = (function () {
       ${failed ? `<div class="jwp-msg jwm-bad">${I('error')}<span>Deployment ${d.no} failed in the step ${JWL.STEPS[d.step || 0]}.${cur ? ` Version ${esc(cur.ver)} stays active.` : ''}</span>${btn('View Logs', () => logs(s, d), { id: 'jwmLogs', ghost: 1 })}${btn('Ask Joule', () => askJoule(s, 'Why did the deployment fail?'), { id: 'jwmAsk', icon: 'ai', ghost: 1, off: !!s.busy })}</div>${(d.errors || []).length ? points(s, d.errors) : ''}` : ''}
       ${cur && !run && JWL.changed(s) ? `<div class="jwp-msg" id="jwmDiff">${I('alert')}<span>You changed the solution after this deployment. The runtime still uses version ${esc(cur.ver)}.</span>${deployB(s, 'jwmAgain')}</div>` : ''}
       <h3 class="jwp-h">Assets</h3>${list.map(row).join('')}${agent ? `<p class="jw-small">People who use the agent need access to it in SAP Cloud Identity Services. An administrator finds it there by its asset ID.</p>` : ''}</div>`;
-    return { title, act: talker(s) ? btn('Open in Conversations', () => chat(s), { id: 'jwmConv', icon: 'discussion-2' }) : '', html: draw() };
+    return { title, act: talker(s) || flowsOf(s).length ? btn('Open in Conversations', () => chat(s), { id: 'jwmConv', icon: 'discussion-2' }) : '', html: draw() };
   }
   // live runs of an asset since midnight; jw-watch.js knows where they are kept
   const count = (s, a) => { const t = new Date(); t.setHours(0, 0, 0, 0); return (JWM.runsOf ? JWM.runsOf(s, a) : []).filter(r => new Date(r.at) >= t).length; };
@@ -133,11 +133,14 @@ window.JWM = (function () {
     return { title, sub: `<span class="jw-small">${plural(n, 'release')}, ${plural(all.length - n, 'snapshot')}</span>`, act, html: listPage(v, 'Search by version', [['', 'All Versions'], ['release', 'Releases'], ['snapshot', 'Snapshots']], rows) };
   }
 
-  /* ---------- Try: the deployed agent or extension, past the routing of Joule ---------- */
+  /* ---------- Try: the deployed agent, extension or workflow, past the routing of Joule ---------- */
+  // what else of this solution can be tried
+  const others = (s, name) => { const l = [...s.assets.filter(q => /^(AI Agent|Agent Extension)$/.test(q.kind)), ...JWF.callable(s).map(n => ({ name: n, kind: 'n8n Workflow' }))]; return l.length > 1 ? btn(esc(name), el => showMenu(el, l.map(q => ({ label: q.name, icon: ICON[q.kind], fn: () => open(s, `manage/try/${enc(q.name)}`) }))), { id: 'jwmWho', menu: 1, ghost: 1, tip: 'Choose what you want to try' }) : `<span class="jw-small">${esc(name)}</span>`; };
   pages.try = (s, rest) => {
     const title = 'Try'; if (!JWL.current(s)) return { title, html: none('Nothing is deployed', 'Try talks to the deployed version. Deploy the solution first.', 'NoData', s.phase >= 5 ? deployB(s, 'jwmDeploy') : '') };
-    const a = JWP.speaker(s, dec(rest[0] || '')); if (!a) return { title, html: none('Nothing to talk to', 'This solution has no agent and no extension.', 'NoData') };
-    return { title, cls: 'flush', html: JWP.live(s, a), after: () => { const l = $('#jwTryLog'); if (l && (s.tries[`live:${a.name}`] || []).length) l.scrollTop = l.scrollHeight; } };
+    const n = dec(rest[0] || ''); const a = JWP.speaker(s, n); const flows = JWF.callable(s); const wf = flows.includes(n) ? n : a ? '' : flows[0]; if (wf) return Object.assign(JWU.tryPage(s, wf), { title, sub: others(s, wf) });
+    if (!a) return { title, html: none('Nothing to try', 'This solution has no agent, no extension and no workflow with a webhook.', 'NoData') };
+    return { title, sub: others(s, a.name), cls: 'flush', html: JWP.live(s, a), after: () => { const l = $('#jwTryLog'); if (l && (s.tries[`live:${a.name}`] || []).length) l.scrollTop = l.scrollHeight; } };
   };
   Object.assign(pages, { overview, history, versions });
   function page(s, rest) { const f = pages[rest[0] || 'overview'] || overview; return f(s, rest.slice(1)); }

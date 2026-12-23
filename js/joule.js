@@ -34,14 +34,17 @@ const Joule = {
   say(t, html) { this.msgs.push({ r: 'a', t, html }); },
   // the answer of an agent from Joule Studio, or the line that it still works
   agentHtml(m) {
-    if (JWR.waits(m)) return `<div class="msg a">${JWA.pending(m.agent)}</div>`; const tools = ((m.src || {}).steps || []).map(s => /^execute_tool (.+)/.exec(s.t || '')).filter(Boolean).map(r => r[1]);
+    if (JWR.waits(m)) return `<div class="msg a">${JWA.pending(m.agent)}</div>`; if (m.wf) return this.flowHtml(m); const tools = ((m.src || {}).steps || []).map(s => /^execute_tool (.+)/.exec(s.t || '')).filter(Boolean).map(r => r[1]);
     return `<div class="msg a"><div class="jw-md">${JW.md(m.md)}</div><div class="small muted">Agent invoked over A2A: ${esc((m.src || {}).agent || m.agent)}${tools.length ? ` · ${[...new Set(tools)].map(esc).join(', ')}` : ''}</div></div>`;
   },
+  // a workflow from Joule Studio. While it waits for a decision, the message has a link to the task
+  flowHtml(m) { return `<div class="msg a">${JWC.waits(m) ? JWC.view(m) : `${m.md ? `<div class="jw-md">${JW.md(m.md)}</div>` : ''}${m.html ? `<div class="cardlike">${m.html}</div>` : ''}<div class="small muted">Workflow called through the Agent Gateway: ${esc(m.wf.name)}${m.to ? ` · <a href="${m.to.h}">${esc(m.to.t)}</a>` : ''}</div>`}</div>`; },
   askAgent(s, text, mem) { const msgs = this.msgs; JWR.say(s, msgs, text, { live: true, mem, where: 'joule' }, () => { if (this.msgs === msgs) this.draw(); }); },
   capabilities() {
     const out = [];
     S.build.projects.filter(p => p.type === 'Joule Agent and Skill' && (p.versions || []).some(v => v.state === 'Deployed')).forEach(p => p.artifacts.filter(a => a.kind === 'Joule Skill' || a.kind === 'Joule Agent').forEach(a => out.push(Object.assign({ project: p.name }, a))));
     ((S.js && S.js.solutions) || []).filter(s => s.status === 'Deployed' && JWR.agentOf(s)).forEach(s => out.push({ kind: 'Joule Agent', name: s.name, desc: s.intent, tools: [], expertise: s.intent, instructions: '', studio: s }));
+    JWC.list().forEach(w => out.push({ kind: 'n8n Workflow', name: w.label, desc: w.s.intent, tools: [], flow: w }));
     return out;
   },
   send(text) {
@@ -52,6 +55,7 @@ const Joule = {
   },
   respond(text) {
     const t = text.toLowerCase(); const box = this.jconv = this.jconv || {}; const mine = box.agents = box.agents || {};
+    const flow = JWC.find(text); if (flow) { JWC.say(flow, this.msgs, text, 'joule'); return; } // only with its name, because a workflow may change data
     // "Ask <agent>": the agent says what it can do. A question behind the name goes to the agent as it is
     const ask = this.capabilities().find(c => c.studio && t.startsWith(`ask ${c.name.toLowerCase()}`)); if (ask) { const own = JWR.find(ask.name, mine); this.askAgent(ask.studio, text.slice(4 + ask.name.length).replace(/^[\s:,]+/, '') || 'What can you do?', own ? own.mem : {}); return; }
     if (/what can you do|help/.test(t)) {
@@ -73,7 +77,7 @@ const Joule = {
     // deployed skills and agents of Joule Studio, classic edition: the runtime in sb-joule.js (scenario selection, input slots, activities)
     if (window.SB && SB.joule && SB.joule.answer) { const r = SB.joule.answer(text, this.jconv || (this.jconv = {})); if (r) { r.forEach(m => this.say(m.t || '', m.html)); return; } }
     const own = JWR.find(text, mine); if (own) { this.askAgent(own.s, text, own.mem); return; }
-    const caps = this.capabilities(); const words = t.split(/\W+/).filter(w => w.length > 3);
+    const caps = this.capabilities().filter(c => !c.flow); const words = t.split(/\W+/).filter(w => w.length > 3);
     const scored = caps.map(c => ({ c, s: (t.includes(c.name.toLowerCase()) ? 5 : 0) + words.filter(w => c.name.toLowerCase().includes(w)).length * 2 + words.filter(w => (c.desc || '').toLowerCase().includes(w)).length })).sort((a, b) => b.s - a.s);
     if (scored[0] && scored[0].s >= 2) {
       const c = scored[0].c;

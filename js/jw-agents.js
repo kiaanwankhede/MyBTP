@@ -254,5 +254,5 @@ window.JWA = (function () {
   // people in Joule do not see the hooks; learners do
   const hookBox = t => (t && t.log.length ? `<details class="jwc-hooks"><summary>${plural(t.log.length, 'hook')} of the extension “${esc(t.extName)}” took part</summary>${t.log.map(hookLine).join('')}</details>` : '');
 
-  return { prompts, view, pending, hookBox, waitsFor, time, extOf, obey, limitIn, FIELDS, LABEL, PART, mapping, documents, missing, checks, readFile, SAMPLE, AG, apInv, apNos, route, attempt, ask, agentOf, turnOf, find, active, watchers, steps, secs, go, ST };
+  return { prompts, view, line, pending, hookBox, waitsFor, time, extOf, obey, limitIn, FIELDS, LABEL, PART, mapping, documents, missing, checks, readFile, SAMPLE, AG, apInv, apNos, route, attempt, ask, agentOf, turnOf, find, active, watchers, steps, secs, go, ST };
 })();
