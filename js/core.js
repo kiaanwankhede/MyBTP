@@ -262,7 +262,7 @@ function openNotifications(opener) {
 /* ---------------- small HTML helpers ---------------- */
 function learn(text, src = 'notes') {
   const tag = src === 'guess' ? '<span class="guess">partly guessed</span>' : src === 'docs' ? '<span class="src">from SAP docs</span>' : '<span class="src">from your notes</span>';
-  return `<div class="learn"><ui5-icon name="hint"></ui5-icon><div style="flex:1">${text}</div>${tag}</div>`;
+  return `<div class="learn"><ui5-icon name="hint"></ui5-icon><div class="learn-t">${text}</div>${tag}</div>`;
 }
 function crumbs(list) {
   return `<ui5-breadcrumbs class="crumbs">${list.map((c, i) => `<ui5-breadcrumbs-item data-href="${esc(c.href || '')}" ${c.href && i < list.length - 1 ? `href="${c.href}"` : ''}>${esc(c.label)}</ui5-breadcrumbs-item>`).join('')}</ui5-breadcrumbs>`;

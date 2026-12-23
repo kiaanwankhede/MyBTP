@@ -53,7 +53,8 @@ h4{font-size:.8125rem;font-weight:700;margin:.75rem 0 .25rem;color:var(--muted)}
 .learn b.k{color:var(--info)}
 .learn .guess{background:var(--warn-soft);color:var(--warn);border-radius:.5rem;padding:.0625rem .5rem;font-size:.75rem;font-weight:700;white-space:nowrap}
 .learn .src{background:#fff;color:var(--info);border-radius:.5rem;padding:.0625rem .5rem;font-size:.75rem;font-weight:700;white-space:nowrap}
-body.nolearn .learn{display:none}
+body.nolearn .learn{display:none}.learn-t{flex:1;min-width:0}
+@media (max-width:700px){.learn{flex-wrap:wrap;row-gap:.25rem}.learn-t{flex:1 1 calc(100% - 2rem)}.learn>:is(.src,.guess){margin-left:1.625rem}}
 
 /* ---------- controls ---------- */
 ui5-button.btn{vertical-align:middle}
@@ -3072,7 +3073,7 @@ body.pr-open .jwg-side{width:12.5rem}body.pr-open .jwg-chat{width:19rem}@media (
 .apm-g{display:grid;grid-template-columns:17rem 1fr;flex:1;min-height:0}.apm-l{border-right:1px solid #e5e7ea;overflow:auto;padding:.25rem .5rem .25rem 0}
 .apm-i{display:block;padding:.5rem .625rem;border-radius:.5rem;cursor:pointer;color:#1d2d3e;border-left:3px solid transparent}.apm-i:hover,.apm-a:hover,.apm-b:hover{text-decoration:none}.apm-i:hover{background:#f2f4f7}.apm-i.on{background:#e8f3ff}
 .apm-i b{display:block;font-weight:400;font-size:.875rem}.apm-i span{display:block;color:#556b82;font-size:.8125rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.apm-i.new{border-left-color:#0070f2}.apm-i.new b{font-weight:700}
-.apm-m{padding:.5rem 0 .5rem 1.25rem;overflow:auto;min-width:0}.apm-m h4{margin:0 0 .5rem;font-size:1rem}.apm-h{color:#1d2d3e;font-size:.8125rem;line-height:1.5}.apm-h span{display:inline-block;width:3rem;color:#556b82}.apm-m p{margin:1rem 0;line-height:1.55}
+.apm-m{padding:.5rem 0 .5rem 1.25rem;overflow:auto;min-width:0}.apm-l:focus-visible,.apm-m:focus-visible{outline:2px solid #0064d9;outline-offset:-2px}.apm-m h4{margin:0 0 .5rem;font-size:1rem}.apm-h{color:#1d2d3e;font-size:.8125rem;line-height:1.5}.apm-h span{display:inline-block;width:3rem;color:#556b82}.apm-m p{margin:1rem 0;line-height:1.55}
 .apm-a{display:inline-flex;gap:.375rem;align-items:center;border:1px solid #c5cdd6;border-radius:.5rem;padding:.375rem .75rem;cursor:pointer}.apm-a:hover{background:#f2f4f7}.apm-b{display:inline-flex;gap:.25rem;align-items:center;cursor:pointer;margin:0 1rem .5rem 0}.apm-p{overflow:auto;max-height:60vh;border:1px solid #e5e7ea}.apm-n{padding:1rem;color:#556b82}
 @media(max-width:600px){.apm-g{grid-template-columns:1fr}.apm-l{border-right:0;border-bottom:1px solid #e5e7ea;max-height:13rem;padding:.25rem 0}.apm-m{padding:.75rem 0 0}}
 
@@ -3612,6 +3613,8 @@ body[data-shell=wzs] #shell{display:none}body[data-shell=wzs] .main{padding:0;ba
 /* a narrow detail column, for example beside the practice panel: one field per row, the actions below the name */
 .mk-mid:has(>.ds-mh),.ds-begin{container-type:inline-size}@container (max-width:27rem){.ds-begin .ds-tbl :is(th,td):last-child{display:none}}.ds-cols>*{min-width:0}@media (min-width:701px) and (max-width:1700px){body.pr-open .ds-begin{width:24rem;min-width:20rem}}
 @container (max-width:40rem){.ds-cols{grid-template-columns:minmax(0,1fr)}.ds-mh{padding-left:1rem;padding-right:1rem}.ds-foot{margin-left:1rem;margin-right:1rem}.ds-mhrow{flex-wrap:wrap}.ds-mhrow>h2{flex:1 1 calc(100% - 7rem)}.ds-mhrow>.grow,.ds-mhrow>.ds-sep{display:none}.ds-mhrow>ui5-button:not([icon]){order:2}.ds-mhrow>ui5-button[icon]{order:1}}
+/* on a phone one column at a time, as in SAP's flexible column layout: the detail, and its Close button leads back to the list */
+@media (max-width:700px){.mk-fcl:has(>.mk-mid)>:is(.is-begin,.mk-begin){display:none}.mk-mh{padding-left:1rem;padding-right:1rem}.mk-mb{padding:1rem 1rem 3rem}.mk-mhrow{flex-wrap:wrap}.mk-tabs{gap:1.25rem;overflow-x:auto;white-space:nowrap}.mk-kv{grid-template-columns:minmax(0,1fr);gap:0}.mk-kv>b{margin-bottom:.5rem;overflow-wrap:anywhere}.mk-mb .mk-card,div:has(>.ds-tbl){overflow-x:auto}.mk-mb .dt-pair{grid-template-columns:minmax(0,1fr)}.ds-tb{flex-wrap:wrap}.ds-tb ui5-input{flex:1 1 100%}.ro-card{overflow-x:auto}.ro-tbl{min-width:56rem}}
 @container (max-width:30rem){.ds-prow{grid-template-columns:minmax(0,1fr) auto;gap:0 .5rem}.ds-prow>.ds-fld:first-child{grid-column:1/-1;margin-bottom:.35rem}}
 /* Destination Certificates and Trust (cockpit-dcert.js) */
 .dc-begin{width:26rem}.dt-begin{width:24rem}.dc-ent{cursor:pointer}.dc-ent:hover td{background:#f5f6f7}
@@ -3901,6 +3904,16 @@ ui5-popover.dai-af .dai-frmc{padding:.5rem .25rem}ui5-popover.dai-af .dlg-foot{d
 .wfc-brs{border-right:1px dashed #8396a8;margin-right:0}.wfc-br::after{content:"";flex:1;min-width:.75rem;border-top:1px dashed #8396a8}
 .wfc-cond>.wfc-node+.wfc-brs{margin-left:0}.wfc-cond>.wfc-node::after{content:""}
 .wfc-cond{gap:0}.wfc-cond>.wfc-node{margin-right:1.5rem;position:relative}.wfc-cond>.wfc-node::before{content:"";position:absolute;right:-1.5rem;top:50%;width:1.5rem;border-top:1px dashed #8396a8}
+/* the workspace on a phone: a bar with two rows, and one column for everything else */
+@media (max-width:700px){
+.daw-top{height:auto;flex-wrap:wrap;row-gap:0;padding:.25rem .5rem}.daw-top>.grow{display:none}.daw-title{font-size:1rem;white-space:nowrap}.daw-client{flex:1 1 8rem;min-width:0;margin:0 0 0 .5rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.daw-user>span:not(.daw-av),.daw-user>ui5-icon{display:none}
+.daw-rail:not(.open){width:2.75rem;padding:.5rem .125rem}.daw-rail:not(.open) .daw-ri{padding:0 .75rem}.daw-rail:not(.open) .daw-more{display:none}
+.daw-oh{padding:.75rem 1rem}.daw-ohr{flex-wrap:wrap;row-gap:.5rem}.daw-oht{flex:1 0 100%}.daw-oht h1{overflow-wrap:anywhere}.daw-oha{justify-content:flex-start;margin-left:-.5rem}.daw-ohb{gap:.25rem 1.5rem;margin-top:.5rem}
+.daw-fb{padding:.75rem 1rem .25rem}.daw-card{margin-left:.5rem;margin-right:.5rem;overflow-x:auto}.daw-obj .learn{margin:.75rem .5rem 0}
+.daw-ents,.daw-ents.withp{grid-template-columns:minmax(0,1fr)}.daw-ents.withp>.daw-card:first-child{margin-right:.5rem}.daw-epanel{order:-1;position:static}.daw-ep{max-height:none}
+.daw-split,.daw-split.studio,.daw-split.stack.studio{grid-template-columns:minmax(0,1fr);margin:0 .5rem 1rem}.daw-pv,.daw-resb{max-height:28rem}
+.wfc-wrap{flex-direction:column;margin:.75rem .5rem}.wfc-box{flex:none;height:22rem}.wfp{width:auto;max-height:none}.wfc-msg{width:auto;margin:.75rem .5rem 0}
+}
 
 /* ===== SAP Integration Suite (is-*) and integration flow editor (if-*) ===== */
 body[data-shell=is],body[data-shell=is] #app{background:#f5f6f7}
