@@ -95,7 +95,7 @@
     const addr = expr(cfg.addr || cfg.url || '', x); const h = hostOf(addr);
     x.log('Receiver call', `${ad} › ${addr || '(no address)'}`);
     if (['ProcessDirect'].includes(ad)) { // calls another deployed flow on the tenant
-      const tgt = IS.allArts().find(a2 => a2.rt && a2.rt.status === 'Started' && a2.rt.snap.chans.some(c => c.adapter === 'ProcessDirect' && (c.cfg.addr || '') === (cfg.addr || '') && a2.rt.snap.parts.some(p => p.id === c.from)));
+      const tgt = IS.allArts().find(a2 => a2.rt && a2.rt.status === 'Started' && ((a2.rt.snap || {}).chans || []).some(c => c.adapter === 'ProcessDirect' && (c.cfg.addr || '') === (cfg.addr || '') && a2.rt.snap.parts.some(p => p.id === c.from)));
       if (!tgt) throw new RtError(`No consumers available on endpoint: direct-vm://${cfg.addr}. Deploy an integration flow with a ProcessDirect sender channel and this address.`);
       const r = run(tgt, { body: x.body, headers: { ...x.h } }, { pred: x.msg.id, corr: x.msg.corr }); if (r.msg.status !== 'Completed') throw new RtError(`The called integration flow ${tgt.name} failed: ${r.msg.err || r.msg.status}`);
       return { body: r.body, code: 200, headers: r.headers };
@@ -273,13 +273,13 @@
   /* ---------- JMS delivery and timers ---------- */
   IS.jmsDeliver = qn => {
     const q = store().queues[qn]; if (!q) return;
-    const consumer = IS.allArts().find(a => a.rt && a.rt.status === 'Started' && a.rt.snap.chans.some(c => c.adapter === 'JMS' && a.rt.snap.parts.some(p => p.id === c.from) && (c.cfg.queue || c.cfg.qn || 'Queue') === qn));
+    const consumer = IS.allArts().find(a => a.rt && a.rt.status === 'Started' && ((a.rt.snap || {}).chans || []).some(c => c.adapter === 'JMS' && a.rt.snap.parts.some(p => p.id === c.from) && (c.cfg.queue || c.cfg.qn || 'Queue') === qn));
     if (!consumer) return;
     q.msgs.filter(mm => mm.status === 'Waiting').forEach(mm => { const r = run(consumer, { body: mm.body, headers: mm.headers }, { trigger: 'JMS', pred: mm.from }); if (r.msg.status === 'Completed') q.msgs.splice(q.msgs.indexOf(mm), 1); else { mm.retry++; mm.status = mm.retry >= 5 ? 'Blocked' : 'Waiting'; mm.err = r.msg.err; } });
     save(); if (location.hash.startsWith('#/integration-suite')) render();
   };
   const timerDue = (a, nowMs) => {
-    const tm = Object.values(a.rt.snap.nodes).find(n => n.t === 'timer'); if (!tm) return false; const c = tm.cfg || {};
+    const tm = Object.values(a.rt.snap.nodes || {}).find(n => n.t === 'timer'); /* value mappings, API proxies and MCP servers have no steps */ if (!tm) return false; const c = tm.cfg || {};
     const last = a.rt.lastTimer ? Date.parse(a.rt.lastTimer) : 0;
     if (!c.repeat || c.repeat === 'Run Once') return !a.rt.lastTimer;
     if (c.repeat === 'Schedule on Day' || c.repeat === 'Schedule on Week' || c.repeat === 'Schedule to Recur' || c.repeat === 'Advanced') { const every = /(\d+)\s*(second|minute|hour)/i.exec(c.every || '1 minute') || [0, 1, 'minute']; const step = Number(every[1]) * ({ second: 1000, minute: 60000, hour: 3600000 }[every[2].toLowerCase()] || 60000); return nowMs - last >= Math.max(step, 30000); }

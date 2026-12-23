@@ -2833,14 +2833,20 @@ body.nolearn .jwc-hooks{display:none}
 
 /* header: name and state, Develop or Manage, actions */
 .jwg-main{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
-.jwg-hd{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:1rem;min-height:3.75rem;padding:0 1rem 0 .75rem;box-sizing:border-box;background:#fff}
-.jwg-l,.jwg-r{display:flex;align-items:center;gap:.5rem;min-width:0}.jwg-r{justify-content:flex-end}
+/* the header of a solution: one line, and two where it is narrow (small window, practice panel, phone) */
+.jwg-hd{flex:none;container-type:inline-size;background:#fff}.jwg-hw{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:1rem;min-height:3.75rem;padding:0 1rem 0 .75rem;box-sizing:border-box}
+@container (max-width:62rem){.jwg-hw{grid-template-columns:minmax(0,1fr) auto auto;gap:.5rem}}
+.jwg-l,.jwg-r{display:flex;align-items:center;gap:.5rem;min-width:0}.jwg-r{justify-content:flex-end}.jwg-l{flex:1;container-type:inline-size}
+/* "Changes not deployed" gets shorter when there is little room, and a dot in the end */
+.jwg-sm{display:none}@container (max-width:25rem){.jwg-l .jwg-lg{display:none}.jwg-l .jwg-sm{display:inline}}@container (max-width:19rem){.jwg-l .jwg-sm{display:none}.jwg-l .jw-tag.line{width:.625rem;height:.625rem;min-width:0;padding:0;border:0;border-radius:50%;background:#e76500}}
 .jwg-nm{font-size:1.0625rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.jwg-l .jw-tag{flex:none;white-space:nowrap}
 .jwg-seg{display:inline-flex;flex:none;border:1px solid #bcc3ca;border-radius:.375rem;background:#fff}
 .jwg-seg a{padding:.3rem .7rem;font-size:.875rem;font-weight:600;color:#1d2d3e;cursor:pointer;text-decoration:none;border-radius:.3rem;line-height:1.1rem;white-space:nowrap}.jwg-seg a:hover{background:#eaecee}
 .jwg-seg a.on{background:#e3edfb;color:#0057d2;box-shadow:0 0 0 1px #8fb5ea}
 .jwg-tg{border-color:#bcc3ca;border-radius:.375rem;height:1.75rem;width:1.75rem;margin-left:.25rem}.jwg-tg.on{border:2px solid #0040b0;background:#e3edfb;color:#0040b0}
 .jwg-r svg,.jwg-hd svg{vertical-align:middle}
+
+@container (max-width:44rem){.jwg-hw{display:flex;flex-wrap:wrap;min-height:0;padding:.4rem .5rem;gap:.35rem .5rem}.jwg-l{flex:1 1 100%}.jwg-r{flex:1}.jwg-hw .jwg-seg a{padding:.3rem .5rem}}
 
 /* below: left card and page */
 .jwg-ws{flex:1;min-height:0;display:flex;background:#eff1f4;padding:.75rem;box-shadow:inset 0 1px 0 #e2e5e9}
@@ -2876,7 +2882,7 @@ body.nolearn .jwc-hooks{display:none}
 .jwg-chat{position:relative;width:23rem;flex:none;display:flex;flex-direction:column;min-height:0;background:#f7f8fa;border-left:1px solid #d9dde2;padding:0 0 .25rem;box-sizing:border-box}
 .jwg-cht{flex:none;display:flex;align-items:center;justify-content:space-between;gap:.5rem;min-height:3.75rem;padding:0 1.25rem;border-bottom:1px solid #e2e5e9;box-sizing:border-box;font-size:.875rem}.jwg-cht b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jwg-grip{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:2;touch-action:none}.jwg-grip:hover{background:linear-gradient(90deg,transparent 3px,#0064d9 3px,#0064d9 5px,transparent 5px)}
-.jwg-full{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;background:#f7f8fa}.jwg-full .jwg-hd{display:flex;border-bottom:1px solid #e2e5e9}
+.jwg-full{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;background:#f7f8fa}.jwg-full .jwg-hd{border-bottom:1px solid #e2e5e9}
 .jwk-log{flex:1;min-height:0;overflow:auto;padding:.75rem 1.25rem 1rem;font-size:.875rem;line-height:1.45}
 body:not(.pr-open) .jwg-chat .jwk-log{padding-right:2.1rem}.jwk-col{width:min(42rem,100% - 2.5rem);margin:0 auto}.jwg-full .jwk-log{padding:1rem 0}
 .jwk-u{display:flex;flex-direction:column;align-items:flex-end;margin:1rem 0}.jwk-u>div{background:#d9e4f2;border-radius:.75rem .75rem 0 .75rem;padding:.55rem .8rem;max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:600;font-size:.8125rem}
@@ -3034,11 +3040,9 @@ body.pr-open .jwg-side{width:12.5rem}body.pr-open .jwg-chat{width:19rem}@media (
 .jwy-cal .n{grid-column:1;padding-right:.5rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.jwy-cal i{display:block;height:1.1rem;border-radius:.3rem;background:#5b9bf0}.jwy-cal i.ok{background:#36a41d}.jwy-cal i.no{background:#a9b4be}
 .jwy-bars{display:grid;grid-template-columns:max-content 1fr max-content;gap:.45rem .75rem;align-items:center;max-width:36rem;font-size:.8125rem}.jwy-bars i{display:block;height:.9rem;border-radius:0 .25rem .25rem 0;background:#0064d9}.jwy-bars b{font-weight:600}
 
-@media (max-width:1250px){.jwg-side{width:13rem}.jwg-chat{width:20rem}.jwg-hd{gap:.5rem}}
-@media (max-width:1500px){body.pr-open .jwg-hd{grid-template-columns:minmax(0,1fr) auto auto}}
-@media (max-width:1000px){.jwg-hd{grid-template-columns:minmax(0,1fr) auto auto}.jwg-l .jw-tag.line{display:none}}
+@media (max-width:1250px){.jwg-side{width:13rem}.jwg-chat{width:20rem}}
 @media (max-width:700px){
-  .jwg-hd{display:flex;flex-wrap:wrap;min-height:0;padding:.35rem .5rem;gap:.35rem .5rem}.jwg-l{flex:1 1 100%}.jwg-seg a{padding:.3rem .5rem}.jwg-r{flex:1;gap:.3rem}
+  .jwg-r{gap:.3rem}
   .jwg-ws{padding:.4rem;position:relative}.jwg .jwg-side,.jwg .jwg-chat{width:100%;border:0}.jwg-ws:not(.noside) .jwg-card{display:none}.jwg-side{border-radius:.25rem}
   .jwg-grip{display:none}.jwg-chat{position:absolute;inset:0;z-index:3}.jwg-in{padding:0 .9rem 1rem}.jwg-bh{padding:.3rem .6rem;flex-wrap:wrap}.mde-bar{padding:.1rem .6rem .3rem}.mde-doc,.mde-doc.raw,.jwp-code{padding-left:.9rem;padding-right:.9rem}.mde-b h1{font-size:1.4rem}
   .jwk-log{padding:.6rem .9rem}.jwk-box{margin-left:.9rem;margin-right:.9rem}.jwk-col{width:calc(100% - 1.4rem)}.jwg-create{padding:0 .9rem 1rem}.jwg-ch{margin:0 -.9rem}.jwg-create .jw-tiles{grid-template-columns:1fr;width:100%}.jwg-create .jw-hero h1{font-size:1.6rem}.jwg-create .jw-ill{height:4rem}.jwg-create .jw-tb p{min-height:0}
