@@ -3694,7 +3694,7 @@ body[data-shell=dai] .main{background:#e7e9eb;padding:0;overflow:hidden}
 .dai-pscroll{flex:1;overflow:auto;background:#fff;padding:.5rem 0 1.5rem}
 .dai-pwrap{margin:0 auto;width:max-content}
 .dai-page{position:relative;background:#fff;margin:0 auto;box-shadow:0 0 .25rem rgba(0,0,0,.15);font-family:Helvetica,Arial,sans-serif;color:#222;overflow:hidden;user-select:none}
-.dai-page.cross{cursor:crosshair}
+.dai-page.cross{cursor:crosshair;touch-action:none}
 .dai-w{position:absolute;white-space:pre;line-height:1.15}.dai-w.b{font-weight:700}
 .dai-rl{position:absolute;background:#9aa4ad}
 .dai-fl{position:absolute}
@@ -3727,6 +3727,8 @@ body[data-shell=dai] .main{background:#e7e9eb;padding:0;overflow:hidden}
 .dai-ft th{border-top:0}.dai-ft a{color:#0064d9;cursor:pointer}
 .dai-end{flex:0 0 26rem;background:#f5f6f7}
 .dai-fcl.three .dai-mid{flex:1}
+/* phone: one column at a time, like SAP's flexible column layout; a document shows its page above the results */
+@media (max-width:700px){.dai-fcl.two>.dai-list,.dai-fcl.two>.dai-split,.dai-fcl.three>.dai-list,.dai-fcl.three>.dai-mid,.dai-fcl.three>.dai-split{display:none}.dai-fcl>.dai-end,.dai-fcl.two>.dai-up{flex:1;min-width:0}.dai-dhh{padding:.75rem 1rem 0}.dai-dtrow{flex-wrap:wrap}.dai-dtrow h2{flex:1 0 100%;white-space:normal;overflow-wrap:anywhere}.dai-dtrow>.grow{display:none}.dai-acts{flex-wrap:wrap;gap:.25rem .75rem}.dai-obody{padding:1rem .5rem 2rem}.dai-obody .dai-card{overflow-x:auto}.dai-fcl.det{flex-direction:column;overflow:auto;gap:.5rem}.dai-fcl.det>.dai-split{display:none}.dai-fcl.det>.dai-mid,.dai-fcl.det>.dai-res{flex:none;width:100%;min-width:0;overflow:visible}.dai-fcl.det .dai-prev{padding:1rem .5rem 0}.dai-fcl.det .dai-pscroll{flex:none;height:24rem}.dai-rt td:first-child{width:44%}.dai-top{flex-wrap:wrap;row-gap:0}.dai-top>.grow{display:none}.dai-title{white-space:nowrap}.dai-ptb{gap:0;padding:.25rem;flex-wrap:wrap}}
 .dai-ph{display:flex;align-items:flex-start;gap:.25rem;background:#fff;padding:1rem 1rem .75rem;box-shadow:0 .0625rem .125rem rgba(34,53,72,.12)}.dai-ph h3{margin:0;font-size:1.25rem;overflow:hidden;text-overflow:ellipsis;max-width:12rem}
 .dai-pbody{flex:1;overflow:auto;padding:1rem}.dai-pcard{background:#fff;border-radius:.75rem;padding:1rem}
 .dai-pf{display:flex;flex-direction:column;gap:.25rem;margin-bottom:.75rem}.dai-pf ui5-input,.dai-pf ui5-select,.dai-pf ui5-textarea{width:100%}
@@ -4379,7 +4381,7 @@ body.pr-open .joule-panel{right:21rem}
 .pr-launch:hover{background:#4b25e6}.pr-launch ui5-icon{color:#fff;width:1rem;height:1rem}.pr-launch[hidden]{display:none}
 .pr-panel{position:fixed;right:0;top:0;bottom:0;width:21rem;z-index:40;background:#fff;border-left:1px solid #d9d9d9;box-shadow:-.125rem 0 .75rem rgba(34,53,72,.12);display:flex;flex-direction:column;font-size:.875rem}
 .pr-panel[hidden]{display:none}
-@media (max-width:700px){body.pr-open #app{margin-right:0}body.pr-open .joule-panel{right:0}.pr-panel{width:100%;border-left:0}}
+@media (max-width:700px){body.pr-open #app{margin-right:0}body.pr-open .joule-panel{right:0}.pr-panel{width:100%;border-left:0}.pr-launch{padding:.5rem .1875rem;font-size:.6875rem;opacity:.9}.pr-lw{display:none}}
 .pr-ph{padding:.75rem 1rem .5rem;border-bottom:1px solid #e5e5e5;background:linear-gradient(180deg,#f3f0ff,#fff)}
 .pr-pt{display:flex;align-items:center;gap:.25rem}.pr-kind{flex:1;font-size:.75rem;color:#5d36ff;font-weight:bold;text-transform:uppercase;letter-spacing:.02em}
 .pr-ph h2{margin:.125rem 0 .25rem;font-size:1.0625rem;line-height:1.3;cursor:pointer}

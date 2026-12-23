@@ -272,7 +272,8 @@
     const open = !!(it && PR.P.open);
     document.body.classList.toggle('pr-open', open);
     const steps = it ? stepsOf(it, r) : []; const nDone = steps.filter((s, i) => r.done[i]).length;
-    launcher.innerHTML = `<ui5-icon name="education"></ui5-icon><span>${it ? `Practice · ${nDone}/${steps.length}` : 'Practice'}</span>`;
+    launcher.innerHTML = `<ui5-icon name="education"></ui5-icon><span>${it ? `<span class="pr-lw">Practice · </span>${nDone}/${steps.length}` : 'Practice'}</span>`;
+    launcher.setAttribute('aria-label', it ? `Practice, ${nDone} of ${steps.length} steps done` : 'Practice');
     launcher.hidden = open || /^#\/practice/.test(location.hash) && !it;
     if (!open) { if (lastHtml) { panel.innerHTML = ''; lastHtml = ''; } panel.hidden = true; return; }
     panel.hidden = false;

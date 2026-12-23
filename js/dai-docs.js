@@ -330,19 +330,34 @@
     // draw a box to select a value (edit mode)
     const pg = document.getElementById('daiPage'); if (!pg || !st.edit) return;
     pg.classList.add('cross');
-    pg.addEventListener('mousedown', e => { if (e.button !== 0) return; e.preventDefault(); const r = pg.getBoundingClientRect(); DRAG = { d, s, start: [e.clientX - r.left, e.clientY - r.top] }; const dr = document.getElementById('daiDraw'); dr.style.cssText = `display:block;left:${DRAG.start[0]}px;top:${DRAG.start[1]}px;width:0;height:0`; });
+    const start = e => { const r = pg.getBoundingClientRect(); DRAG = { d, s, start: [e.clientX - r.left, e.clientY - r.top] }; const dr = document.getElementById('daiDraw'); dr.style.cssText = `display:block;left:${DRAG.start[0]}px;top:${DRAG.start[1]}px;width:0;height:0`; };
+    pg.addEventListener('mousedown', e => { if (e.button !== 0) return; e.preventDefault(); start(e); });
+    // a finger or a pen draws too (.dai-page.cross has touch-action: none); a mouse uses the mouse events above
+    pg.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && e.isPrimary) start(e); });
   }
-  // one pair of window listeners for drawing a selection box on the page preview
+  // the scroll positions of a document stay when its page is drawn again (Edit, Save, another value)
+  function keepScroll(d) {
+    if ((U.scr || {}).id !== d.id) U.scr = { id: d.id, at: {} };
+    const at = U.scr.at;
+    ['.dai-fcl.det', '.dai-rpb', '.dai-pscroll'].forEach(q => { const el = document.querySelector(q); if (!el) return;
+      if (at[q]) [el.scrollTop, el.scrollLeft] = at[q];
+      el.addEventListener('scroll', () => { at[q] = [el.scrollTop, el.scrollLeft]; }, { passive: true }); });
+  }
+  // the listeners for drawing a selection box on the page preview; they live on the window, so a box may end outside of the page
   let DRAG = null;
   const dpt = e => { const pg = document.getElementById('daiPage'); const r = pg.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  window.addEventListener('mousemove', e => { if (!DRAG || !document.getElementById('daiPage')) return; const p = dpt(e); const a = DRAG.start; const dr = document.getElementById('daiDraw'); dr.style.left = Math.min(p[0], a[0]) + 'px'; dr.style.top = Math.min(p[1], a[1]) + 'px'; dr.style.width = Math.abs(p[0] - a[0]) + 'px'; dr.style.height = Math.abs(p[1] - a[1]) + 'px'; });
-  window.addEventListener('mouseup', e => {
+  const drag = e => { if (!DRAG || !document.getElementById('daiPage')) return; const p = dpt(e); const a = DRAG.start; const dr = document.getElementById('daiDraw'); dr.style.left = Math.min(p[0], a[0]) + 'px'; dr.style.top = Math.min(p[1], a[1]) + 'px'; dr.style.width = Math.abs(p[0] - a[0]) + 'px'; dr.style.height = Math.abs(p[1] - a[1]) + 'px'; };
+  const drop = e => {
     if (!DRAG) return; const g = DRAG; DRAG = null; if (!document.getElementById('daiPage')) return; const p = dpt(e); const a = g.start; const s = g.s; const d = g.d; document.getElementById('daiDraw').style.display = 'none';
     const rect = [Math.min(a[0], p[0]) / s, Math.min(a[1], p[1]) / s, Math.abs(p[0] - a[0]) / s, Math.abs(p[1] - a[1]) / s]; if (rect[2] < 3 || rect[3] < 3) return;
     const idx = DAI.blocksIn(d, rect); if (!idx.length) { toast('No text in the selected area'); return; }
     const box = DAI.union(idx.map(i => DAI.brect(d.blocks[i]))); const value = idx.map(i => d.blocks[i].t).join(' ').replace(/,$/, '');
     const pr = document.getElementById('daiPage').getBoundingClientRect(); assignField(d, { value, box, li: d.blocks[idx[0]].li != null ? d.blocks[idx[0]].li : null, at: [pr.left + box[0] * s, pr.top + box[1] * s, box[2] * s, box[3] * s] });
-  });
+  };
+  window.addEventListener('mousemove', drag); window.addEventListener('mouseup', drop);
+  window.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') drag(e); });
+  window.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') drop(e); });
+  window.addEventListener('pointercancel', () => { if (!DRAG) return; DRAG = null; const dr = document.getElementById('daiDraw'); if (dr) dr.style.display = 'none'; });
   const scaleOf = st => { const base = U.previewW ? (U.previewW - 48) / 612 : 1; return Math.max(0.4, base * (1 + st.zoom * 0.25)); };
   function detail(d) {
     const st = detState(d); const s = scaleOf(st); const sch = DAI.schema(d.schema); const tp = d.tpl && DAI.template(d.tpl);
@@ -378,9 +393,9 @@
     if (id) {
       const d = DAI.doc(id);
       if (!d) return { html: `<div class="dai-fcl">${listCol(false)}</div>`, after: () => { wire(); toast('The document was not found in this client'); } };
-      return { title: d.name, html: `<div class="dai-fcl det">${detail(d)}</div>`, after: () => { const pv = document.getElementById('daiPrev'); const w = pv ? pv.clientWidth : 0; if (w && Math.abs((U.previewW || 0) - w) > 20) { U.previewW = w; render(); return; } detailAfter(d); } };
+      return { title: d.name, html: `<div class="dai-fcl det">${detail(d)}</div>`, after: () => { const pv = document.getElementById('daiPrev'); const w = pv ? pv.clientWidth : 0; if (w && Math.abs((U.previewW || 0) - w) > 20) { U.previewW = w; render(); return; } detailAfter(d); keepScroll(d); } };
     }
-    U.det = null; DAI.ui.editing = false;
+    U.det = null; U.scr = null; DAI.ui.editing = false;
     return { html: `<div class="dai-fcl">${listCol(false)}</div>`, after: wire };
   };
 })();
