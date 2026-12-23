@@ -179,7 +179,7 @@ window.JWA = (function () {
     if (x.k === 'pre') {
       if (b.shortCircuit === true && x.pass) x.note = 'The hook wanted to stop the agent, but canShortCircuit is false, so the agent went on.'; else if (b.shortCircuit === true) { x.st = 'stop'; t.out = { md: asText(b.message) || 'I stopped here, because a pre-hook ended this run.', html: b.html ? JWF.clean(asText(b.html)) : '', stop: true, data: {} }; finish(t); return; }
       if (x.note) { /* said above */ } else if (o.silent) x.note = 'The workflow ended without an answer, so the agent went on.'; else if (b.shortCircuit === undefined) x.note = 'The answer has no shortCircuit, so the agent went on.'; else if (typeof b.shortCircuit !== 'boolean') x.note = `shortCircuit is the text “${asText(b.shortCircuit)}”, not true or false, so the agent went on.`;
-      if (N.isObj(b.input) && typeof b.input.text === 'string') { t.text = b.input.text; x.note = 'The hook changed the message for the agent.'; }
+      if (N.isObj(b.input) && typeof b.input.text === 'string') { if (t.asked === undefined) t.asked = t.text; t.text = b.input.text; x.note = 'The hook changed the message for the agent.'; }
     } else if (!o.silent) { const said = asText(b.message).trim(); if (said && said !== plain(t.out.md).trim()) { t.out.md = said; x.note = 'The hook changed the answer.'; } if (b.html) { t.out.html = (t.out.html || '') + JWF.clean(asText(b.html)); x.note = 'The hook added a report to the answer.'; } } else x.note = 'The workflow ended without an answer. The answer of the agent stays as it is.';
     t.i++; go(t);
   };
