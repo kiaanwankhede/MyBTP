@@ -323,9 +323,9 @@ def _mybtp_new_ns():
   }
   function nsOf(key) { if (!K.ns[key]) { K.ns[key] = K.py.globals.get('_mybtp_new_ns')(); K.counts[key] = 0; } return K.ns[key]; }
 
-  // large packages of Pyodide that are loaded when the code needs them: sqlite3 (missing in its standard library, also used by boto3's results.db),
-  // pydantic and pyarrow (Parquet files of pandas), these two only after pip has installed them or a package that brings them
-  const LATER = [['sqlite3', /\bsqlite3\b|\bboto3\b/], ['pydantic', /^\s*(from|import)\s+pydantic\b/m, true], ['pyarrow', /\bpyarrow\b|\b(to|read)_parquet\b/, true]];
+  // large packages of Pyodide that are loaded when the code needs them, after pip has installed them or a package that brings them:
+  // pydantic and pyarrow (Parquet files of pandas). sqlite3 needs no package: this release has it in its standard library
+  const LATER = [['pydantic', /^\s*(from|import)\s+pydantic\b/m], ['pyarrow', /\bpyarrow\b|\b(to|read)_parquet\b/]];
   // a pandas that was imported before pyarrow came has noted that it is missing; it looks again, otherwise to_parquet fails until the kernel is restarted
   const PANDAS_AGAIN = `import sys, importlib
 if 'pandas.compat.pyarrow' in sys.modules:
@@ -334,7 +334,7 @@ if 'pandas.compat.pyarrow' in sys.modules:
     for name, value in list(vars(found).items()):
         if name.startswith('pa_version_') or name == 'HAS_PYARROW': setattr(compat, name, value)`;
   async function onDemand(sp, src, print) {
-    for (const [n, re, pip] of LATER) if (re.test(src) && (!pip || pyState(sp).pkgs[n]) && !(K.loaded || (K.loaded = {}))[n]) {
+    for (const [n, re] of LATER) if (re.test(src) && pyState(sp).pkgs[n] && !(K.loaded || (K.loaded = {}))[n]) {
       try { await K.py.loadPackage([n], { messageCallback: () => {} }); K.loaded[n] = true; if (n === 'pyarrow') { const own = K.py.globals.get('dict')(); K.py.runPython(PANDAS_AGAIN, { globals: own }); own.destroy(); } } catch (e) { print(`The package ${n} could not be loaded (it comes over the internet): ${String(e.message || e).split('\n').filter(Boolean).pop()}`); }
     }
   }

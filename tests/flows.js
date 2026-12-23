@@ -1377,7 +1377,7 @@ test('cockpit destinations: create from scratch (validation, auth fields, proper
   await h.has('Token Service URL');
   await p.locator('#dsSave').click(); await h.wait(400); await h.expect(await p.locator('ui5-input[data-k="f.clientId"][value-state="Negative"]').count() === 1, 'client ID should be required');
   await typeIn('f.clientId', 'sb-demo'); await typeIn('f.clientSecret', 'secret'); await typeIn('f.tokenServiceURL', 'https://demo.authentication.eu10.hana.ondemand.com/oauth/token');
-  await p.locator('#dsAddProp').click(); await h.wait(400); await p.locator('ui5-combobox[data-pk="0"] input').fill('URL.headers.apiKey'); await p.locator('ui5-input[data-pv="0"] input').fill('abc123'); await h.wait(100);
+  await p.locator('#dsAddProp').click(); await h.wait(400); await p.locator('ui5-combobox[data-pk="0"] input').fill('URL.headers.apiKey'); await h.wait(250); await p.locator('ui5-input[data-pv="0"] input').fill('abc123'); await h.wait(100);
   await p.locator('#dsSave').click(); await h.wait(700);
   let s = await h.state(); let d = s.subaccounts.find(x => x.id === 'sa-build').dests.find(x => x.name === 'Demo_HTTP');
   await h.expect(d && d.auth === 'OAuth2ClientCredentials' && d.f.clientId === 'sb-demo' && d.props[0].k === 'URL.headers.apiKey', 'destination should be saved with auth fields and property');
@@ -5824,7 +5824,7 @@ test('practice: challenges BTP basics (AI-Challenge subaccount, entitlements, AI
   await h.go('#/cockpit/sa/sa-build/destinations'); await p.locator('#dsCreate').click(); await h.wait(400); await h.ok('Create'); await h.wait(700);
   await typeIn('name', 'S4H_CHALLENGE_BP'); await typeIn('url', 'http://s4h-virtual:44300/sap/opu/odata/sap/API_BUSINESS_PARTNER');
   await pickIn('proxy', 'OnPremise'); await pickIn('auth', 'BasicAuthentication'); await typeIn('f.User', 'practice'); await typeIn('f.Password', 'practice');
-  for (const [n, k] of [[0, 'sap.applicationdevelopment.actions.enabled'], [1, 'sap.processautomation.enabled']]) { await p.locator('#dsAddProp').click(); await h.wait(400); await p.locator(`ui5-combobox[data-pk="${n}"] input`).fill(k); await p.locator(`ui5-input[data-pv="${n}"] input`).fill('true'); await h.wait(100); }
+  for (const [n, k] of [[0, 'sap.applicationdevelopment.actions.enabled'], [1, 'sap.processautomation.enabled']]) { await p.locator('#dsAddProp').click(); await h.wait(400); await p.locator(`ui5-combobox[data-pk="${n}"] input`).fill(k); await h.wait(250); /* its list opens and closes: only then the focus may move on */ await p.locator(`ui5-input[data-pv="${n}"] input`).fill('true'); await h.wait(100); }
   await p.locator('#dsSave').click(); await h.wait(800);
   r = await prog('chal-btp-dest'); await h.expect(r.done.join() === '0,1', 'destination steps done: ' + r.done);
   await p.locator('#dsCheck').click(); await h.wait(400); await h.has('200: OK', 'dlg'); await p.keyboard.press('Escape'); await h.wait(600);
