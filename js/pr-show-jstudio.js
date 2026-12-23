@@ -352,7 +352,7 @@
       0: [...newConv('Joule Work › <b>Conversations</b>. First you use the standard Journal Entry Agent.'),
         ...say('@Financial Closing Assistant Create Journal Entry Proposal from File', 'Call the assistant with <b>@</b> and say what you need.'), replied(/file/i),
         { at: lastAns, n: 'The assistant has handed over to the <b>Journal Entry Agent</b>. It asks for a file.' }],
-      1: [{ at: '#jwUp', n: '<b>Select your files</b>, then pick <b>agent_lab_journal_entry.xlsx</b> (the link stands in "Use these names"). MyBTP does it for you.' }, upload,
+      1: [{ at: '#jwUp', n: '<b>Select your files</b>, then pick <b>agent_lab_journal_entry.xlsx</b> (the link stands in "All names for this exercise"). MyBTP does it for you.' }, upload,
         { click: '#jwUpS', n: 'The file is attached: <b>Send</b>.', after: 1200 }, replied(/Approve Mapping/),
         { at: lastAns, n: 'The agent has read three lines, company code 1710, in USD. It shows which field each column belongs to.' }],
       2: [{ click: findIn('#jwCLog .jwcB', /Approve Mapping/), n: 'The mapping is right: <b>Approve Mapping</b>.', after: 1200 }, replied(/proposal/i),

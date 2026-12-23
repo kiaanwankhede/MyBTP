@@ -38,7 +38,7 @@
 
   /* shared steps */
   const S_ACT = (spec, dest, label, method) => ({ t: `Action project for ${label}, published`, d: `In <b>Connectors › Actions</b> create an action project from <b>OData Destinations › ${dest}</b> (or SAP Business Accelerator Hub). Add the ${method === 'POST' ? 'create (POST)' : 'read'} operation you need, test it, then <b>Release</b> and <b>Publish to Library</b>.`, go: ACT, ok: () => !!proj(spec, null, method) });
-  const S_DEPLOY = (find, what) => ({ t: `Release and deploy the ${what || 'skill'}`, d: 'In the project <b>Joule Practice</b> choose <b>Release</b>, then <b>Deploy</b> to the shared environment <b>Joule-Practice</b>. Set each destination variable to the destination listed under <b>Use these names</b>. The deployed version must contain this artifact.', go: BUILD, ok: () => deployedWith(find()) });
+  const S_DEPLOY = (find, what) => ({ t: `Release and deploy the ${what || 'skill'}`, d: 'In the project <b>Joule Practice</b> choose <b>Release</b>, then <b>Deploy</b> to the shared environment <b>Joule-Practice</b>. Set each destination variable to the destination listed under <b>All names for this exercise</b>. The deployed version must contain this artifact.', go: BUILD, ok: () => deployedWith(find()) });
   const S_PROJ = { t: 'A Joule project for your practice skills', d: `In the SAP Build lobby choose <b>Create › Joule Agent and Skill</b> (Joule Studio classic) and name the project <b>Joule Practice</b>. If it exists from an earlier challenge, open it. Keep all S1 to S10 skills and A1 to A10 agents in this one project: agents and launched skills can only use artifacts of their own project.`, go: BUILD, ok: () => jps().some(p => p.id !== 'p-badge') };
 
   /* ===================== Chapter 17: skills ===================== */
@@ -249,7 +249,7 @@
       { t: 'The request is split across both subagents', d: 'One message reaches both specialists.', go: BUILD, ok: x => ran(x, e => (e.steps || []).filter(s => s.tk === 'Joule Agent').length >= 2 && api(e, 'stock', null, 200)) },
       { t: 'A PR only after your confirmation', d: 'Confirm the proposed PR.', go: BUILD, ok: confirmThenCreate },
       S_DEPLOY(a10, 'agent')] });
-  // names per challenge: the practice destinations behind the action projects (see the "Use these names" box)
+  // names per challenge: the practice destinations behind the action projects (see the box "All names for this exercise")
   (() => {
     const m = PR.m; const D = { s1: ['S4H_BUSINESS_PARTNER'], s2: ['S4H_SALES_ORDER'], s3: ['S4H_MATERIAL_STOCK'], s4: ['S4H_PURCHASE_REQUISITION'], s5: ['S4H_PRODUCTION_ORDER'], s6: ['SFSF_TIME_OFF'], s7: ['S4H_AP_OPEN_ITEMS'], s8: [], s9: ['S4H_MAINTENANCE_ORDER', 'S4H_MATERIAL_STOCK'], s10: [],
       a1: ['S4H_BUSINESS_PARTNER', 'S4H_SALES_ORDER'], a2: ['S4H_MATERIAL_STOCK'], a3: ['S4H_PURCHASE_REQUISITION'], a4: ['S4H_MATERIAL_STOCK', 'S4H_PURCHASE_REQUISITION'], a5: ['SFSF_TIME_OFF'], a6: ['S4H_AP_OPEN_ITEMS'], a7: [], a8: ['S4H_MAINTENANCE_ORDER', 'S4H_MATERIAL_STOCK', 'S4H_PURCHASE_REQUISITION'], a9: ['S4H_MATERIAL_STOCK', 'SUPPLIER_LEAD_TIMES_MCP'], a10: ['S4H_MATERIAL_STOCK', 'S4H_PURCHASE_REQUISITION'] };

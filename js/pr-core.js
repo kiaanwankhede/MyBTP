@@ -410,8 +410,10 @@
       ${row('SAP HANA Cloud and Business Application Studio', `Subaccount ${m(L.aidev)}: HANA instance ${m('hana-genai')} (user ${m('DBADMIN')}), your BAS dev space`, 'Seeded in MyBTP')}
       ${row('SAP Document AI', `Subaccount ${m(L.docai)}: instance ${m(L.daiInst)} (${m('free')}), key ${m(L.daiKey)}, basic UI subscription; the workspace exercise uses ${m(L.aidev)} (${m('premium_edition')})`, `You create ${m(L.docai)} in the first Document AI exercise`)}
       ${row('Joule Studio, CodeJam, Joule challenges', `Subaccount ${m(L.build)}; deploy to the shared environment ${m(L.env)}, test in your Private environment; challenge skills and agents in the project ${m(L.jproj)}`, `${m(L.env)} in the first Joule Studio exercise (or CodeJam part 2)`)}
+      ${row('CAP challenges and capstones', `Subaccount ${m(L.aidev)}: dev space ${m(L.devSpace)} with the projects ${m('service-desk')}, ${m('hr-assistant')}, ${m('robot-help')} and ${m('invoice-desk')}, Cloud Foundry space ${m(L.space)}`, 'The first challenge of a project makes it; if you skipped it, a link in the panel puts it there')}
+      ${row('MCP gateway challenges and Capstone 4', `Subaccount ${m(L.build)}: SAP Integration Suite and Developer Hub, packages ${m('hr-agent-tools')} and ${m('service-desk-agents')}`, 'You create them in M1 and in Capstone 4')}
       ${row('Process Automation with Document AI', `Subaccount ${m(L.build)}: project ${m(L.spaproj)}, environment ${m('Public')}`, 'You create the project in the first exercise of the series')}
-      </tbody></table><p class="small muted">Each exercise also shows its names in the panel under <b>Use these names</b>.</p></details>`;
+      </tbody></table><p class="small muted">Each exercise also shows its names in the panel under <b>All names for this exercise</b>.</p></details>`;
   }
   function home() {
     const all = PR.list(); const ready = all.filter(i => !i.planned); const done = ready.filter(i => PR.status(i.id) === 'done');
@@ -420,12 +422,12 @@
     const tiles = PR_AREAS.map(a => { const s = areaStats(a); return `<div class="pr-at" data-cb="${cb(() => go(`#/practice/area/${a.id}`))}"><ui5-icon name="${a.icon}"></ui5-icon><div class="pr-atn">${esc(a.t)}</div>
       <div class="small muted">${s.ready ? `${s.done} of ${s.ready} done` : 'Coming to MyBTP'} · ${plural(s.n, 'item')}</div>
       <ui5-progress-indicator value="${s.ready ? Math.round(s.done / s.ready * 100) : 0}" hide-value></ui5-progress-indicator></div>`; }).join('');
-    return `<div class="pr-hero"><h1>Practice</h1><p>Every SAP tutorial for AI and Joule, done on the MyBTP screens. Start one and a panel on the right shows the steps; each step turns green when MyBTP sees it done. ${tuts.filter(i => !i.planned).length} of ${tuts.length} tutorials work in MyBTP today; the others are listed with a link to SAP's page until their screens are built.${nChal ? ` There are also ${nChal} challenges: a goal and a "done when" test, with hints when you need them.` : ''}</p>
-      <div class="pr-kpi"><div><b>${done.length}</b><span>done</span></div><div><b>${ready.length - done.length}</b><span>ready to do</span></div><div><b>${all.length - ready.length}</b><span>coming</span></div>
+    return `<div class="pr-hero"><h1>Practice</h1><p>Every SAP tutorial for AI and Joule, done on the MyBTP screens. Start one and a panel on the right shows the steps; each step turns green when MyBTP sees it done. ${tuts.some(i => i.planned) ? `${tuts.filter(i => !i.planned).length} of ${tuts.length} tutorials work in MyBTP today; the others are listed with a link to SAP's page until their screens are built.` : `All ${tuts.length} tutorials work in MyBTP.`}${nChal ? ` There are also ${nChal} challenges: a goal and a "done when" test, with hints when you need them.` : ''}</p>
+      <div class="pr-kpi"><div><b>${done.length}</b><span>done</span></div><div><b>${ready.length - done.length}</b><span>ready to do</span></div>${all.length > ready.length ? `<div><b>${all.length - ready.length}</b><span>coming</span></div>` : ''}
       <div class="pr-kpis">${window.PRS ? PRS.statusText() : ''} <a href="#/practice/sync">Sync and backup</a></div></div></div>
       ${act ? `<ui5-message-strip design="Information" hide-close-button>In progress: <b>${esc(act.title)}</b>. <a href="javascript:void 0" data-cb="${cb(() => PR.resume(act.id))}">Show the panel</a></ui5-message-strip>` : ''}
       ${landscape()}
-      <h2 class="sect" id="paths">Learning Paths</h2><p class="small muted">Ten paths in the order to learn them. A tutorial can be in several paths; doing it once counts everywhere.</p><div class="pr-areas pr-paths">${pathTiles()}</div>
+      <h2 class="sect" id="paths">Learning Paths</h2><p class="small muted">${PR.PATHS.length} paths in the order to learn them. A tutorial can be in several paths; doing it once counts everywhere.</p><div class="pr-areas pr-paths">${pathTiles()}</div>
       <h2 class="sect">Skill Areas</h2><div class="pr-areas">${tiles}</div>
       <h2 class="sect">All Items</h2>${listView(null)}`;
   }

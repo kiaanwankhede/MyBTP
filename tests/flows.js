@@ -2465,7 +2465,7 @@ test('bas: rag part 2, ask with HANA context, I do not know, grounding module, d
 /* ---------- Practice ---------- */
 test('practice: catalog, start a tutorial, checks from booster and API console, orchestration steps, reset, sync page', async (h, p) => {
   await h.fresh('#/practice');
-  await h.has(' of 120 tutorials work in MyBTP today'); await h.has('Orchestration and Prompt Registry');
+  await h.has('All 120 tutorials work in MyBTP'); await h.has('Orchestration and Prompt Registry');
   await h.go('#/practice/area/orch'); await h.has('Leveraging Orchestration Capabilities');
   // start the generative AI hub tutorial with the API console path
   await h.go('#/practice/item/ai-core-genaihub-provisioning'); await h.has('Add the SAP AI Core extended plan');

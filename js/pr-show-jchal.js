@@ -464,8 +464,8 @@
   const skillTools = (names, n0) => [{ click: '#jaAddTool', n: 'Tools › <b>Add Tool</b>...', after: 500 }, { click: { menu: 'Joule Skill' }, n: '...<b>Joule Skill</b>...', after: 700 },
     ...names.map((nm, i) => ({ click: refCk(nm), n: i ? `...and <b>${nm}</b>...` : (n0 || `...your skill <b>${nm}</b>...`), after: 300 })), ok('Add', '...<b>Add</b>.', 700),
     { at: () => document.querySelector('#ja-3'), n: names.length > 1 ? 'The skills are tools of the agent now: it picks them by their descriptions.' : 'The skill is a tool of the agent now.' }];
-  const agentTool = (nm, n) => [{ click: '#jaAddTool', n: 'Tools › <b>Add Tool</b>...', after: 500 }, { click: { menu: 'Joule Agent' }, n: '...<b>Joule Agent</b>...', after: 700 },
-    { click: refCk(nm), n: n || `...your agent <b>${nm}</b>: its description comes along.`, after: 300 }, ok('Add', '<b>Add</b>.', 700)];
+  const agentTools = names => [{ click: '#jaAddTool', n: 'Tools › <b>Add Tool</b>...', after: 500 }, { click: { menu: 'Joule Agent' }, n: '...<b>Joule Agent</b>...', after: 700 },
+    ...names.map((nm, i) => ({ click: refCk(nm), n: i ? `...and <b>${nm}</b>. Their descriptions come along.` : `...your agent <b>${nm}</b>...`, after: 300 })), ok('Add', '<b>Add</b>.', 700)];
   const agTL = (re, n1, n2) => [{ click: jtEv(re), n: n1, after: 700 }, { at: '.jt-det', n: n2 }];
 
   /* A1 · Customer 360 */
@@ -638,7 +638,7 @@
     0: [{ go: CT('ai-agent-builder-activation'), n: 'Control Tower › <b>AI Agent Builder Activation</b>: on since A2.' }],
     1: [...newAgent(A10N, 'Splits stock and purchasing requests between the inventory agent and the procurement agent', 'Coordinates stock checks and purchase requisitions.',
       'Split each request into parts. Send stock questions to the agent "Inventory helper" and purchase requisition requests to the agent "Procurement requester". Combine the results, tell the user what each specialist reported, and confirm before any purchase requisition is created.'),
-      ...agentTool(A2N, `...your A2 agent <b>${A2N}</b>: its description comes along.`), ...agentTool(A3N, `...and your A3 agent <b>${A3N}</b>.`),
+      ...agentTools([A2N, A3N]),
       { at: () => document.querySelector('#ja-3'), n: 'Two subagents. A subagent can be called by the orchestrator, not the other way round.' }, jaSave],
     2: [{ go: jpArt(A10N), n: `The agent <b>${A10N}</b>.` }, ...testJ(VA('S4H_MATERIAL_STOCK', 'S4H_PURCHASE_REQUISITION')),
       ...tSend('Check stock of M-3003 in plant 1010 and raise a PR if it is low', 'The request of the challenge...'),

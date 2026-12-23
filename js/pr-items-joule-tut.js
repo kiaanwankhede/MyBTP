@@ -341,7 +341,7 @@
         ok: x => x.did('jw-msg', e => e.kind === 'intent' && (e.prio || []).length >= 4 && ['tiers', 'evidence', 'flag', 'missing', 'recOnly', 'next'].every(k => (e.anchors || []).includes(k))) },
     ],
   });
-  // names per tutorial, shown under "Use these names"
+  // names per tutorial, shown under "All names for this exercise"
   (() => {
     const m = PR.m; const U = {
       'joulestudio-skill-environment-setup': [['Destinations', `${m('S4HANA_MOCK')} (already in Build-Dev) and ${m('Badge_Service')} (you add it as a copy)`]],
