@@ -3766,7 +3766,7 @@ test('practice: joule studio intent agents (HR assistant, collections workbench,
   await tryIt('Draft an email for customer CR1001'); await h.has('CR1001');
   await done('joule-studio-fi-collection-workbench');
 });
-test('practice: joule studio intent batch 3 (supplier risk, n8n incident triage and invoice exceptions, data product, AP and journal entry extensions)', async (h, p) => {
+test('practice: joule studio intent batch 3 (supplier risk, n8n incident triage, data product, AP extension)', async (h, p) => {
   await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
   const sol = name => p.evaluate(n => S.js.solutions.find(x => x.name === n), name);
   const waitPhase = async (name, ph, ms = 20000) => { for (let t = 0; t < ms; t += 300) { const s = await sol(name); if (s && s.phase >= ph && !s.busy) return s; if (s && !s.busy && s.quick && s.phase < 1 && (s.qa || []).some(q => !q.a)) { await p.locator('#jwMsg').fill('Reduce cycle time by 20%'); await p.locator('#jwMsg').press('Enter'); } await h.wait(300); } throw new Error(name + ' did not reach phase ' + ph); };
@@ -3809,13 +3809,6 @@ test('practice: joule studio intent batch 3 (supplier risk, n8n incident triage 
   s = await sol('IT Incident Triage + Auto Routing Agent'); const types = Object.values(s.flows)[0].nodes.map(n => n.type); await h.expect(types.includes('CUSTOM.sapAgent') && types.includes('CUSTOM.sapTaskCenter'), 'nodes added');
   await done('joule-studio-n8n-workflow-create');
 
-  // invoice exceptions n8n
-  await start('create-invoice-exception-agent-with-n8n');
-  await create('n8n Workflow', 'Invoice Exception Agent', 'Create an n8n workflow with a webhook trigger, triggered by a Joule Agent from SAP Joule chat. The workflow reads all blocked supplier invoices from SAP S/4HANA Cloud using the SAP MCP Client, analyses each invoice using a SAP Agent to identify the block reason.', true);
-  s = await waitPhase('Invoice Exception Agent', 5); await h.expect(s.prof === 'invexc' && s.assets[0].name === 'blocked-invoice-release-workflow', 'invoice exception workflow ' + s.prof);
-  await toSol('Invoice Exception Agent'); await h.has('SAP Human-in-the-Loop');
-  await done('create-invoice-exception-agent-with-n8n');
-
   // AP notification extension: instruction and MCP server
   await start('joule-studio-agent-extension');
   await create('Extension', 'AP Notification', 'Create an extension to the AP Invoice Agent. Add a post-hook n8n workflow. For any invoice that cannot be matched: Create a SAP Task Center task. Send a notification to the responsible AP team member via SAP Task Center.', true, true);
@@ -3839,22 +3832,73 @@ test('practice: joule studio intent batch 3 (supplier risk, n8n incident triage 
   await h.go(`#/joule-studio/develop/${bill.id}/deployment`); await h.wait(500); await p.locator('.jw-tbtn', { hasText: 'Try now' }).click(); await h.wait(600);
   await p.locator('.jw-pchip', { hasText: 'breakdown' }).click(); await agentDone(p); await h.has('Ordered value by billing completion status');
   await done('joule-studio-bdc-agent-create');
+});
+// Joule Studio in today's layout: helpers for the newest solution
+const jsKit = (h, p) => {
+  const k = {
+    fast: () => p.evaluate(() => { JW.SPEED = 25; N8N.SPEED = 0.15; JWA.SPEED = 0.2; }),
+    till: async (what, fn, arg, ms = 25000) => { for (let t = 0; t < ms; t += 150) { if (await p.evaluate(fn, arg)) return; await h.wait(150); } throw new Error(`waited too long: ${what}`); },
+    sol: () => p.evaluate(() => S.js.solutions[0]),
+    // the newest solution stands still in this phase
+    phase: n => k.till(`phase ${n}`, n => { const s = S.js.solutions[0]; return !!s && !s.busy && s.phase >= n; }, n),
+    ticks: id => p.evaluate(id => { PR.check(); const r = PR.P.items[id]; return PR.stepsOf(PR.items[id], r).map((s, i) => (r.done[i] ? 'x' : '-')).join(''); }, id),
+    side: async () => { if (!await p.locator('#jwgSide').count()) { await p.locator('#jwgSideT').click(); await h.wait(300); } },
+    page: async t => { await k.side(); await p.locator('#jwgSide .jwg-row', { hasText: t }).first().click(); await h.wait(400); },
+    file: async path => {
+      await k.side(); const l = path.split('/').slice(0, -1);
+      for (let i = 0; i < l.length; i++) { const at = l.slice(0, i + 1).map(d => `li:has(> a[title="${d}"])`).join(' '); const a = p.locator(`#jwgTree ${at} > a`).first(); if (await a.getAttribute('aria-expanded') === 'false') { await a.click(); await h.wait(150); } }
+      await p.locator(`#jwgTree .jwg-f[data-path="${path}"]`).click(); await h.wait(400);
+    },
+    create: async (tile, name, intent, { base, quick } = {}) => {
+      await h.go('#/joule-studio/develop'); await h.wait(400); await p.locator(`.jw-tcreate[data-t="${tile}"]`).click(); await h.wait(400);
+      if (base) { await p.locator('#jwPickAg').click(); await h.wait(400); await p.locator('#jwQ input').fill(base); await h.wait(300); await p.locator('.jw-acard', { has: p.locator(`b:text-is("${base}")`) }).locator('ui5-button').click(); await h.wait(300); await p.locator('#jwSel').click(); await h.wait(400); }
+      await p.locator('#jwName input').fill(name); await p.locator('#jwIntent textarea').fill(intent); if (quick !== undefined && await p.evaluate(() => document.querySelector('#jwQuick').checked) !== quick) await p.locator('#jwQuick').click({ position: { x: 12, y: 16 } });
+      await p.locator('#jwOk').click(); await h.wait(400);
+    },
+    // questions of Joule: an option by its number, or a written answer. Then the box "confirm"
+    answer: async v => { await k.till('a question', () => { const s = S.js.solutions[0]; return !!s && !s.busy && !!document.querySelector('.jwk-q:not(.done) .jw-submit'); }); if (typeof v === 'number') await p.locator('.jwk-q:not(.done) .jwk-op').nth(v).click(); else await p.locator('.jwk-q.free textarea').last().fill(v); await h.wait(150); await p.locator('#jwLog .jw-submit').last().click(); await h.wait(300); },
+    confirm: async () => { await k.till('the summary', () => !!document.querySelector('#jwkAsk .jw-submit')); await p.locator('#jwkAsk .jwk-op').first().click(); await h.wait(150); await p.locator('#jwkAsk .jw-submit').click(); await h.wait(300); },
+    say: async t => { await p.locator('#jwMsg').fill(t); await p.locator('#jwMsg').press('Enter'); await h.wait(300); },
+  };
+  return k;
+};
+test('practice: joule studio tutorials in today\'s layout (invoice workflow with an approval, extension with four layers)', async (h, p) => {
+  const k = jsKit(h, p); await h.fresh('#/home'); await h.wait(600); await k.fast();
+  const start = id => p.evaluate(id => { PR.start(id); PR.P.open = true; PR.forceDraw(); render(); }, id);
 
-  // journal entry: Financial Closing Assistant in Conversations, then the instruction extension
-  await start('create-agent-extension');
-  await h.go('#/joule-studio/conversations'); await h.wait(500); await p.locator('#jwNewConv').click(); await h.wait(400);
-  const say = async t => { await p.locator('#jwCIn').fill(t); await p.locator('#jwCIn').press('Enter'); await h.wait(600); };
-  await say('@Financial Closing Assistant Create Journal Entry Proposal from File'); await h.has('Select your files');
-  await say('[Attached: agent_lab_journal_entry.xlsx]'); await h.has('column mapping');
-  await say('Approve Mapping'); await h.has('Manage Journal Entry Proposals');
-  await create('Extension', 'Journal Entry Extension', 'Please create an agent extension. The extension should add the following CRITICAL instruction that must be followed: PUT DISCLAIMER: This is an AI-generated response when responding back to the user.', false, 'Journal Entry Agent');
-  await h.wait(800); await answerAll('Journal Entry Extension'); s = await waitPhase('Journal Entry Extension', 1); await h.expect(s.base === 'Journal Entry Agent', 'JE base ' + s.base);
-  await chat('Create requirements'); await waitPhase('Journal Entry Extension', 2); await chat('Create specification'); await waitPhase('Journal Entry Extension', 3); await chat('Build the solution'); s = await waitPhase('Journal Entry Extension', 5);
-  await h.expect(/DISCLAIMER/.test(s.ext.instr) && Object.entries(s.files).some(([k, v]) => /extension\.yaml$/.test(k) && /DISCLAIMER/.test(v)), 'instruction in extension.yaml');
-  await create('Extension', 'Journal Entry Extension', 'Before processing any journal entry, check if any line item amount exceeds €45. If it does, pause and ask the user for explicit approval before continuing. Once approved, query the Universal Journal through the MCP tool. Generate a local HTML summary file.', true, 'Journal Entry Agent');
-  for (let i = 0; i < 60; i++) { const ok = await p.evaluate(() => { const x = S.js.solutions[0]; return x.phase >= 5 && !x.busy; }); if (ok) break; await h.wait(300); }
-  await h.has('Scope reconciliation');
-  await done('create-agent-extension');
+  // invoices: one sentence becomes a workflow, Joule only asks for the approver
+  const INV = 'create-invoice-exception-agent-with-n8n'; const WF = 'blocked-invoice-release-workflow'; await start(INV); await h.expect(await p.evaluate(() => JW.ga()), 'the tutorial shows today\'s layout');
+  await k.create('n8n Workflow', 'Invoice Exception Agent', await p.evaluate(id => PR.INTENT[id].intent, INV)); await h.expect((await k.sol()).quick, 'Quick Create is ticked for a workflow');
+  await k.till('the question for the approver', () => { const s = S.js.solutions[0]; return !s.busy && (s.qa || []).some(q => q.who && !q.a); }); await h.wait(300); await h.expect(await k.ticks(INV) === 'x-----', 'only the first step is done');
+  await h.expect(await p.evaluate(() => { const b = document.querySelector('#jwCreateSpec'); return !b || b.disabled; }), 'Joule waits for the approver before the specification');
+  // a reload brings the question back
+  await p.reload(); await h.wait(900); await k.fast(); await k.till('the question after the reload', () => !!document.querySelector('.jwk-q.free textarea'));
+  await p.locator('#jwLog a.jwk-s', { hasText: 'Activate Skill' }).first().click(); await h.wait(200); await h.expect(/intent-analysis/.test(await p.locator('#jwLog .jwk-sd').first().innerText()), 'the step names its skill');
+  await p.locator('#jwLog a.jwk-s', { hasText: 'Analyzing Fit-Gap' }).click(); await h.wait(200); await h.expect(/SAP Task Center \(Human-in-the-Loop\)/.test(await p.locator('#jwLog .jwk-sd').last().innerText()), 'the fit-gap step names what SAP covers');
+  await k.page('Intent Summary'); await h.has('Process Hierarchy'); await h.has('86%'); await h.expect(await k.ticks(INV) === 'xx----', 'step 2 done: ' + await k.ticks(INV));
+  await k.answer('the clerk'); await k.till('a second question', () => { const s = S.js.solutions[0]; return !s.busy && s.phase < 5 && !!document.querySelector('.jwk-q.free textarea'); }); await k.answer('learner@example.com'); await h.expect((await k.ticks(INV)).startsWith('xxx'), 'step 3 done: ' + await k.ticks(INV));
+  await k.phase(5); await h.wait(400); await k.page('Intent Summary'); await h.has('91%'); await k.page('Specifications'); await p.locator('.jwp-grp .jwp-cv', { hasText: 'R15' }).click(); await h.wait(200); await h.has('release-supplier-invoice');
+  for (const f of [`specification/workflows/${WF}/specification.md`, `assets/workflows/${WF}/${WF}.n8n.json`, 'solution.yaml']) await k.file(f); await h.expect(await p.locator('#jwpTabs .jwp-tab').count() === 3, 'one tab for each file'); await h.expect(await k.ticks(INV) === 'xxxxx-', 'step 5 done: ' + await k.ticks(INV));
+  await k.page(WF); await h.wait(500); await p.locator('.n8-nd[data-n="SAP Human-in-the-Loop: AP Clerk Approval"] .n8-bx').dblclick(); await h.wait(500);
+  await h.expect(await p.locator('[data-p="recipients.recipientValues.0.userId"] input').inputValue() === 'learner@example.com', 'the task goes to the learner'); await p.locator('#n8Close').click(); await h.wait(300); await h.expect(await k.ticks(INV) === 'xxxxxx', 'the invoice tutorial is done: ' + await k.ticks(INV));
+  // run it: the task waits in the Task Center, Back leads to the workflow again
+  await p.locator('#jwExec').click(); await h.wait(400); await p.locator('#n8Send').click(); await k.till('the approval task', () => !!document.querySelector('#n8Task')); await h.wait(200); await p.locator('#n8Task').click(); await h.wait(600); await h.has('Release 1 of 4 blocked invoices'); await h.has('5105600131');
+  await p.locator('.tc-dec[data-k="approved"]').click(); await h.wait(400); await p.locator('ui5-dialog[open] .dlg-foot ui5-button').first().click(); await h.wait(600); await p.goBack(); await h.wait(800); await h.expect(p.url().endsWith(`/solution/${WF}`), 'Back leads to the workflow: ' + p.url());
+  await k.till('the end of the run', wf => { const r = JWF.testOf(S.js.solutions[0], wf); return !!r && r.ex.status === 'success'; }, WF); await h.expect(await p.evaluate(() => JWB.st().released.map(r => r.supplierInvoice || r).join()) === '5105600112', 'one invoice was released');
+
+  // the standard Journal Entry Agent with a file
+  const EXT = 'create-agent-extension'; const JEX = 'Journal Entry Extension'; await start(EXT); await h.go('#/joule-studio/conversations'); await h.wait(400); await p.locator('#jwNewConv').click(); await h.wait(300);
+  await p.locator('#jwCIn').fill('@Financial Closing Assistant Create Journal Entry Proposal from File'); await p.locator('#jwCIn').press('Enter'); await k.till('the upload box', () => !!document.querySelector('#jwUpF')); await h.has('Select your files');
+  await p.setInputFiles('#jwUpF', path.join(__dirname, '..', 'practice/joule-ext/agent_lab_journal_entry.xlsx')); await h.wait(500); await p.locator('#jwUpS').click(); await k.till('the mapping', () => [...document.querySelectorAll('#jwCLog .jwcB')].some(b => /Approve Mapping/.test(b.textContent)));
+  await p.locator('#jwCLog .jwcB', { hasText: 'Approve Mapping' }).last().click(); await k.till('the proposal', () => !!document.querySelector('#jwCLog .jwcOpen')); await h.expect(await k.ticks(EXT) === 'xxx----', 'three steps with the standard agent: ' + await k.ticks(EXT));
+  // one instruction, step by step with the questions of Joule
+  await k.create('Extension', JEX, await p.evaluate(() => PR.IBD_TXT.JE_DISC), { base: 'Journal Entry Agent' }); await k.answer(0); await k.answer('100% of the answers carry the disclaimer'); await k.confirm(); await k.phase(1); await k.file('intent.md'); await h.expect((await k.ticks(EXT)).startsWith('xxxxx'), 'step 5 done: ' + await k.ticks(EXT));
+  await k.page('Intent Summary'); await p.locator('#jwCreateReq').click(); await k.confirm(); await k.phase(2); await h.wait(300); await p.locator('#jwCreateSpec').click(); await k.phase(3); await h.wait(300); await p.locator('#jwBuild').click(); await k.phase(5); await h.wait(400);
+  await k.page('journal-entry-agent-extension'); await h.has('This is an AI-generated response'); await k.file('assets/journal-entry-agent-extension/extension.yaml'); await h.expect(/DISCLAIMER/i.test(await p.locator('#jwTa').inputValue()), 'the rule stands in extension.yaml'); await h.expect(await k.ticks(EXT) === 'xxxxxx-', 'step 6 done: ' + await k.ticks(EXT));
+  // four layers
+  await k.create('Extension', JEX, await p.evaluate(() => PR.IBD_TXT.JE_45), { base: 'Journal Entry Agent', quick: true }); await k.phase(5); await h.wait(500);
+  const names = (await k.sol()).assets.map(a => a.name); await h.expect(['journal-entry-approval-gate', 'journal-entry-validation-report', 'journal-entry-agent-extension'].every(n => names.includes(n)) && names.length === 5, 'four layers in five assets: ' + names);
+  await k.page('journal-entry-validation-report'); await k.page('journal-entry-agent-extension'); await h.has('BEFORE'); await h.has('AFTER'); await h.expect(await k.ticks(EXT) === 'xxxxxxx', 'the extension tutorial is done: ' + await k.ticks(EXT));
 });
 test('practice: joule studio intent batch 4 (balance confirmations, budget variance, demand spike, supplier performance with SAP data)', async (h, p) => {
   await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });

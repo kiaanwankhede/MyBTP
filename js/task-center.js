@@ -5,6 +5,8 @@
 'use strict';
 (function () {
   const base = '#/task-center'; const PAGE = 40; const H = (tab, id) => `${base}/${tab}${id ? '/' + encodeURIComponent(id) : ''}`;
+  // a processed task leaves the list. Its page gives up its place in the history, so Back returns to where the task was opened
+  const leave = tab => { if (location.hash !== H(tab)) location.replace(H(tab)); else render(); };
   const I = (n, x = '') => `<ui5-icon name="${n}" ${x}></ui5-icon>`; const B = (label, fn, x = '') => `<ui5-button ${x} data-cb="${cb(fn)}">${label}</ui5-button>`; const ib = (icon, tip, fn, x = '') => `<ui5-button icon="${icon}" design="Transparent" tooltip="${esc(tip)}" ${x} data-cb="${cb(fn)}"></ui5-button>`;
   const PROV = { jw: { n: 'Joule Studio', icon: 'da', c: 6, sub: true, mass: true }, bpa: { n: 'SAP Build Process Automation', icon: 'process', c: 8, sub: true, mass: true }, con: { n: 'SAP Concur', icon: 'travel-expense', c: 2 }, s4: { n: 'SAP S/4HANA Cloud', icon: 'cart-approval', c: 5, sub: true, mass: true }, sf: { n: 'SAP SuccessFactors', icon: 'employee', c: 1, mass: true } };
   const PEOPLE = [['Daniel Weber', 'daniel.weber@example.com'], ['Fatima Noor', 'fatima.noor@example.com'], ['Jonas Weber', 'jonas.weber@example.com'], ['Mei Tanaka', 'mei.tanaka@example.com'], ['Priya Sharma', 'priya.sharma@example.com']];
@@ -59,13 +61,13 @@
   }
   async function finish(list, act, why, note, vals) {
     const conv = convOf(list[0]); const r = await Promise.all(list.map(t => decide(t, act, why, note, vals))); const bad = r.filter(x => !x).length; ui.sel.clear(); ui.note = !bad && conv ? { conv: conv.id, l: act.l } : null; const tab = CTX.parts[0] || 'inbox';
-    toast(bad ? `${plural(bad, 'task')} could not be processed` : list.length > 1 ? `${list.length} tasks were processed` : `“${act.l}” was sent for the task`); if (location.hash !== H(tab)) go(H(tab)); else render();
+    toast(bad ? `${plural(bad, 'task')} could not be processed` : list.length > 1 ? `${list.length} tasks were processed` : `“${act.l}” was sent for the task`); leave(tab);
   }
   function claim(t) { if (t.prov === 'bpa') { t.raw.status = 'RESERVED'; t.raw.processor = me(); } touch(t.id).proc = me(); log(t.id, 'Claimed'); emit('claim', { id: t.id, title: t.title }); commit('The task is reserved for you'); }
   function release(t) { if (t.prov === 'bpa') { t.raw.status = 'READY'; t.raw.processor = ''; } delete touch(t.id).proc; log(t.id, 'Released'); emit('release', { id: t.id, title: t.title }); commit('The task is open again'); }
   function forward(t) {
     form({ title: 'Forward', size: 'sm', intro: `Forward “${esc(t.title)}” to another user. The task leaves your list.`, fields: [{ name: 'to', label: 'User', type: 'select', req: true, placeholder: 'Select a user', options: people().filter(p => !same(p.e, me())).map(p => ({ v: p.e, l: p.n === p.e ? p.e : `${p.n} (${p.e})` })) }, { name: 'note', label: 'Decision Note', type: 'textarea', rows: 3 }], submit: 'Forward',
-      onSubmit: v => { const m = touch(t.id); m.users = [v.to]; m.proc = v.to; if (t.prov === 'bpa') { t.raw.status = 'RESERVED'; t.raw.processor = v.to; } log(t.id, `Forwarded to ${nameOf(v.to)}`, { note: v.note }); emit('forward', { id: t.id, title: t.title, to: v.to }); save(); toast(`Forwarded to ${nameOf(v.to)}`); if (location.hash !== H('inbox')) go(H('inbox')); else render(); } });
+      onSubmit: v => { const m = touch(t.id); m.users = [v.to]; m.proc = v.to; if (t.prov === 'bpa') { t.raw.status = 'RESERVED'; t.raw.processor = v.to; } log(t.id, `Forwarded to ${nameOf(v.to)}`, { note: v.note }); emit('forward', { id: t.id, title: t.title, to: v.to }); save(); toast(`Forwarded to ${nameOf(v.to)}`); leave('inbox'); } });
   }
   function openInApp(t) {
     if (t.prov === 'jw') { const s = solOf(t); if (s) go(`#/joule-studio/develop/${s.id}`); else toast('The solution of this task does not exist any more'); return; }

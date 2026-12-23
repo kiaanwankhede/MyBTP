@@ -4,7 +4,9 @@
    create the solution, answer Joule's questions, then intent, requirement, specification, solution, evaluation,
    testing and the Try prompts. Steps that only one tutorial has (deploy, n8n nodes, extension instruction and MCP
    server) are in EXTRA. With Quick Create Joule runs every phase by itself: the demo waits for the run, then tours the
-   phase tabs. The five other tutorials of the path have their own scripts at the end and reuse the same parts. */
+   phase tabs. These tutorials run in the older layout with the phase bar.
+   SAP's two newest tutorials use today's layout: their parts come from today(). The other tutorials of the path have
+   their own scripts at the end and reuse the same parts. */
 'use strict';
 (function () {
   if (!window.PR || !PR.SHOW || !window.JW) return;
@@ -170,9 +172,6 @@
         { click: '.jw-npi[data-n="SAP Agent"]', n: '...select it: the SAP Agent node triggers an AI agent from another solution (A2A).', after: 800 },
         { at: () => [...document.querySelectorAll('.jw-node')].find(n => /SAP Agent/.test(n.textContent)), n: 'The <b>SAP Agent</b> node is in the workflow.' }],
       [{ click: '#jwExec', n: '<b>Execute workflow</b>.', after: 900 }, { at: '.jw-n8nc', n: 'Every node has a green tick. Click a node to see its last run.' }]],
-    'create-invoice-exception-agent-with-n8n': (sol, H, T) => [
-      [T('solution'), seg('Code'), { at: '.jw-body', n: 'The <b>Code</b> view: specification/specification.md, the <b>assets/</b> folder and <b>solution.yaml</b>.' }, seg('View'),
-        { at: '.jw-n8nc', n: 'The generated workflow: webhook, SAP MCP Client (blocked invoices), AI Agent (block reason across PO, goods receipt and contract), SAP Human-in-the-Loop (the AP clerk decides), release.' }]],
     'joule-studio-agent-extension': (sol, H, T) => [
       [T('solution'), seg('Design'), { click: '#jwIEdit', n: 'Design › <b>Instructions and Context</b> › <b>Edit</b>.', after: 600 },
         { type: '#jwInstr', v: 'Tax Validation Policy: ALWAYS validate tax on pending invoices using the validate-tax tool before recommending approval. Response Handling:\n- ERROR/BLOCK: Flag as non-approvable\n- WARNING: Note discrepancy, allow with warning\n- OK: Safe to approve\nNote: Watch for International vendors charging domestic tax rates on cross-border shipments.', n: 'The tax validation policy: always call validate-tax before recommending approval, and what to do with each answer.' },
@@ -183,7 +182,7 @@
         { at: () => [...document.querySelectorAll('.jw-design .jw-hr')].find(r => /Tax Validator/.test(r.textContent)), n: 'The agent can call the tax validator now.' }]],
   };
 
-  Object.entries(PR.INTENT || {}).forEach(([slug, def]) => intentShow(slug, def));
+  Object.entries(PR.INTENT || {}).filter(([, def]) => !def.today).forEach(([slug, def]) => intentShow(slug, def));
 
   /* ---------- Joule Work conversations ---------- */
   const newConv = n => [{ go: CONV, n: n || 'Joule Work › <b>Conversations</b>.' }, { click: '#jwNewConv', n: '<b>New</b>: a new conversation.', after: 700 }];
@@ -226,29 +225,168 @@
     };
   }
 
+  /* ---------- today's layout: SAP's two newest tutorials ----------
+     The pages stand in the list on the left, the chat with Joule on the right. The demo opens pages and files with
+     clicks, because these tutorials count only what the learner opened. A small window hides the list or the chat:
+     left and chat bring them back without a note, so the number of notes stays the same. */
+  function today(name) {
+    const sol = () => sols().find(s => s.ga && !s.away && same(s.name, name)); // newest first
+    const url = part => () => { const s = sol(); return s ? `${DEV}/${s.id}/${part}` : DEV; };
+    const till = (fn, ms) => waitFor(() => { const s = sol(); return !!s && fn(s); }, ms);
+    const press = (button, area) => ({ js: async () => { const b = document.querySelector(button); if (b && !document.querySelector(area)) { b.click(); await w8(500); } } });
+    const left = press('#jwgSideT', '#jwgSide'); const chat = press('#jwgChatT', '#jwgChat');
+    const built = till(s => !s.busy && s.phase >= 5);
+
+    // create the solution from its tile. o: tile, base, intent, quick (tick Quick Create), stays (it is ticked already), n {notes}
+    const create = o => [
+      { go: DEV, n: o.n.start },
+      { click: `ui5-button.jw-tcreate[data-t="${o.tile}"]`, n: `On the tile <b>${o.tile}</b>: <b>Create</b>.`, after: 700 },
+      { at: '#jwSol', n: '<b>New Solution</b>. (You can also add the asset to a solution that you already have.)' },
+      ...(o.base ? [{ click: '#jwPickAg', n: '<b>Agent</b>: the icon in the field opens the <b>Agent Catalog</b>.', after: 800 },
+        { type: 'ui5-dialog[open] #jwQ', v: o.base, n: `Search <b>${esc(o.base)}</b>...` }, { pause: 500 },
+        { click: () => { const c = [...document.querySelectorAll('ui5-dialog[open] .jw-acard')].find(e => same((e.querySelector('b') || {}).textContent, o.base)); return c && c.querySelector('ui5-button'); }, n: '...and choose <b>Add</b> on its card.', after: 700 },
+        { at: () => { const l = document.querySelectorAll('ui5-dialog[open] .jw-box'); return l[l.length - 1] || null; }, n: o.n.base },
+        { click: '#jwSel', n: '<b>Select Agent</b>.', after: 700 }] : []),
+      { type: '#jwName', v: name, n: `<b>Name</b>: ${esc(name)}.` },
+      { type: '#jwIntent', v: o.intent, n: o.n.intent },
+      o.quick ? { click: '#jwQuick', n: o.n.quick } : { at: '#jwQuick', n: o.n.quick },
+      { click: '#jwOk', n: '<b>Create</b>.', after: 1200 }];
+
+    // pages in the list on the left, by their name
+    const row = t => () => [...document.querySelectorAll('#jwgSide .jwg-row')].find(r => r.textContent.trim().startsWith(t)) || null;
+    const page = (t, n) => [left, { click: row(t), n, after: 900 }];
+    // files: unfold the folders above the file, then open it
+    const folder = names => { let list = document.querySelector('#jwgTree > ul'); let a = null; for (const d of names) { a = list && [...list.children].map(li => li.firstElementChild).find(e => e.title === d && e.hasAttribute('aria-expanded')); if (!a) return null; list = a.nextElementSibling; } return a; };
+    const file = (path, n) => [left, ...path.split('/').slice(0, -1).map((d, i, l) => { const at = () => folder(l.slice(0, i + 1)); return { when: () => { const a = at(); return !!a && a.getAttribute('aria-expanded') === 'false'; }, click: at, after: 400 }; }),
+      { click: `#jwgTree .jwg-f[data-path="${path}"]`, n, after: 900 }];
+
+    // a document: the note stands below the text of a heading, and the heading moves to the top
+    const head = re => () => [...document.querySelectorAll('#jwpDoc h1, #jwpDoc h2, #jwpDoc h3, #jwpDoc h4')].find(h => re.test(h.textContent.trim())) || null;
+    const under = re => () => { const h = head(re)(); if (!h) return null; const all = [...document.querySelectorAll('#jwpDoc .mde-b')]; let i = all.indexOf(h.closest('.mde-b')); while (all[i + 1] && !all[i + 1].classList.contains('head')) i++; return all[i]; };
+    const read = (re, n) => ({ at: under(re), top: head(re), n });
+
+    // the chat: a step that Joule wrote down, a question with options (i = number of the option), a free answer, the confirm box
+    const step = (re, n, n2) => [{ click: findIn('#jwLog a.jwk-s', re), n, after: 600 }, { at: () => { const a = findIn('#jwLog a.jwk-s[aria-expanded="true"]', re)(); return a && a.nextElementSibling; }, n: n2 }];
+    const submit = n => ({ click: lastOf('#jwLog .jwk-q .jw-submit'), n: n || '<b>Submit Answer</b>.', after: 700 });
+    const asks = free => waitFor(() => { const s = sol(); return !!s && !s.busy && !!document.querySelector(free ? '#jwLog .jwk-q.free textarea' : '#jwLog .jwk-q:not(.done) .jwk-op'); }, 60000);
+    const choose = (i, n) => [chat, asks(), { click: () => document.querySelectorAll('#jwLog .jwk-q:not(.done) .jwk-op')[i] || null, n, after: 400 }, submit()];
+    const write = (v, n, n2) => [chat, asks(true), { type: '#jwLog .jwk-q.free textarea', v, n }, submit(n2)];
+    const confirm = n => [chat, waitFor(() => !!document.querySelector('#jwkAsk .jwk-op'), 60000), { at: '#jwkAsk', n }, { click: '#jwkAsk .jwk-op', n: 'Select <b>confirm</b>...', after: 400 }, { click: '#jwkAsk .jw-submit', n: '...and <b>Submit Answer</b>.', after: 700 }];
+
+    // the workflow editor
+    const node = n => `.n8-nd[data-n="${n}"] .n8-bx`;
+    const room = n => [{ at: '#jwgSideT', n }, { js: async () => { for (const [b, area] of [['#jwgSideT', '#jwgSide'], ['#jwgChatT', '#jwgChat']]) if (document.querySelector(area)) { document.querySelector(b).click(); await w8(500); } const fit = document.querySelector('.n8 [data-a="fit"], [data-a="fit"]'); if (fit) fit.click(); await w8(500); } }];
+    const openNode = n => ({ js: async () => { const E = Object.values(N8N.ui.eds).find(e => e.root && e.root.isConnected); if (E) N8N.ui.openNode(E, n); await w8(800); } });
+    return { sol, url, till, built, left, chat, create, page, file, read, step, choose, write, confirm, node, room, openNode };
+  }
+
+  /* ---------- Invoice Exception Agent with an n8n workflow ---------- */
+  {
+    const WF = 'blocked-invoice-release-workflow'; const T = today('Invoice Exception Agent'); const HITL = 'SAP Human-in-the-Loop: AP Clerk Approval';
+    const asked = s => !s.busy && (s.qa || []).some(q => q.who && !q.a);
+    const running = () => { const s = T.sol(); const r = s && JWF.testOf(s, WF); return r && r.ex.status; };
+    PR.SHOW['create-invoice-exception-agent-with-n8n'] = {
+      intro: ['One sentence becomes a workflow with an approval.', 'Joule writes down what it does. Look over its shoulder.', 'The plan in detail, and one question that only you can answer.', 'How each node will be set.', 'A solution is a folder of files, ready for Git.', 'Look at the workflow, open one node, then let it run.'],
+      0: [...T.create({ tile: 'n8n Workflow', intent: PR.INTENT['create-invoice-exception-agent-with-n8n'].intent, n: {
+          start: 'Joule Work › <b>Develop</b> is Joule Studio. The tiles create a new solution. The box below them takes a free description.',
+          intent: 'The <b>intent statement</b> says what starts the workflow, what it reads, who decides, and what happens after a yes.',
+          quick: '<b>Quick Create</b> is ticked for a workflow: Joule goes through all phases and only asks what it cannot find out.' } }),
+        { at: '#jwLog', n: 'Your sentence is the first message. Below it Joule writes down each step that it takes.' }],
+      1: [T.till(asked), T.chat, { js: async () => { const l = document.querySelector('#jwLog'); if (l) l.scrollTop = 0; await w8(300); } },
+        ...T.step(/^\s*Activate Skill/, 'Joule has done its first steps and now waits with a question (part 3). First look back at the start: open the first <b>Activate Skill</b>.', 'The skill <b>intent-analysis</b> turns your sentence into a plan. A skill is a set of instructions that Joule loads only when it needs them.'),
+        ...T.step(/Analyzing Fit-Gap/, 'Below <b>Called 4 tools</b>: <b>Analyzing Fit-Gap in SAP Knowledge Graph</b>.', 'For each requirement: what SAP already has, and what this solution must build itself.'),
+        ...T.page('Intent Summary', 'The result of this phase is a document: <b>Intent Summary</b> under Solution Progress.'),
+        T.read(/^Business challenge$/i, 'The problem in the words of the business. If this is wrong, everything after it is wrong too.'),
+        T.read(/^Process Hierarchy$/i, 'Where the work stands in SAP\'s Reference Business Architecture: <b>Source to Pay</b>, below it <b>Invoice to Pay</b>.'),
+        T.read(/^Key findings$/i, 'What Joule found out. One line is worth a second look: you asked for a SAP Agent, but no deployed agent compares these documents, so Joule plans a model node and says so.'),
+        { at: findIn('#jwpDoc .mde-b', /^\s*\d+%\s*$/), n: 'The <b>Intent fit</b>: how well the plan covers your intent. One thing is still open (who approves?), so it can rise.' }],
+      2: [...T.page('Requirements', '<b>Requirements</b>: the Product Requirements Document (PRD). It says what the solution must do, for whom, and how you can tell that it works.'),
+        T.read(/^R04:/, 'Each requirement has a user story and acceptance criteria. This one is the approval.'),
+        T.read(/^Automation & Agent Behaviour$/, 'The guardrails in three lines: what works alone, what a person decides, and the only node that writes to SAP S/4HANA.'),
+        T.read(/^Risks, Assumptions, and Dependencies$/, 'What must be true in your landscape, so that the workflow can run. The first line is still open: who gets the approval task?'),
+        ...T.write('learner@example.com', 'That is what Joule asks in the chat. It must not guess who decides about invoices. Here it is you: <b>learner@example.com</b>.', '<b>Submit Answer</b>. Joule now writes the specification and builds the solution.')],
+      3: [T.built, ...T.page('Specifications', 'Everything is built. <b>Specifications</b> shows the plan that Joule followed.'),
+        { click: findIn('.jwp-grp .jwp-cv', /Workflow Topology/), n: 'Unfold <b>Workflow Topology</b>...', after: 500 },
+        { at: () => { const b = findIn('.jwp-grp .jwp-cv', /Workflow Topology/)(); return b && b.nextElementSibling; }, top: findIn('.jwp-grp .jwp-cv', /Workflow Topology/), n: '...each line is one connection. Follow the path: webhook, blocked invoices, documents, model, approval, release.' },
+        { click: findIn('.jwp-grp .jwp-cv', /^\s*R15\b/), n: 'Then a part for each node. <b>R15</b> is the node that changes data in SAP S/4HANA.', after: 500 },
+        { at: () => { const b = findIn('.jwp-grp .jwp-cv', /^\s*R15\b/)(); return b && b.nextElementSibling; }, n: 'It calls the tool <b>release-supplier-invoice</b>. It stands behind the output <b>approved</b> of the node "Approved?" (R12), so a person has said yes before.' }],
+      4: [...T.file(`specification/workflows/${WF}/specification.md`, `The <b>File Tree</b> holds all files of the solution. Here is the plan that you just read, as text: specification › workflows › ${WF} › <b>specification.md</b>.`),
+        ...T.file(`assets/workflows/${WF}/${WF}.n8n.json`, `Under <b>assets</b> stands the workflow itself: <b>${WF}.n8n.json</b>, the format of n8n.`),
+        { at: '#jwpCode', n: 'Nodes with their parameters, then the connections. You could import this file into any n8n.' },
+        ...T.file('solution.yaml', '<b>solution.yaml</b>: name, version, and the list of the assets. Every solution has one.'),
+        { at: '#jwpTabs', n: 'Each file has its own tab. You can change a file here, on its page, or by telling Joule in the chat: all three change the same file.' }],
+      5: [...T.page(WF, `Under <b>Solution Artifacts</b>: <b>${WF}</b>.`),
+        ...T.room('A workflow needs room: this button hides the list on the left, and the button at the top right hides the chat.'),
+        { at: T.node('SAP MCP Client: Get Blocked Invoices'), n: 'Reads the blocked invoices, with a tool of the MCP server for supplier invoices.' },
+        { at: T.node('AI Agent: Analyze Block Reason'), n: 'A model compares invoice, purchase order, goods receipt and contract, and names the reason of each block.' },
+        { at: T.node(HITL), n: '<b>SAP Human-in-the-Loop</b> sends the task to the AP clerk, and the workflow waits. A double-click opens the node.' }, T.openNode(HITL),
+        { at: '[data-p="recipients.recipientValues.0.userId"]', n: 'The task goes to the address that you gave Joule in the chat.' },
+        { click: '#n8Close', n: 'Close the node.', after: 600 },
+        { click: '#jwExec', n: 'SAP\'s tutorial ends here. MyBTP can also run the workflow: <b>Execute workflow</b>.', after: 800 },
+        { click: '#n8Send', n: 'The webhook waits for a call. In place of Joule you send a <b>test message</b>: all company codes.', after: 900 },
+        waitFor(() => !!document.querySelector('#n8Task'), 60000),
+        { click: '#n8Task', n: 'The green path has run. Now the workflow waits for a person: <b>Open task</b>.', after: 1000 },
+        { at: '.tc-html', n: 'The task in the <b>SAP Task Center</b>: four blocked invoices, the reason of each block, and what the model recommends. Only one of them should be released.' },
+        { click: '.tc-dec[data-k="approved"]', n: 'You agree: <b>Approve</b>...', after: 700 },
+        { click: 'ui5-dialog[open] .dlg-foot ui5-button', n: '...you could add a note for the workflow. Confirm with <b>Approve</b>.', after: 900 },
+        { go: T.url(`solution/${WF}`), n: 'Back in Joule Studio (the Back button of the browser does the same). The workflow went on by itself.' },
+        waitFor(() => running() === 'success', 30000), T.openNode('Build Summary'),
+        { at: '.n8-io[data-side="out"]', n: 'The output of <b>Build Summary</b>, the answer for Joule: invoice 5105600112 is released. The other three stay blocked, and the message names their reasons.' }],
+    };
+  }
+
   /* ---------- Journal Entry Agent: run it in Joule Work, then extend it ---------- */
   {
-    const JE = { name: 'Journal Entry Extension', type: 'Agent Extension', prof: 'jeext', base: 'Journal Entry Agent', baseNote: 'Instruction and MCP Server, no hooks' };
-    const X1 = ibd(Object.assign({}, JE, { intent: TX.JE_DISC, quick: false, nq: 2, buildCmd: 'Build the solution', intentNote: 'The intent: one <b>critical instruction</b>, a disclaimer on every response.' }));
-    // the second extension has the same name: ibd finds the newest
-    const X2 = ibd(Object.assign({}, JE, { intent: TX.JE_45, quick: true, nq: 0, intentNote: 'The intent: four layers. An approval above €45 before processing, a check against posting history through MCP, tags per line, and an HTML summary afterwards.' }));
+    const T = today('Journal Entry Extension'); const BASE = 'Journal Entry Agent';
+    // an answer in the conversation is complete
+    const replied = re => waitFor(() => { const a = lastAns(); return !document.querySelector('#jwCLog .jwc-run') && !!a && re.test(a.textContent); }, 30000);
+    // the browser does not open its file window from a script: MyBTP puts SAP's sample file into the upload field
+    const upload = { js: async () => { const x = JWA.SAMPLE; const el = document.querySelector('#jwUpF'); if (!el) return; const d = new DataTransfer(); d.items.add(new File([await DAW.xlsxFile([x.head, ...x.rows])], x.file)); el.files = d.files; el.dispatchEvent(new Event('change', { bubbles: true })); await w8(900); } };
+    const hook = re => () => [...document.querySelectorAll('#jwgIn .jwp-row')].find(r => re.test(r.textContent)) || null;
     PR.SHOW['create-agent-extension'] = {
-      intro: ['', '', 'This is the standard behaviour.', 'An instruction extension: Joule finds the agent in the Agent Catalog.', '', '', 'A larger extension shows what the agent cannot take.'],
-      0: [...newConv('Joule Work › <b>Conversations</b>: first the standard Journal Entry Agent, called through the Financial Closing Assistant.'),
-        ...say('@Financial Closing Assistant Create Journal Entry Proposal from File', 'Call the assistant with <b>@</b> and ask for a journal entry proposal from a file.'),
-        { at: lastAns, n: 'The agent asks for an Excel or CSV file.' }],
-      1: [{ at: '.jw-cin.wide ui5-button[tooltip="Attach file"]', n: '<b>+</b> (Attach file): pick <b>agent_lab_journal_entry.xlsx</b> (download it from "Use these names"). MyBTP attaches it for you.' },
-        { js: async () => { const ta = document.querySelector('#jwCIn'); if (ta) ta.value = (ta.value ? ta.value + '\n\n' : '') + '[Attached: agent_lab_journal_entry.xlsx]'; toast('agent_lab_journal_entry.xlsx attached'); await w8(600); } },
-        { click: '.jw-cin.wide .jw-send', n: '<b>Send</b>.', after: 1500 },
-        { at: lastAns, n: 'The agent reads the file (3 lines, company code 1710, USD) and shows how it maps the columns.' }],
-      2: [...say('Approve Mapping', 'Reply <b>Approve Mapping</b>.', 1500),
-        { at: lastAns, n: 'The proposal is ready in the Manage Journal Entry Proposals app. No checks, no flags, no report: the standard behaviour that the extension will change.' }],
-      3: X1.create,
-      4: X1.intent,
-      5: [...X1.req, ...X1.spec, ...X1.solp, { at: '.jw-body', n: '<b>extension.yaml</b> carries your instruction under <b>instructions</b>. Do not deploy it in SAP\'s lab (it would change the agent for every participant).' }],
-      6: [...X2.create, X2.idle(5),
-        { at: findIn('#jwLog p', /^Scope reconciliation/), n: 'The <b>scope reconciliation</b>: the Journal Entry Agent offers only Instruction and MCP Server. There is no pre-hook for the €45 pause or the summary, so Joule writes those into the instruction. The posting history comes through the <b>Journal Entry Line Items MCP Server</b>. (In SAP\'s lab system MCP tools and n8n hooks may both be switched off: then everything goes into the instruction.)' },
-        X2.T('solution'), seg('Code'), { at: '.jw-body', n: 'The second <b>extension.yaml</b>: the rules are in <b>instructions</b>, the MCP server under <b>mcpServers</b>, and <b>hooks</b> stays empty.' }],
+      intro: ['First the standard agent, without any change.', 'It gets SAP\'s sample file.', 'You approve, the agent writes the proposal.', 'Now you add one rule to this agent, without touching the agent itself.', 'Joule asks before it writes. That is the way without Quick Create.', 'Three documents, three clicks: requirements, specification, solution.', 'A larger intent needs all four layers of an extension.'],
+      0: [...newConv('Joule Work › <b>Conversations</b>. First you use the standard Journal Entry Agent.'),
+        ...say('@Financial Closing Assistant Create Journal Entry Proposal from File', 'Call the assistant with <b>@</b> and say what you need.'), replied(/file/i),
+        { at: lastAns, n: 'The assistant has handed over to the <b>Journal Entry Agent</b>. It asks for a file.' }],
+      1: [{ at: '#jwUp', n: '<b>Select your files</b>, then pick <b>agent_lab_journal_entry.xlsx</b> (the link stands in "Use these names"). MyBTP does it for you.' }, upload,
+        { click: '#jwUpS', n: 'The file is attached: <b>Send</b>.', after: 1200 }, replied(/Approve Mapping/),
+        { at: lastAns, n: 'The agent has read three lines, company code 1710, in USD. It shows which field each column belongs to.' }],
+      2: [{ click: findIn('#jwCLog .jwcB', /Approve Mapping/), n: 'The mapping is right: <b>Approve Mapping</b>.', after: 1200 }, replied(/proposal/i),
+        { at: lastAns, n: 'The proposal is ready. Notice what is missing: no check, no warning, no report. This is the standard agent.' },
+        { click: lastOf('#jwCLog .jwcOpen'), n: 'Open it in the app <b>Manage Journal Entry Proposals</b>.', after: 1200 },
+        { at: '.sc-op .sc-oh', n: 'The proposal in SAP S/4HANA Cloud. An accountant checks it and posts it. The agent never posts by itself.' }],
+      3: T.create({ tile: 'Extension', base: BASE, intent: TX.JE_DISC, n: {
+        start: 'Joule Work › <b>Develop</b>. An extension changes how an agent of SAP works, without changing the agent.',
+        base: 'The <b>Extension Points</b> say what you may add: a pre-hook, a post-hook, MCP servers, an instruction. Not every agent has all four.',
+        intent: 'The intent: one critical instruction, a <b>disclaimer</b> in every answer.',
+        quick: '<b>Quick Create</b> stays cleared this time, so that Joule asks you.' } }),
+      4: [...T.choose(0, 'Joule asks for the <b>business reason</b>. Choose the one that fits...'),
+        ...T.write('100% of the answers carry the disclaimer', 'How will you measure the success? A good answer has a number: <b>100% of the answers carry the disclaimer</b>.'),
+        ...T.confirm('What Joule understood: challenge, goal, process, fit gap. Read it before you go on. A mistake is cheap to correct here.'),
+        T.till(s => !s.busy && s.phase >= 1), ...T.page('Intent Summary', 'Joule has written the <b>Intent Summary</b>.'),
+        T.read(/^Key findings$/i, 'The agent has the extension point <b>Instruction</b>. One sentence needs no hook, no API and no MCP server.'),
+        ...T.file('intent.md', 'The same text is a file: <b>intent.md</b> in the File Tree.')],
+      5: [...T.page('Intent Summary', 'Back to the <b>Intent Summary</b>...'),
+        { click: '#jwCreateReq', n: '...<b>Generate Requirements</b>.', after: 900 }, ...T.confirm('A short version of the requirements. The full document follows after your yes.'),
+        T.till(s => !s.busy && s.phase >= 2), ...T.page('Requirements', 'The page <b>Requirements</b>.'), T.read(/^R01:/, 'One requirement, with the way to check it.'),
+        { click: '#jwCreateSpec', n: '<b>Generate Specifications</b>.', after: 900 }, T.till(s => !s.busy && s.phase >= 3), ...T.page('Specifications', 'The page <b>Specification</b>.'),
+        { at: '.jwp-spec', n: 'The tasks for the only asset, <b>journal-entry-agent-extension</b>.' },
+        { click: '#jwBuild', n: '<b>Generate Solution</b>.', after: 900 }, T.built, ...T.page('journal-entry-agent-extension', 'The extension below <b>Solution Artifacts</b>.'),
+        { at: '#jwgIn .jwp-row', n: 'Your sentence stands here as <b>Instruction</b>. You can change it with <b>Edit</b>.' },
+        ...T.file('assets/journal-entry-agent-extension/extension.yaml', 'And as a file: <b>extension.yaml</b>.'),
+        { at: '#jwpCode', n: 'Joule wrote it, you did not. It names the agent and your rule. Do not deploy it in SAP\'s lab: an agent can have only one extension, and yours would block the others.' }],
+      6: [...T.create({ tile: 'Extension', base: BASE, intent: TX.JE_45, quick: true, n: {
+          start: 'Another extension for the same agent.', base: 'This time all four extension points are needed.',
+          intent: 'The intent: ask above 45 EUR, compare with earlier postings, tag each line, and make a report.', quick: '<b>Quick Create</b>: no questions this time, straight to the result.' } }),
+        { at: '#jwLog', n: 'Joule goes through all phases. MyBTP waits until the solution is built.' }, T.built,
+        { at: T.node('Any Line Exceeds €45?'), n: 'Joule opens the first layer: the <b>pre-hook</b> journal-entry-approval-gate. It runs before the agent and looks at each line.' },
+        { at: T.node('Build Approval Request'), n: 'Above 45 EUR it stops the agent and asks the user in the chat. Below it the agent goes on.' },
+        ...T.page('journal-entry-validation-report', 'The second layer, the <b>post-hook</b>: journal-entry-validation-report. It runs after the agent and adds a coloured report to the answer.'),
+        ...T.page('sap-s4-journalentryitembasic', 'The third layer: <b>MCP servers</b>.'),
+        { at: '#jwgIn', n: 'Their tools read the earlier postings from SAP S/4HANA. A switch turns off a tool that the agent does not need.' },
+        ...T.page('journal-entry-agent-extension', 'The fourth layer, the <b>instruction</b>. This page also joins all layers.'),
+        { at: hook(/journal-entry-approval-gate/), n: 'The pre-hook: <b>BEFORE</b>. On failure the agent stops (<b>FAIL</b>), so nothing goes through without the check.' },
+        { at: hook(/journal-entry-validation-report/), n: 'The post-hook: <b>AFTER</b>. On failure the agent goes on (<b>CONTINUE</b>): a missing report must not cost the user the answer.' }],
     };
   }
 

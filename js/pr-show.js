@@ -189,7 +189,8 @@
     if (a.top && !RUN.silent) await toTop(typeof a.top === 'function' ? a.top() || el : el); // a heading: show the section below it
     await moveTo(el);
     if (a.click) { await note(el, a.n, 'act'); if (RUN.stop) return; RUN.last = el; click(el); await sleep(a.after || 700); }
-    else if (a.type) { await type(el, val(a.v), a.append); await sleep(200); const e2 = el.isConnected ? el : await wait(a.type, 1500) || el; if (e2 !== el) await moveTo(e2); await note(e2, a.n, a.submit ? 'act' : '', a.submit ? 'Send' : ''); if (a.submit && el.closest('form')) { el.closest('form').requestSubmit(); await sleep(a.after || 700); } }
+    // a search can shrink its dialog, then the field moves and the cursor follows
+    else if (a.type) { const r0 = rectOf(el); await type(el, val(a.v), a.append); await sleep(200); const e2 = el.isConnected ? el : await wait(a.type, 1500) || el; const r2 = rectOf(e2); if (e2 !== el || Math.abs(r2.left - r0.left) + Math.abs(r2.top - r0.top) > 12) await moveTo(e2); await note(e2, a.n, a.submit ? 'act' : '', a.submit ? 'Send' : ''); if (a.submit && el.closest('form')) { el.closest('form').requestSubmit(); await sleep(a.after || 700); } }
     else if (a.pick) { pick(el, val(a.v)); await sleep(500); const e2 = a.at2 ? await wait(a.at2, 2000) || el : (el.isConnected ? el : await wait(a.pick, 1500) || el); if (e2 !== el) await moveTo(e2); await note(e2, a.n); } // a page drawn again: the cursor follows the new element
     else await note(el, a.n);
   }
