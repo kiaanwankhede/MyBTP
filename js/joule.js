@@ -13,7 +13,7 @@ const Joule = {
   // the new-chat button also clears open questions of skills (missing inputs, confirmations)
   chips() {
     if (this.ctx === 'cockpit') return ['Show my subaccounts', 'Add alex.admin@example.com to subaccount LeaveApp-Dev', 'Which entitlements does AI-Dev have?', 'What can you do?'];
-    const caps = Joule.capabilities().slice(0, 2).map(c => c.kind === 'Joule Skill' ? `Run ${c.name}` : `Ask ${c.name}`);
+    const caps = Joule.capabilities().filter(c => c.direct !== false).slice(0, 2).map(c => c.kind === 'Joule Skill' ? `Run ${c.name}` : `Ask ${c.name}`);
     return ['What is my leave balance?', ...caps, 'What can you do?'];
   },
   bodyHtml(full) {
@@ -59,7 +59,7 @@ const Joule = {
     const flow = JWC.find(text); if (flow) { JWC.say(flow, this.msgs, text, 'joule'); return; } // only with its name, because a workflow may change data
     // "Ask <agent>": the agent says what it can do. A question behind the name goes to the agent as it is
     const ask = this.capabilities().find(c => c.studio && t.startsWith(`ask ${c.name.toLowerCase()}`)); if (ask) { const own = JWR.find(ask.name, mine); this.askAgent(ask.studio, text.slice(4 + ask.name.length).replace(/^[\s:,]+/, '') || 'What can you do?', own ? own.mem : {}); return; }
-    if (/what can you do|help/.test(t)) {
+    if (/what can you do|^\W*help\W*$/.test(t)) {
       const caps = this.capabilities();
       this.say('Here is what I can do in this dummy:', `<ul style="margin:0;padding-left:18px">${this.ctx === 'cockpit' ? '<li>List your subaccounts and their entitlements</li><li>Add a user to a subaccount with a role collection</li>' : ''}<li>Answer "What is my leave balance?"</li>${caps.map(c => `<li>${esc(c.kind)}: <b>${esc(c.name)}</b>${c.project ? ` (project ${esc(c.project)})` : ''}</li>`).join('') || '<li>No custom skills or agents are deployed yet. Build one in Joule Studio and deploy it.</li>'}</ul>`);
       return;

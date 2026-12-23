@@ -56,7 +56,7 @@
      sample the message shows the inputs that the prompt names: what the prompt does not ask for, the person does not see. */
   M.confirmText = (t, s, ins) => {
     const pr = String(t.prompt || '').trim(); const val = k => { const n = norm(k); const e = Object.entries(ins).find(([x]) => norm(x) === n) || Object.entries(ins).find(([x]) => norm(x).includes(n) || n.includes(norm(x))); return e ? String(e[1]) : ''; };
-    const quoted = [...pr.matchAll(/["“]([^"”]*<[\w ]+>[^"”]*)["”]/g)].map(m => m[1]).sort((x, y) => y.length - x.length)[0]; const at = pr.search(/<[\w ]+>/); const from = at < 0 ? -1 : Math.max(pr.lastIndexOf('\n', at), pr.lastIndexOf(':', at)) + 1; const tpl = quoted || (at < 0 ? '' : pr.slice(from));
+    const quoted = [...pr.matchAll(/["“]([^"”]*<[\w ]+>[^"”]*)["”]/g)].map(m => m[1]).filter(x => x.replace(/<[\w ]+>/g, '').split(/\s+/).filter(Boolean).length > 2).sort((x, y) => y.length - x.length)[0]; const at = pr.search(/<[\w ]+>/); const from = at < 0 ? -1 : Math.max(pr.lastIndexOf('\n', at), pr.lastIndexOf(':', at)) + 1; const tpl = quoted || (at < 0 ? '' : pr.slice(from));
     if (tpl) return tpl.replace(/<([\w ]+)>/g, (m, k) => val(k) || '(not given)').trim();
     const shown = (s.ins || []).filter(i => ins[i.name] && new RegExp(`\\b${i.name.replace(/[^\w ]/g, '.')}s?\\b`, 'i').test(pr)); const label = k => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
     return `I would like to run "${t.name}".${shown.map(i => `\n${label(i.name)}: ${ins[i.name]}`).join('')}\nDo you want to go ahead?`;
