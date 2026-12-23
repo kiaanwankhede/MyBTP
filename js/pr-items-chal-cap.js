@@ -99,7 +99,7 @@ module.exports = class DeskService extends cds.ApplicationService {
   const put = async (n, more = {}) => {
     const sp = ds(); BAS.ensureFs(sp); const T = BAS.term; Object.keys(sp.fs).filter(f => f.startsWith(ROOT + '/')).forEach(f => { delete sp.fs[f]; }); BAS.capInit(sp, ROOT, PRJ);
     const W = (f, t) => BAS.fs.write(sp, `${ROOT}/${f}`, t); W('db/schema.cds', SCHEMA); W('db/data/desk-Tickets.csv', CSV); W('srv/desk-service.cds', CDS(n > 1)); W('srv/desk-service.js', JS);
-    if (n < 3) { const i = inst('aicore'); const k = i && (i.keys || [])[0]; if (k) W('.env', `AICORE_SERVICE_KEY=${JSON.stringify(k.json || Cockpit.keyJson('aicore', sa(), i))}\n`); } else W('.cdsrc-private.json', BINDING());
+    if (n < 3) { const i = inst('aicore'); if (i) W('.env', `AICORE_SERVICE_KEY=${JSON.stringify(Cockpit.keyContent(sa(), i))}\n`); } else W('.cdsrc-private.json', BINDING());
     T.newTerm(sp, ROOT); const t = sp.terms[sp.terms.length - 1]; const cmds = ['npm add @sap-ai-sdk/orchestration', ...(n > 1 ? [SETUSERS, 'cds add xsuaa'] : []), ...(n > 3 ? ['cds add hana,mta'] : []), 'npm install', ...(more.cmds || [])];
     for (const c of cmds) { T.print(sp, t, `$ ${c}`, 'cmd'); await new Promise(r => T.sh(sp, t, c, r)); }
     if (n > 3) W('mta.yaml', withAi(sp.fs[`${ROOT}/mta.yaml`])); Object.entries(more.files || {}).forEach(([f, t1]) => W(f, t1));

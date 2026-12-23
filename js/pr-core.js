@@ -219,7 +219,9 @@
   PR.close = () => { PR.P.open = false; PR.saveP(true); PR.draw(); };
 
   /* ---------- side panel and launcher (outside #app, so page renders keep them) ---------- */
-  let panel = null; let launcher = null; let lastHtml = '';
+  let panel = null; let launcher = null; let lastHtml = ''; let drawn = '';
+  // the panel opens at the step that comes next; it does not move when that step is in sight already
+  const toStep = box => { const li = box.querySelector('.pr-step.cur'); if (!li) return; const a = li.getBoundingClientRect(), b = box.getBoundingClientRect(); if (a.top + Math.min(a.height, b.height / 2) > b.bottom) box.scrollTop += a.top - b.top - 12; };
   function ensureDom() {
     if (!launcher) {
       launcher = document.createElement('button'); launcher.className = 'pr-launch'; launcher.type = 'button';
@@ -320,8 +322,8 @@
         <ui5-button design="Transparent" icon="reset" tooltip="Reset this item" data-pr="reset"></ui5-button>
         ${r.st === 'done' ? '<ui5-button design="Transparent" icon="decline" tooltip="Close this item" data-pr="leave"></ui5-button>' : ''}</div>
       <div class="pr-sync small muted">${window.PRS ? PRS.statusText() : ''}</div>`;
-    if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; foldSecs(id, steps[cur], cur + 1); const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; panel.querySelectorAll('.pr-askin').forEach(f => { const v = typed[`${id}|${f.dataset.i}`]; if (v) f.value = v; }); if (PR.marksIn) PR.marksIn(panel); PR.copyIcons(panel);
-      panel.querySelectorAll('.pr-about').forEach(d => d.addEventListener('toggle', () => { aboutOpen[d.dataset.id] = d.open; })); }
+    if (html !== lastHtml) { const sc = drawn === id && panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; drawn = id; panel.innerHTML = html; lastHtml = html; foldSecs(id, steps[cur], cur + 1); const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; panel.querySelectorAll('.pr-askin').forEach(f => { const v = typed[`${id}|${f.dataset.i}`]; if (v) f.value = v; }); if (PR.marksIn) PR.marksIn(panel); PR.copyIcons(panel);
+      panel.querySelectorAll('.pr-about').forEach(d => d.addEventListener('toggle', () => { aboutOpen[d.dataset.id] = d.open; })); if (sc2 && !sc && nDone && r.st !== 'done') toStep(sc2); }
     liveBox(it, r);
   };
   PR.forceDraw = () => { lastHtml = ''; PR.draw(); };

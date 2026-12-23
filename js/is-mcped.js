@@ -42,7 +42,7 @@
   const fail = (title, text, list = [], more = '') => infoDlg(title, `<ui5-message-strip design="Negative" hide-close-button>${text}</ui5-message-strip>${list.length ? `<ul>${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${more}`);
   function deployA(p, a) {
     if (editing(a) && !trySave(p, a)) return; save(); render(); const d = a.data; const bad = M.problems(a, M.merged(a, d)).filter(x => x.sev === 'Error');
-    if (bad.length) { fail('Deployment Failed', `The ${typeL(a)} has ${plural(bad.length, 'error')}. Correct them before you deploy.`, bad.slice(0, 8).map(x => `${x.el}: ${x.msg}`), '<p class="small muted">Policies, Problems lists them with their elements.</p>'); M.showProblems(); return; }
+    if (bad.length) { fail('Deployment Failed', `The ${typeL(a)} has ${plural(bad.length, 'error')}. Correct ${bad.length === 1 ? 'it' : 'them'} before you deploy.`, bad.slice(0, 8).map(x => `${x.el}: ${x.msg}`), '<p class="small muted">Policies, Problems lists them with their elements.</p>'); M.showProblems(); return; }
     if ((a.profile || 'Integration Cell') !== 'Integration Cell') { fail('Deployment Failed', `No ${esc(a.profile)} is connected to this tenant. Only the Integration Cell is available here.`); return; }
     if (!IS.icActive()) { fail('Deployment Failed', 'The Integration Cell is not active.', [], `<p>An administrator activates it in <a href="${H('settings', 'runtimes')}">Settings › Runtimes</a>.</p>`); return; }
     if (d.source === 'api') { const api = IS.art(d.api); if (!api.rt || api.rt.status !== 'Started') { fail('Deployment Failed', `The API ${esc(api.name)} behind this MCP server is not deployed. Deploy the API first.`); return; } }

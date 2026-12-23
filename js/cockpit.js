@@ -507,6 +507,11 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
     if (tech === 'hana-cloud') return { host: guid() + '.hana.prod-' + sa.region + '.hanacloud.ondemand.com', port: '443', user: 'DBADMIN_' + uid().toUpperCase(), password: secret, schema: 'USR_' + uid().toUpperCase(), certificate: '-----BEGIN CERTIFICATE-----…' };
     return { clientid: id, clientsecret: secret, url: xs, uri: `https://${tech}.cfapps.${sa.region}.hana.ondemand.com`, xsappname: id, identityzone: sa.subdomain, tenantid: sa.tenantId };
   }
+  // the content of a service key (without a name: the first one). A key gets its content with the first look and keeps it: only then its secret works
+  function keyContent(sa, inst, name) {
+    inst.keys = inst.keys || []; let k = inst.keys.find(x => !name || x.name === name); if (!k) inst.keys.push(k = { name: name || `${inst.name}-key`, created: now() });
+    if (!k.json) { k.json = keyJson(inst.svc, sa, inst); save(); } return typeof k.json === 'string' ? JSON.parse(k.json) : k.json;
+  }
   function createKey(sa, inst) {
     form({ title: 'New Service Key', fields: [{ name: 'name', label: 'Service Key Name', req: true, value: inst.name + '-key', validate: v => inst.keys.some(k => k.name === v) ? 'Name already used' : '' }, { name: 'params', label: 'Configure parameters (JSON, optional)', type: 'textarea', mono: true }], submit: 'Create',
       onSubmit: v => { inst.keys.push({ name: v.name, created: now(), json: keyJson(inst.svc, sa, inst) }); commit('Service key created'); } });
@@ -551,6 +556,6 @@ window.Cockpit = window.Cockpit || { GA: {}, DIRP: {}, SAP: {} };
       { icon: 'marketing-campaign', text: "What's New", fn: el => window.Cockpit.whatsNew && window.Cockpit.whatsNew(el) },
       { icon: 'feedback', text: 'Give Feedback', fn: () => window.Cockpit.feedback && window.Cockpit.feedback() },
       { icon: 'sys-help', text: 'Help', fn: el => window.Cockpit.help && window.Cockpit.help(el) }] };
-  Object.assign(window.Cockpit, { auditLog, enableCf, enableKyma, createSpace, SA, DIR, isFavE, toggleFavE, SA_ICON, DIR_ICON, keyJson, addAppRcs, hasRc, crumb, saH, base, CK, meIn, isEntitled, entKind, entKey, gaQuota, assignedTotal, remaining, parentName,
+  Object.assign(window.Cockpit, { auditLog, enableCf, enableKyma, createSpace, SA, DIR, isFavE, toggleFavE, SA_ICON, DIR_ICON, keyJson, keyContent, addAppRcs, hasRc, crumb, saH, base, CK, meIn, isEntitled, entKind, entKey, gaQuota, assignedTotal, remaining, parentName,
     createSubaccount, editSubaccount, moveSubaccount, deleteSubaccount, createDirectory, runBooster, entEditor, addServicePlans, usersPage, rcsPage, rcDetail });
 })();

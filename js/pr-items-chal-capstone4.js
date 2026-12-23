@@ -48,7 +48,7 @@
   const locked = (s, op) => may(s, op, PERSON) && ![PROGRAM, OTHER, {}].some(u => may(s, op, u)); const split = (f, root) => { try { return ((CAP.conf(f, root, 'production', {}) || {}).mcp || {}).per_action_tool === true; } catch (e) { return false; } };
   const shape = (f, root) => { const s = desk(f); if (!s) return [[false, `The project has no MCP server with ${code('suggestReply')}`]]; const op = s.ops.sendReply, js = own(f, /\/srv\/.*\.[jt]s$/).some(t => /['"`]sendReply['"`]/.test(t)); return [
     line(op && js, `${code(SVC)} has the action ${code('sendReply')}`, op ? `${code('sendReply')} has no handler yet` : `${code(SVC)} does not have the action ${code('sendReply')} yet`),
-    line(op && locked(s, 'sendReply'), 'Only a person with the role can send', !op ? 'Nobody can send yet' : !may(s, 'sendReply', PERSON) ? 'A ticket agent cannot send' : may(s, 'sendReply', PROGRAM) ? 'A program without a person can send' : 'People without the role can send'),
+    ...(op ? [line(locked(s, 'sendReply'), 'Only a person with the role can send', !may(s, 'sendReply', PERSON) ? 'A ticket agent cannot send' : may(s, 'sendReply', PROGRAM) ? 'A program without a person can send' : 'People without the role can send')] : []),
     line(may(s, 'suggestReply', PROGRAM), 'A program without a person may ask for a draft', 'A program without a person does not get in'), line(may(s, 'suggestReply', PERSON) && !may(s, 'suggestReply', OTHER), 'Of the people, only ticket agents get in', 'The door is too wide or too narrow for people'),
     line(split(f, root), 'Each action is a tool of its own', `All actions stand behind the one tool ${code('call')}`)]; };
   const good = l => l.every(z => z[0]); const cloud = () => { const r = rec(); return runs(r) ? shape(r.files, r.root) : [[false, r ? `${code(APP)} does not run. ${code(`cf logs ${APP} --recent`)} says why` : `${code(APP)} is not in the space ${code('dev')} yet`]]; };
@@ -108,7 +108,7 @@
   const run = async lines => { const sp = ds(), T = BAS.term, t = (sp.terms || []).find(y => !y.busy && y.cwd === ROOT) || T.newTerm(sp, ROOT); for (const c of lines) { T.print(sp, t, `$ ${c}`, 'cmd'); await new Promise(r => T.sh(sp, t, c, r)); } save(); };
   const put = (dir, o) => { const sp = ds(); BAS.ensureFs(sp); Object.entries(o).forEach(([f, t]) => BAS.fs.write(sp, `${dir}/${f}`, t)); save(); if (BAS.refreshTree) BAS.refreshTree(sp); PR.forceDraw(); };
   const ask1 = (dir, there, what, fn) => { const sp = ds(); if (!sp) return toast(`Create the dev space ${L.devSpace} first`); BAS.ensureFs(sp); if (!Object.keys(files(dir)).length) return fn(); confirmDlg(`Replace ${there}?`, `The folder ${code(`~/projects/${there}`)} exists. ${what}`, fn, 'Replace', true); };
-  const keyOf = name => { const i = inst(); i.keys = i.keys || []; let k = i.keys.find(z => z.name === name); if (!k) i.keys.push(k = { name, created: now(), json: Cockpit.keyJson('xsuaa', saa(), i) }); return k.json; };
+  const keyOf = name => Cockpit.keyContent(saa(), inst(), name);
   const whole = async () => {
     await PR.KC.build(4, { cmds: ['npm add @cap-js/mcp', SPLIT], files: F.DESK }); const { c, space } = BAS.cfTarget(ds()); if (!c.user || !space || c.org !== ORG) await run([`cf login -a ${API} -u ${ME} -p practice -o ${ORG} -s dev`]);
     await run(['cds up', ...(keys().some(k => k.name === KEY) ? [] : [`cf create-service-key ${AUTH} ${KEY}`])]); PR.forceDraw(); toast(rec() ? `${APP} runs in the space dev` : `The deployment of ${APP} has failed. The terminal shows why`);
@@ -125,7 +125,7 @@
   window.PR_CS4_APP = () => ask1(ROOT, PRJ, 'Its files are replaced by the finished app, and it is deployed.', () => { toast(`Building ${PRJ} and deploying it: a few seconds …`); return whole(); });
   window.PR_CS4_GATE = async () => { const ok = await gate(); render(); PR.forceDraw(); toast(ok ? `${SRV} is deployed, and ${DAY} and ${NIGHT} have credentials` : `Deploy ${APP} first`); };
   window.PR_CS4_NIGHT = () => ask1(NDIR, 'night-shift', 'Its files are replaced by the ones of the exercise.', () => {
-    const i = ((saa() || {}).insts || []).find(z => z.svc === 'aicore'), k = i && (i.keys || [])[0]; const ai = i ? JSON.stringify((k && k.json) || Cockpit.keyJson('aicore', saa(), i)) : '';
+    const i = ((saa() || {}).insts || []).find(z => z.svc === 'aicore'); const ai = i ? JSON.stringify(Cockpit.keyContent(saa(), i)) : '';
     put(NDIR, Object.assign({}, F.NIGHT, { '.gitignore': 'node_modules/\n.env\n', '.env': `# the key of SAP AI Core, for the model\nAICORE_SERVICE_KEY=${ai}\n\n# the gate, and who Night Shift is there. Keep the single quotes: keys and secrets contain characters such as $ and |\nGATE_URL=''\nGATE_TOKEN_URL=''\nGATE_CLIENT_ID=''\nGATE_CLIENT_SECRET=''\n` }));
     const sp = ds(); BAS.openFile(sp, `${NDIR}/${PROG}`); BAS.openFile(sp, `${NDIR}/.env`); save(); render(); toast('The project is in ~/projects/night-shift');
   });
