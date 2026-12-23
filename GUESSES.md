@@ -7,7 +7,7 @@ reconstructed from public SAP tutorials or general knowledge and may differ from
 - **SAP Build Apps editor**: the top tabs (UI CANVAS, DATA, AUTH, THEME, LAUNCH), the Core component list, the Properties/Style panel, the logic canvas and its flow-function groups, and the build service options. Your notes have no screenshots of this editor.
 - **SAP Build Process Automation process editor**: trigger types (Form, API, Event), the "what happens next" options for processes, and the step side panels. Your notes show the Joule skill version of this editor, not the process one.
 - **SAP Build Work Zone Site Manager**: the Content Manager editor fields (Properties, Navigation, Visualization), Content Explorer and Channel Manager fields, site settings and the site runtime layout. Only the four tool names and "Create Site" are confirmed.
-- **Joule Studio (new)**: the overall layout matches your notes (Create a new solution, Create Agent dialog, Solution Progress, Design/Code, testing overview), but the generated files, chat steps and the Manage/Deploy tabs are invented. "Spaces" is a placeholder.
+- **Joule Studio (new)**: the layout follows the pictures in SAP's two newest tutorials and SAP Help "Joule Studio". The generated documents and files, the deployment logs and most pages under Manage and Administration are built from the text of SAP Help only (see the section below).
 - **AI Core API console**: this is not an SAP screen at all. AI Core has no UI; the console imitates the REST API. Paths follow the public AI API, but responses are simplified.
 
 ## Details
@@ -52,16 +52,29 @@ reconstructed from public SAP tutorials or general knowledge and may differ from
 - The Joule (vibe coding) dialog builds an agent proposal from the project's skills; the real one uses generative AI.
 
 ## New Joule Studio and Joule Work (js/jw-*.js)
-Built from SAP's Joule Studio tutorials (HR assistant, AP Invoice Agent extension, collections workbench, n8n incident triage; May–Aug 2026, pre-release screens) and SAP's design-system pages for Joule Work Conversations and Spaces.
-- **Generated content is canned.** The real tool writes new text and code on every run. MyBTP picks one of five example profiles (HR, AP invoice, collections, IT incidents, generic) by keywords in the intent and fills the documents from it.
-- **Timings** in the chat steps are random numbers in the range seen on SAP's screenshots.
-- **Design tab of a plain agent** (no screenshot found): shows the agent, Instructions and Context, Tools, MCP Servers and Hooks, like the extension's Design tab.
-- **Application (CAP) preview** follows the collections workbench screenshot (Aging Dashboard, Reminder Activity); other applications show the same layout.
-- **n8n canvas** is a simplified picture of the workflow; nodes cannot be edited here.
-- **Deploy** offers only the Development environment, as in the tutorials.
-- **Conversations**: Joule's answers come from MyBTP's simple Joule rules plus the agents deployed from the new Joule Studio. Response actions (copy, rate, retry, save to memory, Sources) follow SAP's design-system page; their exact icons are guessed.
-- **Spaces**: no screenshot found. Layout from SAP's design-system description (space list, header with anchor menu and overflow, sections of cards: summary, KPI, table, insight, alert, actions; conversation pane). Cards use this browser's dummy data.
-- **Agent Catalog** dialog is from an earlier Joule Studio screenshot (Sapphire preview); the later tutorials find the agent from the intent instead. Both exist here.
+Built from SAP Help "Joule Studio" (69 pages, December 2026), SAP's tutorials of 2026 and the pictures in them, and SAP's design-system pages for Joule Work. Everything below was not shown there.
+- **Generated content is canned.** The real tool writes new text and code on every run. MyBTP chooses an example profile by keywords in the intent and builds the documents, workflows and files from it. Joule's answers in the chat come from rules, not from a model.
+- **Layouts.** Today's layout is the normal one. About 20 of SAP's tutorials still show the older layout with a phase bar, so it comes back while one of them is active. The choice "Layout" in the settings is MyBTP help.
+- **Chat.** What a step shows when it is opened (Skill, File, Command, Input, Result), the names of the skills except intent-analysis and setup-solution, the command `jl validate`, times in the steps, the wording of the questions, the approver question with the answer "skip", and the intent fit that drops for open points.
+- **Documents and files.** Requirements, metrics, personas and milestones of the examples; the format of asset.yaml and extension.yaml (apiVersion, field names) and the ORD IDs except the one of the Journal Entry Agent; the names in the generated Python files and tests; grey folder names behind equal file names, the copy and download buttons and at most 9 tabs in the File Explorer; the mapping of free intents to a process of the Reference Business Architecture.
+- **Assets.** The overview page of the artifacts, the MCP server page with switches, the rows of the hooks, adding an asset to an existing solution, the content of skills, custom fields and applications made from the intent, the text form of tool checks in the scenario dialog.
+- **Hooks.** SAP publishes no contract and no limits for hooks. In MyBTP a hook workflow gets {hook, agent, contextId, user, message, data, response}. A hook before the agent answers {shortCircuit: true, message} to stop it, or {shortCircuit: false}. A hook after the agent answers {message} or {html}. The timeout is 60 seconds unless changed (at most 86400). SAP Help says that hooks are not generally available yet.
+- **n8n.** Internal type names and parameter names of the SAP nodes, the names of the MCP tools, extra output fields of the Human in the Loop node (comment, completedBy, completedAt), UTC as time zone of a workflow, the JSON of a webhook, the card "Send a test message" (practice help), the text "I wish this node would…" that goes to the notes of the node.
+- **Standard agents.** Their answers and data, "Approve amounts" as the reply to a request for approval in the chat, the box that shows which hooks took part, how a workflow called by name gets its JSON message and how its JSON answer becomes text.
+- **Your own agents.** How the practice agent chooses tools, how skills and documents take part in an answer, the check of blocked words in front of it, the amount it proposes when a refund names none.
+- **Deployment.** Log texts, the length of each step, the URL of a deployed agent, asset IDs, the tag "Changes not deployed", the release dialog and "Deploy This Version". MyBTP keeps the content of 6 snapshots and the logs of 8 deployments.
+- **Manage.** The look of the overview, names of the time ranges, the columns of the traces table, practice traffic (40 calls with one bad day), the limit of 120 traces, the simulated user and the judge of the evaluations (rules; SAP uses a model), the two fixes that Joule offers, pages of executions and of extension runs, who decided in the run lists, Try Now for workflows and extensions.
+- **Collaboration, Git, production.** Layout of the pages and dialogs, the choice per file in a conflict, one repository for one solution, own versions of the pipeline files, the log texts, tenant names, "Create an Empty Repository" and "Fill In Practice Values" (MyBTP help). GitLab, Bitbucket and GitHub Enterprise show the pages of the practice GitHub.
+- **Administration.** Five invented solutions of colleagues with their runs, the filters in the dialogs, the dashed 20 % line, the line of business of a solution, the cost scale of the models, "used by", what happens to connected solutions when a provider is switched off, the page for a user in neither of the two groups.
+- **Spaces**: no picture found. Layout from SAP's design-system description (space list, header with anchor menu and overflow, sections of cards, conversation pane). Cards use the data of this browser.
+- **Agent Catalog** dialog is from an earlier picture of Joule Studio; the newest tutorials choose the agent in the dialog of the extension.
+
+## SAP Task Center (js/task-center.js) and SAP S/4HANA Cloud lists (js/s4-cloud.js)
+- Task Center follows SAP Help (Inbox, Outbox, My Substitutions, views, mass actions). Guessed: the provider name "Joule Studio", that its tasks support substitutions and mass actions, the practice tasks of SAP SuccessFactors, SAP Concur and SAP S/4HANA, the view "Practice: inbox of another person", the members of groups, and that Back after a decision returns to the page from which the task was opened.
+- The S/4HANA Cloud lists show only the fields that the exercises need. The actions Post, Delete, Release, Reject and Set Payment Block, and all numbers, are practice versions of the real apps.
+
+## Identity console for Joule Studio (js/ias-joule.js)
+- The steps (application, secret, dependency, Manage Access of an agent) follow SAP Help. The look of the pages Applications, Agents and Groups is guessed, and so are the form of the client secrets ("practice."), the refusal of SAML applications for Git and the sentence about automatic access.
 
 ## SAP Build Apps App Editor (js/ba-core.js, ba-logic.js, ba-data.js)
 Built from SAP Help "SAP Build Apps: Application Development" (toolbar, pages, components, logic, events, flow functions, formulas, binding, data variables, integrations, navigation, theme) and its screenshots.
@@ -195,6 +208,7 @@ Source: SAP Integration Suite and Cloud Integration help (capabilities, packages
 
 ## Practice GitHub (js/ghub.js, ghub-ui.js, bas-git.js)
 - MyBTP's own pages, not a copy of GitHub. Tokens start with ghpractice_ and work only here. Signatures of webhook deliveries are real HMAC-SHA256 values, so a wrong secret is refused.
+- Actions run a small set of steps that MyBTP knows (checkout, setup, npm, jl, a script line); at most 12 runs for each repository, logs of the newest 4. The page for OAuth apps has the device flow that Joule Studio needs.
 - Git keeps the files of the last 25 commits of a branch, because the browser storage is small. Merges work line by line; rebase and submodules are not there.
 
 ## CAP roles, MCP and agents (js/cap-auth.js, cap-mcp.js, bas-cap.js)

@@ -122,12 +122,14 @@
     const inner = el.shadowRoot && el.shadowRoot.querySelector('button, [role="button"]'); (inner || el).click();
   }
   // append: type after the text already in the field (for example after a variable inserted from a menu)
-  async function type(el, v, append) {
+  // again: finds the field after the page replaced it, for example a search that draws its list with every character
+  async function type(el, v, append, again) {
+    const now = () => { if (!el.isConnected && again) el = again() || el; return el; };
     const rich = el.matches('[data-rich]') && el.querySelector('[contenteditable="true"]'); // a text field with formatting (js/rte.js)
     if (rich) { rich.focus(); for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; rich.textContent = v.slice(0, i); if (!RUN.silent) await sleep(Math.min(45, 3500 / v.length)); } rich.dispatchEvent(new Event('input', { bubbles: true })); return; }
     const base = append ? String(el.value || '') : ''; el.focus && el.focus(); el.value = base; el.dispatchEvent(new Event('input', { bubbles: true }));
-    for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; el.value = base + v.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); if (!RUN.silent) await sleep(Math.min(RUN.auto ? 45 : 55, 3500 / v.length)); }
-    el.dispatchEvent(new Event('change', { bubbles: true }));
+    for (let i = 1; i <= v.length; i++) { if (RUN.stop) return; now().value = base + v.slice(0, i); el.dispatchEvent(new Event('input', { bubbles: true })); if (!RUN.silent) await sleep(Math.min(RUN.auto ? 45 : 55, 3500 / v.length)); }
+    now().dispatchEvent(new Event('change', { bubbles: true }));
   }
   const val = v => typeof v === 'function' ? v() : v;
   const curSp = () => { const m = /^#\/bas\/([^/?]+)/.exec(location.hash); return m && S.build && (S.build.devSpaces || []).find(x => x.id === decodeURIComponent(m[1])); };
@@ -190,7 +192,7 @@
     await moveTo(el);
     if (a.click) { await note(el, a.n, 'act'); if (RUN.stop) return; RUN.last = el; click(el); await sleep(a.after || 700); }
     // a search can shrink its dialog, then the field moves and the cursor follows
-    else if (a.type) { const r0 = rectOf(el); await type(el, val(a.v), a.append); await sleep(200); const e2 = el.isConnected ? el : await wait(a.type, 1500) || el; const r2 = rectOf(e2); if (e2 !== el || Math.abs(r2.left - r0.left) + Math.abs(r2.top - r0.top) > 12) await moveTo(e2); await note(e2, a.n, a.submit ? 'act' : '', a.submit ? 'Send' : ''); if (a.submit && el.closest('form')) { el.closest('form').requestSubmit(); await sleep(a.after || 700); } }
+    else if (a.type) { const r0 = rectOf(el); await type(el, val(a.v), a.append, () => find(a.type)); await sleep(200); const e2 = el.isConnected ? el : await wait(a.type, 1500) || el; const r2 = rectOf(e2); if (e2 !== el || Math.abs(r2.left - r0.left) + Math.abs(r2.top - r0.top) > 12) await moveTo(e2); await note(e2, a.n, a.submit ? 'act' : '', a.submit ? 'Send' : ''); if (a.submit && el.closest('form')) { el.closest('form').requestSubmit(); await sleep(a.after || 700); } }
     else if (a.pick) { pick(el, val(a.v)); await sleep(500); const e2 = a.at2 ? await wait(a.at2, 2000) || el : (el.isConnected ? el : await wait(a.pick, 1500) || el); if (e2 !== el) await moveTo(e2); await note(e2, a.n); } // a page drawn again: the cursor follows the new element
     else await note(el, a.n);
   }
