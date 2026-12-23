@@ -105,17 +105,22 @@ ${cert}
   const cert = () => (Cockpit.destTrust(sab()) || {}).active; const DAY = 864e5; const longEnough = () => !!cert() && cert().to - Date.now() > 30 * DAY;
   const trust = () => { const l = Cockpit.trustList(saa()).filter(t => t.saml && t.saml.entity === Cockpit.dtEntity(sab())); return l.find(t => t.status === 'Active') || l[0]; };
   const same = t => !!t && !!cert() && t.saml.cert === Cockpit.dtCert(sab(), cert());
-  const authInst = () => (saa().insts || []).find(i => i.name === `${PRJ}-auth`);
   const twin = () => { const t = trust(); return t && XSUAA.userOf(saa(), ME, t.origin); };
-  const twinRoles = () => { const t = trust(), i = authInst(); return twin() && i ? XSUAA.grants(saa(), i, ME, t.origin).scopes.map(s => s.split('.').pop()) : []; };
-  const dest = () => { const l = (sab().dests || []).filter(d => d.type === 'HTTP' && DST.app(d) && DST.app(d) === deployed()); return l.find(d => d.auth === 'OAuth2SAMLBearerAssertion') || l[0]; };
-  const token = () => { const d = dest(); return d && d.auth === 'OAuth2SAMLBearerAssertion' ? DST.look(sab(), d, ME) : { err: d ? `The authentication is ${d.auth}: the app would see no person` : '' }; };
+  // the way of a person to one app: its roles there, the destination, and the token that the destination gets
+  const bridge = (app, auth) => {
+    const inst = () => (saa().insts || []).find(i => i.name === auth);
+    const twinRoles = () => { const t = trust(), i = inst(); return twin() && i ? XSUAA.grants(saa(), i, ME, t.origin).scopes.map(s => s.split('.').pop()) : []; };
+    const dest = () => { const l = (sab().dests || []).filter(d => d.type === 'HTTP' && DST.app(d) && DST.app(d) === app()); return l.find(d => d.auth === 'OAuth2SAMLBearerAssertion') || l[0]; };
+    const token = () => { const d = dest(); return d && d.auth === 'OAuth2SAMLBearerAssertion' ? DST.look(sab(), d, ME) : { err: d ? `The authentication is ${d.auth}: the app would see no person` : '' }; };
+    return { inst, twinRoles, dest, token };
+  };
+  const { twinRoles, dest, token } = bridge(deployed, `${PRJ}-auth`);
   const inCt = d => !!d && ((S.build || {}).dests || []).some(x => x.name === d.name); const propsOk = d => PROPS.every(([k, v]) => ((d.props || []).find(p => p.k === k) || {}).v === v);
-  const pathOk = d => { try { return new URL(d.url).pathname.replace(/\/+$/, '') === PATH; } catch (e) { return false; } };
+  const leadsTo = (d, path) => { try { return new URL(d.url).pathname.replace(/\/+$/, '') === path; } catch (e) { return false; } }; const pathOk = d => leadsTo(d, PATH);
 
   /* ---------- SAP Build: actions, skills and the agent ---------- */
   const tests = (x, path) => x.evs('action-test').filter(e => e.live && e.path === path); const passed = (x, path, st) => tests(x, path).some(e => e.code === st && /SAML/.test(e.auth));
-  const actions = () => ((S.build || {}).actions || []).filter(a => a.status === 'Published').find(a => ['/ask', '/OpenQuestions'].every(p => (a.acts || []).some(c => c.method === 'POST' && c.path === p)));
+  const published = paths => ((S.build || {}).actions || []).filter(a => a.status === 'Published').find(a => paths.every(p => (a.acts || []).some(c => c.method === 'POST' && c.path === p))); const BOTH = ['/ask', '/OpenQuestions'], actions = () => published(BOTH);
   const lean = a => !!a && (a.acts.find(c => c.method === 'POST' && c.path === '/OpenQuestions').input.body || []).map(f => f.key).sort().join() === 'product,question';
   const arts = kind => ((S.build || {}).projects || []).filter(p => p.type === 'Joule Agent and Skill').flatMap(p => (p.artifacts || []).filter(a => a.kind === kind).map(a => ({ p, a })));
   const walk = (l, f) => (l || []).forEach(s => { f(s); walk(s.ok, f); (s.outs || []).forEach(o => walk(o.steps, f)); (s.branches || []).forEach(b => walk(b.steps, f)); if (s.def) walk(s.def.steps, f); });
@@ -129,8 +134,9 @@ ${cert}
   const askSkill = () => { const o = skill('/ask'); if (!o) return null; const r = dry(o, { code: 200, json: { answer: 'Answer 4711.', sources: ['source-0815'] } }); return { o, vals: both(r.got), answer: /4711/.test(r.out) && /0815/.test(r.out), refused: HELPS.test(dry(o, NO403).out) }; };
   const saveSkill = () => { const o = skill('/OpenQuestions'); if (!o) return null; const r = dry(o, { code: 201, json: { ID: guid(), product: 'RX-200', question: Q2, createdBy: ME } }); return { o, vals: both(r.got), answer: r.out.length > 8, refused: HELPS.test(dry(o, NO403).out) }; };
   const toolFor = ({ p, a }, path) => (a.tools || []).find(t => t.kind === 'Joule Skill' && p.artifacts.some(s => s.id === t.ref && calls(s, path)));
-  const agent = () => arts('Joule Agent').find(o => ['/ask', '/OpenQuestions'].every(p => toolFor(o, p))); const guard = () => { const o = agent(); const t = o && toolFor(o, '/OpenQuestions'); return !!t && !!t.confirm && !!String(t.prompt || '').trim(); };
-  const shared = () => { const o = agent(); return !!o && (o.p.versions || []).some(v => v.state === 'Deployed' && (v.snap || []).some(a => a.id === o.a.id) && [].concat(v.envs || v.env || []).some(n => (((S.build || {}).envs || []).find(e => e.name === n) || {}).type === 'Shared')); };
+  const agentWith = paths => arts('Joule Agent').find(o => paths.every(p => toolFor(o, p))); const guarded = (o, path) => { const t = o && toolFor(o, path); return !!t && !!t.confirm && !!String(t.prompt || '').trim(); };
+  const agent = () => agentWith(BOTH), guard = () => guarded(agent(), '/OpenQuestions'), shared = () => inShared(agent());
+  const inShared = o => !!o && (o.p.versions || []).some(v => v.state === 'Deployed' && (v.snap || []).some(a => a.id === o.a.id) && [].concat(v.envs || v.env || []).some(n => (((S.build || {}).envs || []).find(e => e.name === n) || {}).type === 'Shared'));
 
   /* ---------- the talks with the agent ---------- */
   const UNKNOWN = /do(?:es)?(?:n't| not) (?:know|contain|have|say)|cannot answer|can't answer|no (?:information|answer|text)|nothing about/i;
@@ -200,6 +206,7 @@ ${cert}
       { t: 'Without the role, no answer', d: `Somebody leaves the service team. Take the role collection away from your user of ${m('Build-Dev')}, and ask Joule again. The app refuses, and the person still gets a sentence that helps. Then give the role back, and ask once more.`, go: USERS, ok: x => { const r = refusal(x); return !!r && HELPS.test(r.reply) && again(x) && twinRoles().includes('Technician'); },
         live: x => { const r = refusal(x); return [[!!r, 'Without the role, the app answers 403'], [!!r && HELPS.test(r.reply), 'Joule says what is missing'], [again(x) && twinRoles().includes('Technician'), 'With the role, there is an answer again']]; } }] });
 
-  // the texts and commands, for the tests, and the helpers for the next capstone
-  PR.KC2 = { UI: { code, pre, prog, list, bullets, link, goTo, form, sec, help, ds }, CDS1, CDS2, CDS3, meta, CKEY, PROPS, NOROLE1, NOROLE2, SAVED, D1, D2, DA, EXPERT, INSTR, CONFIRM, Q1, Q2, SVC, ALIAS, TOKENS, RC, JPROJ, SK1, SK2, AGENT, DVAR, AC1, AC2, c1 };
+  // the texts and commands for the tests, and for the next capstone: the look of the texts (UI) and what a check can ask (H)
+  PR.KC2 = { UI: { code, pre, prog, list, bullets, link, goTo, form, sec, help, ds }, CDS1, CDS2, CDS3, meta, CKEY, PROPS, NOROLE1, NOROLE2, SAVED, D1, D2, DA, EXPERT, INSTR, CONFIRM, Q1, Q2, SVC, ALIAS, TOKENS, RC, JPROJ, SK1, SK2, AGENT, DVAR, AC1, AC2, c1,
+    H: { sab, saa, cert, longEnough, trust, same, twin, bridge, leadsTo, inCt, propsOk, published, arts, skill, toolFor, agentWith, guarded, inShared, via, call, got, talks, step, lastTalk } };
 })();

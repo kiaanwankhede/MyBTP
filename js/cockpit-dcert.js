@@ -128,6 +128,7 @@
   C.dtCert = (sa, t) => C.certText(`${sa.saId || sa.id}|${t.gen}`);
   const exportCert = (sa, t, kind) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([C.pemFile(C.dtCert(sa, t))], { type: 'application/x-pem-file' })); a.download = `${sa.subdomain}-${kind}.pem`; document.body.appendChild(a); a.click(); a.remove(); toast('Trust certificate exported'); if (window.PR) PR.emit('dt-export', { sa: sa.id, kind }); };
   function mkTrust(sa, from = Date.now()) { const host = C.dtEntity(sa); return { from, to: addVal(from, 2, 'years'), gen: from, subject: `CN=${host}, O=SAP, OU=CP Destination Configuration`, issuer: `CN=${host}, O=SAP, OU=CP Destination Configuration` }; }
+  C.mkTrust = mkTrust;
   function trustCard(sa, t, kind) {
     const T = trust(sa); const soon = t && t.to - Date.now() < 60 * DAY;
     if (!t) return `<div class="ds-card dt-card"><h4>Passive Trust Certificate</h4>${illus('NoEntries', 'No passive certificate', 'Having one will help you when your active one is close to expiring.', `<ui5-button design="Emphasized" id="dtGenPassive" data-cb="${cb(() => { T.passive = mkTrust(sa); commit('Passive trust certificate generated'); })}">Generate</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => learnDlg())}">Learn More</ui5-button>`, 'Spot')}</div>`;

@@ -658,6 +658,14 @@
   SB.ACT_SPECS = SPECS;
   /* used by Joule skills to call an action at runtime, through the action's own test logic. An action of a service on Cloud Foundry gives a promise */
   SB.actSim = (x, a, vals, destName) => { const c = U.conn; U.conn = 'Manual'; loadSpecs(); try { return runTest(x, a, { sim: true, destName, vals: Object.assign({}, vals), body: Object.fromEntries(Object.entries(vals || {}).filter(([k]) => !a.input.params.some(p => p.key === k))), url: 'https://' + String(x.dest || 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.example.com' }); } finally { U.conn = c; } };
+  /* prepared practice content: an action project of a live service, as the wizard and the editor make it, already released and published.
+     acts: [{ method, path, name, desc }], xml: the $metadata of the service */
+  SB.actFrom = ({ name, desc, dest, xml, acts, lob, product }) => {
+    SB.actEnsure(); const sp = specOfEdmx(xml, dest); sp.live = true; const spec = keepSpec('cf_' + uid('s'), sp), avail = opsOf(spec), at = Date.now();
+    const list = acts.map(a => Object.assign(mkAction(avail.find(o => o.method === a.method && o.path === a.path), spec), { name: a.name, desc: a.desc }));
+    const x = { id: uid('ap'), name, desc, source: 'SAP Cloud Application Programming Model', dest, spec, avail, status: 'Published', created: at, by: ME(), updated: at, versions: [{ v: '1.0.0', notes: '', at, snap: JSON.stringify(list) }], pubV: '1.0.0', lob, product, members: [{ email: ME(), auth: 'Administrator' }], settings: { csrf: false, csrfEp: '', resPath: '' }, tags: [], acts: list };
+    B().actions.unshift(x); return x;
+  };
   SB.actMk = mkAction; SB.ACT_HUB = HUB; SB.ACT_UCL = UCL; SB.actOps = opsOf; SB.actEnsure = () => { SB.ensure(); ensure(); };
   SB.pages.actions = ctx => { SB.ensure(); ensure(); const id = ctx.parts[1]; return id ? editor(id) : listPage('actions'); };
   SB.pages.action = ctx => { go(H('actions/' + (ctx.parts[1] || ''))); return { full: true, html: '' }; };

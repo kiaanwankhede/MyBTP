@@ -74,6 +74,7 @@
       return { entity: ent, host, subject: `CN=${host}`, issuer: `CN=${host}`, sso: svc('SingleSignOnService'), slo: svc('SingleLogoutService'), cert: ((idp.getElementsByTagNameNS('*', 'X509Certificate')[0] || {}).textContent || '').replace(/-----[A-Z ]+-----|\s/g, '') };
     } catch (e) { return { err: 'The metadata could not be parsed.' }; }
   }
+  C.parseMeta = parseMeta;
   function newSaml(sa) {
     const used = new Set(list(sa).map(t => t.origin)); let parsed = null;
     const f = form({ title: 'New SAML Trust Configuration', size: 'wide', submit: 'Add SAML Trust', fields: [

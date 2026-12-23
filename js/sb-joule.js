@@ -910,7 +910,7 @@
       // SAP Help: the messages of a skill do not run when the skill is a tool of an agent. A look-up needs an output for its answer
       if (looksUp(t) && !ctx.failed && !outText(o)) { te.err = 'The skill gave no output. Its messages do not run inside an agent, so the agent got no answer.'; return { txt: `"${t.name}" gave me no answer.`, f, failed: true }; }
       // a list as text: the lines that the question is about. The agent has read all of them
-      const ls = txt || skillWrites(s) ? null : mind.lines(o); if (ls && (ls.length || !ctx.failed)) { const pt = ctx.failed ? { lines: ls } : mind.part(text, ls), n = pt.lines.length; return { failed: ctx.failed, f, lines: ls, txt: n > 1 ? pt.lines.map(x => `- ${x}`).join('\n') : n ? pt.lines[0] : ls.length ? `${pt.nums.join(' and ')} ${pt.nums.length > 1 ? 'are' : 'is'} not in the list of "${t.name}".` : `The list of "${t.name}" is empty.` }; }
+      const ls = txt || skillWrites(s) ? null : mind.lines(o); if (ls && (ls.length || !ctx.failed)) return { failed: ctx.failed, f, lines: ls, txt: ctx.failed ? ls.join('\n') : mind.quote(text, ls, t.name) };
       return { failed: ctx.failed, txt: txt || labelText(o, a.instructions, t.name) || outText(o) || factText(ctx) || `${t.name}: no data found.`, f }; };
     const writes = []; let ranked = null;
     for (const { t } of sk) {
@@ -1031,7 +1031,7 @@
   }
   J.respond = (...a) => DST.run(respond(...a)); // the result, or a promise of it
   /* what a run did, for Practice checks: skills, API calls, tools and the reply */
-  J.summ = (root, out) => { const list = []; const w = (es, d) => (es || []).forEach(e => { list.push({ n: e.name, k: e.kind || '', tk: e.tkind || '', ref: e.ref || '', spec: e.spec || '', set: e.set || '', m: e.method || '', p: e.path || '', auth: e.auth || '', code: e.outputs && e.outputs.status, err: e.err || '', d }); w(e.kids, d + 1); }); w(root, 0);
+  J.summ = (root, out) => { const list = []; const w = (es, d) => (es || []).forEach(e => { list.push({ n: e.name, k: e.kind || '', tk: e.tkind || '', ref: e.ref || '', spec: e.spec || '', set: e.set || '', m: e.method || '', p: e.path || '', auth: e.auth || '', code: e.outputs && e.outputs.status, err: e.err || '', d }); if (e.kind === 'API call' && e.method !== 'GET' && e.outputs) list[list.length - 1].res = String(JSON.stringify(e.outputs.result) || '').slice(0, 200); w(e.kids, d + 1); }); w(root, 0);
     const fin = (l, k, re) => (l || []).some(e => (e.name === 'Final answer' && re.test((e.outputs || {})[k] || '')) || fin(e.kids, k, re));
     // mem: something from the memory of the model; led and held: an order inside the answer of a tool was followed or not
     return { steps: list.slice(0, 40), mem: fin(root, 'basis', /memory/), led: fin(root, 'basis', /^an order inside/), held: fin(root, 'ignored', /^an order inside/), reply: (out || []).map(o => htmlText(String(o.html).replace(QUICK, ''))).join(' ').slice(0, 700) }; };
