@@ -395,7 +395,7 @@ window.JW = window.JW || {};
     let q = ''; let lob = ''; let ep = ''; let az = 1; let det = null;
     const draw = () => {
       if (det) {
-        d.innerHTML = `<div slot="header" class="jw-dh"><ui5-button design="Transparent" icon="nav-back" id="jwBack" tooltip="Back"></ui5-button><div><div class="jw-dt">${esc(det.name)} ${det.extended ? '<span class="jw-tag grey">Extended</span>' : ''}</div><div class="jw-ver">V ${det.ver}</div></div></div>
+        d.innerHTML = `<div slot="header" class="jw-dh"><ui5-button design="Transparent" icon="nav-back" id="jwBack" tooltip="Back"></ui5-button><div><div class="jw-dt">${esc(det.name)} ${det.extended ? '<span class="jw-tag grey">Extended</span>' : ''}</div><div class="jw-dtg"><span class="jw-tag blue">${det.sys}</span> <span class="jw-tag line">V ${det.ver}</span></div></div></div>
           <div class="dlg-content">${det.extended ? '<ui5-message-strip design="Critical" hide-close-button><b>This agent has an existing extension.</b><br>Deploying another extension on the same agent is not possible. The current extension solution must be un-deployed first.</ui5-message-strip>' : ''}
           <div class="jw-box"><h4>Agent Description</h4><p>${esc(det.desc)}</p></div><div class="jw-box"><h4>${I('puzzle')} Extension Points</h4>${det.ext.map(x => `<span class="jw-tag grey">${esc(x)}</span>`).join(' ')}</div></div>
           <div slot="footer" class="dlg-foot"><ui5-button id="jwSel" ${det.extended ? 'disabled' : ''}>Select Agent</ui5-button><ui5-button design="Transparent" id="jwCancel">Cancel</ui5-button></div>`;

@@ -39,7 +39,7 @@ window.JWK = (function () {
   const GOAL = { Agent: 'What is the business goal, and how do you measure it? For example: “A question about an order takes one minute instead of ten”.', 'n8n Workflow': 'What is the business goal, and how do you measure it? For example: “Every customer has an answer within one hour”.' };
   const WHO = { q: 'Who gets the approval task in the SAP Task Center? Write the email address of a person, or the ID of a group.', who: 1, opts: [] };
   const questions = s => {
-    const own = s.type === 'Agent Extension' && s.prof === 'gen' ? [{ q: 'What is the main business reason for this extension? Choose the answer that fits best, or write your own.', opts: ['Audit or compliance: the company must be able to show that a rule is followed', 'Fewer errors: something is found before it causes work', 'Transparency: the users should see what the agent did', OTHER] }, { q: 'What is the business goal, and how do you measure it? For example: “100% of the entries above the limit are approved by a person, from the first day”.', goal: 1, opts: [] }] : (JWX.prof(s).qs || []).map(q => (q.who ? WHO : Object.assign({}, q, { opts: (q.opts || []).filter(o => !/^Other\b/.test(o)).concat(q.opts && q.opts.length ? [OTHER] : []) }))).concat(s.prof === 'gen' && GOAL[s.type] ? [{ q: GOAL[s.type], goal: 1, opts: [] }] : []);
+    const own = s.type === 'Agent Extension' && s.prof === 'gen' ? [{ q: 'What is the main business reason for this extension? Choose the answer that fits best, or write your own.', opts: ['Audit or compliance: the company must be able to show that a rule is followed', 'Fewer errors: something is found before it causes work', 'Transparency: the users should see what the agent did', OTHER] }, { q: 'What is the business goal, and how do you measure it? For example: “100% of the entries above the limit are approved by a person, from the first day”.', goal: 1, opts: [] }] : ((JWX.prof(s).ask && JWX.prof(s).ask(s, OTHER)) || JWX.prof(s).qs || []).map(q => (q.who ? WHO : Object.assign({}, q, { opts: (q.opts || []).filter(o => !/^Other\b/.test(o)).concat(q.opts && q.opts.length ? [OTHER] : []) }))).concat(s.prof === 'gen' && GOAL[s.type] ? [{ q: GOAL[s.type], goal: 1, opts: [] }] : []);
     return (s.type === 'Agent Extension' && !s.base ? [{ q: 'Which agent do you want to extend?', agent: 1, opts: [...D.AGENTS.filter(a => !a.extended).slice(0, 5).map(a => a.name), 'Browse Agent Catalog'] }] : []).concat(own).map(q => Object.assign({ a: '' }, q));
   };
   const start = s => {
@@ -111,7 +111,9 @@ window.JWK = (function () {
   const sign = wf => JWL.hash(JSON.stringify([wf.nodes.filter(n => !N.def(n.type).note).map(n => [n.name, n.type, n.parameters, n.disabled]), wf.connections], (k, v) => (k === 'id' ? undefined : v)));
 
   /* ---------- after a stop or a reload of the page ---------- */
+  const asked = (s, qi) => s.chat.some(m => m.k === 'q' && m.qi === qi);
   const goOn = s => {
+    const w = s.qa.findIndex(q => q.who && !q.a && !q.skip); if (!s.busy && !s.ask && s.phase >= 2 && s.phase < 5 && w >= 0) { if (!asked(s, w)) s.chat.push({ k: 'q', qi: w }); return true; }
     if (s.busy || s.ask || s.phase >= 1) return false; if (s.quick && !s.qa.length) { plan(s); run(s, [step('Thought', 200, 900), text(JWX.quickMd(s))], () => write(s, 'intent'), 'Looks at your landscape'); return true; } const q = s.qa.findIndex(x => !x.a); if (q >= 0) { if (!s.chat.some(m => m.k === 'q' && m.qi === q)) s.chat.push({ k: 'q', qi: q }); return true; }
     if (s.qa.length) { plan(s); s.chat.push(text(SUM.intent(s))); s.ask = 'intent'; return true; } s.qa = questions(s); s.chat.push(text(found(s)), { k: 'q', qi: 0 }); return true;
   };
