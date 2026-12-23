@@ -53,10 +53,14 @@
       <div class="dai-lbody">${toolbar(narrow)}${filterBar()}<table class="dai-tbl"><thead><tr><th class="dai-ck"><ui5-checkbox id="daiAll" ${l.length && l.every(d => sel[d.id]) ? 'checked' : ''}></ui5-checkbox></th><th>${t('Document Name')}</th>${narrow ? '' : `<th class="r">${t('Upload Date')}</th>`}<th>${t('Status')}</th><th></th></tr></thead>
       <tbody id="daiDocRows" data-narrow="${narrow ? 1 : 0}" data-open="${openId || ''}">${rowsHtml(narrow, openId)}</tbody></table></div></section>`;
   }
+  // removes documents (also for the REST API); a template keeps a copy of its samples
+  DAI.dropDocs = list => {
+    const st = DAI.store(); const ids = new Set(list.map(d => d.id)); st.docs.filter(d => ids.has(d.id)).forEach(d => st.templates.forEach(tp => (tp.docs || []).forEach(a => { if (a.id === d.id && !a.snap) a.snap = clone(d); }))); st.docs = st.docs.filter(d => !ids.has(d.id)); if (U.sel) ids.forEach(id => delete U.sel.docs[id]);
+  };
   function delDocs(list) {
     if (!list.length) return;
     form({ title: 'Delete', size: 'sm', html: `<p style="margin:0">Delete ${list.length === 1 ? `the document <b>${esc(list[0].name)}</b>` : `${list.length} documents`}? Documents associated with a template stay associated with it until you remove them there.</p>`, submit: 'OK',
-      onSubmit: () => { const st = DAI.store(); const ids = new Set(list.map(d => d.id)); if (window.PR) PR.emit('dai-del', { n: list.length, types: list.map(d => d.type) }); st.docs.forEach(d => { if (ids.has(d.id)) { st.templates.forEach(tp => (tp.docs || []).forEach(a => { if (a.id === d.id && !a.snap) a.snap = clone(d); })); } }); st.docs = st.docs.filter(d => !ids.has(d.id)); ids.forEach(id => delete U.sel.docs[id]); if (ids.has(CTX.parts[1])) go(H('documents')); commit(list.length === 1 ? 'Document deleted' : `${list.length} documents deleted`); } });
+      onSubmit: () => { if (window.PR) PR.emit('dai-del', { n: list.length, types: list.map(d => d.type) }); DAI.dropDocs(list); if (list.some(d => d.id === CTX.parts[1])) go(H('documents')); commit(list.length === 1 ? 'Document deleted' : `${list.length} documents deleted`); } });
   }
   function sortDlg() {
     const so = U.sort.docs || { by: 'created', desc: true };
@@ -68,9 +72,7 @@
   }
 
   /* ---------- downloads ---------- */
-  DAI.resJson = d => ({ id: d.id, fileName: d.name, documentType: d.type, status: d.status, created: d.created, schemaId: d.schema, schemaVersion: String(d.ver), templateId: d.tpl || undefined, clientId: d.client,
-    extraction: { headerFields: (d.res ? d.res.header : []).map(x => ({ name: x.name, category: x.cat || undefined, value: x.value, rawValue: x.raw != null ? x.raw : x.value, type: x.type, page: 1, confidence: x.conf, coordinates: x.box ? { x: +(x.box[0] / 612).toFixed(4), y: +(x.box[1] / 792).toFixed(4), w: +(x.box[2] / 612).toFixed(4), h: +(x.box[3] / 792).toFixed(4) } : undefined })),
-      lineItems: (d.res ? d.res.lines : []).map(l => l.map(x => ({ name: x.name, value: x.value, rawValue: x.raw != null ? x.raw : x.value, type: x.type, page: 1, confidence: x.conf }))) } });
+  DAI.resJson = d => DOXAPI.result(d, S.dai.client, {}); // the same format as the REST API
   function dlRes(d, fmt) {
     const base = d.name.replace(/\.[^.]+$/, '');
     if (fmt === 'json') return DAI.download(base + '.json', JSON.stringify(DAI.resJson(d), null, 2), 'application/json');
@@ -89,9 +91,10 @@
       { name: 'schema.json', data: JSON.stringify(DAI.schemaJson(sch, d.ver), null, 2) }, ...(tp ? [{ name: 'template.json', data: JSON.stringify(DAI.templateJson(tp), null, 2) }] : [])]));
     toast('Troubleshooting data downloaded');
   }
+  // the files of an exported document
+  DAI.exportFiles = d => [{ name: 'document.json', data: JSON.stringify({ doc: Object.assign({}, d, { id: undefined }), learn: ((DAI.store().learn || {})[d.schema]) || {} }) }, { name: 'schema.json', data: JSON.stringify(DAI.schemaJson(DAI.schema(d.schema)), null, 2) }, { name: d.name.replace(/\.[^.]+$/, '') + '.pdf', data: DAI.pdfText(d) }];
   async function exportDoc(d) {
-    const sch = DAI.schema(d.schema);
-    DAI.download(d.name.replace(/\.[^.]+$/, '') + '_export.zip', await DAI.zip([{ name: 'document.json', data: JSON.stringify({ doc: Object.assign({}, d, { id: undefined }), learn: ((DAI.store().learn || {})[d.schema]) || {} }) }, { name: 'schema.json', data: JSON.stringify(DAI.schemaJson(sch), null, 2) }, { name: d.name.replace(/\.[^.]+$/, '') + '.pdf', data: DAI.pdf(d) }]));
+    DAI.download(d.name.replace(/\.[^.]+$/, '') + '_export.zip', await DAI.zip(DAI.exportFiles(d)));
     toast('Document exported');
   }
   function importDoc() {
@@ -221,8 +224,8 @@
     // line items can be added and deleted, so the row of the page comes from the boxes
     let row = null; if (li != null) { const z = (d.res.lines[li] || []).find(y => y.box); const at = z ? DAI.blocksIn(d, z.box).map(i => d.blocks[i].li).find(i => i != null) : null; row = at == null ? li : at; }
     if (x.m === 'il') { const e = DAI.learned(d, f, row); infoDlg('Why this value?', `<p style="margin-top:0"><b>${esc(x.label || x.name)}</b>${li != null ? `, line item ${li + 1}` : ''}, ${esc(d.name)}</p><p>${x.value === '' ? 'The field stays empty' : `Value: <b>${esc(x.value)}</b>${x.raw != null ? ` (on the page: ${esc(x.raw)})` : ''}`}. This comes from <b>instant learning</b>: the service follows the last confirmed document with the same layout${e ? `, <b>${esc(e.from)}</b>` : ''}.</p><p class="small muted">A help of this practice site, not a feature of SAP Document AI.</p>`, 'sm'); return; }
-    const r = DAI.gen.run(d, f, row, sch.desc); const now2 = r.out ? r.out.value : '';
-    infoDlg('Why this value?', `<p style="margin-top:0"><b>${esc(x.label || x.name)}</b>${li != null ? `, line item ${li + 1}` : ''}, ${esc(d.name)}</p>${now2 === x.value ? '' : `<ui5-message-strip design="Information" hide-close-button style="margin-bottom:.5rem">The schema has changed since this document was read (then: ${x.value === '' ? 'no value' : `<b>${esc(x.value)}</b>`}). Below you see the result with the present texts. Upload the document again to read it with them.</ui5-message-strip>`}${DAI.gen.explain(d, f, row, sch.desc)}`, 'wide');
+    const r = DAI.gen.run(d, f, row, DAI.descOf(sch, DAI.ver(sch, d.ver))); const now2 = r.out ? r.out.value : '';
+    infoDlg('Why this value?', `<p style="margin-top:0"><b>${esc(x.label || x.name)}</b>${li != null ? `, line item ${li + 1}` : ''}, ${esc(d.name)}</p>${now2 === x.value ? '' : `<ui5-message-strip design="Information" hide-close-button style="margin-bottom:.5rem">The schema has changed since this document was read (then: ${x.value === '' ? 'no value' : `<b>${esc(x.value)}</b>`}). Below you see the result with the present texts. Upload the document again to read it with them.</ui5-message-strip>`}${DAI.gen.explain(d, f, row, DAI.descOf(sch, DAI.ver(sch, d.ver)))}`, 'wide');
   }
 
   /* ---------- hover over a field name: name, description, confidence and raw value ---------- */

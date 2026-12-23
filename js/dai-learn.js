@@ -46,8 +46,9 @@
     const c = {}; d.blocks.forEach((b, i) => { if (b.li !== li || !b.k) return; if (c[b.k]) { c[b.k].t += ' ' + b.t; c[b.k].idx.push(i); } else c[b.k] = { t: b.t, idx: [i] }; if (b.gt) { const g = d.blocks.findIndex(z => z.k === b.gt); if (g >= 0) c['^'] = { t: d.blocks[g].t, idx: [g] }; } }); return c;
   }
   const inside = (text, t) => { const m = new RegExp(`(?<![\\p{L}\\d]|\\d[.,])${plain(t)}(?![\\p{L}\\d]|[.,]\\d)`, 'u').exec(text); return m ? m.index : -1; };
-  function compose(value, c, first, form) {
+  function compose(value, c, first, form, type) {
     if (value === '' || value == null) return [];
+    if (type && type !== 'string') { const k = first.concat(Object.keys(c)).find(z => c[z] && !dash(c[z].t) && DAI.readAs(FORMS[form](c[z].t), type, '') === String(value)); if (k) return [[k]]; }
     const opts = Object.entries(c).filter(([, x]) => !dash(x.t)).map(([k, x]) => ({ k, t: FORMS[form](x.t) })).sort((a, b) => b.t.length - a.t.length || first.includes(b.k) - first.includes(a.k));
     const parts = [value]; const used = new Set();
     opts.forEach(o => { if (used.has(o.k)) return; const i = parts.findIndex(z => typeof z === 'string' && inside(z, o.t) >= 0); if (i < 0) return; const at = inside(parts[i], o.t); parts.splice(i, 1, parts[i].slice(0, at), [o.k], parts[i].slice(at + o.t.length)); used.add(o.k); });
@@ -70,11 +71,18 @@
     const twice = r => Object.values(r.c).filter(z => !dash(z.t) && String(r.x.value).includes(z.t)).some((z, i, l) => l.findIndex(y => y.t === z.t) !== i);
     const cols = l => [...new Set(l.filter(Boolean).flatMap(p => p.filter(z => typeof z !== 'string').map(z => z[0])))];
     // one way to write numbers for the whole column: the one that explains most rows
-    const tries = Object.keys(FORMS).map(form => { const sure = cols(rows.filter(r => !twice(r)).map(r => compose(r.x.value, r.c, col, form))); return { form, all: rows.map(r => ({ r, v: compose(r.x.value, r.c, sure.length ? sure : col, form) })).filter(z => z.v) }; });
+    const tries = Object.keys(FORMS).map(form => { const sure = cols(rows.filter(r => !twice(r)).map(r => compose(r.x.value, r.c, col, form, f.type))); return { form, all: rows.map(r => ({ r, v: compose(r.x.value, r.c, sure.length ? sure : col, form, f.type) })).filter(z => z.v) }; });
     const { form, all } = tries.reduce((a, b) => (b.all.length > a.all.length ? b : a)); const of = [...new Set(cols(all.map(z => z.v)).concat(col))].sort(); if (!of.length) return null;
     const by = {}; all.forEach(z => { const g = sig(z.r.c, of); const t = JSON.stringify(z.v); by[g] = by[g] || {}; by[g][t] = (by[g][t] || 0) + 1; });
     const p = Object.entries(by).map(([g, l]) => ({ g, v: JSON.parse(Object.entries(l).sort((a, b) => b[1] - a[1])[0][0]) })); return p.length ? Object.assign({ of, p }, form ? { f: form } : {}) : null;
   }
+
+  // the place on the page of a corrected value that came without a box (REST API): the box of the text that reads like it, or null
+  DAI.placeOf = (d, x, value, li) => {
+    const box = idx => (idx.length ? DAI.union(idx.map(i => DAI.brect(d.blocks[i]))) : null); const v = String(value);
+    if (li == null) { const ver = DAI.ver(DAI.schema(d.schema), d.ver); const f = (ver && ver.header.find(z => z.name === x.name)) || { name: x.name, label: x.label, type: x.type }; const e = findHeader(d, f, { value: v, box: null }, null); return e && e.s ? box(e.s.flatMap(k => places(d, k))) : null; }
+    const c = cells(d, li); for (const form of Object.keys(FORMS)) { const p = compose(v, c, [], form, x.type); if (p) return box(p.filter(z => typeof z !== 'string').flatMap(([k]) => c[k].idx)); } return null;
+  };
 
   /* ---------- learning and using ---------- */
   // d was confirmed with the values res; returns the labels of the corrected fields that the example now covers

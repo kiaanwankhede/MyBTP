@@ -17,7 +17,7 @@
   DAI.EXT = EXT;
   const TYPES = [['custom', 'Custom'], ['invoice', 'Invoice'], ['paymentAdvice', 'Payment Advice'], ['purchaseOrder', 'Purchase Order']];
   DAI.TYPES = TYPES;
-  DAI.typeName = t => (TYPES.find(x => x[0] === t) || [t, t])[1];
+  DAI.typeName = t => (TYPES.find(x => x[0] === t) || [t, t === 'businessCard' ? 'Business Card' : t])[1]; // business cards: only through the REST API (dai-card.js)
   DAI.DTYPES = ['string', 'number', 'date', 'currency', 'country/region', 'discount', 'list of values'];
   const dtypeOf = (name, t) => name === 'currencyCode' ? 'currency' : /CountryCode$/.test(name) ? 'country/region' : name === 'discount' ? 'discount' : t;
   DAI.extList = (doc, kind) => doc === 'custom' ? [] : (EXT[doc] || { h: [], l: [] })[kind === 'line' ? 'l' : 'h'];
@@ -71,14 +71,15 @@
   };
   DAI.store = () => {
     const D = S.dai; const k = D.inst + '|' + D.client;
-    if (!D.data[k]) { D.data[k] = { docs: [], schemas: [], templates: [], seq: 1 }; if (D.client === 'default') seedDocs(D.data[k]); }
+    if (!D.data[k]) { D.data[k] = { docs: [], schemas: [], templates: [], seq: 1 }; if (D.client === 'default' && DAI.clients().some(c => c.id === 'default')) seedDocs(D.data[k]); }
     return D.data[k];
   };
   let SAPS = null;
   DAI.allSchemas = () => (SAPS || (SAPS = sapSchemas())).concat(DAI.store().schemas);
-  DAI.schema = id => DAI.allSchemas().find(s => s.id === id);
+  DAI.schema = id => (id === 'sap-bc' ? DAI.cardSchema() : DAI.allSchemas().find(s => s.id === id));
   DAI.ver = (s, v) => s && (s.versions.find(x => x.v === +v) || s.versions[0]);
   DAI.latest = s => s.versions[s.versions.length - 1];
+  DAI.descOf = (s, v) => (v && v.desc != null ? v.desc : s.desc); // a version has a description of its own after a change through the REST API
   DAI.template = id => DAI.store().templates.find(t => t.id === id);
   DAI.doc = id => DAI.store().docs.find(d => d.id === id);
   DAI.plan = () => { const i = S.subaccounts.flatMap(sa => sa.insts || []).find(x => x.id === S.dai.inst) || DAI.access().inst; return i ? i.plan : 'blocks_of_100'; };
@@ -161,6 +162,7 @@
   }
   DAI.genDoc = (type, name) => {
     const own = DAI.sampleOf && DAI.sampleOf(name); if (own) return own; // the documents of the Practice challenges (dai-samples.js)
+    if (type === 'businessCard') return DAI.cardDoc(name);
     const r = rng(type + '|' + name);
     const { L, add, row, rule } = layout();
     // sample-invoice-abc.pdf: the invoice of SAP's tutorial series on SAP Build Process Automation (ABC Communication, 174221, 220.00)
@@ -376,7 +378,7 @@
           return { value: readAs(tv, f.type, method === 'AI Only' ? '' : dm), raw: idx.length ? textOf(idx) : tv, conf: conf(r), box: boxOf(idx), m: 'ml' };
         }
         if (!prem) return null; // generative AI needs the premium or embedded edition
-        const g = DAI.gen.field(d, f, li, sch.desc); return g ? { value: g.value, raw: g.raw, conf: g.conf, box: boxOf(g.idx), m: 'ai' } : null;
+        const g = DAI.gen.field(d, f, li, DAI.descOf(sch, ver)); return g ? { value: g.value, raw: g.raw, conf: g.conf, box: boxOf(g.idx), m: 'ai' } : null;
       };
       // instant learning (js/dai-learn.js): the last confirmed document with the same layout is the example. The confidence of a
       // header field rises with every confirmation in this layout, the one of a line item does not
@@ -393,9 +395,11 @@
       const a = viaTpl(); return a && a.value !== '' ? a : viaAI() || a;
     };
     const pack = (f, res) => Object.assign({ fid: f.id, name: f.name, label: f.label, type: f.type, value: res ? res.value : '', conf: res && res.value !== '' ? Math.round(res.conf * 100) / 100 : 0, box: res && res.value !== '' ? res.box : null, cat: f.cat || '' }, res && res.m ? { m: res.m } : {}, res && res.raw && String(res.raw) !== String(res.value) ? { raw: String(res.raw) } : {});
-    const header = (ver ? ver.header : []).filter(f => !only || only.has(f.id)).map(f => pack(f, one(f)));
+    // standard fields that the REST API can extract although the schema of the document type lacks them
+    const more = (kind, line) => ((d.more || {})[kind] || []).map(x => fieldFromExt(EXT[d.type][kind].find(e => e[0] === x), line ? 'more-l-' : 'more-h-'));
+    const header = (ver ? ver.header : []).filter(f => !only || only.has(f.id)).concat(more('h')).map(f => pack(f, one(f)));
     const n = d.type === 'custom' ? (ver && ver.line.length ? d.truth.l.length : 0) : d.truth.l.length;
-    const lf = (ver ? ver.line : []).filter(f => !only || only.has(f.id)); const lines = []; for (let i = 0; i < n; i++) lines.push(lf.map(f => pack(f, one(f, i))));
+    const lf = (ver ? ver.line : []).filter(f => !only || only.has(f.id)).concat(more('l', true)); const lines = []; for (let i = 0; i < n; i++) lines.push(lf.map(f => pack(f, one(f, i))));
     return { header, lines: lines.filter(l => l.some(x => x.value !== '')) };
   };
 
@@ -403,7 +407,7 @@
   DAI.newDoc = (o) => {
     const st = DAI.store(); const g = DAI.genDoc(o.type, o.sample || o.name);
     const d = Object.assign({ id: guid(), name: o.name, ...(o.sample && o.sample !== o.name ? { file: o.sample } : {}), type: o.type, schema: o.schema, ver: o.ver || 1, tpl: o.tpl || '', fields: o.fields || null, size: o.size || 0, created: now(), status: 'PENDING', readyAt: Date.now() + 2500 + Math.random() * 2500, fail: !!o.fail, client: S.dai.client }, g);
-    if (o.tpl === 'auto') { const t = st.templates.find(t => t.status === 'ACTIVE' && t.schema === o.schema && (t.senders || []).includes(g.sender)); d.tpl = t ? t.id : ''; d.tplDetected = !!t; }
+    if (o.tpl === 'auto') { const t = st.templates.find(t => t.status === 'ACTIVE' && t.schema === o.schema && (!o.cands || o.cands.includes(t.id)) && (t.senders || []).includes(g.sender)); d.tpl = t ? t.id : ''; d.tplDetected = !!t; }
     st.docs.unshift(d); return d;
   };
   DAI.finish = d => { if (d.fail) d.status = 'FAILED'; else { d.res = DAI.extract(d); d.status = 'DONE'; } d.done = new Date(Math.max(d.readyAt, Date.parse(d.created) || 0)).toISOString(); };
@@ -428,7 +432,9 @@
   /* ---------- downloads: CSV/JSON/TXT, a small PDF writer and a store-only ZIP writer and reader ---------- */
   DAI.download = (name, data, mime) => { const blob = data instanceof Blob ? data : new Blob([data], { type: mime || 'application/octet-stream' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); };
   const MARK = 'mybtp-document:';
-  DAI.pdf = d => {
+  // the PDF as text (it has only ASCII characters) and as a file
+  DAI.pdf = d => new Blob([DAI.pdfText(d)], { type: 'application/pdf' });
+  DAI.pdfText = d => {
     // the standard fonts know the characters of Windows code page 1252; they are written as octal codes, so the file stays ASCII
     const WIN = { '€': 128, '…': 133, '‘': 145, '’': 146, '“': 147, '”': 148, '•': 149, '–': 150, '—': 151 };
     const pe = s => String(s).replace(/[\\()]/g, m => '\\' + m).replace(/[^\x20-\x7e]/g, c => { const n = WIN[c] || (c.charCodeAt(0) > 159 && c.charCodeAt(0) < 256 ? c.charCodeAt(0) : 0); return n ? '\\' + n.toString(8) : '?'; });
@@ -440,23 +446,32 @@
     let out = '%PDF-1.4\n'; const off = [];
     objs.forEach((o, i) => { off.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
     const x = out.length; out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + off.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R /Info ${objs.length} 0 R >>\nstartxref\n${x}\n%%EOF`;
-    return new Blob([out], { type: 'application/pdf' });
+    return out;
+  };
+  // the page as a picture (150 dpi): the bytes of a PNG file
+  DAI.png = d => {
+    const k = 150 / 72; const c = document.createElement('canvas'); c.width = 612 * k; c.height = 792 * k; const g = c.getContext('2d'); g.scale(k, k); g.fillStyle = '#fff'; g.fillRect(0, 0, 612, 792);
+    (d.fills || []).forEach(f => { g.fillStyle = f[4]; g.fillRect(f[0], f[1], f[2], f[3]); }); g.strokeStyle = '#999'; g.lineWidth = 0.5; d.rules.forEach(r => { g.beginPath(); g.moveTo(r[0], r[1]); g.lineTo(r[2], r[3]); g.stroke(); });
+    d.blocks.forEach(b => { g.fillStyle = b.c || '#000'; g.font = `${b.b ? 'bold ' : ''}${b.fs}px Helvetica, Arial, sans-serif`; g.fillText(b.t, b.x, b.y); });
+    return Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), z => z.charCodeAt(0));
   };
   // a practice document carries its first file name, so a renamed file still shows the right page: resolves to the name or ''
-  DAI.fileMark = async file => { if (!file || !file.slice || file.size > 300000) return ''; try { const t = await file.text(); const at = t.lastIndexOf(MARK); return at < 0 ? '' : t.slice(at + MARK.length, t.indexOf(')', at)); } catch (e) { return ''; } };
+  DAI.markOf = t => { const at = t.lastIndexOf(MARK); return at < 0 ? '' : t.slice(at + MARK.length, t.indexOf(')', at)); };
+  DAI.fileMark = async file => { if (!file || !file.slice || file.size > 300000) return ''; try { return DAI.markOf(await file.text()); } catch (e) { return ''; } };
   const CRC = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ c >>> 1 : c >>> 1; t[n] = c >>> 0; } return t; })();
   const crc32 = u => { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 0xFF] ^ c >>> 8; return (c ^ 0xFFFFFFFF) >>> 0; };
-  DAI.zip = async files => {
+  DAI.zip = async files => new Blob([DAI.zipBytes(await Promise.all(files.map(async f => (f.data instanceof Blob ? { name: f.name, data: new Uint8Array(await f.data.arrayBuffer()) } : f))))], { type: 'application/zip' });
+  DAI.zipBytes = files => {
     const enc = new TextEncoder(); const parts = []; const cen = []; let off = 0;
     for (const f of files) {
-      const data = f.data instanceof Blob ? new Uint8Array(await f.data.arrayBuffer()) : enc.encode(f.data); const nm = enc.encode(f.name); const c = crc32(data);
+      const data = typeof f.data === 'string' ? enc.encode(f.data) : f.data; const nm = enc.encode(f.name); const c = crc32(data);
       const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint32(14, c, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true);
       parts.push(h.buffer, nm, data);
       const ce = new DataView(new ArrayBuffer(46)); ce.setUint32(0, 0x02014b50, true); ce.setUint16(4, 20, true); ce.setUint16(6, 20, true); ce.setUint32(16, c, true); ce.setUint32(20, data.length, true); ce.setUint32(24, data.length, true); ce.setUint16(28, nm.length, true); ce.setUint32(42, off, true);
       cen.push(ce.buffer, nm); off += 30 + nm.length + data.length;
     }
     const size = cen.reduce((a, b) => a + b.byteLength, 0); const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
-    return new Blob([...parts, ...cen, e.buffer], { type: 'application/zip' });
+    const all = [...parts, ...cen, e.buffer].map(x => (x instanceof Uint8Array ? x : new Uint8Array(x))); const out = new Uint8Array(all.reduce((a, b) => a + b.length, 0)); let to = 0; all.forEach(x => { out.set(x, to); to += x.length; }); return out;
   };
   // reads the list at the end of the archive, so files of other tools (compressed, sizes written later) open too; returns { name: Uint8Array }
   DAI.unzip = async blob => {

@@ -12,6 +12,15 @@
   const NAME_RE = /^[\w.,&$#~-]+$/; const NAME_ERR = 'Use only letters, digits and the characters _ - . , & $ # ~ (no spaces)';
   const MAXL = 200; const MAXD = 500; const tooLong = (v, n) => (String(v || '').length > n ? `Use at most ${n} characters (now ${String(v).length})` : '');
 
+  // what is wrong with a data field: the messages for name, label, desc and lov (New Field panel and REST API)
+  DAI.fieldErr = (f, list) => {
+    const err = {}; if (!f.name) err.name = 'Enter a value'; else if (!NAME_RE.test(f.name)) err.name = NAME_ERR; else if (list.some(x => x.name === f.name && x.id !== f.id)) err.name = 'A field with this name already exists';
+    if (tooLong(f.label, MAXL)) err.label = tooLong(f.label, MAXL); if (tooLong(f.desc, MAXD)) err.desc = tooLong(f.desc, MAXD);
+    if (f.type === 'list of values') { const l = f.lov.filter(x => x.v); const bad = l.find(x => tooLong(x.l, MAXL) || tooLong(x.d, MAXD)); const twice = l.find((x, i) => l.findIndex(y => y.v === x.v) !== i); if (!l.length) err.lov = 'Add at least one value'; else if (l.length > 100) err.lov = 'A list can have at most 100 values'; else if (twice) err.lov = `The list has the value ${twice.v} twice`; else if (bad) err.lov = `${bad.v}: ${tooLong(bad.l, MAXL) || tooLong(bad.d, MAXD)}`; }
+    return err;
+  };
+  DAI.MAXD = MAXD; DAI.MAXVER = 20;
+
   /* ---------- JSON export / import ---------- */
   DAI.fieldJson = f => Object.assign({ name: f.name, label: f.label || '', description: f.desc || '', defaultExtractor: f.ext ? { fieldName: f.ext } : {}, setupType: 'static', setupTypeVersion: f.setup === 'default' ? '1.0.0' : '2.0.0', setup: f.setup === 'default' ? {} : { type: f.setup, priority: 1 },
     formattingType: f.type, formatting: f.type === 'list of values' ? { values: (f.lov || []).map(x => ({ name: x.v, label: x.l || '', description: x.d || '' })) } : {}, formattingTypeVersion: '1.0.0' }, f.cat ? { category: f.cat } : {});
@@ -20,15 +29,17 @@
     return { id: uid('f'), name: String(j.name || ''), label: j.label || '', desc: j.description || '', type: j.formattingType || 'string', setup: x.type || (j.setupType && j.setupType !== 'static' ? j.setupType : j.setupTypeVersion === '1.0.0' ? 'default' : 'auto'), ext: e.fieldName || '', cat: j.category || '', lov: l.map(z => ({ v: z.name || z.v || '', l: z.label || z.l || '', d: z.description || z.d || '' })) }; };
   DAI.schemaJson = (s, v) => {
     if (!s) return {}; const vs = v ? [DAI.ver(s, v)] : s.versions;
-    const fj = DAI.fieldJson;
-    return { id: s.id, name: s.name, description: s.desc, documentType: s.doc, schemaDescription: s.desc, ocrEngineType: s.ocr, predefined: !!s.sap, versions: vs.map(x => ({ version: String(x.v), state: x.status.toLowerCase(), headerFields: x.header.map(fj), lineItemFields: x.line.map(fj), categories: x.cats })) };
+    const fj = DAI.fieldJson; const desc = v ? DAI.descOf(s, vs[0]) : s.desc;
+    return { id: s.id, name: s.name, description: desc, documentType: s.doc, schemaDescription: desc, ocrEngineType: s.ocr, predefined: !!s.sap, versions: vs.map(x => Object.assign({ version: String(x.v), state: x.status.toLowerCase() }, !v && x.desc != null ? { schemaDescription: x.desc } : {}, { headerFields: x.header.map(fj), lineItemFields: x.line.map(fj), categories: x.cats })) };
   };
   DAI.importSchemaJson = (j, name) => {
     const st = DAI.store(); const fl = l => (l || []).map(DAI.fieldFrom);
-    const s = { id: guid(), name: name || j.name, doc: j.documentType || 'custom', desc: j.description || '', ocr: j.ocrEngineType || 'Document', created: now(), versions: (j.versions || [{}]).map((x, i) => ({ v: i + 1, status: 'INACTIVE', header: fl(x.headerFields), line: fl(x.lineItemFields), cats: x.categories || [], created: now() })) };
+    const s = { id: guid(), name: name || j.name, doc: j.documentType || 'custom', desc: j.description || '', ocr: j.ocrEngineType || 'Document', created: now(), versions: (j.versions || [{}]).map((x, i) => Object.assign({ v: i + 1, status: 'INACTIVE', header: fl(x.headerFields), line: fl(x.lineItemFields), cats: x.categories || [], created: now() }, x.schemaDescription != null ? { desc: x.schemaDescription } : {})) };
     st.schemas.push(s); return s;
   };
-  DAI.templateJson = tp => ({ id: tp.id, name: tp.name, description: tp.desc, documentType: tp.doc, schemaId: tp.schema, schemaVersion: String(tp.ver || 1), status: tp.status.toLowerCase(), created: tp.created, fields: tp.fields, layoutAnchors: tp.anchors, associatedDocuments: (tp.docs || []).map(a => ({ id: a.id, fileName: a.name })) });
+  // settings of a template's fields with the names of the fields, because their ids change with an import
+  const namedFields = tp => { const v = DAI.ver(DAI.schema(tp.schema), tp.ver || 1); return Object.fromEntries(Object.entries(tp.fields || {}).map(([id, c]) => { const h = v && v.header.find(f => f.id === id); const l = v && v.line.find(f => f.id === id); return [id, Object.assign({}, h || l ? { name: (h || l).name } : {}, l ? { line: true } : {}, c)]; })); };
+  DAI.templateJson = tp => ({ id: tp.id, name: tp.name, description: tp.desc, documentType: tp.doc, schemaId: tp.schema, schemaVersion: String(tp.ver || 1), status: tp.status.toLowerCase(), created: tp.created, fields: namedFields(tp), layoutAnchors: tp.anchors, associatedDocuments: (tp.docs || []).map(a => ({ id: a.id, fileName: a.name })) });
 
   /* ======================= Schema Configuration ======================= */
   function sFiltered() {
@@ -65,7 +76,7 @@
   }
   function sSort() { const so = U.sort.sch || { by: 'name', desc: false }; form({ title: 'Sort', size: 'sm', fields: [{ name: 'd', label: 'Sort Order', type: 'radio', value: so.desc ? 'd' : 'a', options: [{ v: 'a', l: 'Ascending' }, { v: 'd', l: 'Descending' }] }, { name: 'by', label: 'Sort By', type: 'radio', value: so.by, options: [{ v: 'name', l: 'Schema Name' }, { v: 'doc', l: 'Document Type' }, { v: 'created', l: 'Creation Date' }] }], submit: 'OK', onSubmit: v => { U.sort.sch = { by: v.by, desc: v.d === 'd' }; render(); } }); }
   function sFilter() { const f = U.filt.sch || {}; form({ title: 'Filter', size: 'sm', fields: [{ name: 'type', label: 'Document Type', type: 'checks', value: f.type || [], options: DAI.TYPES.map(([v, l]) => ({ v, l })) }, { name: 'status', label: 'Status', type: 'checks', value: f.status || [], options: ['ACTIVE', 'INACTIVE', 'DRAFT'] }, { name: 'sap', label: 'SAP Schema', type: 'radio', value: f.sap || 'all', options: [{ v: 'all', l: 'All' }, { v: 'yes', l: 'YES' }, { v: 'no', l: 'NO' }] }], submit: 'OK', onSubmit: v => { U.filt.sch = v; render(); } }); }
-  const nameOk = (n, self) => !NAME_RE.test(n) ? NAME_ERR : DAI.allSchemas().some(s => s.name === n && s.id !== self) ? 'A schema with this name already exists' : /^SAP_/i.test(n) ? 'Names starting with SAP_ are reserved for SAP schemas' : '';
+  const nameOk = (n, self) => !NAME_RE.test(n) ? NAME_ERR : DAI.allSchemas().some(s => s.name === n && s.id !== self) ? 'A schema with this name already exists' : /^SAP_/i.test(n) ? 'Names starting with SAP_ are reserved for SAP schemas' : ''; DAI.schemaNameErr = nameOk;
   function createSchema() {
     form({ title: 'Create New Schema', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, validate: v => nameOk(v) }, { name: 'desc', label: 'Description', type: 'textarea', rows: 2, max: MAXD, hint: DAI.premium() ? 'With generative AI extraction the description is part of the prompt for document processing.' : '' },
       { name: 'doc', label: 'Document Type', type: 'select', req: true, value: 'custom', placeholder: false, options: DAI.TYPES.map(([v, l]) => ({ v, l })) },
@@ -77,7 +88,7 @@
     form({ title: 'Copy Schema', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, value: s.name + '_copy', validate: v => nameOk(v) }, { name: 'desc', label: 'Description', type: 'textarea', rows: 2, max: MAXD, value: s.desc }], submit: 'Copy',
       onSubmit: v => { const re = l => l.map(f => Object.assign(clone(f), { id: uid('f') })); const n = { id: guid(), name: v.name.trim(), desc: v.desc, doc: s.doc, ocr: s.ocr, created: now(), versions: [{ v: 1, status: 'INACTIVE', header: re(src.header), line: re(src.line), cats: clone(src.cats || []), created: now() }] }; DAI.store().schemas.push(n); go(H('schemas', n.id)); commit('Schema copied'); } });
   }
-  const tplsOf = s => DAI.store().templates.filter(tp => tp.schema === s.id);
+  const tplsOf = DAI.tplsOf = s => DAI.store().templates.filter(tp => tp.schema === s.id);
   function delSchemas(list) {
     if (list.some(s => s.sap)) { toast("You can't delete SAP schemas"); return; }
     const act = list.filter(s => s.versions.some(v => v.status === 'ACTIVE')); const used = list.filter(s => tplsOf(s).length);
@@ -103,7 +114,7 @@
     const fields = v.header.length + v.line.length; const noFields = s.doc === 'custom' && s.ocr === 'Scene Text';
     const act = s.sap ? '' : v.status === 'ACTIVE' ? `<ui5-button design="Emphasized" id="daiSchDeact" data-cb="${cb(() => deactivate(s, v))}">Deactivate</ui5-button>` : `<ui5-button design="Emphasized" id="daiSchAct" ${fields ? '' : 'disabled'} tooltip="${fields ? '' : 'Add at least one data field first'}" data-cb="${cb(() => activate(s, v))}">Activate</ui5-button>`;
     const btns = `${act}${s.sap ? '' : `<ui5-button design="Transparent" id="daiSchEdit" ${editable ? '' : 'disabled'} tooltip="${editable ? '' : 'Deactivate the schema before you edit it'}" data-cb="${cb(() => editSchema(s, v))}">${t('Edit')}</ui5-button>`}<ui5-button design="Transparent" id="daiSchCopy" data-cb="${cb(() => copySchema(s, v))}">Copy</ui5-button>${s.sap ? '' : `<ui5-button design="Transparent" id="daiSchDelete" data-cb="${cb(() => v.v === 1 ? delSchemas([s]) : delVersion(s, v))}">${t('Delete')}</ui5-button>`}
-      ${ib('overflow', 'More', el => showMenu(el, [{ label: 'Export', icon: 'outbox', fn: () => { DAI.download(s.name + '.json', JSON.stringify(DAI.schemaJson(s), null, 2), 'application/json'); toast('Schema exported'); } }, ...(s.sap ? [] : [{ label: 'Create Version', icon: 'add-document', disabled: !(latestActive && latestActive.v === v.v && v.v === DAI.latest(s).v), fn: () => createVersion(s, v) }]), { label: 'Go to Version', icon: 'history', disabled: s.versions.length < 2, fn: () => setTimeout(() => showMenu(document.getElementById('daiSchMore') || el, s.versions.map(x => ({ label: `Version ${x.v} (${x.status})`, icon: x.v === v.v ? 'accept' : '', fn: () => go(H('schemas', s.id) + '?v=' + x.v) }))), 30) }]), 'id="daiSchMore"')}
+      ${ib('overflow', 'More', el => showMenu(el, [{ label: 'Export', icon: 'outbox', fn: () => { DAI.download(s.name + '.json', JSON.stringify(DAI.schemaJson(s), null, 2), 'application/json'); toast('Schema exported'); } }, ...(s.sap ? [] : [{ label: 'Create Version', icon: 'add-document', disabled: !(latestActive && latestActive.v === v.v && v.v === DAI.latest(s).v) || s.versions.length >= DAI.MAXVER, fn: () => createVersion(s, v) }]), { label: 'Go to Version', icon: 'history', disabled: s.versions.length < 2, fn: () => setTimeout(() => showMenu(document.getElementById('daiSchMore') || el, s.versions.map(x => ({ label: `Version ${x.v} (${x.status})`, icon: x.v === v.v ? 'accept' : '', fn: () => go(H('schemas', s.id) + '?v=' + x.v) }))), 30) }]), 'id="daiSchMore"')}
       ${ib(full ? 'exit-full-screen' : 'full-screen', full ? 'Exit Full Screen' : 'Enter Full Screen', () => { U.schFull = !full; render(); })}${ib('decline', 'Close', () => { U.schFull = false; go(H('schemas')); })}`;
     const ftable = (kind, list) => { const fp = CTX.parts[2] === 'field' && CTX.parts[3] === kind ? CTX.parts[4] : '';
       return `<div class="dai-card" id="daiSec-${kind}"><div class="dai-ch"><b>${kind === 'h' ? 'Header Fields' : 'Line Item Fields'}</b><span class="grow"></span><ui5-button design="Emphasized" id="daiAdd-${kind}" ${editable && !noFields ? '' : 'disabled'} tooltip="${noFields ? "You can't add data fields to schemas with OCR engine type Scene Text" : editable ? '' : s.sap ? 'SAP schemas cannot be changed. Copy the schema first.' : 'Deactivate the schema before you add data fields'}" data-cb="${cb(() => go(H('schemas', s.id, 'field', kind, 'new') + '?v=' + v.v))}">Add</ui5-button></div>
@@ -112,7 +123,7 @@
       <table class="dai-tbl dai-ft"><tr><th>Category Name</th><th>Label</th><th>Description</th><th>Fields</th><th class="r">Action</th></tr>${v.cats.map(c => `<tr><td><a href="${H('schemas', s.id, 'cat', c.id)}?v=${v.v}">${esc(c.name)}</a></td><td>${esc(c.label)}</td><td>${esc(c.desc)}</td><td>${[...v.header, ...v.line].filter(f => f.cat === c.id).length}</td><td class="r">${editable ? ib('edit', 'Edit', () => go(H('schemas', s.id, 'cat', c.id) + '?v=' + v.v)) + ib('delete', 'Delete', () => delCat(s, v, c)) : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="dai-nodata">No data</td></tr>'}</table></div>`;
     const tabsH = `<div class="dai-otabs">${[['h', 'Header Fields'], ['l', 'Line Item Fields'], ...(cats ? [['c', 'Categories']] : [])].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-cb="${cb(() => { U.schTab = k; render(); setTimeout(() => document.getElementById('daiSec-' + k)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); })}">${l}</a>`).join('')}</div>`;
     return `<section class="dai-col dai-mid dai-sd"><div class="dai-dhh"><div class="dai-dtrow"><h2>${esc(s.name)}</h2><span class="grow"></span><div class="dai-acts b">${btns}</div></div>
-      ${U.schHcol ? '' : `<div class="dai-hdr"><div class="dai-hf"><div>${t('Description')}: ${esc(s.desc)}</div><div>${t('Document Type')}: ${esc(DAI.typeName(s.doc))}</div><div>${t('Creation Date')}: ${longDay(s.created)}</div>${s.doc === 'custom' ? `<div>OCR Engine Type: ${esc(s.ocr)}</div>` : ''}</div><div class="dai-hf"><div>Status:</div><div>${stc(v.status)}</div></div><div class="dai-hf"><div>Version:</div><div>${v.v} of ${s.versions.length}${s.versions.length > 1 ? ` · <a id="daiGoVer" data-cb="${cb(el => showMenu(el, s.versions.map(x => ({ label: `Version ${x.v} (${x.status})`, icon: x.v === v.v ? 'accept' : '', fn: () => go(H('schemas', s.id) + '?v=' + x.v) }))))}">Go to Version</a>` : ''}</div></div>${tplsOf(s).length ? `<div class="dai-hf"><div>Templates:</div><div>${tplsOf(s).map(tp => `<a href="${H('templates', tp.id)}">${esc(tp.name)}</a>`).join(', ')}</div></div>` : ''}</div>`}
+      ${U.schHcol ? '' : `<div class="dai-hdr"><div class="dai-hf"><div>${t('Description')}: ${esc(DAI.descOf(s, v))}</div><div>${t('Document Type')}: ${esc(DAI.typeName(s.doc))}</div><div>${t('Creation Date')}: ${longDay(s.created)}</div>${s.doc === 'custom' ? `<div>OCR Engine Type: ${esc(s.ocr)}</div>` : ''}</div><div class="dai-hf"><div>Status:</div><div>${stc(v.status)}</div></div><div class="dai-hf"><div>Version:</div><div>${v.v} of ${DAI.latest(s).v}${s.versions.length > 1 ? ` · <a id="daiGoVer" data-cb="${cb(el => showMenu(el, s.versions.map(x => ({ label: `Version ${x.v} (${x.status})`, icon: x.v === v.v ? 'accept' : '', fn: () => go(H('schemas', s.id) + '?v=' + x.v) }))))}">Go to Version</a>` : ''}</div></div>${tplsOf(s).length ? `<div class="dai-hf"><div>Templates:</div><div>${tplsOf(s).map(tp => `<a href="${H('templates', tp.id)}">${esc(tp.name)}</a>`).join(', ')}</div></div>` : ''}</div>`}
       <div class="dai-hctl">${ib(U.schHcol ? 'slim-arrow-down' : 'slim-arrow-up', U.schHcol ? 'Expand Header' : 'Collapse Header', () => { U.schHcol = !U.schHcol; render(); })}${ib('pushpin-off', 'Pin Header', () => toast('Header pinned'))}</div>${tabsH}</div>
       <div class="dai-obody">${s.sap ? '<ui5-message-strip design="Information" hide-close-button class="dai-strip">SAP schemas are preconfigured and can\'t be changed. To adapt one, choose Copy.</ui5-message-strip>' : ''}${noFields ? '<ui5-message-strip design="Information" hide-close-button class="dai-strip">You can\'t add data fields to schemas created with document type Custom and OCR engine type Scene Text. Scene text results appear in the API only.</ui5-message-strip>' : ''}${ftable('h', v.header)}${ftable('l', v.line)}${cats ? ctable() : ''}</div></section>`;
   }
@@ -127,13 +138,15 @@
     form({ title: 'Edit Schema', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, value: s.name, validate: x => nameOk(x, s.id) }, { name: 'desc', label: 'Description', type: 'textarea', rows: 3, max: MAXD, value: s.desc }, { name: 'doc', label: 'Document Type', type: 'readonly', value: DAI.typeName(s.doc) }], submit: 'Save',
       onSubmit: x => { s.name = x.name.trim(); s.desc = x.desc; if (v.status === 'ACTIVE') v.status = 'INACTIVE'; commit('Schema saved'); } });
   }
+  // a new version starts as a copy of the version v
+  DAI.newVersion = (s, v) => { const n = { v: DAI.latest(s).v + 1, status: 'DRAFT', header: v.header.map(f => Object.assign(clone(f), { id: uid('f') })), line: v.line.map(f => Object.assign(clone(f), { id: uid('f') })), cats: clone(v.cats || []), created: now() }; if (v.desc != null) n.desc = v.desc; s.versions.push(n); return n; };
+  DAI.dropVersion = (s, v) => { s.versions = s.versions.filter(x => x !== v); };
   function createVersion(s, v) {
-    const n = { v: s.versions.length + 1, status: 'DRAFT', header: v.header.map(f => Object.assign(clone(f), { id: uid('f') })), line: v.line.map(f => Object.assign(clone(f), { id: uid('f') })), cats: clone(v.cats || []), created: now() };
-    s.versions.push(n); go(H('schemas', s.id) + '?v=' + n.v); commit(`Version ${n.v} created with status DRAFT. Add or remove fields, then activate it.`);
+    const n = DAI.newVersion(s, v); go(H('schemas', s.id) + '?v=' + n.v); commit(`Version ${n.v} created with status DRAFT. Add or remove fields, then activate it.`);
   }
   function delVersion(s, v) {
     if (v.status === 'ACTIVE') { infoDlg('Delete', `<p>Deactivate version ${v.v} before you delete it. Only version 1 can be force-deleted, together with all other versions.</p>`, 'sm'); return; }
-    confirmDlg('Delete', `Delete version ${v.v} of <b>${esc(s.name)}</b>?`, () => { s.versions = s.versions.filter(x => x !== v); s.versions.forEach((x, i) => { x.v = i + 1; }); go(H('schemas', s.id)); commit(`Version deleted`); }, 'Yes', true);
+    confirmDlg('Delete', `Delete version ${v.v} of <b>${esc(s.name)}</b>?`, () => { DAI.dropVersion(s, v); go(H('schemas', s.id)); commit(`Version deleted`); }, 'Yes', true);
   }
   function delField(s, v, kind, f) {
     confirmDlg('Delete', `Delete the field <b>${esc(f.name)}</b>?`, () => { const k = kind === 'h' ? 'header' : 'line'; v[k] = v[k].filter(x => x !== f); v.status = 'DRAFT'; if (CTX.parts[4] === f.id) go(H('schemas', s.id) + '?v=' + v.v); commit('Field deleted'); }, 'Delete', true);
@@ -182,16 +195,12 @@
     const e = g('ext'); if (e) e.addEventListener('change', () => { readF(); const x = DAI.extList(s.doc, kind === 'h' ? 'header' : 'line').find(z => z[0] === U.fd.f.ext); if (x) { const f = U.fd.f; if (!f.name) f.name = x[0]; if (!f.label) f.label = x[1]; f.type = x[0] === 'currencyCode' ? 'currency' : /CountryCode$/.test(x[0]) ? 'country/region' : x[0] === 'discount' ? 'discount' : x[2]; } render(); });
   }
   function saveField(s, v, kind, fid) {
-    readF(); const f = U.fd.f; const list = kind === 'h' ? v.header : v.line; const err = U.fd.err = {};
-    f.name = f.name.trim();
-    if (!f.name) err.name = 'Enter a value'; else if (!NAME_RE.test(f.name)) err.name = NAME_ERR; else if (list.some(x => x.name === f.name && x.id !== f.id)) err.name = 'A field with this name already exists';
-    if (tooLong(f.label, MAXL)) err.label = tooLong(f.label, MAXL); if (tooLong(f.desc, MAXD)) err.desc = tooLong(f.desc, MAXD);
-    f.lov.forEach(x => { x.v = x.v.trim(); x.l = (x.l || '').trim(); x.d = x.d.trim(); });
-    if (f.type === 'list of values') { const l = f.lov.filter(x => x.v); const bad = l.find(x => tooLong(x.l, MAXL) || tooLong(x.d, MAXD)); const twice = l.find((x, i) => l.findIndex(y => y.v === x.v) !== i); if (!l.length) err.lov = 'Add at least one value'; else if (twice) err.lov = `The list has the value ${twice.v} twice`; else if (bad) err.lov = `${bad.v}: ${tooLong(bad.l, MAXL) || tooLong(bad.d, MAXD)}`; }
+    readF(); const f = U.fd.f; const list = kind === 'h' ? v.header : v.line;
+    f.name = f.name.trim(); f.lov.forEach(x => { x.v = x.v.trim(); x.l = (x.l || '').trim(); x.d = x.d.trim(); }); const err = U.fd.err = DAI.fieldErr(f, list);
     if (Object.keys(err).length) { render(); setTimeout(() => { const e = $('.dai-end .dai-errt'); if (e) e.scrollIntoView({ block: 'center' }); }, 60); return; }
     f.lov = f.type === 'list of values' ? f.lov.filter(x => x.v) : [];
     if (fid === 'new') list.push(f); else list[list.findIndex(x => x.id === fid)] = f;
-    v.status = 'DRAFT'; U.fd = null; go(H('schemas', s.id) + '?v=' + v.v); commit(fid === 'new' ? `Field ${f.name} added. The schema status is DRAFT.` : 'Field saved');
+    v.status = 'DRAFT'; v.changed = now(); U.fd = null; go(H('schemas', s.id) + '?v=' + v.v); commit(fid === 'new' ? `Field ${f.name} added. The schema status is DRAFT.` : 'Field saved');
   }
   function catPanel(s, v, cid) {
     const c0 = cid === 'new' ? null : v.cats.find(c => c.id === cid); if (cid !== 'new' && !c0) return '';
@@ -219,9 +228,9 @@
   /* ======================= Template ======================= */
   const PRE_MS = 3000;
   DAI.associate = (tp, d) => {
-    tp.docs = tp.docs || []; tp.docs.push({ id: d.id, name: d.name, at: Date.now() + PRE_MS, k: DAI.knows(d) });
+    tp.docs = tp.docs || []; const k = d.res ? DAI.knows(d) : null; tp.docs.push(Object.assign({ id: d.id, name: d.name, at: Date.now() + PRE_MS }, k ? { k } : {}));
     // remember where each field sits in this layout (the slot of the text under its box)
-    tp.anchors = Object.assign(tp.anchors || {}, DAI.knows(d).an); tp.senders = tp.senders || [];
+    tp.anchors = Object.assign(tp.anchors || {}, k ? k.an : {}); tp.senders = tp.senders || [];
     if (!tp.senders.includes(d.sender)) tp.senders.push(d.sender);
   };
   const pre = a => a.at && Date.now() < a.at ? 'PENDING' : 'DONE';
@@ -237,7 +246,8 @@
         ${ib('filter', 'Filter', () => { const f = U.filt.tpl || {}; form({ title: 'Filter', size: 'sm', fields: [{ name: 'type', label: 'Document Type', type: 'checks', value: f.type || [], options: DAI.TYPES.map(([v, l]) => ({ v, l })) }, { name: 'status', label: 'Status', type: 'checks', value: f.status || [], options: ['ACTIVE', 'DRAFT'] }], submit: 'OK', onSubmit: v => { U.filt.tpl = v; render(); } }); }, 'id="daiTplFilter"')}${ib('upload', 'Import Template', importTemplate, 'id="daiTplImport"')}</div>
       <table class="dai-tbl"><thead><tr><th>${t('Template Name')}</th><th>${t('Document Type')}</th><th>${t('Creation Date')}</th><th>${t('Status')}</th><th></th></tr></thead><tbody>${l.map(tp => `<tr class="dai-row" data-cb="${cb(() => go(H('templates', tp.id)))}"><td><b class="dai-dn">${esc(tp.name)}</b></td><td>${esc(DAI.typeName(tp.doc))}</td><td>${longDay(tp.created)}</td><td>${stc(tp.status)}</td><td class="dai-chev">${I('slim-arrow-right')}</td></tr>`).join('') || `<tr><td colspan="5" class="dai-nodata">No data</td></tr>`}</tbody></table></div></section>`;
   }
-  const tNameOk = (n, self) => !n.trim() ? 'Enter a value' : !NAME_RE.test(n.trim()) ? NAME_ERR : DAI.store().templates.some(x => x.name === n.trim() && x.id !== self) ? 'A template with this name already exists' : '';
+  const tNameOk = DAI.tplNameErr = (n, self) => !n.trim() ? 'Enter a value' : !NAME_RE.test(n.trim()) ? NAME_ERR : DAI.store().templates.some(x => x.name === n.trim() && x.id !== self) ? 'A template with this name already exists' : '';
+  const newTpl = DAI.newTpl = o => Object.assign({ id: guid(), desc: '', ver: 1, status: 'DRAFT', created: now(), docs: [], fields: {}, anchors: {}, senders: [] }, o);
   function createTemplate(pre) {
     const actives = doc => DAI.allSchemas().filter(s => s.doc === doc && s.versions.some(v => v.status === 'ACTIVE'));
     form({ title: 'Create New Template', size: 'sm', cls: 'dai-frm', values: pre || {}, fields: [{ name: 'name', label: 'Name', req: true, validate: x => tNameOk(x) }, { name: 'desc', label: 'Description' },
@@ -248,7 +258,7 @@
       submit: 'Create', onSubmit: v => {
         if (!v.schema) return 'Select an active schema for this document type.';
         const s = DAI.schema(v.schema); const ver = DAI.ver(s, v.ver || 1); if (ver.status !== 'ACTIVE') return `Version ${ver.v} of ${s.name} is inactive. Choose an active schema version.`;
-        const tp = { id: guid(), name: v.name.trim(), desc: v.desc, doc: v.doc, schema: s.id, ver: ver.v, status: 'DRAFT', created: now(), docs: [], fields: {}, anchors: {}, senders: [] };
+        const tp = newTpl({ name: v.name.trim(), desc: v.desc, doc: v.doc, schema: s.id, ver: ver.v });
         DAI.store().templates.unshift(tp); save();
         setTimeout(() => { const { d, close } = dialogShell('Success', 'sm'); d.setAttribute('state', 'Positive'); d.innerHTML = `<div class="dlg-content"><p style="margin:0">Template created. Press OK to view the template details.</p></div><div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" id="daiTplOk" data-cb="${cb(() => { close(); go(H('templates', tp.id)); })}">OK</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { close(); render(); })}">Close</ui5-button></div>`; }, 50);
       } });
@@ -256,32 +266,42 @@
   DAI.createTemplateFromDoc = d => {
     if (!(d.status === 'DONE' || d.status === 'CONFIRMED')) { toast('The document must have the status DONE'); return; }
     form({ title: 'Create Template', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, validate: x => tNameOk(x) }, { name: 'desc', label: 'Description' }], submit: 'Create',
-      onSubmit: v => { const tp = { id: guid(), name: v.name.trim(), desc: v.desc, doc: d.type, schema: d.schema, ver: d.ver, status: 'DRAFT', created: now(), docs: [], fields: {}, anchors: {}, senders: [] }; DAI.associate(tp, d); tp.docs[0].at = 0; DAI.store().templates.unshift(tp); go(H('templates', tp.id)); commit('Template created'); } });
+      onSubmit: v => { const tp = newTpl({ name: v.name.trim(), desc: v.desc, doc: d.type, schema: d.schema, ver: d.ver }); DAI.associate(tp, d); tp.docs[0].at = 0; DAI.store().templates.unshift(tp); go(H('templates', tp.id)); commit('Template created'); } });
   };
+  // a template changes to another schema: what it knows about fields with the same name stays
+  DAI.moveTpl = (tp, s, nv) => { const names = new Set([...nv.header, ...nv.line].map(f => f.name)); Object.keys(tp.anchors).forEach(k => { if (!names.has(k.replace('#l', ''))) delete tp.anchors[k]; }); tp.fields = {}; tp.schema = s.id; tp.ver = nv.v; };
   function editTemplate(tp) {
     form({ title: 'Edit Template', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, value: tp.name, validate: x => tNameOk(x, tp.id) }, { name: 'desc', label: 'Description', value: tp.desc },
       { name: 'schema', label: 'Schema', type: 'select', req: true, value: tp.schema, placeholder: false, options: DAI.allSchemas().filter(s => s.doc === tp.doc && s.versions.some(v => v.status === 'ACTIVE')).map(s => ({ v: s.id, l: s.name })), hint: 'Only schemas of the same document type. Edits of sample documents are kept only for fields that are in both schemas.' }],
-      submit: 'Save', onSubmit: v => { tp.name = v.name.trim(); tp.desc = v.desc; if (v.schema !== tp.schema) { const nv = DAI.latest(DAI.schema(v.schema)); const names = new Set([...nv.header, ...nv.line].map(f => f.name)); Object.keys(tp.anchors).forEach(k => { if (!names.has(k.replace('#l', ''))) delete tp.anchors[k]; }); tp.fields = {}; tp.schema = v.schema; tp.ver = nv.v; } commit('Template saved'); } });
+      submit: 'Save', onSubmit: v => { tp.name = v.name.trim(); tp.desc = v.desc; if (v.schema !== tp.schema) DAI.moveTpl(tp, DAI.schema(v.schema), DAI.latest(DAI.schema(v.schema))); commit('Template saved'); } });
   }
-  async function exportTemplate(tp) {
+  // the files of an exported template
+  DAI.tplFiles = tp => {
     const files = [{ name: 'template.json', data: JSON.stringify(DAI.templateJson(tp), null, 2) }, { name: 'schema.json', data: JSON.stringify(DAI.schemaJson(DAI.schema(tp.schema)), null, 2) }];
-    (tp.docs || []).forEach(a => { const d = DAI.doc(a.id) || a.snap; if (d) { files.push({ name: 'documents/' + d.name.replace(/\.[^.]+$/, '') + '.pdf', data: DAI.pdf(d) }); files.push({ name: 'documents/' + d.name.replace(/\.[^.]+$/, '') + '.json', data: JSON.stringify(Object.assign({}, d, { snap: undefined })) }); } });
-    DAI.download(tp.name + '.zip', await DAI.zip(files)); toast('Template exported');
-  }
+    (tp.docs || []).forEach(a => { const d = DAI.doc(a.id) || a.snap; if (d) { files.push({ name: 'documents/' + d.name.replace(/\.[^.]+$/, '') + '.pdf', data: DAI.pdfText(d) }); files.push({ name: 'documents/' + d.name.replace(/\.[^.]+$/, '') + '.json', data: JSON.stringify(Object.assign({}, d, { snap: undefined })) }); } });
+    return files;
+  };
+  async function exportTemplate(tp) { DAI.download(tp.name + '.zip', await DAI.zip(DAI.tplFiles(tp))); toast('Template exported'); }
+  // the template of an exported .zip ({file name: bytes}); a text says what is wrong with the file
+  DAI.importTplFiles = z => {
+    const dec = new TextDecoder(); if (!z['template.json'] || !z['schema.json']) return 'The .zip has no template.json and schema.json, so it is not a template export';
+    const tj = JSON.parse(dec.decode(z['template.json'])); const sj = JSON.parse(dec.decode(z['schema.json']));
+    let sch = DAI.allSchemas().find(s => s.name === sj.name && s.doc === sj.documentType);
+    if (!sch) { sch = DAI.importSchemaJson(sj); sch.versions.forEach(v => { v.status = 'ACTIVE'; }); }
+    let name = tj.name; let i = 1; while (DAI.store().templates.some(x => x.name === name)) name = tj.name + '_' + i++;
+    const nv = DAI.ver(sch, sch.versions.some(v => String(v.v) === String(tj.schemaVersion)) ? tj.schemaVersion : 1); const tp = newTpl({ name, desc: tj.description || '', doc: tj.documentType, schema: sch.id, ver: nv.v, anchors: tj.layoutAnchors || {} });
+    Object.keys(z).filter(k => /^documents\/.*\.json$/.test(k)).forEach(k => { const d = JSON.parse(dec.decode(z[k])); d.id = guid(); tp.docs.push({ id: d.id, name: d.name, at: 0, snap: d, k: DAI.knows(d) }); if (!tp.senders.includes(d.sender)) tp.senders.push(d.sender); });
+    [[nv.header, false], [nv.line, true]].forEach(([l, line]) => l.forEach(f => { const old = Object.values(tj.fields || {}).find(x => x && x.name === f.name && !!x.line === line); if (old) tp.fields[f.id] = { fixed: old.fixed || '', method: old.method }; }));
+    DAI.store().templates.unshift(tp); return tp;
+  };
   function importTemplate() {
     DAI.pickFile('.zip', async f => {
       if (!f) return; let z; try { z = await DAI.unzip(f); } catch (e) { toast('The file is not a template export of SAP Document AI'); return; }
-      const dec = new TextDecoder(); if (!z['template.json'] || !z['schema.json']) { toast('The .zip has no template.json and schema.json, so it is not a template export'); return; }
-      const tj = JSON.parse(dec.decode(z['template.json'])); const sj = JSON.parse(dec.decode(z['schema.json']));
-      let sch = DAI.allSchemas().find(s => s.name === sj.name && s.doc === sj.documentType);
-      if (!sch) { sch = DAI.importSchemaJson(sj); sch.versions.forEach(v => { v.status = 'ACTIVE'; }); }
-      let name = tj.name; let i = 1; while (DAI.store().templates.some(x => x.name === name)) name = tj.name + '_' + i++;
-      const tp = { id: guid(), name, desc: tj.description || '', doc: tj.documentType, schema: sch.id, ver: 1, status: 'DRAFT', created: now(), docs: [], fields: {}, anchors: tj.layoutAnchors || {}, senders: [] };
-      Object.keys(z).filter(k => /^documents\/.*\.json$/.test(k)).forEach(k => { const d = JSON.parse(dec.decode(z[k])); d.id = guid(); tp.docs.push({ id: d.id, name: d.name, at: 0, snap: d, k: DAI.knows(d) }); if (!tp.senders.includes(d.sender)) tp.senders.push(d.sender); });
-      const fmap = {}; const nv = DAI.ver(sch, 1); [...nv.header, ...nv.line].forEach(fl => { const old = Object.entries(tj.fields || {}).find(([, x]) => x && x.name === fl.name); if (old) fmap[fl.id] = old[1]; }); tp.fields = fmap;
-      DAI.store().templates.unshift(tp); go(H('templates', tp.id)); commit(`Template ${tp.name} imported`);
+      const tp = DAI.importTplFiles(z); if (typeof tp === 'string') { toast(tp); return; } go(H('templates', tp.id)); commit(`Template ${tp.name} imported`);
     });
   }
+  DAI.tplReady = tp => (tp.docs || []).some(a => pre(a) === 'DONE');
+  DAI.dropTpl = tp => { const st = DAI.store(); st.templates = st.templates.filter(x => x !== tp); st.docs.forEach(d => { if (d.tpl === tp.id) d.tpl = ''; }); };
   function tDetail(tp) {
     const sch = DAI.schema(tp.schema); const ver = DAI.ver(sch, tp.ver || 1); const tab = U.tplTab || 'docs'; const draft = tp.status === 'DRAFT';
     const all = ver ? [...ver.header.map(f => [f, 'Header']), ...ver.line.map(f => [f, 'Line Item'])] : [];
@@ -295,10 +315,10 @@
     const fldTab = `<div class="dai-tb">${fe ? `<ui5-label show-colon>Extraction method for all fields</ui5-label><ui5-select id="daiTplAllM"><ui5-option value="">Keep per field</ui5-option>${meth.map(m => `<ui5-option>${m}</ui5-option>`).join('')}</ui5-select><span class="grow"></span><ui5-button design="Emphasized" id="daiTplFSave" data-cb="${cb(() => saveTplFields(tp))}">${t('Save')}</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { U.tplEdit = null; render(); })}">${t('Cancel')}</ui5-button>` : `<ui5-input class="dai-search" placeholder="Filter field names" value="${esc(U.tplFq || '')}" data-inp="${cb(el => { U.tplFq = el.value; render(); setTimeout(() => { const i = document.querySelector('.dai-tplf'); if (i) i.focus(); }, 0); })}" class="dai-tplf"></ui5-input>${ib(so === 'asc' ? 'sort-ascending' : 'sort-descending', 'Sort field names', () => { U.tplFs = so === 'asc' ? 'desc' : 'asc'; render(); })}<span class="grow"></span><ui5-button design="Transparent" id="daiTplFEdit" ${draft ? '' : 'disabled'} tooltip="${draft ? '' : 'Deactivate the template to edit it'}" data-cb="${cb(() => { U.tplEdit = { id: tp.id }; render(); })}">${t('Edit')}</ui5-button>`}</div>
       <table class="dai-tbl"><tr><th>Field Name</th><th>Field Type</th><th>Data Type</th><th>Setup Type</th><th>Fixed Value</th><th>Extraction Method</th><th>Position Known</th></tr>${rows.map(([f, k]) => { const c = tp.fields[f.id] || {}; const anch = tp.anchors[f.name + (k === 'Line Item' ? '#l' : '')];
         return `<tr><td>${esc(f.name)}</td><td>${k}</td><td>${esc(f.type)}</td><td>${esc(f.setup)}</td><td>${fe ? `<ui5-input class="dai-tfx" data-f="${f.id}" value="${esc(c.fixed || '')}"></ui5-input>` : esc(c.fixed || '')}</td><td>${fe ? `<ui5-select class="dai-tme" data-f="${f.id}">${meth.map(m => `<ui5-option ${(c.method || 'Template with AI') === m ? 'selected' : ''}>${m}</ui5-option>`).join('')}</ui5-select>` : esc(c.method || 'Template with AI')}</td><td>${anch ? I('accept') : '<span class="dai-sub">-</span>'}</td></tr>`; }).join('')}</table>`;
-    const canAct = (tp.docs || []).some(a => pre(a) === 'DONE');
+    const canAct = DAI.tplReady(tp);
     return `<section class="dai-col dai-mid dai-tdet"><div class="dai-dhh"><div class="dai-bc"><a href="${H('templates')}">${t('Templates')}</a> /</div><div class="dai-dtrow"><h2>${esc(tp.name)}</h2><span class="grow"></span><div class="dai-acts b">
         ${draft ? `<ui5-button design="Emphasized" id="daiTplAct" ${canAct ? '' : 'disabled'} tooltip="${canAct ? '' : 'Add at least one document from Document first'}" data-cb="${cb(() => { DAI.learnTemplate(tp); tp.status = 'ACTIVE'; tp.at = now(); commit('Template activated'); })}">Activate</ui5-button>` : `<ui5-button design="Emphasized" id="daiTplDeact" data-cb="${cb(() => { tp.status = 'DRAFT'; commit('Template deactivated'); })}">Deactivate</ui5-button>`}
-        <ui5-button design="Transparent" id="daiTplEdit" ${draft ? '' : 'disabled'} data-cb="${cb(() => editTemplate(tp))}">${t('Edit')}</ui5-button><ui5-button design="Transparent" id="daiTplDel" ${draft ? '' : 'disabled'} tooltip="${draft ? '' : 'Deactivate the template before you delete it'}" data-cb="${cb(() => confirmDlg('Delete', `Delete the template <b>${esc(tp.name)}</b>?`, () => { const st = DAI.store(); st.templates = st.templates.filter(x => x !== tp); st.docs.forEach(d => { if (d.tpl === tp.id) d.tpl = ''; }); go(H('templates')); commit('Template deleted'); }, 'OK', true))}">${t('Delete')}</ui5-button>
+        <ui5-button design="Transparent" id="daiTplEdit" ${draft ? '' : 'disabled'} data-cb="${cb(() => editTemplate(tp))}">${t('Edit')}</ui5-button><ui5-button design="Transparent" id="daiTplDel" ${draft ? '' : 'disabled'} tooltip="${draft ? '' : 'Deactivate the template before you delete it'}" data-cb="${cb(() => confirmDlg('Delete', `Delete the template <b>${esc(tp.name)}</b>?`, () => { DAI.dropTpl(tp); go(H('templates')); commit('Template deleted'); }, 'OK', true))}">${t('Delete')}</ui5-button>
         <ui5-button design="Transparent" id="daiTplExport" data-cb="${cb(() => exportTemplate(tp))}">Export</ui5-button>${ib('refresh', 'Refresh', () => render())}</div></div>
       <div class="dai-hdr"><div class="dai-av">${I('dimension')}</div><div class="dai-hf"><div>${t('Document Type')}: ${esc(DAI.typeName(tp.doc))}</div><div>${t('Schema')}: ${sch ? `<a href="${H('schemas', sch.id)}?v=${tp.ver || 1}">${esc(sch.name)}</a>` : '-'}${ver && sch && sch.versions.length > 1 ? ` (version ${ver.v})` : ''}</div></div><div class="dai-hf"><div>${t('Description')}: ${esc(tp.desc)}</div><div>${t('Creation Date')}: ${longDay(tp.created)}</div></div><div class="dai-hf"><div>${t('Status')}:</div><div class="dai-bigst">${stc(tp.status)}</div></div></div>
       <div class="dai-otabs"><a class="${tab === 'docs' ? 'on' : ''}" id="daiTplTabDocs" data-cb="${cb(() => { U.tplTab = 'docs'; render(); })}">Associated Documents (${(tp.docs || []).length})</a><a class="${tab === 'fields' ? 'on' : ''}" id="daiTplTabFields" data-cb="${cb(() => { U.tplTab = 'fields'; render(); })}">Extraction Fields (${all.length})</a>${ib('slim-arrow-down', 'Show', el => showMenu(el, [{ label: 'Header Fields', fn: () => { U.tplTab = 'fields'; U.tplFq = ''; render(); } }, { label: 'Line Item Fields', fn: () => { U.tplTab = 'fields'; render(); } }]))}</div></div>

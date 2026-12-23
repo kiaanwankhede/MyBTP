@@ -1,32 +1,39 @@
-/* SAP Document AI REST API (Document Information Extraction v1) for the Swagger UI tutorials, and a small web browser.
-   - Web Browser (#/web?u=<url>): address bar; a token URL of a service key asks for user name (clientid) and password
-     (clientsecret) like a browser's basic-auth prompt and shows the JSON; tenantuiurl + swagger opens the Swagger UI.
-   - Token endpoint (AIC.ext): <uaa.url>/oauth/token for Document AI keys only (other keys fall through to aic-api.js).
-   - API (AIC.ext): <key url or tenantuiurl>/document-information-extraction/v1/...: capabilities, clients, configuration,
-     document/jobs (extraction through DAI.genDoc/DAI.extract, mirrored into the Document AI UI), data (enrichment:
-     businessEntity/employee, data jobs, manual data activation), schemas, templates.
-   SAP tutorials: cp-aibus-dox-web-oauth-token, cp-aibus-dox-swagger-ui, cp-aibus-dox-activate-instant-learning,
-   cp-aibus-dox-data-api-bus, cp-aibus-dox-data-api-emp. */
+/* SAP Document AI REST API (…/document-information-extraction/v1), practice version. Every caller reaches it through AIC.request:
+   the Swagger UI, curl and Python in a dev space, the API Client, apps. It works on the same clients, documents, schemas and
+   templates as the basic UI (S.dai), so a document uploaded here appears on the screens and the other way round.
+   This file: access tokens, the router, capabilities, clients, configuration, documents and enrichment data. The operations for
+   schemas and templates are in dox-schemas.js, the Swagger UI is in dox-swagger.js.
+   Paths, parameters, formats and status codes follow the API reference of SAP Help; GUESSES.md lists what it leaves open. */
 'use strict';
 (function () {
   const TECH = 'document-information-extraction'; const BASE = '/document-information-extraction/v1';
-  const J = o => JSON.stringify(o, null, 2);
+  const DAI = window.DAI;
   const emit = (k, o) => { if (window.PR) PR.emit(k, o); };
   const tnow = () => Date.now();
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const hget = (h, n) => { const k = Object.keys(h || {}).find(x => x.toLowerCase() === n.toLowerCase()); return k ? String(h[k]) : ''; };
+  const host = u => { try { return new URL(u).host.toLowerCase(); } catch (e) { return ''; } };
+  const yes = v => /^true$/i.test(String(v ?? '')); // Python's requests writes True and False
+  // a point in time and a duration as the service writes them: 2026-12-23T05:13:52.214000+00:00 and 0:00:03.014000
+  const stamp = t => new Date(t).toISOString().replace(/\.(\d{3})Z$/, '.$1000+00:00');
+  const span = ms => `${Math.floor(ms / 3600000)}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(Math.floor(ms % 1000)).padStart(3, '0')}000`;
+  // goes on at once with a plain value and later with a promise (a file chosen in the browser is read later)
+  const chain = (x, fn) => (x && typeof x.then === 'function' ? x.then(fn) : fn(x));
+
+  /* ---------- service keys and what this site keeps per service instance ---------- */
   const st = () => { S.doxApi = S.doxApi || { tokens: {}, inst: {} }; return S.doxApi; };
   const parse = k => { if (!k || !k.json) return null; if (typeof k.json === 'string') { try { return JSON.parse(k.json); } catch (e) { return null; } } return k.json; };
   const keys = () => (S.subaccounts || []).flatMap(sa => (sa.insts || []).filter(i => i.svc === TECH).flatMap(i => (i.keys || []).map(k => { if (!k.json && window.Cockpit) { k.json = Cockpit.keyJson(TECH, sa); save(); } return { sa, inst: i, key: k, j: parse(k) }; }))).filter(x => x.j && x.j.uaa);
-  const host = u => { try { return new URL(u).host.toLowerCase(); } catch (e) { return ''; } };
   // keys made before Document AI keys had their own format: move the credentials into a uaa section
   function upgradeKeys() { (S.subaccounts || []).forEach(sa => (sa.insts || []).filter(i => i.svc === TECH).forEach(i => (i.keys || []).forEach(k => { const j = parse(k); if (!j || j.uaa || !window.Cockpit) return;
     const n = Cockpit.keyJson(TECH, sa); if (j.clientid) { n.uaa.clientid = j.clientid; n.uaa.xsappname = j.clientid; } if (j.clientsecret) n.uaa.clientsecret = j.clientsecret; k.json = n; }))); }
   window.AFTER_LOAD = window.AFTER_LOAD || []; window.AFTER_LOAD.push(() => { try { upgradeKeys(); } catch (e) { /* not ready */ } });
-  const I = id => { const s = st(); return s.inst[id] || (s.inst[id] = { config: {}, data: [], dataJobs: [], docJobs: [], act: { last: 0, at: 0 } }); };
-  // the value of a configuration key that counts for a client: its own setting, then the one of the instance, then the tenant
-  const conf = (inst, client, key) => { const c = I(inst).config; return ['client:' + client, 'instance', 'tenant'].map(s => (c[s] || {})[key]).find(v => v != null) || ''; };
-  const clientsOf = inst => { if (!S.dai) DAI.ensure(); S.dai.clients[inst.id] = S.dai.clients[inst.id] || [{ id: 'default', name: 'default' }]; return S.dai.clients[inst.id]; };
+  const instOf = id => (S.subaccounts || []).flatMap(sa => sa.insts || []).find(i => i.id === id);
+  const saOf = id => (S.subaccounts || []).find(sa => (sa.insts || []).some(i => i.id === id));
+  // config: settings per client and of the instance; data: enrichment records; dataJobs, acts: their uploads and activations
+  const I = id => { const s = st(); const x = s.inst[id] || (s.inst[id] = {}); ['config', 'data', 'dataJobs', 'acts'].forEach(k => { x[k] = x[k] || (k === 'config' ? {} : []); }); return x; };
 
-  /* ---------- tokens ---------- */
+  /* ---------- access tokens: <uaa.url>/oauth/token ---------- */
   function token(req, u) {
     const ks = keys().filter(k => host(k.j.uaa.url) === u.host.toLowerCase()); if (!ks.length) return null;
     const f = Object.assign({}, Object.fromEntries(u.searchParams)); if (typeof req.body === 'string') new URLSearchParams(req.body).forEach((v, k) => { f[k] = v; });
@@ -40,268 +47,337 @@
     emit('dox-token', { via: req.via || 'api', sa: k.sa.name, inst: k.inst.name, key: k.key.name });
     return { status: 200, body: { access_token: t, token_type: 'bearer', expires_in: 43199, scope: 'dox-xsuaa-std-production!b9505.scope uaa.resource', jti: uid() } };
   }
-  const hget = (h, n) => { const k = Object.keys(h || {}).find(x => x.toLowerCase() === n.toLowerCase()); return k ? String(h[k]) : ''; };
   const apiHost = h => keys().some(k => host(k.j.url) === h || host(k.j.tenantuiurl) === h);
 
-  /* ---------- the API ---------- */
-  const HF = ['documentNumber', 'taxId', 'taxName', 'purchaseOrderNumber', 'shippingAmount', 'netAmount', 'grossAmount', 'currencyCode', 'receiverContact', 'documentDate', 'taxAmount', 'taxRate', 'receiverName', 'receiverAddress', 'receiverTaxId', 'deliveryDate', 'paymentTerms', 'deliveryNoteNumber', 'senderBankAccount', 'senderAddress', 'senderName', 'dueDate', 'discount', 'barcode'];
-  const LF = ['description', 'netAmount', 'quantity', 'unitPrice', 'materialNumber', 'unitOfMeasure'];
-  const CAPS = () => ({ extraction: { headerFields: HF.map(n => ({ name: n, type: /Amount|Rate|discount/.test(n) ? 'number' : /Date/.test(n) ? 'date' : 'string', supportedDocumentTypes: ['invoice', 'paymentAdvice', 'purchaseOrder'].slice(0, /tax|sender|shipping|delivery|due|payment/.test(n) ? 2 : 3) })), lineItemFields: LF.map(n => ({ name: n, type: /Amount|Price|quantity/.test(n) ? 'number' : 'string', supportedDocumentTypes: ['invoice', 'purchaseOrder'] })) },
-    documentTypes: ['invoice', 'paymentAdvice', 'purchaseOrder', 'custom'], fileTypes: ['application/pdf', 'image/jpeg', 'image/png', 'image/tiff'],
-    enrichment: { sender: { type: 'businessEntity', subtypes: ['supplier', 'customer', 'companyCode'] }, employee: { type: 'employee', subtypes: [] } } });
-  const ok = (status, body) => ({ status, body });
-  const err = (status, message, extra) => ({ status, body: Object.assign({ error: { code: String(status), message } }, extra || {}) });
-  const body0 = b => { if (b == null || b === '') return {}; if (typeof b === 'object' && !(b instanceof FormData)) return b; try { return JSON.parse(b); } catch (e) { return null; } };
-  const words = s => String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
-  const sim = (a, b) => { const A = words(a); const B = words(b); if (!A.length || !B.length) return 0; const hit = A.filter(w => B.includes(w)).length; return (2 * hit) / (A.length + B.length); };
-  function activeData(X, type, sub, client) { return X.data.filter(d => d.type === type && (d.subtype || '') === (sub || '') && d.clientId === client && d.active); }
-  function enrich(X, job, h) {
-    const out = {}; const en = job.options.enrichment || {};
-    if (en.sender) { const sub = en.sender.subtype || 'supplier'; const ents = activeData(X, en.sender.type || 'businessEntity', sub, job.clientId);
-      const sc = ents.map(e => ({ e, c: Math.min(1, 0.7 * sim(e.rec.name, h.senderName) + 0.15 * sim(e.rec.address1, h.senderAddress) + 0.1 * (e.rec.taxId && h.taxId && e.rec.taxId.replace(/\W/g, '') === String(h.taxId).replace(/\W/g, '') ? 1 : 0) + 0.05 * (e.rec.bankAccount && h.senderBankAccount && e.rec.bankAccount.replace(/\W/g, '') === String(h.senderBankAccount).replace(/\W/g, '') ? 1 : 0)) }))
-        .filter(x => x.c > 0.15).sort((a, b) => b.c - a.c).slice(0, +en.sender.top || 5);
-      out.sender = sc.map(x => ({ id: x.e.rec.id, confidence: Math.round(x.c * 1000) / 1000, type: 'businessEntity', subtype: sub, system: x.e.rec.system || '', companyCode: x.e.rec.companyCode || '' })); }
-    if (en.employee) { const ents = activeData(X, 'employee', '', job.clientId); const who = String(h.receiverContact || '').toLowerCase().trim();
-      out.employee = ents.map(e => ({ e, full: [e.rec.firstName, e.rec.lastName].filter(Boolean).join(' ').toLowerCase() })).filter(x => x.full && x.full === who).map(x => ({ id: x.e.rec.id, confidence: 1, type: 'employee' })); }
+  /* ---------- the router. A handler gets c = {req, q (query), p (path parameters), inst, sa, X, ev (data for Practice)} and returns
+     ok(status, body); it throws fail(...) to refuse the request ---------- */
+  const ok = (status, body, headers) => ({ status, body, headers }); // files are answered as bytes (Uint8Array)
+  const bytes = t => Uint8Array.from(t, z => z.charCodeAt(0));
+  const fail = (status, message, code, details) => Object.assign(new Error(message), { answer: { status, body: { error: { code: code || String(status), message, details: details || [] } } } });
+  const missing = (...names) => fail(400, `Required parameters are missing: ${names.join(', ')}`, 'E93', names.map(n => ({ code: 'E93', message: `${n} is required` })));
+  const OPS = [];
+  const op = (m, path, fn) => OPS.push({ m, path, parts: path.split('/').slice(1), fn });
+  const holes = o => o.parts.filter(z => z[0] === '{').length;
+  function match(m, path) {
+    const p = path.split('/').slice(1).map(x => { try { return decodeURIComponent(x); } catch (e) { return x; } });
+    // fixed parts win over parameters: /schemas/capabilities before /schemas/{schemaId}
+    const l = OPS.filter(o => o.parts.length === p.length && o.parts.every((z, i) => (z[0] === '{' ? p[i] !== '' : z === p[i]))).sort((a, b) => holes(a) - holes(b)); const o = l.find(x => x.m === m);
+    return { o, known: l.length > 0, p: o ? Object.fromEntries(o.parts.map((z, i) => [z, p[i]]).filter(([z]) => z[0] === '{').map(([z, v]) => [z.slice(1, -1), v])) : {} };
+  }
+  function run(req, u, inst, sa) {
+    const path = u.pathname.slice(BASE.length).replace(/\/+$/, '') || '/'; const hit = match(req.method, path); const q = Object.fromEntries(u.searchParams);
+    const c = { req, q, p: hit.p, inst, sa, X: I(inst.id), ev: {} };
+    const done = r => { if (req.method !== 'GET' && r.status < 300) save(); const e = r.status < 300 ? '' : (r.body.error || r.body).message; emit('dox-api', Object.assign({ op: `${req.method} ${hit.o ? hit.o.path : path}`, status: r.status, via: req.via || 'api', inst: inst.name, q, body: c.ev }, e ? { msg: e, code: (r.body.error || {}).code } : {})); return r; };
+    const bad = e => { if (!e.answer) { console.error(e); return done({ status: 500, body: { message: 'Internal server error' } }); } return done(e.answer); };
+    if (!hit.o) return bad(hit.known ? fail(405, `The method ${req.method} is not allowed for ${path}`) : fail(404, `${path} is not a path of this API`));
+    try { const r = hit.o.fn(c); return r && typeof r.then === 'function' ? r.then(done, bad) : done(r); } catch (e) { return bad(e); }
+  }
+  // the JSON body of a request; an empty body is an empty object
+  function json(c) {
+    const b = c.req.body; if (b == null || b === '') return {}; if (typeof b === 'object') { if (b.__multipart || b instanceof FormData) throw fail(400, 'Send the payload as JSON (Content-Type: application/json), not as a form'); return b; }
+    let x; try { x = JSON.parse(b); } catch (e) { throw fail(400, `The payload is not valid JSON: ${e.message}`); } if (x === null || typeof x !== 'object') throw fail(400, 'The payload must be a JSON object'); return x;
+  }
+  const listIn = (c, name = 'value') => { const b = json(c); const l = Array.isArray(b) ? null : b[name]; if (l == null) throw missing(name); if (!Array.isArray(l)) throw fail(400, `"${name}" must be a list`); return l; };
+  // a multipart form: from a page (FormData) or from curl, Python and the API Client ({ __multipart: [{ name, value } | { name, file: { name, type, b64 } }] })
+  function formOf(c) {
+    const b = c.req.body; const many = b && Array.isArray(b.__multipart) ? b.__multipart : null;
+    const raw = n => (many ? (x => (x ? x.file || String(x.value ?? '') : null))(many.find(z => z.name === n)) : b instanceof FormData ? b.get(n) : null);
+    return {
+      text: n => { const x = raw(n); return typeof x === 'string' ? x : ''; },
+      file: n => {
+        const x = raw(n); if (!x || typeof x === 'string') return null; const own = x.b64 != null; const bin = () => atob(x.b64);
+        return { name: String(x.name || '').split(/[\\/]/).pop(), type: x.type || '', size: own ? Math.floor(x.b64.length * 3 / 4) - (/=*$/.exec(x.b64)[0].length) : x.size, latin: () => (own ? bin() : x.text()), utf8: () => (own ? new TextDecoder().decode(Uint8Array.from(bin(), z => z.charCodeAt(0))) : x.text()), blob: () => (own ? new Blob([Uint8Array.from(bin(), z => z.charCodeAt(0))]) : x) };
+      },
+    };
+  }
+  const whole = (c, name, dflt, max) => { const v = c.q[name]; if (v == null || v === '' || v === 'None') return dflt; if (!/^\d+$/.test(v) || (max && +v > max)) throw fail(400, `${name} must be a whole number${max ? ` up to ${max}` : ''}`); return +v; };
+  const page = (c, l, dflt = 0) => { const off = whole(c, 'offset', 0); const lim = whole(c, 'limit', dflt); return l.slice(off, lim ? off + lim : undefined); }; // limit 0: all
+  const orderBy = (text, l, by) => { if (!text || text === 'None') return l; const [k, dir] = String(text).trim().split(/\s+/); if (!by[k] || (dir && !/^(asc|desc)$/i.test(dir))) throw fail(400, `order: use ${Object.keys(by).join(', ')} with asc or desc, for example "${Object.keys(by)[0]} asc"`); const f = by[k]; return l.slice().sort((a, b) => (f(a) < f(b) ? -1 : f(a) > f(b) ? 1 : 0) * (/^desc$/i.test(dir || '') ? -1 : 1)); };
+  const oneOf = (v, l, name) => { if (!l.includes(v)) throw fail(400, `${name} must be one of: ${l.join(', ')}`); return v; };
+
+  /* ---------- capabilities ---------- */
+  // what the standard fields mean, in a few words
+  const MEANS = { currencyCode: 'Currency of the amounts as ISO code', grossAmount: 'Final amount including taxes', netAmount: 'Amount before taxes', shippingAmount: 'Costs of the delivery', taxAmount: 'Amount of the taxes', taxId: 'Tax number of the company that sent the document', taxIdNumber: 'Tax number of the buyer', taxName: 'Name of the tax that was applied', taxRate: 'Tax rate in percent',
+    barcode: 'Content of a barcode or QR code', invoiceReferenceNumber: 'Number of another invoice that this invoice refers to', purchaseOrderNumber: 'Number of the purchase order that the document refers to', documentDate: 'Date of the document', documentNumber: 'Number of the document', discount: 'Reduction for an early payment', dueDate: 'Day by which the payment is expected', paymentTerms: 'Agreed conditions of the payment', deliveryDate: 'Day of the delivery', deliveryNoteNumber: 'Number of the delivery note', shippingTerms: 'Agreed conditions of the delivery', quantity: 'Quantity of the goods or services',
+    description: 'Text that names the goods or services', unitPrice: 'Price of one unit', unitOfMeasure: 'Unit in which the quantity is counted', materialNumber: 'Number of the material', customerMaterialNumber: 'Number of the material at the customer', supplierMaterialNumber: 'Number of the material at the supplier', senderMaterialNumber: 'Number of the material at the sender of the document', globalTradeItemNumber: 'Worldwide number of the trade item (GTIN)', itemNumber: 'Number of the item in the document', deductionAmount: 'Amount that the payer subtracted', discountAmount: 'Discount that the payer took' };
+  const PARTS = { Name: 'Name', Address: 'Complete address', City: 'City', CountryCode: 'Country code', District: 'District', ExtraAddressPart: 'Further part of the address, for example a floor or a building', HouseNumber: 'House number', PostalCode: 'Postal code', State: 'State or region', Street: 'Street', Contact: 'Contact person', TaxId: 'Tax number', BankAccount: 'Bank account', Email: 'Email address', Fax: 'Fax number', Phone: 'Phone number', Id: 'Number of the business partner' };
+  const WHO = { invoice: { sender: 'supplier', receiver: 'buyer' }, purchaseOrder: { sender: 'buyer', receiver: 'supplier', shipTo: 'ship-to party' }, paymentAdvice: { sender: 'business partner' }, businessCard: {} };
+  const means = (n, type) => { if (MEANS[n]) return MEANS[n]; const m = /^(sender|receiver|shipTo)(\w+)$/.exec(n); return m && PARTS[m[2]] ? `${PARTS[m[2]]} of the ${WHO[type][m[1]] || m[1]}` : DAI.cardSay ? DAI.cardSay(n) : ''; };
+  // standard fields that the service no longer extracts for purchase orders
+  const DEPRECATED = { h: ['quantity'], l: ['materialNumber', 'senderMaterialNumber'] };
+  const STD = ['invoice', 'paymentAdvice', 'purchaseOrder', 'businessCard'];
+  function catalog(k, old) {
+    const out = []; STD.forEach(type => ((DAI.EXT[type] || DAI.CARD || {})[k] || []).forEach(([name, label, t, category]) => { if ((type === 'purchaseOrder' && DEPRECATED[k].includes(name)) !== old) return; let f = out.find(x => x.name === name); if (!f) out.push(f = { name, type: t, category, supportedDocumentTypes: [], textResources: {} }); f.supportedDocumentTypes.push(type); f.textResources[type] = { label, description: means(name, type) }; })); return out;
+  }
+  const TEXTS = 'doc docm docx dot dotm dotx eml emlx jpeg jpg msg odt oft olm pages pdf png rtf tif tiff txt'.split(' '); const SHEETS = 'csv numbers ods tsv xlam xls xlsb xlsm xlsx xlt xltm xltx xml'.split(' ');
+  const premium = plan => ['premium_edition', 'embedded_edition', 'free'].includes(plan);
+  const fileTypes = (type, plan) => (!premium(plan) ? ['jpeg', 'jpg', 'pdf', 'png', 'tif', 'tiff'] : TEXTS).concat(type === 'paymentAdvice' ? ['xls', 'xlsx'] : premium(plan) ? SHEETS : []).sort();
+  op('GET', '/capabilities', c => ok(200, { extraction: { headerFields: catalog('h', false), lineItemFields: catalog('l', false) }, enrichment: { employee: { dataTypes: ['employee'] }, sender: { dataTypes: ['businessEntity'] }, receiver: { dataTypes: ['businessEntity'] }, product: { dataTypes: ['product'] } }, documentTypes: STD.concat('custom'),
+    isExternalModelConsumptionAllowed: true, isContentTranslationEnabled: false, fileTypes: Object.fromEntries(STD.concat('custom').map(t => [t, fileTypes(t, c.inst.plan).map(x => '.' + x)])), deprecatedFields: { headerFields: catalog('h', true), lineItemFields: catalog('l', true) } }));
+
+  /* ---------- clients ---------- */
+  const ID_RE = /^[\w.,&$#~-]+$/; const ID_SAY = 'Use only letters, digits and the characters _ - . , & $ # ~';
+  const trial = c => /^(free|trial)/.test(c.inst.plan);
+  const clients = c => DAI.clientsOf(c.inst.id);
+  const clientIn = (c, id, name = 'clientId') => { if (id == null || id === '') throw missing(name); if (!clients(c).some(x => x.id === id)) { c.ev.noClient = id; throw fail(422, `There is no client ${id} in this service instance.`); } return id; };
+  const show = (c, id) => { if (S.dai.inst === c.inst.id) S.dai.client = id; };
+  op('GET', '/clients', c => { if (!c.q.limit) throw missing('limit'); const l = clients(c).filter(x => x.id.startsWith(c.q.clientIdStartsWith || '')); return ok(200, { id: c.sa.tenantId || '', payload: page(c, l).map(x => ({ clientId: x.id, clientName: x.name })) }); });
+  op('POST', '/clients', c => {
+    const v = listIn(c); if (!v.length) throw missing('clientId'); if (v.length > 5000) throw fail(413, 'One request can create up to 5000 clients.'); const l = clients(c);
+    v.forEach(x => { if (!x || !x.clientId) throw missing('clientId'); if (!ID_RE.test(x.clientId)) throw fail(400, `The clientId "${x.clientId}" is not valid. ${ID_SAY}.`); });
+    const fresh = v.filter((x, i) => !l.some(z => z.id === x.clientId) && v.findIndex(z => z.clientId === x.clientId) === i);
+    if (trial(c) && l.length + fresh.length > 1) throw fail(400, 'The free plan allows one client. Delete the existing client first.');
+    v.forEach(x => { const old = l.find(z => z.id === x.clientId); const name = String(x.clientName || x.clientId); if (old) old.name = name; else l.push({ id: x.clientId, name }); });
+    if (S.dai.inst === c.inst.id && !l.some(x => x.id === S.dai.client)) S.dai.client = l[0].id;
+    c.ev = { clients: v.map(x => x.clientId), fresh: fresh.length }; return ok(201, { inserted: fresh.length, modified: v.length - fresh.length });
+  });
+  op('DELETE', '/clients', c => {
+    const b = json(c); const all = b.value == null && !Array.isArray(b); const ids = all ? clients(c).map(x => x.id) : listIn(c).map(x => (x && x.clientId) || x); const l = clients(c); const gone = [...new Set(ids)].filter(id => l.some(x => x.id === id));
+    // everything that belongs to the client goes with it
+    gone.forEach(id => { l.splice(l.findIndex(x => x.id === id), 1); delete S.dai.data[c.inst.id + '|' + id]; delete c.X.config['client:' + id]; c.X.data = c.X.data.filter(d => d.clientId !== id); });
+    if (gone.includes(S.dai.client) && l.length) show(c, l[0].id); c.ev = { clients: gone }; return ok(200, { message: `${gone.length} client(s) deleted.` });
+  });
+
+  /* ---------- configuration. A setting of the client counts before the one of the instance, which counts before the one of the
+     tenant (all service instances of the subaccount) ---------- */
+  const BOOL = ['true', 'false']; const ALL = ['client', 'instance', 'tenant'];
+  const KEYS = { activateDocumentNotifications: { d: 'false', v: BOOL, s: ALL }, clientSegregation: { d: 'false', v: BOOL, s: ALL.slice(1) }, coordinateFormat: { d: 'default', v: ['default', 'absolute', 'normalized'], s: ALL.slice(1) }, dataFeedbackCollection: { d: 'false', v: BOOL, s: ALL, paid: 1 },
+    documentRetentionTimeDays: { d: '7', v: Array.from({ length: 30 }, (x, i) => String(i + 1)), say: 'a number of days from 1 to 30', s: ALL, paid: 1 }, enableInstantLearning: { d: 'false', v: BOOL, s: ALL, prem: 1 }, enrichmentConfidenceThreshold: { d: 'low', v: ['low', 'medium', 'high'], s: ALL },
+    manualDataActivation: { d: 'false', v: BOOL, s: ['tenant'] }, performPIICheck: { d: 'true', v: BOOL, s: ['tenant'], paid: 1, needs: 'dataFeedbackCollection' }, removeDotsFromMaterialNumber: { d: 'false', v: BOOL, s: ['tenant'] } };
+  function settings(id, scope, client) {
+    const X = I(id); if (scope !== 'tenant') { const k = scope === 'client' ? 'client:' + client : 'instance'; return X.config[k] || (X.config[k] = {}); }
+    const s = st(); const sa = saOf(id); s.tenant = s.tenant || {}; const k = sa ? sa.id : id; const t = s.tenant[k] || (s.tenant[k] = {});
+    if (X.config.tenant) { Object.assign(t, X.config.tenant); delete X.config.tenant; } return t; // kept per instance by earlier versions of this site
+  }
+  const active = (id, client) => { const out = {}; ['tenant', 'instance'].concat(client ? ['client'] : []).forEach(s => Object.entries(settings(id, s, client)).forEach(([k, v]) => { out[k] = { value: v, scope: s }; })); return out; };
+  const conf = (id, client, key) => (active(id, client)[key] || { value: (KEYS[key] || {}).d || '' }).value;
+  function scopeIn(c, dflt) {
+    const s = oneOf(c.q.scope || dflt, dflt === 'active' ? ['active'].concat(ALL) : ALL, 'scope'); if (c.q.tenantId && c.q.tenantId !== c.sa.tenantId) throw fail(400, 'The tenantId is not the one of your token.');
+    if (s === 'client' || (s === 'active' && c.q.clientId)) clientIn(c, c.q.clientId); return s;
+  }
+  const keyIn = k => { if (!KEYS[k]) throw fail(400, `${k} is not a configuration key. Keys: ${Object.keys(KEYS).join(', ')}`); return KEYS[k]; };
+  const shown = (c, s) => (s === 'active' ? active(c.inst.id, c.q.clientId) : Object.fromEntries(Object.entries(settings(c.inst.id, s, c.q.clientId)).map(([k, v]) => [k, { value: v, scope: s }])));
+  op('GET', '/configuration', c => { const r = shown(c, scopeIn(c, 'active')); c.ev = { keys: Object.keys(r), results: r, client: c.q.clientId || '' }; return ok(200, { results: r }); });
+  op('GET', '/configuration/{key}', c => { keyIn(c.p.key); const r = shown(c, scopeIn(c, 'active')); c.ev = { key: c.p.key }; return ok(200, { results: r[c.p.key] ? { [c.p.key]: r[c.p.key] } : {} }); });
+  op('POST', '/configuration', c => {
+    const s = scopeIn(c, 'tenant'); const v = json(c).value; if (v == null) throw missing('value'); if (typeof v !== 'object' || Array.isArray(v)) throw fail(400, 'Send the settings as an object: {"value": {"<key>": "<value>"}}');
+    const l = Object.entries(v).map(([k, x]) => [k, String(x)]); if (!l.length) throw missing('value');
+    l.forEach(([k, x]) => { const K = keyIn(k); if (!K.s.includes(s)) throw fail(400, `${k} cannot be set for the scope ${s}, only for: ${K.s.join(', ')}`); if (!K.v.includes(x)) throw fail(400, `${k}: "${x}" is not allowed. Use ${K.say || K.v.join(', ').replace(/, (\w+)$/, ' or $1')}.`);
+      if (K.paid && trial(c)) throw fail(400, `${k} is not available in trial accounts and in the free plan.`); if (K.prem && !premium(c.inst.plan)) throw fail(400, `${k} needs the premium or the embedded edition.`); if (K.needs && x !== K.d && v[K.needs] !== 'true' && conf(c.inst.id, '', K.needs) !== 'true') throw fail(400, `${k} needs ${K.needs} = true.`); });
+    const at = settings(c.inst.id, s, c.q.clientId); const mod = l.filter(([k]) => k in at).length; Object.assign(at, Object.fromEntries(l));
+    c.ev = { keys: l.map(z => z[0]), value: v, scope: s, client: s === 'client' ? c.q.clientId : '', idle: s !== 'client' && !!c.q.clientId }; return ok(201, { inserted: l.length - mod, modified: mod });
+  });
+  op('DELETE', '/configuration', c => { const s = scopeIn(c, 'tenant'); const v = json(c).value; if (v != null && !Array.isArray(v)) throw fail(400, 'Send the keys as a list: {"value": ["<key>"]}'); (v || []).forEach(keyIn); const at = settings(c.inst.id, s, c.q.clientId); const l = (v && v.length ? v : Object.keys(at)).filter(k => k in at); l.forEach(k => delete at[k]); c.ev = { keys: l, scope: s, client: c.q.clientId || '' }; return ok(200, { deleted: l.length }); });
+
+  /* ---------- documents ---------- */
+  // the ids of SAP's schemas in the API; the basic UI of this site uses short ones
+  const SAP_ID = { 'sap-inv': 'cf8cc8a9-1eee-42d9-9a3e-507a61baac23', 'sap-ocr': '09e6c9e4-d7b0-414f-bd85-cfee6fbb2add', 'sap-pa': 'b7fdcfac-7853-42bb-89d2-ede2ba1ce803', 'sap-po': 'fbab052e-6f9b-4a5f-b42f-29a8162eb1bf', 'sap-bc': '7448635f-bc08-4d0e-b00c-634db0b1ac88' };
+  const schemaId = s => SAP_ID[s.id] || s.id;
+  const schemas = () => DAI.allSchemas().filter(s => s.sap).concat(DAI.schema('sap-bc') || [], DAI.store().schemas);
+  const at = (c, client, fn) => DAI.at(c.inst.id, client, fn);
+  const stores = c => clients(c).map(x => ({ client: x.id, s: at(c, x.id, s => s) }));
+  function find(c, id) {
+    const old = (c.X.docJobs || []).find(j => j.id === id); // documents of an earlier version of this site had two ids
+    for (const x of stores(c)) { const d = x.s.docs.find(z => z.id === (old ? old.doc : id)); if (d) { Object.assign(c.ev, { id: d.id, file: d.name, sample: d.file || d.name, client: x.client }); return Object.assign({ d }, x); } }
+    throw fail(404, `There is no document with the ID ${id} in this service instance.`);
+  }
+  const finished = d => d.done || (d.status === 'PENDING' ? '' : new Date(Date.parse(d.created) + 4000).toISOString());
+  const row = (d, client) => Object.assign({ status: d.status, id: d.id, fileName: d.name, documentType: d.type, created: stamp(d.created) }, finished(d) ? { finished: stamp(finished(d)) } : {}, { clientId: client });
+  function language(d) { if (d.loc) return d.loc.slice(0, 2); const t = d.blocks.map(b => b.t).join(' '); return /[\u4e00-\u9fff]/.test(t) ? 'zh' : (t.match(/\b(und|der|die|von|Datum|Rechnung|Lieferant|Bestellung|Kunde|Menge|Betrag|Arbeitsvertrag)\b/gi) || []).length > 2 ? 'de' : 'en'; }
+  // one page of 612 x 792 points; the text recognition counts in pixels of 300 dpi
+  const PX = 300 / 72; const PAGE = { width: 2550, height: 3300 };
+  function result(d, client, o) {
+    const res = o.original ? d.res0 || d.res : d.res; const base = Object.assign(row(d, client), { languageCodes: [language(d)], pageCount: 1 }); if (d.status === 'PENDING' || !res) return row(d, client);
+    const id = S.dai.inst; const s = DAI.schema(d.schema); const abs = conf(id, client, 'coordinateFormat') === 'absolute'; const dots = d.type === 'purchaseOrder' && conf(id, client, 'removeDotsFromMaterialNumber') === 'true';
+    if (!d.free && s) Object.assign(base, { schemaId: schemaId(s), schemaName: s.name, schemaVersion: String(d.ver || 1) }); if (d.tpl) base.templateId = d.tpl;
+    const box = b => { const r = b ? [b[0] / 612, b[1] / 792, b[2] / 612, b[3] / 792] : [0, 0, 0, 0]; const m = abs ? [PAGE.width, PAGE.height, PAGE.width, PAGE.height].map((z, i) => Math.round(r[i] * z)) : r; return { x: m[0], y: m[1], w: m[2], h: m[3] }; };
+    const field = (x, line) => {
+      const none = x.value === '' || x.value == null; if (none && !o.nulls) return null; let v = x.value; if (dots && line && /^(customer|supplier)MaterialNumber$/.test(x.name)) v = String(v).replace(/\./g, '');
+      return Object.assign({ name: x.name, category: x.cat || standard(d, x.name, line) }, none ? { value: null, rawValue: null } : { value: x.type === 'number' && v !== '' && !isNaN(v) ? Number(v) : v, rawValue: String(x.raw != null ? x.raw : x.value) },
+        { type: x.type === 'number' || x.type === 'date' ? x.type : 'string' }, none ? {} : { page: 1 }, { confidence: none ? null : x.conf, coordinates: box(none ? null : x.box), model: x.m === 'tpl' || x.m === 'fix' ? 'template' : 'ai', label: d.free ? x.name : x.label || x.name });
+    };
+    const list = (l, line) => l.map(x => field(x, line)).filter(Boolean);
+    return Object.assign(base, { width: PAGE.width, height: PAGE.height, country: d.cc || (d.truth && d.truth.h.senderCountryCode) || null, extraction: { headerFields: list(res.header, false), lineItems: res.lines.map(l => list(l, true)).filter(l => l.length) }, bocrVersion: '2.7.1', doxVersion: 'local', fileType: (/\.([a-z0-9]+)$/i.exec(d.name) || ['', 'pdf'])[1].toLowerCase() },
+      d.schema === 'sap-ocr' ? {} : { enrichment: enrich(id, client, d, res, o) }, { dataForRetrainingStatus: d.retrain || 'notUsedForTraining' });
+  }
+  const standard = (d, name, line) => ((((DAI.EXT[d.type] || (d.type === 'businessCard' && DAI.CARD) || {})[line ? 'l' : 'h'] || []).find(e => e[0] === name)) || [])[3] || '';
+
+  function upload(c) {
+    const f = formOf(c); const file = f.file('file'); const text = f.text('options'); const lost = [file ? '' : 'file', text ? '' : 'options'].filter(Boolean); if (lost.length) throw missing(...lost);
+    let o; try { o = JSON.parse(text); } catch (e) { throw fail(400, `options is not valid JSON: ${e.message}`); } if (!o || typeof o !== 'object' || Array.isArray(o)) throw fail(400, 'options must be a JSON object');
+    c.ev = { file: file.name, client: o.clientId || '', type: o.documentType || '', schema: o.schemaName || o.schemaId || '' };
+    if (!/^[^.].*\.[a-z0-9]+$/i.test(file.name)) throw fail(400, `The file name "${file.name}" is not valid: it needs a name and an extension.`);
+    const client = clientIn(c, o.clientId); const ext = /\.([a-z0-9]+)$/i.exec(file.name)[1].toLowerCase();
+    if (file.size > 52428800) throw fail(413, 'The file is larger than 50 MB.');
+    return at(c, client, () => {
+      const how = want(c, o); const may = fileTypes(how.type, c.inst.plan); if (!may.includes(ext)) throw fail(415, `Files of the type .${ext} are not supported for ${how.type}. Supported: ${may.map(x => '.' + x).join(', ')}`);
+      if (!file.size) throw fail(422, `The file ${file.name} is empty.`);
+      if (trial(c)) { const n = stores(c).flatMap(x => x.s.docs).filter(d => d.opts && tnow() - Date.parse(d.created) < 30 * 864e5).length; if (n >= 50) throw fail(429, 'The free plan allows 50 pages in 30 days. This limit is reached.'); }
+      return chain(file.latin(), t => {
+        if (ext === 'pdf' && !t.slice(0, 1024).includes('%PDF')) throw fail(422, `The file ${file.name} cannot be read: its content is not a PDF.`);
+        const d = at(c, client, () => DAI.newDoc(Object.assign({ name: file.name, sample: DAI.markOf(t) || file.name, size: file.size }, how)));
+        Object.assign(d, { opts: o }, how.free ? { free: 1 } : {}, how.more ? { more: how.more } : {}); save();
+        Object.assign(c.ev, { id: d.id, sample: d.file || d.name, type: d.type, schema: how.free ? '' : DAI.at(c.inst.id, client, () => DAI.schema(d.schema)).name, version: d.ver, template: d.tpl, enrich: o.enrichment || null, fields: how.free ? how.count : 0 });
+        return ok(201, { id: d.id, status: 'PENDING', processedTime: stamp(d.created) });
+      });
+    });
+  }
+  const names = v => (Array.isArray(v) ? v : String(v ?? '').split(',')).map(x => String(x).trim()).filter(Boolean);
+  // what the options of an upload ask for: document type, schema and version, template, fields
+  function want(c, o) {
+    if (o.documentType != null) oneOf(o.documentType, STD.concat('custom'), 'documentType'); if (o.receivedDate != null && o.receivedDate !== '' && !(/^\d{4}-\d{2}-\d{2}$/.test(o.receivedDate) && new Date(o.receivedDate + 'T00:00:00Z').toJSON()?.startsWith(o.receivedDate))) throw fail(400, `receivedDate "${o.receivedDate}" is not a date. Use the format YYYY-MM-DD.`);
+    enrichIn(o.enrichment); const ex = Object.assign({ headerFields: o.headerFields, lineItemFields: o.lineItemFields }, o.extraction || {}); const h = names(ex.headerFields); const l = names(ex.lineItemFields); const tpl = o.templateId ? String(o.templateId) : '';
+    if (o.schemaId || o.schemaName) {
+      const s = schemas().find(x => (o.schemaId ? [x.id, schemaId(x)].includes(String(o.schemaId)) : x.name === o.schemaName)); if (!s) throw fail(422, `There is no schema ${o.schemaId || o.schemaName} in the client ${o.clientId}.`); if (o.schemaId && o.schemaName && s.name !== o.schemaName) throw fail(400, 'schemaId and schemaName name two different schemas.');
+      if (h.length || l.length) throw fail(400, 'Send either a schema or lists of fields (headerFields, lineItemFields), not both.'); if (o.documentType && o.documentType !== s.doc) throw fail(400, `The schema ${s.name} is made for the documentType ${s.doc}, not for ${o.documentType}.`);
+      const no = o.schemaVersion == null || o.schemaVersion === '' ? '1' : String(o.schemaVersion); const v = s.versions.find(x => String(x.v) === no); if (!v) throw fail(422, `The schema ${s.name} has no version ${no}.`); if (v.status !== 'ACTIVE') { c.ev.inactive = 1; throw fail(400, `Version ${no} of the schema ${s.name} is not active. Activate it first.`); }
+      const out = { type: s.doc, schema: s.id, ver: v.v }; if (!tpl) return out; const list = DAI.store().templates.filter(t => t.schema === s.id); const cand = names(o.candidateTemplateIds);
+      const known = id => { const t = list.find(x => x.id === id); if (!t) throw fail(422, `There is no template ${id} for the schema ${s.name}.`); return t; }; cand.forEach(known);
+      if (tpl === 'detect') return Object.assign(out, { tpl: 'auto', cands: cand.length ? cand : null }); if (known(tpl).status !== 'ACTIVE') throw fail(400, `The template ${tpl} is not active.`); return Object.assign(out, { tpl });
+    }
+    if (tpl) throw missing('schemaId'); if (!h.length && !l.length) throw missing('schemaId'); const type = o.documentType || 'invoice'; if (type === 'custom') throw missing('schemaId');
+    const cat = DAI.EXT[type] || DAI.CARD; const bad = h.filter(n => !cat.h.some(e => e[0] === n)).concat(l.filter(n => !cat.l.some(e => e[0] === n))); if (bad.length) throw fail(400, `These fields are not known for the documentType ${type}: ${bad.join(', ')}`);
+    const s = schemas().find(x => x.sap && x.doc === type); const v = s.versions[0]; const more = { h: h.filter(n => !v.header.some(x => x.name === n)), l: l.filter(n => !v.line.some(x => x.name === n)) };
+    return { type, schema: s.id, ver: 1, free: 1, count: h.length + l.length, more: more.h.length || more.l.length ? more : null, fields: v.header.filter(x => h.includes(x.name)).concat(v.line.filter(x => l.includes(x.name))).map(x => x.id) };
+  }
+  op('POST', '/document/jobs', upload);
+  op('GET', '/document/jobs', c => { if (c.q.clientId) clientIn(c, c.q.clientId); return ok(200, { results: stores(c).filter(x => !c.q.clientId || x.client === c.q.clientId).flatMap(x => x.s.docs.map(d => row(d, x.client))) }); });
+  op('GET', '/document/jobs/{id}', c => {
+    const { d, client } = find(c, c.p.id); const o = { original: yes(c.q.extractedValues), nulls: yes(c.q.returnNullValues) }; const r = at(c, client, () => result(d, client, o));
+    Object.assign(c.ev, { status: r.status, extracted: !!(r.extraction && r.extraction.headerFields.length), enrich: r.enrichment || null, original: o.original, nulls: o.nulls, schema: r.schemaName || '', version: d.ver }); return ok(200, r);
+  });
+  // the values that a person or another system knows to be right. Fields that are not sent keep their values, line items are replaced as a whole
+  op('POST', '/document/jobs/{id}', c => {
+    const { d, client } = find(c, c.p.id); const b = json(c); const e = b.extraction || {}; if (!b.extraction && !b.enrichment) throw missing('extraction'); if (d.schema === 'sap-ocr') throw fail(400, 'The schema SAP_OCROnly_schema has no fields, so ground truth cannot be saved for it.', 'ES068');
+    if (d.status !== 'DONE') throw fail(400, d.status === 'CONFIRMED' ? 'The document is confirmed. Its values can no longer be changed.' : `The document has the status ${d.status}. Ground truth needs the status DONE.`);
+    return at(c, client, () => {
+      const res = clone(d.res); const ver = DAI.ver(DAI.schema(d.schema), d.ver); let n = 0; const mark = x => { x.conf = 1; x.ed = 1; n++; };
+      const put = (x, z, li) => { const v = truthOf(d, x, z, ver, li != null); const moved = z.coordinates && x.box && Math.abs(z.coordinates.x - x.box[0] / 612) + Math.abs(z.coordinates.y - x.box[1] / 792) > 0.01; if (String(v) === String(x.value) && !moved) return; x.box = moved || (z.coordinates && !x.box && z.coordinates.w > 0) ? [z.coordinates.x * 612, z.coordinates.y * 792, z.coordinates.w * 612, z.coordinates.h * 792] : v === '' ? null : DAI.placeOf(d, x, v, li); delete x.raw; if (x.box && v !== '') { const t = DAI.textAt(d, DAI.blocksIn(d, x.box)); if (t && t !== String(v)) x.raw = t; } x.value = v; mark(x); };
+      if (e.headerFields != null) { if (!Array.isArray(e.headerFields)) throw fail(400, 'headerFields must be a list'); e.headerFields.forEach(z => { const x = res.header.find(y => y.name === (z && z.name)); if (!x) throw fail(400, `The header field ${z && z.name} was not requested for this document.`); put(x, z, null); }); }
+      if (e.lineItems != null) {
+        if (!Array.isArray(e.lineItems) || e.lineItems.some(r => !Array.isArray(r))) throw fail(400, 'lineItems must be a list of rows, and every row a list of fields'); const cols = d.res.lines[0] || ver.line.filter(f => !d.fields || d.fields.includes(f.id)).map(f => ({ fid: f.id, name: f.name, label: f.label, type: f.type, value: '', conf: 0, box: null, cat: f.cat || '' }));
+        const lines = e.lineItems.map((r, li) => cols.map(k => { const z = r.find(y => y && y.name === k.name); const x = clone(res.lines[li] ? res.lines[li].find(y => y.name === k.name) : Object.assign({}, k, { value: '', conf: 0, box: null })); put(x, z || { name: k.name, value: null }, li); return x; }));
+        e.lineItems.forEach(r => r.forEach(z => { if (!cols.some(k => k.name === (z && z.name))) throw fail(400, `The line item field ${z && z.name} was not requested for this document.`); })); if (lines.length !== res.lines.length) n++; res.lines = lines;
+      }
+      if (b.enrichment) { Object.entries(b.enrichment).forEach(([k, l]) => { if (Array.isArray(l) && l.length > 1) throw fail(400, `Enrichment: send one match for ${k}, not ${l.length}.`); }); d.match = clone(b.enrichment); }
+      DAI.keepFirst(d); d.res = res; d.truth1 = 1; DAI.sampleChanged(d); Object.assign(c.ev, { changed: n }); return ok(201, { status: 'DONE', message: 'The corrected values were saved.' });
+    });
+  });
+  function truthOf(d, x, z, ver, line) {
+    const v = z.value; if (v == null || v === '') return ''; const f = (line ? ver.line : ver.header).find(y => y.name === x.name) || {};
+    if (x.type === 'number') { if (isNaN(Number(v)) || typeof v === 'boolean') throw fail(400, `${x.name}: "${v}" is not a number. Send 1234.5, without thousands separators and units.`); return String(Number(v)); }
+    if (x.type === 'date') { if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || !new Date(v + 'T00:00:00Z').toJSON()?.startsWith(v)) throw fail(400, `${x.name}: "${v}" is not a date in the format YYYY-MM-DD.`); return v; }
+    if (x.type === 'list of values' && (f.lov || []).length && !f.lov.some(y => y.v === String(v))) throw fail(400, `${x.name}: "${v}" is not in the list of values. Allowed: ${f.lov.map(y => y.v).join(', ')}`); return String(v);
+  }
+  op('POST', '/document/jobs/{id}/confirm', c => {
+    const { d, client } = find(c, c.p.id); const re = yes(c.q.dataForRetraining); if (re && conf(c.inst.id, client, 'dataFeedbackCollection') !== 'true') throw Object.assign(new Error(), { answer: { status: 400, body: { message: 'Documents can be used for retraining only after the configuration key dataFeedbackCollection was set to true.' } } });
+    if (d.status === 'PENDING' || d.status === 'FAILED') throw fail(400, `The document has the status ${d.status} and cannot be confirmed.`); if (d.status !== 'CONFIRMED') { c.ev.learned = at(c, client, () => DAI.confirm(d, clone(d.res))); c.ev.learns = at(c, client, () => DAI.learns()); } if (re) d.retrain = 'inProcess'; return ok(200, { status: 'CONFIRMED', message: 'The document was confirmed.' });
+  });
+  op('DELETE', '/document/jobs', c => { const b = json(c); const ids = b.value == null ? null : listIn(c).map(String); let n = 0; stores(c).forEach(x => { const l = x.s.docs.filter(d => !ids || ids.includes(d.id) || (c.X.docJobs || []).some(j => j.doc === d.id && ids.includes(j.id))); n += l.length; if (l.length) at(c, x.client, () => DAI.dropDocs(l)); }); c.ev = { ids: ids || [], n }; return ok(200, { status: 'DONE', message: `${n} document(s) deleted.`, processedTime: stamp(tnow()) }); });
+  op('GET', '/document/jobs/{id}/request', c => { const { d, client } = find(c, c.p.id); return ok(200, d.opts || { clientId: client, documentType: d.type }); });
+  op('GET', '/document/jobs/{id}/file', c => { const { d } = find(c, c.p.id); return ok(200, bytes(DAI.pdfText(d)), { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${d.name}"` }); });
+  op('GET', '/document/jobs/{id}/template', c => { clientIn(c, c.q.clientId); const { d, s } = find(c, c.p.id); return ok(200, { templateId: s.templates.filter(t => (t.docs || []).some(a => a.id === d.id)).map(t => t.id) }); });
+  op('GET', '/document/jobs/{id}/export', c => { clientIn(c, c.q.clientId); const { d, client } = find(c, c.p.id); return ok(200, DAI.zipBytes(at(c, client, () => DAI.exportFiles(d))), { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${d.name.replace(/\.[^.]+$/, '')}_export.zip"` }); });
+  // the recognized text: lines of words with their places in pixels
+  function words(d) {
+    const l = d.blocks.filter(b => b.t).slice().sort((a, b) => a.y - b.y || a.x - b.x); const lines = []; const r = n => Math.round(n * PX);
+    l.forEach(b => { const w = DAI.bw(b); const old = lines.find(z => Math.abs(z.y - b.y) < 2 && b.x >= z.end && b.x - z.end < b.fs * 1.5); let x = b.x; const list = b.t.split(/\s+/).filter(Boolean).map(t => { const tw = DAI.bw({ t, fs: b.fs, b: b.b }); const box = [[r(x), r(b.y - b.fs * 0.85)], [r(x + tw), r(b.y + b.fs * 0.3)]]; x += tw + DAI.bw({ t: ' ', fs: b.fs, b: b.b }); return { bbox: box, content: t }; });
+      if (old) { old.w.push(...list); old.end = b.x + w; } else lines.push({ y: b.y, end: b.x + w, w: list }); });
+    return lines.map(z => ({ word_boxes: z.w, bbox: [[Math.min(...z.w.map(q => q.bbox[0][0])), Math.min(...z.w.map(q => q.bbox[0][1]))], [Math.max(...z.w.map(q => q.bbox[1][0])), Math.max(...z.w.map(q => q.bbox[1][1]))]] }));
+  }
+  const pageIn = (c, d) => { if (c.p.no !== '1') throw fail(404, `The document ${d.name} has 1 page, there is no page ${c.p.no}.`); if (d.status === 'PENDING') throw fail(404, 'The document is still being processed.'); };
+  op('GET', '/document/jobs/{id}/pages/text', c => { const { d } = find(c, c.p.id); pageIn({ p: { no: '1' } }, d); return ok(200, { results: { 1: words(d) } }); });
+  op('GET', '/document/jobs/{id}/pages/{no}/text', c => { const { d } = find(c, c.p.id); pageIn(c, d); return ok(200, { value: words(d) }); });
+  op('GET', '/document/jobs/{id}/pages/dimensions', c => { const { d } = find(c, c.p.id); pageIn({ p: { no: '1' } }, d); return ok(200, { results: { 1: PAGE } }); });
+  op('GET', '/document/jobs/{id}/pages/{no}/dimensions', c => { const { d } = find(c, c.p.id); pageIn(c, d); return ok(200, PAGE); });
+  op('GET', '/document/jobs/{id}/pages/{no}', c => { const { d } = find(c, c.p.id); pageIn(c, d); return ok(200, DAI.png(d), { 'content-type': 'image/png' }); });
+
+  /* ---------- the document catalog: filter "status eq done and documentType eq invoice", likeFilter "fileName like \"order\"" ---------- */
+  function filterOf(text) {
+    const F = { documentType: r => r.d.type, created: r => r.d.created, schemaId: r => (r.d.free ? '' : SAP_ID[r.d.schema] || r.d.schema), status: r => r.d.status, customLabel: r => (r.d.opts || {}).customLabel || '', reviewStatus: r => (r.d.status === 'CONFIRMED' ? 'reviewed' : 'open'), tenantId: r => r.tenant };
+    const bad = () => fail(400, `The filter "${text}" is not valid. Write <field> <operator> <value>, joined by and/or. Fields: ${Object.keys(F).join(', ')}. Operators: eq, ne, and for created also gt, ge, lt, le.`);
+    const t = String(text).match(/"[^"]*"|\S+/g) || []; const terms = []; let i = 0;
+    while (i < t.length) { const [f, o, v] = [t[i], String(t[i + 1] || '').toLowerCase(), t[i + 2]]; if (!F[f] || v == null || !(f === 'created' ? ['eq', 'ne', 'gt', 'ge', 'lt', 'le'] : ['eq', 'ne']).includes(o)) throw bad(); const val = v.replace(/^"|"$/g, ''); if (f === 'created' && isNaN(Date.parse(val))) throw bad(); terms.push({ f, o, v: val }); i += 3; if (i < t.length) { const j = t[i].toLowerCase(); if (!['and', 'or'].includes(j) || i + 1 === t.length) throw bad(); terms.push(j); i++; } }
+    const one = (r, z) => { const a = z.f === 'created' ? Date.parse(F.created(r)) : String(F[z.f](r)).toLowerCase(); const b = z.f === 'created' ? Date.parse(z.v) : z.v.toLowerCase(); return { eq: a === b, ne: a !== b, gt: a > b, ge: a >= b, lt: a < b, le: a <= b }[z.o]; };
+    // and binds before or
+    return r => { let any = false; let all = true; terms.forEach(z => { if (z === 'or') { any = any || all; all = true; } else if (z !== 'and') all = all && one(r, z); }); return any || all; };
+  }
+  op('POST', '/document/catalog', c => {
+    const f = formOf(c); const text = f.text('options'); if (!text) throw missing('options'); let o; try { o = JSON.parse(text); } catch (e) { throw fail(400, `options is not valid JSON: ${e.message}`); } if (o.clientId) clientIn(c, o.clientId);
+    ['limit', 'offset'].forEach(k => { if (o[k] != null && !(Number.isInteger(+o[k]) && +o[k] >= 0)) throw fail(400, `${k} must be a whole number`); }); if (+o.limit > 50) throw fail(400, 'limit: the greatest value is 50'); let l = stores(c).filter(x => !o.clientId || x.client === o.clientId).flatMap(x => x.s.docs.map(d => ({ d, client: x.client, tenant: c.sa.tenantId || '' })));
+    if (o.filter) l = l.filter(filterOf(o.filter)); if (o.likeFilter) { const m = /^\s*fileName\s+like\s+"?([^"]*)"?\s*$/i.exec(o.likeFilter); if (!m) throw fail(400, 'likeFilter: write fileName like "<text>"'); const t = m[1].replace(/%/g, '').toLowerCase(); l = l.filter(x => x.d.name.toLowerCase().includes(t)); }
+    l = orderBy(o.order || 'created desc', l, { created: x => x.d.created, fileName: x => x.d.name.toLowerCase(), documentType: x => x.d.type, status: x => x.d.status }); const off = +(o.offset || 0); c.ev = { n: l.length, options: o }; return ok(200, { results: l.slice(off, off + (+(o.limit ?? 50) || 50)).map(x => row(x.d, x.client)), usedOptions: o, totalDocumentCount: l.length });
+  });
+
+  /* ---------- enrichment data: records of the customer's own systems that fit to extracted values ---------- */
+  const KIND = { businessEntity: ['supplier', 'customer', 'companyCode'], employee: [], product: [] };
+  const REC = { businessEntity: ['name', 'accountNumber', 'address1', 'address2', 'city', 'countryCode', 'postalCode', 'state', 'email', 'phone', 'bankAccount', 'taxId'], employee: ['email', 'firstName', 'middleName', 'lastName'], product: ['description', 'materialNumber', 'unitPrice', 'unitOfMeasure'] };
+  function enrichIn(e) {
+    if (e == null) return; if (typeof e !== 'object') throw fail(400, 'enrichment must be an object');
+    Object.entries(e).forEach(([k, x]) => { oneOf(k, ['sender', 'receiver', 'employee', 'product'], 'The parts of enrichment'); if (!x || !x.type) throw missing(`enrichment.${k}.type`); oneOf(x.type, Object.keys(KIND), `enrichment.${k}.type`); if (x.subtype) oneOf(x.subtype, KIND.businessEntity, `enrichment.${k}.subtype`); if (x.top != null && !(Number.isInteger(+x.top) && +x.top > 0 && +x.top <= 50)) throw fail(400, `enrichment.${k}.top must be a number from 1 to 50.`); });
+  }
+  const toks = s => String(s || '').toLowerCase().replace(/[^\p{L}\d ]+/gu, ' ').split(/\s+/).filter(Boolean);
+  const sim = (a, b) => { const A = toks(a); const B = toks(b); if (!A.length || !B.length) return 0; return (2 * A.filter(w => B.includes(w)).length) / (A.length + B.length); };
+  const bare = s => String(s || '').replace(/\W/g, '').toLowerCase(); const same = (a, b) => !!bare(a) && bare(a) === bare(b);
+  const LEAST = { low: 0.15, medium: 0.5, high: 0.8 };
+  function enrich(id, client, d, res, o) {
+    const out = { sender: [], employee: [], product: [] }; if (d.match && !o.original) return Object.assign(out, clone(d.match)); const en = (d.opts || {}).enrichment || {}; const h = {}; res.header.forEach(x => { h[x.name] = x.value; }); const least = LEAST[conf(id, client, 'enrichmentConfidenceThreshold')];
+    const recs = e => I(id).data.filter(x => x.active && x.clientId === client && x.type === e.type && (!e.subtype || x.subtype === e.subtype));
+    const best = (l, e) => l.filter(x => x.c >= least).sort((a, b) => b.c - a.c).slice(0, +(e.top || 1)).map(({ r, c, by }) => Object.assign({ id: r.rec.id, confidence: Math.round(c * 1e6) / 1e6 }, r.rec.variant != null ? { variant: +r.rec.variant } : {}, { values: Object.fromEntries(REC[r.type].filter(k => r.rec[k] != null && r.rec[k] !== '').map(k => [k, r.rec[k]])), attributes: { method: by } }));
+    const partner = (e, p) => best(recs(e).map(r => { const tax = p === 'sender' ? h.taxId : h.receiverTaxId; if (same(r.rec.taxId, tax)) return { r, c: 1, by: 'exactTaxId' }; if (same(r.rec.bankAccount, h[p + 'BankAccount'])) return { r, c: 1, by: 'exactBankAccount' }; return { r, c: 0.7 * sim(r.rec.name, h[p + 'Name']) + 0.3 * sim([r.rec.address1, r.rec.address2, r.rec.postalCode, r.rec.city].filter(Boolean).join(' '), h[p + 'Address']), by: 'similarity' }; }), e);
+    ['sender', 'receiver'].forEach(p => { if (en[p]) out[p] = partner(en[p], p); });
+    if (en.employee) out.employee = best(recs(en.employee).map(r => ({ r, c: sim([r.rec.firstName, r.rec.middleName, r.rec.lastName].filter(Boolean).join(' '), h.receiverContact) === 1 ? 1 : 0, by: 'similarity' })), en.employee);
+    if (en.product) out.product = res.lines.map(l => { const v = n => (l.find(x => x.name === n) || { value: '' }).value; return best(recs(en.product).map(r => (same(r.rec.materialNumber, v('materialNumber')) ? { r, c: 1, by: 'exactMaterialNumber' } : { r, c: sim(r.rec.description, v('description')), by: 'similarity' })), en.product); });
     return out;
   }
-  // a document job also appears in the Document AI UI (same instance and client)
-  function mirrorDoc(inst, job) {
-    const D = DAI.ensure(); const save0 = [D.inst, D.client, D.sa]; D.inst = inst.id; D.client = job.clientId; const sa = S.subaccounts.find(x => x.insts.includes(inst)); if (sa) D.sa = sa.id;
-    try { const type = job.options.documentType === 'paymentAdvice' ? 'paymentAdvice' : job.options.documentType === 'purchaseOrder' ? 'purchaseOrder' : 'invoice';
-      const d = DAI.newDoc({ name: job.fileName, type, schema: type === 'paymentAdvice' ? 'sap-pa' : type === 'purchaseOrder' ? 'sap-po' : 'sap-inv', size: job.size || 0 }); d.readyAt = tnow() + 2500; job.doc = d.id; job.store = inst.id + '|' + job.clientId; }
-    finally { [D.inst, D.client, D.sa] = save0; }
+  const kindIn = (c, need) => { const t = c.q.type; if (!t) { if (need) throw missing('type'); return ['', '']; } oneOf(t, Object.keys(KIND), 'type'); const s = c.q.subtype || ''; if (s) { if (t !== 'businessEntity') throw fail(400, 'subtype is only for the type businessEntity'); oneOf(s, KIND.businessEntity, 'subtype'); } return [t, s]; };
+  const mine = (c, t, s, client) => c.X.data.filter(d => (!t || d.type === t) && (!s || d.subtype === s) && (!client || d.clientId === client));
+  const manual = id => conf(id, '', 'manualDataActivation') === 'true';
+  const REST = 4 * 60000; const PAUSE = 60000; // SAP refreshes every 4 hours and allows a manual activation once an hour, this site every 4 minutes and once a minute
+  const refresh = (X, l) => { l.forEach(d => { d.active = true; }); X.dataJobs.forEach(j => { if (j.status === 'SUCCESS') j.refreshedAt = new Date().toISOString(); }); };
+  function tick(id) {
+    const X = I(id); X.dataJobs.forEach(j => { if (j.status === 'PENDING' && tnow() - j.at > 3000) { j.status = 'SUCCESS'; j.took = 3000 + (DAI.hash(j.id) % 90); if (j.drop) X.data = X.data.filter(d => !j.drop.includes(d.key)); } });
+    X.acts.forEach(a => { if (a.status === 'PENDING' && tnow() - a.at > 2500) { a.status = 'SUCCESS'; a.done = a.at + 2500; refresh(X, X.data.filter(d => (!a.type || d.type === a.type) && (!a.sub || d.subtype === a.sub) && d.at <= a.at)); } });
+    if (!manual(id) && X.data.some(d => !d.active && tnow() - (d.at || 0) > REST)) refresh(X, X.data.filter(d => tnow() - (d.at || 0) > REST));
   }
-  function jobView(inst, X, job, q) {
-    const store = S.dai && S.dai.data[job.store]; const d = store && store.docs.find(x => x.id === job.doc);
-    if (d && d.status === 'PENDING' && tnow() >= d.readyAt) { const D = S.dai; const s0 = [D.inst, D.client]; D.inst = inst.id; D.client = job.clientId; try { d.res = DAI.extract(d); d.status = 'DONE'; } finally { [D.inst, D.client] = s0; } save(); }
-    const status = d ? (d.status === 'CONFIRMED' ? 'CONFIRMED' : d.status) : 'FAILED';
-    const r = { status, id: job.id, fileName: job.fileName, documentType: job.options.documentType || 'invoice', created: job.created, finished: status === 'PENDING' ? null : new Date(Math.max(Date.parse(job.created) + 3000, d ? d.readyAt : 0)).toISOString(), clientId: job.clientId, languageCodes: ['en'], pageCount: 1, country: 'US', fileType: 'application/pdf' };
-    if (status === 'PENDING' || !d || !d.res) return r;
-    const want = new Set((job.options.extraction || {}).headerFields || HF); const wantL = new Set((job.options.extraction || {}).lineItemFields || LF);
-    const ev = String(q.extractedValues) === 'true'; const nul = String(q.returnNullValues) === 'true';
-    const hv = {}; d.res.header.forEach(x => { hv[x.name] = x.value; });
-    const fld = (x, i) => ({ name: x.name, category: x.cat || (/sender/.test(x.name) ? 'sender' : /receiver/.test(x.name) ? 'receiver' : /Amount|tax|currency|discount/.test(x.name) ? 'amounts' : 'document'), value: x.value, rawValue: String(x.value), type: x.type, page: 1, confidence: x.conf, coordinates: x.box ? { x: Math.round(x.box[0]) / 612, y: Math.round(x.box[1]) / 792, w: Math.round(x.box[2]) / 612, h: Math.round(x.box[3]) / 792 } : {}, model: 'core', label: x.label || x.name, index: i || 0 });
-    if (ev) { r.extraction = { headerFields: d.res.header.filter(x => want.has(x.name) && (nul || x.value !== '')).map(x => fld(x)).map(x => nul || x.value !== '' ? x : x).map(x => x.value === '' ? Object.assign(x, { value: null, rawValue: null, confidence: 0 }) : x),
-      lineItems: d.res.lines.map(l => l.filter(x => wantL.has(x.name) && (nul || x.value !== '')).map((x, i) => fld(x, i))) }; }
-    else r.extraction = { headerFields: [], lineItems: [] };
-    r.enrichment = enrich(X, job, hv);
-    return r;
-  }
-  function api(req, u, tokInst) {
-    const inst = (S.subaccounts || []).flatMap(sa => sa.insts || []).find(i => i.id === tokInst); if (!inst) return err(404, 'Service instance not found');
-    const X = I(inst.id); const p = u.pathname.slice(BASE.length).replace(/\/+$/, '') || '/'; const q = Object.fromEntries(u.searchParams); const m = req.method;
-    const cl = clientsOf(inst); const needClient = c => cl.some(x => x.id === c);
-    const out = r => { emit('dox-api', { op: `${m} ${p.replace(/\/[0-9a-f-]{36}$/, '/{id}')}`, status: r.status, via: req.via || 'api', q, body: r._ev || null }); delete r._ev; return r; };
-    if (p === '/capabilities' && m === 'GET') return out(ok(200, CAPS()));
-    if (p === '/clients') {
-      if (m === 'GET') { const lim = Math.max(1, +(q.limit || 10)); const off = +(q.offset || 0); return out(ok(200, { payload: cl.slice(off, off + lim).map(c => ({ clientId: c.id, clientName: c.name })) })); }
-      const b = body0(req.body); if (!b) return out(err(400, 'The payload is not valid JSON'));
-      if (m === 'POST') { const v = b.value || []; if (!Array.isArray(v) || !v.length) return out(err(400, 'Enter the clients in the format {"value": [{"clientId": "c_00", "clientName": "client 00"}]}'));
-        const plan = inst.plan; if ((plan === 'free' || plan === 'trial' || /trial/.test(plan)) && cl.length + v.length > 1 + 0) { /* free tier and trial: one client */ if (cl.length >= 1) return out(err(400, 'Free tier and trial accounts can have only one client. Delete the existing client first.', { technicalLimit: 'maxClients=1' })); }
-        for (const c of v) { if (!c.clientId || !/^[\w-]{1,30}$/.test(c.clientId)) return out(err(400, 'clientId is missing or not valid')); if (needClient(c.clientId)) return out(err(400, `Client ${c.clientId} already exists`)); }
-        v.forEach(c => cl.push({ id: c.clientId, name: c.clientName || c.clientId })); save(); const r = ok(201, { payload: v.map(c => ({ clientId: c.clientId, clientName: c.clientName || c.clientId, status: 'SUCCESS' })) }); r._ev = { clients: v.map(c => c.clientId) }; return out(r); }
-      if (m === 'DELETE') { const v = b.value || []; const ids = v.map(x => typeof x === 'string' ? x : x.clientId); if (!ids.length) return out(err(400, 'Enter the client IDs in the format {"value": ["default"]}'));
-        const miss = ids.filter(x => !needClient(x)); if (miss.length) return out(err(404, `Client not found: ${miss.join(', ')}`));
-        ids.forEach(id => { const i = cl.findIndex(c => c.id === id); cl.splice(i, 1); X.data = X.data.filter(d => d.clientId !== id); }); save(); const r = ok(200, { deleted: ids, message: 'Clients deleted' }); r._ev = { clients: ids }; return out(r); }
-    }
-    if (p === '/configuration') {
-      const scope = (q.clientId ? 'client:' + q.clientId : 'tenant');
-      if (m === 'GET') return out(ok(200, { value: Object.entries(X.config).flatMap(([s, o]) => Object.entries(o).map(([k, v]) => ({ key: k, value: v, scope: s.startsWith('client:') ? 'client' : 'tenant', clientId: s.startsWith('client:') ? s.slice(7) : undefined }))) }));
-      const b = body0(req.body); if (!b) return out(err(400, 'The payload is not valid JSON'));
-      if (m === 'POST') { const v = b.value; if (!v || typeof v !== 'object' || Array.isArray(v)) return out(err(400, 'Enter {"value": {"<key>": "<value>"}}'));
-        const known = ['enableInstantLearning', 'manualDataActivation', 'enableTemplateDetection', 'enableBarcodeDetection'];
-        const bad = Object.keys(v).filter(k => !known.includes(k)); if (bad.length) return out(err(400, `Unknown configuration key: ${bad.join(', ')}`));
-        if (q.clientId && !needClient(q.clientId)) return out(err(404, `Client ${q.clientId} not found`));
-        if (v.enableInstantLearning != null && !['premium_edition', 'free', 'trial', 'embedded_edition'].includes(inst.plan)) return out(err(400, 'Instant learning needs the Premium Edition, free or trial plan'));
-        X.config[scope] = Object.assign(X.config[scope] || {}, Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x)]))); save();
-        const r = ok(200, { status: 'SUCCESS', value: X.config[scope], scope: scope === 'tenant' ? 'tenant' : 'client' }); r._ev = { keys: Object.keys(v), value: v }; return out(r); }
-      if (m === 'DELETE') { const v = b.value || []; const o = X.config[scope] || {}; const miss = v.filter(k => !(k in o)); if (miss.length) return out(err(404, `Configuration not found: ${miss.join(', ')}`)); v.forEach(k => delete o[k]); save(); const r = ok(200, { status: 'SUCCESS', deleted: v }); r._ev = { keys: v }; return out(r); }
-    }
-    if (p === '/document/jobs' && m === 'POST') {
-      const fd = req.body; const file = fd && fd.get ? fd.get('file') : null; let opt = fd && fd.get ? fd.get('options') : null;
-      if (!file) return out(err(400, 'No file was uploaded (form field "file")'));
-      try { opt = typeof opt === 'string' ? JSON.parse(opt || '{}') : (opt || {}); } catch (e) { return out(err(400, 'options is not valid JSON')); }
-      const c = opt.clientId || 'default'; if (!needClient(c)) return out(err(400, `Client ${c} does not exist. Create it with POST /clients.`));
-      const name = (file.name || 'document.pdf').split(/[\\/]/).pop(); if (!/\.(pdf|png|jpe?g|tiff?)$/i.test(name)) return out(err(400, 'Unsupported file type: use PDF, PNG, JPEG or TIFF'));
-      const job = { id: guid(), fileName: name, size: file.size || 0, clientId: c, options: opt, created: new Date().toISOString() }; mirrorDoc(inst, job); X.docJobs.unshift(job); save();
-      const r = ok(201, { id: job.id, processedTime: job.created, status: 'PENDING' }); r._ev = { id: job.id, file: name, client: c, type: opt.documentType || '', enrich: opt.enrichment || null, fields: ((opt.extraction || {}).headerFields || []).length }; return out(r); }
-    if (p === '/document/jobs' && m === 'GET') { const lim = +(q.limit || 50); return out(ok(200, { results: X.docJobs.filter(j => !q.clientId || j.clientId === q.clientId).slice(0, lim).map(j => { const v = jobView(inst, X, j, {}); return { id: j.id, fileName: j.fileName, documentType: v.documentType, status: v.status, created: j.created, finished: v.finished, clientId: j.clientId }; }) })); }
-    let mm = /^\/document\/jobs\/([\w-]+)$/.exec(p);
-    if (mm) { const job = X.docJobs.find(j => j.id === mm[1]); if (!job) return out(err(404, 'Document not found'));
-      if (m === 'GET') { const v = jobView(inst, X, job, q); const r = ok(200, v); r._ev = { id: job.id, status: v.status, extracted: !!(v.extraction && v.extraction.headerFields.length), enrich: v.enrichment || null, file: job.fileName }; return out(r); }
-      if (m === 'DELETE') { X.docJobs = X.docJobs.filter(j => j !== job); save(); return out(ok(200, { status: 'SUCCESS' })); } }
-    if (p === '/data/jobs' && m === 'POST') {
-      const b = body0(req.body); if (!b || !Array.isArray(b.value)) return out(err(400, 'Enter the records in the format {"value": [{"id": "...", ...}]}'));
-      const type = q.dataType || q.type || b.type; const c = q.clientId || b.clientId; const sub = type === 'businessEntity' ? (q.subtype || b.subtype || 'supplier') : '';
-      if (!['businessEntity', 'employee'].includes(type)) return out(err(400, 'type must be businessEntity or employee'));
-      if (!c || !needClient(c)) return out(err(400, `Client ${c || '(empty)'} does not exist`));
-      const recs = b.value; if (recs.some(x => !x.id)) return out(err(400, 'Every record needs an id'));
-      if (type === 'businessEntity' && recs.some(x => !x.name)) return out(err(400, 'Business entities need a name'));
-      if (type === 'employee' && recs.some(x => !x.firstName && !x.lastName)) return out(err(400, 'Employees need firstName and lastName'));
-      const job = { id: guid(), status: 'PENDING', type, subtype: sub, clientId: c, ids: recs.map(x => x.id), at: tnow(), processedTime: new Date().toISOString(), refreshedAt: null };
-      recs.forEach(rec => { X.data = X.data.filter(d => !(d.type === type && (d.subtype || '') === sub && d.clientId === c && d.rec.id === rec.id)); X.data.push({ type, subtype: sub, clientId: c, rec, active: false, job: job.id }); });
-      X.dataJobs.unshift(job); save(); const r = ok(201, { id: job.id, status: 'PENDING', processedTime: job.processedTime }); r._ev = { id: job.id, type, subtype: sub, client: c, ids: job.ids }; return out(r); }
-    mm = /^\/data\/jobs\/([\w-]+)$/.exec(p);
-    if (mm && m === 'GET') { const job = X.dataJobs.find(j => j.id === mm[1]); if (!job) return out(err(404, 'Data job not found')); tickData(X); const r = ok(200, { id: job.id, status: job.status, processedTime: job.processedTime, refreshedAt: job.refreshedAt }); r._ev = { id: job.id, status: job.status, type: job.type }; return out(r); }
-    if (p === '/data/activation') {
-      if (m === 'POST') { const man = Object.values(X.config).some(o => o.manualDataActivation === 'true'); if (!man) return out(err(400, 'Manual data activation is not enabled. Create the configuration {"value": {"manualDataActivation": "true"}} first.'));
-        const wait = 60000 - (tnow() - X.act.at); if (X.act.at && wait > 0) return out(ok(200, { status: 'NOT_STARTED', message: `Next data activation is possible at ${new Date(X.act.at + 60000).toISOString()}`, nextActivationAt: new Date(X.act.at + 60000).toISOString() }));
-        X.act.at = tnow(); X.act.id = guid(); X.data.forEach(d => { d.active = true; }); X.dataJobs.forEach(j => { if (j.status === 'SUCCESS') j.refreshedAt = new Date().toISOString(); }); save();
-        const r = ok(201, { id: X.act.id, status: 'SUCCESS', processedTime: new Date().toISOString() }); r._ev = { n: X.data.length }; return out(r); }
-      if (m === 'GET') return out(ok(200, { lastActivation: X.act.at ? new Date(X.act.at).toISOString() : null, nextActivationAt: X.act.at ? new Date(X.act.at + 60000).toISOString() : null })); }
-    if (p === '/data') {
-      const type = q.dataType || q.type; const c = q.clientId; const sub = type === 'businessEntity' ? (q.subtype || 'supplier') : '';
-      if (!['businessEntity', 'employee'].includes(type)) return out(err(400, 'type must be businessEntity or employee'));
-      if (!c || !needClient(c)) return out(err(400, `Client ${c || '(empty)'} does not exist`));
-      const mine = X.data.filter(d => d.type === type && (d.subtype || '') === sub && d.clientId === c);
-      if (m === 'GET') { const r = ok(200, { value: mine.map(d => d.rec) }); r._ev = { type, n: mine.length }; return out(r); }
-      if (m === 'DELETE') { const b = body0(req.body); const ids = ((b && b.value) || []).map(x => typeof x === 'string' ? x : x.id); if (!ids.length) return out(err(400, 'Enter {"value": [{"id": "..."}]}'));
-        const miss = ids.filter(id => !mine.some(d => d.rec.id === id)); if (miss.length) return out(err(404, `Data not found: ${miss.join(', ')}`));
-        X.data = X.data.filter(d => !(mine.includes(d) && ids.includes(d.rec.id))); save(); const r = ok(200, { status: 'SUCCESS', deleted: ids }); r._ev = { type, ids }; return out(r); }
-    }
-    if (p === '/schemas' && m === 'GET') return out(ok(200, { schemas: (DAI.allSchemas ? DAI.allSchemas() : []).slice(0, 50).map(s => ({ id: s.id, name: s.name, documentType: s.type || s.doc || 'invoice', predefined: !!s.sap })) }));
-    if (p === '/templates' && m === 'GET') return out(ok(200, { results: [] }));
-    return out(err(404, `No operation ${m} ${p}`));
-  }
-  // data jobs: PENDING for ~3 s; with automatic activation the data refreshes "every 4 hours" (here: 4 minutes)
-  function tickData(X) { const man = Object.values(X.config).some(o => o.manualDataActivation === 'true');
-    X.dataJobs.forEach(j => { if (j.status === 'PENDING' && tnow() - j.at > 3000) j.status = 'SUCCESS'; if (j.status === 'SUCCESS' && !man && !j.refreshedAt && tnow() - j.at > 240000) { j.refreshedAt = new Date().toISOString(); X.data.forEach(d => { if (d.job === j.id) d.active = true; }); } }); }
+  const jobNew = (c, o) => { const j = Object.assign({ id: guid(), status: 'PENDING', at: tnow(), refreshedAt: null }, o); c.X.dataJobs.unshift(j); return j; };
+  op('POST', '/data/jobs', c => {
+    const [type, sub0] = kindIn(c, true); const client = clientIn(c, c.q.clientId); const v = listIn(c); if (!v.length) throw missing('value'); const sub = type === 'businessEntity' ? sub0 || 'supplier' : '';
+    v.forEach((r, i) => { if (!r || !r.id) throw missing(`value[${i}].id`); if (!ID_RE.test(r.id)) throw fail(400, `The id "${r.id}" is not valid. ${ID_SAY}.`); if (r.variant != null && !/^[1-9]$/.test(String(r.variant))) throw fail(400, `${r.id}: a variant is a number from 1 to 9. Nothing was saved.`);
+      const extra = Object.keys(r).filter(k => !REC[type].concat('id', 'system', 'companyCode', 'variant').includes(k)); if (extra.length) throw fail(400, `${r.id}: the type ${type} has no property ${extra.join(', ')}. Properties: ${REC[type].join(', ')}`); });
+    const n = c.X.data.length; if (trial(c) && n + v.length > 10) throw fail(400, 'The free plan allows 10 enrichment data records.'); const j = jobNew(c, { type, subtype: sub, clientId: client, ids: v.map(r => r.id) });
+    v.forEach(rec => { const old = x => x.type === type && x.subtype === sub && x.clientId === client && x.rec.id === rec.id && String(x.rec.variant ?? '') === String(rec.variant ?? ''); c.X.data = c.X.data.filter(x => !old(x)); c.X.data.push({ key: uid('r'), type, subtype: sub, clientId: client, rec, active: false, job: j.id, at: j.at }); });
+    c.ev = { id: j.id, type, subtype: sub, client, ids: j.ids }; return ok(201, { id: j.id, status: 'PENDING' });
+  });
+  op('GET', '/data/jobs', c => { if (c.q.clientId) clientIn(c, c.q.clientId); if (c.q.status) oneOf(c.q.status.toUpperCase(), ['PENDING', 'SUCCESS', 'FAILED'], 'status'); const l = c.X.dataJobs.filter(j => (!c.q.clientId || j.clientId === c.q.clientId) && (!c.q.status || j.status === c.q.status.toUpperCase())); return ok(200, { value: page(c, orderBy(c.q.order, l, { created: j => j.at, client: j => j.clientId, status: j => j.status })).map(j => ({ id: j.id, status: j.status, clientId: j.clientId, created: stamp(j.at) })) }); });
+  op('GET', '/data/jobs/{id}', c => { const j = c.X.dataJobs.find(x => x.id === c.p.id); if (!j) throw fail(404, `There is no data job with the ID ${c.p.id}.`); c.ev = { id: j.id, status: j.status, type: j.type }; return ok(200, { value: { id: j.id, status: j.status, processedTime: j.status === 'PENDING' ? null : span(j.took || 3014), refreshedAt: j.refreshedAt ? stamp(j.refreshedAt) : null } }); });
+  const named = (c, l, v) => (v.length ? l.filter(d => v.some(x => { const r = typeof x === 'string' ? { id: x } : x; return d.rec.id === r.id && (!r.system || r.system === (d.rec.system || 'DEFAULT')) && (!r.companyCode || r.companyCode === (d.rec.companyCode || '0000')); })) : l);
+  op('DELETE', '/data/jobs', c => { const [t, s] = kindIn(c, false); if (c.q.clientId) clientIn(c, c.q.clientId); const v = json(c).value || []; const l = named(c, mine(c, t, s, c.q.clientId), v); const j = jobNew(c, { type: t, subtype: s, clientId: c.q.clientId || '', ids: l.map(d => d.rec.id), drop: l.map(d => d.key) }); c.ev = { id: j.id, type: t, ids: j.ids }; return ok(201, { id: j.id, status: 'PENDING' }); });
+  op('POST', '/data/activation', c => {
+    const [type, sub] = kindIn(c, false); if (!manual(c.inst.id)) throw fail(400, 'Data is activated automatically. Set the configuration key manualDataActivation to true first.'); const last = c.X.acts[0]; const wait = last ? PAUSE - (tnow() - last.at) : 0;
+    if (wait > 0) { const s = Math.ceil(wait / 1000); throw fail(400, 'The data was activated a short time ago.', 'E144', [{ code: '0', message: `The next activation is possible in ${Math.floor(s / 60)} minutes, ${s % 60} seconds` }]); }
+    const a = { id: guid(), status: 'PENDING', at: tnow(), type, sub }; c.X.acts.unshift(a); c.X.acts.splice(20); c.ev = { id: a.id, n: mine(c, type, sub).length }; return ok(201, { id: a.id, status: 'PENDING' });
+  });
+  op('GET', '/data/activation/{id}', c => { const a = c.X.acts.find(x => x.id === c.p.id); if (!a) throw fail(404, `There is no data activation with the ID ${c.p.id}.`); c.ev = { id: a.id, status: a.status }; return ok(200, { value: { id: a.id, status: a.status, processedTime: a.done ? span(a.done - a.at) : null, created: stamp(a.at), finished: a.done ? stamp(a.done) : null } }); });
+  op('GET', '/data', c => {
+    const [t, s] = kindIn(c, true); const client = clientIn(c, c.q.clientId); const l = mine(c, t, s, client).filter(d => (!c.q.id || d.rec.id === c.q.id) && (!c.q.system || (d.rec.system || 'DEFAULT') === c.q.system) && (!c.q.companyCode || (d.rec.companyCode || '0000') === c.q.companyCode)); c.ev = { type: t, n: l.length };
+    return ok(200, { value: page(c, l).map(d => Object.assign({ type: d.type }, d.subtype ? { subtype: d.subtype } : {}, { clientId: d.clientId, id: d.rec.id }, d.type === 'businessEntity' ? { system: d.rec.system || 'DEFAULT', companyCode: d.rec.companyCode || '0000' } : {}, Object.fromEntries(REC[d.type].map(k => [k, d.rec[k] ?? null])), d.rec.variant != null ? { variant: +d.rec.variant } : {})) });
+  });
+  op('DELETE', '/data', c => { const [t, s] = kindIn(c, true); const client = clientIn(c, c.q.clientId); const v = listIn(c); const l = named(c, mine(c, t, s, client), v); c.X.data = c.X.data.filter(d => !l.includes(d)); c.ev = { type: t, ids: l.map(d => d.rec.id) }; return ok(200, { deleted: l.length }); });
+
+  /* ---------- the hosts ---------- */
   AIC.ext = AIC.ext || [];
   AIC.ext.push((req, u) => {
     const h = u.host.toLowerCase();
     if (/\/oauth\/token\/?$/.test(u.pathname)) return token(req, u);
-    if (!apiHost(h)) return null;
-    if (!u.pathname.startsWith(BASE)) return { status: 404, body: '<html><body><h1>404 Not Found</h1></body></html>', headers: { 'content-type': 'text/html' } };
-    const a = /^Bearer\s+(\S+)/i.exec(hget(req.headers, 'authorization')); const t = a && st().tokens[a[1]];
-    if (!a) return { status: 401, body: { error: { code: '401', message: 'Unauthorized: send the header Authorization: Bearer <access_token>' } } };
-    if (!t || t.exp < tnow()) return { status: 401, body: { error: { code: '401', message: 'Unauthorized: the token is invalid or expired. Get a new token.' } } };
-    Object.values(st().inst).forEach(tickData);
-    return api(req, u, t.inst);
+    if (!apiHost(h)) return null; if (!S.dai) DAI.ensure();
+    if (u.pathname !== BASE && !u.pathname.startsWith(BASE + '/')) return { status: 404, body: '<html><body><h1>404 Not Found</h1></body></html>', headers: { 'content-type': 'text/html' } };
+    if (u.pathname === BASE + '/swagger.json' && window.DOXAPI.spec) return { status: 200, body: DOXAPI.spec(u.host) };
+    const a = /^Bearer\s+(\S+)/i.exec(hget(req.headers, 'authorization')); const t = a && st().tokens[a[1]]; const no = m => { const o = match(req.method, u.pathname.slice(BASE.length).replace(/\/+$/, '')).o; emit('dox-api', { op: `${req.method} ${o ? o.path : u.pathname}`, status: 401, via: req.via || 'api', q: {}, body: {}, msg: m }); return { status: 401, body: { message: m } }; };
+    if (!a) return no('The request has no Authorization header with a bearer token.'); if (!t || t.exp < tnow()) return no('The access token is not valid or has expired. Get a new one.');
+    const inst = instOf(t.inst); if (!inst) return no('The service instance of this token was deleted.'); if (DAI.tick()) save(); tick(inst.id); return run(req, u, inst, saOf(inst.id));
   });
   const ext0 = AIC.extHost; AIC.extHost = h => (ext0 && ext0(h)) || apiHost(String(h).toLowerCase()) || keys().some(k => host(k.j.uaa.url) === String(h).toLowerCase());
 
-  /* ---------- sample invoices for the Swagger UI (generated by the Document AI sample generator) ---------- */
-  const SAMPLES = ['dox-sample-invoice-1.pdf', 'dox-sample-invoice-2.pdf', 'dox-sample-invoice-3.pdf'];
-  const dlSample = n => DAI.download(n, DAI.pdf(DAI.genDoc('invoice', n)), 'application/pdf');
-
-  /* ---------- Swagger UI ---------- */
-  const SW = { open: {}, tryOn: {}, vals: {}, res: {}, files: {}, auth: '' };
-  const EX_OPT = J({ extraction: { headerFields: ['documentNumber', 'taxId', 'purchaseOrderNumber', 'shippingAmount', 'netAmount', 'senderAddress', 'senderName', 'grossAmount', 'currencyCode', 'receiverContact', 'documentDate', 'taxAmount', 'taxRate', 'receiverName', 'receiverAddress'], lineItemFields: ['description', 'netAmount', 'quantity', 'unitPrice', 'materialNumber'] }, clientId: 'default', documentType: 'invoice', receivedDate: '2020-02-17', enrichment: { sender: { top: 5, type: 'businessEntity', subtype: 'supplier' }, employee: { type: 'employee' } } });
-  const OPS = [
-    ['capabilities', 'GET', '/capabilities', 'Get the document types, fields and enrichment data you can process', []],
-    ['clients', 'GET', '/clients', 'Get a list of clients', [{ n: 'limit', in: 'query', req: true, ex: '10', d: 'Maximum number of clients' }, { n: 'offset', in: 'query', ex: '', d: 'Number of clients to skip' }, { n: 'clientIdStartsWith', in: 'query', ex: '' }]],
-    ['clients', 'POST', '/clients', 'Create clients', [{ n: 'payload', in: 'body', req: true, ex: J({ value: [{ clientId: 'c_00', clientName: 'client 00' }] }) }]],
-    ['clients', 'DELETE', '/clients', 'Delete clients', [{ n: 'payload', in: 'body', req: true, ex: J({ value: ['default'] }) }]],
-    ['configuration', 'GET', '/configuration', 'Get configurations', [{ n: 'clientId', in: 'query', ex: '' }, { n: 'tenantId', in: 'query', ex: '' }]],
-    ['configuration', 'POST', '/configuration', 'Create configuration', [{ n: 'payload', in: 'body', req: true, ex: J({ value: { enableInstantLearning: 'true' } }) }, { n: 'scope', in: 'query', ex: '', d: 'tenant (default) or client' }, { n: 'clientId', in: 'query', ex: '' }, { n: 'tenantId', in: 'query', ex: '' }]],
-    ['configuration', 'DELETE', '/configuration', 'Delete configuration', [{ n: 'payload', in: 'body', req: true, ex: J({ value: ['enableInstantLearning'] }) }, { n: 'clientId', in: 'query', ex: '' }]],
-    ['document', 'POST', '/document/jobs', 'Upload a document for extraction', [{ n: 'file', in: 'formData', req: true, type: 'file' }, { n: 'options', in: 'formData', req: true, ex: EX_OPT }]],
-    ['document', 'GET', '/document/jobs', 'Get all document jobs', [{ n: 'clientId', in: 'query', ex: '' }, { n: 'limit', in: 'query', ex: '' }]],
-    ['document', 'GET', '/document/jobs/{id}', 'Get the extraction result of a document', [{ n: 'id', in: 'path', req: true, ex: '' }, { n: 'returnNullValues', in: 'query', en: ['', 'true', 'false'] }, { n: 'extractedValues', in: 'query', en: ['', 'true', 'false'] }, { n: 'clientId', in: 'query', ex: '' }]],
-    ['document', 'DELETE', '/document/jobs/{id}', 'Delete a document', [{ n: 'id', in: 'path', req: true, ex: '' }]],
-    ['data', 'POST', '/data/jobs', 'Upload enrichment data', [{ n: 'payload', in: 'body', req: true, ex: J({ value: [{ id: 'BE0001', name: 'Bluefin Design Co.', address1: 'Suite 5A-1204 123 Somewhere Street Your City AZ 12345', bankAccount: '12341234', taxId: '94-3021778' }] }) }, { n: 'dataType', in: 'query', req: true, en: ['', 'businessEntity', 'employee'] }, { n: 'clientId', in: 'query', req: true, ex: '' }, { n: 'subtype', in: 'query', en: ['', 'supplier', 'customer', 'companyCode'] }]],
-    ['data', 'GET', '/data/jobs/{id}', 'Get the status of an enrichment data job', [{ n: 'id', in: 'path', req: true, ex: '' }]],
-    ['data', 'POST', '/data/activation', 'Activate enrichment data (manual data activation)', []],
-    ['data', 'GET', '/data/activation', 'Get the last and next data activation', []],
-    ['data', 'GET', '/data', 'Get enrichment data', [{ n: 'dataType', in: 'query', req: true, en: ['', 'businessEntity', 'employee'] }, { n: 'clientId', in: 'query', req: true, ex: '' }, { n: 'subtype', in: 'query', en: ['', 'supplier', 'customer', 'companyCode'] }]],
-    ['data', 'DELETE', '/data', 'Delete enrichment data', [{ n: 'payload', in: 'body', req: true, ex: J({ value: [{ id: 'BE0001' }] }) }, { n: 'dataType', in: 'query', req: true, en: ['', 'businessEntity', 'employee'] }, { n: 'clientId', in: 'query', req: true, ex: '' }, { n: 'subtype', in: 'query', en: ['', 'supplier', 'customer', 'companyCode'] }]],
-    ['schemas', 'GET', '/schemas', 'Get schemas', [{ n: 'clientId', in: 'query', ex: '' }]],
-    ['templates', 'GET', '/templates', 'Get templates', [{ n: 'clientId', in: 'query', ex: '' }]],
-  ];
-  const TAGS = [['capabilities', 'Document types, fields and enrichment you can use'], ['clients', 'Clients separate the data of one tenant'], ['configuration', 'Tenant and client configuration (instant learning, manual data activation)'], ['document', 'Upload documents and get extraction results'], ['data', 'Enrichment data: business entities and employees'], ['schemas', 'Schemas of the tenant'], ['templates', 'Templates of the tenant']];
-  const opKey = o => `${o[1]} ${o[2]}`;
-  function swagger(origin) {
-    const authed = !!SW.auth;
-    const op = o => { const k = opKey(o); const open = SW.open[k]; const tr = SW.tryOn[k]; const vals = SW.vals[k] = SW.vals[k] || {}; const res = SW.res[k];
-      const pRow = pa => { const v = vals[pa.n] != null ? vals[pa.n] : (pa.ex || ''); const dis = tr ? '' : 'disabled';
-        const inp = pa.type === 'file' ? (tr ? `<input type="file" class="sw-file" data-op="${esc(k)}" data-p="${pa.n}" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff"> <span class="small sw-fname">${esc(SW.files[k] ? SW.files[k].name : '')}</span>` : '<span class="muted small">file</span>')
-          : pa.en ? `<select class="sw-in" data-op="${esc(k)}" data-p="${pa.n}" ${dis}>${pa.en.map(x => `<option ${String(v) === x ? 'selected' : ''} value="${x}">${x || '--'}</option>`).join('')}</select>`
-          : pa.in === 'body' || pa.n === 'options' ? `<textarea class="sw-in sw-body mono" data-op="${esc(k)}" data-p="${pa.n}" rows="${Math.min(14, String(v).split('\n').length + 1)}" ${tr ? '' : 'readonly'}>${esc(v)}</textarea>`
-          : `<input class="sw-in" data-op="${esc(k)}" data-p="${pa.n}" value="${esc(v)}" placeholder="${esc(pa.n)}" ${dis}>`;
-        return `<tr><td class="sw-pn"><b>${esc(pa.n)}</b>${pa.req ? '<span class="sw-req"> * required</span>' : ''}<div class="mono small muted">${pa.type === 'file' ? 'file' : pa.in === 'body' ? 'object' : 'string'}<br><i>(${pa.in})</i></div></td><td>${pa.d ? `<div class="small">${esc(pa.d)}</div>` : ''}${inp}</td></tr>`; };
-      return `<div class="sw-op sw-${o[1].toLowerCase()} ${open ? 'open' : ''}" data-op="${esc(k)}"><div class="sw-oh" data-cb="${cb(() => { SW.open[k] = !open; render(); })}"><span class="sw-m">${o[1]}</span><span class="sw-path mono">${esc(o[2])}</span><span class="sw-sum">${esc(o[3])}</span><span class="grow"></span><ui5-icon name="${authed ? 'locked' : 'unlocked'}" class="sw-lock"></ui5-icon></div>
-        ${open ? `<div class="sw-ob"><div class="sw-bar"><b>Parameters</b><span class="grow"></span>${tr ? `<button class="sw-btn sw-cancel" data-cb="${cb(() => { SW.tryOn[k] = false; render(); })}">Cancel</button>` : `<button class="sw-btn sw-try" data-cb="${cb(() => { SW.tryOn[k] = true; render(); })}">Try it out</button>`}</div>
-          ${o[4].length ? `<table class="sw-pt"><tr><th>Name</th><th>Description</th></tr>${o[4].map(pRow).join('')}</table>` : '<div class="small muted sw-np">No parameters</div>'}
-          ${o[2] === '/document/jobs' && o[1] === 'POST' ? `<div class="small sw-samples">Sample files: ${SAMPLES.map((n, i) => `<a class="sw-sample" data-n="${n}" data-cb="${cb(() => dlSample(n))}">Sample Invoice ${i + 1}</a>`).join(' · ')}</div>` : ''}
-          ${tr ? `<div class="sw-exw"><button class="sw-btn sw-exec" data-cb="${cb(() => execOp(origin, o))}">Execute</button>${res ? `<button class="sw-btn sw-clear" data-cb="${cb(() => { delete SW.res[k]; render(); })}">Clear</button>` : ''}</div>` : ''}
-          ${res ? `<div class="sw-res"><b>Responses</b><div class="small">Curl</div><pre class="sw-curl mono">${esc(res.curl)}</pre><div class="small">Request URL</div><pre class="sw-url mono">${esc(res.url)}</pre><div class="small">Server response</div><table class="sw-pt"><tr><th>Code</th><th>Details</th></tr><tr><td class="sw-code">${res.status || ''}</td><td><div class="small">Response body</div><pre class="sw-rb mono">${esc(typeof res.body === 'string' ? res.body : J(res.body))}</pre><div class="small">Response headers</div><pre class="mono small sw-rh">${esc(Object.entries(res.headers || {}).map(([a, b]) => ` ${a}: ${b}`).join('\n'))}</pre></td></tr></table></div>` : ''}
-          <div class="sw-resdoc"><b>Responses</b><table class="sw-pt"><tr><th>Code</th><th>Description</th></tr><tr><td>${o[1] === 'POST' && /jobs|clients/.test(o[2]) ? 201 : 200}</td><td>Successful response</td></tr><tr><td>400</td><td>Bad request</td></tr><tr><td>401</td><td>Unauthorized</td></tr>${/\{id\}/.test(o[2]) ? '<tr><td>404</td><td>Not found</td></tr>' : ''}</table></div></div>` : ''}</div>`; };
-    return `<div class="sw"><div class="sw-top"><span class="sw-logo">{…} Swagger</span><span class="grow"></span><span class="small">Supported by SMARTBEAR</span></div>
-      <div class="sw-info"><h2>Document Information Extraction <span class="sw-ver">1.0.0</span> <span class="sw-ver sw-oas">OAS3</span></h2><div class="mono small">${esc(origin + BASE + '/openapi.json')}</div><p class="small">SAP Document AI API: extract information from business documents with machine learning and generative AI, and enrich it with your own master data.</p></div>
-      <div class="sw-sch"><div><div class="small"><b>Servers</b></div><select class="sw-srv"><option>${esc(origin + BASE)}</option></select></div><span class="grow"></span><button class="sw-auth ${authed ? 'on' : ''}" id="swAuthorize" data-cb="${cb(() => authDlg())}">Authorize <ui5-icon name="${authed ? 'locked' : 'unlocked'}"></ui5-icon></button></div>
-      ${TAGS.map(([t, d]) => `<div class="sw-tag" data-tag="${t}"><h3>${t} <span class="small muted">${esc(d)}</span></h3>${OPS.filter(o => o[0] === t).map(op).join('')}</div>`).join('')}</div>`;
-  }
-  function authDlg() {
-    form({ title: 'Available authorizations', size: 'sm', fields: [{ name: 'html', type: 'html', html: `<h4>bearerAuth (apiKey)</h4><p class="small">Name: Authorization<br>In: header</p>${SW.auth ? '<p class="small"><b>Authorized</b></p>' : ''}` }, { name: 'val', label: 'Value', placeholder: 'Bearer <access_token>', show: () => !SW.auth }], submit: SW.auth ? 'Logout' : 'Authorize', onSubmit: v => {
-      if (SW.auth) { SW.auth = ''; emit('swagger-auth', { act: 'logout' }); render(); return undefined; }
-      const x = String(v.val || '').trim(); if (!x) { toast('Enter the value'); return false; } SW.auth = x; emit('swagger-auth', { act: 'authorize', bearer: /^Bearer\s+\S+/.test(x) }); render(); return undefined; } });
-  }
-  document.addEventListener('input', ev => { const el = ev.target; if (!el || !el.classList || !el.classList.contains('sw-in')) return; (SW.vals[el.dataset.op] = SW.vals[el.dataset.op] || {})[el.dataset.p] = el.value; });
-  document.addEventListener('change', ev => { const el = ev.target; if (!el || !el.classList) return; if (el.classList.contains('sw-in')) (SW.vals[el.dataset.op] = SW.vals[el.dataset.op] || {})[el.dataset.p] = el.value;
-    if (el.classList.contains('sw-file')) { SW.files[el.dataset.op] = el.files[0] || null; render(); } });
-  function execOp(origin, o) {
-    const k = opKey(o); const vals = SW.vals[k] || {}; const v = pa => vals[pa.n] != null ? vals[pa.n] : (pa.ex || '');
-    for (const pa of o[4]) { if (pa.req && pa.type !== 'file' && !String(v(pa)).trim()) { toast(`Required field is not provided: ${pa.n}`); return; } if (pa.type === 'file' && !SW.files[k]) { toast('Choose a file'); return; } }
-    let path = o[2]; const qs = new URLSearchParams(); let body; let ct = 'application/json';
-    o[4].forEach(pa => { const x = String(v(pa)); if (pa.in === 'path') path = path.replace(`{${pa.n}}`, encodeURIComponent(x.trim())); else if (pa.in === 'query' && x !== '') qs.set(pa.n, x); else if (pa.in === 'body') body = x; });
-    if (o[4].some(pa => pa.in === 'formData')) { const fd = new FormData(); fd.append('file', SW.files[k]); fd.append('options', String(v(o[4].find(pa => pa.n === 'options')))); body = fd; ct = 'multipart/form-data'; }
-    const url = origin + BASE + path + (qs.toString() ? '?' + qs : ''); const headers = { accept: 'application/json', 'content-type': ct }; if (SW.auth) headers.authorization = SW.auth;
-    const r = AIC.request({ method: o[1], url, headers, body, via: 'swagger' });
-    const curl = `curl -X '${o[1]}' \\\n  '${url}' \\\n  -H 'accept: application/json' \\\n  -H 'Authorization: ${SW.auth ? SW.auth.slice(0, 18) + '…' : ''}'` + (body instanceof FormData ? ` \\\n  -H 'Content-Type: multipart/form-data' \\\n  -F 'file=@${SW.files[k].name};type=application/pdf' \\\n  -F 'options=…'` : body ? ` \\\n  -H 'Content-Type: application/json' \\\n  -d '${String(body).replace(/\s+/g, ' ')}'` : '');
-    SW.res[k] = { status: r.status || 'Failed to fetch', body: r.status ? r.body : (r.error || 'TypeError: Failed to fetch'), headers: r.headers, url, curl }; render();
-  }
-
-  /* ---------- the web browser ---------- */
-  const WB = () => { st().web = st().web || { hist: [], creds: {} }; return st().web; };
-  const VIEW = {}; // per URL: what was shown last (not saved)
-  function load(url) {
-    let u; try { u = new URL(/^https?:\/\//i.test(url) ? url : 'https://' + url); } catch (e) { return { kind: 'err', msg: 'This site can’t be reached', det: 'ERR_INVALID_URL' }; }
-    const isTok = /\/oauth\/token\/?$/.test(u.pathname); const shown = (status, b) => typeof b === 'string' ? { kind: 'text', status, body: b } : { kind: 'json', status, body: b };
-    // an app in Cloud Foundry: it answers a moment later; CAP has no index page there
-    const app = /\.cfapps\./.test(u.host) && BAS.findCfApp(u.host);
-    if (app) { BAS.cfRequest(app, 'GET', u.pathname + u.search, null, { accept: 'text/html' }).then(r => { VIEW[url] = shown(r.status, r.body); emit('web-open', { kind: 'app', app: app.name, url: u.href, st: r.status }); if (CTX && CTX.product === 'web' && (CTX.q.u || '') === url) render(); }); return { kind: 'blank' }; }
-    // a page that a server of a dev space shows, for example the MCP Inspector
-    const dev = /^port(\d+)-workspaces-(.+?)\.eu10\.applicationstudio\.cloud\.sap$/i.exec(u.host); if (dev) return { kind: 'app', key: Object.keys(BAS.RT).find(k => k.toLowerCase() === `${dev[2]}:${dev[1]}`.toLowerCase()) || '' };
-    const sw = keys().find(k => host(k.j.tenantuiurl) === u.host.toLowerCase() && u.pathname.replace(/\/?$/, '/') === (k.j.swagger || BASE + '/'));
-    if (sw) { emit('web-open', { kind: 'swagger', url: u.href }); return { kind: 'swagger', origin: u.origin }; }
-    if (isTok) { const c = WB().creds[u.host]; if (!c) return { kind: 'auth', u };
-      const r = AIC.request({ method: 'GET', url: u.href, headers: { authorization: 'Basic ' + btoa(c.u + ':' + c.p) }, via: 'browser' });
-      if (r.status === 401) { delete WB().creds[u.host]; return { kind: 'auth', u, again: true }; }
-      if (!r.status) return { kind: 'err', msg: 'This site can’t be reached', det: r.error };
-      return { kind: 'json', status: r.status, body: r.body }; }
-    const r = AIC.request({ method: 'GET', url: u.href, headers: {}, via: 'browser' });
-    if (!r.status) return { kind: 'err', msg: 'This site can’t be reached', det: (r.error || '').replace(/^getaddrinfo /, '') || 'DNS_PROBE_FINISHED_NXDOMAIN' };
-    return shown(r.status, r.body);
-  }
-  function signIn(u) {
-    form({ title: 'Sign in', size: 'sm', cls: 'wb-signin', fields: [{ name: 'html', type: 'html', html: `<div class="small">${esc(u.origin)}</div><div class="small muted">Your connection to this site is not private</div>` }, { name: 'user', label: 'Username' }, { name: 'pass', label: 'Password', type: 'password' }], submit: 'Sign in', onSubmit: v => {
-      WB().creds[u.host] = { u: v.user, p: v.pass }; save(); delete VIEW[u.href]; render(); return undefined; } });
-  }
-  function page(ctx) {
-    const url = ctx.q.u || ''; let v = url ? (VIEW[url] || (VIEW[url] = load(url))) : null;
-    const app = v && v.kind === 'app' ? BAS.RT[v.key] : null; if (v && v.kind === 'app' && !(app && app.view)) { delete VIEW[url]; v = { kind: 'err', msg: 'This site can’t be reached', det: 'ERR_CONNECTION_REFUSED: no server runs on this port of the dev space' }; }
-    if (v && v.kind === 'auth') { const u = v.u; delete VIEW[url]; setTimeout(() => signIn(u), 50); v = { kind: 'blank' }; }
-    const nav = to => { const x = String(to || '').trim(); if (!x) return; const h = WB().hist; if (h[h.length - 1] !== x) h.push(x); if (h.length > 30) h.shift(); delete VIEW[x]; save(); go('#/web?u=' + encodeURIComponent(x)); };
-    let body = '';
-    if (!v) body = `<div class="wb-new"><h2>New Tab</h2><p class="small muted">Type a URL in the address bar, for example the token URL of a service key with <span class="mono">/oauth/token?grant_type=client_credentials</span>, or the Swagger UI of SAP Document AI (tenantuiurl + swagger).</p>${WB().hist.length ? `<h4>Recent</h4>${WB().hist.slice(-8).reverse().map(h => `<div><a class="mono small" href="#/web?u=${encodeURIComponent(h)}">${esc(h)}</a></div>`).join('')}` : ''}</div>`;
-    else if (app) body = app.view();
-    else if (v.kind === 'blank') body = '<div class="wb-blank"></div>';
-    else if (v.kind === 'err') body = `<div class="wb-err"><ui5-icon name="document"></ui5-icon><h2>${esc(v.msg)}</h2><p class="small">Check the address for a typo.</p><p class="mono small muted">${esc(v.det || '')}</p></div>`;
-    else if (v.kind === 'swagger') body = swagger(v.origin);
-    else if (v.kind === 'json') { const pretty = WB().pretty !== false; body = `<div class="wb-json"><label class="small"><input type="checkbox" id="wbPretty" ${pretty ? 'checked' : ''} data-chg="${cb(el => { WB().pretty = el.checked; render(); })}"> Pretty-print</label><pre class="mono" id="wbBody">${esc(pretty ? J(v.body) : JSON.stringify(v.body))}</pre></div>`;
-      if (v.body && v.body.access_token && !v.emitted) { v.emitted = true; emit('web-token', { url }); } }
-    else body = `<pre class="mono" id="wbBody">${esc(v.body)}</pre>`;
-    const title = !v ? 'New Tab' : v.kind === 'swagger' ? 'Swagger UI' : app ? 'MCP Inspector' : url.replace(/^https?:\/\//, '').slice(0, 28);
-    return { full: true, cls: 'wb-page', title: 'Web Browser', html: `<div class="wb"><div class="wb-tabs"><span class="wb-tab on"><ui5-icon name="${v && v.kind === 'swagger' ? 'source-code' : 'internet-browser'}"></ui5-icon>${esc(title)}</span><span class="wb-plus" data-cb="${cb(() => go('#/web'))}">+</span></div>
-      <div class="wb-bar"><ui5-button design="Transparent" icon="nav-back" data-cb="${cb(() => history.back())}"></ui5-button><ui5-button design="Transparent" icon="refresh" id="wbReload" data-cb="${cb(() => { delete VIEW[url]; render(); })}"></ui5-button>
-      <input id="wbAddr" class="wb-addr" value="${esc(url)}" placeholder="Search or type a URL" spellcheck="false"><ui5-button design="Transparent" icon="navigation-right-arrow" id="wbGo" data-cb="${cb(() => nav($('#wbAddr').value))}"></ui5-button></div>
-      <div class="wb-body">${body}</div></div>`,
-      after: () => { const a = $('#wbAddr'); if (a) a.onkeydown = e => { if (e.key === 'Enter') nav(a.value); };
-        // a redraw makes new file inputs: give them the chosen file back, so they show its name like a browser does
-        document.querySelectorAll('.sw-file').forEach(el => { const f = SW.files[el.dataset.op]; if (!f) return; try { const dt = new DataTransfer(); dt.items.add(f); el.files = dt.files; const n = el.nextElementSibling; if (n && n.classList.contains('sw-fname')) n.textContent = ''; } catch (e) { /* the name stays next to the input */ } }); } };
-  }
-  Products.web = { title: 'Web Browser', homeHash: '#/web', page };
-  if (typeof SWITCH !== 'undefined') SWITCH.splice(SWITCH.length - 2, 0, { t: 'Web Browser', s: 'Token URLs, Swagger UI', i: 'internet-browser', h: '#/web' });
-  window.DOXAPI = { keys, st, SW, SAMPLES, conf, inst: I };
+  window.DOXAPI = { BASE, SAP_ID, PAGE, keys, st, conf, settings, inst: I, op, ok, bytes, fail, missing, json, listIn, formOf, clientIn, oneOf, yes, page, orderBy, stamp, chain, at, find, schemas, schemaId, trial, result, language, OPS };
 })();
