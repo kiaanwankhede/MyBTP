@@ -260,9 +260,9 @@
   // a challenge's background and sample texts, also in the panel: they are needed on the screens (open until the first step is done)
   const aboutOpen = {};
   const aboutBox = (it, n) => it.kind === 'challenge' && it.about ? `<details class="pr-about" data-id="${esc(it.id)}" ${aboutOpen[it.id] != null ? (aboutOpen[it.id] ? 'open' : '') : n ? '' : 'open'}><summary><ui5-icon name="notes"></ui5-icon>${/pr-pre/.test(it.about) ? 'Background and texts to copy' : 'Background'}</summary><div>${it.about}</div></details>` : '';
-  // a copy icon for each sample; long programs and JSON keep their lines and scroll inside the box
+  // a copy icon for each sample; programs (pr-code), long programs and JSON keep their lines and scroll inside the box
   PR.copyIcons = root => root.querySelectorAll('.pr-pre').forEach(x => { if (x.querySelector('.pr-cp')) return;
-    const l = x.textContent.split('\n'); if (l.length > 12 && l.filter(t => /^\s{2}/.test(t)).length > 5) { const b = document.createElement('span'); b.className = 'pr-long'; b.tabIndex = 0; b.append(...x.childNodes); x.append(b); }
+    const l = x.textContent.split('\n'); if (x.classList.contains('pr-code') || (l.length > 12 && l.filter(t => /^\s{2}/.test(t)).length > 5)) { const b = document.createElement('span'); b.className = 'pr-long'; b.tabIndex = 0; b.append(...x.childNodes); x.append(b); }
     const i = document.createElement('ui5-icon'); i.setAttribute('name', 'copy'); i.setAttribute('interactive', ''); i.setAttribute('title', 'Copy'); i.setAttribute('accessible-name', 'Copy this text'); i.className = 'pr-cp';
     i.addEventListener('click', e => { e.stopPropagation(); copy(x.textContent); }); x.appendChild(i); });
   PR.draw = () => {

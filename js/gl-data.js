@@ -80,7 +80,8 @@
     return (made[kind] = { n: s.n, cols, truth });
   }
   /* what a prediction run on these invoices got right, for the checks of the practice exercises; rows are recognised by their invoice
-     number. n and ok by file, fresh: rows of the new supplier [asked, right, labeled in the context], hist: 'confidence:right/wrong' */
+     number. n and ok by file, fresh: rows of the new supplier [asked, right, labeled in the context], hist: 'confidence:right/wrong',
+     twice: invoices that somebody asked for although their row with the account is in the context, too */
   const kindOf = id => Object.keys(SPEC).find(k => id >= SPEC[k].first && id < SPEC[k].first + SPEC[k].n) || '';
   const idOf = v => parseInt(String(v == null ? '' : v).replace(/^\D+/, ''), 10);
   GLD.judge = o => {
@@ -92,6 +93,7 @@
       if (p.confidence != null) { const h = hist[p.confidence] = hist[p.confidence] || [0, 0]; h[ok ? 0 : 1]++; }
     });
     o.ctx.forEach(row => { const id = idOf(inv[row]); if (kindOf(id) === 'open' && make('open').cols.Supplier[id - SPEC.open.first] === GLD.NEW && String(o.table.cols['G/L Account'][row]) === make('open').truth[id - SPEC.open.first]) out.fresh[2]++; });
+    const asked = new Set(o.query.map(row => idOf(inv[row]))); out.twice = o.ctx.filter(row => asked.has(idOf(inv[row]))).length;
     out.hist = Object.keys(hist).sort((a, b) => a - b).map(c => `${c}:${hist[c].join('/')}`).join(',');
     if (o.columns && o.columns.length) { const sum = {}; o.columns.forEach(l => l.forEach(([c, s]) => { sum[c] = (sum[c] || 0) + s / o.columns.length; })); out.top = Object.entries(sum).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, s]) => [c, +s.toFixed(2)]); }
     return out;
