@@ -215,8 +215,9 @@
       const ctext = m => typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map(x => x.text || '').join(' ') : '';
       const sys = msgs.filter(m => m.role === 'system').map(ctext).join('\n'); const last = msgs[msgs.length - 1]; const userQ = msgs.filter(m => m.role === 'user').map(ctext).pop() || '';
       let message; let finish = 'stop';
-      const tools = body.tools || [];
-      if (tools.length && last.role === 'user' && FakeLLM.toolCalls) { const calls = FakeLLM.toolCalls(userQ, tools); if (calls) { message = { role: 'assistant', content: null, tool_calls: calls }; finish = 'tool_calls'; } }
+      const tools = body.tools || []; const plan = tools.length ? FakeLLM.agent.turn(msgs.map(m => Object.assign({}, m, { content: ctext(m) })), tools) : null; // tools of a data service: planned over several turns
+      if (plan) { message = Object.assign({ role: 'assistant', content: plan.calls ? null : plan.text }, plan.calls ? { tool_calls: plan.calls } : {}); if (plan.calls) finish = 'tool_calls'; }
+      if (!message && tools.length && last.role === 'user' && FakeLLM.toolCalls) { const calls = FakeLLM.toolCalls(userQ, tools); if (calls) { message = { role: 'assistant', content: null, tool_calls: calls }; finish = 'tool_calls'; } }
       if (!message && last.role === 'tool') {
         // tool results so far; a tool that was not called yet and fits the question is called next with the results as input (an agent loop)
         const names = {}; msgs.forEach(m => (m.tool_calls || []).forEach(c => { names[c.id] = (c.function || {}).name; }));
@@ -230,7 +231,7 @@
       if (!message && media.length) { const seen = FakeLLM.media(media, userQ, mname); if (seen) message = { role: 'assistant', content: seen }; }
       if (!message) { const rg0 = AIC.rag(userQ, sys); if (rg0) message = { role: 'assistant', content: rg0 }; }
       if (!message) message = { role: 'assistant', content: FakeLLM.reply(userQ, { model: mname, system: sys, history: msgs.slice(0, -1).filter(m => m.role !== 'system') }).text };
-      const pt = Math.max(1, Math.round(J(msgs).length / 4)); const ct = Math.max(1, Math.round(String(message.content || '').length / 4));
+      const pt = Math.max(1, Math.round((J(msgs).length + (tools.length ? J(tools).length : 0)) / 4)); const ct = Math.max(1, Math.round(String(message.content || '').length / 4));
       if (window.PR) PR.emit('fm-chat', { rg, model: mname, tools: tools.length, toolCalls: !!message.tool_calls, media: media.map(x => FakeLLM.mediaOf(x)).map(x => (x.known ? x.known.id : x.kind)), q: userQ.slice(0, 200), via: AIC._via || 'api' });
       return [200, { id: 'chatcmpl-' + uid() + uid(), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mname, choices: [{ index: 0, message, finish_reason: finish }], usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct } }];
     }
@@ -776,7 +777,7 @@
     if (miss.length) return fail(400, 'Prompt Templating', `Missing value for the template variable(s): ${miss.join(', ')}`);
     let msgs = n.hist.map(m => ({ role: m.role, content: content(m.content) })).concat(n.tmpl.map(m => ({ role: m.role, content: o.fill(content(m.content), vals) })));
     const omedia = FakeLLM.mediaParts ? [...n.tmpl].reverse().filter(m => m.role === 'user').slice(0, 1).flatMap(m => FakeLLM.mediaParts(m.content)).map(x => x.url ? Object.assign(x, { url: o.fill(x.url, vals) }) : x) : [];
-    inter.templating = msgs.map(m => ({ role: m.role, content: m.content }));
+    const rawAll = n.hist.concat(n.tmpl); inter.templating = msgs.map((m, i) => { const { tool_calls, tool_call_id } = rawAll[i]; return Object.assign({ role: m.role, content: m.content }, tool_calls && { tool_calls }, tool_call_id && { tool_call_id }); });
     // input translation (SAP Document Translation): to English before the model
     const tin = n.tr && n.tr.in; const tout = n.tr && n.tr.out;
     if (tin && tin.target_language) { const src = tin.source_language || (o.detect ? o.detect(msgs.filter(m => m.role === 'user').map(m => m.content).join(' ')) : 'auto');
@@ -800,8 +801,10 @@
     const sys = msgs.filter((m, i) => m.role === 'system' && i !== li).map(m => m.content).join('\n');
     const prompt = li >= 0 ? msgs[li].content : ''; const history = msgs.filter((m, i) => i !== li && m.role !== 'system');
     const bad = FakeLLM.strictErrs(n.tools, n.rf && n.rf.json_schema, n.model); if (bad) return fail(400, 'LLM Module', bad);
-    let text; let calls = null; const rawAll = (n.hist || []).concat(n.tmpl || []); const lastRaw = rawAll[rawAll.length - 1] || {};
-    if (lastRaw.role === 'tool') { // an agent loop: the tool results are in; call a tool that is still missing, or answer from the results
+    let text; let calls = null; const lastRaw = rawAll[rawAll.length - 1] || {};
+    const plan = n.tools.length && prompt ? FakeLLM.agent.turn(msgs.map((m, i) => Object.assign({}, rawAll[i], { content: m.content })), n.tools) : null; // tools of a data service: planned over several turns
+    if (plan) { calls = plan.calls || null; if (!calls) text = n.rf && n.rf.type === 'json_schema' && FakeLLM.fromSchema ? J(FakeLLM.fromSchema(n.rf.json_schema.schema, plan.text, sys)) : plan.text; }
+    else if (lastRaw.role === 'tool') { // an agent loop: the tool results are in; call a tool that is still missing, or answer from the results
       const names = {}; rawAll.forEach(m => (m.tool_calls || []).forEach(c => { names[c.id] = (c.function || {}).name; }));
       const done = rawAll.filter(m => m.role === 'tool').map(m => ({ n: names[m.tool_call_id] || m.name || 'tool', r: content(m.content) }));
       const left = n.tools.filter(t => !done.some(d => d.n === (t.function || {}).name));
@@ -824,7 +827,8 @@
     if (mst && mst.method === 'pseudonymization' && calls) calls = calls.map(c => Object.assign({}, c, { function: Object.assign({}, c.function, { arguments: o.unmask((c.function || {}).arguments, mst) }) }));
     if (tout && tout.target_language && text && o.translateOut) { const r = o.translateOut(text, tout.target_language); text = r.text; inter.output_translation = { message: r.ok ? `Output of LLM is translated successfully to ${tout.target_language}.` : `Output kept in its language: no ${tout.target_language} translation for this text in the practice tenant.` }; }
     const msg = calls ? { role: 'assistant', content: '', tool_calls: calls.map(c => Object.assign({ id: `call_${uid()}${uid()}`.slice(0, 29), type: 'function' }, c)) } : { role: 'assistant', content: text };
-    const ptoks = Math.max(1, Math.round(J(msgs).length / 4)); const ctoks = Math.max(1, Math.round((text || '').length / 4));
+    // tokens: the definitions of the tools and the earlier calls count too
+    const ptoks = Math.max(1, Math.round((J(msgs).length + (n.tools.length ? J(n.tools).length + rawAll.reduce((s, m) => s + (m.tool_calls ? J(m.tool_calls).length : 0), 0) : 0)) / 4)); const ctoks = Math.max(1, Math.round((text || '').length / 4));
     const llm = { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mod ? mod.id : n.model, system_fingerprint: 'fp_' + uid(), choices: [{ index: 0, message: msg, finish_reason: finish }], usage: { completion_tokens: ctoks, prompt_tokens: ptoks, total_tokens: ptoks + ctoks } };
     inter.llm = llm;
     if (window.PR && !AIC._quiet) PR.emit('orch-api', { ...(extra || {}), tpl: n.ref ? refName(n.ref) : '', answer: String(text || '').slice(0, 600), calls: (calls || []).map(c => (c.function || {}).name), via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, gr: n.g ? AIC.groundEvt(n.g.filters, n.g.meta, chunks) : null, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });

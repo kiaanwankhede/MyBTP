@@ -525,6 +525,7 @@
         const readFileSync = p => { const a = abs(p); if (files[a] === undefined || !shipped(a)) throw enoent(place(a)); return files[a]; }; const readdirSync = p => { const a = abs(p).replace(/\/$/, '') + '/'; const names = new Set(Object.keys(files).filter(k => k.startsWith(a) && shipped(k)).map(k => k.slice(a.length).split('/')[0])); if (!names.size) throw enoent(place(a)); return [...names]; };
         const api = { readFileSync, readdirSync, existsSync: p => { const a = abs(p); return (files[a] !== undefined && shipped(a)) || Object.keys(files).some(k => k.startsWith(a + '/') && shipped(k)); } };
         return /promises/.test(name) ? { readFile: async p => readFileSync(p), readdir: async p => readdirSync(p) } : Object.assign(api, { promises: { readFile: async p => readFileSync(p), readdir: async p => readdirSync(p) } }); }
+      if (/^(node:)?buffer$/.test(name)) return { Buffer: BAS.Buffer };
       if (/^node:|^(path|util|crypto)$/.test(name)) return name.includes('crypto') ? { randomUUID: guid } : name.includes('path') ? { join: (...a) => a.join('/').replace(/\/+/g, '/'), resolve: (...a) => a.join('/').replace(/\/+/g, '/'), basename: p => String(p).split('/').pop(), extname: p => (/\.[^./]+$/.exec(p) || [''])[0] } : {};
       if (!installed[name]) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${place(from)}`), { code: 'MODULE_NOT_FOUND', hint: name });
       if (sdkMods[name]) return sdkMods[name];
@@ -542,7 +543,7 @@
         .replace(/^\s*export\s+default\s+/m, 'module.exports = ').replace(/^\s*export\s+(class|function|const|async)/gm, '$1');
       const consoleObj = { log: (...a) => srv.log(a.map(x => typeof x === 'string' ? x : JSON.stringify(x, null, 2)).join(' ')), error: (...a) => srv.log(a.map(x => x && x.message ? x.message : typeof x === 'string' ? x : JSON.stringify(x)).join(' ')), warn: (...a) => srv.log(a.join(' ')), info: (...a) => srv.log(a.join(' ')) };
       const proc = { env, cwd: () => root, argv: [] };
-      try { BAS.fileFn(['require', 'module', 'exports', 'console', 'process', 'cds', 'SELECT', 'INSERT', 'UPSERT', 'UPDATE', 'DELETE', '__filename', '__dirname', 'fetch'], code, place(f))(n => req(f, n), module, module.exports, consoleObj, proc, cds, CAP.ql.SELECT, CAP.ql.INSERT, CAP.ql.UPSERT, CAP.ql.UPDATE, CAP.ql.DELETE, f, f.replace(/\/[^/]*$/, ''), BAS.fetcher(srv.sp ? BAS.spOf(srv.sp) : { id: '', fs: {} })); }
+      try { BAS.fileFn(['require', 'module', 'exports', 'console', 'process', 'cds', 'SELECT', 'INSERT', 'UPSERT', 'UPDATE', 'DELETE', '__filename', '__dirname', 'fetch', 'Buffer'], code, place(f))(n => req(f, n), module, module.exports, consoleObj, proc, cds, CAP.ql.SELECT, CAP.ql.INSERT, CAP.ql.UPSERT, CAP.ql.UPDATE, CAP.ql.DELETE, f, f.replace(/\/[^/]*$/, ''), BAS.fetcher(srv.sp ? BAS.spOf(srv.sp) : { id: '', fs: {} }), BAS.Buffer); }
       catch (e) { throw placed(e, f, e instanceof SyntaxError ? BAS.syntaxAt(code) : null); }
       return module.exports;
     }

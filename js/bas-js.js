@@ -99,6 +99,7 @@
     const show = (v, level) => {
       if (v === null || v === undefined || (typeof v !== 'object' && typeof v !== 'function')) return typeof v === 'symbol' ? v.toString() : primitive(v);
       if (cx.seen.includes(v)) { cx.ref = v; return '[Circular *1]'; }
+      if (v instanceof BAS.Buffer) return `<Buffer${Array.from(v.subarray(0, 50), x => ' ' + x.toString(16).padStart(2, '0')).join('')}${v.length > 50 ? ` ... ${v.length - 50} more byte${v.length > 51 ? 's' : ''}` : ''}>`;
       let keys = Object.keys(v); let base = ''; let open = '{', close = '}'; let list = null; let own = null; // own: the entries that are not properties
       const inner = f => { cx.ind += 2; try { return f(); } finally { cx.ind -= 2; } };
       if (Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView))) {
@@ -149,6 +150,30 @@
       if (/^(['"`])/.test(v)) { const q = v[0]; const e = v.lastIndexOf(q); v = e > 0 ? v.slice(1, e) : v.slice(1); if (q === '"') v = v.replace(/\\n/g, '\n'); } else v = v.replace(/\s+#.*$/, ''); o[m[1]] = v; }); return o;
   }
 
+  /* ---------- Buffer: bytes with the encodings of Node.js ---------- */
+  const latin = u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return s; };
+  class Buffer extends Uint8Array {
+    static from(v, enc) {
+      if (typeof v === 'string') {
+        const e = String(enc || 'utf8').toLowerCase(); if (/^utf-?8$/.test(e)) return new Buffer(new TextEncoder().encode(v)); if (e === 'hex') return new Buffer((v.match(/^(?:[\da-f]{2})*/i)[0].match(/../g) || []).map(x => parseInt(x, 16)));
+        return new Buffer(Array.from(/^base64/.test(e) ? atob(v.replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z\d+/]/g, '')) : v, c => c.charCodeAt(0) & 255));
+      }
+      if (v == null || typeof v === 'number') throw Object.assign(new TypeError(`The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received ${v == null ? v : `type number (${v})`}`), { code: 'ERR_INVALID_ARG_TYPE' });
+      return v instanceof ArrayBuffer ? new Buffer(v) : new Buffer(Array.from(v.type === 'Buffer' && v.data ? v.data : v));
+    }
+    static alloc(n, fill) { const b = new Buffer(n); return fill === undefined ? b : typeof fill === 'string' ? b.map((x, i) => fill.charCodeAt(i % fill.length)) : b.fill(fill); }
+    static isBuffer(v) { return v instanceof Buffer; }
+    static byteLength(v, enc) { return typeof v === 'string' ? Buffer.from(v, enc).length : v.byteLength; }
+    static concat(list) { const out = new Buffer(list.reduce((n, b) => n + b.length, 0)); let at = 0; list.forEach(b => { out.set(b, at); at += b.length; }); return out; }
+    toString(enc, start, end) {
+      const u = this.subarray(start || 0, end === undefined ? this.length : end); const e = String(enc || 'utf8').toLowerCase(); if (/^utf-?8$/.test(e)) return new TextDecoder().decode(u);
+      if (e === 'hex') return Array.from(u, x => x.toString(16).padStart(2, '0')).join(''); if (e === 'base64') return btoa(latin(u)); return e === 'base64url' ? btoa(latin(u)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : latin(u);
+    }
+    equals(b) { return this.length === b.length && this.every((x, i) => x === b[i]); }
+    toJSON() { return { type: 'Buffer', data: Array.from(this) }; }
+  }
+  BAS.Buffer = Buffer;
+
   /* ---------- the SAP Cloud SDK for AI (stand-ins over MyBTP's SAP AI Core) ---------- */
   class ErrorWithCause extends Error { constructor(message, cause) { super(message); this.name = 'ErrorWithCause'; this.cause = cause; withFrame(this, 'OpenApiRequestBuilder.executeRaw (node_modules/@sap-cloud-sdk/openapi/dist/openapi-request-builder.js:85:19)', cause && `Caused by:\nAxiosError: Request failed with status code ${cause.status}`); this.stack = stackOf(this); } }
   function sdkOf(cx) {
@@ -167,8 +192,10 @@
       if (r.status >= 400) { const data = r.body; throw new ErrorWithCause(`Request failed with status code ${r.status}.`, { status: r.status, message: `Request failed with status code ${r.status}`, response: { status: r.status, data } }); }
       return r.body;
     };
+    // every request takes a moment, a chat request with tools the time that a model needs. Without it a loop of requests would leave the page no time for anything else, Ctrl+C included
+    const moment = tools => new Promise(r => cx.setTimeout(r, tools && tools.length ? 300 : 0));
     // the request builder of the SAP Cloud SDK: .execute() resolves with the body, .executeRaw() with the HTTP response
-    const RB = (method, path, body, headers, base, map) => ({ execute: async () => { const b = call(method, path, body, headers, base); return map ? map(b) : b; }, executeRaw: async () => { const b = call(method, path, body, headers, base); return { status: 200, data: b, headers: {} }; }, addCustomHeaders(h) { headers = Object.assign({}, headers, h); return this; }, skipCsrfTokenFetching() { return this; } });
+    const RB = (method, path, body, headers, base, map) => ({ execute: async () => { await moment(); const b = call(method, path, body, headers, base); return map ? map(b) : b; }, executeRaw: async () => { await moment(); const b = call(method, path, body, headers, base); return { status: 200, data: b, headers: {} }; }, addCustomHeaders(h) { headers = Object.assign({}, headers, h); return this; }, skipCsrfTokenFetching() { return this; } });
     const qs = q => { const e = Object.entries(q || {}).filter(([, v]) => v != null); return e.length ? '?' + e.map(([k, v]) => `${k}=${encodeURIComponent(Array.isArray(v) ? v.join(',') : v)}`).join('&') : ''; };
     const ai = {
       ScenarioApi: { scenarioQuery: (h) => RB('GET', '/lm/scenarios', null, h), scenarioGet: (id, h) => RB('GET', `/lm/scenarios/${id}`, null, h), scenarioQueryModels: (id, h) => RB('GET', `/lm/scenarios/${id}/models`, null, h) },
@@ -223,7 +250,7 @@
         }
         async chatCompletion(req = {}, requestConfig) {
           const b = this.body(req); if (b.messages) { b.config.modules.prompt_templating.prompt.template = [...b.config.modules.prompt_templating.prompt.template, ...b.messages]; delete b.messages; }
-          const rg = this.dep.resourceGroup || 'default'; const d = findDep(rg, 'orchestration', null, this.dep.deploymentId);
+          await moment(b.config.modules.prompt_templating.prompt.tools); const rg = this.dep.resourceGroup || 'default'; const d = findDep(rg, 'orchestration', null, this.dep.deploymentId);
           const k = keyOf(); const data = call('POST', '/completion', b, { 'AI-Resource-Group': rg }, `${k.serviceurls.AI_API_URL.replace(/\/$/, '')}/v2/inference/deployments/${d.id}/v2`);
           return respObj(data);
         }
@@ -239,13 +266,13 @@
     const fm = {
       AzureOpenAiChatClient: class AzureOpenAiChatClient {
         constructor(m) { this.m = typeof m === 'string' ? { modelName: m } : m || {}; }
-        async run(body) { const rg = this.m.resourceGroup || 'default'; const d = findDep(rg, 'foundation-models', this.m.modelName, this.m.deploymentId); const k = keyOf();
+        async run(body) { await moment((body || {}).tools); const rg = this.m.resourceGroup || 'default'; const d = findDep(rg, 'foundation-models', this.m.modelName, this.m.deploymentId); const k = keyOf();
           const data = call('POST', `/chat/completions?api-version=2024-10-21`, body, { 'AI-Resource-Group': rg }, `${k.serviceurls.AI_API_URL.replace(/\/$/, '')}/v2/inference/deployments/${d.id}`);
           return { data, getContent: (i = 0) => ((data.choices[i] || {}).message || {}).content, getFinishReason: (i = 0) => (data.choices[i] || {}).finish_reason, getTokenUsage: () => data.usage, getToolCalls: (i = 0) => ((data.choices[i] || {}).message || {}).tool_calls }; }
       },
       AzureOpenAiEmbeddingClient: class AzureOpenAiEmbeddingClient {
         constructor(m) { this.m = typeof m === 'string' ? { modelName: m } : m || {}; }
-        async run(body) { const rg = this.m.resourceGroup || 'default'; const d = findDep(rg, 'foundation-models', this.m.modelName, this.m.deploymentId); const k = keyOf();
+        async run(body) { await moment(); const rg = this.m.resourceGroup || 'default'; const d = findDep(rg, 'foundation-models', this.m.modelName, this.m.deploymentId); const k = keyOf();
           const data = call('POST', `/embeddings?api-version=2024-10-21`, body, { 'AI-Resource-Group': rg }, `${k.serviceurls.AI_API_URL.replace(/\/$/, '')}/v2/inference/deployments/${d.id}`);
           return { data, getEmbedding: (i = 0) => (data.data[i] || {}).embedding, getEmbeddings: () => data.data.map(x => x.embedding) }; }
       },
@@ -257,8 +284,8 @@
         constructor(o = {}) { this.o = typeof o === 'string' ? { modelName: o } : o; }
         dep() { return findDep(this.o.resourceGroup || 'default', 'foundation-models', this.o.modelName || 'sap-rpt-1-small', this.o.deploymentId); }
         base() { const k = keyOf(); return `${k.serviceurls.AI_API_URL.replace(/\/$/, '')}/v2/inference/deployments/${this.dep().id}`; }
-        async predictWithoutSchema(data) { return call('POST', '/predict', data, { 'AI-Resource-Group': this.o.resourceGroup || 'default' }, this.base()); }
-        async predictWithSchema(schema, data) { const ds = {}; (schema || []).forEach(c => { ds[c.name] = { dtype: c.dtype }; }); return call('POST', '/predict', Object.assign({}, data, { data_schema: ds }), { 'AI-Resource-Group': this.o.resourceGroup || 'default' }, this.base()); }
+        async predictWithoutSchema(data) { await moment(); return call('POST', '/predict', data, { 'AI-Resource-Group': this.o.resourceGroup || 'default' }, this.base()); }
+        async predictWithSchema(schema, data) { await moment(); const ds = {}; (schema || []).forEach(c => { ds[c.name] = { dtype: c.dtype }; }); return call('POST', '/predict', Object.assign({}, data, { data_schema: ds }), { 'AI-Resource-Group': this.o.resourceGroup || 'default' }, this.base()); }
         async predictParquet(o = {}) { if (!o.file || typeof o.file.arrayBuffer !== 'function') throw new TypeError('predictParquet: file must be a Blob or File with the parquet content');
           const k = keyOf(); const url = this.base() + '/predict_parquet'; const b64 = await b64of(o.file);
           const body = { __multipart: [{ name: 'file', file: { name: o.file.name || 'data.parquet', type: o.file.type || 'application/vnd.apache.parquet', b64 } }, { name: 'prediction_config', value: J(o.prediction_config || {}) }].concat(o.index_column ? [{ name: 'index_column', value: o.index_column }] : []).concat(o.parse_data_types != null ? [{ name: 'parse_data_types', value: String(o.parse_data_types) }] : []) };
@@ -272,11 +299,11 @@
   /* ---------- fetch ---------- */
   const STATUS = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 302: 'Found', 304: 'Not Modified', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 413: 'Payload Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Entity', 429: 'Too Many Requests', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout' };
   const b64Of = u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
-  // busy() tells the program that a request is on its way and returns the function for its end
-  BAS.fetcher = (sp, busy) => async (input, init) => {
+  // busy() tells the program that a request is on its way and returns the function for its end; agent is the name that the runtime sends
+  BAS.fetcher = (sp, busy, agent) => async (input, init) => {
     const rq = input && typeof input === 'object' && !(input instanceof URL) && input.url ? input : null; const o = init || {}; const url = String(rq ? rq.url : input);
     let host; try { host = new URL(url); } catch (e) { throw Object.assign(new TypeError(`Failed to parse URL from ${url}`), { cause: Object.assign(new TypeError('Invalid URL'), { code: 'ERR_INVALID_URL', input: url }) }); }
-    const method = String(o.method || (rq && rq.method) || 'GET').toUpperCase(); const h = new Headers(o.headers || (rq && rq.headers) || {}); const type = t => { if (!h.has('content-type')) h.set('content-type', t); };
+    const method = String(o.method || (rq && rq.method) || 'GET').toUpperCase(); const h = new Headers(o.headers || (rq && rq.headers) || {}); const type = t => { if (!h.has('content-type')) h.set('content-type', t); }; if (!h.has('user-agent')) h.set('user-agent', agent || 'node');
     let body = o.body === undefined && rq && !/^(?:GET|HEAD)$/.test(method) ? await rq.text() : o.body; if (body == null) body = null; else if (/^(?:GET|HEAD)$/.test(method)) throw new TypeError('Request with GET/HEAD method cannot have body.');
     if (body instanceof URLSearchParams) { type('application/x-www-form-urlencoded;charset=UTF-8'); body = body.toString(); }
     else if (body instanceof FormData) { const l = []; for (const [name, v] of body.entries()) l.push(typeof v === 'string' ? { name, value: v } : { name, file: { name: v.name || 'blob', type: v.type || 'application/octet-stream', b64: b64Of(new Uint8Array(await v.arrayBuffer())) } }); h.set('content-type', 'multipart/form-data; boundary=----formdata-undici-0' + Math.random().toString().slice(2, 13)); body = { __multipart: l }; }
@@ -296,7 +323,7 @@
   };
 
   /* ---------- the runtime: one per program run or notebook ---------- */
-  // cx = { sp, cwd, env, out(text), err(text), deno: bool, timers: Set }
+  // cx = { sp, cwd, env, out(text), err(text), deno: bool, timers: Map, dead: the program has ended or was stopped }
   function builtins(cx) {
     const P = p => FS.resolve(cx.cwd, String(p).replace(/^file:\/\//, ''));
     const enoent = (p, op) => Object.assign(new Error(`ENOENT: no such file or directory, ${op} '${p}'`), { code: 'ENOENT', errno: -2, syscall: op, path: p });
@@ -327,7 +354,7 @@
             BAS.RT[key] = { id: key, port: srv.port, root: cx.cwd, profile: 'node', handle }; (cx.servers = cx.servers || []).push(key); cx.timers.set('srv:' + srv.port, 's'); }
           if (window.PR) PR.emit('node-listen', { port: srv.port, cwd: cx.cwd, cf: !!cx.onListen }); if (done) Promise.resolve().then(done); return srv; },
         close: f => { const key = `${cx.sp.id}:${srv.port}`; if (BAS.RT[key] && BAS.RT[key].handle) delete BAS.RT[key]; cx.timers.delete('srv:' + srv.port); srv.listening = false; if (f) f(); return srv; } }; return srv; } };
-    return { http, 'node:http': http, 'fs/promises': fsp, fs, path, dotenv, 'dotenv/config': (dotenv.config({ quiet: true }), dotenv), util, process: cx.process, os: { EOL: '\n', platform: () => 'linux', homedir: () => HOME, tmpdir: () => '/tmp' }, events: { EventEmitter: class EventEmitter { on() { return this; } emit() { return false; } } } };
+    return { http, 'node:http': http, buffer: { Buffer }, 'fs/promises': fsp, fs, path, dotenv, 'dotenv/config': (dotenv.config({ quiet: true }), dotenv), util, process: cx.process, os: { EOL: '\n', platform: () => 'linux', homedir: () => HOME, tmpdir: () => '/tmp' }, events: { EventEmitter: class EventEmitter { on() { return this; } emit() { return false; } } } };
   }
   function makeCx(sp, cwd, io, deno) {
     const cx = { sp, cwd, out: io.out, err: io.err, deno, timers: new Map(), cache: {}, env: { HOME, USER: 'user', PATH: '/usr/local/bin:/usr/bin:/bin', SHELL: '/bin/bash', NODE_ENV: undefined } };
@@ -336,15 +363,17 @@
     cx.process = { env: cx.env, argv: ['/usr/local/bin/node'], cwd: () => cx.cwd, chdir: d => { cx.cwd = FS.resolve(cx.cwd, d); }, platform: 'linux', version: NODEV, versions: { node: NODEV.slice(1) }, exit: c => { throw Object.assign(new Error('process.exit'), { exitCode: c || 0 }); }, exitCode: 0,
       stdout: { write: s => { cx.out(String(s).replace(/\n$/, '')); return true; } }, stderr: { write: s => { cx.err(String(s).replace(/\n$/, '')); return true; } }, on: () => cx.process, nextTick: (f, ...a) => Promise.resolve().then(() => f(...a)), hrtime: Object.assign(() => [0, 0], { bigint: () => BigInt(Math.round(performance.now() * 1e6)) }) };
     cx.console = { log: (...a) => cx.out(fmt(a)), info: (...a) => cx.out(fmt(a)), debug: (...a) => cx.out(fmt(a)), warn: (...a) => cx.err(fmt(a)), error: (...a) => cx.err(fmt(a)), dir: (v, o) => cx.out(inspect(v, o)), table: (v, only) => cx.out(table(v, only)), time: () => {}, timeEnd: () => {}, group: () => {}, groupEnd: () => {}, assert: (c, ...a) => { if (!c) cx.err('Assertion failed' + (a.length ? ': ' + fmt(a) : '')); } };
-    // timers the program starts keep it alive, as in Node.js
-    cx.setTimeout = (f, ms, ...a) => { const id = setTimeout(() => { cx.timers.delete(id); try { f(...a); } catch (e) { cx.fail(e); } }, ms); cx.timers.set(id, 't'); return id; };
+    // timers the program starts keep it alive, as in Node.js. After its end nothing of it goes on: no timer fires any more, and no request comes back
+    const never = new Promise(() => {}); const live = p => p.then(v => (cx.dead ? never : v), e => (cx.dead ? never : Promise.reject(e)));
+    cx.end = () => { cx.dead = true; (cx.servers || []).forEach(k => { delete BAS.RT[k]; }); cx.timers.forEach((k, id) => { clearTimeout(id); clearInterval(id); }); cx.timers.clear(); };
+    cx.setTimeout = (f, ms, ...a) => { if (cx.dead) return 0; const id = setTimeout(() => { cx.timers.delete(id); try { f(...a); } catch (e) { cx.fail(e); } }, ms); cx.timers.set(id, 't'); return id; };
     cx.clearTimeout = id => { clearTimeout(id); cx.timers.delete(id); };
-    cx.setInterval = (f, ms, ...a) => { const id = setInterval(() => { try { f(...a); } catch (e) { cx.fail(e); } }, Math.max(ms || 0, 10)); cx.timers.set(id, 'i'); return id; };
+    cx.setInterval = (f, ms, ...a) => { if (cx.dead) return 0; const id = setInterval(() => { try { f(...a); } catch (e) { cx.fail(e); } }, Math.max(ms || 0, 10)); cx.timers.set(id, 'i'); return id; };
     cx.clearInterval = id => { clearInterval(id); cx.timers.delete(id); };
     cx.fail = e => { cx.uncaught = cx.uncaught || { e }; };
     cx.top = v => { if (v && typeof v.then === 'function') v.then(undefined, cx.fail); return v; };
     // a request on its way keeps the program alive too, and so does the moment in which it reads the answer
-    let reqs = 0; cx.fetch = BAS.fetcher(sp, () => { const id = 'req:' + ++reqs; cx.timers.set(id, 'r'); return () => setTimeout(() => cx.timers.delete(id), 250); });
+    let reqs = 0; const request = BAS.fetcher(sp, () => { const id = 'req:' + ++reqs; cx.timers.set(id, 'r'); return () => setTimeout(() => cx.timers.delete(id), 250); }, deno ? `Deno/${DENOV}` : 'node'); cx.fetch = (...a) => (cx.dead ? never : live(request(...a)));
     cx.builtins = builtins(cx); cx.sdk = null;
     if (deno) cx.Deno = { version: { deno: DENOV, v8: '14.0.365.4', typescript: '5.9.2' }, cwd: () => cx.cwd, env: { get: k => cx.env[k], set: (k, v) => { cx.env[k] = v; }, toObject: () => Object.assign({}, cx.env) },
       readTextFile: async p => cx.builtins.fs.readFileSync(p), readTextFileSync: p => cx.builtins.fs.readFileSync(p), writeTextFile: async (p, d, o) => { const f = FS.resolve(cx.cwd, p); FS.write(sp, f, (o && o.append ? sp.fs[f] || '' : '') + d); }, writeTextFileSync: (p, d) => cx.builtins.fs.writeFileSync(p, d),
@@ -353,7 +382,7 @@
       readDir: async function* (p) { for (const [n, k] of FS.list(sp, FS.resolve(cx.cwd, p))) yield { name: n, isFile: k !== 'dir', isDirectory: k === 'dir' }; }, mkdir: async p => FS.mkdir(sp, FS.resolve(cx.cwd, p)), remove: async p => { delete sp.fs[FS.resolve(cx.cwd, p)]; }, exit: c => cx.process.exit(c), args: [] };
     return cx;
   }
-  const NODE_BUILTIN = /^((node:)?(fs|fs\/promises|path|util|process|os|events|http|assert|assert\/strict)|node:test)$/;
+  const NODE_BUILTIN = /^((node:)?(fs|fs\/promises|path|util|process|os|events|http|buffer|assert|assert\/strict)|node:test)$/;
   function requireFrom(cx, fromFile) {
     return name => {
       const n = String(name).replace(/^npm:/, '').replace(/^(@[^/]+\/[^@/]+|[^@/]+)@[^/]+/, '$1'); // npm:@sap-ai-sdk/orchestration@2 -> @sap-ai-sdk/orchestration
@@ -366,7 +395,7 @@
       const root = FS.projectOf(cx.sp, fromFile) || FS.projectOf(cx.sp, cx.cwd + '/x');
       const inst = root && BAS.installedOf(cx.sp, root)[pkg];
       if (!inst && !(cx.deno && (/^npm:/.test(name) || known.includes(pkg) || pkg === '@sap-cloud-sdk/resilience'))) { const e = new Error(cx.deno ? `Could not find a matching package for 'npm:${pkg}' in the node_modules directory. Ensure you have all your JSR and npm dependencies listed in your deno.json or package.json, then run \`deno install\`. Alternatively, turn on auto-install by specifying \`"nodeModulesDir": "auto"\` in your deno.json file, or import it with the npm: prefix.` : `Cannot find module '${name}'\nRequire stack:\n- ${fromFile}`); e.code = 'MODULE_NOT_FOUND'; throw e; }
-      if (BAS.nodeModules && BAS.nodeModules[pkg]) return BAS.nodeModules[pkg](cx); // @sap/cds and cds.test, see bas-test.js
+      if (BAS.nodeModules && BAS.nodeModules[pkg]) return BAS.nodeModules[pkg](cx, n); // @sap/cds and cds.test (bas-test.js), the MCP client (mcp-client.js)
       if (pkg === 'dotenv') return n === 'dotenv/config' ? cx.builtins['dotenv/config'] : cx.builtins.dotenv;
       if (known.includes(pkg)) { cx.sdk = cx.sdk || sdkOf(cx); return cx.sdk[pkg]; }
       if (pkg === 'xlsx') return xlsxOf();
@@ -403,8 +432,8 @@
     if (/\.json$/.test(f)) return JSON.parse(cx.sp.fs[f]);
     const module = { exports: {} }; cx.cache[f] = module;
     const code = watched(compile(cx.sp.fs[f], f));
-    const G = cx.globals || {}; const fn = BAS.fileFn(['__top', 'require', 'module', 'exports', '__filename', '__dirname', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', 'fetch', ...Object.keys(G)], code, f, true);
-    module.p = fn(cx.top, requireFrom(cx, f), module, module.exports, f, f.replace(/\/[^/]*$/, ''), cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, cx.fetch, ...Object.values(G));
+    const G = cx.globals || {}; const fn = BAS.fileFn(['__top', 'require', 'module', 'exports', '__filename', '__dirname', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', 'fetch', 'Buffer', ...Object.keys(G)], code, f, true);
+    module.p = fn(cx.top, requireFrom(cx, f), module, module.exports, f, f.replace(/\/[^/]*$/, ''), cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, cx.fetch, Buffer, ...Object.values(G));
     return module.exports;
   }
   const errText = (e, f, kind, files) => {
@@ -434,31 +463,34 @@
       if (kind === 'node' && BAS.runTests && a.includes('--test')) return BAS.runTests(sp, t, 'node', a.filter(x => x !== '--test'), io);
       // node -e 'code' and node -p 'expression'
       const ev = kind === 'node' ? a.findIndex(x => /^(-e|-p|-pe|--eval|--print)$/.test(x)) : -1;
-      if (ev >= 0) { const f = `${t.cwd}/[eval].js`; const show = /p/.test(a[ev].replace('--eval', '')); sp.fs[f] = show ? `console.log(eval(${JSON.stringify(a[ev + 1] || '')}))` : a[ev + 1] || ''; const done = io.fin; t.busy = { name: 'node', stop: () => { t.busy = null; done(false); } };
-        return BAS.nodeRun(sp, t.cwd, f, { out: io.out, err: io.errOut }).then(() => true, e => { if (e && e.exitCode !== undefined) return !e.exitCode; io.errOut(errText(e, '[eval]', kind, sp.fs)); return false; }).then(ok => { delete sp.fs[f]; if (!t.busy) return; t.busy = null; done(ok); }); }
+      if (ev >= 0) { const f = `${t.cwd}/[eval].js`; const show = /p/.test(a[ev].replace('--eval', '')); sp.fs[f] = show ? `console.log(eval(${JSON.stringify(a[ev + 1] || '')}))` : a[ev + 1] || ''; const done = io.fin; let run; t.busy = { name: 'node', stop: () => { if (run) run.end(); t.busy = null; done(false); } };
+        return BAS.nodeRun(sp, t.cwd, f, { out: io.out, err: io.errOut }, cx => { run = cx; }).then(() => true, e => { if (e && e.exitCode !== undefined) return !e.exitCode; io.errOut(errText(e, '[eval]', kind, sp.fs)); return false; }).then(ok => { delete sp.fs[f]; if (!t.busy) return; t.busy = null; done(ok); }); }
       // options stand in front of the file; some take the next word as their value
       const opts = []; let i0 = 0; while (i0 < a.length && /^-./.test(a[i0])) { const [name, v] = [a[i0].split('=')[0], a[i0].includes('=') ? a[i0].replace(/^[^=]*=/, '') : null]; const takes = v === null && /^(-r|--require|--import|--loader|--env-file|--env-file-if-exists|-C|--conditions|--config|-c)$/.test(name); opts.push([name, takes ? a[i0 + 1] : v]); i0 += takes ? 2 : 1; }
       const args = a.slice(i0); const file = args[0]; if (kind === 'node' && BAS.runTests && file && /['"]node:test['"]/.test(sp.fs[FS.resolve(t.cwd, file)] || '')) return BAS.runTests(sp, t, 'node', [file], io); // a file with node:test runs its tests
       if (!file) { io.out(kind === 'node' ? `Welcome to Node.js ${NODEV}.\nThe interactive REPL is not available in this practice dev space: run a file with node <file>.js.` : `tsx: run a TypeScript file: npx tsx <file>.ts`); return io.fin(); }
-      const f = FS.resolve(t.cwd, file); const t0 = performance.now();
+      const f = FS.resolve(t.cwd, file);
       if (!FS.isFile(sp, f)) { io.errOut(kind === 'node' ? `node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '${f}'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js ${NODEV}` : kind === 'deno' ? `error: Module not found "file://${f}".` : `Error: Cannot find module '${f}'`); return io.fin(false); }
       if (kind === 'node' && /\.(ts|mts|cts)$/.test(f) && !opts.some(o => o[0] === '--experimental-strip-types')) { io.errOut(`node:internal/modules/esm/get_format:218\n  throw new ERR_UNKNOWN_FILE_EXTENSION(ext, filepath);\n        ^\n\nTypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension ".ts" for ${f}\n\nNode.js ${NODEV}\n\nRun TypeScript with npx tsx ${file}`); return io.fin(false); }
       if (!/^(node|deno)$/.test(kind)) { const root = FS.projectOf(sp, f); if (!(root && BAS.installedOf(sp, root)[kind])) io.out(`Need to install the following packages:\n${kind}@${kind === 'tsx' ? '4.20.6' : '10.9.2'}\nOk to proceed? (y) y\n`); }
-      const lines = []; let ok = true;
-      const cx = makeCx(sp, t.cwd, { out: s => { lines.push(s); io.out(s); }, err: s => { lines.push(s); io.errOut(s); } }, kind === 'deno');
+      const lines = []; let ok = true; let over = false; const say = to => s => { if (over) return; lines.push(s); to(s); };
+      const cx = makeCx(sp, t.cwd, { out: say(io.out), err: say(io.errOut) }, kind === 'deno');
       const rest = args.slice(1); cx.process.argv = [kind === 'deno' ? '/usr/bin/deno' : '/usr/local/bin/node', f, ...rest]; if (cx.Deno) cx.Deno.args = rest; // node file.js <arguments>
       for (const [name, v] of opts.filter(o => /^--env-file/.test(o[0]))) { const ef = FS.resolve(t.cwd, v || '.env'); if (FS.isFile(sp, ef)) Object.assign(cx.env, parseEnv(sp.fs[ef])); else if (!/if-exists/.test(name)) { io.errOut(kind === 'deno' ? `Warning The environment file "${v || '.env'}" was not found.` : `node: ${v}: not found`); if (kind !== 'deno') { t.last = 9; return io.fin(false); } } }
       Object.assign(cx.env, t.env || {}, t.cmdEnv || {}); // exported variables win over .env
-      let stopped = false; LIVE.add(cx); t.busy = { name: kind, stop: () => { stopped = true; LIVE.delete(cx); (cx.servers || []).forEach(k => { delete BAS.RT[k]; }); cx.timers.forEach((k, id) => { clearTimeout(id); clearInterval(id); }); cx.timers.clear(); t.busy = null; io.out('^C'); io.fin(false); } };
-      const finish = () => { LIVE.delete(cx); if (stopped) return; if (ok && cx.process.exitCode) { ok = false; t.last = cx.process.exitCode & 255; } t.busy = null; if (cx.wrote && BAS.refreshTree) BAS.refreshTree(sp); save(); emit(); io.fin(ok); };
-      const emit = () => { if (window.PR) PR.emit('js-run', { file: f, how: kind, code: (sp.fs[f] || '').slice(0, 3000), ok, out: lines.join('\n').slice(0, 1500) }); };
-      const failed = e => { if (e && e.exitCode != null) ok = !e.exitCode; else { ok = false; io.errOut(errText(e, f, kind, sp.fs)); } if (!ok) t.last = (e && e.exitCode) & 255 || 1; finish(); };
+      // stopped: Ctrl+C or the time limit
+      const finish = stopped => { if (over) return; over = true; clearTimeout(limit); LIVE.delete(cx); cx.end(); t.busy = null; if (stopped) { ok = false; t.last = stopped; } else if (ok && cx.process.exitCode) { ok = false; t.last = cx.process.exitCode & 255; } if (cx.wrote && BAS.refreshTree) BAS.refreshTree(sp); save(); emit(!!stopped); io.fin(ok); };
+      const emit = stopped => { if (window.PR) PR.emit('js-run', { file: f, how: kind, code: (sp.fs[f] || '').slice(0, 3000), ok, stopped, out: lines.join('\n').slice(0, 1500) }); };
+      LIVE.add(cx); t.busy = { name: kind, stop: () => { io.out('^C'); finish(130); } };
+      // an endless loop must not go on unseen: a program that serves no port ends after two minutes
+      const limit = setTimeout(() => { if (over || [...cx.timers.values()].includes('s')) return; io.errOut('Terminated: MyBTP stops a program after two minutes. In your own terminal it goes on until you press Ctrl+C.'); finish(143); }, 120000);
+      const failed = e => { if (over) return; if (e && e.exitCode != null) ok = !e.exitCode; else { ok = false; io.errOut(errText(e, f, kind, sp.fs)); } if (!ok) t.last = (e && e.exitCode) & 255 || 1; finish(); };
       sucrase().then(() => {
         try { loadFile(cx, f); } catch (e) { return failed(e); }
         Promise.resolve(cx.cache[f] && cx.cache[f].p).then(() => setTimeout(wait, 20), failed);
       }, e => { ok = false; io.errOut(e.message); finish(); });
-      // the program ends when its main code is done and no timer is left (a cap of two minutes keeps the terminal usable)
-      const wait = () => { if (stopped) return; if (cx.uncaught) return failed(cx.uncaught.e); if (!cx.timers.size || (performance.now() - t0 > 120000 && ![...cx.timers.values()].includes('s'))) return finish(); setTimeout(wait, 100); };
+      // the program ends when its main code is done and no timer is left
+      const wait = () => { if (over) return; if (cx.uncaught) return failed(cx.uncaught.e); if (!cx.timers.size) return finish(); setTimeout(wait, 100); };
     };
   }
   // a Node.js app pushed with cf push: runs its start file with PORT and VCAP_SERVICES; resolves with the request handler
@@ -509,8 +541,8 @@
     const body = `let {${inNames.join(', ')}} = __G;\ntry {\n${code}\n;${outNames.map(x => `try { __G[${J(x)}] = ${x}; } catch (__e) {}`).join(' ')}\n} finally { ${inNames.map(x => `__G[${J(x)}] = ${x};`).join(' ')} }`;
     const cx = k.cx;
     try {
-      const fn = new AsyncFunctionCtor('__G', 'require', 'module', 'exports', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', 'fetch', '__filename', '__dirname', body);
-      await fn(k.G, requireFrom(cx, path), { exports: {} }, {}, cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, cx.fetch, path, dir);
+      const fn = new AsyncFunctionCtor('__G', 'require', 'module', 'exports', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', 'fetch', 'Buffer', '__filename', '__dirname', body);
+      await fn(k.G, requireFrom(cx, path), { exports: {} }, {}, cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, cx.fetch, Buffer, path, dir);
       // let timers of the cell finish (polling loops), at most two minutes
       const t0 = performance.now(); while (cx.timers.size && performance.now() - t0 < 120000) await new Promise(r => setTimeout(r, 100));
       if (cx.uncaught) { const { e } = cx.uncaught; cx.uncaught = null; throw e; }

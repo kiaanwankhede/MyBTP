@@ -347,10 +347,11 @@
     '@cap-js/agents': { v: '0.9.8', d: 'CAP-level agents: turn CDS services into agents with @agent', deps: { zod: '^4.0.0', marked: '^18', langchain: '^1.5.0', deepagents: '^1.10.0', '@a2a-js/sdk': '^0.3.12', '@cap-js/mcp': '^1.5', '@langchain/core': '^1', '@langchain/openai': '^1.5.13', '@cap-js/attachments': '>=3', '@langchain/anthropic': '^1.5.1', '@langchain/langgraph': '^1', '@sap-ai-sdk/langchain': '^2.13.0', '@langchain/mcp-adapters': '^1.1.3', '@sap-ai-sdk/orchestration': '^2.11.0', '@sap-cloud-sdk/http-client': '^4.9.1', '@sap-cloud-sdk/connectivity': '^4.7.0' } },
     '@cap-js/mcp': { v: '1.5.2', d: 'Model Context Protocol adapter for CAP', deps: { '@modelcontextprotocol/sdk': '^1.24.0', zod: '^4.0.0' } },
     '@sap/cds': { v: '9.4.1', d: 'SAP Cloud Application Programming Model - CDS for Node.js', deps: { '@sap/cds-compiler': '^6', '@sap/cds-fiori': '^2', express: '^4', js_yaml: '^4' } },
-    '@modelcontextprotocol/inspector': { v: '2.2.0', d: 'Model Context Protocol inspector', deps: { '@modelcontextprotocol/sdk': '^1.24.0', ink: '^6', react: '^19' } },
+    '@modelcontextprotocol/sdk': { v: '1.32.3', d: 'The Model Context Protocol for TypeScript: clients and servers', l: 'MIT', h: 'https://modelcontextprotocol.io', deps: { zod: '^3.25 || ^4.0', ajv: '^8.17.1', express: '^5.2.1', hono: '^4.11.4', jose: '^6.1.3', eventsource: '^3.0.2', 'cross-spawn': '^7.0.5', 'pkce-challenge': '^5.0.0' } },
+    '@modelcontextprotocol/inspector': { v: '2.2.0', d: 'Model Context Protocol inspector', l: 'MIT', h: 'https://modelcontextprotocol.io', deps: { '@modelcontextprotocol/sdk': '^1.24.0', ink: '^6', react: '^19' } },
   };
   BAS.npmInfo = (nm, field) => { const x = INFO[nm]; if (!x) return null; if (field === 'dependencies') return jsish(x.deps); if (field === 'version') return x.v; if (field) return '';
-    return `${nm}@${x.v} | Apache-2.0 | deps: ${Object.keys(x.deps).length} | versions: 12\n${x.d}\nhttps://cap.cloud.sap\n\ndependencies:\n${Object.entries(x.deps).map(([k, v]) => `${k}: ${v}`).join(' ')}\n\ndist-tags:\nlatest: ${x.v}`; };
+    return `${nm}@${x.v} | ${x.l || 'Apache-2.0'} | deps: ${Object.keys(x.deps).length} | versions: 12\n${x.d}\n${x.h || 'https://cap.cloud.sap'}\n\ndependencies:\n${Object.entries(x.deps).map(([k, v]) => `${k}: ${v}`).join(' ')}\n\ndist-tags:\nlatest: ${x.v}`; };
 
   /* ---------- export: an event for the exercises ---------- */
   const exp0 = BAS.extCmd.export;
