@@ -132,7 +132,7 @@ module.exports = class PayablesService extends cds.ApplicationService {
     // a short text instead of a table, because a language model will read it
     this.on('waiting', async () => {
       const rows = await SELECT.from(Invoices).where({ status: 'waiting' }).orderBy('createdAt')
-      const list = rows.map(r => \`\${r.invoiceNumber} of \${r.supplierName}, \${r.grossAmount} \${r.currency}: \${r.reason}\` +
+      const list = rows.map(r => \`\${r.invoiceNumber} of \${r.supplierName}, \${Number(r.grossAmount).toFixed(2)} \${r.currency}: \${r.reason}\` +
         (r.remark ? \` The supplier writes: "\${r.remark}"\` : ''))
       return { count: rows.length, list: list.join('\\n') }
     })
@@ -617,7 +617,7 @@ module.exports = class PayablesService extends cds.ApplicationService {
     // a short text instead of a table, because a language model will read it
     this.on('waiting', async () => {
       const rows = await SELECT.from(Invoices).where({ status: 'waiting' }).orderBy('createdAt')
-      const list = rows.map(r => \`\${r.invoiceNumber} of \${r.supplierName}, \${r.grossAmount} \${r.currency}: \${r.reason}\` +
+      const list = rows.map(r => \`\${r.invoiceNumber} of \${r.supplierName}, \${Number(r.grossAmount).toFixed(2)} \${r.currency}: \${r.reason}\` +
         (r.remark ? \` The supplier writes: "\${r.remark}"\` : ''))
       return { count: rows.length, list: list.join('\\n') }
     })
