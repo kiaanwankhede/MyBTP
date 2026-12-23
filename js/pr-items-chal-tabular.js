@@ -29,7 +29,7 @@
   };
 
   /* ---------- what happened ---------- */
-  const pct = v => `${(100 * v).toFixed(1)} %`; const running = (exec, f) => ((S.ai || {}).deployments || []).some(d => { const c = d.status === 'RUNNING' && d.rg === RG && ((S.ai || {}).configs || []).find(z => z.id === d.config); return !!c && c.exec === exec && f(c.params || {}); });
+  const pct = v => `${(100 * v).toFixed(1)} %`; const running = (exec, f) => ((S.ai || {}).deployments || []).some(d => { const c = d.status === 'RUNNING' && d.rg === RG && ((S.ai || {}).configs || []).find(z => z.id === d.config); return !!c && c.executable === exec && f(c.params || {}); });
   const asks = (x, task) => x.evs('rpt-predict').filter(e => e.gl && e.targets.includes(`${T}:${task}`));
   // tests with posted invoices: enough of them, and none in the context at the same time
   const N = 300; const exams = (x, f) => asks(x, 'classification').filter(e => (e.gl.n.posted || 0) >= N && !e.gl.twice && f(e)); const share = e => (e.gl.ok.posted || 0) / e.gl.n.posted; const honest = x => exams(x, e => !e.gl.leak);

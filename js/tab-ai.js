@@ -109,8 +109,9 @@
   const TASKS = { regression: ['mean', 'median', 'mode', 'quantiles', 'main', 'full'], classification: ['probas', 'preds', 'top_k'] }; const DECILES = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
   // the parts x_train, y_train and x_test (files) and request (text) of a multipart upload -> the same as the JSON body, or { e }
   function fromParts(parts) {
-    const part = n => parts.find(p => p.name === n); const out = {}; for (const n of ['x_train', 'y_train', 'x_test']) { const f = (part(n) || {}).file; if (!f) return { e: `The file ${n} is missing`, at: n }; const pq = /\.parquet$/i.test(f.name || ''); const rows = pq ? RPT.parquetRows(f.b64) : /\.csv$/i.test(f.name || '') || /csv|text\/plain/.test(f.type || '') ? HDL.csv(new TextDecoder().decode(Uint8Array.from(atob(f.b64), ch => ch.charCodeAt(0))), ',') : null;
-      if (!rows) return { e: pq ? `${n}: the practice model cannot read this parquet file, send CSV` : `${n}: send a CSV or parquet file`, st: pq ? 422 : 415, at: n }; const t = HDL.tableOf(rows); out[n] = t ? t.cols : {}; }
+    const part = n => parts.find(p => p.name === n); const out = {}; for (const n of ['x_train', 'y_train', 'x_test']) { const f = (part(n) || {}).file; if (!f) return { e: `The file ${n} is missing`, at: n }; let rows = null; if (/\.parquet$/i.test(f.name || '')) { try { rows = PARQUET.rowsOf(f.b64); } catch (e) { return { e: `${n}: ${e.message}`, at: n }; } }
+      else rows = /\.csv$/i.test(f.name || '') || /csv|text\/plain/.test(f.type || '') ? HDL.csv(new TextDecoder().decode(Uint8Array.from(atob(f.b64), ch => ch.charCodeAt(0))), ',') : null;
+      if (!rows) return { e: `${n}: send a CSV or parquet file`, st: 415, at: n }; const t = HDL.tableOf(rows); out[n] = t ? t.cols : {}; }
     const r = part('request'); if (!r) return { e: 'The text field request (JSON) is missing', at: 'request' }; try { Object.assign(out, JSON.parse(r.value)); } catch (e) { return { e: 'request is not valid JSON', at: 'request' }; } return out;
   }
   function tabpfn(d, c, body) {

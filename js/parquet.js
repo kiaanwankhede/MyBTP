@@ -3,7 +3,7 @@
    It reads data pages of version 1 and 2 with their dictionary pages, the encodings PLAIN, RLE and dictionary, files without
    compression or with Snappy, and the types text, number, decimal, date, time and timestamp. Other files get an error that says
    what to change. Used by /predict_parquet of the practice model (rpt.js).
-   PARQUET.read(bytes) -> { names, n, rows: [{ column: value }] } */
+   PARQUET.read(bytes) -> { names, n, rows: [{ column: value }] }; PARQUET.rowsOf(base64) -> rows */
 'use strict';
 (function () {
   const fail = m => { throw new Error(m); };
@@ -124,5 +124,7 @@
     const n = cols.length ? cols[0].length : 0; const rows = Array.from({ length: n }, (_, r) => { const o = {}; names.forEach((k, i) => { o[k] = cols[i][r]; }); return o; }); return { names, n, rows };
   }
 
-  window.PARQUET = { read, snappy };
+  // the rows of a file that came as base64 text, with or without the head of a data URL
+  const rowsOf = b64 => read(Uint8Array.from(atob(String(b64 || '').replace(/^data:[^,]*,/, '')), c => c.charCodeAt(0))).rows;
+  window.PARQUET = { read, rowsOf, snappy };
 })();

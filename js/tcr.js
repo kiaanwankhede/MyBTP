@@ -84,8 +84,8 @@
     const f = fileOf(dd, o.path, what); if (f.e) return f;
     const m = o.csnMetadata; const def = m.definition; const auto = def.definitionType === 'AUTO'; const key = [f.key, o.type, J(m)].join('|'); if (mem.has(key)) return Object.assign({ name: o.name }, mem.get(key));
     const csv = (auto && (def.autoConfig || {}).csvOptions) || {}; const pq = /\.parquet$/i.test(o.path);
-    const t = (o.type === 'PARQUET') === pq ? f.table({ delim: csv.delimiter, noHead: csv.columnListInFirstRow === false }) : null;
-    if (!t) return { why: 'type', e: `File path '${o.path}' could not be read as ${o.type} for ${what}${o.type === 'PARQUET' && pq ? " (the practice model reads only SAP's payment_transactions.parquet)" : ''}` };
+    let t = null, why = ''; try { if ((o.type === 'PARQUET') === pq) t = f.table({ delim: csv.delimiter, noHead: csv.columnListInFirstRow === false }); } catch (e) { why = `. ${e.message}`; }
+    if (!t) return { why: 'type', e: `File path '${o.path}' could not be read as ${o.type} for ${what}${why}` };
     let doc = def.document;
     if (def.definitionType === 'REFERENCE') { const r = fileOf(dd, def.documentReference.path, `the schema of ${what}`); if (r.e) return r; try { doc = JSON.parse(r.text()); } catch (e) { return { why: 'schema', e: `Schema of ${what}: ${def.documentReference.path} is not valid JSON` }; } }
     const all = auto ? derive(t) : described(doc, m.entityName); const wrong = text => ({ why: 'schema', e: `Schema of ${what}: ${text}` });

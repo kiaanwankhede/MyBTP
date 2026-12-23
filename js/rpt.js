@@ -97,7 +97,7 @@
     let pc; try { pc = typeof cfg.value === 'string' ? JSON.parse(cfg.value) : cfg.value; } catch (e) { return { e: 'prediction_config is not valid JSON' }; }
     if (pc && pc.prediction_config) { const whole = pc; pc = whole.prediction_config; if (whole.index_column && !get('index_column')) parts.push({ name: 'index_column', value: whole.index_column }); }
     if (!/\.parquet$/i.test(f.file.name || '') && !/parquet/.test(f.file.type || '')) return { e: `The file ${f.file.name || ''} is not a parquet file` };
-    let rows; try { rows = PARQUET.read(Uint8Array.from(atob(String(f.file.b64 || '').replace(/^data:[^,]*,/, '')), c => c.charCodeAt(0))).rows; } catch (e) { return { e: `Could not read ${f.file.name}. ${e.message}` }; }
+    let rows; try { rows = PARQUET.rowsOf(f.file.b64); } catch (e) { return { e: `Could not read ${f.file.name}. ${e.message}` }; }
     return { body: { prediction_config: pc, index_column: (get('index_column') || {}).value, parse_data_types: (get('parse_data_types') || {}).value, rows, _parquet: true } };
   }
 

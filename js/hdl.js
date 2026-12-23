@@ -145,7 +145,7 @@
   HDL.table = (i, path, o = {}) => {
     const f = i.files[path]; if (!f) return null; const key = [i.id, path, f.src || f.modified, o.delim, o.noHead].join('|'); if (mem.has(key)) return mem.get(key);
     const kind = /^gl:/.test(f.src || '') ? f.src.slice(3) : '';
-    const t = kind ? { names: GLD.COLS.slice(), cols: GLD.table(kind), n: GLD.size(kind) } : HDL.tableOf(f.src === 'cars' ? cars() : f.b64 ? RPT.parquetRows(f.b64) : f.text != null ? csv(f.text, o.delim || ',') : null, o.noHead);
+    const t = kind ? { names: GLD.COLS.slice(), cols: GLD.table(kind), n: GLD.size(kind) } : HDL.tableOf(f.src === 'cars' ? cars() : f.b64 ? (/\.parquet$/i.test(path) ? PARQUET.rowsOf(f.b64) : null) : f.text != null ? csv(f.text, o.delim || ',') : null, o.noHead);
     if (!t) return null;
     t.total = f.src === 'cars' ? TAB_CARS.total : t.n; if (mem.size > 6) mem.delete(mem.keys().next().value); mem.set(key, t); return t;
   };
