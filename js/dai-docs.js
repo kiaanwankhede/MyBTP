@@ -213,13 +213,14 @@
   }
   // read with generative AI: only then the texts of the schema decide about the value
   function byAI(d, x, li) {
-    if (x.ed || !DAI.premium()) return false; if (x.m) return x.m === 'ai';
+    if (x.ed || !DAI.premium()) return false; if (x.m) return x.m === 'ai' || x.m === 'il';
     const f = x.value === '' && fieldDef(d, x.fid, li != null); return !!f && f.setup === 'auto' && !(f.ext && d.type !== 'custom');
   }
   function whyDlg(d, x, li) {
     const f = fieldDef(d, x.fid, li != null); const sch = DAI.schema(d.schema); if (!f || !sch) return;
     // line items can be added and deleted, so the row of the page comes from the boxes
     let row = null; if (li != null) { const z = (d.res.lines[li] || []).find(y => y.box); const at = z ? DAI.blocksIn(d, z.box).map(i => d.blocks[i].li).find(i => i != null) : null; row = at == null ? li : at; }
+    if (x.m === 'il') { const e = DAI.learned(d, f, row); infoDlg('Why this value?', `<p style="margin-top:0"><b>${esc(x.label || x.name)}</b>${li != null ? `, line item ${li + 1}` : ''}, ${esc(d.name)}</p><p>${x.value === '' ? 'The field stays empty' : `Value: <b>${esc(x.value)}</b>${x.raw != null ? ` (on the page: ${esc(x.raw)})` : ''}`}. This comes from <b>instant learning</b>: the service follows the last confirmed document with the same layout${e ? `, <b>${esc(e.from)}</b>` : ''}.</p><p class="small muted">A help of this practice site, not a feature of SAP Document AI.</p>`, 'sm'); return; }
     const r = DAI.gen.run(d, f, row, sch.desc); const now2 = r.out ? r.out.value : '';
     infoDlg('Why this value?', `<p style="margin-top:0"><b>${esc(x.label || x.name)}</b>${li != null ? `, line item ${li + 1}` : ''}, ${esc(d.name)}</p>${now2 === x.value ? '' : `<ui5-message-strip design="Information" hide-close-button style="margin-bottom:.5rem">The schema has changed since this document was read (then: ${x.value === '' ? 'no value' : `<b>${esc(x.value)}</b>`}). Below you see the result with the present texts. Upload the document again to read it with them.</ui5-message-strip>`}${DAI.gen.explain(d, f, row, sch.desc)}`, 'wide');
   }
@@ -252,25 +253,27 @@
   function fieldDef(d, fid, line) { const v = DAI.ver(DAI.schema(d.schema), d.ver); return v && (line ? v.line : v.header).find(f => f.id === fid); }
   function addLine(d, st) { const v = DAI.ver(DAI.schema(d.schema), d.ver); st.draft.lines.push(v.line.filter(f => !d.fields || d.fields.includes(f.id)).map(f => ({ fid: f.id, name: f.name, label: f.label, type: f.type, value: '', conf: 0, box: null, cat: f.cat || '' }))); autosave(d); render(); }
   function startEdit(d) { const st = detState(d); st.edit = true; st.draft = clone(d.res); st.dirty = false; DAI.ui.editing = true; render(); }
-  function autosave(d) { const st = detState(d); st.dirty = true; if (S.dai.ui.autosave) { d.res = clone(st.draft); DAI.sampleChanged(d); save(); } }
-  function saveEdit(d, quiet) { const st = detState(d); d.res = clone(st.draft); d.edited = now(); DAI.sampleChanged(d); if (window.PR) PR.emit('dai-edit', { doc: d.id, type: d.type, schema: d.schema }); st.dirty = false; if (!quiet) { st.edit = false; DAI.ui.editing = false; } save(); if (!quiet) commit('Changes saved'); }
+  function autosave(d) { const st = detState(d); st.dirty = true; if (S.dai.ui.autosave) { keepFirst(d); d.res = clone(st.draft); DAI.sampleChanged(d); save(); } }
+  // the values of the service stay available (REST API: extractedValues=true) and show what a person corrected
+  const keepFirst = DAI.keepFirst = d => { if (!d.res0) d.res0 = clone(d.res); };
+  function saveEdit(d, quiet) { const st = detState(d); keepFirst(d); d.res = clone(st.draft); d.edited = now(); DAI.sampleChanged(d); if (window.PR) PR.emit('dai-edit', { doc: d.id, type: d.type, schema: d.schema }); st.dirty = false; if (!quiet) { st.edit = false; DAI.ui.editing = false; } save(); if (!quiet) commit('Changes saved'); }
   function cancelEdit(d, then) {
     const st = detState(d); const done = () => { st.edit = false; st.draft = null; DAI.ui.editing = false; if (then) then(); else render(); };
     if (st.dirty && !S.dai.ui.autosave) confirmDlg('Discard Changes', 'You have unsaved changes. Discard them?', done, 'Discard'); else done();
   }
+  // confirms a document with the values res (also used by the REST API); with instant learning it becomes the example for its layout.
+  // Returns the labels of the corrected fields that the next extractions read better
+  DAI.confirm = (d, res) => {
+    keepFirst(d); const learnt = DAI.learnFrom(d, res); d.res = clone(res); [...d.res.header, ...d.res.lines.flat()].forEach(x => { if (x.value !== '') x.conf = 1; });
+    d.status = 'CONFIRMED'; d.confirmed = now(); DAI.sampleChanged(d); return learnt;
+  };
   function confirmDoc(d) {
     const st = detState(d);
     form({ title: 'Confirm Extracted Values?', size: 'sm', html: `<p style="margin:0">Make sure that you've validated the extraction results against the document. You can't change the values after confirming them.</p>`, submit: 'Confirm',
       onSubmit: () => {
-        // instant learning (switched on with the configuration key enableInstantLearning): edited fields with setup type auto improve the next extractions of this schema
-        const before = d.res; const after = st.draft; const learnt = []; const on = DAI.learns();
-        if (on) { const sch = DAI.schema(d.schema); const ver = DAI.ver(sch, d.ver); const ls = DAI.store(); ls.learn = ls.learn || {}; const m = ls.learn[d.schema] = ls.learn[d.schema] || {};
-          const learnOne = (x, old, line) => { const f = (line ? ver.line : ver.header).find(z => z.id === x.fid); if (!f || f.setup !== 'auto' || !x.value) return; if (old && old.value === x.value && old.box === x.box) return; const idx = x.box ? DAI.blocksIn(d, x.box) : d.blocks.map((b, i) => i).filter(i => DAI.norm(d.blocks[i].t, f.type) === x.value); if (!idx.length) return; const k = d.blocks[idx[0]].k; if (k) { m[f.name + (line ? '#l' : '')] = k; learnt.push(f.label || f.name); } };
-          after.header.forEach(x => learnOne(x, before.header.find(o => o.fid === x.fid))); after.lines.forEach((l, i) => l.forEach(x => learnOne(x, (before.lines[i] || []).find(o => o.fid === x.fid), true))); }
-        after.header.forEach(x => { if (x.value !== '') x.conf = 1; }); after.lines.forEach(l => l.forEach(x => { if (x.value !== '') x.conf = 1; }));
-        d.res = clone(after); d.status = 'CONFIRMED'; d.confirmed = now(); DAI.sampleChanged(d); st.edit = false; st.draft = null; DAI.ui.editing = false;
-        const fixed = !on && DAI.premium() && [...after.header, ...after.lines.flat()].some(x => x.ed);
-        commit('Document confirmed' + (fixed ? '. Instant learning is off (configuration key enableInstantLearning), so your corrections count for this document only' : learnt.length ? `. Instant learning uses your corrections for: ${[...new Set(learnt)].slice(0, 4).join(', ')}${learnt.length > 4 ? '…' : ''}` : ''));
+        const after = st.draft; const learnt = DAI.confirm(d, after); st.edit = false; st.draft = null; DAI.ui.editing = false;
+        const fixed = !DAI.learns() && DAI.premium() && [...after.header, ...after.lines.flat()].some(x => x.ed);
+        commit('Document confirmed' + (fixed ? '. Instant learning is off (configuration key enableInstantLearning), so your corrections count for this document only' : learnt.length ? `. Instant learning uses your corrections for: ${learnt.slice(0, 4).join(', ')}${learnt.length > 4 ? '…' : ''}` : ''));
       } });
   }
   // Assign Field: after drawing a box on the page preview, or double-clicking a box in edit mode

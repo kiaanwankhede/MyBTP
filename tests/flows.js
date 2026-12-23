@@ -1569,7 +1569,7 @@ test('document ai: upload, extraction results, edit with a drawn box, confirm, d
   await h.expect(!await p.evaluate(() => DAI.learns()), 'instant learning is off at first'); await p.evaluate(() => { DOXAPI.inst(S.dai.inst).config.tenant = { enableInstantLearning: 'true' }; save(); }); await h.expect(await p.evaluate(() => DAI.learns()), 'instant learning is on');
   await p.locator('#daiEdit').click(); await h.wait(400); await p.locator('#daiConfirm').click(); await h.wait(400); await h.has("You can't change the values after confirming them", 'dlg'); await h.ok('Confirm'); await h.wait(500);
   s = await h.state(); d = s.dai.data[k].docs.find(x => x.name === 'acme-invoice.pdf'); await h.expect(d.status === 'CONFIRMED' && d.res.header.filter(x => x.value).every(x => x.conf === 1), 'confirmed with confidence 1');
-  await h.expect(s.dai.data[k].learn && Object.keys(s.dai.data[k].learn['sap-inv'] || {}).includes('discount'), 'instant learning remembered the corrected field');
+  const ex = Object.values(((s.dai.data[k].learn || {})['sap-inv'] || {})['@'] || {}); await h.expect(ex.length === 1 && ex[0].doc === d.id && ex[0].h.discount && ex[0].h.discount.s.length === 1, 'instant learning keeps the confirmed document as the example of its layout, with the place of the corrected field');
   const [tz] = await Promise.all([p.waitForEvent('download'), p.locator('#daiTrouble').click()]); await h.expect(/troubleshooting\.zip$/.test(tz.suggestedFilename()), 'troubleshooting zip');
   // delete from the list
   await h.go('#/document-ai/documents'); await h.wait(500); await p.locator('.dai-row', { hasText: 'acme-invoice.pdf' }).locator('ui5-checkbox').click(); await h.wait(300);

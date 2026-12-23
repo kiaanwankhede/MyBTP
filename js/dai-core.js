@@ -60,9 +60,15 @@
     return S.dai;
   };
   window.AFTER_LOAD = window.AFTER_LOAD || []; window.AFTER_LOAD.push(DAI.ensure);
-  // clients are created with the REST API (POST /clients); a new instance starts with the client "default" only
-  const seedClients = () => [{ id: 'default', name: 'Default' }, { id: 'c_00', name: 'test' }, { id: 'c_01', name: 'production' }];
-  DAI.clients = () => { const D = S.dai; return D.clients[D.inst] || (D.clients[D.inst] = seedClients()); };
+  // clients are created with the REST API (POST /clients); a new instance starts with the client "default" only, the one of AI-Dev has two more
+  const seedClients = id => [{ id: 'default', name: 'Default' }].concat(S.subaccounts.some(sa => sa.id === 'sa-ai' && (sa.insts || []).some(i => i.id === id && i.name === 'doc-ai')) ? [{ id: 'c_00', name: 'test' }, { id: 'c_01', name: 'production' }] : []);
+  DAI.clientsOf = id => { const D = DAI.ensure(); return D.clients[id] || (D.clients[id] = seedClients(id)); };
+  DAI.clients = () => DAI.clientsOf(S.dai.inst);
+  // runs fn for an instance and a client, whatever the screens show at the moment (the REST API, the timer that finishes documents)
+  DAI.at = (inst, client, fn) => {
+    const D = DAI.ensure(); const was = [D.sa, D.inst, D.client]; const sa = S.subaccounts.find(x => (x.insts || []).some(i => i.id === inst)); if (sa) D.sa = sa.id; D.inst = inst; D.client = client;
+    try { return fn(DAI.store()); } finally { [D.sa, D.inst, D.client] = was; }
+  };
   DAI.store = () => {
     const D = S.dai; const k = D.inst + '|' + D.client;
     if (!D.data[k]) { D.data[k] = { docs: [], schemas: [], templates: [], seq: 1 }; if (D.client === 'default') seedDocs(D.data[k]); }
@@ -75,7 +81,7 @@
   DAI.latest = s => s.versions[s.versions.length - 1];
   DAI.template = id => DAI.store().templates.find(t => t.id === id);
   DAI.doc = id => DAI.store().docs.find(d => d.id === id);
-  DAI.plan = () => { const c = DAI.access(); return c.inst ? c.inst.plan : 'blocks_of_100'; };
+  DAI.plan = () => { const i = S.subaccounts.flatMap(sa => sa.insts || []).find(x => x.id === S.dai.inst) || DAI.access().inst; return i ? i.plan : 'blocks_of_100'; };
   DAI.premium = () => ['premium_edition', 'embedded_edition', 'free'].includes(DAI.plan());
   // instant learning works only after its configuration key was set with the API (premium and embedded edition)
   DAI.learns = () => DAI.premium() && !!window.DOXAPI && DOXAPI.conf(S.dai.inst, S.dai.client, 'enableInstantLearning') === 'true';
@@ -325,9 +331,10 @@
   /* ---------- extraction ---------- */
   const bySlot = (doc, k, li) => doc.blocks.map((b, i) => i).filter(i => doc.blocks[i].k === k && (li != null ? doc.blocks[i].li === li : doc.blocks[i].li == null));
   DAI.blocksIn = (doc, rect) => doc.blocks.map((b, i) => i).filter(i => { const r = DAI.brect(doc.blocks[i]); return r[0] < rect[0] + rect[2] && r[0] + r[2] > rect[0] && r[1] < rect[1] + rect[3] && r[1] + r[3] > rect[1]; });
-  const textAt = (doc, idx) => idx.map(i => doc.blocks[i].t).join(' ').replace(/,$/, '');
+  const textAt = (doc, idx) => idx.map(i => doc.blocks[i].t).join(' ').replace(/,$/, ''); DAI.textAt = textAt;
   // a printed text as a value of its data type; order: day and month of 05/11/2026 as a template learned them, otherwise the month comes first. A text that is no date gives no value.
   const readAs = (text, type, order) => { if (type !== 'date') return DAI.norm(text, type); const r = DAI.gen.readings(text); const v = r ? (order === 'dmy' ? r.dmy || r.mdy : r.mdy || r.dmy) : DAI.norm(text, 'date'); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; };
+  DAI.readAs = readAs;
   /* ---------- what a template learns from a sample document: the place of each value that has a box, and the order of day and
      month if a printed date shows it (one of its numbers is greater than 12). all: every text under the box, for an address ---------- */
   DAI.knows = d => {
@@ -343,7 +350,7 @@
   const KEYF = /^(?:documentNumber|documentDate|senderName|receiverName|grossAmount|netAmount|currencyCode|purchaseOrderNumber|description|quantity|unitPrice|materialNumber)$/;
   DAI.extract = (d) => {
     const sch = DAI.schema(d.schema); const ver = DAI.ver(sch, d.ver); const tpl = d.tpl ? DAI.template(d.tpl) : null;
-    const prem = DAI.premium(); const learn = (DAI.learns() && (DAI.store().learn || {})[d.schema]) || {}; const only = d.fields ? new Set(d.fields) : null;
+    const prem = DAI.premium(); const il = DAI.learns(); const learn = (il && (DAI.store().learn || {})[d.schema]) || {}; const only = d.fields ? new Set(d.fields) : null;
     const boxOf = idx => idx.length ? union(idx.map(i => DAI.brect(d.blocks[i]))) : null; const textOf = idx => textAt(d, idx);
     const known = tpl ? (tpl.docs || []).map(a => a.k).filter(Boolean) : []; const dm = known.map(k => k.dm).filter(Boolean).pop() || '';
     // m: how the value was found (tpl template, fix fixed value, il instant learning, ml default extractor, ai generative AI); the same file always gives the same results
@@ -360,9 +367,7 @@
         } else { const k = known.filter(x => x.an[key]).pop(); if (k) idx = slots(k, key); else if (tpl && tpl.anchors && tpl.anchors[key]) idx = bySlot(d, tpl.anchors[key], li); }
         return idx.length ? { value: readAs(textOf(idx), f.type, dm), raw: textOf(idx), conf: sure ? 0.9 + r() * 0.09 : 0.54 + r() * 0.2, box: boxOf(idx), m: 'tpl' } : null;
       };
-      const viaAI = () => {
-        const lk = learn[f.name + (li != null ? '#l' : '')]; if (lk && f.setup === 'auto') { const idx = bySlot(d, lk, li); if (idx.length) return { value: readAs(textOf(idx), f.type), raw: textOf(idx), conf: 0.93 + r() * 0.06, box: boxOf(idx), m: 'il' }; }
-        if (f.setup !== 'auto') return null;
+      const viaModel = () => {
         if (f.ext && d.type !== 'custom') {
           const tv = li != null ? (d.truth.l[li] || {})[f.ext] : d.truth.h[f.ext];
           // now and then a less important value is overlooked
@@ -372,6 +377,16 @@
         }
         if (!prem) return null; // generative AI needs the premium or embedded edition
         const g = DAI.gen.field(d, f, li, sch.desc); return g ? { value: g.value, raw: g.raw, conf: g.conf, box: boxOf(g.idx), m: 'ai' } : null;
+      };
+      // instant learning (js/dai-learn.js): the last confirmed document with the same layout is the example. The confidence of a
+      // header field rises with every confirmation in this layout, the one of a line item does not
+      const viaAI = () => {
+        if (f.setup !== 'auto') return null; const a = viaModel(); const e = il ? DAI.learned(d, f, li) : null;
+        // what earlier versions of this site remembered: only a place, for all layouts
+        const lk = !e && learn[f.name + (li != null ? '#l' : '')]; if (typeof lk === 'string') { const idx = bySlot(d, lk, li); if (idx.length) return { value: readAs(textOf(idx), f.type), raw: textOf(idx), conf: 0.93 + r() * 0.06, box: boxOf(idx), m: 'il' }; }
+        if (!e) return a; const sure = Math.min(0.99, 0.82 + 0.06 * e.n + r() * 0.03);
+        if (a && a.value === e.value) return li == null && e.value !== '' ? Object.assign(a, { conf: Math.max(a.conf, sure) }) : a;
+        return { value: e.value, raw: e.raw, conf: li == null ? sure : a ? a.conf : conf(r), box: boxOf(e.idx), m: 'il' };
       };
       if (method === 'AI Only') return viaAI();
       if (method === 'Template Only') return viaTpl();
@@ -391,9 +406,11 @@
     if (o.tpl === 'auto') { const t = st.templates.find(t => t.status === 'ACTIVE' && t.schema === o.schema && (t.senders || []).includes(g.sender)); d.tpl = t ? t.id : ''; d.tplDetected = !!t; }
     st.docs.unshift(d); return d;
   };
+  DAI.finish = d => { if (d.fail) d.status = 'FAILED'; else { d.res = DAI.extract(d); d.status = 'DONE'; } d.done = new Date(Math.max(d.readyAt, Date.parse(d.created) || 0)).toISOString(); };
+  // every document is read with the schemas and the settings of its own instance and client
   DAI.tick = () => {
     if (!S.dai) return false; let changed = false;
-    Object.values(S.dai.data).forEach(st => st.docs.forEach(d => { if (d.status === 'PENDING' && Date.now() >= d.readyAt) { if (d.fail) d.status = 'FAILED'; else { d.res = DAI.extract(d); d.status = 'DONE'; } changed = true; } }));
+    Object.entries(S.dai.data).forEach(([k, st]) => { const due = st.docs.filter(d => d.status === 'PENDING' && Date.now() >= d.readyAt); if (!due.length) return; changed = true; const at = k.indexOf('|'); DAI.at(k.slice(0, at), k.slice(at + 1), () => due.forEach(DAI.finish)); });
     return changed;
   };
   setInterval(() => { if (!S || !S.dai) return; if (DAI.tick()) { save(); if (CTX && CTX.product === 'document-ai' && !document.querySelector('.overlay') && !DAI.ui.editing) render(); } }, 1000);
