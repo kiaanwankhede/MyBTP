@@ -1,242 +1,142 @@
-/* Tabular AI in SAP AI Core (phase 4 batch 5b):
-   - SAP HANA Cloud, data lake Files instances (S.hana.hdl): files, trusts, authorizations (subject patterns). HANA Cloud Central
-     shows them next to the databases (hana-hcc.js calls HDL.details / HDL.menu / HDL.manage).
-   - Context Registry /v2/admin/tcr: dataDestinations, tabularArtifacts, scenarioConfigurations (PUT, GET, DELETE; registered
-     asynchronously, the artifact is checked against the data lake: host, subject pattern of the resource group, file path, columns).
-   - tabular-orchestration deployments: POST /predict with modelName, scenarioConfigName, contextSelectionConfig (random, heuristic,
-     auto, none; numRows) and predictionConfig.targetColumns (topK); the context rows come from the registered CSV file.
-   - Prior Labs TabPFN (executable prior-labs): POST /predict with task_config, x_train, y_train, x_test -> { prediction: [...] }.
-   Predictions use the in-context stand-in of rpt.js. Sources: SAP tutorials ai-core-tabular-ai-orchestration and
-   ai-core-prior-labs-langgraph, SAP's TabularAI Bruno collection; status names, limits and error texts not shown there are guesses. */
+/* Tabular AI at runtime in SAP AI Core, on the deployment URL (POST /predict):
+   - scenario tabular-orchestration: picks context rows from the files of a scenario configuration (tcr.js) with a strategy (random,
+     heuristic, auto, none), adds the context rows of the request and asks a model of the SAP RPT family (rpt.js) for the open cells;
+   - executable prior-labs (TabPFN): the training rows come with the request (x_train, y_train, x_test) as JSON or as CSV files.
+   Nothing is stored. Sources: SAP Help "Generative AI hub" (API Specification, Prediction Examples, Troubleshooting, Prior Labs) and the
+   tutorials ai-core-tabular-ai-orchestration and ai-core-prior-labs-langgraph. How the heuristic strategy weighs a match is not
+   published: here a match counts more, the fewer rows it fits (see GUESSES.md). */
 'use strict';
 (function () {
-  const J = o => JSON.stringify(o);
   const err = (code, message) => [code, { error: { code: String(code), message } }];
   const emit = (e, d) => { if (window.PR) PR.emit(e, Object.assign({ via: (window.AIC && AIC._via) || 'api' }, d)); };
-  const LAND = 'prod-eu10.hanacloud.ondemand.com';
-  const CARS_PATH = '/github-pipeline/used-cars-1m.csv';
 
-  /* ================= data lake Files ================= */
-  const HDL = window.HDL = window.HDL || {};
-  HDL.ensure = () => {
-    if (typeof HC === 'undefined') return [];
-    const H0 = HC.ensure(); if (!H0.hdl) H0.hdl = [];
-    if (!H0.hdlSeeded) { H0.hdlSeeded = true; const sa = S.subaccounts.find(x => x.id === 'sa-ai');
-      if (sa) { const id = '5c1f7a2e-9d3b-4e8a-b6f0-' + '7e2d4c9a1b38';
-        H0.hdl.push({ id, kind: 'hdlf', name: 'genai-practice-hdl', desc: 'Data lake Files for Tabular AI practice (used-cars dataset)', sa: sa.id, space: 'dev', type: 'Data Lake, Files', state: 'Running', ver: '2026.28.0', storage: 1024, az: 'eu10-1',
-          created: new Date(Date.now() - 6 * 864e5).toISOString(), trusts: [{ alias: 'sap-cloud-root-ca', subject: 'CN=SAP Cloud Root CA, O=SAP SE, L=Walldorf, C=DE', added: new Date(Date.now() - 6 * 864e5).toISOString() }], auths: [],
-          files: { [CARS_PATH]: { size: 78949269, src: 'cars', modified: new Date(Date.now() - 6 * 864e5).toISOString() } } });
-        if (!sa.insts.some(i => i.id === id)) sa.insts.push({ id, name: 'genai-practice-hdl', svc: 'hana-cloud', plan: 'relational-data-lake', env: 'Other', space: '', status: 'Created', created: H0.hdl[0].created, keys: [], bindings: [] }); } }
-    return H0.hdl;
-  };
-  HDL.inst = id => HDL.ensure().find(i => i.id === id || i.name === id);
-  HDL.host = i => `${i.id}.files.hdl.${LAND}`;
-  HDL.byHost = h => HDL.ensure().find(i => HDL.host(i) === String(h || '').trim().toLowerCase());
-  // the client certificate of a resource group of SAP AI Core (subject format is MyBTP's guess)
-  HDL.subjectOf = rg => { const t = ((S.ai && S.ai.connections || [])[0] || {}).tenantId || 'b7c4e2f0-acme-learning'; return `CN=${rg}, OU=${t}, OU=SAP AI Core, O=SAP SE, L=Walldorf, C=DE`; };
-  const norm = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean).join(', ');
-  const glob = (pat, s) => new RegExp('^' + norm(pat).split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i').test(norm(s));
-  HDL.allowed = (i, rg) => (i.auths || []).find(a => glob(a.pattern, HDL.subjectOf(rg)) && (a.roles || []).some(r => r === 'user' || r === 'admin'));
-  HDL.csvHead = (i, p) => { const f = i.files[p]; if (!f) return null; if (f.src === 'cars') return window.TAB_CARS.cols; return String(f.text || '').split(/\r?\n/)[0].split(',').map(x => x.trim().replace(/^"|"$/g, '')); };
-  HDL.rows = (i, p) => { const f = i.files[p]; if (!f) return [];
-    if (f.src === 'cars') { const D = window.TAB_CARS; const dc = D.cols.map(c => D.dicts[c] || null); return D.rows.map(r => Object.fromEntries(D.cols.map((c, j) => [c, dc[j] ? dc[j][r[j]] : r[j]]))); }
-    const lines = String(f.text || '').split(/\r?\n/).filter(Boolean); const h = lines.shift().split(','); return lines.map(l => { const v = l.split(','); return Object.fromEntries(h.map((c, j) => [c.trim(), (v[j] || '').trim()])); }); };
-  const fmtSize = n => n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n > 1e3 ? (n / 1e3).toFixed(1) + ' KB' : n + ' B';
-
-  // HANA Cloud Central: details, menu and Manage Configuration of a data lake Files instance
-  const I = (n, c = '') => `<ui5-icon name="${n}" class="${c}"></ui5-icon>`;
-  const kvp = (k, v) => `<div class="hc-kv"><span>${esc(k)}:</span><b>${v}</b></div>`;
-  HDL.details = (i, tab, H, stHtml, tabBar) => {
-    const tabs = [['overview', 'Overview'], ['files', 'Files'], ['configuration', 'Configuration']]; if (!tabs.some(t => t[0] === tab)) tab = 'overview';
-    const files = Object.entries(i.files).sort((a, b) => a[0].localeCompare(b[0])); const used = files.reduce((a, [, f]) => a + (f.size || 0), 0);
-    let body;
-    if (tab === 'files') body = `<div class="hc-lt"><b>Files (${files.length})</b><span class="grow"></span><ui5-button id="hdlUpload" icon="upload" data-cb="${cb(() => upload(i))}">Upload Files</ui5-button></div>
-      <table class="is-tbl hc-tbl" id="hdlFiles"><tr><th>Path</th><th>Size</th><th>Last Modified</th><th></th></tr>${files.map(([p, f]) => `<tr><td class="mono">${I('document-text')} ${esc(p)}</td><td>${fmtSize(f.size || 0)}</td><td class="small">${fmtDate(f.modified)}</td><td class="is-act"><ui5-button design="Transparent" icon="delete" title="Delete" data-cb="${cb(() => confirmDlg('Delete File', `Delete ${esc(p)} from ${esc(i.name)}?`, () => { delete i.files[p]; commit('File deleted'); }))}"></ui5-button></td></tr>`).join('') || '<tr><td colspan="4" class="is-empty">No files yet.</td></tr>'}</table>
-      ${learn('Data lake Files stores files of any format in a hierarchical file system. Clients use the <b>Files REST API</b> (WebHDFS) with an <b>X.509 client certificate</b>: the certificate must be issued by a CA under <b>Trusts</b> and its subject must match an <b>Authorization</b> pattern.', 'docs')}`;
-    else if (tab === 'configuration') body = `<h4>Trusts</h4><table class="is-tbl hc-tbl" id="hdlTrusts"><tr><th>Alias</th><th>CA Certificate Subject</th><th>Added</th></tr>${(i.trusts || []).map(t => `<tr><td><b>${esc(t.alias)}</b></td><td class="mono small">${esc(t.subject)}</td><td class="small">${fmtDate(t.added)}</td></tr>`).join('') || '<tr><td colspan="3" class="is-empty">No trusts.</td></tr>'}</table>
-      <h4>Authorizations</h4><table class="is-tbl hc-tbl" id="hdlAuths"><tr><th>Pattern</th><th>Roles</th><th>Rank</th></tr>${(i.auths || []).map(a => `<tr><td class="mono small">${esc(a.pattern)}</td><td>${esc((a.roles || []).join(', '))}</td><td>${a.rank || 0}</td></tr>`).join('') || '<tr><td colspan="3" class="is-empty">No authorizations: no client can read or write files.</td></tr>'}</table>
-      ${learn('An <b>authorization</b> maps client certificate subjects to roles. The pattern may contain <b>*</b> as a wildcard, for example <span class="mono">CN=*, OU=SAP AI Core, O=SAP SE, L=Walldorf, C=DE</span>. Role <b>user</b> can read and write files; <b>admin</b> can also manage the file system. Change them with <b>Manage Configuration</b>.', 'docs')}`;
-    else body = `<div class="hc-tiles"><div class="hc-tile"><b>Storage</b><div class="hc-big">${(used / 1e9).toFixed(2)} <small>GB used of ${i.storage} GB</small></div><div class="hc-bar"><span style="width:${Math.max(1, used / 1e9 / i.storage * 100).toFixed(1)}%"></span></div></div><div class="hc-tile"><b>Files</b><div class="hc-big">${files.length} <small>file(s)</small></div></div><div class="hc-tile"><b>Authorizations</b><div class="hc-big">${(i.auths || []).length} <small>pattern(s)</small></div></div></div>
-      <div class="hc-grid3">${kvp('Type', 'SAP HANA Cloud, data lake Files')}${kvp('Instance ID', `${esc(i.id)} <ui5-button design="Transparent" icon="copy" data-cb="${cb(() => copy(i.id))}"></ui5-button>`)}${kvp('Files REST API Endpoint', `<span class="mono" id="hdlHost">${esc(HDL.host(i))}</span> <ui5-button design="Transparent" icon="copy" data-cb="${cb(() => copy(HDL.host(i)))}"></ui5-button>`)}${kvp('Created On', fmtDate(i.created))}${kvp('Availability Zone', esc(i.az))}${kvp('Description', esc(i.desc || '-'))}</div>
-      ${learn('SAP AI Core\'s <b>Context Registry</b> reads tabular data from here: a <b>data destination</b> names this host, a <b>tabular artifact</b> names a file path. Reads use the client certificate of the resource group, so its subject must be authorized in <b>Manage Configuration › Authorizations</b>.', 'docs')}`;
-    const acts = `<ui5-button design="Emphasized" id="hcManage" data-cb="${cb(() => HDL.manage(i))}">Manage Configuration</ui5-button><ui5-button design="Transparent" icon="copy" data-cb="${cb(() => copy(HDL.host(i)))}">Copy Files REST API Endpoint</ui5-button>`;
-    return `<div class="hc-right"><div class="hc-dh"><div><h2>${esc(i.name)}</h2><div class="muted">Data Lake, Files</div></div><span class="grow"></span><div class="hc-acts">${acts}</div><ui5-button design="Transparent" icon="decline" data-cb="${cb(() => go(H('instances')))}"></ui5-button></div>
-      <div class="hc-hdr"><div><span class="muted">State</span><div class="hc-state">${stHtml(i)}</div></div><div><span class="muted">Total Estimate</span><div class="hc-est">${(i.storage * 0.0006).toFixed(2)} CU/h</div></div><div>${kvp('Version', esc(i.ver))}${kvp('Storage', i.storage + ' GB')}</div><div>${kvp('Availability Zone', esc(i.az))}${kvp('Files', String(files.length))}</div></div>
-      ${tabBar ? tabBar(tabs, tab, k => go(H('instances', i.id, k)), 'hcTabs') : ''}<div class="hc-body">${body}</div></div>`;
-  };
-  HDL.menu = (el, i, H) => showMenu(el, [{ label: 'Manage Configuration', icon: 'action-settings', fn: () => HDL.manage(i) }, { label: 'Open Files', icon: 'open-folder', fn: () => go(H('instances', i.id, 'files')) }, { label: 'Copy Files REST API Endpoint', icon: 'copy', fn: () => copy(HDL.host(i)) }, { label: 'Copy Instance ID', icon: 'copy', fn: () => copy(i.id) }]);
-  function upload(i) {
-    const inp = document.createElement('input'); inp.type = 'file'; inp.id = 'hdlFileIn'; inp.style.display = 'none'; document.body.appendChild(inp);
-    inp.addEventListener('change', () => { const f = inp.files[0]; inp.remove(); if (!f) return; const rd = new FileReader();
-      rd.onload = () => form({ title: 'Upload Files', size: 'sm', intro: `Upload <b>${esc(f.name)}</b> (${fmtSize(f.size)}) to <b>${esc(i.name)}</b>.`, values: { dir: '/' },
-        fields: [{ name: 'dir', label: 'Target Directory', req: true, validate: x => !/^\//.test(x) ? 'Start with /' : '' }], submit: 'Upload',
-        onSubmit: v => { const p = (v.dir.replace(/\/+$/, '') + '/' + f.name).replace(/\/+/g, '/'); i.files[p] = { size: f.size, text: /\.(csv|txt|json)$/i.test(f.name) ? rd.result : undefined, modified: now() }; emit('hdl-upload', { inst: i.name, path: p }); commit('File uploaded'); } });
-      rd.readAsText(f); });
-    inp.click();
+  /* ================= context selection ================= */
+  const codes = new WeakMap(); // columns of the data, prepared for quick comparisons
+  const norm = v => String(v).trim().toLowerCase();
+  function coded(col, type) {
+    if (codes.has(col)) return codes.get(col); let o; const n = col.length;
+    const read = TCR.isNumber(type) ? TABM.num : type === 'cds.Date' || (type !== 'cds.Boolean' && TABM.typeOf(col.slice(0, 200)) === 'date') ? TABM.day : null;
+    if (read) { const x = new Float64Array(n); for (let r = 0; r < n; r++) { const v = col[r] == null ? null : read(col[r]); x[r] = v == null ? NaN : v; } o = { kind: read === TABM.num ? 'num' : 'date', x }; }
+    else { const dict = new Map(); const x = new Int32Array(n); for (let r = 0; r < n; r++) { if (col[r] == null) { x[r] = -2; continue; } const v = norm(col[r]); let c = dict.get(v); if (c === undefined) dict.set(v, c = dict.size); x[r] = c; } o = { kind: 'str', x, dict }; }
+    codes.set(col, o); return o;
   }
-  HDL.manage = i => {
-    const rows = (i.auths || []).map(a => Object.assign({}, a, { roles: (a.roles || []).slice() }));
-    const draw = () => `<div class="hdl-mc"><h4>Trusts</h4><p class="muted small">CA certificates whose client certificates may connect.</p>${(i.trusts || []).map(t => `<div class="hc-kv"><span>${esc(t.alias)}:</span><b class="mono small">${esc(t.subject)}</b></div>`).join('')}
-      <h4>Authorizations</h4><p class="muted small">Certificate subject patterns and their roles. * matches any text.</p><table class="ap-kv" id="hdlAuthTbl"><tr><th>Pattern</th><th>Roles</th><th></th></tr>${rows.map((a, k) => `<tr><td><input class="mono hdl-pat" data-k="${k}" value="${esc(a.pattern)}" placeholder="CN=*, OU=..., O=SAP SE, C=DE"></td><td><label><input type="checkbox" class="hdl-role" data-k="${k}" data-r="user" ${a.roles.includes('user') ? 'checked' : ''}> user</label> <label><input type="checkbox" class="hdl-role" data-k="${k}" data-r="admin" ${a.roles.includes('admin') ? 'checked' : ''}> admin</label></td><td><a class="ap-x hdl-x" data-k="${k}">✕</a></td></tr>`).join('')}</table>
-      <ui5-button id="hdlAddAuth" icon="add" design="Transparent">Add Authorization</ui5-button></div>`;
-    const dlg = document.createElement('ui5-dialog'); dlg.headerText = `Manage Configuration: ${i.name}`; dlg.className = 'hdl-dlg';
-    const paint = () => { dlg.querySelector('.hdl-body').innerHTML = draw(); wire(); };
-    const wire = () => {
-      dlg.querySelectorAll('.hdl-pat').forEach(x => x.addEventListener('input', () => { rows[+x.dataset.k].pattern = x.value; }));
-      dlg.querySelectorAll('.hdl-role').forEach(x => x.addEventListener('change', () => { const a = rows[+x.dataset.k]; a.roles = a.roles.filter(r => r !== x.dataset.r).concat(x.checked ? [x.dataset.r] : []); }));
-      dlg.querySelectorAll('.hdl-x').forEach(x => x.addEventListener('click', () => { rows.splice(+x.dataset.k, 1); paint(); }));
-      dlg.querySelector('#hdlAddAuth').addEventListener('click', () => { rows.push({ pattern: '', roles: ['user'], rank: 0 }); paint(); const ps = dlg.querySelectorAll('.hdl-pat'); ps[ps.length - 1] && ps[ps.length - 1].focus(); });
-    };
-    dlg.innerHTML = `<div class="hdl-body"></div><div class="hdl-err" style="color:var(--sapNegativeColor)"></div><div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" id="hdlSave">Save</ui5-button><ui5-button design="Transparent" id="hdlCancel">Cancel</ui5-button></div>`;
-    document.body.appendChild(dlg); paint();
-    dlg.querySelector('#hdlCancel').addEventListener('click', () => dlg.open = false);
-    dlg.querySelector('#hdlSave').addEventListener('click', () => {
-      const bad = rows.find(a => !norm(a.pattern) || !/^\s*[A-Za-z]+=/.test(a.pattern)); if (bad) { dlg.querySelector('.hdl-err').textContent = 'Each pattern is a certificate subject such as CN=..., OU=..., O=..., C=.... Empty patterns are not allowed.'; return; }
-      if (rows.some(a => !a.roles.length)) { dlg.querySelector('.hdl-err').textContent = 'Give each authorization at least one role.'; return; }
-      i.auths = rows.map(a => ({ pattern: norm(a.pattern), roles: a.roles, rank: a.rank || 0 })); emit('hdl-auth', { inst: i.name, patterns: i.auths.map(a => a.pattern) });
-      dlg.open = false; i.state = 'Updating'; commit('Updating configuration'); setTimeout(() => { i.state = 'Running'; commit(`${i.name} is running`); }, 2500);
-    });
-    dlg.addEventListener('close', () => dlg.remove()); dlg.open = true;
-  };
-
-  /* ================= Context Registry (/v2/admin/tcr) ================= */
-  const tcrSt = () => { S.ai.tcr = S.ai.tcr || { dd: [], ta: [], scm: [] }; return S.ai.tcr; };
-  const KIND = { dataDestinations: ['dd', 'Data destination'], tabularArtifacts: ['ta', 'Tabular artifact'], scenarioConfigurations: ['scm', 'Scenario configuration'] };
-  const NAME_RE = /^[a-z0-9]([a-z0-9-]{1,61}[a-z0-9])?$/;
-  // the asynchronous check of a registered object: PENDING for a few seconds, then its result
-  function check(kind, o, now) {
-    if (!now && Date.now() - new Date(o.created).getTime() < 2000) return { status: 'PENDING' };
-    const T = tcrSt();
-    if (kind === 'dd') { if (o.type !== 'HDL' || o.adapterType !== 'File') return { status: 'FAILED', code: 400, message: `Unsupported data destination type ${o.type}/${o.adapterType}: use type HDL with adapterType File` };
-      return HDL.byHost((o.config || {}).host) ? { status: 'READY' } : { status: 'FAILED', code: 400, message: `Data destination '${o.name}': host '${(o.config || {}).host}' is not reachable. Use the Files REST API endpoint of a data lake Files instance (SAP HANA Cloud Central › instance › Overview).` }; }
-    if (kind === 'ta') { const dd = T.dd.find(x => x.name === o.dataDestinationName && x.rg === o.rg); if (!dd) return { status: 'FAILED', code: 404, message: `Data destination '${o.dataDestinationName}' is not registered in resource group ${o.rg}` };
-      const i = HDL.byHost((dd.config || {}).host); if (!i) return { status: 'FAILED', code: 400, message: `Data destination '${dd.name}' is not ready` };
-      if (!HDL.allowed(i, o.rg)) return { status: 'FAILED', code: 401, message: `Access denied to file path '${o.path}' in HDL for tabular artifact '${o.name}'. The subject pattern for resource group (Subject DN: ${HDL.subjectOf(o.rg)}) may not be registered in HDL.` };
-      if (!i.files[o.path]) return { status: 'FAILED', code: 400, message: `File path '${o.path}' does not exist in HDL for tabular artifact '${o.name}'` };
-      if (String(o.type).toUpperCase() !== 'CSV') return { status: 'FAILED', code: 400, message: `Tabular artifact type ${o.type} is not supported: use CSV` };
-      const csn = o.csnMetadata || {}; const ent = (((csn.definition || {}).document || {}).definitions || {})[csn.entityName];
-      if (!ent || ent.kind !== 'entity') return { status: 'FAILED', code: 400, message: `csnMetadata: entity '${csn.entityName}' is not defined in definition.document.definitions` };
-      const head = HDL.csvHead(i, o.path); const els = Object.keys(ent.elements || {}); const miss = (csn.selectedColumns || els).filter(c => !head.includes(c));
-      if (miss.length) return { status: 'FAILED', code: 400, message: `Columns ${miss.map(J).join(', ')} of tabular artifact '${o.name}' are not in the header of ${o.path}. Header: ${head.join(', ')}` };
-      const und = (csn.selectedColumns || []).filter(c => !els.includes(c)); if (und.length) return { status: 'FAILED', code: 400, message: `selectedColumns ${und.map(J).join(', ')} have no element in entity ${csn.entityName}` };
-      return { status: 'REGISTERED' }; }
-    if (kind === 'scm') { const tas = (o.tabularArtifacts || []).map(a => T.ta.find(x => x.name === a.name && x.rg === o.rg));
-      if (!tas.length) return { status: 'FAILED', code: 400, message: 'tabularArtifacts: at least one tabular artifact is required' };
-      const k = tas.findIndex(x => !x); if (k >= 0) return { status: 'FAILED', code: 404, message: `Tabular artifact '${o.tabularArtifacts[k].name}' is not registered in resource group ${o.rg}` };
-      const bad = tas.map(x => [x, check('ta', x, now)]).find(([, r]) => r.status !== 'REGISTERED'); if (bad) return { status: bad[1].status === 'PENDING' ? 'PENDING' : 'FAILED', code: bad[1].code, message: bad[1].message && `Tabular artifact '${bad[0].name}': ${bad[1].message}` };
-      return { status: 'READY' }; }
+  // k different numbers of 0 to n - 1; the ones in skip (a Uint8Array) are left out
+  function draw(n, k, rnd, skip) { const a = []; for (let r = 0; r < n; r++) if (!skip || !skip[r]) a.push(r); k = Math.min(k, a.length); for (let i = 0; i < k; i++) { const j = i + Math.floor(rnd() * (a.length - i)); const t = a[i]; a[i] = a[j]; a[j] = t; } a.length = k; return a; }
+  // the rows most similar to one query row, best first. Each column that matches sets a bit; a rare match weighs more than a common one
+  function nearest(vals, cols, n, k, rnd, o) {
+    const mask = new Uint32Array(n); const w = cols.map((c, j) => {
+      const v = vals[j]; if (TABM.blank(v)) return 0; const bit = (1 << j) >>> 0; const x = c.x; let hits = 0;
+      if (c.kind === 'str') { const q = c.dict.get(norm(v)); if (q === undefined) return 0; for (let r = 0; r < n; r++) if (x[r] === q) { mask[r] |= bit; hits++; } }
+      else { const q = c.kind === 'num' ? TABM.num(v) : TABM.day(String(v)); if (q == null) return 0; const d = c.kind === 'num' ? Math.abs(q) * o.num : o.days; for (let r = 0; r < n; r++) if (Math.abs(x[r] - q) <= d) { mask[r] |= bit; hits++; } }
+      return hits ? Math.log(n / hits) + 0.01 : 0; });
+    const count = new Map(); for (let r = 0; r < n; r++) if (mask[r] && (!o.pool || o.pool[r])) count.set(mask[r], (count.get(mask[r]) || 0) + 1);
+    const weight = m => w.reduce((s, x, j) => s + (m & (1 << j) ? x : 0), 0); const best = [...count.keys()].map(m => [m, weight(m)]).sort((a, b) => b[1] - a[1]);
+    const lists = new Map(); let have = 0; for (const [m] of best) { if (have >= k) break; lists.set(m, []); have += count.get(m); }
+    for (let r = 0; r < n; r++) if (mask[r] && (!o.pool || o.pool[r])) { const l = lists.get(mask[r]); if (l) l.push(r); }
+    const out = []; lists.forEach(l => { const need = k - out.length; if (l.length <= need) l.forEach(r => out.push(r)); else draw(l.length, need, rnd).forEach(i => out.push(l[i])); }); return out;
   }
-  const out = (kind, o) => { const r = check(kind, o); const base = { name: o.name, status: r.status, createdAt: o.created };
-    if (kind === 'dd') Object.assign(base, { type: o.type, adapterType: o.adapterType, config: o.config });
-    if (kind === 'ta') Object.assign(base, { dataDestinationName: o.dataDestinationName, type: o.type, path: o.path, csnMetadata: o.csnMetadata });
-    if (kind === 'scm') Object.assign(base, { tabularArtifacts: o.tabularArtifacts });
-    return [r, base]; };
-  function tcr(method, seg, rg, body) {
-    const T = tcrSt(); const k = KIND[seg[0]]; if (!k) return err(404, `Unknown Context Registry resource ${seg[0] || ''}: use dataDestinations, tabularArtifacts or scenarioConfigurations`);
-    const [kind, label] = k; const list = T[kind]; const name = decodeURIComponent(seg[1] || '');
-    if (kind === 'ta' && name === 'cleanup' && method === 'POST') { const bad = list.filter(x => x.rg === rg && check('ta', x).status === 'FAILED'); T.ta = list.filter(x => !bad.includes(x)); save(); emit('tcr-delete', { kind, name: 'cleanup', rg }); return [200, { deleted: bad.map(x => x.name), message: `${bad.length} failed tabular artifact(s) removed` }]; }
-    if (!name) { if (method !== 'GET') return err(405, `Use PUT ${seg[0]}/<name>`); const mine = list.filter(x => x.rg === rg); return [200, { count: mine.length, resources: mine.map(o => out(kind, o)[1]) }]; }
-    const o = list.find(x => x.name === name && x.rg === rg);
-    if (method === 'GET') { if (!o) return err(404, `${label} '${name}' not found in resource group ${rg}`); const [r, b] = out(kind, o); emit('tcr-get', { kind, name, status: r.status, rg });
-      if (r.status === 'FAILED') return [r.code || 400, { error: { code: String(r.code || 400), message: r.message, requestId: guid() } }]; return [200, b]; }
-    if (method === 'DELETE') { if (!o) return err(404, `${label} '${name}' not found in resource group ${rg}`); const users = kind === 'dd' ? T.ta.filter(x => x.rg === rg && x.dataDestinationName === name) : kind === 'ta' ? T.scm.filter(x => x.rg === rg && (x.tabularArtifacts || []).some(a => a.name === name)) : [];
-      if (users.length) return err(409, `${label} '${name}' is used by ${users.map(x => x.name).join(', ')}: delete those first`);
-      T[kind] = list.filter(x => x !== o); save(); emit('tcr-delete', { kind, name, rg }); return [200, { name, message: `${label} deleted` }]; }
-    if (method !== 'PUT') return err(405, 'Method not allowed: use PUT, GET or DELETE');
-    if (!NAME_RE.test(name)) return err(400, `Invalid name '${name}': 3 to 63 lower-case letters, digits and hyphens`);
-    if (o) return err(409, `${label} '${name}' already exists in resource group ${rg}. Delete it first to register it again.`);
-    const b = body || {};
-    if (kind === 'dd' && (!b.type || !b.config || !b.config.host)) return err(400, 'Body: type, adapterType and config.host are required');
-    if (kind === 'ta' && (!b.dataDestinationName || !b.path || !b.csnMetadata)) return err(400, 'Body: dataDestinationName, type, path and csnMetadata are required');
-    if (kind === 'scm' && !Array.isArray(b.tabularArtifacts)) return err(400, 'Body: tabularArtifacts (a list of {"name": ...}) is required');
-    const rec = Object.assign({ name, rg, created: new Date().toISOString() }, b); list.push(rec); save();
-    emit('tcr-put', { kind, name, rg, host: kind === 'dd' ? b.config.host : '', path: b.path || '' });
-    return [202, { name }];
+  /* rows of the data for a request. src { cols, types, n }, feats: the columns to compare, q: the query table, rows: its rows with open cells */
+  function choose(strategy, src, n, q, rows, feats, cfg, index) {
+    const rnd = strategy === 'random' && cfg.deterministic ? TABM.rng(RPT.fnv([index || '', src.n, index ? src.cols[index][0] : ''].join('|'))) : Math.random; const N = src.n; n = Math.min(n, N);
+    if (strategy === 'random') return draw(N, n, rnd);
+    const ratio = cfg.methodRatio == null ? 0.67 : cfg.methodRatio; const want = Math.round(n * ratio); const taken = new Uint8Array(N); const out = [];
+    const o = { num: cfg.fuzzyNumPct == null ? 0.1 : cfg.fuzzyNumPct, days: cfg.fuzzyDateDays == null ? 30 : cfg.fuzzyDateDays, pool: null };
+    if (cfg.poolSize && cfg.poolSize < N) { o.pool = new Uint8Array(N); draw(N, cfg.poolSize, rnd).forEach(r => { o.pool[r] = 1; }); }
+    const use = feats.slice(0, 31); const cols = use.map(k => coded(src.cols[k], src.types[k])); const lists = rows.map(r => nearest(use.map(k => q.cols[k][r]), cols, N, want, rnd, o)); const at = lists.map(() => 0);
+    // the query rows take turns, so that each of them gets its share of the context
+    for (let more = true; more && out.length < want;) { more = false; for (let i = 0; i < lists.length && out.length < want; i++) { const l = lists[i]; while (at[i] < l.length && taken[l[at[i]]]) at[i]++; if (at[i] < l.length) { taken[l[at[i]]] = 1; out.push(l[at[i]++]); more = true; } } }
+    return out.concat(draw(N, n - out.length, rnd, taken));
   }
 
-  /* ================= tabular-orchestration /predict ================= */
-  const MODELS = { 'sap-rpt-1.5-large': 50000, 'sap-rpt-1.5-small': 10000, 'sap-rpt-1-large': 8192, 'sap-rpt-1-small': 2048 };
-  const DEF_ROWS = 2048;
-  // seeded random sample, so that the same request gives the same context
-  const rnd = seed => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-  function sample(rows, n, seed) { const r = rnd(seed); const a = rows.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a.slice(0, n); }
+  /* ================= tabular-orchestration: POST /predict ================= */
+  // context rows per model; 128 query rows for all of them
+  const MODELS = { 'sap-rpt-1-small': 2048, 'sap-rpt-1-large': 8192, 'sap-rpt-1.5': 2048, 'sap-rpt-1.5-large': 8192, 'sap-rpt-1.6': 2048, 'sap-rpt-1.6-large': 8192 }; const QUERY = 128;
+  const codeOf = m => { const [, v, size] = /^sap-rpt-(1(?:\.\d)?)(?:-(small|large))?$/.exec(m); return `SAP_RPT${v.replace('.', '_')}_${(size || 'small').toUpperCase()}_ERROR`; };
+  const FIELDS = {
+    '': ['modelName', 'scenarioConfigName', 'predictionConfig', 'modelConfig', 'contextSelectionConfig', 'columns', 'contextColumns', 'rows', 'contextRows'], predictionConfig: ['targetColumns'], target: ['name', 'predictionPlaceholder', 'taskType', 'topK'],
+    contextSelectionConfig: ['numRows', 'indexColumn', 'strategy', 'strategyConfig'], random: ['deterministic'], heuristic: ['methodRatio', 'poolSize', 'fuzzyNumPct', 'fuzzyDateDays', 'allowTimeoutFallback'], none: [],
+  }; FIELDS.auto = FIELDS.heuristic;
+  const REQ = 'Field required', EXTRA = 'Extra inputs are not permitted'; const isObj = v => v && typeof v === 'object' && !Array.isArray(v); const whole = v => Number.isInteger(v);
+  // the first mistake in a request, or null
+  function mistake(b) {
+    const extra = (o, k, at) => { const x = Object.keys(o).find(f => !FIELDS[k].includes(f)); return x ? `${at}${x}: ${EXTRA}` : null; }; const pc = b.predictionConfig, cs = b.contextSelectionConfig;
+    let e = extra(b, '', ''); if (e) return e; if (!b.modelName) return `modelName: ${REQ}`; if (!MODELS[b.modelName]) return `modelName: Input should be one of ${Object.keys(MODELS).join(', ')}`;
+    if (!isObj(pc)) return `predictionConfig: ${REQ}`; if ((e = extra(pc, 'predictionConfig', 'predictionConfig.'))) return e; if (!Array.isArray(pc.targetColumns)) return `predictionConfig.targetColumns: ${REQ}`; if (!pc.targetColumns.length) return 'predictionConfig.targetColumns: List should have at least 1 item';
+    for (let i = 0; i < pc.targetColumns.length; i++) { const t = pc.targetColumns[i] || {}; const at = `predictionConfig.targetColumns.${i}.`; if ((e = extra(t, 'target', at))) return e; if (!t.name) return `${at}name: ${REQ}`; if (t.taskType != null && !['classification', 'regression'].includes(t.taskType)) return `${at}taskType: Input should be 'classification' or 'regression'`;
+      if (t.topK != null && !(whole(t.topK) && t.topK >= 1)) return `${at}topK: Input should be greater than or equal to 1`; if (t.topK != null && t.taskType === 'regression') return `${at}topK: Value error, topK is possible for classification only`; }
+    if (cs != null) { if (!isObj(cs)) return 'contextSelectionConfig: Input should be an object'; if ((e = extra(cs, 'contextSelectionConfig', 'contextSelectionConfig.'))) return e; const s = cs.strategy == null ? 'random' : cs.strategy; if (!['none', 'random', 'heuristic', 'auto'].includes(s)) return "contextSelectionConfig.strategy: Input should be 'none', 'random', 'heuristic' or 'auto'";
+      if (cs.numRows != null && !(whole(cs.numRows) && cs.numRows >= 0)) return 'contextSelectionConfig.numRows: Input should be greater than or equal to 0'; if (s === 'heuristic' && !cs.indexColumn) return "contextSelectionConfig: Value error, 'indexColumn' is required when strategy is 'heuristic'";
+      const c = cs.strategyConfig; if (c != null) { if (!isObj(c)) return 'contextSelectionConfig.strategyConfig: Input should be an object'; const at = 'contextSelectionConfig.strategyConfig.'; if ((e = extra(c, s, at))) return e; if (c.methodRatio != null && !(c.methodRatio >= 0 && c.methodRatio <= 1)) return `${at}methodRatio: Input should be from 0 to 1`; if (c.poolSize != null && !(whole(c.poolSize) && c.poolSize > 0)) return `${at}poolSize: Input should be greater than 0`; for (const k of ['fuzzyNumPct', 'fuzzyDateDays']) if (c[k] != null && !(c[k] >= 0)) return `${at}${k}: Input should be greater than or equal to 0`; } }
+    if (b.rows && b.columns) return "Cannot provide both 'rows' and 'columns'"; if (!b.rows && !b.columns) return "Must provide either 'rows' or 'columns' for query data";
+    if (b.rows && b.contextColumns) return "When using 'rows' for query data, use 'contextRows' for context data"; if (b.columns && b.contextRows) return "When using 'columns' for query data, use 'contextColumns' for context data";
+    if (b.rows ? !Array.isArray(b.rows) || !b.rows.every(isObj) : !isObj(b.columns)) return b.rows ? 'rows: Input should be a list of objects' : 'columns: Input should be an object of lists';
+    const same = (x, y) => x.length === y.length && x.every(k => y.includes(k)); const q = RPT.tableOf(b.rows, b.columns); if (!q.names.length || !q.n) return 'The query data needs at least one column and one row'; if (b.columns && q.uneven) return 'All columns must have the same number of rows'; if (b.rows && !b.rows.every(r => same(Object.keys(r), q.names))) return 'All rows must have the same set of keys';
+    const lost = pc.targetColumns.find(t => !q.names.includes(t.name)); if (lost) return `Target column '${lost.name}' does not exist in the query data`; if (q.n > QUERY) return `Query rows (${q.n}) exceeds maximum (${QUERY})`;
+    if (b.contextColumns || b.contextRows) { const c = RPT.tableOf(b.contextRows, b.contextColumns); if (c.uneven) return 'All context columns must have the same number of rows'; if (!same(c.names, q.names)) return 'Context columns schema does not match query columns schema'; }
+    return null;
+  }
+  // several files behind one configuration: one table of the rows of all of them
+  const joined = (parts, names) => parts.length === 1 ? parts[0] : { n: parts.reduce((s, p) => s + p.n, 0), columns: parts[0].columns, cols: Object.fromEntries(names.map(k => [k, [].concat(...parts.map(p => p.cols[k]))])) };
+
   function tabPredict(d, c, body) {
-    const b = body || {}; const rg = d.rg; const T = tcrSt();
-    const model = b.modelName || (c.params || {}).modelName || 'sap-rpt-1.5-large';
-    if (!MODELS[model]) return err(400, `Model '${model}' is not supported by tabular-orchestration. Use one of: ${Object.keys(MODELS).join(', ')}`);
-    const pc = b.predictionConfig || {}; const tc = pc.targetColumns;
-    if (!Array.isArray(tc) || !tc.length) return err(400, 'predictionConfig.targetColumns: at least one target column is required');
-    if (!b.columns && !b.rows) return err(400, 'The request has no query table: give columns (an object of lists)');
-    const csc = b.contextSelectionConfig || { strategy: 'random' }; const strategy = csc.strategy || 'random';
-    if (!['random', 'heuristic', 'auto', 'none'].includes(strategy)) return err(400, `contextSelectionConfig.strategy '${strategy}' is not supported: use random, heuristic, auto or none`);
-    const idxCol = csc.indexColumn || pc.indexColumn;
-    if (strategy === 'heuristic' && !idxCol) return err(400, 'The heuristic strategy needs an indexColumn (contextSelectionConfig.indexColumn or predictionConfig.indexColumn)');
-    const lim = MODELS[model]; const numRows = csc.numRows != null ? Number(csc.numRows) : DEF_ROWS;
-    if (!(numRows > 0)) return err(400, 'contextSelectionConfig.numRows must be a positive number');
-    if (numRows > lim) return err(400, `contextSelectionConfig.numRows ${numRows} exceeds the context limit of ${model} (${lim} rows)`);
-    // the query table
-    let q = b.rows; if (!q) { const ks = Object.keys(b.columns); const n = Math.max(0, ...ks.map(k => (b.columns[k] || []).length)); q = Array.from({ length: n }, (_, i) => Object.fromEntries(ks.map(k => [k, (b.columns[k] || [])[i]]))); }
-    // context from the registered data
-    let ctx = []; let src = null;
+    const b = body || {}; const rg = d.rg; const start = performance.now(); const cs = b.contextSelectionConfig || {}; const targets0 = Array.isArray((b.predictionConfig || {}).targetColumns) ? b.predictionConfig.targetColumns.filter(isObj) : []; let ctx = [], own = 0, tSel = 0, tRun = 0, r = null, gl = null;
+    const scm = b.scenarioConfigName || ''; const strategy = !scm || cs.numRows === 0 || cs.numRows === null ? 'none' : cs.strategy || 'random';
+    const secs = ms => (ms / 1000).toFixed(3); const heads = () => ({ 'x-context-selector-t': secs(tSel), 'x-tfm-t': secs(tRun), 'x-rtt': secs(performance.now() - start), 'x-trace-id': guid().replace(/-/g, '') });
+    const done = (st, js, code) => { emit('tab-predict', { model: b.modelName || '', strategy, asked: cs.strategy || '', numRows: cs.numRows == null ? null : cs.numRows, ctx: ctx.length, own, query: r && r.query ? r.query.length : 0, topK: targets0.some(t => t.topK > 1), targets: targets0.map(t => t.name), index: cs.indexColumn || '', scm, st, code: code || '', rg, gl }); return [st, js, heads()]; };
+    const stop = (st, code, message) => done(st, { error: { code, message } }, code); const e = mistake(b); if (e) return stop(400, 'VALIDATION_ERROR', e);
+    const max = MODELS[b.modelName]; const q = RPT.tableOf(b.rows, b.columns); const mine = b.contextColumns || b.contextRows ? RPT.tableOf(b.contextRows, b.contextColumns) : { n: 0, cols: {} }; own = mine.n;
+    const targets = targets0.map(t => ({ name: t.name, placeholder: t.predictionPlaceholder == null ? '[PREDICT]' : t.predictionPlaceholder, task: t.taskType || 'classification', top: t.topK || 1 })); const idx = cs.indexColumn || '';
+    const open = Array.from({ length: q.n }, (_, i) => i).filter(i => targets.some(t => String(q.cols[t.name][i]) === String(t.placeholder))); let src = null;
     if (strategy !== 'none') {
-      if (!b.scenarioConfigName) return err(400, 'scenarioConfigName is required unless contextSelectionConfig.strategy is none');
-      const scm = T.scm.find(x => x.name === b.scenarioConfigName && x.rg === rg); if (!scm) return err(404, `Scenario configuration '${b.scenarioConfigName}' is not registered in resource group ${rg}`);
-      const r = check('scm', scm, true); if (r.status !== 'READY') return err(r.code || 409, r.status === 'PENDING' ? `Scenario configuration '${scm.name}' is still PENDING. Check its status and retry.` : r.message);
-      const ta = T.ta.find(x => x.name === scm.tabularArtifacts[0].name && x.rg === rg); const dd = T.dd.find(x => x.name === ta.dataDestinationName && x.rg === rg); const inst = HDL.byHost(dd.config.host);
-      const cols = (ta.csnMetadata.selectedColumns || Object.keys(ta.csnMetadata.definition.document.definitions[ta.csnMetadata.entityName].elements));
-      const all = HDL.rows(inst, ta.path).map(r0 => Object.fromEntries(cols.map(k => [k, r0[k]])));
-      const qcols = Object.keys(q[0] || {}); const unknown = qcols.filter(k => !cols.includes(k)); if (unknown.length) return err(400, `Columns ${unknown.map(J).join(', ')} of the query are not in tabular artifact '${ta.name}'`);
-      if (strategy === 'heuristic' && !cols.includes(idxCol)) return err(400, `indexColumn '${idxCol}' is not a column of tabular artifact '${ta.name}'`);
-      const seed = RPT.fnv(J(b.columns || b.rows) + strategy + numRows); const n = Math.min(numRows, all.length);
-      const feat = qcols.filter(k => !tc.some(t => t.name === k));
-      const score = r0 => q.reduce((m, qr) => Math.max(m, feat.reduce((s, k) => { const a = String(qr[k] ?? ''); const v = String(r0[k] ?? ''); if (!a || a === '[PREDICT]') return s; if (a === v) return s + 1; if (k === 'Model' && (v.startsWith(a) || a.startsWith(v))) return s + 0.8; const x = parseFloat(a), y = parseFloat(v); if (isFinite(x) && isFinite(y) && Math.abs(x - y) <= Math.abs(x) * 0.15) return s + 0.5; return s; }, 0)), 0);
-      if (strategy === 'random') ctx = sample(all, n, seed);
-      else if (strategy === 'heuristic') { const sc = all.map(r0 => [r0, score(r0)]); const hit = sc.filter(x => x[1] >= 1).sort((a, c2) => c2[1] - a[1]).map(x => x[0]); ctx = hit.slice(0, n); if (ctx.length < n) ctx = ctx.concat(sample(all.filter(r0 => !hit.includes(r0)), n - ctx.length, seed)); }
-      else { ctx = all.map(r0 => [r0, score(r0)]).sort((a, c2) => c2[1] - a[1]).slice(0, Math.min(n, 512)).map(x => x[0]); }
-      ctx = ctx.map(r0 => Object.fromEntries(qcols.map(k => [k, r0[k]])));
-      src = ta.name;
+      const got = TCR.context(scm, rg); if (got.e) return stop(500, got.code, got.e);
+      const parts = got.parts.filter(p => q.names.every(k => p.cols[k]) && (!idx || p.cols[idx])); if (!parts.length) { const p = got.parts[0]; const lost = q.names.concat(idx || []).filter((k, i, l) => !p.cols[k] && l.indexOf(k) === i); return stop(500, 'CONTEXT_SELECTOR_ERROR', `Tabular artifact '${p.name}' has no column ${lost.map(k => `'${k}'`).join(', ')}`); }
+      src = joined(parts, q.names.concat(idx && !q.names.includes(idx) ? idx : [])); src.types = Object.fromEntries(src.columns.map(x => [x.name, x.cdsType]));
+      const n = Math.max(0, Math.min(cs.numRows == null ? max : cs.numRows, max - own - (q.n - open.length))); const feats = q.names.filter(k => k !== idx && !targets.some(t => t.name === k)); ctx = choose(strategy, src, n, q, open, feats, cs.strategyConfig || {}, idx); tSel = performance.now() - start;
     }
-    const rows = ctx.concat(q);
-    const rptBody = { prediction_config: { target_columns: tc.map(t => ({ name: t.name, prediction_placeholder: t.predictionPlaceholder ?? '[PREDICT]', task_type: t.taskType, top_k: t.topK })) }, index_column: pc.indexColumn && rows.every(r0 => r0[pc.indexColumn] != null) ? pc.indexColumn : undefined, rows };
-    const [st, js] = RPT.predict(rptBody, model, { silent: true });
-    emit('tab-predict', { model, strategy, numRows: csc.numRows != null ? numRows : null, ctx: ctx.length, query: (js.metadata || {}).num_query_rows || 0, topK: tc.some(t => t.topK > 1), targets: tc.map(t => t.name), scm: b.scenarioConfigName || '', st, rg });
-    if (st !== 200) { const m = (js.error || {}).message || ''; return [400, { error: { code: '400', message: strategy === 'none' && /No context rows/.test(m) ? 'No context rows: with strategy none the query table itself must contain rows with known target values' : m } }]; }
-    js.metadata = Object.assign({ context_selection: { strategy, num_context_rows: ctx.length, source: src } }, js.metadata);
-    return [200, js];
+    const table = { names: q.names, n: ctx.length + own + q.n, cols: Object.fromEntries(q.names.map(k => [k, ctx.map(i => src.cols[k][i]).concat(mine.cols[k] || [], q.cols[k])])) }; const mc = b.modelConfig || {}; const at = performance.now();
+    r = RPT.solve({ table, targets, index: q.names.includes(idx) ? idx : undefined, types: Object.fromEntries(Object.entries(mc.data_schema || {}).map(([k, v]) => [k, (v || {}).dtype])), parse: mc.parse_data_types !== false, model: b.modelName, explain: mc.explanations, deep: mc.context_mode === 'deep', maxQuery: QUERY, maxCtx: max }); tRun = performance.now() - at;
+    if (r.e) { const text = r.e; r = null; return stop(500, codeOf(b.modelName), text); }
+    if (window.GLD) gl = GLD.judge({ table, query: r.query, ctx: r.ctx, targets, preds: r.preds, feats: r.feats, columns: r.columns });
+    const indexOf = v => src && TCR.isNumber(src.types[idx]) && TABM.num(v) != null ? TABM.num(v) : v;
+    const predictions = r.query.map((row, i) => { const o = Object.fromEntries(targets.map((t, k) => [t.name, r.preds[k][i]])); if (q.names.includes(idx)) o[idx] = indexOf(table.cols[idx][row]); return Object.fromEntries(Object.keys(o).sort().map(k => [k, o[k]])); });
+    const out = { id: guid(), metadata: { num_columns: q.names.length, num_rows: table.n, num_predictions: r.query.length * targets.length, num_query_rows: r.query.length }, predictions, status: r.dropped ? { code: 1, message: 'Warning: context rows without a number in a target column of a regression were left out' } : { code: 0, message: 'ok' } };
+    if (r.columns || r.rows) out.explanations = { top_column_scores: r.columns ? r.columns.map(l => Object.fromEntries(l.map(([k, s]) => [k, +s.toFixed(3)]))) : null, top_relevant_context_rows: r.rows || null };
+    return done(200, out);
   }
 
-  /* ================= Prior Labs TabPFN (/predict with x_train, y_train, x_test) ================= */
+  /* ================= Prior Labs TabPFN: POST /predict ================= */
+  const CONFIG = { n_estimators: 8, softmax_temperature: 0.9, average_before_softmax: false, balance_probabilities: false, categorical_features_indices: null, random_state: null, inference_precision: 'auto', fit_mode: 'fit_preprocessors', memory_saving_mode: null, inference_config: null };
+  const TASKS = { regression: ['mean', 'median', 'mode', 'quantiles', 'main', 'full'], classification: ['probas', 'preds', 'top_k'] }; const DECILES = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+  // the parts x_train, y_train and x_test (files) and request (text) of a multipart upload -> the same as the JSON body, or { e }
+  function fromParts(parts) {
+    const part = n => parts.find(p => p.name === n); const out = {}; for (const n of ['x_train', 'y_train', 'x_test']) { const f = (part(n) || {}).file; if (!f) return { e: `The file ${n} is missing`, at: n }; const pq = /\.parquet$/i.test(f.name || ''); const rows = pq ? RPT.parquetRows(f.b64) : /\.csv$/i.test(f.name || '') || /csv|text\/plain/.test(f.type || '') ? HDL.csv(new TextDecoder().decode(Uint8Array.from(atob(f.b64), ch => ch.charCodeAt(0))), ',') : null;
+      if (!rows) return { e: pq ? `${n}: the practice model cannot read this parquet file, send CSV` : `${n}: send a CSV or parquet file`, st: pq ? 422 : 415, at: n }; const t = HDL.tableOf(rows); out[n] = t ? t.cols : {}; }
+    const r = part('request'); if (!r) return { e: 'The text field request (JSON) is missing', at: 'request' }; try { Object.assign(out, JSON.parse(r.value)); } catch (e) { return { e: 'request is not valid JSON', at: 'request' }; } return out;
+  }
   function tabpfn(d, c, body) {
-    const b = body || {}; const tk = b.task_config || {}; const task = tk.task; const model = (c.params || {}).modelName || 'tabpfn-3.5-plus';
-    if (!['regression', 'classification'].includes(task)) return err(422, 'task_config.task must be "regression" or "classification"');
-    const xt = b.x_train, xs = b.x_test; if (!xt || typeof xt !== 'object' || !xs || typeof xs !== 'object') return err(422, 'x_train and x_test must be column-oriented objects: {"column": [values]}');
-    const cols = Object.keys(xt); const n = (xt[cols[0]] || []).length; const m = (xs[cols[0]] || []).length;
-    if (cols.some(k => (xt[k] || []).length !== n)) return err(422, 'All x_train columns must have the same length');
-    if (Object.keys(xs).sort().join() !== cols.slice().sort().join()) return err(422, `x_test must have the same columns as x_train: ${cols.join(', ')}`);
-    let y = b.y_train; if (y && !Array.isArray(y)) { const ks = Object.keys(y); if (ks.length !== 1) return err(422, 'y_train as an object must hold exactly one label column'); y = y[ks[0]]; }
-    if (!Array.isArray(y) || y.length !== n) return err(422, `y_train must have ${n} values (one per x_train row)`);
-    if (task === 'regression' && y.some(v => !isFinite(parseFloat(v)))) return err(422, 'Regression needs numeric y_train values');
-    if (n < 2) return err(422, 'At least 2 training rows are needed');
-    const ot = (tk.predict_params || {}).output_type || (task === 'regression' ? 'mean' : 'preds');
-    const okOt = task === 'regression' ? ['mean', 'median', 'mode', 'quantiles', 'full', 'main'] : ['preds', 'probas'];
-    if (!okOt.includes(ot)) return err(422, `predict_params.output_type '${ot}' is not valid for ${task}: use ${okOt.join(', ')}`);
-    const rows = Array.from({ length: n }, (_, i) => Object.assign(Object.fromEntries(cols.map(k => [k, xt[k][i]])), { __y: y[i] })).concat(Array.from({ length: m }, (_, i) => Object.assign(Object.fromEntries(cols.map(k => [k, xs[k][i]])), { __y: '[PREDICT]' })));
-    const classes = task === 'classification' ? [...new Set(y.map(String))].sort() : null;
-    const [st, js] = RPT.predict({ prediction_config: { target_columns: [{ name: '__y', task_type: task, top_k: classes ? classes.length : undefined }] }, rows }, 'sap-rpt-1-large', { silent: true, k: 12 });
-    if (st !== 200) return [422, { detail: (js.error || {}).message }];
-    const preds = js.predictions.map(p => p.__y);
-    let prediction;
-    if (task === 'regression') prediction = preds.map(p => { const v = p[0].prediction; return ot === 'median' || ot === 'mode' ? Math.round(v * 10) / 10 : v; });
-    else if (ot === 'probas') prediction = preds.map(p => classes.map(cl => { const h = p.find(x => x.prediction === cl); return h ? h.confidence : 0; }));
-    else prediction = preds.map(p => { const v = p[0].prediction; const raw = y.find(x => String(x) === v); return raw !== undefined ? raw : v; });
-    emit('tabpfn-predict', { model, task, train: n, test: m, cols: cols.length, ot, rg: d.rg });
-    return [200, { prediction }];
+    const no = (at, msg, st = 422) => [st, { detail: [{ loc: ['body'].concat(at), msg, type: 'value_error' }] }]; let b = body || {}; if (b.__multipart) { b = fromParts(b.__multipart); if (b.e) return no(b.at, b.e, b.st); }
+    const tk = b.task_config || {}; const task = tk.task; const model = (c.params || {}).modelName || 'tabpfn-3.5-plus'; const pp = tk.predict_params || {}; if (!TASKS[task]) return no(['task_config', 'task'], "Input should be 'classification' or 'regression'");
+    const cfg = tk.tabpfn_config || {}; const odd = Object.keys(cfg).find(k => !(k in CONFIG)); if (odd) return no(['task_config', 'tabpfn_config', odd], EXTRA); if (cfg.n_estimators != null && !(whole(cfg.n_estimators) && cfg.n_estimators >= 1 && cfg.n_estimators <= 8)) return no(['task_config', 'tabpfn_config', 'n_estimators'], 'Input should be from 1 to 8');
+    const tab = v => Array.isArray(v) ? RPT.tableOf(v) : isObj(v) ? RPT.tableOf(null, v) : null; const train = tab(b.x_train), test = tab(b.x_test); if (!train) return no(['x_train'], REQ); if (!test) return no(['x_test'], REQ); if (train.uneven || test.uneven) return no([train.uneven ? 'x_train' : 'x_test'], 'All columns need the same number of values');
+    const names = train.names; if (names.slice().sort().join('\n') !== test.names.slice().sort().join('\n')) return no(['x_test'], `The columns must be the same as in x_train: ${names.join(', ')}`);
+    let y = b.y_train; if (isObj(y)) { const k = Object.keys(y); if (k.length !== 1) return no(['y_train'], 'Exactly one column is expected'); y = y[k[0]]; } if (!Array.isArray(y)) return no(['y_train'], REQ); if (y.length && isObj(y[0])) y = y.map(r => Object.values(r)[0]);
+    const n = train.n; if (y.length !== n) return no(['y_train'], `x_train has ${n} rows, y_train ${y.length}`); if (n < 2) return no(['x_train'], 'At least 2 rows are needed'); const reg = task === 'regression'; if (reg && y.some(v => TABM.num(v) == null)) return no(['y_train'], 'A regression needs numbers');
+    const classes = reg ? null : [...new Set(y.map(String))].sort((p, q) => TABM.num(p) != null && TABM.num(q) != null ? p - q : p < q ? -1 : 1); if (classes && classes.length > 160) return no(['y_train'], `Too many classes (${classes.length}). Up to 160 are possible.`);
+    const ot = pp.output_type || TASKS[task][0]; if (!TASKS[task].includes(ot)) return no(['task_config', 'predict_params', 'output_type'], `Input should be one of ${TASKS[task].join(', ')} for ${task}`); const qs = Array.isArray(pp.quantiles) ? pp.quantiles : DECILES; if (qs.some(x => !(x >= 0 && x <= 1))) return no(['task_config', 'predict_params', 'quantiles'], 'Input should be from 0 to 1');
+    const topK = pp.top_k; if (ot === 'top_k' && !(whole(topK) && topK > 0)) return no(['task_config', 'predict_params', 'top_k'], 'Needed for the output type top_k: a whole number greater than 0');
+    const Y = '\u0000y'; const table = Object.assign(Object.fromEntries(names.map(k => [k, train.cols[k].concat(test.cols[k])])), { [Y]: reg ? y : y.map(String) }); const seq = (from, len) => Array.from({ length: len }, (_, i) => from + i); const used = Object.assign({}, CONFIG, cfg);
+    const p = TABM.run({ table, ctx: seq(0, n), query: seq(n, test.n), feats: names, types: Object.fromEntries((cfg.categorical_features_indices || []).filter(i => names[i]).map(i => [names[i], 'string'])), targets: [{ name: Y, task }], seed: cfg.random_state != null ? cfg.random_state + 1 : 35, trees: 8 * used.n_estimators, top: classes ? classes.length : 1, quantiles: reg ? qs.concat(0.5) : null }).preds[0];
+    let prediction; const r6 = v => +v.toFixed(6);
+    if (reg) { const kind = { mean: p.map(x => r6(x.value)), median: p.map(x => r6(x.q[qs.length])), mode: p.map(x => r6(x.mode)), quantiles: qs.map((_, i) => p.map(x => r6(x.q[i]))) }; prediction = ot === 'main' ? kind : ot === 'full' ? Object.assign({}, kind, { distribution: { shares: qs, values: p.map(x => x.q.slice(0, qs.length).map(r6)) } }) : kind[ot]; }
+    else { const prior = classes.map(k => y.filter(v => String(v) === k).length / n); const probs = p.map(x => { const l = classes.map((k, i) => { const h = x.ranked.find(z => z.value === k); return ((h ? h.p : 0) / (used.balance_probabilities ? prior[i] : 1)) ** (0.9 / used.softmax_temperature); }); const all = l.reduce((s, v) => s + v, 0) || 1; return l.map(v => r6(v / all)); }); const own = k => y.find(v => String(v) === classes[k]); // the label as it was sent
+      const rank = probs.map(l => l.map((v, i) => [v, i]).sort((s, t) => t[0] - s[0] || s[1] - t[1])); prediction = ot === 'probas' ? probs : ot === 'preds' ? rank.map(l => own(l[0][1])) : { classes: classes.map((_, i) => own(i)), values: rank.map(l => l.slice(0, topK).map(x => x[1])), probabilities: rank.map(l => l.slice(0, topK).map(x => x[0])) }; }
+    emit('tabpfn-predict', { model, task, train: n, test: test.n, cols: names.length, ot, rg: d.rg, files: !!(body || {}).__multipart });
+    return [200, { prediction, metadata: { task, test_set_num_rows: test.n, test_set_num_cols: names.length, tabpfn_config: used, classes: ot === 'top_k' ? null : classes, n_estimators: used.n_estimators, package_version: '3.5.0', top_k: topK == null ? null : topK }, usage: { train_rows: n, train_cols: names.length, test_rows: test.n, n_estimators: used.n_estimators }, model_id: model }];
   }
 
   function route(d, c, method, sub, body) {
     if (method !== 'POST') return err(405, 'Method not allowed: use POST');
-    const tab = c.scenario === 'tabular-orchestration' || c.executable === 'tabular-orchestration';
-    if (sub === '/predict') return tab ? tabPredict(d, c, body) : tabpfn(d, c, body);
+    if (sub === '/predict') return c.scenario === 'tabular-orchestration' || c.executable === 'tabular-orchestration' ? tabPredict(d, c, body) : tabpfn(d, c, body);
     return err(404, `No route ${sub}: use /predict`);
   }
   const isTab = c => c && (c.scenario === 'tabular-orchestration' || c.executable === 'tabular-orchestration' || (c.executable === 'prior-labs' && /tabpfn/i.test((c.params || {}).modelName || '')));
@@ -258,7 +158,6 @@
     out.push('', '_All values are the model predictions from the tool, not estimates of mine._');
     return out.join('\n');
   }
-  // the result of each registered object of a resource group, without the PENDING delay (for the practice checks)
-  const states = (kind, rg) => (tcrSt()[kind] || []).filter(o => o.rg === rg).map(o => check(kind, o, true).status);
-  window.TABAI = { report, states,  tcr, route, isTab, tabPredict, tabpfn, MODELS, subjectOf: HDL.subjectOf, CARS_PATH };
+
+  window.TABAI = { report, route, isTab, tabPredict, tabpfn, choose, MODELS };
 })();

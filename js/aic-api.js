@@ -69,6 +69,7 @@
     let body = req.body; if (typeof body === 'string' && body.trim() && !/\/lm\/dataset\/files\//.test(path)) { try { body = JSON.parse(body); } catch (e) { return done(400, { error: { code: '400', message: 'Request body is not valid JSON' } }); } }
     AIC._via = req.via || 'api';
     const pe = AIC.obs && AIC.obs.pre(path, headers, rg || 'default'); // inference observability headers
+    AIC._raw = typeof req.body === 'string' ? req.body : null; // rpt.js needs the text: JSON.parse cannot tell 476100.0 from 476100
     let [st, js, xh] = pe || AIC.core(method, path + (u.search || ''), rg, body || {});
     if (!pe && AIC.obs) [st, js, xh] = AIC.obs.after(path, headers, rg || 'default', body, st, js, xh);
     if (window.PR) PR.emit('aicore-api', { m: method, p: path, rg, st, body: (typeof req.body === 'string' ? req.body : J(req.body || '')).slice(0, 2000), via: req.via || 'api' });
@@ -86,8 +87,8 @@
     /* inference observability and batch consumption (aic-obs.js) */
     if (seg[1] === 'observability' && AIC.obs) return AIC.obs.api(method, seg.slice(2), rg, body, q);
     if (seg[1] === 'llm-batch-service' && AIC.batch) return AIC.batch.api(method, seg.slice(2), rg, body, q);
-    /* Context Registry of Tabular AI (tab-ai.js) */
-    if (window.TABAI && ((seg[1] === 'admin' && seg[2] === 'tcr') || seg[1] === 'tcr')) return TABAI.tcr(method, seg.slice(seg[1] === 'tcr' ? 2 : 3), rg || 'default', body); // SAP's Bruno collection: /v2/admin/tcr, its Python code: /v2/tcr
+    /* Context Registry of tabular AI (tcr.js) */
+    if (window.TCR && ((seg[1] === 'admin' && seg[2] === 'tcr') || seg[1] === 'tcr')) return TCR.api(method, seg.slice(seg[1] === 'tcr' ? 2 : 3), rg || 'default', body, q); // SAP's Bruno collection: /v2/admin/tcr, its Python code: /v2/tcr
     /* more endpoints from later files (mlops-p7.js: applications, Docker registry secrets) */
     for (const f of (AIC.coreMore || [])) { const r = f(method, p, seg, rg, body, q); if (r) return r; }
     /* resource groups */
@@ -192,9 +193,9 @@
     /* Tabular AI: tabular-orchestration deployments and Prior Labs TabPFN (tab-ai.js) */
     if (seg[1] === 'inference' && seg[2] === 'deployments' && window.TABAI) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
       if (TABAI.isTab(c)) { if (d.status !== 'RUNNING') return err(404, `Deployment ${d.id} is ${d.status}, not RUNNING`); return TABAI.route(d, c, method, '/' + seg.slice(4).join('/'), body); } }
-    /* SAP RPT-1 (executable aicore-sap): /predict and /predict_parquet (rpt.js) */
+    /* SAP RPT (executable aicore-sap): /predict and /predict_parquet (rpt.js) */
     if (seg[1] === 'inference' && seg[2] === 'deployments' && window.RPT) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
-      if (c && /^sap-rpt/.test((c.params || {}).modelName || '')) { if (d.status !== 'RUNNING') return err(404, `Deployment ${d.id} is ${d.status}, not RUNNING`); return RPT.route(d, c, method, '/' + seg.slice(4).join('/'), body); } }
+      if (c && /^sap-rpt/.test((c.params || {}).modelName || '')) { if (d.status !== 'RUNNING') return err(404, `Deployment ${d.id} is ${d.status}, not RUNNING`); return RPT.route(d, c, method, '/' + seg.slice(4).join('/'), body, AIC._raw); } }
     if (seg[1] === 'inference' && seg[2] === 'deployments' && AIC.infer) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
       for (const f of AIC.infer) { const r = d && c && f(d, c, method, '/' + seg.slice(4).join('/'), body); if (r) return r; } }
     if (seg[1] === 'inference' && seg[2] === 'deployments' && /\/(chat\/completions|embeddings)$/.test(p)) {

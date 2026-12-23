@@ -76,6 +76,8 @@
   function page(ctx) {
     const s = st(); const u = U(); const [view, id, tab] = ctx.parts;
     if (view === 'create') return createPage();
+    if (view === 'data-lake-files') return HDL.app(ctx.parts.slice(1));
+    if (tab === 'manage' && HDL.inst(id)) return HDL.managePage(HDL.inst(id), ctx.parts[3]);
     const q = u.q.toLowerCase();
     const all = s.insts.concat(window.HDL ? HDL.ensure() : []);
     const list = all.filter(i => (!q || (i.name + i.id).toLowerCase().includes(q)) && (!u.state || i.state === u.state) && (!u.type || i.type === u.type));
@@ -83,10 +85,10 @@
     const left = `<div class="hc-left ${sel ? '' : 'wide'}"><div class="hc-lh"><h2>All Instances ${I('slim-arrow-down')}</h2><span class="grow"></span>${B('Create Instance', () => go(H('create')), 'Emphasized', 'id="hcCreate"')}</div>
       <div class="hc-filters"><div><ui5-label>Search:</ui5-label><ui5-input id="hcQ" placeholder="Instance ID or name" value="${esc(u.q)}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>
         <div><ui5-label>State:</ui5-label><ui5-select id="hcState">${['', 'Running', 'Stopped', 'Creating'].map(x => `<ui5-option value="${x}" ${u.state === x ? 'selected' : ''}>${x || ' '}</ui5-option>`).join('')}</ui5-select></div>
-        <div><ui5-label>Type:</ui5-label><ui5-select id="hcType">${['', 'SAP HANA Database', 'Data Lake Relational Engine', 'Data Lake, Files'].map(x => `<ui5-option value="${x}" ${u.type === x ? 'selected' : ''}>${x || ' '}</ui5-option>`).join('')}</ui5-select></div></div>
+        <div><ui5-label>Type:</ui5-label><ui5-select id="hcType">${['', 'SAP HANA Database', 'Data Lake'].map(x => `<ui5-option value="${x}" ${u.type === x ? 'selected' : ''}>${x || ' '}</ui5-option>`).join('')}</ui5-select></div></div>
       <div class="hc-card"><div class="hc-lt"><b>Instances (${list.length})</b><span class="grow"></span></div>
-      <table class="is-tbl hc-tbl" id="hcTbl"><tr><th>State</th><th>Name</th><th>Type</th><th>Subaccount</th><th>Version</th><th></th></tr>${list.map(i => `<tr class="is-row ${sel === i ? 'on' : ''}" data-href="${H('instances', i.id)}"><td>${stHtml(i)}</td><td><b>${esc(i.name)}</b><div class="muted small">${esc(i.desc || '')}</div></td><td>${esc(i.type)}</td><td>${esc(saName(i.sa))}</td><td class="small">${esc(i.ver)}</td><td class="is-act"><ui5-button design="Transparent" icon="overflow" data-cb="${cb(el => i.kind === 'hdlf' ? HDL.menu(el, i, H) : instMenu(el, i))}"></ui5-button></td></tr>`).join('') || `<tr><td colspan="6" class="is-empty">${s.insts.length ? 'No instances match the filters.' : 'No instances yet. Choose Create Instance.'}</td></tr>`}</table></div></div>`;
-    const right = sel ? (sel.kind === 'hdlf' ? HDL.details(sel, u.tab, H, stHtml, IS.tabBar) : details(sel, u.tab)) : '';
+      <table class="is-tbl hc-tbl" id="hcTbl"><tr><th>State</th><th>Name</th><th>Type</th><th>Subaccount</th><th>Version</th><th></th></tr>${list.map(i => `<tr class="is-row ${sel === i ? 'on' : ''}" data-href="${H('instances', i.id)}"><td>${stHtml(i)}</td><td><b>${esc(i.name)}</b><div class="muted small">${esc(i.desc || '')}</div></td><td>${esc(i.type)}${i.kind === 'hdlf' ? '<div class="muted small">Data Lake Relational Engine Component Disabled</div>' : ''}</td><td>${esc(saName(i.sa))}</td><td class="small">${esc(i.ver || 'No version')}</td><td class="is-act"><ui5-button design="Transparent" icon="overflow" data-cb="${cb(el => i.kind === 'hdlf' ? HDL.menu(el, i) : instMenu(el, i))}"></ui5-button></td></tr>`).join('') || `<tr><td colspan="6" class="is-empty">${s.insts.length ? 'No instances match the filters.' : 'No instances yet. Choose Create Instance.'}</td></tr>`}</table></div></div>`;
+    const right = sel ? (sel.kind === 'hdlf' ? HDL.details(sel, u.tab, stHtml) : details(sel, u.tab)) : '';
     return { full: true, cls: 'hc-page', title: sel ? sel.name : 'All Instances', html: `<div class="hc-crumb"><a href="${H('instances')}">Instances</a>${sel ? ` / <b>${esc(sel.name)}</b>` : ''}<span class="grow"></span><span class="muted small">Last refreshed at ${new Date().toLocaleTimeString()}</span></div>
       <div class="hc-wrap">${left}${right}</div>`, after: () => {
         IS.wireRows ? IS.wireRows() : $$('tr.is-row[data-href]').forEach(r => r.addEventListener('click', () => go(r.dataset.href)));
@@ -150,15 +152,18 @@
   }
   function createPage() {
     const sas = S.subaccounts.filter(sa => sa.subs.some(s => s.svc === 'hana-cloud' && s.status === 'Subscribed'));
-    form({ title: 'Create Instance', size: 'lg', values: { type: 'SAP HANA Cloud, SAP HANA Database', mem: 32, allow: 'btp', sa: sas[0] ? sas[0].id : '', admin: 'DBADMIN' },
+    const lake = v => v.type.includes('Data Lake'); const db = v => !lake(v); const when = (f, on) => Object.assign({}, f, { show: v => on(v) && (!f.show || f.show(v)) });
+    form({ title: 'Create Instance', size: 'lg', values: Object.assign({ type: 'SAP HANA Cloud, SAP HANA Database', mem: 32, allow: 'btp', sa: sas[0] ? sas[0].id : '', admin: 'DBADMIN' }, HDL.NEW.values),
       steps: [
-        { title: 'Type', fields: [{ name: 'type', label: 'Type', type: 'radio', options: [{ v: 'SAP HANA Cloud, SAP HANA Database', l: 'SAP HANA Cloud, SAP HANA Database', d: 'In-memory database with relational, vector, graph, spatial and JSON engines.' }, { v: 'SAP HANA Cloud, Data Lake', l: 'SAP HANA Cloud, Data Lake', d: 'Disk-based storage for large volumes. Not available in this practice account.' }], validate: x => x.includes('Data Lake') ? 'Data lake instances are not entitled in this subaccount (plan relational-data-lake missing).' : '' }] },
-        { title: 'General', fields: [{ name: 'sa', label: 'Subaccount', type: 'select', req: true, options: sas.map(s => ({ v: s.id, l: s.name })) }, { name: 'name', label: 'Instance Name', req: true, validate: (x) => !/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/.test(x) ? 'Start with a letter; use letters, digits, - and _ (max 48).' : st().insts.some(i => i.name === x) ? 'An instance with this name already exists.' : '' }, { name: 'desc', label: 'Description' },
-          { name: 'admin', label: 'Administrator User Name', type: 'readonly', value: 'DBADMIN' }, { name: 'pwd', label: 'Administrator Password', type: 'password', req: true, validate: x => x.length < 8 || !/[A-Z]/.test(x) || !/[a-z]/.test(x) || !/\d/.test(x) ? 'At least 8 characters with an uppercase letter, a lowercase letter and a digit.' : '' }, { name: 'pwd2', label: 'Confirm Administrator Password', type: 'password', req: true, validate: (x, v) => x !== v.pwd ? 'The passwords do not match.' : '' }] },
-        { title: 'SAP HANA Database', fields: cfgFields() },
+        { title: 'Type', fields: [{ name: 'type', label: 'Type', type: 'radio', options: [{ v: 'SAP HANA Cloud, SAP HANA Database', l: 'SAP HANA Cloud, SAP HANA Database', d: 'In-memory database with relational, vector, graph, spatial and JSON engines.' }, { v: 'SAP HANA Cloud, Data Lake', l: 'SAP HANA Cloud, Data Lake', d: 'Storage for large volumes of data in files, at low cost.' }] }].concat(HDL.NEW.type.map(f => when(f, lake))) },
+        { title: 'General', fields: [{ name: 'sa', label: 'Subaccount', type: 'select', req: true, options: sas.map(s => ({ v: s.id, l: s.name })) }, { name: 'name', label: 'Instance Name', req: true, validate: (x) => !/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/.test(x) ? 'Start with a letter; use letters, digits, - and _ (max 48).' : st().insts.some(i => i.name === x) || HDL.inst(x) ? 'An instance with this name already exists.' : '' }, { name: 'desc', label: 'Description' },
+          { name: 'admin', label: 'Administrator User Name', type: 'readonly', value: 'DBADMIN', show: db }, { name: 'pwd', show: db, label: 'Administrator Password', type: 'password', req: true, validate: x => x.length < 8 || !/[A-Z]/.test(x) || !/[a-z]/.test(x) || !/\d/.test(x) ? 'At least 8 characters with an uppercase letter, a lowercase letter and a digit.' : '' }, { name: 'pwd2', show: db, label: 'Confirm Administrator Password', type: 'password', req: true, validate: (x, v) => x !== v.pwd ? 'The passwords do not match.' : '' }] },
+        { title: 'SAP HANA Database', skip: lake, fields: cfgFields() },
+        { title: 'Data Lake Files', skip: db, fields: HDL.NEW.files },
         { title: 'Review', review: true }],
       submit: 'Create Instance',
       onSubmit: v => {
+        if (lake(v)) return HDL.create(v);
         const sa = S.subaccounts.find(x => x.id === v.sa); if (!sa.ents.some(e => e.svc === 'hana-cloud' && e.plan === 'hana')) return `Subaccount ${sa.name} has no entitlement for SAP HANA Cloud plan hana. Add it in the cockpit (Entitlements).`;
         const mem = Number(v.mem); if (v.nlp && mem < 32) return 'The NLP service needs at least 32 GB memory.';
         const id = guid(); const i = { id, name: v.name, desc: v.desc, sa: sa.id, space: (sa.cf && sa.cf.spaces[0] || {}).name || 'dev', type: 'SAP HANA Database', state: 'Creating', ver: VER, mem, vcpu: Math.max(1, mem / 16), storage: Math.max(120, mem * 4), az: sa.region + '-1', replicas: 0, allow: v.allow, ips: v.ips, cc: !!v.cc, nlp: !!v.nlp, script: !!v.script, docstore: !!v.docstore, backup: true, admin: 'DBADMIN', pwd: v.pwd, created: now() };
@@ -174,7 +179,7 @@
 
   function shellItems() { return [{ icon: 'sys-help', text: 'Help', fn: () => window.open('https://help.sap.com/docs/hana-cloud', '_blank') }]; }
   Products['hana-cloud'] = { title: 'SAP HANA Cloud Central', shell: 'hcc', homeHash: H('instances'), page: ctx => { if (!ctx.parts[0]) { setTimeout(() => go(H('instances')), 0); return { html: '' }; } return page(ctx); }, shellItems,
-    nav: () => [{ label: 'Instances', icon: 'it-instance', href: H('instances') }, { label: 'SAP HANA Database Explorer', icon: 'database', href: '#/hana-dbx' }] };
+    nav: () => [{ label: 'Instances', icon: 'it-instance', href: H('instances') }, { label: 'Data Lake Files', icon: 'folder-blank', href: H('data-lake-files') }, { label: 'SAP HANA Database Explorer', icon: 'database', href: '#/hana-dbx' }] };
   // the cockpit's "Go to Application" for the tools subscription opens HANA Cloud Central
   const cat = (typeof CATALOG !== 'undefined') && CATALOG.find(c => c.tech === 'hana-cloud'); if (cat) cat.app = H('instances');
 })();

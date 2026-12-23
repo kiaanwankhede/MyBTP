@@ -85,7 +85,9 @@
     intro: ['The workspace needs premium_edition or embedded_edition: AI-Dev has doc-ai with premium_edition.', '', '', '', '', '', 'Policies from Cloud Identity Services decide what you may do.', ''],
     0: [...openSa(AD), { go: H(AD, 'instances'), n: 'The instance <b>doc-ai</b>, plan premium_edition.' }],
     1: [...ent(AD, 'Cloud Identity Services', 'Identity', 'identity', ['default'], 'Plan <b>default</b> (Application).'), ...entView(AD, 'Cloud Identity Services is entitled.')],
-    2: ias(AD), 3: iasMail, 4: trust(AD), 5: sub(AD, 'workspace'),
+    2: ias(AD), 3: iasMail, 4: trust(AD),
+    5: [{ go: () => H(AD, 'instances')() + '?tab=subs', n: 'AI-Dev has the subscription already: <b>SAP Document AI</b>, plan default. Without it: <b>Create</b>, service SAP Document AI, plan <b>default</b> (Subscriptions).' }], // the sample data of AI-Dev has it
+
     6: [{ go: '#/document-ai/workspace/home', n: 'The workspace.' }, { js: async () => { DAW.policyDlg(); await w8(500); } }, { at: D, n: 'Authorization policies: <b>Admin</b> may do everything.' }, ok('Apply', 'Apply.', 600)],
     7: [...goApp(AD).slice(0, 2), { click: '#daiWsSwitch', n: 'Switch <b>Workspace</b> on.', after: 900 }, { at: 'body', n: 'The workspace of SAP Document AI.' }] };
   /* ---------- basic UI: documents, schemas, templates ---------- */

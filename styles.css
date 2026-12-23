@@ -4159,6 +4159,61 @@ a.is-mtile:hover,a.is-mtile:hover *{text-decoration:none}
 .hc-big small{font-size:.75rem;color:var(--sapContent_LabelColor)}
 .hc-bar{height:.375rem;background:#e5e5e5;border-radius:.2rem;overflow:hidden}
 .hc-bar span{display:block;height:100%;background:var(--sapChart_OrderedColor_1,#168eff)}
+/* data lake: Manage Configuration, Data Lake Files */
+.hdl-dn{overflow-wrap:anywhere}
+.hdl-a{color:var(--sapLinkColor,#0064d9);cursor:pointer;white-space:nowrap}
+.hdl-a:hover{text-decoration:underline}
+.hdl-json,.hdl-pre{margin:0;padding:.75rem;background:#f5f6f7;border-radius:.5rem;font-size:.75rem;line-height:1.5;overflow:auto;max-height:24rem;white-space:pre}
+.hdl-mc{flex:1;min-height:0;overflow:auto;position:relative;background:var(--sapBackgroundColor)}
+.hdl-mh{background:#fff;padding:1rem 1.5rem .25rem}
+.hdl-mh h1{margin:0;font-size:1.25rem}
+.hdl-est{margin:.75rem 0 .5rem;font-size:.875rem}
+.hdl-est > div{font-size:1.25rem;font-weight:300}.hdl-est b{font-weight:700}
+.hdl-mc > .is-tabs{position:sticky;top:0;z-index:3;background:#fff;padding:0 1.5rem;border-bottom:1px solid var(--sapList_BorderColor)}
+.hdl-secs{padding:0 1.5rem 3rem}
+.hdl-secs h2{font-size:1rem;margin:1.25rem 0 .5rem}
+.hdl-card{background:#fff;overflow-x:auto;border-radius:.75rem;padding:.75rem 1rem 1rem;margin-bottom:.75rem;box-shadow:var(--sapContent_Shadow0)}
+.hdl-card h3{margin:0 0 .5rem;font-size:.875rem}
+.hdl-two{display:grid;grid-template-columns:1fr 1fr;gap:1rem 2rem}.hdl-two ui5-input{width:100%}
+.hdl-lh{display:flex;align-items:center;border-bottom:1px solid var(--sapList_BorderColor);padding-bottom:.25rem}.hdl-lh .grow,.hdl-foot .grow{flex:1}
+.hdl-tbl{width:100%;min-width:46rem;border-collapse:collapse;font-size:.8125rem;table-layout:fixed}
+.hdl-tbl th{text-align:left;font-weight:700;padding:.5rem .4rem;border-bottom:1px solid var(--sapList_BorderColor)}
+.hdl-tbl td{padding:.35rem .4rem;border-bottom:1px solid #eee;vertical-align:middle}
+.hdl-tbl ui5-input,.hdl-tbl ui5-multi-combobox{width:100%;min-width:0}
+#hdlRoleTbl th:nth-child(1){width:14rem}#hdlRoleTbl th:nth-child(3){width:9rem}
+#hdlTrustTbl th:nth-child(1){width:14rem}#hdlTrustTbl th:nth-child(2){width:11rem}#hdlTrustTbl th:nth-child(4){width:6rem}
+#hdlAuthTbl th:nth-child(1){width:7.25rem}#hdlAuthTbl th:nth-child(2){width:11rem}#hdlAuthTbl th:nth-child(3){width:11rem}#hdlAuthTbl th:nth-child(5){width:10.5rem}
+.hdl-x{text-align:right;white-space:nowrap}
+.hdl-rk{display:flex;align-items:center;border:1px solid var(--sapField_BorderColor,#556b81);border-radius:.25rem;background:#fff}
+.hdl-rk input.hdl-rank{width:100%;min-width:0;border:0;height:1.5rem;padding:0;text-align:center;background:none}
+.hdl-ret{display:inline-flex;align-items:center;gap:.4rem}.hdl-ret ui5-input{width:6rem}
+.hdl-p{margin:.15rem 0 .4rem;max-width:46rem}
+.hdl-foot{display:flex;align-items:center;gap:.5rem;padding:.5rem 1.5rem;background:#fff;border-top:1px solid var(--sapList_BorderColor)}
+.hdl-err{color:var(--sapNegativeTextColor,#aa0808);font-size:.8125rem}
+.hdl-app{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;background:#fff}
+.hdl-app > .is-tabs{padding:0 1.25rem}
+.hdl-app .hc-body > *{max-width:none}
+.hdl-app .hc-card{margin:0 0 .75rem}
+.hdl-app .hc-lt{gap:.25rem}
+.hdl-path{overflow-wrap:anywhere;font-size:.875rem}
+.hdl-fx.two{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:.75rem;align-items:start}
+#hdlDrop.drop{outline:2px dashed var(--sapBrandColor,#0070f2);outline-offset:-2px;background:#ebf8ff}
+#hdlFiles td:first-child{overflow-wrap:anywhere}#hdlFiles td ui5-icon{vertical-align:middle;margin-right:.25rem;color:var(--sapContent_IconColor)}
+.hdl-fn{overflow-wrap:anywhere}
+.hdl-meta .is-tabs{padding:0 .75rem}
+.hdl-mb{padding:.75rem}
+.hdl-kv .hc-kv > b{overflow-wrap:anywhere}
+.hdl-us{display:inline-flex;align-items:center;gap:.25rem}.hdl-us ui5-icon{width:1rem;height:1rem}
+.hdl-us.Completed ui5-icon{color:var(--sapPositiveColor)}.hdl-us.Failed ui5-icon{color:var(--sapNegativeColor)}.hdl-us.Canceled ui5-icon{color:var(--sapNeutralColor)}
+.hdl-why{color:var(--sapNegativeTextColor,#aa0808)}
+@media (max-width:900px){.hdl-fx.two{grid-template-columns:minmax(0,1fr)}.hdl-fx.two .hdl-meta{order:-1}}
+@media (max-width:700px){
+.hdl-two{grid-template-columns:1fr}.hdl-secs,.hdl-mh{padding-left:.75rem;padding-right:.75rem}
+.hdl-mc > .is-tabs{padding:0 .5rem;overflow-x:auto;white-space:nowrap}
+.hdl-foot{padding:.5rem .75rem}
+.hdl-app .hc-lt{flex-wrap:wrap}.hdl-app .hc-lt ui5-button{flex:none}
+.hc-left:not(.wide){display:none}.hc-dh{flex-wrap:wrap}.hc-grid2,.hc-grid3{grid-template-columns:minmax(0,1fr)}
+}
 
 /* ===== SAP HANA Database Explorer ===== */
 .dbx{display:flex;height:100%;min-height:0;background:var(--sapBackgroundColor);font-size:.8125rem}
