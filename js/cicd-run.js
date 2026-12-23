@@ -438,5 +438,6 @@
   }
   // builds that were running when the page was closed start again, unless another tab works on them
   function resume() { const l = allBuilds().filter(x => x.b.st === 'running'); if (!l.length) { pump(); return; } if (Date.now() - beat() < 4000) { setTimeout(resume, 4500); return; } if (!cur) l.forEach(x => { x.b.st = 'waiting'; x.b.stages = []; }); pump(); }
-  setTimeout(() => { resume(); minute(); setInterval(minute, 15000); }, 1200);
+  const begin = () => { if (!S) { setTimeout(begin, 600); return; } resume(); minute(); setInterval(minute, 15000); };
+  setTimeout(begin, 1200);
 })();

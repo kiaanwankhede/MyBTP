@@ -265,6 +265,7 @@
   }
   // advance jobs on a timer (and on reload, by their timestamps)
   function tick() {
+    if (!S) return; // the files of the page are still loading
     const t = Date.now(); let ch = false;
     (S.ai.op ? S.ai.op.jobs : []).forEach(j => {
       if (j.status === 'PENDING' && j._runAt && t >= j._runAt) { startJob(j, new Date(j._runAt).toISOString()); ch = true; }

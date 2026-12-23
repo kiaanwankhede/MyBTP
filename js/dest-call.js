@@ -41,7 +41,7 @@
     switch (d.auth) {
       case undefined: case '': case 'NoAuthentication': return { headers: {} };
       case 'BasicAuthentication': return { headers: { authorization: 'Basic ' + btoa(unescape(encodeURIComponent(`${val(d, 'User')}:${val(d, 'Password')}`))) } };
-      case 'OAuth2ClientCredentials': { const t = client(d); return bearer(d, t.status === 200 ? XSUAA.token({ grant_type: 'client_credentials' }, basic) : t); }
+      case 'OAuth2ClientCredentials': return bearer(d, XSUAA.clientToken(tokenUrl(d), basic));
       case 'OAuth2Password': return bearer(d, XSUAA.token({ grant_type: 'password', username: val(d, 'User'), password: val(d, 'Password') }, basic));
       case 'OAuth2UserTokenExchange': case 'OAuth2JWTBearer': return person ? bearer(d, XSUAA.exchange(sa, person, tokenUrl(d), basic)) : { st: 0, err: `The destination ${d.name} needs a signed-in person.` };
       case 'OAuth2SAMLBearerAssertion': { const r = signed(sa, d, person, XSUAA.saml); return r.err ? { st: 0, err: r.err } : bearer(d, r); }

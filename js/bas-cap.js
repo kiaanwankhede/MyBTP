@@ -467,19 +467,25 @@
       init() { return Promise.resolve(); }
       get entities() { const S2 = M.services[this.name] || M.ext[this.name]; return entMap(Object.keys((S2 || {}).entities || {}).map(n => [n, { name: n, _svc: this.name }])); }
       run(q, p) { return CAP.runAny(srv, q, p); }
+      tx(ctx, fn) { return txOf(c => ({ context: c, run: (q, p) => CAP.runAny(srv, q, p) }))(ctx, fn); }
     }
-    // cds.connect.to('CatalogService'): another service of this application, called without HTTP; the roles of the current user count there too
-    const localOf = n => {
+    // srv.tx({ user: cds.User.privileged }, async tx => …): the calls in the function run as this user. Without a function it gives the transaction itself
+    const txOf = make => (ctx, fn) => {
+      if (typeof ctx === 'function') { fn = ctx; ctx = null; } const was = cds.context; const c = Object.assign({}, was, ctx); const tx = make(c); if (!fn) return Object.assign(tx, { commit: async () => {}, rollback: async () => {} });
+      return (async () => { cds.context = c; try { return await fn(tx); } finally { cds.context = was; } })();
+    };
+    // cds.connect.to('CatalogService'): another service of this application, called without HTTP; the roles of the current user count there too, or those of the user of its transaction
+    const localOf = (n, as) => {
       const S3 = Object.values(M.services).find(x => x.name === n || x.short === n); if (!S3) return null;
       const no = (st, text) => Object.assign(new Error(text), { status: st, code: st, rejected: true });
       const call = async (ev, data) => {
-        const op = S3.ops[ev]; const ctx = cds.context; const user = ctx.user; if (!op) throw no(501, `Service "${S3.short}" has no handler for "${ev}".`);
+        const op = S3.ops[ev]; const ctx = cds.context; const user = (as || ctx).user; if (!op) throw no(501, `Service "${S3.short}" has no handler for "${ev}".`);
         const c = [CAP.checkService(srv, S3, user), CAP.check(op.a, ev, user)].find(x => x && x.st); if (c) { if (c.reason) srv.log(`[cds] - ${c.st} > ${c.reason}`); throw no(c.st, STD[c.st]); }
         const all = Object.assign(Object.fromEntries(op.params.map(p => [p.name, null])), data); const r = await runHandlers(srv, S3, ev, null, all, { user }); cds.context = ctx;
         if (r.body) throw no(r.status, r.body.error.message); return r.result;
       };
       const args = (op, a) => a.length === 1 && a[0] && typeof a[0] === 'object' && !Array.isArray(a[0]) ? a[0] : Object.fromEntries(op.params.map((p, i) => [p.name, a[i] === undefined ? null : a[i]])); // suggest({ ticket: 1 }) or suggest(1)
-      const o = { name: S3.name, kind: 'app-service', get entities() { return S3.inst.entities; }, run: (q, p) => CAP.runAny(srv, q, p), read: (e, k) => k === undefined ? CAP.ql.SELECT.from(e) : CAP.ql.SELECT.one.from(e).where(typeof k === 'object' ? k : { ID: k }), send: (ev, data) => ev && typeof ev === 'object' ? call(ev.event || ev.method, ev.data) : call(ev, data) };
+      const o = { name: S3.name, kind: 'app-service', get entities() { return S3.inst.entities; }, run: (q, p) => CAP.runAny(srv, q, p), read: (e, k) => k === undefined ? CAP.ql.SELECT.from(e) : CAP.ql.SELECT.one.from(e).where(typeof k === 'object' ? k : { ID: k }), send: (ev, data) => ev && typeof ev === 'object' ? call(ev.event || ev.method, ev.data) : call(ev, data), tx: txOf(c => Object.assign(localOf(n, c), { context: c })) };
       Object.values(S3.ops).forEach(op => { o[op.name] = (...a) => call(op.name, args(op, a)); }); return o;
     };
     // cds.on('bootstrap', app => …), cds.once('served', …), cds.on('listening', …)
@@ -497,7 +503,7 @@
       service: { impl: fn => { const C = class extends ApplicationService { init() { return fn.call(this, this); } }; C._impl = true; return C; } },
       ql: CAP.ql, ...CAP.ql,
       User: CAP.User, context: { user: CAP.User.anonymous }, log: cdsLog, env: { requires: Object.assign({}, (srv.conf || {}).requires, srv.ai ? { aicore: { kind: 'aicore', credentials: srv.ai } } : {}), profiles: CAP.profiles(srv.profile) },
-      run: (q, p) => CAP.runAny(srv, q, p), get db() { return { run: (q, p) => CAP.runAny(srv, q, p), kind: srv.hana ? 'hana' : 'sqlite' }; }, connect: { to: connect }, on: (ev, fn) => { events.push({ ev, fn }); return cds; }, once: (ev, fn) => { events.push({ ev, fn, once: true }); return cds; }, emit, app: srv.express, server: async () => ({ close() {} }),
+      run: (q, p) => CAP.runAny(srv, q, p), get db() { return { run: (q, p) => CAP.runAny(srv, q, p), kind: srv.hana ? 'hana' : 'sqlite' }; }, tx: (ctx, fn) => txOf(c => ({ context: c, run: (q, p) => CAP.runAny(srv, q, p) }))(ctx, fn), connect: { to: connect }, on: (ev, fn) => { events.push({ ev, fn }); return cds; }, once: (ev, fn) => { events.push({ ev, fn, once: true }); return cds; }, emit, app: srv.express, server: async () => ({ close() {} }),
       get services() { const l = Object.values(M.services).concat(srv.mocks); return Object.fromEntries(l.flatMap(x => { const o = localOf(x.name) || CAP.remote(srv, x.name); return [[x.name, o], [x.short, o]]; })); },
       // cds.entities.Books, cds.entities('my.shop').Books, cds.entities('CatalogService').Books
       get entities() { const l = Object.values(M.entities).map(e => [e.short, { name: e.name }]).concat(Object.values(M.views).map(e => [e.short, { name: e.full }])); const at = ns => { const s = M.services[ns] || M.ext[ns] || Object.values(M.services).find(x => x.short === ns); return s ? Object.fromEntries(Object.keys(s.entities).map(n => [n, { name: n, _svc: s.name }])) : Object.fromEntries(l.filter(([, e]) => !ns || e.name.startsWith(ns + '.'))); }; return Object.assign(at, Object.fromEntries(l)); },

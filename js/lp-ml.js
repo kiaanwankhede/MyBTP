@@ -363,6 +363,7 @@
   }
 
   function tick() {
+    if (!S) return; // the files of the page are still loading
     if (typeof S === 'undefined' || !S || !S.ai || !S.ai.executions) return;
     const a = S.ai; const t = Date.now(); let ch = false;
     a.schedules.forEach(s => { if (schedTick(s, t)) ch = true; });

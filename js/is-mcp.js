@@ -483,8 +483,7 @@
   const cache = {}; // tokens the gateway got for destinations
   function destToken(f) {
     const k = f.clientId + '|' + f.tokenServiceURL; if (cache[k] && cache[k].exp > tnow()) return cache[k]; const basic = `${f.clientId}:${f.clientSecret}`; let url = String(f.tokenServiceURL || ''); if (!/\/oauth2?\/token$/.test(url)) url = url.replace(/\/$/, '') + '/oauth/token';
-    const own = S.subaccounts.some(sa => (sa.insts || []).some(i => (i.keys || []).some(x => x.json && x.json.clientid === f.clientId))); let r;
-    try { r = own && window.XSUAA ? XSUAA.token({ grant_type: 'client_credentials' }, basic) : AIC.request({ method: 'POST', url, headers: { authorization: 'Basic ' + btoa(basic), 'content-type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials', via: 'gateway' }); } catch (e) { r = { status: 0, error: e.message }; }
+    let r; try { r = XSUAA.clientToken(url, basic, 'gateway'); } catch (e) { r = { status: 0, error: e.message }; }
     if (r.status !== 200) return { err: `The token service ${url} of the destination answered ${r.status || r.error}.` }; return (cache[k] = { token: r.body.access_token, exp: tnow() + 60000 });
   }
   // base URL and headers of the target: a URL or a destination of the subaccount
@@ -548,8 +547,9 @@
       return then(serveApi(c2), r => { note(c2, { kind: 'API', st: r.status, m: `${op.method} ${op.path}`, err: r.pol ? 'policy' : r.status >= 400 ? 'target' : '', pol: r.pol || '', srv: c.a.name, prod: prodOf(c), corr: c.mid, what: c.tool ? 'tool' : 'resource', tool: c.tool || c.res || '' }, r.body); c.turl = urlOf(api, true); c.tv = api.name; if (r.pol && r.status < 429) r.body.error_description = `API ${api.name} rejected the call of the MCP server. ${r.body.error_description} Select "Trust Upstream MCP Authorization" in its Authorization policy, or add the API to the product.`; return r; }); }
     const be = backend(d); if (be.err) return { status: 502, body: { error: 'bad_gateway', error_description: be.err } }; c.turl = be.base; return send(op.method, be.base + b.path + qs(b.q), b.text, Object.assign(h, be.headers));
   }
-  // a JSON-RPC request to a remote MCP server
-  function remote(c, method, params) { const be = backend(c.d); if (be.err) return { status: 502, body: { error: 'bad_gateway', error_description: be.err } }; c.turl = be.base; return send('POST', be.base, JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), Object.assign({ 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, be.headers)); }
+  // a JSON-RPC request to a remote MCP server. Streamable HTTP may answer with an event stream: the JSON-RPC message is in its data lines
+  const unwrap = M.unwrap = r => { if (typeof r.body !== 'string' || !/^\s*(?:event|data|id|retry|:)/.test(r.body)) return r; const l = r.body.split(/\r?\n\r?\n/).map(b => { try { return JSON.parse(b.split(/\r?\n/).filter(x => /^data:/.test(x)).map(x => x.slice(5).replace(/^ /, '')).join('\n')); } catch (e) { return null; } }).filter(Boolean); return l.length ? Object.assign({}, r, { body: l.find(x => x.id !== undefined && (x.result || x.error)) || l[0] }) : r; };
+  function remote(c, method, params) { const be = backend(c.d); if (be.err) return { status: 502, body: { error: 'bad_gateway', error_description: be.err } }; c.turl = be.base; return then(send('POST', be.base, JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), Object.assign({ 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, be.headers)), unwrap); }
   M.remote = (d, method, params) => remote({ d }, method, params);
 
   /* ---------- runtime: the MCP server ---------- */

@@ -17,7 +17,8 @@
     is(role) { if (this._all || role === 'any') return true; if (role === 'authenticated-user' || role === 'identified-user') return this.id !== 'anonymous'; return !!this.roles[role]; }
     has(role) { return this.is(role); }
   }
-  User.anonymous = new User({}); User.privileged = new User({ id: 'privileged', all: true });
+  User.Anonymous = class extends User { constructor() { super({}); } }; User.Privileged = class extends User { constructor() { super({ id: 'privileged', all: true }); } };
+  User.anonymous = new User.Anonymous(); User.privileged = new User.Privileged(); User.default = User.Anonymous;
   CAP.User = User;
   const DEFAULT_USERS = {
     alice: { tenant: 't1', roles: ['admin'] }, bob: { tenant: 't1', roles: ['cds.ExtensionDeveloper'] }, carol: { tenant: 't1', roles: ['admin', 'cds.ExtensionDeveloper', 'cds.UIFlexDeveloper'] },
@@ -175,6 +176,12 @@
   X.clientTest = (url, basic) => {
     let host = ''; try { host = new URL(url).host; } catch (e) { return { status: 0, error: `Invalid URL: ${url}` }; } const sa = window.Cockpit.saOfUaa(host); if (!sa) return { status: 0, error: `getaddrinfo ENOTFOUND ${host}` };
     const hit = clientOf(...ids(basic)); return hit && hit.sa === sa ? { status: 200, roles: ['system-user', 'internal-user'] } : refuse(401, 'unauthorized', 'Bad credentials');
+  };
+  /* A token for a technical user, from the token service of any address: a client of a service instance asks its own subaccount, and other
+     clients ask the server behind the address (subscriptions of the Developer Hub, SAP AI Core, practice systems). via: who asks */
+  X.clientToken = (url, basic, via) => {
+    const own = X.clientTest(url, basic); if (own.status === 200) return X.token({ grant_type: 'client_credentials' }, basic);
+    const r = AIC.request({ method: 'POST', url, headers: { authorization: 'Basic ' + btoa(unescape(encodeURIComponent(basic))), 'content-type': 'application/x-www-form-urlencoded' }, body: 'grant_type=client_credentials', via: via || 'destination' }); return r.status || !own.status ? r : own;
   };
   // the token of a signed-in person of subaccount `from`, exchanged for a token of another client: only the same subaccount knows the issuer
   X.exchange = (from, email, url, basic) => {

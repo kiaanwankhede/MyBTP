@@ -66,6 +66,7 @@
   }
   LP.aaSync = syncNow;
   function tick() {
+    if (!S) return; // the files of the page are still loading
     const a = typeof S !== 'undefined' && S && S.ai; if (!a || !a.gitRepos) return; const t = Date.now(); let ch = false;
     a.gitRepos.forEach(r => { if (r.status === 'IN-PROGRESS' && t - Date.parse(r.created) > 5000) { r.status = r.bad ? 'ERROR' : 'COMPLETED'; ch = true; } });
     a.rgs.forEach(r => { if (r.status === 'PROVISIONING' && r.created && t - Date.parse(r.created) > 4000) { r.status = 'PROVISIONED'; ch = true; } });
