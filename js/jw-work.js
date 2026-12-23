@@ -66,7 +66,7 @@
       ${act(ui.wide ? 'Collapse the navigation' : 'Expand the navigation', I(ui.wide ? 'close-command-field' : 'open-command-field'), () => { ui.wide = !ui.wide; render(); }, '', 'Collapse')}</nav>`;
   }
   function page(ctx) {
-    st(); JW.watch(); JWF.wake(); JW.seed(); if (D.seed2) D.seed2(); JWL.wake(); JWE.wake();
+    st(); JW.watch(); JWF.wake(); JW.seed(); if (D.seed2) D.seed2(); JWL.wake(); JWE.wake(); JWH.wake();
     const area = ctx.parts[0] || 'develop'; if (ui.at !== ctx.hash) { ui.at = ctx.hash; ui.plist = false; }
     let r;
     if (area === 'conversations') r = JW.conversations(ctx);

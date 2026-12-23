@@ -36,13 +36,16 @@
       submit: 'Continue', onSubmit: v => { u.pw = v.pw; u.status = 'Active'; u.mustChange = false; save(); emit('ias', { op: 'activate', tenant: host, email: u.email }); commit('Account activated'); } });
   }
   function consolePage(ctx) {
-    const list = tenantsAll(); const host = ctx.parts[0] || list[0];
+    // the tenants of Joule Studio (ias-joule.js) can be opened as soon as Joule Studio was used
+    const own = tenantsAll(); const js = S.js && IAS.JOULE ? [IAS.JOULE.dev, IAS.JOULE.prod] : []; const list = [...new Set([...own, ...js])]; const host = ctx.parts[0] || list[0]; const joule = !!IAS.isJoule && IAS.isJoule(host);
     if (!host) return { title: 'SAP Cloud Identity Services', html: `<div class="ias-empty">${I('locked')}<h2>No tenant</h2><p>Your global account has no SAP Cloud Identity Services tenant in System Landscape.</p></div>` };
-    const D = T(host); const page = ctx.parts[1] || 'users';
-    const nav = [['users', 'User Management', 'group', 'Users & Authorizations'], ['apps', 'Applications', 'product', 'Applications & Resources']];
+    const D = IAS.T(host); const page = ctx.parts[1] || 'users'; const third = ctx.parts[2] || '';
+    const nav = [['users', 'User Management', 'group', 'Users & Authorizations'], ...(joule ? [['groups', 'Groups', 'collaborate', '']] : []), ['apps', 'Applications', 'product', 'Applications & Resources'], ...(joule ? [['agents', 'Agents', 'da', '']] : [])];
     let body = '';
-    if (page === 'apps') { const l = apps(host);
-      body = `<h2>Applications</h2><table class="ias-t" id="iasApps"><tr><th>Name</th><th>Type</th><th>Protocol</th></tr>${l.map(x => `<tr><td><b>${esc(x.name)}</b></td><td>SAP BTP solution</td><td>OpenID Connect</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No applications. A trust configuration in a BTP subaccount adds one here.</td></tr>'}</table>`; }
+    if (page === 'apps' && third) body = IAS.pages.app(host, third);
+    else if (joule && (page === 'agents' || page === 'groups')) body = IAS.pages[page](host, third);
+    else if (page === 'apps') { const l = apps(host);
+      body = `<div class="ias-lh ias-hd"><h2>Applications</h2><span class="grow"></span><ui5-button design="Transparent" icon="add" id="iasNewApp" data-cb="${cb(() => IAS.newApp(host))}">Create</ui5-button></div><table class="ias-t" id="iasApps"><tr><th>Name</th><th>Type</th><th>Protocol</th></tr>${l.map(x => `<tr><td><b>${esc(x.name)}</b></td><td>SAP BTP solution</td><td>OpenID Connect</td></tr>`).concat((D.apps || []).map(a => `<tr><td><a href="#/ias/${encodeURIComponent(host)}/apps/${a.id}"><b>${esc(a.name)}</b></a></td><td>${esc(a.type)}</td><td>OpenID Connect</td></tr>`)).join('') || '<tr><td colspan="3" class="muted">No applications. A trust configuration in a BTP subaccount adds one here.</td></tr>'}</table>`; }
     else { const q = UI.q.toLowerCase(); const us = D.users.filter(u => !q || (u.first + ' ' + u.last + ' ' + u.email + ' ' + u.login).toLowerCase().includes(q)); const sel = D.users.find(u => u.id === UI.sel);
       body = `<div class="ias-split"><div class="ias-list"><div class="ias-lh"><b>Users (${D.users.length})</b><span class="grow"></span><ui5-button id="iasAdd" design="Transparent" icon="add" data-cb="${cb(() => addUser(host))}">Add</ui5-button></div>
         <input class="ias-q" placeholder="Search" value="${esc(UI.q)}" data-chg="${cb(el => { UI.q = el.value; render(); })}">
@@ -51,8 +54,8 @@
           <table class="ias-kv"><tr><th>E-Mail</th><td>${esc(sel.email)}</td></tr><tr><th>Login Name</th><td>${esc(sel.login || '')}</td></tr><tr><th>User Type</th><td>${esc(sel.type)}</td></tr><tr><th>Status</th><td id="iasStatus">${esc(sel.status)}</td></tr><tr><th>Password Status</th><td>${sel.pw ? (sel.mustChange ? 'Initial (change on first logon)' : 'Enabled') : 'Not set'}</td></tr></table>
           <div class="ias-act">${sel.status === 'Inactive' ? `<ui5-button id="iasActivate" data-cb="${cb(() => activate(host, sel))}">Open Activation E-Mail</ui5-button>` : ''}${sel.admin ? '' : `<ui5-button design="Transparent" data-cb="${cb(() => confirmDlg('Delete User', `Delete ${esc(sel.email)}?`, () => { D.users = D.users.filter(x => x !== sel); UI.sel = null; save(); emit('ias', { op: 'delete-user', tenant: host, email: sel.email }); commit('User deleted'); }, 'Delete', true))}">Delete</ui5-button>`}</div>` : '<p class="muted">Select a user.</p>'}</div></div>`; }
     emit('ias', { op: 'open', tenant: host, page });
-    return { full: true, cls: 'ias-page', title: 'SAP Cloud Identity Services', html: `<div class="ias"><div class="ias-top">${I('shield')} <b>SAP Cloud Identity Services</b> <span class="muted">Administration</span><span class="grow"></span><span class="small">${esc(host)}</span></div>
-      <div class="ias-main"><div class="ias-nav">${nav.map(([k, l, ic, grp]) => `<div class="ias-ng small muted">${esc(grp)}</div><a class="ias-n ${page === k ? 'on' : ''}" href="#/ias/${encodeURIComponent(host)}/${k}">${I(ic)} ${esc(l)}</a>`).join('')}</div><div class="ias-body">${body}</div></div></div>` };
+    return { full: true, cls: 'ias-page', title: 'SAP Cloud Identity Services', html: `<div class="ias"><div class="ias-top">${I('shield')} <b>SAP Cloud Identity Services</b> <span class="muted">Administration</span><span class="grow"></span>${list.length > 1 ? `<ui5-select id="iasHost" accessible-name="Tenant" data-chg="${cb(el => go(`#/ias/${encodeURIComponent(el.selectedOption.value)}/${page}`))}">${list.map(h => `<ui5-option value="${esc(h)}" ${h === host ? 'selected' : ''}>${esc(h)}</ui5-option>`).join('')}</ui5-select>` : `<span class="small">${esc(host)}</span>`}</div>
+      <div class="ias-main"><div class="ias-nav">${nav.map(([k, l, ic, grp]) => `${grp ? `<div class="ias-ng small muted">${esc(grp)}</div>` : ''}<a class="ias-n ${page === k ? 'on' : ''}" href="#/ias/${encodeURIComponent(host)}/${k}">${I(ic)} ${esc(l)}</a>`).join('')}</div><div class="ias-body">${body}</div></div></div>` };
   }
 
   /* ---------- logon in a private window ---------- */

@@ -2,14 +2,20 @@
    the real GitHub: git push from a dev space (bas-git.js) and the pages of ghub-ui.js write here, and SAP AI Core, the AI
    Skills Library and SAP Continuous Integration and Delivery read here. A push calls the webhooks of the repository, signed
    like GitHub signs them (X-Hub-Signature-256). S.gh[<owner>/<repository>] = { url, owner, repo, branch (default), files, head,
-   msg, at, priv, desc, created, commits, blobs, br { branch: { commits } }, hooks }; S.ghAcc = { login, tokens }.
+   msg, at, priv, desc, created, commits, blobs, br { branch: { commits } }, hooks, tags [{ name, sha, msg, at }] }; S.ghAcc =
+   { login, tokens }. Repositories of GitLab, Bitbucket and GitHub Enterprise, which Joule Studio can use, stand here too, with
+   their host in the key. Workflows, their runs and secrets are in ghub-act.js.
    Sources: docs.github.com (Webhook events and payloads, Validating webhook deliveries, Creating a personal access token). */
 'use strict';
 (function () {
   const GH = window.GH = {};
   const all = () => (S.gh = S.gh || {});
-  GH.key = url => String(url || '').trim().replace(/^https:\/\/(?:[^@/]*@)?github\.com\//i, '').replace(/\.git$/, '').replace(/\/+$/, '').toLowerCase();
-  GH.cloneUrl = r => `https://github.com/${r.owner}/${r.repo}.git`;
+  GH.key = url => String(url || '').trim().replace(/^https:\/\/(?:[^@/]*@)?(?:github\.com\/)?/i, '').replace(/\.git$/, '').replace(/\/+$/, '').toLowerCase();
+  GH.hostOf = r => (/^https:\/\/([^/]+)\//.exec(r.url || '') || [])[1] || 'github.com';
+  // what the pages call the provider of a repository, and what its pipelines are called
+  GH.HOSTS = { 'github.com': ['GitHub', 'Actions'], 'gitlab.com': ['GitLab', 'Pipelines'], 'bitbucket.org': ['Bitbucket', 'Pipelines'] };
+  GH.provider = r => GH.HOSTS[GH.hostOf(r)] || ['GitHub Enterprise', 'Actions'];
+  GH.cloneUrl = r => `https://${GH.hostOf(r)}/${r.owner}/${r.repo}.git`;
   // the account of the practice pages; repositories may belong to any owner name used in a push
   GH.acc = () => { const a = S.ghAcc = S.ghAcc || { login: '', tokens: [] }; if (!a.login) { const r = Object.values(all()).sort((x, y) => String(y.at).localeCompare(String(x.at)))[0]; return { login: r ? r.owner : 'practice-learner', tokens: a.tokens }; } return a; };
   const me = () => ({ by: S.me.name || 'Learner', mail: S.me.email });
@@ -18,7 +24,7 @@
   // records of pushes made before MyBTP kept commits get their history here
   function norm(r) {
     if (!r.commits) { r.commits = r.head ? [Object.assign({ id: r.head, msg: r.msg || '', at: r.at, n: Object.keys(r.files || {}).length, tree: GIT.treeOf(r, r.files || {}), p: [] }, me())] : []; }
-    r.br = r.br || {}; r.hooks = r.hooks || []; r.blobs = r.blobs || {}; if (r.priv === undefined) r.priv = true; r.created = r.created || r.at; if (!r.owner && r.url) { const k = GH.key(r.url).split('/'); r.owner = k[0]; r.repo = k[1]; } return r;
+    r.br = r.br || {}; r.hooks = r.hooks || []; r.tags = r.tags || []; r.blobs = r.blobs || {}; if (r.priv === undefined) r.priv = true; r.created = r.created || r.at; if (!r.owner && r.url) { const k = GH.key(r.url).split('/').slice(-2); r.owner = k[0]; r.repo = k[1]; } return r;
   }
   GH.repo = url => { const r = all()[GH.key(url)]; return r ? norm(r) : null; };
   GH.list = () => Object.values(all()).map(norm).sort((a, b) => String(b.at || b.created).localeCompare(String(a.at || a.created)));
@@ -32,9 +38,13 @@
   GH.dropBranch = (r, n) => { if (n === r.branch) return; const b = GH.branch(r, n); delete r.br[n]; keepUsed(r); save(); if (b) GH.fire(r, 'delete', { ref: n, ref_type: 'branch', pusher_type: 'user' }); };
   GH.setDefault = (r, n) => { const b = GH.branch(r, n); if (!b || n === r.branch) return; const files = b.files; r.br[r.branch] = { commits: r.commits }; delete r.br[n]; r.branch = n; r.commits = b.commits; r.files = Object.assign({}, files); r.head = b.head; r.msg = b.msg; save(); };
   GH.create = o => {
-    const k = o.url ? GH.key(o.url).split('/') : [o.owner, o.repo]; const org = o.url ? String(o.url).replace(/^https:\/\/github\.com\//i, '').replace(/\.git$/, '').split('/') : k; const r = norm({ url: `https://github.com/${org[0]}/${org[1]}.git`, owner: org[0], repo: org[1], branch: o.branch || 'main', files: {}, head: '', msg: '', at: now(), created: now(), priv: o.priv !== false, desc: o.desc || '', commits: [] });
+    const org = o.url ? String(o.url).trim().replace(/^https:\/\/[^/]+\//i, '').replace(/\.git$/, '').split('/') : [o.owner, o.repo]; const r = norm({ url: `https://${o.url ? GH.hostOf(o) : o.host || 'github.com'}/${org[0]}/${org[1]}.git`, owner: org[0], repo: org[1], branch: o.branch || 'main', files: {}, head: '', msg: '', at: now(), created: now(), priv: o.priv !== false, desc: o.desc || '', commits: [] });
     all()[GH.key(r.url)] = r; if (o.files && Object.keys(o.files).length) setBranch(r, r.branch, [Object.assign({ id: GIT.sha(), msg: 'Initial commit', at: now(), n: Object.keys(o.files).length, tree: GIT.treeOf(r, o.files), p: [] }, me())], o.files); save(); if (window.PR) PR.emit('gh-repo', { key: GH.key(r.url), priv: r.priv, via: o.via || 'web' }); return r;
   };
+  // a tag points to one commit; a release of a solution has the tag v<version>
+  GH.tag = (r, name, sha, msg) => { const t = { name, sha, msg: msg || '', at: now() }; r.tags = [t, ...r.tags.filter(x => x.name !== name)]; save(); GH.fire(r, 'create', { ref: name, ref_type: 'tag', master_branch: r.branch }); return t; };
+  // the commit and the files behind a branch or a tag
+  GH.at = (r, ref) => { const b = GH.branch(r, ref); if (b) return { ref, tag: false, sha: b.head, msg: b.msg, files: b.files }; const t = r.tags.find(x => x.name === ref); if (!t) return null; const c = [r.commits, ...Object.values(r.br).map(x => x.commits)].flat().find(x => x.id === t.sha); return { ref, tag: true, sha: t.sha, msg: t.msg || (c || {}).msg || '', files: (c && GIT.filesOf(r, c)) || null }; };
   GH.remove = r => { delete all()[GH.key(r.url)]; save(); };
 
   /* ---------- pushes and commits ---------- */
@@ -83,7 +93,7 @@
   GH.EVENTS = ['Branch or tag creation', 'Branch or tag deletion', 'Pushes', 'Releases', 'Issues', 'Issue comments', 'Pull requests', 'Pull request reviews', 'Repositories', 'Visibility changes'];
   const EV = { push: 'Pushes', create: 'Branch or tag creation', delete: 'Branch or tag deletion', repository: 'Repositories', public: 'Visibility changes' };
   const wants = (h, ev) => ev === 'ping' || h.ev === 'all' || (h.ev === 'push' ? ev === 'push' : (h.evs || []).includes(EV[ev]));
-  const repoInfo = r => { const base = `https://github.com/${r.owner}/${r.repo}`; return { id: parseInt(GIT.hash(GH.key(r.url)).slice(0, 7), 16), name: r.repo, full_name: `${r.owner}/${r.repo}`, private: !!r.priv, html_url: base, clone_url: base + '.git', default_branch: r.branch }; };
+  const repoInfo = r => { const base = GH.cloneUrl(r).replace(/\.git$/, ''); return { id: parseInt(GIT.hash(GH.key(r.url)).slice(0, 7), 16), name: r.repo, full_name: `${r.owner}/${r.repo}`, private: !!r.priv, html_url: base, clone_url: base + '.git', default_branch: r.branch }; };
   function deliver(r, h, ev, payload, redel) {
     const id = guid(); const body = JSON.stringify(payload); const headers = { 'Request URL': h.url, 'Request method': 'POST', Accept: '*/*', 'Content-Type': h.ct, 'User-Agent': 'GitHub-Hookshot/practice', 'X-GitHub-Delivery': id, 'X-GitHub-Event': ev, 'X-GitHub-Hook-ID': String(h.no), 'X-GitHub-Hook-Installation-Target-Type': 'repository' };
     if (h.secret) headers['X-Hub-Signature-256'] = 'sha256=' + GH.hmac(h.secret, body); let res = null; for (const f of GH.receivers) { res = f(h.url, { event: ev, headers, body, payload }); if (res) break; }
@@ -96,7 +106,7 @@
   GH.addHook = (r, o) => { const h = { id: uid('hk'), no: 400000000 + Math.floor(Math.random() * 9e7), url: o.url, ct: o.ct || 'application/json', secret: o.secret || '', ssl: o.ssl !== false, ev: o.ev || 'push', evs: o.evs || [], on: o.on !== false, at: now(), dl: [] }; r.hooks.push(h); save(); if (window.PR) PR.emit('gh-hook-add', { key: GH.key(r.url), url: h.url, secret: !!h.secret }); if (h.on) GH.ping(r, h); return h; };
   // tell the webhooks about a push; ids = the new commits
   function pushed(r, n, before, commits, ids, o) {
-    const base = `https://github.com/${r.owner}/${r.repo}`; const nw = commits.filter(c => ids.includes(c.id)).slice(0, 20).reverse();
+    const base = GH.cloneUrl(r).replace(/\.git$/, ''); const nw = commits.filter(c => ids.includes(c.id)).slice(0, 20).reverse();
     const info = c => { const ch = GH.commitChanges(r, commits, c) || []; const w = k => ch.filter(x => x.k === k).map(x => x.f); return { id: c.id, message: c.msg, timestamp: c.at, url: `${base}/commit/${c.id}`, author: { name: c.by || S.me.name, email: c.mail || S.me.email }, added: w('A'), removed: w('D'), modified: w('M') }; };
     if (o.created) GH.fire(r, 'create', { ref: n, ref_type: 'branch', master_branch: r.branch }); const list = nw.map(info);
     GH.fire(r, 'push', { ref: 'refs/heads/' + n, before, after: commits[0].id, created: !!o.created, deleted: false, forced: !!o.forced, compare: `${base}/compare/${before.slice(0, 12)}...${commits[0].id.slice(0, 12)}`, commits: list, head_commit: list[list.length - 1] || null, pusher: { name: GH.acc().login, email: S.me.email } });

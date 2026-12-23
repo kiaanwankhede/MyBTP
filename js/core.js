@@ -453,7 +453,7 @@ function form(cfg) {
     // a field marked as wrong turns normal again as soon as it is changed
     $$('[value-state="Negative"]', d).forEach(el => ['input', 'change'].forEach(ev => el.addEventListener(ev, () => { el.removeAttribute('value-state'); delete errs[el.getAttribute('name')]; }, { once: true })));
     if (s.after) s.after(d, v, draw);
-    if (!s.noFocus) setTimeout(() => { const first = $('ui5-input:not([readonly]),ui5-textarea', d); if (first) first.focus(); }, 60);
+    if (!s.noFocus) setTimeout(() => { const first = $('[value-state="Negative"]', d) || $('ui5-input:not([readonly]),ui5-textarea', d); if (first) first.focus(); }, 60);
   };
   const submit = which => {
     read(); if (!validate()) { draw(); return; }
