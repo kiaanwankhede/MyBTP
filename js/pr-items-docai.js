@@ -73,8 +73,8 @@
 
   /* ===================== basic UI: machine learning, schemas, templates ===================== */
   // sample files with the names the extraction recognizes (MyBTP draws the page from the file name)
-  const pdf = t => `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R>>endobj\n4 0 obj<</Length ${t.length + 40}>>stream\nBT /F1 12 Tf 72 720 Td (${t}) Tj ET\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n`;
-  window.DAI_SAMPLE = name => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([pdf(name)], { type: 'application/pdf' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); if (typeof toast === 'function') toast(`Downloaded ${name}`); };
+  const typeOf = n => (/invoice/.test(n) ? 'invoice' : /payment-advice/.test(n) ? 'paymentAdvice' : /purchase-order|-order-/.test(n) ? 'purchaseOrder' : 'custom');
+  window.DAI_SAMPLE = name => { DAI.download(name, DAI.pdf(Object.assign(DAI.genDoc(typeOf(name), name), { name })), 'application/pdf'); PR.emit('dai-sample', { file: name }); toast(`Downloaded ${name}`); };
   const SM = (file, label) => `<a href="#" onclick="DAI_SAMPLE('${file}');return false">${label || file}</a>`;
   const docs = (x, f) => x.added('ddoc').filter(d => { try { return f(d); } catch (e) { return false; } });
   const schs = (x, f) => x.added('dsch').filter(s => { try { return f(s); } catch (e) { return false; } });

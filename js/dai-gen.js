@@ -158,13 +158,19 @@
     const qual = new Set([...own, ...T(f.label)].filter(t => !GENERIC.has(t)));
     const P = { f, w, qual, own, pos: [], neg: [], strict: false, rules: {}, dates: dateRules(desc).concat(dateRules(schemaDesc)) };
     // a capital inside a sentence ("Our order") quotes the page, where "our" is the sender's
-    const addPos = s => chunks(s).forEach((c, i) => { const t = i && /^(?:Our|Unser)/.test(c) ? label(c) : T(c); P.pos.push({ n: norm(c), core: core(c), t }); t.forEach(z => put(z, 1.5)); });
+    const addPos = s => chunks(s).forEach((c0, i) => {
+      let c = c0; let side = []; const o = /^(.*?\S)\s+(?:of|for|in|from|to|within|next to|beside)\s+(.+)$/i.exec(c0);
+      // "allowed range of the result": what follows says where, it is no other name of the field
+      if (o && T(o[1]).some(z => concept(z) && !SIDES.includes(z) && qual.has(z)) && T(o[2]).some(z => concept(z) && !SIDES.includes(z) && !qual.has(z))) { c = o[1]; side = T(o[2]).filter(z => SIDES.includes(z)); T(o[2]).forEach(z => put(z, 0.3)); }
+      const t = (i && /^(?:Our|Unser)/.test(c) ? label(c) : T(c)).concat(side); P.pos.push({ n: norm(c), core: core(c), t }); t.forEach(z => put(z, 1.5));
+    });
     const addNeg = s => chunks(s).forEach(c => { const all = /^(?:the |any )?(?:Our|Unser)/.test(c) ? label(c) : T(c); const t = all.filter(concept); P.neg.push({ n: norm(c), core: core(c), t: t.length ? t : all, text: c }); });
     let last = '';
     const statement = part => {
       const low = plain(part); if (!low.trim()) return;
       // "Not Our order; that is the sales order of the supplier": still about the wrong value
       if (OTHERTHING.test(low) || last === 'neg' && /^\s*(?:that|those|these|which)\b/.test(low)) { addNeg(part.replace(OTHERTHING, '')); return; }
+      const cl = /,\s*(?:and|or|nor|but)\s+(?=.*\b(?:is|are|was|does|do|has|have|must|may|can|should)\b)/.exec(low); if (cl && NEG.test(low.slice(0, cl.index)) && NEG.test(low.slice(cl.index))) { statement(part.slice(0, cl.index)); statement(part.slice(cl.index + cl[0].length)); return; }
       const m = low.match(NEG); last = m ? 'neg' : 'pos'; if (!m) { addPos(part); return; }
       const before = part.slice(0, m.index); let after = part.slice(m.index + m[0].length).replace(VERB, ''); const fl = after.search(FLIP); let tail = '';
       if (fl >= 0) { tail = after.slice(fl); after = after.slice(0, fl); }
@@ -222,7 +228,7 @@
     c.tok.forEach(t => { if (bare && P.own.includes(t)) { s += 3; hit = true; if (why.length < 2) why.push('fits the field name'); } else if (SIDES.includes(t) && !sideOnly) { if (!P.side && !P.w.has(t)) s -= 0.8; } else if (P.w.has(t)) { s += P.w.get(t); if (!GENERIC.has(t)) { hit = true; if (why.length < 2) why.push(P.qual.has(t) ? 'fits the field name' : 'fits a word of the description'); } } else s -= GENERIC.has(t) ? 0.3 : 0.8; });
     if (P.side && c.side) { if (P.side === c.side) s += 1.5; else { s -= P.firm ? 6 : 1.5; why.unshift(`belongs to the ${c.side === 'BUYER' ? 'customer' : 'supplier'}`); } } else if (P.side && !c.side && P.side !== c.snd) s -= 1;
     if (!hit && !P.strict && [...c.near].some(t => P.w.has(t) && P.w.get(t) >= 1.5)) { s = Math.max(s, 0) + 1.5; hit = true; why.push('closest thing on the page'); }
-    if (hit && (R.digits || R.starts)) { const m = R.digits ? new RegExp('(?<!\\d)\\d{' + R.digits + '}(?!\\d)').test(c.text) : new RegExp('(?<![A-Z0-9])' + R.starts.replace(/[-]/g, '\\-')).test(c.text.toUpperCase()); s += m ? 1 : -4; if (!m) why.push(R.digits ? `has no ${R.digits} digits` : `does not start with ${R.starts}`); }
+    if (R.digits || R.starts) { const m = R.digits ? new RegExp('(?<!\\d)\\d{' + R.digits + '}(?!\\d)').test(c.text) : new RegExp('(?<![A-Z0-9])' + R.starts.replace(/[-]/g, '\\-')).test(c.text.toUpperCase()); if (!hit && m && (R.digits || R.starts.length) > 1) { s = Math.max(s, 0) + 1.5; hit = true; why.push(R.digits ? `has ${R.digits} digits` : `starts with ${R.starts}`); } else if (hit) s += m ? 1 : -8; if (hit && !m) why.push(R.digits ? `has no ${R.digits} digits` : `does not start with ${R.starts}`); }
     if (hit && R.shape) { const ok = R.shape.some(x => c.text.split(/\s+/).some(w => shapeOf(w.replace(/[,;]$/, '')) === x)); s += ok ? 2 : -1.5; if (ok) why.push('looks like your example'); }
     if (!hit) return { c, s: -50, why: ['no word in common with the field'] };
     return { c, s: Math.round(s * 10) / 10, why };
@@ -298,16 +304,17 @@
     return { P, rows, out: top && top.s >= 1 ? finish(doc, top.c, P, li) : null };
   }
   // confidence scores of generative AI are no measure of quality (SAP Help says so), so they do not depend on the choice
-  DAI.gen.field = (doc, f, li, schemaDesc) => { const r = run(doc, f, li, schemaDesc); if (!r.out || r.out.value === '') return null; return Object.assign({ conf: 0.66 + seeded(doc, f, li) * 0.32 }, r.out); };
+  DAI.gen.field = (doc, f, li, schemaDesc) => { const r = run(doc, f, li, schemaDesc); if (!r.out || (r.out.value === '' && !r.out.raw)) return null; return Object.assign({ conf: 0.66 + seeded(doc, f, li) * 0.32 }, r.out); };
 
   /* ---------- Why this value? (learning aid of this practice site) ---------- */
   DAI.gen.explain = (doc, f, li, schemaDesc) => {
-    const r = run(doc, f, li, schemaDesc); const P = r.P; const rows = r.lov ? null : r.rows.slice(0, 6); const o = r.out;
+    const r = run(doc, f, li, schemaDesc); const P = r.P; const o = r.out; const hits = r.lov ? [] : r.rows.filter(z => z.s > -50); const rows = hits.slice(0, 6); const rest = r.lov ? 0 : r.rows.length - rows.length;
     const said = [P.strict ? 'Leave the field empty when nothing fits' : '', P.rules.digits ? `Take the ${P.rules.digits} digits only` : P.rules.code ? 'Take the number only' : '', P.rules.starts ? `The value starts with ${P.rules.starts}` : '', P.rules.join && li != null ? 'Join a heading with the rows below it' : '', P.rules.range && li != null ? 'Both limits of a range' : '', P.rules.num ? 'Numbers with a decimal point, no thousands separators' : '', P.rules.upper ? 'Upper case' : '', P.rules.lower ? 'Lower case' : '',
       f.type === 'date' ? P.dates.map(d => d.by === 'country' ? 'Date format of the country the document comes from' : d.by === 'mfg' ? 'The date lies after the date of manufacture' : `${d.fmt === 'dmy' ? 'Day/month/year' : 'Month/day/year'}${d.who.length ? ' for ' + d.who.map(c => ({ GB: 'the United Kingdom', US: 'the USA', DE: 'Germany' }[c])).join(' and ') : ' for all documents'}`).join('; ') : '',
       ...P.neg.filter(n => n.ok).map(n => `Not: ${n.text.trim()}`)].filter(Boolean);
     const table = r.lov ? `<table class="dai-why"><tr><th>Value of the list</th><th>Points</th><th>Why</th></tr>${r.lov.rows.map(z => `<tr class="${o && z.x.v === o.value ? 'on' : ''}"><td>${esc(z.x.v)}</td><td>${Math.round(z.s * 10) / 10}</td><td>${esc(z.why.join(', ') || 'nothing fits')}</td></tr>`).join('')}</table>${r.lov.c ? `<p class="small">Statement on the page: "${esc(r.lov.c.text)}"</p>` : ''}`
-      : `<table class="dai-why"><tr><th>Printed label</th><th>Text on the page</th><th>Points</th><th>Why</th></tr>${rows.map((z, i) => `<tr class="${o && i === 0 ? 'on' : ''}"><td>${esc(z.c.lbl)}</td><td>${esc(z.c.text)}</td><td>${z.s <= -50 ? '-' : z.s}</td><td>${esc(z.why.join(', '))}</td></tr>`).join('')}</table>`;
+      : rows.length ? `<table class="dai-why"><tr><th>Printed label</th><th>Text on the page</th><th>Points</th><th>Why</th></tr>${rows.map((z, i) => `<tr class="${o && i === 0 ? 'on' : ''}"><td>${esc(z.c.lbl)}</td><td>${esc(z.c.text)}</td><td>${z.s}</td><td>${esc(z.why.join(', '))}</td></tr>`).join('')}</table>${hits.length <= 6 && rest ? `<p class="small">The other ${rest} texts ${li == null ? 'of the page' : 'of this row'} have no word in common with the field and its descriptions.</p>` : ''}`
+        : `<p>No label ${li == null ? 'on the page' : 'of the table'} has a word in common with the name, the label or the description of the field.</p>`;
     return `<p>${o && o.value !== '' ? `Value: <b>${esc(o.value)}</b>${o.how.length ? ` (${esc(o.how.join('; '))})` : ''}` : 'The field stays empty.'}</p>${table}
       <p class="small">${said.length ? `Understood from the descriptions: ${esc(said.join('. '))}.` : 'The descriptions of the field and the schema contain no rule that this practice model understands.'}</p>
       <p class="small muted">A help of this practice site, not a feature of SAP Document AI. A real language model weighs the same texts, but nobody can list its points.</p>`;

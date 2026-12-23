@@ -22,6 +22,8 @@
     const n = Cockpit.keyJson(TECH, sa); if (j.clientid) { n.uaa.clientid = j.clientid; n.uaa.xsappname = j.clientid; } if (j.clientsecret) n.uaa.clientsecret = j.clientsecret; k.json = n; }))); }
   window.AFTER_LOAD = window.AFTER_LOAD || []; window.AFTER_LOAD.push(() => { try { upgradeKeys(); } catch (e) { /* not ready */ } });
   const I = id => { const s = st(); return s.inst[id] || (s.inst[id] = { config: {}, data: [], dataJobs: [], docJobs: [], act: { last: 0, at: 0 } }); };
+  // the value of a configuration key that counts for a client: its own setting, then the one of the instance, then the tenant
+  const conf = (inst, client, key) => { const c = I(inst).config; return ['client:' + client, 'instance', 'tenant'].map(s => (c[s] || {})[key]).find(v => v != null) || ''; };
   const clientsOf = inst => { if (!S.dai) DAI.ensure(); S.dai.clients[inst.id] = S.dai.clients[inst.id] || [{ id: 'default', name: 'default' }]; return S.dai.clients[inst.id]; };
 
   /* ---------- tokens ---------- */
@@ -301,5 +303,5 @@
   }
   Products.web = { title: 'Web Browser', homeHash: '#/web', page };
   if (typeof SWITCH !== 'undefined') SWITCH.splice(SWITCH.length - 2, 0, { t: 'Web Browser', s: 'Token URLs, Swagger UI', i: 'internet-browser', h: '#/web' });
-  window.DOXAPI = { keys, st, SW, SAMPLES };
+  window.DOXAPI = { keys, st, SW, SAMPLES, conf, inst: I };
 })();

@@ -8,16 +8,23 @@
   const longDay = iso => new Date(iso).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const clone = o => JSON.parse(JSON.stringify(o));
   const stc = s => `<span class="dai-sst dai-sst-${String(s).toLowerCase()}">${s}</span>`;
-  const NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
+  // names of schemas, templates and fields (SAP Help, Technical Constraints)
+  const NAME_RE = /^[\w.,&$#~-]+$/; const NAME_ERR = 'Use only letters, digits and the characters _ - . , & $ # ~ (no spaces)';
+  const MAXL = 200; const MAXD = 500; const tooLong = (v, n) => (String(v || '').length > n ? `Use at most ${n} characters (now ${String(v).length})` : '');
 
   /* ---------- JSON export / import ---------- */
+  DAI.fieldJson = f => Object.assign({ name: f.name, label: f.label || '', description: f.desc || '', defaultExtractor: f.ext ? { fieldName: f.ext } : {}, setupType: 'static', setupTypeVersion: f.setup === 'default' ? '1.0.0' : '2.0.0', setup: f.setup === 'default' ? {} : { type: f.setup, priority: 1 },
+    formattingType: f.type, formatting: f.type === 'list of values' ? { values: (f.lov || []).map(x => ({ name: x.v, label: x.l || '', description: x.d || '' })) } : {}, formattingTypeVersion: '1.0.0' }, f.cat ? { category: f.cat } : {});
+  // also reads the files that older versions of this practice site exported
+  DAI.fieldFrom = j => { const x = j.setup || {}; const e = j.defaultExtractor || x.defaultExtractor || {}; const l = (j.formatting && j.formatting.values) || j.listOfValues || [];
+    return { id: uid('f'), name: String(j.name || ''), label: j.label || '', desc: j.description || '', type: j.formattingType || 'string', setup: x.type || (j.setupType && j.setupType !== 'static' ? j.setupType : j.setupTypeVersion === '1.0.0' ? 'default' : 'auto'), ext: e.fieldName || '', cat: j.category || '', lov: l.map(z => ({ v: z.name || z.v || '', l: z.label || z.l || '', d: z.description || z.d || '' })) }; };
   DAI.schemaJson = (s, v) => {
     if (!s) return {}; const vs = v ? [DAI.ver(s, v)] : s.versions;
-    const fj = f => Object.assign({ name: f.name, label: f.label, description: f.desc, formattingType: f.type, setupType: f.setup }, f.ext ? { setupTypeVersion: '2.0.0', setup: { type: f.setup, defaultExtractor: { fieldName: f.ext } } } : {}, f.cat ? { category: f.cat } : {}, f.type === 'list of values' ? { listOfValues: f.lov } : {});
+    const fj = DAI.fieldJson;
     return { id: s.id, name: s.name, description: s.desc, documentType: s.doc, schemaDescription: s.desc, ocrEngineType: s.ocr, predefined: !!s.sap, versions: vs.map(x => ({ version: String(x.v), state: x.status.toLowerCase(), headerFields: x.header.map(fj), lineItemFields: x.line.map(fj), categories: x.cats })) };
   };
   DAI.importSchemaJson = (j, name) => {
-    const st = DAI.store(); const fl = l => (l || []).map(f => ({ id: uid('f'), name: f.name, label: f.label || '', desc: f.description || '', type: f.formattingType || 'string', setup: f.setupType || 'auto', ext: f.setup && f.setup.defaultExtractor ? f.setup.defaultExtractor.fieldName : '', cat: f.category || '', lov: f.listOfValues || [] }));
+    const st = DAI.store(); const fl = l => (l || []).map(DAI.fieldFrom);
     const s = { id: guid(), name: name || j.name, doc: j.documentType || 'custom', desc: j.description || '', ocr: j.ocrEngineType || 'Document', created: now(), versions: (j.versions || [{}]).map((x, i) => ({ v: i + 1, status: 'INACTIVE', header: fl(x.headerFields), line: fl(x.lineItemFields), cats: x.categories || [], created: now() })) };
     st.schemas.push(s); return s;
   };
@@ -58,16 +65,16 @@
   }
   function sSort() { const so = U.sort.sch || { by: 'name', desc: false }; form({ title: 'Sort', size: 'sm', fields: [{ name: 'd', label: 'Sort Order', type: 'radio', value: so.desc ? 'd' : 'a', options: [{ v: 'a', l: 'Ascending' }, { v: 'd', l: 'Descending' }] }, { name: 'by', label: 'Sort By', type: 'radio', value: so.by, options: [{ v: 'name', l: 'Schema Name' }, { v: 'doc', l: 'Document Type' }, { v: 'created', l: 'Creation Date' }] }], submit: 'OK', onSubmit: v => { U.sort.sch = { by: v.by, desc: v.d === 'd' }; render(); } }); }
   function sFilter() { const f = U.filt.sch || {}; form({ title: 'Filter', size: 'sm', fields: [{ name: 'type', label: 'Document Type', type: 'checks', value: f.type || [], options: DAI.TYPES.map(([v, l]) => ({ v, l })) }, { name: 'status', label: 'Status', type: 'checks', value: f.status || [], options: ['ACTIVE', 'INACTIVE', 'DRAFT'] }, { name: 'sap', label: 'SAP Schema', type: 'radio', value: f.sap || 'all', options: [{ v: 'all', l: 'All' }, { v: 'yes', l: 'YES' }, { v: 'no', l: 'NO' }] }], submit: 'OK', onSubmit: v => { U.filt.sch = v; render(); } }); }
-  const nameOk = (n, self) => !NAME_RE.test(n) ? 'Start with a letter; use only letters, digits and underscores' : DAI.allSchemas().some(s => s.name === n && s.id !== self) ? 'A schema with this name already exists' : /^SAP_/i.test(n) ? 'Names starting with SAP_ are reserved for SAP schemas' : '';
+  const nameOk = (n, self) => !NAME_RE.test(n) ? NAME_ERR : DAI.allSchemas().some(s => s.name === n && s.id !== self) ? 'A schema with this name already exists' : /^SAP_/i.test(n) ? 'Names starting with SAP_ are reserved for SAP schemas' : '';
   function createSchema() {
-    form({ title: 'Create New Schema', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, validate: v => nameOk(v) }, { name: 'desc', label: 'Description', type: 'textarea', rows: 2, hint: DAI.premium() ? 'With generative AI extraction the description is part of the prompt for document processing.' : '' },
+    form({ title: 'Create New Schema', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, validate: v => nameOk(v) }, { name: 'desc', label: 'Description', type: 'textarea', rows: 2, max: MAXD, hint: DAI.premium() ? 'With generative AI extraction the description is part of the prompt for document processing.' : '' },
       { name: 'doc', label: 'Document Type', type: 'select', req: true, value: 'custom', placeholder: false, options: DAI.TYPES.map(([v, l]) => ({ v, l })) },
       { name: 'ocr', label: 'OCR Engine Type', type: 'select', req: true, value: 'Document', placeholder: false, options: [{ v: 'Document', l: 'Document' }, { v: 'Scene Text', l: 'Scene Text' }], show: v => v.doc === 'custom', hint: 'Scene Text extracts text from images (photos); its results appear only in the API, and you can\'t add data fields.' }],
       submit: 'Create', onSubmit: v => { const s = { id: guid(), name: v.name.trim(), desc: v.desc, doc: v.doc, ocr: v.doc === 'custom' ? v.ocr : 'Document', created: now(), versions: [{ v: 1, status: 'INACTIVE', header: [], line: [], cats: [], created: now() }] }; DAI.store().schemas.push(s); go(H('schemas', s.id)); commit('Schema created'); } });
   }
   function copySchema(s, ver) {
     const src = ver || DAI.latest(s);
-    form({ title: 'Copy Schema', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, value: s.name + '_copy', validate: v => nameOk(v) }, { name: 'desc', label: 'Description', type: 'textarea', rows: 2, value: s.desc }], submit: 'Copy',
+    form({ title: 'Copy Schema', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, value: s.name + '_copy', validate: v => nameOk(v) }, { name: 'desc', label: 'Description', type: 'textarea', rows: 2, max: MAXD, value: s.desc }], submit: 'Copy',
       onSubmit: v => { const re = l => l.map(f => Object.assign(clone(f), { id: uid('f') })); const n = { id: guid(), name: v.name.trim(), desc: v.desc, doc: s.doc, ocr: s.ocr, created: now(), versions: [{ v: 1, status: 'INACTIVE', header: re(src.header), line: re(src.line), cats: clone(src.cats || []), created: now() }] }; DAI.store().schemas.push(n); go(H('schemas', n.id)); commit('Schema copied'); } });
   }
   const tplsOf = s => DAI.store().templates.filter(tp => tp.schema === s.id);
@@ -110,14 +117,14 @@
       <div class="dai-obody">${s.sap ? '<ui5-message-strip design="Information" hide-close-button class="dai-strip">SAP schemas are preconfigured and can\'t be changed. To adapt one, choose Copy.</ui5-message-strip>' : ''}${noFields ? '<ui5-message-strip design="Information" hide-close-button class="dai-strip">You can\'t add data fields to schemas created with document type Custom and OCR engine type Scene Text. Scene text results appear in the API only.</ui5-message-strip>' : ''}${ftable('h', v.header)}${ftable('l', v.line)}${cats ? ctable() : ''}</div></section>`;
   }
   function activate(s, v) {
-    if (!v.header.length && !v.line.length) return; v.status = 'ACTIVE'; commit(`Schema ${s.name} version ${v.v} activated`);
+    if (!v.header.length && !v.line.length) return; v.status = 'ACTIVE'; v.at = now(); commit(`Schema ${s.name} version ${v.v} activated`);
   }
   function deactivate(s, v) {
     const tl = tplsOf(s); if (tl.length) { infoDlg('Deactivate', `<p>You can't deactivate this schema: it's the basis for the template${tl.length > 1 ? 's' : ''} ${tl.map(tp => `<a href="${H('templates', tp.id)}">${esc(tp.name)}</a>`).join(', ')}. Otherwise changes would affect their field definitions. Deactivate and delete those templates first.</p>`, 'sm'); return; }
     v.status = 'INACTIVE'; commit(`Schema ${s.name} version ${v.v} deactivated`);
   }
   function editSchema(s, v) {
-    form({ title: 'Edit Schema', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, value: s.name, validate: x => nameOk(x, s.id) }, { name: 'desc', label: 'Description', type: 'textarea', rows: 2, value: s.desc }, { name: 'doc', label: 'Document Type', type: 'readonly', value: DAI.typeName(s.doc) }], submit: 'Save',
+    form({ title: 'Edit Schema', size: 'sm', cls: 'dai-frm', fields: [{ name: 'name', label: 'Name', req: true, value: s.name, validate: x => nameOk(x, s.id) }, { name: 'desc', label: 'Description', type: 'textarea', rows: 3, max: MAXD, value: s.desc }, { name: 'doc', label: 'Document Type', type: 'readonly', value: DAI.typeName(s.doc) }], submit: 'Save',
       onSubmit: x => { s.name = x.name.trim(); s.desc = x.desc; if (v.status === 'ACTIVE') v.status = 'INACTIVE'; commit('Schema saved'); } });
   }
   function createVersion(s, v) {
@@ -147,9 +154,9 @@
     const legacy = list.some(x => x.setup === 'default');
     const setups = legacy ? ['default'] : ['auto', 'manual'];
     const ro = !editable;
-    const inp = (n, label, req, val, type = 'input') => `<div class="dai-pf ${err[n] ? 'err' : ''}"><ui5-label ${req ? 'required' : ''} show-colon>${label}</ui5-label>${type === 'textarea' ? `<ui5-textarea id="daiF-${n}" rows="3" value="${esc(val)}" ${ro ? 'readonly' : ''}></ui5-textarea>` : `<ui5-input id="daiF-${n}" value="${esc(val)}" ${ro ? 'readonly' : ''} ${err[n] ? 'value-state="Negative"' : ''}>${err[n] ? `<div slot="valueStateMessage">${esc(err[n])}</div>` : ''}</ui5-input>`}${err[n] ? `<div class="dai-errt">${esc(err[n])}</div>` : ''}</div>`;
+    const inp = (n, label, req, val, type = 'input') => `<div class="dai-pf ${err[n] ? 'err' : ''}"><ui5-label ${req ? 'required' : ''} show-colon>${label}</ui5-label>${type === 'textarea' ? `<ui5-textarea id="daiF-${n}" rows="4" growing growing-max-rows="10" value="${esc(val)}" ${ro ? 'readonly' : `maxlength="${MAXD}" show-exceeded-text`} ${err[n] ? 'value-state="Negative"' : ''}></ui5-textarea>` : `<ui5-input id="daiF-${n}" value="${esc(val)}" ${ro ? 'readonly' : ''} ${err[n] ? 'value-state="Negative"' : ''}>${err[n] ? `<div slot="valueStateMessage">${esc(err[n])}</div>` : ''}</ui5-input>`}${err[n] ? `<div class="dai-errt">${esc(err[n])}</div>` : ''}</div>`;
     const sel = (n, label, req, opts, val, ph) => `<div class="dai-pf"><ui5-label ${req ? 'required' : ''} show-colon>${label}</ui5-label><ui5-select id="daiF-${n}" ${ro ? 'readonly' : ''}>${ph ? `<ui5-option value="" ${!val ? 'selected' : ''}>${ph}</ui5-option>` : ''}${opts.map(o => { const [v2, l] = Array.isArray(o) ? o : [o, o]; return `<ui5-option value="${esc(v2)}" ${v2 === val ? 'selected' : ''}>${esc(l)}</ui5-option>`; }).join('')}</ui5-select></div>`;
-    const lov = f.type === 'list of values' ? `<div class="dai-lov"><div class="dai-ch"><b>List Values (${f.lov.length})</b><span class="grow"></span>${ro ? '' : `<ui5-button id="daiLovAdd" data-cb="${cb(() => { readF(); f.lov.push({ v: '', d: '' }); render(); })}">Add</ui5-button>`}</div>${f.lov.map((x, i) => `<div class="dai-lovr"><ui5-input placeholder="Value" class="dai-lv" data-i="${i}" value="${esc(x.v)}" ${ro ? 'readonly' : ''}></ui5-input><ui5-input placeholder="Description" class="dai-ld" data-i="${i}" value="${esc(x.d)}" ${ro ? 'readonly' : ''}></ui5-input>${ro ? '' : ib('delete', 'Delete', () => { readF(); f.lov.splice(i, 1); render(); })}</div>`).join('') || '<p class="small muted">Add the values that the extraction may return, for example invoice, purchaseOrder, deliveryNote.</p>'}${err.lov ? `<div class="dai-errt">${esc(err.lov)}</div>` : ''}</div>` : '';
+    const lov = f.type === 'list of values' ? `<div class="dai-lov"><div class="dai-ch"><b>List Values (${f.lov.length})</b><span class="grow"></span>${ro ? '' : `<ui5-button id="daiLovAdd" ${f.lov.length < 100 ? '' : 'disabled tooltip="A list can have at most 100 values"'} data-cb="${cb(() => { readF(); f.lov.push({ v: '', l: '', d: '' }); render(); setTimeout(() => { const n = $$('.dai-lv'); if (n.length) n[n.length - 1].focus(); }, 60); })}">Add</ui5-button>`}</div>${f.lov.map((x, i) => `<div class="dai-lovr"><div class="dai-lov1"><ui5-input placeholder="Name" accessible-name="Name" class="dai-lv" data-i="${i}" value="${esc(x.v)}" ${ro ? 'readonly' : ''}></ui5-input><ui5-input placeholder="Label (optional)" accessible-name="Label" class="dai-ll" data-i="${i}" value="${esc(x.l || '')}" ${ro ? 'readonly' : ''}></ui5-input>${ro ? '' : ib('delete', 'Delete', () => { readF(); f.lov.splice(i, 1); render(); })}</div><ui5-textarea placeholder="Description (optional)" accessible-name="Description" class="dai-ld" data-i="${i}" rows="2" growing growing-max-rows="6" value="${esc(x.d)}" ${ro ? 'readonly' : ''}></ui5-textarea></div>`).join('') || '<p class="small muted">Add the values that the extraction may return, for example invoice, purchaseOrder, deliveryNote.</p>'}${err.lov ? `<div class="dai-errt">${esc(err.lov)}</div>` : ''}</div>` : '';
     return `<section class="dai-col dai-end"><div class="dai-ph"><div><h3>${esc(f.name || 'New Field')}</h3><div class="dai-sub">${kind === 'h' ? 'Header Field' : 'Line Item Field'}</div></div><span class="grow"></span>${ro ? '' : `<ui5-button design="Emphasized" id="daiFSave" data-cb="${cb(() => saveField(s, v, kind, fid))}">${fid === 'new' ? 'Add' : t('Save')}</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { U.fd = null; go(H('schemas', s.id) + '?v=' + v.v); })}">${t('Cancel')}</ui5-button>`}${ib(U.fdFull ? 'exit-full-screen' : 'full-screen', 'Full Screen', () => { U.fdFull = !U.fdFull; render(); })}${ro ? ib('decline', 'Close', () => { U.fd = null; go(H('schemas', s.id) + '?v=' + v.v); }) : ''}</div>
       <div class="dai-pbody"><div class="dai-pcard">${inp('name', 'Name', true, f.name)}${inp('label', 'Label', false, f.label)}${inp('desc', 'Description', false, f.desc, 'textarea')}
         ${S.dai.ui.cats ? sel('cat', 'Category', false, v.cats.map(c => [c.id, c.name]), f.cat, '(No category)') : ''}
@@ -167,7 +174,7 @@
     const f = U.fd.f; const g = id => document.getElementById('daiF-' + id); const sv = el => el && el.selectedOption ? el.selectedOption.getAttribute('value') : undefined;
     ['name', 'label', 'desc'].forEach(k => { const el = g(k); if (el) f[k] = el.value; });
     ['type', 'setup', 'ext', 'cat'].forEach(k => { const el = g(k); if (el && sv(el) !== undefined) f[k] = sv(el).trim(); });
-    $$('.dai-lv').forEach(el => { f.lov[+el.dataset.i].v = el.value; }); $$('.dai-ld').forEach(el => { f.lov[+el.dataset.i].d = el.value; });
+    $$('.dai-lv').forEach(el => { f.lov[+el.dataset.i].v = el.value; }); $$('.dai-ll').forEach(el => { f.lov[+el.dataset.i].l = el.value; }); $$('.dai-ld').forEach(el => { f.lov[+el.dataset.i].d = el.value; });
   }
   function fieldAfter(s, kind) {
     const g = id => document.getElementById('daiF-' + id);
@@ -177,10 +184,12 @@
   function saveField(s, v, kind, fid) {
     readF(); const f = U.fd.f; const list = kind === 'h' ? v.header : v.line; const err = U.fd.err = {};
     f.name = f.name.trim();
-    if (!f.name) err.name = 'Enter a value'; else if (!NAME_RE.test(f.name)) err.name = 'Start with a letter; use only letters, digits and underscores'; else if (list.some(x => x.name === f.name && x.id !== f.id)) err.name = 'A field with this name already exists';
-    if (f.type === 'list of values' && !f.lov.filter(x => x.v.trim()).length) err.lov = 'Add at least one value';
-    if (Object.keys(err).length) { render(); return; }
-    f.lov = f.lov.filter(x => x.v.trim());
+    if (!f.name) err.name = 'Enter a value'; else if (!NAME_RE.test(f.name)) err.name = NAME_ERR; else if (list.some(x => x.name === f.name && x.id !== f.id)) err.name = 'A field with this name already exists';
+    if (tooLong(f.label, MAXL)) err.label = tooLong(f.label, MAXL); if (tooLong(f.desc, MAXD)) err.desc = tooLong(f.desc, MAXD);
+    f.lov.forEach(x => { x.v = x.v.trim(); x.l = (x.l || '').trim(); x.d = x.d.trim(); });
+    if (f.type === 'list of values') { const l = f.lov.filter(x => x.v); const bad = l.find(x => tooLong(x.l, MAXL) || tooLong(x.d, MAXD)); const twice = l.find((x, i) => l.findIndex(y => y.v === x.v) !== i); if (!l.length) err.lov = 'Add at least one value'; else if (twice) err.lov = `The list has the value ${twice.v} twice`; else if (bad) err.lov = `${bad.v}: ${tooLong(bad.l, MAXL) || tooLong(bad.d, MAXD)}`; }
+    if (Object.keys(err).length) { render(); setTimeout(() => { const e = $('.dai-end .dai-errt'); if (e) e.scrollIntoView({ block: 'center' }); }, 60); return; }
+    f.lov = f.type === 'list of values' ? f.lov.filter(x => x.v) : [];
     if (fid === 'new') list.push(f); else list[list.findIndex(x => x.id === fid)] = f;
     v.status = 'DRAFT'; U.fd = null; go(H('schemas', s.id) + '?v=' + v.v); commit(fid === 'new' ? `Field ${f.name} added. The schema status is DRAFT.` : 'Field saved');
   }
@@ -191,7 +200,7 @@
     const fields = [...v.header, ...v.line].filter(f => f.cat === c.id);
     return `<section class="dai-col dai-end"><div class="dai-ph"><div><h3>${esc(c.name || 'New Category')}</h3><div class="dai-sub">Category</div></div><span class="grow"></span>${ro ? ib('decline', 'Close', () => go(H('schemas', s.id) + '?v=' + v.v)) : `<ui5-button design="Emphasized" id="daiCSave" data-cb="${cb(() => {
         const g = id => document.getElementById('daiC-' + id); ['name', 'label', 'desc'].forEach(k => { c[k] = g(k).value; }); c.name = c.name.trim();
-        if (!NAME_RE.test(c.name)) { U.fd.err.name = c.name ? 'Start with a letter; use only letters, digits and underscores' : 'Enter a value'; render(); return; } if (v.cats.some(x => x.name === c.name && x.id !== c.id)) { U.fd.err.name = 'A category with this name already exists'; render(); return; }
+        if (!NAME_RE.test(c.name)) { U.fd.err.name = c.name ? NAME_ERR : 'Enter a value'; render(); return; } if (v.cats.some(x => x.name === c.name && x.id !== c.id)) { U.fd.err.name = 'A category with this name already exists'; render(); return; }
         if (cid === 'new') v.cats.push(c); else v.cats[v.cats.findIndex(x => x.id === cid)] = c; v.status = 'DRAFT'; U.fd = null; go(H('schemas', s.id) + '?v=' + v.v); commit('Category saved'); })}">${t('Save')}</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { U.fd = null; go(H('schemas', s.id) + '?v=' + v.v); })}">${t('Cancel')}</ui5-button>`}</div>
       <div class="dai-pbody"><div class="dai-pcard">${[['name', 'Name', true], ['label', 'Label'], ['desc', 'Description']].map(([k, l, r]) => `<div class="dai-pf"><ui5-label ${r ? 'required' : ''} show-colon>${l}</ui5-label><ui5-input id="daiC-${k}" value="${esc(c[k])}" ${ro ? 'readonly' : ''} ${k === 'name' && U.fd.err.name ? 'value-state="Negative"' : ''}></ui5-input>${k === 'name' && U.fd.err.name ? `<div class="dai-errt">${esc(U.fd.err.name)}</div>` : ''}</div>`).join('')}
         ${cid !== 'new' ? `<h4>Fields (${fields.length})</h4><p class="small">${fields.map(f => esc(f.name)).join(', ') || 'Assign fields to this category in their Category dropdown.'}</p>` : ''}</div></div></section>`;
@@ -230,7 +239,7 @@
         ${ib('filter', 'Filter', () => { const f = U.filt.tpl || {}; form({ title: 'Filter', size: 'sm', fields: [{ name: 'type', label: 'Document Type', type: 'checks', value: f.type || [], options: DAI.TYPES.map(([v, l]) => ({ v, l })) }, { name: 'status', label: 'Status', type: 'checks', value: f.status || [], options: ['ACTIVE', 'DRAFT'] }], submit: 'OK', onSubmit: v => { U.filt.tpl = v; render(); } }); }, 'id="daiTplFilter"')}${ib('upload', 'Import Template', importTemplate, 'id="daiTplImport"')}</div>
       <table class="dai-tbl"><thead><tr><th>${t('Template Name')}</th><th>${t('Document Type')}</th><th>${t('Creation Date')}</th><th>${t('Status')}</th><th></th></tr></thead><tbody>${l.map(tp => `<tr class="dai-row" data-cb="${cb(() => go(H('templates', tp.id)))}"><td><b class="dai-dn">${esc(tp.name)}</b></td><td>${esc(DAI.typeName(tp.doc))}</td><td>${longDay(tp.created)}</td><td>${stc(tp.status)}</td><td class="dai-chev">${I('slim-arrow-right')}</td></tr>`).join('') || `<tr><td colspan="5" class="dai-nodata">No data</td></tr>`}</tbody></table></div></section>`;
   }
-  const tNameOk = (n, self) => !n.trim() ? 'Enter a value' : DAI.store().templates.some(x => x.name === n.trim() && x.id !== self) ? 'A template with this name already exists' : '';
+  const tNameOk = (n, self) => !n.trim() ? 'Enter a value' : !NAME_RE.test(n.trim()) ? NAME_ERR : DAI.store().templates.some(x => x.name === n.trim() && x.id !== self) ? 'A template with this name already exists' : '';
   function createTemplate(pre) {
     const actives = doc => DAI.allSchemas().filter(s => s.doc === doc && s.versions.some(v => v.status === 'ACTIVE'));
     form({ title: 'Create New Template', size: 'sm', cls: 'dai-frm', values: pre || {}, fields: [{ name: 'name', label: 'Name', req: true, validate: x => tNameOk(x) }, { name: 'desc', label: 'Description' },

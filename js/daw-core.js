@@ -104,7 +104,7 @@
   // generative AI: the same practice model as in the basic UI; the instruction of the field is part of its prompt
   function aiHit(doc, f, li, instr) {
     const g = DAI.gen.field(doc, { name: f.name, label: f.label, desc: [f.desc, instr].filter(Boolean).join('. '), type: f.type }, li, '');
-    return g ? { v: g.value, c: g.conf, box: g.idx.length ? DAI.union(g.idx.map(i => DAI.brect(doc.blocks[i]))) : null } : null;
+    return g && g.value !== '' ? { v: g.value, c: g.conf, box: g.idx.length ? DAI.union(g.idx.map(i => DAI.brect(doc.blocks[i]))) : null } : null;
   }
   const KIND_WORDS = { invoice: ['invoice', 'rechnung'], 'purchase order': ['purchase order', 'order'], 'payment advice': ['payment advice', 'remittance'], 'delivery note': ['delivery note', 'delivery'] };
   // a field whose prompt asks for "true"/"false" classifies the document (see "Configure a Schema for Classifying Documents by Type")

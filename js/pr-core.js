@@ -151,6 +151,12 @@
     };
   }
   PR.ctx = id => { const it = PR.items[id]; return ctxOf(it, rec(id)); };
+  // live(x) of a step: what is right and what is missing at the moment, as a list of [ok, html]; only this box is drawn again
+  function liveBox(it, r, x) {
+    const el = panel && panel.querySelector('.pr-live'); if (!el) return; const s = stepsOf(it, r)[+el.dataset.live]; let l = null;
+    try { l = s && s.live ? s.live(x || ctxOf(it, r)) : null; } catch (e) { l = null; }
+    const h = (l || []).map(([ok, t]) => `<div class="${ok ? 'ok' : ''}"><ui5-icon name="${ok ? 'sys-enter-2' : 'circle-task'}"></ui5-icon><span>${t}</span></div>`).join(''); if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; }
+  }
   // evaluate the active item; steps seen done stay done
   PR.check = (manual) => {
     const id = PR.P.active; const it = id && PR.items[id]; if (!it) return;
@@ -166,7 +172,7 @@
     });
     if (steps.length && steps.every((s, i) => r.done[i])) { r.st = 'done'; r.fin = new Date().toISOString(); changed = true; setTimeout(() => toast(`${it.kind === 'tutorial' ? 'Tutorial' : 'Challenge'} complete: ${it.title}`), 400); }
     if (changed) { r.u = Date.now(); PR.saveP(); }
-    if (changed || manual) PR.draw();
+    if (changed || manual) PR.draw(); else liveBox(it, r, x);
     if (manual) { const left = steps.filter((s, i) => !r.done[i]); if (left.length && r.st === 'active') toast(`Not done yet: ${left[0].t}`); }
   };
   let soon = 0;
@@ -271,7 +277,7 @@
       const done = !!r.done[i]; const isCur = i === cur;
       return `<li class="pr-step ${done ? 'done' : ''} ${isCur ? 'cur' : ''}">
         <div class="pr-sh" data-pr="open:${i}">${done ? ICON_OK : ICON_TODO}<span class="pr-n">${i + 1}</span><span class="pr-st">${esc(s.t)}</span></div>
-        ${isCur ? `<div class="pr-sd">${done ? `<div class="pr-donenote">${ICON_OK} Done. You can still look at it or redo it.</div>` : ''}<div class="pr-sdt" data-hl="${esc(it.id)}" data-i="${i}">${s.d || ''}</div>${s.note ? `<div class="pr-note">${s.note}</div>` : ''}${s.ask ? askBox(it, r, s, i, done) : ''}${PR.shot && PR.shot(it.id, i) ? `<img class="pr-thumb" src="${esc(PR.shot(it.id, i))}" alt="Picture of step ${i + 1}" title="Click to enlarge" data-pr="zoom:${i}">` : ''}
+        ${isCur ? `<div class="pr-sd">${done ? `<div class="pr-donenote">${ICON_OK} Done. You can still look at it or redo it.</div>` : ''}<div class="pr-sdt" data-hl="${esc(it.id)}" data-i="${i}">${s.d || ''}</div>${s.note ? `<div class="pr-note">${s.note}</div>` : ''}${s.live && !done ? `<div class="pr-live" data-live="${i}" aria-live="polite"></div>` : ''}${s.ask ? askBox(it, r, s, i, done) : ''}${PR.shot && PR.shot(it.id, i) ? `<img class="pr-thumb" src="${esc(PR.shot(it.id, i))}" alt="Picture of step ${i + 1}" title="Click to enlarge" data-pr="zoom:${i}">` : ''}
           <div class="pr-sa">${s.go ? `<ui5-button design="Emphasized" icon="navigation-right-arrow" icon-end data-pr="go:${i}">Take Me There</ui5-button>` : ''}
           ${!done && !(s.ask && !s.optional) && (s.manual || !s.ok || s.optional) ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">${s.ask ? 'Skip' : 'Mark as Done'}</ui5-button>` : ''}
           ${PR.isStar ? `<ui5-button design="Transparent" icon="${PR.isStar(it.id, i) ? 'favorite' : 'unfavorite'}" tooltip="Mark this step as important" data-pr="star:${i}">${PR.isStar(it.id, i) ? 'Important' : 'Star'}</ui5-button>` : ''}</div>
@@ -304,6 +310,7 @@
       <div class="pr-sync small muted">${window.PRS ? PRS.statusText() : ''}</div>`;
     if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; panel.querySelectorAll('.pr-askin').forEach(f => { const v = typed[`${id}|${f.dataset.i}`]; if (v) f.value = v; }); if (PR.marksIn) PR.marksIn(panel); PR.copyIcons(panel);
       panel.querySelectorAll('.pr-about').forEach(d => d.addEventListener('toggle', () => { aboutOpen[d.dataset.id] = d.open; })); }
+    liveBox(it, r);
   };
   PR.forceDraw = () => { lastHtml = ''; PR.draw(); };
   setInterval(() => { if (PR.P.active && !document.hidden) PR.check(); }, 2000);

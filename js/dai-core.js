@@ -77,6 +77,8 @@
   DAI.doc = id => DAI.store().docs.find(d => d.id === id);
   DAI.plan = () => { const c = DAI.access(); return c.inst ? c.inst.plan : 'blocks_of_100'; };
   DAI.premium = () => ['premium_edition', 'embedded_edition', 'free'].includes(DAI.plan());
+  // instant learning works only after its configuration key was set with the API (premium and embedded edition)
+  DAI.learns = () => DAI.premium() && !!window.DOXAPI && DOXAPI.conf(S.dai.inst, S.dai.client, 'enableInstantLearning') === 'true';
   DAI.isAdmin = () => { const c = DAI.access(); return c.sa && Cockpit.hasRc(c.sa, [RCS[2]]); };
   DAI.canEdit = () => { const c = DAI.access(); return c.sa && Cockpit.hasRc(c.sa, [RCS[1], RCS[2]]); };
   DAI.access = () => {
@@ -328,7 +330,7 @@
   const KEYF = /^(?:documentNumber|documentDate|senderName|receiverName|grossAmount|netAmount|currencyCode|purchaseOrderNumber|description|quantity|unitPrice|materialNumber)$/;
   DAI.extract = (d) => {
     const sch = DAI.schema(d.schema); const ver = DAI.ver(sch, d.ver); const tpl = d.tpl ? DAI.template(d.tpl) : null;
-    const prem = DAI.premium(); const learn = ((DAI.store().learn || {})[d.schema]) || {}; const only = d.fields ? new Set(d.fields) : null;
+    const prem = DAI.premium(); const learn = (DAI.learns() && (DAI.store().learn || {})[d.schema]) || {}; const only = d.fields ? new Set(d.fields) : null;
     const boxOf = idx => idx.length ? union(idx.map(i => DAI.brect(d.blocks[i]))) : null; const textOf = idx => idx.map(i => d.blocks[i].t).join(' ').replace(/,$/, '');
     // m: how the value was found (tpl template, fix fixed value, il instant learning, ml default extractor, ai generative AI); the same file always gives the same results
     const one = (f, li) => {
@@ -350,9 +352,9 @@
       };
       if (method === 'AI Only') return viaAI();
       if (method === 'Template Only') return viaTpl();
-      return viaTpl() || viaAI();
+      const a = viaTpl(); return a && a.value !== '' ? a : viaAI() || a;
     };
-    const pack = (f, res) => Object.assign({ fid: f.id, name: f.name, label: f.label, type: f.type, value: res ? res.value : '', conf: res && res.value !== '' ? Math.round(res.conf * 100) / 100 : 0, box: res ? res.box : null, cat: f.cat || '' }, res && res.m ? { m: res.m } : {}, res && res.raw && String(res.raw) !== String(res.value) ? { raw: String(res.raw) } : {});
+    const pack = (f, res) => Object.assign({ fid: f.id, name: f.name, label: f.label, type: f.type, value: res ? res.value : '', conf: res && res.value !== '' ? Math.round(res.conf * 100) / 100 : 0, box: res && res.value !== '' ? res.box : null, cat: f.cat || '' }, res && res.m ? { m: res.m } : {}, res && res.raw && String(res.raw) !== String(res.value) ? { raw: String(res.raw) } : {});
     const header = (ver ? ver.header : []).filter(f => !only || only.has(f.id)).map(f => pack(f, one(f)));
     const n = d.type === 'custom' ? (ver && ver.line.length ? d.truth.l.length : 0) : d.truth.l.length;
     const lf = (ver ? ver.line : []).filter(f => !only || only.has(f.id)); const lines = []; for (let i = 0; i < n; i++) lines.push(lf.map(f => pack(f, one(f, i))));
@@ -361,8 +363,8 @@
 
   /* ---------- documents ---------- */
   DAI.newDoc = (o) => {
-    const st = DAI.store(); const g = DAI.genDoc(o.type, o.name);
-    const d = Object.assign({ id: guid(), name: o.name, type: o.type, schema: o.schema, ver: o.ver || 1, tpl: o.tpl || '', fields: o.fields || null, size: o.size || 0, created: now(), status: 'PENDING', readyAt: Date.now() + 2500 + Math.random() * 2500, fail: !!o.fail, client: S.dai.client }, g);
+    const st = DAI.store(); const g = DAI.genDoc(o.type, o.sample || o.name);
+    const d = Object.assign({ id: guid(), name: o.name, ...(o.sample && o.sample !== o.name ? { file: o.sample } : {}), type: o.type, schema: o.schema, ver: o.ver || 1, tpl: o.tpl || '', fields: o.fields || null, size: o.size || 0, created: now(), status: 'PENDING', readyAt: Date.now() + 2500 + Math.random() * 2500, fail: !!o.fail, client: S.dai.client }, g);
     if (o.tpl === 'auto') { const t = st.templates.find(t => t.status === 'ACTIVE' && t.schema === o.schema && (t.senders || []).includes(g.sender)); d.tpl = t ? t.id : ''; d.tplDetected = !!t; }
     st.docs.unshift(d); return d;
   };

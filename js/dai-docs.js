@@ -69,8 +69,8 @@
 
   /* ---------- downloads ---------- */
   DAI.resJson = d => ({ id: d.id, fileName: d.name, documentType: d.type, status: d.status, created: d.created, schemaId: d.schema, schemaVersion: String(d.ver), templateId: d.tpl || undefined, clientId: d.client,
-    extraction: { headerFields: (d.res ? d.res.header : []).map(x => ({ name: x.name, category: x.cat || undefined, value: x.value, rawValue: x.value, type: x.type, page: 1, confidence: x.conf, coordinates: x.box ? { x: +(x.box[0] / 612).toFixed(4), y: +(x.box[1] / 792).toFixed(4), w: +(x.box[2] / 612).toFixed(4), h: +(x.box[3] / 792).toFixed(4) } : undefined })),
-      lineItems: (d.res ? d.res.lines : []).map(l => l.map(x => ({ name: x.name, value: x.value, rawValue: x.value, type: x.type, page: 1, confidence: x.conf }))) } });
+    extraction: { headerFields: (d.res ? d.res.header : []).map(x => ({ name: x.name, category: x.cat || undefined, value: x.value, rawValue: x.raw != null ? x.raw : x.value, type: x.type, page: 1, confidence: x.conf, coordinates: x.box ? { x: +(x.box[0] / 612).toFixed(4), y: +(x.box[1] / 792).toFixed(4), w: +(x.box[2] / 612).toFixed(4), h: +(x.box[3] / 792).toFixed(4) } : undefined })),
+      lineItems: (d.res ? d.res.lines : []).map(l => l.map(x => ({ name: x.name, value: x.value, rawValue: x.raw != null ? x.raw : x.value, type: x.type, page: 1, confidence: x.conf }))) } });
   function dlRes(d, fmt) {
     const base = d.name.replace(/\.[^.]+$/, '');
     if (fmt === 'json') return DAI.download(base + '.json', JSON.stringify(DAI.resJson(d), null, 2), 'application/json');
@@ -144,7 +144,7 @@
   function allowed(name) { const list = (DAI.premium() ? DAI.FILES_PREMIUM : DAI.FILES_BASE).split(', ').concat(DAI.premium() && upState().type === 'paymentAdvice' ? ['XLS', 'XLSX'] : []); return list.includes(ext(name)) || (ext(name) === 'TIF' && list.includes('TIFF')); }
   function takeFiles(files) {
     const u = upState(); const errs = [];
-    files.forEach(f => { if (u.files.length >= 50) { errs.push(`${f.name}: you can upload a maximum of 50 files`); return; } if (!allowed(f.name)) { errs.push(`${f.name}: file type ${ext(f.name) || '(none)'} is not supported for this document type`); return; } if (f.size > 50 * 1048576) { errs.push(`${f.name}: the file is larger than 50 MB`); return; } u.files.push({ name: f.name, size: f.size }); });
+    files.forEach(f => { if (u.files.length >= 50) { errs.push(`${f.name}: you can upload a maximum of 50 files`); return; } if (!allowed(f.name)) { errs.push(`${f.name}: file type ${ext(f.name) || '(none)'} is not supported for this document type`); return; } if (f.size > 50 * 1048576) { errs.push(`${f.name}: the file is larger than 50 MB`); return; } const x = { name: f.name, size: f.size }; x.mark = DAI.fileMark(f).then(m => { x.sample = m; x.mark = null; }); u.files.push(x); });
     render(); if (errs.length) setTimeout(() => { const e = document.getElementById('daiUpErr'); if (e) e.innerHTML = `<ui5-message-strip design="Negative">${errs.map(esc).join('<br>')}</ui5-message-strip>`; }, 30);
   }
   function addFiles() {
@@ -155,15 +155,15 @@
     const u = upState(); const f = u.files[i]; const e = '.' + ext(f.name).toLowerCase();
     form({ title: 'Rename Document', size: 'sm', cls: 'dai-frm', fields: [{ name: 'n', label: 'Document Name', req: true, value: f.name.replace(/\.[^.]+$/, ''), hint: 'The file extension ' + e + ' is kept.' }], submit: 'Save', onSubmit: v => { f.name = v.n.trim() + e; render(); } });
   }
-  function confirmUpload() {
-    const u = upState(); const err = m => { const e = document.getElementById('daiUpErr'); if (e) e.innerHTML = `<ui5-message-strip design="Negative">${esc(m)}</ui5-message-strip>`; };
+  async function confirmUpload() {
+    const u = upState(); await Promise.all(u.files.map(f => f.mark).filter(Boolean)); const err = m => { const e = document.getElementById('daiUpErr'); if (e) e.innerHTML = `<ui5-message-strip design="Negative">${esc(m)}</ui5-message-strip>`; };
     if (!u.schema) return err('Select a schema. Ask your administrator to create and activate one if the list is empty.');
     if (!u.files.length) return err('Add at least one document.');
     const sch = DAI.schema(u.schema); const v = u.ver ? +u.ver : 1; const ver = DAI.ver(sch, v);
     if (!ver || ver.status !== 'ACTIVE') return err(`Version ${v} of schema ${sch.name} is not active. Choose an active schema version.`);
     const all = [...ver.header, ...ver.line]; const fields = all.some(f => u.off[f.id]) ? all.filter(f => !u.off[f.id]).map(f => f.id) : null;
     if (fields && !fields.length) return err('Select at least one extraction field.');
-    let det = 0; u.files.forEach(f => { const d = DAI.newDoc({ name: f.name, type: u.type, schema: u.schema, ver: v, tpl: u.tpl, size: f.size, fields, fail: f.size === 0 }); if (d.tplDetected) det++; });
+    let det = 0; u.files.forEach(f => { const d = DAI.newDoc({ name: f.name, sample: f.sample, type: u.type, schema: u.schema, ver: v, tpl: u.tpl, size: f.size, fields, fail: f.size === 0 }); if (d.tplDetected) det++; });
     const n = u.files.length; U.up = null; U.sel.docs = {}; go(H('documents'));
     commit(`${n} document${n > 1 ? 's' : ''} uploaded${u.tpl === 'auto' ? `; a matching template was detected for ${det}` : ''}`);
   }
@@ -191,11 +191,11 @@
       const id = `daiV-${x.fid}-${li == null ? 'h' : li}`; const dk = `data-f="${esc(x.fid)}" data-li="${li == null ? '' : li}"`;
       if (!st.edit) return `<span class="dai-val">${esc(x.value)}</span>`;
       if (x.type === 'date') return `<ui5-date-picker id="${id}" class="dai-vin" ${dk} value-format="yyyy-MM-dd" format-pattern="yyyy-MM-dd" placeholder="e.g. 2025-12-31" value="${esc(x.value)}"></ui5-date-picker>`;
-      if (x.type === 'list of values') { const f = fieldDef(d, x.fid, li != null); return `<ui5-select id="${id}" class="dai-vin" ${dk}><ui5-option value=""></ui5-option>${((f && f.lov) || []).map(o => `<ui5-option value="${esc(o.v)}" ${o.v === x.value ? 'selected' : ''}>${esc(o.v)}</ui5-option>`).join('')}</ui5-select>`; }
+      if (x.type === 'list of values') { const f = fieldDef(d, x.fid, li != null); return `<ui5-select id="${id}" class="dai-vin" ${dk}><ui5-option value=""></ui5-option>${((f && f.lov) || []).map(o => `<ui5-option value="${esc(o.v)}" ${o.v === x.value ? 'selected' : ''}>${esc(o.l ? `${o.l} (${o.v})` : o.v)}</ui5-option>`).join('')}</ui5-select>`; }
       if (x.type === 'currency' || x.type === 'country/region') return `<ui5-input id="${id}" class="dai-vin" ${dk} value="${esc(x.value)}" show-suggestions><ui5-icon slot="icon" name="value-help"></ui5-icon>${(x.type === 'currency' ? ['AUD', 'CAD', 'CHF', 'CNY', 'EUR', 'GBP', 'INR', 'JPY', 'USD'] : ['AU', 'CA', 'CH', 'CN', 'DE', 'FR', 'GB', 'IN', 'JP', 'US']).map(v => `<ui5-suggestion-item text="${v}"></ui5-suggestion-item>`).join('')}</ui5-input>`;
       return `<ui5-input id="${id}" class="dai-vin" ${dk} value="${esc(x.value)}" ${x.type === 'number' ? 'type="Number"' : ''}></ui5-input>`;
     };
-    const row = (x, li) => { const b = x.value !== '' ? DAI.band(x.conf) : ''; return `<tr class="dai-rr" data-f="${esc(x.fid)}" data-li="${li == null ? '' : li}"><td class="dai-lbl"><i class="dai-cb" style="background:${b ? DAI.bandColor(b) : 'transparent'}"></i>${esc(x.label || x.name)}</td><td>${inp(x, li)}</td></tr>`; };
+    const row = (x, li) => { const b = x.value !== '' ? DAI.band(x.conf) : ''; return `<tr class="dai-rr" data-f="${esc(x.fid)}" data-li="${li == null ? '' : li}"><td class="dai-lbl"><i class="dai-cb" style="background:${b ? DAI.bandColor(b) : 'transparent'}"></i>${esc(x.label || x.name)}</td><td>${!st.edit && byAI(d, x, li) ? `<a class="dai-wy" role="button" tabindex="0" title="Why this value?" aria-label="Why this value? ${esc(x.label || x.name)}" data-cb="${cb(() => whyDlg(d, x, li))}">${I('hint')}</a>` : ''}${inp(x, li)}</td></tr>`; };
     const hdr = res.header.filter(filtOk);
     let hb;
     if (cats && hdr.some(x => x.cat)) { const groups = {}; hdr.forEach(x => (groups[x.cat || '(No category)'] = groups[x.cat || '(No category)'] || []).push(x)); hb = Object.entries(groups).map(([g, l]) => `<tr class="dai-li"><td colspan="2"><a data-cb="${cb(() => { st.coll['c:' + g] = !st.coll['c:' + g]; render(); })}">${I(st.coll['c:' + g] ? 'navigation-right-arrow' : 'navigation-down-arrow')} ${esc(g)} (${l.length})</a></td></tr>${st.coll['c:' + g] ? '' : l.map(x => row(x)).join('')}`).join(''); }
@@ -211,6 +211,36 @@
         ${sec('li', t('Line Items'), res.lines.length, lines.map(({ l, i }) => `<tr class="dai-li"><td colspan="2"><a data-cb="${cb(() => { st.lcoll[i] = !st.lcoll[i]; render(); })}">${I(st.lcoll[i] ? 'navigation-right-arrow' : 'navigation-down-arrow')} Line Item ${i + 1}</a>${st.edit ? ib('delete', 'Delete line item', () => { st.draft.lines.splice(i, 1); autosave(d); render(); }) : ''}</td></tr>${st.lcoll[i] ? '' : l.map(x => row(x, i)).join('')}`).join('') + (st.edit && DAI.ver(DAI.schema(d.schema), d.ver).line.length ? `<tr><td colspan="2"><a id="daiAddLine" data-cb="${cb(() => { addLine(d, st); })}">${I('add')} Add Line Item</a></td></tr>` : ''), allColl)}</div>
       ${st.edit ? `<div class="dai-rpf"><ui5-checkbox text="Autosave" id="daiAutosave" ${S.dai.ui.autosave ? 'checked' : ''} data-cb="${cb(el => { S.dai.ui.autosave = el.checked; save(); })}"></ui5-checkbox><span class="grow"></span><ui5-button design="Emphasized" id="daiSave" data-cb="${cb(() => saveEdit(d))}">${t('Save')}</ui5-button><ui5-button design="Transparent" id="daiConfirm" data-cb="${cb(() => confirmDoc(d))}">${t('Confirm')}</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => cancelEdit(d))}">${t('Cancel')}</ui5-button></div>` : ''}`;
   }
+  // read with generative AI: only then the texts of the schema decide about the value
+  function byAI(d, x, li) {
+    if (x.ed || !DAI.premium()) return false; if (x.m) return x.m === 'ai';
+    const f = x.value === '' && fieldDef(d, x.fid, li != null); return !!f && f.setup === 'auto' && !(f.ext && d.type !== 'custom');
+  }
+  function whyDlg(d, x, li) {
+    const f = fieldDef(d, x.fid, li != null); const sch = DAI.schema(d.schema); if (!f || !sch) return;
+    // line items can be added and deleted, so the row of the page comes from the boxes
+    let row = null; if (li != null) { const z = (d.res.lines[li] || []).find(y => y.box); const at = z ? DAI.blocksIn(d, z.box).map(i => d.blocks[i].li).find(i => i != null) : null; row = at == null ? li : at; }
+    const r = DAI.gen.run(d, f, row, sch.desc); const now2 = r.out ? r.out.value : '';
+    infoDlg('Why this value?', `<p style="margin-top:0"><b>${esc(x.label || x.name)}</b>${li != null ? `, line item ${li + 1}` : ''}, ${esc(d.name)}</p>${now2 === x.value ? '' : `<ui5-message-strip design="Information" hide-close-button style="margin-bottom:.5rem">The schema has changed since this document was read (then: ${x.value === '' ? 'no value' : `<b>${esc(x.value)}</b>`}). Below you see the result with the present texts. Upload the document again to read it with them.</ui5-message-strip>`}${DAI.gen.explain(d, f, row, sch.desc)}`, 'wide');
+  }
+
+  /* ---------- hover over a field name: name, description, confidence and raw value ---------- */
+  let TIP = null; let tipT = 0; let tipAt = null;
+  const hideTip = () => { clearTimeout(tipT); tipAt = null; if (TIP) { TIP.replaceWith(''); TIP = null; } };
+  function showTip(cell) {
+    const tr = cell.closest('.dai-rr'); const d = CTX.product === 'document-ai' && DAI.doc(CTX.parts[1]); if (!tr || !d || !d.res) return hideTip();
+    const st = detState(d); const res = st.edit ? st.draft : d.res; const li = tr.dataset.li; const x = (li === '' ? res.header : res.lines[+li] || []).find(z => z.fid === tr.dataset.f); if (!x) return hideTip();
+    const f = fieldDef(d, x.fid, li !== '') || {}; const raw = x.raw != null ? x.raw : x.value;
+    hideTip(); tipAt = cell; TIP = document.createElement('div'); TIP.className = 'dai-tip'; TIP.setAttribute('role', 'tooltip');
+    TIP.innerHTML = [['Name', x.name], ['Description', f.desc], ['Confidence', x.value === '' ? '' : Math.round(x.conf * 100) + '%'], ['Raw Value', raw]].map(([k, v]) => `<div><b>${k}:</b> ${esc(v || '-')}</div>`).join('');
+    document.body.appendChild(TIP); const r = cell.getBoundingClientRect(); const w = TIP.offsetWidth; const h = TIP.offsetHeight;
+    TIP.style.left = Math.max(8, Math.min(r.left + 12, innerWidth - w - 8)) + 'px'; TIP.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+  }
+  const lblOf = e => e.target && e.target.closest ? e.target.closest('.dai-rr .dai-lbl') : null;
+  document.addEventListener('mouseover', e => { const c = lblOf(e); if (c && c === tipAt) return; hideTip(); if (c) { tipAt = c; tipT = setTimeout(() => showTip(c), 350); } });
+  document.addEventListener('click', e => { const c = lblOf(e); if (c) showTip(c); else hideTip(); });
+  document.addEventListener('scroll', hideTip, true); window.addEventListener('hashchange', hideTip);
+
   function fieldDef(d, fid, line) { const v = DAI.ver(DAI.schema(d.schema), d.ver); return v && (line ? v.line : v.header).find(f => f.id === fid); }
   function addLine(d, st) { const v = DAI.ver(DAI.schema(d.schema), d.ver); st.draft.lines.push(v.line.filter(f => !d.fields || d.fields.includes(f.id)).map(f => ({ fid: f.id, name: f.name, label: f.label, type: f.type, value: '', conf: 0, box: null, cat: f.cat || '' }))); autosave(d); render(); }
   function startEdit(d) { const st = detState(d); st.edit = true; st.draft = clone(d.res); st.dirty = false; DAI.ui.editing = true; render(); }
@@ -224,14 +254,15 @@
     const st = detState(d);
     form({ title: 'Confirm Extracted Values?', size: 'sm', html: `<p style="margin:0">Make sure that you've validated the extraction results against the document. You can't change the values after confirming them.</p>`, submit: 'Confirm',
       onSubmit: () => {
-        // instant learning (premium and embedded edition): edited fields with setup type auto improve the next extractions of this schema
-        const before = d.res; const after = st.draft; const learnt = [];
-        if (DAI.premium()) { const sch = DAI.schema(d.schema); const ver = DAI.ver(sch, d.ver); const ls = DAI.store(); ls.learn = ls.learn || {}; const m = ls.learn[d.schema] = ls.learn[d.schema] || {};
+        // instant learning (switched on with the configuration key enableInstantLearning): edited fields with setup type auto improve the next extractions of this schema
+        const before = d.res; const after = st.draft; const learnt = []; const on = DAI.learns();
+        if (on) { const sch = DAI.schema(d.schema); const ver = DAI.ver(sch, d.ver); const ls = DAI.store(); ls.learn = ls.learn || {}; const m = ls.learn[d.schema] = ls.learn[d.schema] || {};
           const learnOne = (x, old, line) => { const f = (line ? ver.line : ver.header).find(z => z.id === x.fid); if (!f || f.setup !== 'auto' || !x.value) return; if (old && old.value === x.value && old.box === x.box) return; const idx = x.box ? DAI.blocksIn(d, x.box) : d.blocks.map((b, i) => i).filter(i => DAI.norm(d.blocks[i].t, f.type) === x.value); if (!idx.length) return; const k = d.blocks[idx[0]].k; if (k) { m[f.name + (line ? '#l' : '')] = k; learnt.push(f.label || f.name); } };
           after.header.forEach(x => learnOne(x, before.header.find(o => o.fid === x.fid))); after.lines.forEach((l, i) => l.forEach(x => learnOne(x, (before.lines[i] || []).find(o => o.fid === x.fid), true))); }
         after.header.forEach(x => { if (x.value !== '') x.conf = 1; }); after.lines.forEach(l => l.forEach(x => { if (x.value !== '') x.conf = 1; }));
         d.res = clone(after); d.status = 'CONFIRMED'; d.confirmed = now(); st.edit = false; st.draft = null; DAI.ui.editing = false;
-        commit('Document confirmed' + (learnt.length ? `. Instant learning uses your corrections for: ${[...new Set(learnt)].slice(0, 4).join(', ')}${learnt.length > 4 ? '…' : ''}` : ''));
+        const fixed = !on && DAI.premium() && [...after.header, ...after.lines.flat()].some(x => x.ed);
+        commit('Document confirmed' + (fixed ? '. Instant learning is off (configuration key enableInstantLearning), so your corrections count for this document only' : learnt.length ? `. Instant learning uses your corrections for: ${[...new Set(learnt)].slice(0, 4).join(', ')}${learnt.length > 4 ? '…' : ''}` : ''));
       } });
   }
   // Assign Field: after drawing a box on the page preview, or double-clicking a box in edit mode
@@ -263,7 +294,7 @@
       if (v.kind === 'line' && v.li >= st.draft.lines.length) { st.draft.lines.push(ver.line.filter(f => !d.fields || d.fields.includes(f.id)).map(f => ({ fid: f.id, name: f.name, label: f.label, type: f.type, value: '', conf: 0, box: null, cat: f.cat || '' }))); }
       let x = find(); const f = (v.kind === 'header' ? ver.header : ver.line).find(z => z.id === v.fid);
       if (!x) { x = { fid: f.id, name: f.name, label: f.label, type: f.type, value: '', conf: 0, box: null, cat: f.cat || '' }; (v.kind === 'header' ? st.draft.header : st.draft.lines[v.li]).push(x); }
-      x.value = DAI.norm(v.value, f.type); x.conf = 1; if (o.box) x.box = o.box; autosave(d); close(); render();
+      x.value = DAI.norm(v.value, f.type); delete x.raw; if (x.value !== v.value) x.raw = v.value; x.ed = 1; x.conf = 1; if (o.box) x.box = o.box; autosave(d); close(); render();
       setTimeout(() => { const r = document.querySelector(`.dai-rr[data-f="${x.fid}"][data-li="${v.kind === 'line' ? v.li : ''}"]`); if (r) { r.scrollIntoView({ block: 'center' }); r.classList.add('hl'); } }, 60);
     };
     draw();
@@ -273,7 +304,7 @@
     // value edits
     $$('.dai-vin').forEach(el => ['change', 'input'].forEach(ev => el.addEventListener(ev, () => {
       const li = el.dataset.li; const x = li === '' ? st.draft.header.find(z => z.fid === el.dataset.f) : (st.draft.lines[+li] || []).find(z => z.fid === el.dataset.f); if (!x) return;
-      const nv = el.tagName === 'UI5-SELECT' ? (el.selectedOption ? el.selectedOption.getAttribute('value') : '') : el.value; if (nv === x.value) return; x.value = nv; x.conf = nv ? 1 : 0; if (!nv) x.box = null; autosave(d);
+      const nv = el.tagName === 'UI5-SELECT' ? (el.selectedOption ? el.selectedOption.getAttribute('value') : '') : el.value; if (nv === x.value) return; x.value = nv; x.ed = 1; x.conf = nv ? 1 : 0; if (!nv) x.box = null; autosave(d);
       const bar = el.closest('tr')?.querySelector('.dai-cb'); if (bar) bar.style.background = nv ? DAI.bandColor('high') : 'transparent';
     })));
     // row hover highlights the box
@@ -303,7 +334,7 @@
     const st = detState(d); const s = scaleOf(st); const sch = DAI.schema(d.schema); const tp = d.tpl && DAI.template(d.tpl);
     const canTpl = d.status === 'DONE' || d.status === 'CONFIRMED';
     const tpls = DAI.store().templates.filter(x => x.schema === d.schema);
-    const actions = `<div class="dai-acts">${DAI.isAdmin() ? `<a id="daiAddTpl" class="${canTpl && tpls.length && !st.edit ? '' : 'dis'}" data-cb="${cb(() => addToTemplate(d))}">Add to Template</a><a id="daiCreateTpl" class="${d.status === 'DONE' || d.status === 'CONFIRMED' ? '' : 'dis'}" data-cb="${cb(() => DAI.createTemplateFromDoc(d))}">Create Template</a>` : ''}<a id="daiDelDoc" data-cb="${cb(() => delDocs([d]))}">${t('Delete')}</a><a id="daiDownload" data-cb="${cb(() => DAI.download(d.name.replace(/\.[^.]+$/, '') + '.pdf', DAI.pdf(d)))}">Download</a>${ib('overflow', 'More', el => showMenu(el, [{ label: 'Export Document', icon: 'outbox', disabled: d.status !== 'CONFIRMED', fn: () => exportDoc(d) }, { label: 'Download Troubleshooting Data', icon: 'wrench', fn: () => troubleshoot(d) }]))}</div>`;
+    const actions = `<div class="dai-acts">${DAI.isAdmin() ? `<a id="daiAddTpl" class="${canTpl && tpls.length && !st.edit ? '' : 'dis'}" data-cb="${cb(() => addToTemplate(d))}">Add to Template</a><a id="daiCreateTpl" class="${d.status === 'DONE' ? '' : 'dis'}" title="${d.status === 'CONFIRMED' ? 'A template can be created before the document is confirmed' : ''}" data-cb="${cb(() => DAI.createTemplateFromDoc(d))}">Create Template</a>` : ''}<a id="daiDelDoc" data-cb="${cb(() => delDocs([d]))}">${t('Delete')}</a><a id="daiDownload" data-cb="${cb(() => DAI.download(d.name.replace(/\.[^.]+$/, '') + '.pdf', DAI.pdf(d)))}">Download</a>${ib('overflow', 'More', el => showMenu(el, [{ label: 'Export Document', icon: 'outbox', disabled: d.status !== 'CONFIRMED', fn: () => exportDoc(d) }, { label: 'Download Troubleshooting Data', icon: 'wrench', fn: () => troubleshoot(d) }]))}</div>`;
     const head = `<div class="dai-dhh"><div class="dai-dtrow"><h2>${esc(d.name)}</h2><span class="grow"></span>${actions}</div>
       ${st.hcol ? '' : `<div class="dai-hdr"><div class="dai-av">${I('pdf-attachment')}</div><div class="dai-hf"><div>${t('Document Type')}: ${esc(DAI.typeName(d.type))}</div><div>${t('Upload Date')}: ${longDay(d.created)}</div></div>
         <div class="dai-hf"><div>${t('Schema')}: ${sch ? (DAI.isAdmin() ? `<a href="${H('schemas', sch.id)}">${esc(sch.name)}</a>` : esc(sch.name)) : '-'}</div><div>Schema Version: ${d.ver}</div>${tp ? `<div>${t('Template')}: ${DAI.isAdmin() ? `<a href="${H('templates', tp.id)}">${esc(tp.name)}</a>` : esc(tp.name)}${d.tplDetected ? ' (detected)' : ''}</div>` : ''}</div>
