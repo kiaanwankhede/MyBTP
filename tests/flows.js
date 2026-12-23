@@ -4425,6 +4425,36 @@ test('practice: challenge T2 invoices in the data lake (upload, authorizations, 
   await run(PY2.fill, /post\s+\d+/, 'result'); await k.steps(id, '0,1,2,3,4,5,6,7,8', 'the result file'); await h.expect(/no copy of the rows/.test(await k.ask(id, 9, 'register the artifact again')) && !(await k.ask(id, 9, 'nothing')), 'a virtual table'); await k.done(id);
 });
 
+test('practice: challenge Capstone 1 robot help in Cloud Foundry (crash of the first deployment, two doors, repeated delivery, 12 questions, a name, new instructions and a new text without a deployment)', async (h, p) => {
+  await h.fresh('#/practice/area/capstone'); await h.has('Capstone 1 · The robot help goes live'); const I = 'chal-cap1-rag'; const k = chalKit(h, p); await k.start(I);
+  const K = await p.evaluate(() => Object.fromEntries(Object.entries(PR.KCS).filter(([, v]) => typeof v === 'string'))); const b = basKit(h, p, K.ROOT); const live = async (i, re, msg) => { const t = await k.live(I, i); await h.expect(re.test(t), `${msg}: ${t}`); };
+  const aicore = async () => b.write({ 'mta.yaml': (await b.file('mta.yaml')).replace(/(\n {2}- name: robot-help-srv\n[\s\S]*?\n {4}requires:\n(?: {6}- name: .*\n)+)/, '$1      - name: aicore\n').replace(/\n*$/, '\n') + K.AISVC + '\n' });
+  // the project of K5 and the two files, from the links of the panel
+  await b.open(); await live(0, /No service with loadParts and ask/, 'nothing there'); await p.evaluate(() => PR_CS1_K5()); await p.evaluate(() => PR_CS1_FILES()); await h.wait(300);
+  await h.expect(JSON.parse(await b.file('content/service-texts.json')).parts.length === 20 && JSON.parse(await b.file('test/questions.json')).length === 12, 'texts and questions'); await live(0, /loadParts has the parameter parts, a list/, 'the open points of step 1');
+  // K5 as it is: the build does not copy db/parts.json, so the app crashes
+  let o = await b.run(1, `cd ${K.ROOT}\n${K.PREP}`); await aicore(); o = await b.run(1, `${CF_LOGIN}\ncds up`, '', 60000); await h.expect(/robot-help-srv/.test(o) && /crashed|unsuccessful|FAILED/i.test(o), 'the first deployment fails: ' + o.slice(-600)); await k.steps(I, '', 'crashed'); await live(1, /The app crashes at its start/, 'crash in the panel');
+  o = await b.run(1, 'cf logs robot-help-srv --recent'); await h.expect(/Cannot find module '\.\.\/db\/parts\.json'/.test(o) && /help-service\.js/.test(o), 'the reason in the log: ' + o.slice(-900)); await h.go('#/cockpit/sa/sa-ai/space/dev/apps'); await h.wait(500); await h.has('Crashed'); await b.open();
+  // the doors, the code and the second deployment
+  await b.write({ 'srv/help-service.cds': K.CDS.replace("@requires: 'system-user'", "@requires: 'Technician'") }); await live(0, /\| *loadParts: only programs get in/, 'only programs'); await k.steps(I, '', 'both doors for technicians'); await b.write({ 'srv/help-service.cds': K.CDS, 'srv/help-service.js': K.JS, 'test/ask-all.js': K.TEST }); await k.steps(I, '0', 'two doors');
+  await b.run(1, K.PREP); await h.expect(!/Technician/.test(await b.file('xs-security.json')), 'cds add keeps the file'); await b.run(1, `rm xs-security.json mta.yaml\n${K.PREP}`); await aicore(); await h.expect(/Technician/.test(await b.file('xs-security.json')) && /- name: aicore/.test(await b.file('mta.yaml')), 'the role in xs-security.json'); o = await b.run(1, 'cds up', '', 60000); await h.expect(!/ERROR|FAILED/.test(o), 'the second deployment: ' + o.slice(-600)); await k.steps(I, '0,1', 'the app runs');
+  // the documentation system delivers, twice
+  await b.run(1, `${K.KEY}\n${K.JOB}`); o = await b.run(1, K.LOAD); await h.expect(/200 OK/.test(o) && /"value":20/.test(o), 'first delivery: ' + o); await k.steps(I, '0,1,2', 'first delivery'); await live(3, /sent 20 texts to the embedding model/, 'what the delivery cost'); o = await b.run(1, K.LOAD); await h.expect(/"value":0/.test(o), 'second delivery: ' + o); await k.steps(I, '0,1,2,3', 'second delivery');
+  // the template: first only for the resource group, then for the tenant
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); await k.setEd([['system', K.SYS1], ['user', K.USR]], 'gpt-4o-mini'); await k.saveAs('robot-answer', '1.0.0', 'robot-help');
+  // my own token, without and with the role
+  await h.go('#/cockpit/sa/sa-ai/users'); await h.wait(600); o = await b.run(1, `${K.MINE}\n${K.DOORTEST.split('\n').pop()}`); await h.expect(/403 Forbidden/.test(o), 'without the role: ' + o); await p.locator('ui5-table-row', { hasText: 'learner@example.com' }).first().click(); await h.wait(600); await assignRc(h, p, 'Technician (robot-help');
+  o = await b.run(1, `${K.MINE}\n${K.DOORTEST.split('\n').pop()}`); await h.expect(/500 Internal Server Error/.test(o) && !/robot-answer/.test(o), 'the caller gets no details: ' + o); o = await b.run(1, 'cf logs robot-help-srv --recent'); await h.expect(/robot-answer/.test(o), 'the log has the details: ' + o.slice(-900));
+  await p.evaluate(() => { S.ai.templates = S.ai.templates.filter(t => t.name !== 'robot-answer'); save(); }); await k.setEd([['system', K.SYS1], ['user', K.USR]], 'gpt-4o-mini'); await k.saveAs('robot-answer', '1.0.0', 'robot-help', 'Tenant'); await b.open(); o = await b.run(1, K.DOORTEST); await h.expect((o.match(/HTTP\/1\.1 \d+/g) || []).join() === 'HTTP/1.1 401,HTTP/1.1 403,HTTP/1.1 403,HTTP/1.1 200' && /10 hours/.test(o), 'four doors: ' + o); await k.steps(I, '0,1,2,3,4', 'the doors');
+  // the 12 questions, what they cost, a name
+  await live(5, /1 of 12 answers are right/, 'one question so far'); o = await b.run(1, K.RUN); await h.expect(/12 of 12 right/.test(o), 'the test: ' + o); await k.steps(I, '0,1,2,3,4,5,6', '12 answers'); await h.expect(/about snow/.test(await k.ask(I, 7, '12')), 'not all 12'); await h.expect(!(await k.ask(I, 7, '10')), '10 of 12');
+  o = await b.run(1, `curl -s -X POST $APP/ask -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '${JSON.stringify(await p.evaluate(() => PR.KCS.NAMED))}'`); await h.expect(/10 hours/.test(o), 'the question with a name: ' + o); await k.steps(I, '0,1,2,3,4,5,6,7,8', 'no name');
+  // new instructions and a new text, both without a deployment
+  await live(9, /has a new revision since the last deployment/, 'the template'); const at = await p.evaluate(() => Object.values(BAS.store().cfApps).find(a => a.name === 'robot-help-srv').deployed); await k.setEd([['system', K.SYS2], ['user', K.USR]], 'gpt-4o-mini'); await k.saveAs('robot-answer', '1.0.0', 'robot-help', 'Tenant'); await h.expect(await p.evaluate(() => S.ai.templates.filter(t => t.name === 'robot-answer').map(t => t.revs.length).join()) === '2', 'a second revision');
+  await b.open(); o = await b.run(1, K.RUN); await h.expect(/Questions\? Call 0800 555 0147\./.test(o) && /1[12] of 12 right/.test(o), 'the new instructions: ' + o); await k.steps(I, '0,1,2,3,4,5,6,7,8,9', 'new instructions'); o = await b.run(1, K.BATTERY); await h.expect(/"value":1/.test(o) && /12 hours/.test(o), 'the bigger battery: ' + o); await k.done(I);
+  await h.expect(at === await p.evaluate(() => Object.values(BAS.store().cfApps).find(a => a.name === 'robot-help-srv').deployed), 'no further deployment'); await h.go('#/practice/path/capstones'); await h.has('1 of 1 done');
+});
+
 test('practice: joule studio intent batch 4 (balance confirmations, budget variance, demand spike, supplier performance with SAP data)', async (h, p) => {
   await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
   const sol = name => p.evaluate(n => S.js.solutions.find(x => x.name === n), name);
@@ -5922,7 +5952,8 @@ const chalKit = (h, p) => {
     run: async vars => { if (vars) { await p.evaluate(vs => { const e = S.ai.pe[S.ai.conn + '/' + S.ai.rg]; Object.entries(vs).forEach(([k, v]) => { e.vars[k] = Object.assign(e.vars[k] || {}, { cur: v }); }); save(); render(); }, vars); await h.wait(300); }
       await p.locator('.pe-run').click(); for (let i = 0; i < 40; i++) { await h.wait(200); if (!(await p.locator('.pe-run').evaluate(b => b.disabled))) break; } await h.wait(300); },
     resp: () => p.evaluate(() => (S.ai.pe[S.ai.conn + '/' + S.ai.rg].resp || {}).text || ''),
-    saveAs: async (name, version = '1.0.0', scenario = 'foundation-models') => { await p.locator('.pe-save').click(); await h.wait(500);
+    saveAs: async (name, version = '1.0.0', scenario = 'foundation-models', access = '') => { await p.locator('.pe-save').click(); await h.wait(500);
+      if (access) { await h.dlg().locator(`ui5-radio-button[value="${access}"]`).click(); await h.wait(300); }
       for (const [n, v] of [['scenario', scenario], ['name', name], ['version', version]]) { const i = h.dlg().locator(`ui5-combobox[name="${n}"] input`); await i.fill(v); await i.press('Enter'); await h.wait(300); }
       await h.ok('Save'); await h.wait(500); },
     // create a configuration in the wizard, then its deployment; returns the configuration id
