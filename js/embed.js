@@ -7,15 +7,17 @@
    (SAP_NEB/SAP_GXY 768, ada-002 1536, text-embedding-3-large 3072, ...). */
 'use strict';
 const EMB = (() => {
-  const STOP = new Set('a an and are as at be by can do does for from has have how i if in into is it its me my of on or our so than that the their them then there these this to us was we what when where which who why will with you your'.split(' '));
+  const STOP = new Set('a an and are as at be been before by can do does for from has have how i if in into is it its me must my of on or our should so than that the their them then there these this to us was we what when where which who why will with you your'.split(' '));
   // synonym groups: each word maps to the first word of its group (its "concept")
   const GROUPS = ['path route way', 'shortest fastest minimal minimum', 'vertex vertices node', 'edge relationship connection link', 'graph network', 'algorithm method procedure',
     'leave vacation holiday absence pto', 'invoice bill', 'price cost fee charge', 'employee staff worker', 'customer client buyer', 'order purchase', 'error failure fault problem issue',
     'create make add build', 'delete remove drop', 'search find lookup query retrieve retrieval', 'vector embedding', 'similar similarity close nearest neighbor', 'table relation',
-    'start begin boot launch switch turn', 'laptop notebook computer pc', 'screen display monitor', 'black dark blank', 'car vehicle automobile', 'policy rule', 'claim reimbursement', 'insurance coverage', 'hospital clinic', 'doctor physician', 'travel trip journey', 'money cash fund', 'robot rx', 'lift carry'];
-  const PHRASES = [[/\bbattery charge\b/g, 'battery charging'], [/\b(to|i|we|you) charge (?=(?:the|it|a|my|our|this|that)\b)/g, '$1 charging '], [/\bbattery life\b/g, 'battery lasts hours'],
-    [/\bhow (?:long|many hours|much time)\b(?=.*\b(?:battery|charg\w*|runs?|lasts?)\b)/g, 'how long hours'], [/\bhow often\b/g, 'how often every'], [/\b(?:switch|turn)((?:es|ed)?(?: (?:it|the \w+))?) off\b/g, 'shut$1 down'], [/(?<!\berror |\bcode )\b(e\d{2,3})\b/g, 'error $1'],
-    [/\b(?:how (?:much|many kg|heavy)\b(?=.*\b(?:lift|carry)\b)|how heavy can\b|(?:which|what) weight can\b)/g, 'lifts up to kg'], [/\b(?:maximum|max|highest) (?:load|weight)\b/g, 'lifts up to kg']];
+    'start begin boot launch switch turn', 'laptop notebook computer pc', 'screen display monitor', 'black dark blank', 'car vehicle automobile', 'policy rule', 'claim reimbursement', 'insurance coverage', 'hospital clinic', 'doctor physician', 'travel trip journey', 'money cash fund', 'robot rx', 'lift carry', 'change changed changing replace replaced'];
+  const PHRASES = [[/\bbattery charge\b/g, 'battery charging'], [/\b(on|with|per|after|without) (?:one|a|an|each|every)( single| full)? charge\b/g, '$1 one battery charging'], [/\bwhen (?=(?:is|will) .*\bbattery\b.* (?:empty|flat|dead)\b)/g, 'how long '], [/\bbattery(.*) (?:is|be|gets|goes|runs) (?:empty|flat|dead|out)\b/g, 'battery$1 lasts'],
+    [/\b(to|i|we|you) charge (?=(?:the|it|a|my|our|this|that)\b)/g, '$1 charging '], [/\bbattery life\b/g, 'battery lasts hours'],
+    [/\bhow (?:long|many hours) (?=(?:can|does|do) (?:i|we|it|(?:the|an?|my) [\w-]+) (?:use|work|run|drive)\b)/g, 'how long hours battery lasts '], [/\bhow (?:long|many hours|much time)\b(?=.*\b(?:battery|charg\w*|runs?|lasts?)\b)/g, 'how long hours'], [/\bhow often\b/g, 'every'], [/\b(?:switch|turn)((?:es|ed)?(?: (?:it|the \w+))?) off\b/g, 'shut$1 down'], [/(?<!\berror |\bcode )\b(e\d{2,3})\b/g, 'error $1'],
+    [/\b(?:how (?:much|many kg|heavy)\b(?=.*\b(?:lift|carry)\b)|how heavy can\b|(?:which|what) weight can\b)/g, 'lifts up to kg'], [/\b(?:maximum|max|highest) (?:load|weight)\b/g, 'lifts up to kg'], [/\bkg too heavy\b/g, 'kg lifts up to'],
+    [/\bhow (?:far away|close|near)\b/g, 'keep distance meters'], [/\bneeds? (?:a )?new (?=\w+)/g, 'change '], [/\bget (it|(?:the|my) [\w-]+) (?:running|working|going)(?: again)?\b/g, 'release $1'], [/\bthrow (.*?) ?away\b/g, 'waste $1']];
   const SYN = {}; GROUPS.forEach(g => { const w = g.split(' '); w.forEach(x => { SYN[x] = w[0]; }); });
   const stem = w => w.length > 4 ? w.replace(/(ies)$/, 'y').replace(/(ing|ed|es|s)$/, '') : w;
   const tokens = text => PHRASES.reduce((s, [a, b]) => s.replace(a, b), String(text || '').toLowerCase()).replace(/[^a-z0-9äöüß]+/g, ' ').split(' ').filter(w => w && !STOP.has(w)).map(w => SYN[w] || SYN[stem(w)] || stem(w));

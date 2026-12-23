@@ -1998,7 +1998,7 @@ ui5-dialog.sb-cp::part(content){padding:0;display:flex;flex-direction:column;bac
 .ac-ar{display:flex;gap:.625rem;align-items:center;padding:.375rem .25rem .375rem 1.5rem;border-bottom:1px solid #eee;font-size:.8125rem}
 .page.ac-ed{padding:0;max-width:none;background:#f5f6f7;min-height:100%}
 .ac-bar{display:flex;align-items:center;gap:.75rem;background:#fff;padding:.5rem 1rem;border-bottom:1px solid #e5e5e5}.ac-ver{width:12rem}
-.ac-tabs{background:#fff;padding:0 .5rem}
+.ac-tabs{background:#fff;padding:0 .5rem}.page.ac-ed > ui5-tabcontainer.ac-tabs{margin:0}
 .ac-ov{display:grid;grid-template-columns:repeat(auto-fill,minmax(22rem,1fr));gap:.75rem;padding:.75rem 1rem}
 .ac-split{display:flex;min-height:calc(100vh - 10rem)}
 .ac-left{width:18rem;flex:none;background:#fff;border-right:1px solid #e5e5e5;padding:.5rem}

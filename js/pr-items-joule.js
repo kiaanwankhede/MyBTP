@@ -162,6 +162,7 @@
   const a1 = () => agentWith(a => usesSkill(a, 'bp') && usesSkill(a, 'so'));
   PR.chal('joule-a1', { area: 'jsc', title: 'A1 · Customer 360', level: 'Foundational', book: BOOK_A,
     goal: 'An agent with the S1 and S2 skills as tools. A question about a partner and an order uses both tools and combines the answers.',
+    about: 'An agent gets only the outputs of a skill. Messages inside a skill do not run when an agent calls it (SAP Help, Add a Tool). So a skill that works as a tool needs its result in an output, filled in the End step. MyBTP also passes on the text of a message, so your skills S1 to S10 work here without a change.',
     hints: ['Tool descriptions decide which tool the agent picks, as much as the instructions.', 'Create a Joule agent, add Tools › Joule Skill twice (S1 and S2) with clear descriptions.',
       'Instructions: use the business partner tool for partner questions and the sales order tool for order questions; for mixed questions use both and combine; always state the IDs looked up; say plainly when a tool returns nothing. Test: "Who is BP 10100001 and what is the status of order 12345?"'],
     steps: [S_AB, { t: 'Agent with the S1 and S2 skills as tools', d: 'Both skills are tools of one agent.', go: BUILD, ok: () => !!a1() },
@@ -214,7 +215,7 @@
   const a7 = () => agentWith(a => toolsOf(a).some(({ s }) => has(s, 'Run Process') || has(s, 'Run Automation')));
   PR.chal('joule-a7', { area: 'jsc', title: 'A7 · Onboarding with approval', level: 'Intermediate → advanced', book: BOOK_A,
     goal: 'An agent with S8 that restates the employee and the action, asks for approval, and runs the badge automation only after an explicit yes.',
-    about: 'Your notes say SAP Help (21 Nov 2026) shows no separate approval setting for agent tools. MyBTP uses the pattern of A3: the instructions make the agent wait for an explicit yes.',
+    about: 'There are two ways to get an approval. The instructions can make the agent wait for a yes, as in A3, but a model can skip a sentence. The tool can also ask by itself: Tools › Edit › <b>Require user confirmation before running</b>. The model cannot skip this switch, so it is the better way for everything that changes data. Both ways count here. (Chapter 18 of your notes was written before SAP Help described the switch.)',
     hints: ['Human approval before an automation.', 'Agent with S8 as its tool.', 'Instructions: restate the employee ID and the action, ask the manager to approve, and only then call the badge tool; never trigger it without approval; confirm afterwards. Test: "Request a badge for employee 00204588", then "yes".'],
     steps: [S_AB, { t: 'Agent with the S8 badge skill', d: 'S8 is the agent\'s tool.', go: BUILD, ok: () => !!a7() },
       { t: 'It asks for approval first', d: 'The first answer asks you to approve.', go: BUILD, ok: x => ran(x, e => e.pend === 'confirm' && !(e.steps || []).some(s => /Run (Process|Automation)/.test(s.k))) },
