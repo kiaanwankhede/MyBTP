@@ -339,7 +339,7 @@
     { id: 'docai', t: 'SAP Document AI', s: 'Schemas, templates, extraction, REST APIs, Process Automation', icon: 'document', areas: ['docai', 'spadox'], after: 'btp' },
     { id: 'is', t: 'Integration Suite AI', s: 'MCP server, MCP gateway, Developer Hub', icon: 'connected', areas: ['ismcp'], after: 'btp' },
     { id: 'abapmob', t: 'ABAP AI and Mobile', s: 'ISLM in SAP S/4HANA, Mobile Development Kit with MCP', icon: 'syntax', areas: ['abap', 'mdk'], after: 'genai' },
-    { id: 'capstones', t: 'Capstones', s: 'Whole jobs from daily work: a RAG app in the cloud', icon: 'badge', areas: ['capstone'], after: 'cap' },
+    { id: 'capstones', t: 'Capstones', s: 'Whole jobs from daily work: a RAG app in the cloud, a Joule agent that asks it', icon: 'badge', areas: ['capstone'], after: 'cap' },
   ];
   const pathItems = pa => { const all = PR.list(); const seen = new Set(); const out = [];
     pa.areas.forEach(a => all.filter(i => i.area === a).forEach(i => { if (!seen.has(i.id)) { seen.add(i.id); out.push(i); } }));
