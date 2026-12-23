@@ -699,7 +699,7 @@
         const e = ev(ctx.ev, s.name, 'connected', { kind: 'API call', inputs: vals, spec: ac && ac.spec, set: ac && ac.set, method: ac && ac.method, path: ac && ac.path });
         if (!ac) { e.err = 'The action was not found'; ctx.out.push({ t: '', html: renderMsg({ type: 'Illustrated Message', illus: 'Unable To Load', title: 'Request Failed', text: 'The action is not available.' }) }); return 'stop'; }
         const destName = (env.vars || {})[c.dest]; if (env.mode === 'runtime' && c.dest && !destName && env.needDest) { e.err = `Destination variable ${c.dest} is not set`; }
-        const res = SB.actSim ? yield SB.actSim(x, ac, vals, destName) : { code: 200, json: {} };
+        const res = env.dry ? env.dry(ac, vals) : SB.actSim ? yield SB.actSim(x, ac, vals, destName) : { code: 200, json: {} };
         let data = res.json; if (data && data.d) data = data.d.results || data.d; if (data && Array.isArray(data.value)) data = data.value; e.outputs = { status: res.code, result: data }; e.ms = 300 + Math.round(Math.random() * 900);
         ctx.vals[`${s.name} › Status Code`] = res.code;
         const rec = Array.isArray(data) ? data[0] || {} : data || {}; Object.entries(rec).forEach(([k, v]) => { ctx.vals[`${s.name} › ${k}`] = v; });
@@ -710,6 +710,7 @@
         continue;
       }
       if (s.type === 'Run Process' || s.type === 'Run Automation') {
+        if (env.dry) continue;
         const r = refOf(p, s); const vals = mapIn(); const e = ev(ctx.ev, s.name, s.type === 'Run Process' ? 'process' : 'action-settings', { kind: s.type, inputs: vals });
         if (r) { const id = guid(); B().instances = B().instances || [];
           // a process without user tasks (for example only a Send Mail step) runs to its end at once; one with forms or approvals waits for them
@@ -732,6 +733,8 @@
     }
     return 'done';
   }
+  // what a skill gives when its actions answer like this: answer(action, values) = {code, text, json}. Nothing is called and nothing is saved
+  J.dry = (p, sk, ins, answer) => { const env = { p, vars: {}, mode: 'dry', dry: answer }; const ctx = startSkill(env, sk, ins, []); DST.run(runFrames(env, ctx)); return finish(env, ctx); };
   function finish(env, ctx) { const get = getter(ctx); const o = {}; (ctx.sk.outs || []).forEach(x => { o[x.name] = resolve(ctx.sk.endMap[x.ident], get); }); return o; }
   /* Joule's answer to one user message, against a list of capabilities {p, a}; conv keeps slot filling and confirmations */
   function* respond(env, caps, text, conv) {

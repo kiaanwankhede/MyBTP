@@ -287,7 +287,7 @@ const HSQL = (() => {
   function ragAnswer(prompt) {
     const m = /context\s*[:\-]\s*([\s\S]+?)\s*(?:question|query)\s*:\s*([\s\S]+)$/i.exec(prompt); if (!m) return null;
     const ctx = m[1].trim(), q = m[2].trim(); if (!ctx) return 'The context is empty, so I cannot answer the question.';
-    const qt = new Set(typeof EMB !== 'undefined' ? EMB.tokens(q) : q.toLowerCase().split(/\W+/));
+    const qt = new Set(typeof EMB !== 'undefined' ? EMB.topic(q) : q.toLowerCase().split(/\W+/));
     const sents = ctx.split(/(?<=[.!?])\s+/).filter(x => x.length > 3);
     const sc = sents.map((x, k) => ({ x, k, n: (typeof EMB !== 'undefined' ? EMB.tokens(x) : x.toLowerCase().split(/\W+/)).filter(t => qt.has(t)).length })).filter(o => o.n > 0).sort((a, b) => b.n - a.n || a.k - b.k);
     if (!sc.length) return 'The given context does not contain information about this question, so I cannot answer it.';

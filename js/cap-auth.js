@@ -151,8 +151,9 @@
   };
   /* POST /oauth/token/alias/<alias> with the SAML assertion a = { issuer, cert, until, user, audience } that the Destination service of another
      subaccount signed. The subaccount of the address must trust this issuer: an active SAML trust configuration with its entity ID and
-     its certificate. The person needs a user for that trust configuration, and its role collections decide on the scopes. */
-  X.saml = (a, url, basic) => {
+     its certificate. The person needs a user for that trust configuration, and its role collections decide on the scopes.
+     samlUser finds the client, the trust configuration and the user (none for a new person), or answers with the refusal. */
+  const samlUser = (a, url, basic) => {
     let u; try { u = new URL(url); } catch (e) { return { status: 0, error: `Invalid URL: ${url}` }; } const C = window.Cockpit; const sa = C.saOfUaa(u.host); if (!sa) return { status: 0, error: `getaddrinfo ENOTFOUND ${u.host}` };
     const al = /^\/oauth\/token\/alias\/([^/]+)\/?$/.exec(u.pathname); if (!al) return refuse(400, 'invalid_request', 'A SAML assertion needs the token address with the alias of the subaccount (/oauth/token/alias/...).');
     if (decodeURIComponent(al[1]) !== C.samlAlias(sa)) return refuse(404, 'not_found', `There is no token service with the alias ${decodeURIComponent(al[1])} at ${u.host}.`);
@@ -162,10 +163,14 @@
     if (!t) return refuse(401, 'unauthorized', `The issuer ${a.issuer} is not a trusted identity provider of this subaccount.`); if (t.status !== 'Active') return refuse(401, 'unauthorized', `The trust configuration ${t.name} is inactive.`);
     if (t.saml.cert !== a.cert) return refuse(401, 'unauthorized', `The signature of the assertion does not match the certificate in the trust configuration ${t.name}.`);
     if (a.until < Date.now()) return refuse(401, 'unauthorized', `The certificate in the trust configuration ${t.name} expired on ${new Date(a.until).toISOString().slice(0, 10)}.`);
-    let who = X.userOf(sa, a.user, t.origin);
-    if (!who) { if (!t.shadow) return refuse(401, 'unauthorized', `${a.user} is not a user of the identity provider ${t.name}, and Create Shadow Users on User Logon is off.`); who = { email: a.user, mail: a.user, idp: t.name, origin: t.origin, rcs: [], created: now() }; sa.users.push(who); }
-    return issue(hit, 'urn:ietf:params:oauth:grant-type:saml2-bearer', who);
+    const who = X.userOf(sa, a.user, t.origin); return who || t.shadow ? { hit, t, who } : refuse(401, 'unauthorized', `${a.user} is not a user of the identity provider ${t.name}, and Create Shadow Users on User Logon is off.`);
   };
+  X.saml = (a, url, basic) => {
+    const r = samlUser(a, url, basic); if (!r.hit) return r; let who = r.who; if (!who) { who = { email: a.user, mail: a.user, idp: r.t.name, origin: r.t.origin, rcs: [], created: now() }; r.hit.sa.users.push(who); }
+    return issue(r.hit, 'urn:ietf:params:oauth:grant-type:saml2-bearer', who);
+  };
+  // would there be a token, and with which roles? No token is issued and no user is created
+  X.samlTest = (a, url, basic) => { const r = samlUser(a, url, basic); return r.hit ? { status: 200, roles: r.who ? X.grants(r.hit.sa, r.hit.i, r.who.email, r.t.origin).scopes.map(s => s.split('.').pop()) : [] } : r; };
   // the token of a signed-in person of subaccount `from`, exchanged for a token of another client: only the same subaccount knows the issuer
   X.exchange = (from, email, url, basic) => {
     const sa = window.Cockpit.saOfUaa((() => { try { return new URL(url).host; } catch (e) { return ''; } })()); if (!sa) return { status: 0, error: `getaddrinfo ENOTFOUND ${url}` };

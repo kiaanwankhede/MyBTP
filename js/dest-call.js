@@ -3,6 +3,7 @@
      signed-in person along: the Destination service signs an assertion with the active trust certificate of the subaccount
      (js/cockpit-dcert.js) and the token service of the other subaccount exchanges it (XSUAA.saml in js/cap-auth.js).
      OAuth2UserTokenExchange and OAuth2JWTBearer do that inside one subaccount. Client credentials give a technical user.
+   - DST.look(sa, d, email): the same question without a token, for OAuth2SAMLBearerAssertion: { roles } or { err }.
    - DST.send(sa, d, email, method, path, body, headers): one request to the address of the destination. An app on Cloud Foundry answers
      with a promise.
    - DST.then(value, f) and DST.run(generator) go on at once with a value and later with a promise, so that everything without a
@@ -24,10 +25,16 @@
   D.val = val;
   const tokenUrl = d => { const u = val(d, 'tokenServiceURL'); return /\/oauth2?\/token/.test(u) ? u : u.replace(/\/+$/, '') + '/oauth/token'; };
   // the header of a token answer, or the reason why there is none
-  const bearer = (d, r) => {
-    if (r.status === 200) return { headers: { authorization: 'Bearer ' + r.body.access_token } };
+  const noToken = (d, r) => {
     const b = r.body || {}; return { st: r.status || 0, err: r.status ? `No token for the destination ${d.name}. The token service answered ${r.status}: ${b.error_description || b.error || ''}` : `No token for the destination ${d.name}. The token service cannot be reached: ${r.error || tokenUrl(d)}` };
   };
+  const bearer = (d, r) => (r.status === 200 ? { headers: { authorization: 'Bearer ' + r.body.access_token } } : noToken(d, r));
+  // the assertion that the Destination service signs for this person, with the address and the client of the token service, for f = XSUAA.saml or XSUAA.samlTest
+  const signed = (sa, d, person, f) => {
+    if (!person) return { err: `The destination ${d.name} needs a signed-in person.` }; const T = Cockpit.destTrust(sa); if (!T || !T.active) return { err: `Subaccount ${sa.name} has no trust certificate, so no assertion can be signed. Generate it in Connectivity › Destination Trust.` };
+    return f({ issuer: Cockpit.dtEntity(sa), cert: Cockpit.dtCert(sa, T.active), until: T.active.to, user: person, audience: val(d, 'audience') }, val(d, 'tokenServiceURL'), `${val(d, 'tokenServiceUser')}:${val(d, 'tokenServicePassword')}`);
+  };
+  D.look = (sa, d, email) => { const r = signed(sa, d, email || '', XSUAA.samlTest); return r.err ? r : r.status === 200 ? { roles: r.roles } : { err: noToken(d, r).err }; };
   D.auth = (sa, d, email) => {
     const basic = `${val(d, 'clientId')}:${val(d, 'clientSecret')}`; const person = email || '';
     switch (d.auth) {
@@ -36,10 +43,7 @@
       case 'OAuth2ClientCredentials': return bearer(d, XSUAA.token({ grant_type: 'client_credentials' }, basic));
       case 'OAuth2Password': return bearer(d, XSUAA.token({ grant_type: 'password', username: val(d, 'User'), password: val(d, 'Password') }, basic));
       case 'OAuth2UserTokenExchange': case 'OAuth2JWTBearer': return person ? bearer(d, XSUAA.exchange(sa, person, tokenUrl(d), basic)) : { st: 0, err: `The destination ${d.name} needs a signed-in person.` };
-      case 'OAuth2SAMLBearerAssertion': {
-        if (!person) return { st: 0, err: `The destination ${d.name} needs a signed-in person.` }; const T = Cockpit.destTrust(sa); if (!T || !T.active) return { st: 0, err: `Subaccount ${sa.name} has no trust certificate, so no assertion can be signed. Generate it in Connectivity › Destination Trust.` };
-        return bearer(d, XSUAA.saml({ issuer: Cockpit.dtEntity(sa), cert: Cockpit.dtCert(sa, T.active), until: T.active.to, user: person, audience: val(d, 'audience') }, val(d, 'tokenServiceURL'), `${val(d, 'tokenServiceUser')}:${val(d, 'tokenServicePassword')}`));
-      }
+      case 'OAuth2SAMLBearerAssertion': { const r = signed(sa, d, person, XSUAA.saml); return r.err ? { st: 0, err: r.err } : bearer(d, r); }
       default: return { st: 0, err: `The authentication type ${d.auth} of the destination ${d.name} cannot be used for this call.` };
     }
   };
