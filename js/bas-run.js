@@ -283,7 +283,7 @@
   // ends the process: the app has crashed until it is started or deployed again. The part up to srv.ready runs at once, so a deployment sees the crash
   BAS.cfBoot = async ap => {
     const rec = BAS.store().cfApps[ap.id]; const id = 'cf:' + ap.id; delete RT[id]; delete ap.crash; if (!rec) return;
-    const log = (msg, type = 'STDOUT') => { ap.logs.push({ t: ts(), type, src: '[APP/PROC/WEB/0]', msg }); if (ap.logs.length > 200) ap.logs.shift(); };
+    const log = (msg, type = 'STDOUT') => { String(msg).split('\n').forEach(l => ap.logs.push({ t: ts(), type, src: '[APP/PROC/WEB/0]', msg: l })); if (ap.logs.length > 200) ap.logs.splice(0, ap.logs.length - 200); };
     const pkg = (() => { try { return JSON.parse(rec.files[rec.root + '/package.json']); } catch (e) { return {}; } })();
     const installed = Object.fromEntries(Object.keys({ ...(pkg.dependencies || {}) }).map(k => [k, '1'])); const xs = rec.auth && rec.vcap.xsuaa ? rec.vcap.xsuaa[0].name : '';
     const srv = { id, root: rec.root, built: true, profile: 'production', files: rec.files, installed, ai: rec.ai, hana: rec.hana ? Object.assign({ name: 'db' }, rec.hana) : null, dest: (rec.vcap || {}).destination ? { sa: S.subaccounts.find(x => x.id === rec.sa), name: rec.vcap.destination[0].name } : null, app: rec.name, authKind: rec.auth ? 'xsuaa' : 'none', xsuaa: xs, env: Object.assign({}, ap.env, { VCAP_SERVICES: JSON.stringify(rec.vcap || {}) }), logs: [], log };

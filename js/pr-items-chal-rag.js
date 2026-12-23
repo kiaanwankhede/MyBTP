@@ -184,7 +184,7 @@ Emergency stop: Say "stop" or press the red button. A technician has to release 
 
   /* ===================== K5: your own RAG service in CAP ===================== */
   const P = '/home/user/projects', PRJ = 'robot-help', ROOT = `${P}/${PRJ}`; const Q5 = 'How long does one battery charge last?', Q5B = 'What does the robot cost?';
-  const ds = () => ((S.build || {}).devSpaces || []).find(s => s.name === L.devSpace) || ((S.build || {}).devSpaces || [])[0]; const files = re => { const sp = ds(); return sp ? Object.entries(sp.fs).filter(([k]) => k.startsWith(ROOT + '/') && !/node_modules|\/gen\//.test(k) && re.test(k)).map(([, v]) => String(v)) : []; };
+  const ds = () => ((S.build || {}).devSpaces || []).find(s => s.name === L.devSpace) || ((S.build || {}).devSpaces || [])[0]; const files = re => { const sp = ds(); return sp ? Object.entries(sp.fs || {}).filter(([k]) => k.startsWith(ROOT + '/') && !/node_modules|\/gen\//.test(k) && re.test(k)).map(([, v]) => String(v)) : []; };
   const PJSON = `[\n${PARTS.filter(p => p.product).flatMap(p => p.texts.map(text => `  { "product": "${p.product}", "source": "${p.source}", "text": "${text}" }`)).join(',\n')}\n]`;
   const SCHEMA = `namespace robots;
 using { cuid } from '@sap/cds/common';

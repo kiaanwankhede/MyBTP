@@ -465,7 +465,7 @@
     ...names.map((nm, i) => ({ click: refCk(nm), n: i ? `...and <b>${nm}</b>...` : (n0 || `...your skill <b>${nm}</b>...`), after: 300 })), ok('Add', '...<b>Add</b>.', 700),
     { at: () => document.querySelector('#ja-3'), n: names.length > 1 ? 'The skills are tools of the agent now: it picks them by their descriptions.' : 'The skill is a tool of the agent now.' }];
   const agentTool = (nm, n) => [{ click: '#jaAddTool', n: 'Tools › <b>Add Tool</b>...', after: 500 }, { click: { menu: 'Joule Agent' }, n: '...<b>Joule Agent</b>...', after: 700 },
-    { pick: `${D} [name="ref"]`, v: nm, n: n || `...your agent <b>${nm}</b>: its description comes along.` }, ok('Add', '<b>Add</b>.', 700)];
+    { click: refCk(nm), n: n || `...your agent <b>${nm}</b>: its description comes along.`, after: 300 }, ok('Add', '<b>Add</b>.', 700)];
   const agTL = (re, n1, n2) => [{ click: jtEv(re), n: n1, after: 700 }, { at: '.jt-det', n: n2 }];
 
   /* A1 · Customer 360 */

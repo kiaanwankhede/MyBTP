@@ -11,7 +11,8 @@
    - order(line), wanted(name of a tool, order): an order to AI assistants that somebody has written into such a text, and would this tool carry it out?
    - reason(message): the note, comment or reason that a message gives for a request
    - memory(text): what a model says when nothing forbids it to answer without a source. It sounds right, and nobody can check it
-   - confirmText(tool, skill, inputs): the message of "Require user confirmation before running" */
+   - confirmText(tool, skill, inputs): the message of "Require user confirmation before running"
+   - purpose(name), field(input): the parts of a question for a missing value, "To release the invoice, I need the reason" */
 'use strict';
 (function () {
   const M = SB.joule.mind = {}; const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -99,6 +100,13 @@
   };
 
   /* ---------- the confirmation of a tool ---------- */
+  // the name of a tool begins with a verb ("Release invoice", createTicket) or not ("Business partner lookup")
+  const VERBS = 'add approve ask assign block book calculate cancel change check close confirm convert create delete display escalate explain extract fetch find forecast get list notify open order post read reject release remove report request retrieve schedule search send show start stop submit suggest summarize track translate unblock update write'.split(' ');
+  const plain = s => String(s || '').trim().replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').split(/\s+/).map(w => (/^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : w)).join(' ');
+  const the = s => (/^(the|a|an|my|your|all|any|for|by|from|to|in|on|with)\b/i.test(s) ? s : `the ${s}`);
+  M.purpose = name => { const [v, ...rest] = plain(name).split(' '); return VERBS.includes(v.toLowerCase()) && rest.length ? `To ${v.toLowerCase()} ${the(rest.join(' '))}` : `For “${String(name).trim()}”`; };
+  M.field = i => { const d = String(i.desc || '').trim().replace(/[.\s]+$/, ''); return the(d ? d.replace(/^[A-Z](?=[a-z])/, c => c.toLowerCase()) : plain(i.name)); };
+
   /* The message comes from the "Prompt for Generated Response". Its sample text with placeholders such as <product> is filled. Without a
      sample the message shows the inputs that the prompt names: what the prompt does not ask for, the person does not see. */
   M.confirmText = (t, s, ins) => {

@@ -497,7 +497,7 @@
       if (!TECH.test(name) && !((srv.conf || {}).requires || {})[name] && !(cds.env.requires || {})[name]) throw new Error(`cds.connect.to('${name}'): neither the model nor cds.requires has a service with this name.${Object.keys(M.ext).length ? ` Imported services: ${Object.keys(M.ext).join(', ')}` : ' Import its API first: cds import <file>'}`);
       return { run: (q, p) => CAP.runAny(srv, q, p), kind: name === 'db' ? (srv.hana ? 'hana' : 'sqlite') : name };
     };
-    const cdsLog = id => { const f = (...a) => srv.log(`[${id || 'cds'}] - ` + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')); return { info: f, log: f, warn: f, error: f, debug: () => {}, trace: () => {} }; };
+    const cdsLog = id => { const f = (...a) => srv.log(`[${id || 'cds'}] - ` + BAS.format(...a)); return { info: f, log: f, warn: f, error: f, debug: () => {}, trace: () => {} }; };
     const cds = {
       ApplicationService, Service: ApplicationService,
       service: { impl: fn => { const C = class extends ApplicationService { init() { return fn.call(this, this); } }; C._impl = true; return C; } },
@@ -541,7 +541,7 @@
         .replace(/^\s*import\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"];?/gm, (m, l, p) => `const {${l.replace(/\s+as\s+/g, ': ')}} = require("${p}");`)
         .replace(/^\s*import\s+\*\s+as\s+(\w+)\s+from\s+['"]([^'"]+)['"];?/gm, 'const $1 = require("$2");')
         .replace(/^\s*export\s+default\s+/m, 'module.exports = ').replace(/^\s*export\s+(class|function|const|async)/gm, '$1');
-      const consoleObj = { log: (...a) => srv.log(a.map(x => typeof x === 'string' ? x : JSON.stringify(x, null, 2)).join(' ')), error: (...a) => srv.log(a.map(x => x && x.message ? x.message : typeof x === 'string' ? x : JSON.stringify(x)).join(' ')), warn: (...a) => srv.log(a.join(' ')), info: (...a) => srv.log(a.join(' ')) };
+      const consoleObj = BAS.consoleOf(srv.log, srv.log);
       const proc = { env, cwd: () => root, argv: [] };
       try { BAS.fileFn(['require', 'module', 'exports', 'console', 'process', 'cds', 'SELECT', 'INSERT', 'UPSERT', 'UPDATE', 'DELETE', '__filename', '__dirname', 'fetch', 'Buffer'], code, place(f))(n => req(f, n), module, module.exports, consoleObj, proc, cds, CAP.ql.SELECT, CAP.ql.INSERT, CAP.ql.UPSERT, CAP.ql.UPDATE, CAP.ql.DELETE, f, f.replace(/\/[^/]*$/, ''), BAS.fetcher(srv.sp ? BAS.spOf(srv.sp) : { id: '', fs: {} }), BAS.Buffer); }
       catch (e) { throw placed(e, f, e instanceof SyntaxError ? BAS.syntaxAt(code) : null); }

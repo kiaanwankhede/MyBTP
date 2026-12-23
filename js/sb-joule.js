@@ -618,11 +618,21 @@
         fields: [{ name: 'refs', label: `Joule skills of ${p.name}`, type: 'checks', req: true, options: sk.map(x => ({ v: x.id, l: x.name, d: x.desc })) }], submit: 'Add',
         onSubmit: x => { x.refs.forEach(id => { const ref = p.artifacts.find(y => y.id === id); if (ref) a.tools.push({ id: uid('t'), kind, name: ref.name, desc: ref.desc || '', ref: id, da: '' }); }); then(); } });
       return; }
-    if (kind === 'Joule Agent') fields.push({ name: 'ref', label: 'Joule Agent', type: 'select', req: true, options: p.artifacts.filter(x => x.kind === 'Joule Agent' && x.id !== a.id).map(x => ({ v: x.id, l: x.name })) }, { name: 'desc', label: 'Description', type: 'textarea', req: true });
-    if (kind === 'Calculator') fields.push({ name: 'desc', label: 'Description', type: 'textarea', req: true, value: 'Performs mathematical operations: + - * / % ^, comparisons, and, or, abs, ceil, floor, round, trunc, sqrt, cbrt, exp.' });
+    // Joule agents of the project become subagents: at most 5 of its own, 25 with those below them. An agent that calls this one already would close a circle
+    if (kind === 'Joule Agent') {
+      const kids = x => (x.tools || []).filter(t => t.kind === 'Joule Agent').map(t => p.artifacts.find(y => y.id === t.ref)).filter(Boolean); const below = (x, seen = new Set()) => { kids(x).forEach(k => { if (!seen.has(k.id)) { seen.add(k.id); below(k, seen); } }); return seen; };
+      const others = p.artifacts.filter(x => x.kind === 'Joule Agent' && x.id !== a.id && !a.tools.some(t => t.ref === x.id)); const round = others.filter(x => below(x).has(a.id)); const n = kids(a).length;
+      form({ title: 'Add Joule Agents', size: 'sm', intro: `<ui5-message-strip design="Information" hide-close-button>${others.length ? 'A subagent does one part of the work. The agent uses the description of each subagent to decide when to call it.' : `${esc(p.name)} has no other agent yet. An agent can only call agents of its own project.`}</ui5-message-strip>${round.length ? `<p class="small muted">Not in the list: ${round.map(x => `<b>${esc(x.name)}</b>`).join(', ')}. ${round.length > 1 ? 'They call' : 'It calls'} ${esc(a.name)} already, and two agents can't call each other.</p>` : ''}`,
+        fields: [{ name: 'refs', label: `Joule agents of ${p.name}`, type: 'checks', req: true, options: others.filter(x => !round.includes(x)).map(x => ({ v: x.id, l: x.name, d: x.desc })) }], submit: 'Add',
+        onSubmit: x => {
+          if (n + x.refs.length > 5) return `An agent can have 5 direct subagents${n ? `, and ${a.name} has ${n} already` : ''}. Give a subagent its own subagents, or join two agents.`;
+          const all = below(a); x.refs.forEach(id => { all.add(id); below(p.artifacts.find(y => y.id === id), all); }); if (all.size > 25) return `An agent can have 25 subagents in total, with the subagents of its subagents. That would be ${all.size}.`;
+          x.refs.forEach(id => { const ref = p.artifacts.find(y => y.id === id); a.tools.push({ id: uid('t'), kind, name: ref.name, desc: ref.desc || '', ref: id, da: '' }); }); then(); return undefined;
+        } });
+      return; }
+    if (kind === 'Calculator') fields.push({ name: 'name', label: 'Tool name', req: true, value: 'Calculator' }, { name: 'desc', label: 'Description', type: 'textarea', req: true, value: 'Performs mathematical operations: + - * / % ^, comparisons, and, or, abs, ceil, floor, round, trunc, sqrt, cbrt, exp.' });
     form({ title: 'Add Tool', size: 'sm', intro: '<ui5-message-strip design="Information" hide-close-button>The tool description helps the Agent understand how and when to use the tool.</ui5-message-strip>', fields, submit: 'Add',
-      live: (x, n) => n === 'ref' && kind !== 'Documents' ? { desc: (p.artifacts.find(y => y.id === x.ref) || {}).desc || '' } : null,
-      onSubmit: x => { const ref = p.artifacts.find(y => y.id === x.ref); a.tools.push({ id: uid('t'), kind, name: ref ? ref.name : kind === 'Documents' ? (x.name || x.da) : 'Calculator', desc: x.desc, ref: x.ref || '', da: x.da || '' }); then(); } });
+      onSubmit: x => { a.tools.push({ id: uid('t'), kind, name: x.name, desc: x.desc, ref: '', da: x.da || '' }); then(); } });
   }
 
   /* ===================================================== runtime ===================================================== */
@@ -988,7 +998,7 @@
       const mem = ((conv.toolMem || {})[w.s.id]) || null; const k0 = (w.s.ins || [])[0];
       if (mem && k0 && ins[k0.name] && String(mem[k0.name]) === String(ins[k0.name])) (w.s.ins || []).forEach(i => { if (!ins[i.name] && mem[i.name]) ins[i.name] = mem[i.name]; });
       const miss = (w.s.ins || []).filter(i => i.req && !ins[i.name]);
-      if (miss.length) { w.te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: (w.owner || a).id, tool: w.t.id, ins, need: miss[0].name, q: miss.length > 1 && askAll(w.owner || a) ? askList(w.owner || a, `To ${w.t.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} I need these details:`, miss) : `To ${w.t.name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()} I need the ${(miss[0].desc || miss[0].name).toLowerCase()}. What is it?` }; }
+      if (miss.length) { w.te.err = `Missing input ${miss[0].name}`; ask = { kind: 'slot', agent: (w.owner || a).id, tool: w.t.id, ins, need: miss[0].name, q: miss.length > 1 && askAll(w.owner || a) ? askList(w.owner || a, `${mind.purpose(w.t.name)}, I need these details:`, miss) : `${mind.purpose(w.t.name)}, I need ${mind.field(miss[0])}. What is it?` }; }
       else if (w.t.confirm) { w.te.outputs = { waitingForApproval: true }; ask = { kind: 'confirm', agent: (w.owner || a).id, tool: w.t.id, ins, q: mind.confirmText(w.t, w.s, ins), quick: true }; }
       else if (gate || (offer && R.none.first) || (w.owner && gateOf(w.owner))) { w.te.outputs = { waitingForApproval: true }; ask = { kind: 'confirm', agent: (w.owner || a).id, tool: w.t.id, ins, q: `I'm ready to run "${w.t.name}" with ${told(ins)}. Shall I go ahead? Answer yes or no.` }; }
       else results.push((yield* runOne(w.t, w.s, ins, w.te)).txt);
@@ -1028,7 +1038,7 @@
     // a look-up goes on as the run that it interrupted: its answer may be a gap, and the instructions say what follows then
     if (pd.text && (mind.asks(s) || t.confirm) && (s.ins || []).every(i => !i.req || ins[i.name])) { orch.kids.splice(orch.kids.indexOf(inv), 1); return yield* runAgent(env, { p: env.p, a: ag }, pd.text, orch, out, conv, undefined, { tool: t.id, ins, ok: pd.ok }); }
     const miss = (s.ins || []).filter(i => i.req && !ins[i.name]);
-    if (miss.length) { conv.agentPend = Object.assign({}, pd, { kind: 'slot', ins, need: miss[0].name }); return say(miss.length > 1 && askAll(ag) ? askList(ag, 'Thanks. I still need:', miss) : `Thanks. And the ${(miss[0].desc || miss[0].name).toLowerCase()}?`); }
+    if (miss.length) { conv.agentPend = Object.assign({}, pd, { kind: 'slot', ins, need: miss[0].name }); return say(miss.length > 1 && askAll(ag) ? askList(ag, 'Thanks. I still need:', miss) : `Thanks. And ${mind.field(miss[0])}?`); }
     const gate = gateOf(ag);
     if (t.confirm && !pd.ok) { conv.agentPend = Object.assign({}, pd, { kind: 'confirm', ins }); return say(mind.confirmText(t, s, ins), true); }
     if (skillWrites(s) && gate && !pd.ok) { conv.agentPend = Object.assign({}, pd, { kind: 'confirm', ins }); return say(`Please confirm: run "${t.name}" with ${Object.entries(ins).map(([k, v]) => `${k} ${v}`).join(', ')}? Answer yes or no.`); }

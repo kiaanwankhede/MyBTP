@@ -4109,7 +4109,7 @@ body[data-shell=is] .main{background:#f5f6f7}
 .if-adl{display:flex;flex-direction:column;max-height:24rem;overflow:auto}
 .if-ad{display:flex;align-items:center;gap:.75rem;padding:.625rem .75rem;cursor:pointer;border-bottom:1px solid #f0f0f0;color:#1d2d3e}
 .if-ad:hover{background:#eaecee}.if-ad ui5-icon{color:#0064d9}
-.is-actdlg .checks .hint{margin:0 0 .25rem 2.25rem!important}.is-actdlg .checks{max-height:none}
+.is-actdlg .checks .hint{margin:0 0 .25rem 2rem!important}.is-actdlg .checks{max-height:none}
 .if-svg{z-index:1;pointer-events:none}.if-svg .if-msg,.if-svg text{pointer-events:auto}.if-node,.if-part,.if-ctx,.if-plus{z-index:2}
 .is-form ui5-textarea{min-height:9rem}.is-form ui5-input[data-pf="version"]{max-width:8rem}.is-form{grid-template-columns:minmax(10rem,14rem) minmax(0,22rem) auto}
 .is-form{align-items:start}.is-fr>ui5-label{padding-top:.375rem}.is-fr>span{padding-top:.375rem}.is-fr>.is-hint{margin-top:.375rem}

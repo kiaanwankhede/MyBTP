@@ -46,11 +46,16 @@
   BAS.fileFn = (args, code, file, isAsync) => { const head = `(${isAsync ? 'async ' : ''}function (${args.join(', ')}) {{`; HEAD[file] = head.length + (/^"use strict";/.test(code) ? 13 : 0); return (0, eval)(`${head}${code}\n}})\n//# sourceURL=${file}`); };
   // the frames of a stack that belong to the program; those of MyBTP itself are left out
   const FRAME = /^\s+at (?:async )?(.*\()?(\/home\/(?:user|vcap)\/[^()\s:]+):(\d+):(\d+)\)?$/;
-  BAS.frames = e => String((e && e.stack) || '').split('\n').map(l => [l, FRAME.exec(l)]).filter(x => x[1]).map(([l, m]) => {
+  const frameOf = l => {
+    const m = FRAME.exec(l); if (!m) return null;
     const line = +m[3]; const col = line === 1 ? Math.max(1, m[4] - (HEAD[m[2]] || 0)) : +m[4]; const at = `${m[2]}:${line}:${col}`;
     const who = m[1] && (m[1] === 'eval (' ? 'Object.<anonymous> (' : m[1].replace(/^Object\.eval \[as \w+\] \($/, '<anonymous> (')); // the browser calls a function without a name eval
     return { file: m[2], line, col, text: `    at ${/^\s+at async /.test(l) ? 'async ' : ''}${who ? `${who}${at})` : at}` };
-  });
+  };
+  BAS.frames = e => String((e && e.stack) || '').split('\n').map(frameOf).filter(Boolean);
+  // err.stack that a program prints itself: the same frames
+  const OWN = /^\s+at .*(?:file|https?):\/\/\S+:\d+:\d+\)?$/;
+  const tidy = s => (/\n\s+at /.test(s) ? s.split('\n').map(l => { const f = frameOf(l); return f ? f.text : OWN.test(l) ? null : l; }).filter(l => l !== null).join('\n') : s);
   // where a syntax error is: the browser only reads the code as a function and reports line and column
   BAS.syntaxAt = code => {
     let at = null; const on = e => { at = { line: e.lineno, col: e.colno }; e.preventDefault(); e.stopImmediatePropagation(); };
@@ -127,7 +132,7 @@
     return show(value, 0);
   }
   BAS.inspect = inspect;
-  const show = a => typeof a === 'string' ? a : inspect(a);
+  const show = a => typeof a === 'string' ? tidy(a) : inspect(a);
   const fmt = args => { if (typeof args[0] === 'string' && /%[sdifjoO]/.test(args[0])) { let i = 1; const s = args[0].replace(/%[sdifjoO]/g, m => i < args.length ? (m === '%d' || m === '%i' ? String(parseInt(args[i++], 10)) : m === '%f' ? String(+args[i++]) : m === '%j' ? JSON.stringify(args[i++]) : m === '%s' ? String(args[i++]) : inspect(args[i++])) : m); return [s, ...args.slice(i).map(show)].join(' '); } return args.map(show).join(' '); };
 
   // console.table: one row per entry, one column per property
@@ -143,6 +148,13 @@
     const line = (l, m, r) => l + w.map(n => '─'.repeat(n + 2)).join(m) + r; const row = a => '│ ' + a.map((c, i) => c.padEnd(w[i])).join(' │ ') + ' │';
     return [line('┌', '┬', '┐'), row(head.map(h => h[0])), line('├', '┼', '┤'), ...rows.map(r => row(head.map(h => r[h[1]] || ''))), line('└', '┴', '┘')].join('\n');
   }
+
+  // the console of a program and of the handlers of a CAP service
+  BAS.format = (...a) => fmt(a);
+  BAS.consoleOf = (out, err) => {
+    const say = (...a) => out(fmt(a)); const cry = (...a) => err(fmt(a)); const none = () => {};
+    return { log: say, info: say, debug: say, warn: cry, error: cry, dir: (v, o) => out(inspect(v, o)), table: (v, only) => out(table(v, only)), time: none, timeEnd: none, group: none, groupEnd: none, assert: (c, ...a) => { if (!c) err('Assertion failed' + (a.length ? ': ' + fmt(a) : '')); } };
+  };
 
   /* ---------- .env files ---------- */
   function parseEnv(txt) {
@@ -362,7 +374,7 @@
     const envf = FS.resolve(cwd, '.env'); if (FS.isFile(sp, envf)) Object.assign(cx.env, Object.fromEntries(Object.entries(parseEnv(sp.fs[envf])).filter(([k]) => cx.env[k] === undefined)));
     cx.process = { env: cx.env, argv: ['/usr/local/bin/node'], cwd: () => cx.cwd, chdir: d => { cx.cwd = FS.resolve(cx.cwd, d); }, platform: 'linux', version: NODEV, versions: { node: NODEV.slice(1) }, exit: c => { throw Object.assign(new Error('process.exit'), { exitCode: c || 0 }); }, exitCode: 0,
       stdout: { write: s => { cx.out(String(s).replace(/\n$/, '')); return true; } }, stderr: { write: s => { cx.err(String(s).replace(/\n$/, '')); return true; } }, on: () => cx.process, nextTick: (f, ...a) => Promise.resolve().then(() => f(...a)), hrtime: Object.assign(() => [0, 0], { bigint: () => BigInt(Math.round(performance.now() * 1e6)) }) };
-    cx.console = { log: (...a) => cx.out(fmt(a)), info: (...a) => cx.out(fmt(a)), debug: (...a) => cx.out(fmt(a)), warn: (...a) => cx.err(fmt(a)), error: (...a) => cx.err(fmt(a)), dir: (v, o) => cx.out(inspect(v, o)), table: (v, only) => cx.out(table(v, only)), time: () => {}, timeEnd: () => {}, group: () => {}, groupEnd: () => {}, assert: (c, ...a) => { if (!c) cx.err('Assertion failed' + (a.length ? ': ' + fmt(a) : '')); } };
+    cx.console = BAS.consoleOf(cx.out, cx.err);
     // timers the program starts keep it alive, as in Node.js. After its end nothing of it goes on: no timer fires any more, and no request comes back
     const never = new Promise(() => {}); const live = p => p.then(v => (cx.dead ? never : v), e => (cx.dead ? never : Promise.reject(e)));
     cx.end = () => { cx.dead = true; (cx.servers || []).forEach(k => { delete BAS.RT[k]; }); cx.timers.forEach((k, id) => { clearTimeout(id); clearInterval(id); }); cx.timers.clear(); };

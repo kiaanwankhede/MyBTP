@@ -868,7 +868,7 @@
       { at: '#jmcpTools', n: 'The dialog asks the server for its <b>tools</b> at once, so that you can review them: get_latest_base_currency, with its description and its input.' },
       ok('Add Server', '<b>Add Server</b>.', 1000), { at: () => document.querySelector('#ja-2'), n: 'Currency Conversions with its tool <b>get_latest_base_currency</b>, which returns current exchange rates.' }, jaSave()],
     3: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` }, { click: '#jaAddTool', n: 'Tools › <b>Add Tool</b>...', after: 500 }, { click: { menu: 'Joule Agent' }, n: '...<b>Joule Agent</b>...', after: 700 },
-      { pick: `${D} [name="ref"]`, v: CUR, n: `...<b>${CUR}</b>: its description comes along.` }, ok('Add', '<b>Add</b>.', 700),
+      { click: () => [...document.querySelectorAll(`${D} ui5-checkbox[name="refs"]`)].find(c => c.getAttribute('text') === CUR), n: `...<b>${CUR}</b>: its description comes along.`, after: 300 }, ok('Add', '<b>Add</b>.', 700),
       { at: () => document.querySelector('#ja-3'), n: `${CUR} is a tool of ${LOG} now. A subagent can no longer be called on its own.` }, jaSave()],
     4: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` },
       { type: '#ja_instructions', v: LINS(LCAR2), n: 'In <b>Instructions</b> the rule Suggest Carrier Options gets a new sentence: for prices in another currency, use the agent tool "Convert currencies" and show a USD column next to the converted one. The other rules stay as they are.' }, jaSave()],
