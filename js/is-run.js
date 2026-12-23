@@ -285,9 +285,11 @@
     if (c.repeat === 'Schedule on Day' || c.repeat === 'Schedule on Week' || c.repeat === 'Schedule to Recur' || c.repeat === 'Advanced') { const every = /(\d+)\s*(second|minute|hour)/i.exec(c.every || '1 minute') || [0, 1, 'minute']; const step = Number(every[1]) * ({ second: 1000, minute: 60000, hour: 3600000 }[every[2].toLowerCase()] || 60000); return nowMs - last >= Math.max(step, 30000); }
     return nowMs - last >= 3600000;
   };
+  // a flow with a short interval must not push the other messages out of the list: its newest 60 stay
+  const trimTimer = () => { const l = store().msgs; const id = (l[0] || {}).artId; const own = l.filter(m => m.artId === id && m.trigger === 'Timer'); own.slice(60).forEach(m => l.splice(l.indexOf(m), 1)); };
   IS.tick = () => {
     if (typeof S === 'undefined' || !S || !S.is) return; const t = Date.now(); let any = false;
-    IS.allArts().forEach(a => { if (a.rt && a.rt.status === 'Started' && a.rt.snap && timerDue(a, t)) { a.rt.lastTimer = new Date(t).toISOString(); run(a, { body: '' }, { trigger: 'Timer' }); any = true; } if (a.rt && a.rt.log === 'Trace' && a.rt.traceUntil && Date.parse(a.rt.traceUntil) < t) { a.rt.log = a.rt.logBefore || 'Info'; a.rt.traceUntil = null; any = true; } });
+    IS.allArts().forEach(a => { if (a.rt && a.rt.status === 'Started' && a.rt.snap && timerDue(a, t)) { a.rt.lastTimer = new Date(t).toISOString(); run(a, { body: '' }, { trigger: 'Timer' }); trimTimer(); any = true; } if (a.rt && a.rt.log === 'Trace' && a.rt.traceUntil && Date.parse(a.rt.traceUntil) < t) { a.rt.log = a.rt.logBefore || 'Info'; a.rt.traceUntil = null; any = true; } });
     if (any) { save(); if (location.hash.startsWith('#/integration-suite/monitor') && !$('.overlay')) render(); }
   };
   setInterval(() => { try { IS.tick(); } catch (e) { console.error(e); } }, 15000);
