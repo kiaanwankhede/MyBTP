@@ -5117,14 +5117,16 @@ test('practice: SAP HANA Cloud basic trial, workbook, AutoML from a notebook (ha
   const open = await prOpen(p, 'hana-cloud-trial-basic-automl'); await h.expect(!open.length, 'trial steps done, open: ' + open);
 });
 
-test('practice: learning paths (ten paths, path page, shared progress)', async (h, p) => {
+test('practice: learning paths (eleven paths, path page, shared progress)', async (h, p) => {
   await h.fresh('#/practice'); await h.wait(500);
-  await h.expect(await p.locator('.pr-path').count() === 10, 'ten path tiles');
+  await h.expect(await p.locator('.pr-path').count() === 11, 'eleven path tiles');
   await p.click('.pr-path[data-path="hana"]'); await h.wait(500); await h.has('SAP HANA Cloud AI'); await h.has('Train Your First Machine Learning Model Using AutoML');
   await h.go('#/practice/path/cap'); await h.wait(400); await h.has('Retrieval Augmented Generation using generative-ai-hub-sdk'); await h.has('Do ');
   // an item in two paths: done once, counted in both
   await p.evaluate(() => { PR.start('ai-core-genai-hana-vector'); PR.P.items['ai-core-genai-hana-vector'].st = 'done'; });
   await h.go('#/practice/path/hana'); await h.wait(400); await h.has('1 of 3 done'); await h.go('#/practice/path/cap'); await h.wait(400); await h.has('1 of 16 done');
+  // the capstones have their own path, which follows the CAP path
+  await h.go('#/practice/path/capstones'); await h.wait(400); await h.has('Capstone 1 · The robot help goes live');
 });
 
 test('practice: BTP book labs 7, 8, 10 (btp CLI role collection, cf push with XSUAA, trust and shadow user)', async (h, p) => {
