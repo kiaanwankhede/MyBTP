@@ -19,8 +19,8 @@
   M.wants = t => /^(please\b|(can|could|would|will) you\b)/i.test(String(t).trim());
   M.isAsk = i => /question|query/i.test(i.name) && !/\b(id|number|status|type|date)\b/i.test(i.name);
   M.asks = s => (s.ins || []).some(M.isAsk);
-  // the question itself: without "please report this question:" in front of it
-  M.question = t => { const x = String(t).trim(); const m = /^[^:?]*\b(?:report|forward|record|save|ask)\b[^:?]*:\s*(.{8,})$/is.exec(x) || /^(?:please\s+)?(?:report|forward|record|save)\s+(?:that|the question|this question)\s+(.{8,})$/is.exec(x); return (m ? m[1] : x).replace(/^["“]|["”]$/g, '').trim(); };
+  // the question itself: without "please report this question:" or the "And" of a follow-up question in front of it
+  M.question = t => { const x = String(t).trim(); const m = /^[^:?]*\b(?:report|forward|record|save|ask)\b[^:?]*:\s*(.{8,})$/is.exec(x) || /^(?:please\s+)?(?:report|forward|record|save)\s+(?:that|the question|this question)\s+(.{8,})$/is.exec(x); return (m ? m[1] : x).replace(/^["“]|["”]$/g, '').replace(/^(?:and|so|then|also|okay|ok),?\s+(?=\w)/i, '').trim().replace(/^./, c => c.toUpperCase()); };
 
   /* ---------- the instructions ---------- */
   const NONE = /\b(no (answer|information|facts?|results?|texts?|match|entry)|nothing|not (find|found|covered|cover|contain|hold|have|know|say|in the|be answered)|doesn't|don't know|can(no|')t (answer|find)|without an answer|unanswered|unknown|empty)\b/i;

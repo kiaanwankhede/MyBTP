@@ -29,7 +29,7 @@ const Joule = {
     if (!this.open) { p?.remove(); return; }
     if (!p) { p = document.createElement('div'); p.className = 'joule-panel'; document.body.appendChild(p); }
     p.innerHTML = `<header>◆ Joule <span class="small" style="opacity:.8;margin-left:6px">${esc({ cockpit: 'in BTP cockpit', build: 'in SAP Build', site: 'in your site' }[this.ctx] || '')}</span><button data-cb="${cb(() => { this.msgs = []; this.jconv = {}; this.draw(); })}" title="New chat">⟲</button><button data-cb="${cb(() => { this.open = false; this.draw(); })}">✕</button></header><div class="chat" style="flex:1;min-height:0">${this.bodyHtml()}</div>`;
-    const m = $('#jMsgs', p); if (m) m.scrollTop = m.scrollHeight; $('#jIn', p)?.focus();
+    SB.joule.down('#jMsgs', p); $('#jIn', p)?.focus();
   },
   say(t, html) { this.msgs.push({ r: 'a', t, html }); },
   // the answer of an agent from Joule Studio, or the line that it still works
