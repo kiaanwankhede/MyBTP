@@ -29,11 +29,38 @@
       .replace(/^[ \t]*import\s*(['"][^'"]+['"])\s*;?/gm, 'require($1);')
       .replace(/^([ \t]*)export\s+(default\s+)?(?=const|let|var|function|class|async)/gm, '$1');
   }
+  // main(); or (async () => { … })(); as a statement of a program: a promise that nobody waits for. When it fails, the program ends
+  // with the error (cx.top), as in Node.js and Deno
+  const NOWAIT = /^(?:void )?((?!if|for|while|switch|return|function|require|describe|it|test)[A-Za-z_$][\w$]*\([^()\n]*\));?[ \t]*$|^(?:void )?(\(async\b[^\n]*\{[ \t]*\n[\s\S]*?^\}\)\([^()\n]*\));?[ \t]*$/gm;
+  const watched = code => code.replace(NOWAIT, (all, call, fn) => `__top(${call || fn});`);
   function compile(src, file, cell) {
     try { if (cell) return window.SUCRASE.transform(importsToConst(src), { transforms: ['typescript'], filePath: file + '.ts', production: true }).code;
       return window.SUCRASE.transform(src, { transforms: ['typescript', 'imports'], filePath: file, production: true, keepUnusedImports: true }).code; }
-    catch (e) { const m = /\((\d+):(\d+)\)/.exec(e.message); const err = new SyntaxError(e.message.replace(/\s*\(\d+:\d+\)$/, '')); err.loc = m ? { line: +m[1], col: +m[2] } : null; err.file = file; throw err; }
+    catch (e) { const m = /\((\d+):(\d+)\)/.exec(e.message); const err = new SyntaxError(e.message.replace(/\s*\(\d+:\d+\)$/, '').replace(/^Error transforming [^:]*: /, '')); err.loc = m ? { line: +m[1], col: +m[2] } : null; err.file = file; throw err; }
   }
+
+  /* ---------- where an error comes from ---------- */
+  // a file of a program as a function: it starts in line 1 and names itself, so that the stack of an error shows the file and its line.
+  // The code stands in a block, so that it may declare names such as process or expect itself
+  const HEAD = {}; // the length of what stands in front of the first line of a file (the TypeScript step adds "use strict";)
+  BAS.fileFn = (args, code, file, isAsync) => { const head = `(${isAsync ? 'async ' : ''}function (${args.join(', ')}) {{`; HEAD[file] = head.length + (/^"use strict";/.test(code) ? 13 : 0); return (0, eval)(`${head}${code}\n}})\n//# sourceURL=${file}`); };
+  // the frames of a stack that belong to the program; those of MyBTP itself are left out
+  const FRAME = /^\s+at (?:async )?(.*\()?(\/home\/(?:user|vcap)\/[^()\s:]+):(\d+):(\d+)\)?$/;
+  BAS.frames = e => String((e && e.stack) || '').split('\n').map(l => [l, FRAME.exec(l)]).filter(x => x[1]).map(([l, m]) => {
+    const line = +m[3]; const col = line === 1 ? Math.max(1, m[4] - (HEAD[m[2]] || 0)) : +m[4]; const at = `${m[2]}:${line}:${col}`;
+    const who = m[1] && (m[1] === 'eval (' ? 'Object.<anonymous> (' : m[1].replace(/^Object\.eval \[as \w+\] \($/, '<anonymous> (')); // the browser calls a function without a name eval
+    return { file: m[2], line, col, text: `    at ${/^\s+at async /.test(l) ? 'async ' : ''}${who ? `${who}${at})` : at}` };
+  });
+  // where a syntax error is: the browser only reads the code as a function and reports line and column
+  BAS.syntaxAt = code => {
+    let at = null; const on = e => { at = { line: e.lineno, col: e.colno }; e.preventDefault(); e.stopImmediatePropagation(); };
+    const s = document.createElement('script'); s.textContent = `(function () {{${code}\n}})`; window.addEventListener('error', on, true); document.head.append(s); s.replaceWith(''); window.removeEventListener('error', on, true); return at;
+  };
+  // the line of the source with a mark below the column, as Node.js prints it
+  BAS.srcLine = (text, at) => { const l = at && String(text || '').split('\n')[at.line - 1]; return l ? `${l}\n${' '.repeat(Math.max(0, Math.min(at.col - 1, l.length)))}^` : ''; };
+  // the stack as the program sees it. An error of Node.js or of a package has a frame of its own (from), and maybe text after the frames (tail)
+  const withFrame = (e, from, tail) => { Object.defineProperty(e, 'from', { value: from }); if (tail) Object.defineProperty(e, 'tail', { value: tail }); return e; };
+  const stackOf = e => { const head = `${e.name}: ${e.message}`; const fr = (e.from ? ['    at ' + e.from] : []).concat(BAS.frames(e).map(x => x.text)); return (fr.length ? `${head}\n${fr.join('\n')}` : /\n\s+at /.test(e.stack || '') ? head : `[${head}]`) + (e.tail ? '\n' + e.tail : ''); };
 
   /* ---------- printing like Node's util.inspect ---------- */
   // the options of console.log: 3 levels, 80 characters per line, 100 entries of a list
@@ -85,7 +112,7 @@
         base = /^class\b/.test(src) ? `[class ${v.name || '(anonymous)'}${up && up.name ? ` extends ${up.name}` : ''}]` : `[${up && up.constructor && up.constructor.name || 'Function'}${v.name ? `: ${v.name}` : ' (anonymous)'}]`; if (!keys.length) return base;
       } else if (v instanceof RegExp || v instanceof Date) { base = v instanceof Date ? (isNaN(v) ? 'Invalid Date' : v.toISOString()) : String(v); if (!keys.length) return base; }
       else if (v instanceof Error) {
-        const st = String(v.stack || `${v.name}: ${v.message}`); base = /\n\s+at /.test(st) ? st : `[${st}]`; if (cx.ind) base = base.split('\n').join(`\n${pad(cx.ind)}`); if ('cause' in v && !keys.includes('cause')) keys.push('cause'); if (!keys.length) return base;
+        base = stackOf(v); if (cx.ind) base = base.split('\n').join(`\n${pad(cx.ind)}`); if ('cause' in v && !keys.includes('cause')) keys.push('cause'); if (!keys.length) return base;
       } else if (v instanceof Promise) return 'Promise { <pending> }';
       else { open = nameOf(v, 'Object', '') + '{'; if (!keys.length && !Object.getOwnPropertySymbols(v).length) return open + '}'; }
       if (level > cx.depth) return `[${(nameOf(v, Array.isArray(v) ? 'Array' : 'Object', '') || (Array.isArray(v) ? 'Array ' : 'Object ')).trim()}]`;
@@ -123,7 +150,7 @@
   }
 
   /* ---------- the SAP Cloud SDK for AI (stand-ins over MyBTP's SAP AI Core) ---------- */
-  class ErrorWithCause extends Error { constructor(message, cause) { super(message); this.name = 'ErrorWithCause'; this.cause = cause; this.stack = `ErrorWithCause: ${message}\n    at OpenApiRequestBuilder.executeRaw (node_modules/@sap-cloud-sdk/openapi/dist/openapi-request-builder.js:85:19)` + (cause ? `\nCaused by:\nAxiosError: Request failed with status code ${cause.status}` : ''); } }
+  class ErrorWithCause extends Error { constructor(message, cause) { super(message); this.name = 'ErrorWithCause'; this.cause = cause; withFrame(this, 'OpenApiRequestBuilder.executeRaw (node_modules/@sap-cloud-sdk/openapi/dist/openapi-request-builder.js:85:19)', cause && `Caused by:\nAxiosError: Request failed with status code ${cause.status}`); this.stack = stackOf(this); } }
   function sdkOf(cx) {
     const keyOf = () => { const raw = cx.env.AICORE_SERVICE_KEY; if (!raw) throw new Error('Could not find service binding for "aicore". The environment variable AICORE_SERVICE_KEY is not set: add it to .env in the working directory (one line of service key JSON), or bind an SAP AI Core instance.');
       try { const k = JSON.parse(raw); if (!k.clientid || !k.serviceurls) throw new Error('missing fields'); return k; } catch (e) { throw new Error(`Error in parsing service key from the "AICORE_SERVICE_KEY" environment variable: ${e.message}. The value must be the service key JSON on a single line.`); } };
@@ -257,7 +284,11 @@
     const end = busy ? busy() : () => {}; let r;
     try { r = await BAS.http(sp, method, url, body, Object.fromEntries(h.entries())); } catch (e) {
       const why = String(e.message).replace(/^curl: \(\d+\) /, ''); if (/^400 Bad Request/.test(why)) r = { status: 400, headers: {}, body: 'Bad Request' };
-      else throw Object.assign(new TypeError('fetch failed'), { cause: /resolve host/.test(why) ? Object.assign(new Error(`getaddrinfo ENOTFOUND ${host.hostname}`), { code: 'ENOTFOUND' }) : Object.assign(new Error(`connect ECONNREFUSED ${host.host}`), { code: 'ECONNREFUSED' }) });
+      else {
+        const cause = /resolve host/.test(why) ? withFrame(Object.assign(new Error(`getaddrinfo ENOTFOUND ${host.hostname}`), { errno: -3008, code: 'ENOTFOUND', syscall: 'getaddrinfo', hostname: host.hostname }), 'GetAddrInfoReqWrap.onlookupall [as oncomplete] (node:dns:122:26)')
+          : withFrame(Object.assign(new Error(`connect ECONNREFUSED 127.0.0.1:${host.port || 443}`), { errno: -111, code: 'ECONNREFUSED', syscall: 'connect', address: '127.0.0.1', port: +host.port || 443 }), 'TCPConnectWrap.afterConnect [as oncomplete] (node:net:1611:16)');
+        cause.stack = `${cause.name}: ${cause.message}`; const e2 = withFrame(new TypeError('fetch failed'), 'node:internal/deps/undici/undici:13510:13'); Object.defineProperty(e2, 'cause', { value: cause, writable: true, configurable: true }); throw e2;
+      }
     } finally { end(); }
     const bin = r.body instanceof Uint8Array; const text = r.body == null ? '' : bin || typeof r.body === 'string' ? r.body : JSON.stringify(r.body); const rh = new Headers();
     Object.entries(r.headers || {}).forEach(([k, v]) => { try { rh.set(k, String(v)); } catch (e) { /* a value that a header cannot hold */ } }); if (!rh.has('content-type')) rh.set('content-type', bin ? 'application/octet-stream' : typeof r.body === 'string' ? 'text/plain' : 'application/json');
@@ -310,7 +341,8 @@
     cx.clearTimeout = id => { clearTimeout(id); cx.timers.delete(id); };
     cx.setInterval = (f, ms, ...a) => { const id = setInterval(() => { try { f(...a); } catch (e) { cx.fail(e); } }, Math.max(ms || 0, 10)); cx.timers.set(id, 'i'); return id; };
     cx.clearInterval = id => { clearInterval(id); cx.timers.delete(id); };
-    cx.fail = e => { cx.uncaught = cx.uncaught || e; };
+    cx.fail = e => { cx.uncaught = cx.uncaught || { e }; };
+    cx.top = v => { if (v && typeof v.then === 'function') v.then(undefined, cx.fail); return v; };
     // a request on its way keeps the program alive too, and so does the moment in which it reads the answer
     let reqs = 0; cx.fetch = BAS.fetcher(sp, () => { const id = 'req:' + ++reqs; cx.timers.set(id, 'r'); return () => setTimeout(() => cx.timers.delete(id), 250); });
     cx.builtins = builtins(cx); cx.sdk = null;
@@ -370,22 +402,31 @@
     if (cx.cache[f]) return cx.cache[f].exports;
     if (/\.json$/.test(f)) return JSON.parse(cx.sp.fs[f]);
     const module = { exports: {} }; cx.cache[f] = module;
-    const code = compile(cx.sp.fs[f], f);
-    const G = cx.globals || {}; const fn = new AsyncFunctionCtor('require', 'module', 'exports', '__filename', '__dirname', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', 'fetch', ...Object.keys(G), `{${code}\n}`); // in a block, so that a file may declare names such as process or expect itself
-    module.p = fn(requireFrom(cx, f), module, module.exports, f, f.replace(/\/[^/]*$/, ''), cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, cx.fetch, ...Object.values(G));
+    const code = watched(compile(cx.sp.fs[f], f));
+    const G = cx.globals || {}; const fn = BAS.fileFn(['__top', 'require', 'module', 'exports', '__filename', '__dirname', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', 'fetch', ...Object.keys(G)], code, f, true);
+    module.p = fn(cx.top, requireFrom(cx, f), module, module.exports, f, f.replace(/\/[^/]*$/, ''), cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, cx.fetch, ...Object.values(G));
     return module.exports;
   }
-  const AsyncFunctionCtor = Object.getPrototypeOf(async function () {}).constructor;
-  const relLine = (e, f) => { const m = /<anonymous>:(\d+):(\d+)/.exec(e.stack || ''); return m ? `${f}:${Math.max(1, +m[1] - 2)}` : f; };
-  const errText = (e, f) => {
-    if (e instanceof SyntaxError && e.file) return `${e.file}:${e.loc ? e.loc.line : 1}\n\nSyntaxError: ${e.message}`;
-    const head = e.code === 'MODULE_NOT_FOUND' ? `node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: ${e.message}` : `${relLine(e, f)}\n\n${e.name || 'Error'}: ${e.message}\n    at ${f}`;
-    return head + (e.cause ? `\n  [cause]: ${inspect(e.cause, { indent: 2 })}` : '') + `\n\nNode.js ${NODEV}`;
+  const errText = (e, f, kind, files) => {
+    const at = BAS.frames(e); const p = at[0]; const src = p ? BAS.srcLine((files || {})[p.file], p) : ''; const mark = src && src + '\n';
+    if (kind === 'deno' && !(e instanceof SyntaxError && e.file)) return e && e.code === 'MODULE_NOT_FOUND' ? `error: ${e.message}` : `error: Uncaught (in promise) ${e instanceof Error ? `${e.name}: ${e.message}` : inspect(e)}\n${mark}${at.map(x => x.text.replace(x.file, `file://${x.file}`)).join('\n')}${e && e.cause ? `\nCaused by: ${e.cause}` : ''}`;
+    if (!(e instanceof Error)) return `${f}\n\n[UnhandledPromiseRejection: the promise was rejected with the reason ${inspect(e)}, and nothing catches it] {\n  code: 'ERR_UNHANDLED_REJECTION'\n}\n\nNode.js ${NODEV}`;
+    if (e instanceof SyntaxError && e.file) return `${e.file}:${e.loc ? e.loc.line : 1}\n${mark || BAS.srcLine((files || {})[e.file], e.loc) + '\n'}\nSyntaxError: ${e.message}\n\nNode.js ${NODEV}`;
+    if (e.code === 'MODULE_NOT_FOUND') return `node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: ${e.message}\n\nNode.js ${NODEV}`;
+    return `${p ? `${p.file}:${p.line}` : f}\n${mark}\n${inspect(e)}\n\nNode.js ${NODEV}`;
   };
+
+  // the programs of the terminal that run now: any other promise that fails while nobody waits for it ends its program too
+  // (the browser reports it only for a page from a web server)
+  const LIVE = new Set();
+  window.addEventListener('unhandledrejection', e => {
+    const cx = [...LIVE].pop(); const own = !(e.reason instanceof Error) || BAS.frames(e.reason).length || /bas-js\.js/.test(e.reason.stack || ''); if (!cx || !own) return;
+    e.preventDefault(); cx.fail(e.reason);
+  });
 
   BAS.sucrase = sucrase;
   // loads one file for the test runner: prep(cx) sets the globals and modules of the runner
-  BAS.nodeRun = async (sp, cwd, file, io, prep) => { const cx = makeCx(sp, cwd, io, false); if (prep) prep(cx); await sucrase(); loadFile(cx, file); await cx.cache[file].p; if (cx.uncaught) throw cx.uncaught; return cx; };
+  BAS.nodeRun = async (sp, cwd, file, io, prep) => { const cx = makeCx(sp, cwd, io, false); if (prep) prep(cx); await sucrase(); loadFile(cx, file); await cx.cache[file].p; if (cx.uncaught) throw cx.uncaught.e; return cx; };
 
   /* ---------- terminal: node, npx tsx, npx ts-node ---------- */
   function runFile(kind) {
@@ -394,25 +435,30 @@
       // node -e 'code' and node -p 'expression'
       const ev = kind === 'node' ? a.findIndex(x => /^(-e|-p|-pe|--eval|--print)$/.test(x)) : -1;
       if (ev >= 0) { const f = `${t.cwd}/[eval].js`; const show = /p/.test(a[ev].replace('--eval', '')); sp.fs[f] = show ? `console.log(eval(${JSON.stringify(a[ev + 1] || '')}))` : a[ev + 1] || ''; const done = io.fin; t.busy = { name: 'node', stop: () => { t.busy = null; done(false); } };
-        return BAS.nodeRun(sp, t.cwd, f, { out: io.out, err: io.errOut }).then(() => true, e => { if (e && e.exitCode !== undefined) return !e.exitCode; io.errOut(errText(e, '[eval]')); return false; }).then(ok => { delete sp.fs[f]; if (!t.busy) return; t.busy = null; done(ok); }); }
-      const args = a.filter(x => !/^--/.test(x)); const file = args[0]; if (kind === 'node' && BAS.runTests && file && /['"]node:test['"]/.test(sp.fs[FS.resolve(t.cwd, file)] || '')) return BAS.runTests(sp, t, 'node', [file], io); // a file with node:test runs its tests
+        return BAS.nodeRun(sp, t.cwd, f, { out: io.out, err: io.errOut }).then(() => true, e => { if (e && e.exitCode !== undefined) return !e.exitCode; io.errOut(errText(e, '[eval]', kind, sp.fs)); return false; }).then(ok => { delete sp.fs[f]; if (!t.busy) return; t.busy = null; done(ok); }); }
+      // options stand in front of the file; some take the next word as their value
+      const opts = []; let i0 = 0; while (i0 < a.length && /^-./.test(a[i0])) { const [name, v] = [a[i0].split('=')[0], a[i0].includes('=') ? a[i0].replace(/^[^=]*=/, '') : null]; const takes = v === null && /^(-r|--require|--import|--loader|--env-file|--env-file-if-exists|-C|--conditions|--config|-c)$/.test(name); opts.push([name, takes ? a[i0 + 1] : v]); i0 += takes ? 2 : 1; }
+      const args = a.slice(i0); const file = args[0]; if (kind === 'node' && BAS.runTests && file && /['"]node:test['"]/.test(sp.fs[FS.resolve(t.cwd, file)] || '')) return BAS.runTests(sp, t, 'node', [file], io); // a file with node:test runs its tests
       if (!file) { io.out(kind === 'node' ? `Welcome to Node.js ${NODEV}.\nThe interactive REPL is not available in this practice dev space: run a file with node <file>.js.` : `tsx: run a TypeScript file: npx tsx <file>.ts`); return io.fin(); }
       const f = FS.resolve(t.cwd, file); const t0 = performance.now();
-      if (!FS.isFile(sp, f)) { io.errOut(kind === 'node' ? `node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '${f}'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js ${NODEV}` : `Error: Cannot find module '${f}'`); return io.fin(false); }
-      if (kind === 'node' && /\.(ts|mts|cts)$/.test(f) && !a.includes('--experimental-strip-types')) { io.errOut(`node:internal/modules/esm/get_format:218\n  throw new ERR_UNKNOWN_FILE_EXTENSION(ext, filepath);\n        ^\n\nTypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension ".ts" for ${f}\n\nNode.js ${NODEV}\n\nRun TypeScript with npx tsx ${file}`); return io.fin(false); }
-      if (kind !== 'node') { const root = FS.projectOf(sp, f); if (!(root && BAS.installedOf(sp, root)[kind])) io.out(`Need to install the following packages:\n${kind}@${kind === 'tsx' ? '4.20.6' : '10.9.2'}\nOk to proceed? (y) y\n`); }
+      if (!FS.isFile(sp, f)) { io.errOut(kind === 'node' ? `node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '${f}'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js ${NODEV}` : kind === 'deno' ? `error: Module not found "file://${f}".` : `Error: Cannot find module '${f}'`); return io.fin(false); }
+      if (kind === 'node' && /\.(ts|mts|cts)$/.test(f) && !opts.some(o => o[0] === '--experimental-strip-types')) { io.errOut(`node:internal/modules/esm/get_format:218\n  throw new ERR_UNKNOWN_FILE_EXTENSION(ext, filepath);\n        ^\n\nTypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension ".ts" for ${f}\n\nNode.js ${NODEV}\n\nRun TypeScript with npx tsx ${file}`); return io.fin(false); }
+      if (!/^(node|deno)$/.test(kind)) { const root = FS.projectOf(sp, f); if (!(root && BAS.installedOf(sp, root)[kind])) io.out(`Need to install the following packages:\n${kind}@${kind === 'tsx' ? '4.20.6' : '10.9.2'}\nOk to proceed? (y) y\n`); }
       const lines = []; let ok = true;
       const cx = makeCx(sp, t.cwd, { out: s => { lines.push(s); io.out(s); }, err: s => { lines.push(s); io.errOut(s); } }, kind === 'deno');
-      const rest = a.slice(a.indexOf(file) + 1); cx.process.argv = [kind === 'deno' ? '/usr/bin/deno' : '/usr/local/bin/node', f, ...rest]; if (cx.Deno) cx.Deno.args = rest; Object.assign(cx.env, t.env || {}, t.cmdEnv || {}); // node file.js <arguments>; exported variables win over .env
-      let stopped = false; t.busy = { name: kind, stop: () => { stopped = true; (cx.servers || []).forEach(k => { delete BAS.RT[k]; }); cx.timers.forEach((k, id) => { clearTimeout(id); clearInterval(id); }); cx.timers.clear(); t.busy = null; io.out('^C'); io.fin(false); } };
-      const finish = () => { if (stopped) return; t.busy = null; if (cx.wrote && BAS.refreshTree) BAS.refreshTree(sp); save(); emit(); io.fin(ok); };
+      const rest = args.slice(1); cx.process.argv = [kind === 'deno' ? '/usr/bin/deno' : '/usr/local/bin/node', f, ...rest]; if (cx.Deno) cx.Deno.args = rest; // node file.js <arguments>
+      for (const [name, v] of opts.filter(o => /^--env-file/.test(o[0]))) { const ef = FS.resolve(t.cwd, v || '.env'); if (FS.isFile(sp, ef)) Object.assign(cx.env, parseEnv(sp.fs[ef])); else if (!/if-exists/.test(name)) { io.errOut(kind === 'deno' ? `Warning The environment file "${v || '.env'}" was not found.` : `node: ${v}: not found`); if (kind !== 'deno') { t.last = 9; return io.fin(false); } } }
+      Object.assign(cx.env, t.env || {}, t.cmdEnv || {}); // exported variables win over .env
+      let stopped = false; LIVE.add(cx); t.busy = { name: kind, stop: () => { stopped = true; LIVE.delete(cx); (cx.servers || []).forEach(k => { delete BAS.RT[k]; }); cx.timers.forEach((k, id) => { clearTimeout(id); clearInterval(id); }); cx.timers.clear(); t.busy = null; io.out('^C'); io.fin(false); } };
+      const finish = () => { LIVE.delete(cx); if (stopped) return; if (ok && cx.process.exitCode) { ok = false; t.last = cx.process.exitCode & 255; } t.busy = null; if (cx.wrote && BAS.refreshTree) BAS.refreshTree(sp); save(); emit(); io.fin(ok); };
       const emit = () => { if (window.PR) PR.emit('js-run', { file: f, how: kind, code: (sp.fs[f] || '').slice(0, 3000), ok, out: lines.join('\n').slice(0, 1500) }); };
+      const failed = e => { if (e && e.exitCode != null) ok = !e.exitCode; else { ok = false; io.errOut(errText(e, f, kind, sp.fs)); } if (!ok) t.last = (e && e.exitCode) & 255 || 1; finish(); };
       sucrase().then(() => {
-        try { loadFile(cx, f); } catch (e) { ok = false; io.errOut(errText(e, f)); return finish(); }
-        Promise.resolve(cx.cache[f] && cx.cache[f].p).then(() => wait(), e => { if (e && e.exitCode != null) { ok = !e.exitCode; return finish(); } ok = false; io.errOut(errText(e, f)); finish(); });
+        try { loadFile(cx, f); } catch (e) { return failed(e); }
+        Promise.resolve(cx.cache[f] && cx.cache[f].p).then(() => setTimeout(wait, 20), failed);
       }, e => { ok = false; io.errOut(e.message); finish(); });
       // the program ends when its main code is done and no timer is left (a cap of two minutes keeps the terminal usable)
-      const wait = () => { if (cx.uncaught) { ok = false; io.errOut(errText(cx.uncaught, f)); return finish(); } if (!cx.timers.size || (performance.now() - t0 > 120000 && ![...cx.timers.values()].includes('s'))) return finish(); setTimeout(wait, 100); };
+      const wait = () => { if (stopped) return; if (cx.uncaught) return failed(cx.uncaught.e); if (!cx.timers.size || (performance.now() - t0 > 120000 && ![...cx.timers.values()].includes('s'))) return finish(); setTimeout(wait, 100); };
     };
   }
   // a Node.js app pushed with cf push: runs its start file with PORT and VCAP_SERVICES; resolves with the request handler
@@ -447,6 +493,7 @@
   const NB = BAS.jsKernel = { ctx: {} };
   NB.reset = key => { delete NB.ctx[key]; };
   NB.vars = key => { const k = NB.ctx[key]; if (!k) return []; return Object.entries(k.G).filter(([n]) => !/^_/.test(n)).map(([n, v]) => [n, Array.isArray(v) ? 'Array' : v === null ? 'null' : typeof v === 'object' ? (v.constructor && v.constructor.name) || 'Object' : typeof v, Array.isArray(v) ? String(v.length) : typeof v === 'string' ? String(v.length) : '', inspect(v, 1).slice(0, 80)]); };
+  const AsyncFunctionCtor = Object.getPrototypeOf(async function () {}).constructor;
   NB.run = async (sp, path, src, out) => {
     await sucrase();
     const key = sp.id + ':' + path; const dir = path.replace(/\/[^/]*$/, '');
@@ -466,7 +513,7 @@
       await fn(k.G, requireFrom(cx, path), { exports: {} }, {}, cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, cx.fetch, path, dir);
       // let timers of the cell finish (polling loops), at most two minutes
       const t0 = performance.now(); while (cx.timers.size && performance.now() - t0 < 120000) await new Promise(r => setTimeout(r, 100));
-      if (cx.uncaught) { const e = cx.uncaught; cx.uncaught = null; throw e; }
+      if (cx.uncaught) { const { e } = cx.uncaught; cx.uncaught = null; throw e; }
       if (cx.wrote && BAS.refreshTree) { BAS.refreshTree(sp); cx.wrote = false; }
       return { n };
     } catch (e) {

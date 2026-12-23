@@ -388,7 +388,7 @@
     const files = srv.files; const root = srv.root;
     const own = Object.fromEntries(Object.entries(files).filter(([k]) => k.startsWith(root + '/')));
     // a deployed app (srv.built) finds only what the build copied into gen/srv: the folder srv and a few files of the project folder
-    const shipped = f => !srv.built || (f.startsWith(root + '/') && /^(?:(?:srv|node_modules|db\/data)\/|(?:package(?:-lock)?|\.cdsrc)\.json$|\.npmrc$)/.test(f.slice(root.length + 1)));
+    const shipped = f => !srv.built || (f.startsWith(root + '/') && /^(?:(?:srv|node_modules)\/|(?:package(?:-lock)?|\.cdsrc)\.json$|\.npmrc$)/.test(f.slice(root.length + 1)) && !/\/(?:\.env|default-env\.json)$/.test(f));
     const at = f => (shipped(f) ? own[f] : undefined); const place = f => (srv.built ? f.replace(root, '/home/vcap/app') : f);
     const M = CAP.model(own); srv.M = M;
     if (M.errors.length) { M.errors.forEach(e => srv.log(`[ERROR] ${e.message.replace(root + '/', '')}`)); throw new Error('CDS compilation failed'); }
@@ -464,10 +464,17 @@
         .replace(/^\s*export\s+default\s+/m, 'module.exports = ').replace(/^\s*export\s+(class|function|const|async)/gm, '$1');
       const consoleObj = { log: (...a) => srv.log(a.map(x => typeof x === 'string' ? x : JSON.stringify(x, null, 2)).join(' ')), error: (...a) => srv.log(a.map(x => x && x.message ? x.message : typeof x === 'string' ? x : JSON.stringify(x)).join(' ')), warn: (...a) => srv.log(a.join(' ')), info: (...a) => srv.log(a.join(' ')) };
       const proc = { env, cwd: () => root, argv: [] };
-      try { new Function('require', 'module', 'exports', 'console', 'process', 'cds', 'SELECT', 'INSERT', 'UPSERT', 'UPDATE', 'DELETE', '__filename', '__dirname', 'fetch', '{\n' + code + '\n}')(n => req(f, n), module, module.exports, consoleObj, proc, cds, CAP.ql.SELECT, CAP.ql.INSERT, CAP.ql.UPSERT, CAP.ql.UPDATE, CAP.ql.DELETE, f, f.replace(/\/[^/]*$/, ''), BAS.fetcher(srv.sp ? BAS.spOf(srv.sp) : { id: '', fs: {} })); }
-      catch (e) { const where = /<anonymous>:(\d+):(\d+)/.exec(e.stack || ''); throw Object.assign(new Error(`${f.replace(root + '/', '')}${where ? ':' + (where[1] - 2) : ''}\n${e.name}: ${e.message}`), { orig: e }); }
+      try { BAS.fileFn(['require', 'module', 'exports', 'console', 'process', 'cds', 'SELECT', 'INSERT', 'UPSERT', 'UPDATE', 'DELETE', '__filename', '__dirname', 'fetch'], code, place(f))(n => req(f, n), module, module.exports, consoleObj, proc, cds, CAP.ql.SELECT, CAP.ql.INSERT, CAP.ql.UPSERT, CAP.ql.UPDATE, CAP.ql.DELETE, f, f.replace(/\/[^/]*$/, ''), BAS.fetcher(srv.sp ? BAS.spOf(srv.sp) : { id: '', fs: {} })); }
+      catch (e) { throw placed(e, f, e instanceof SyntaxError ? BAS.syntaxAt(code) : null); }
       return module.exports;
     }
+    // an error with its place in the source: file, line, the line itself. One from a file that this one requires has it already
+    function placed(e, f, syntax) {
+      if (!e || e.orig || typeof e !== 'object') return e; const at = syntax || BAS.frames(e)[0]; if (!at && !f) return e;
+      const file = at && at.file ? at.file.replace(/^\/home\/vcap\/app/, () => root) : f; const src = at ? BAS.srcLine(own[file], at) : '';
+      return Object.assign(new Error(`${file.replace(root + '/', '')}${at ? ':' + at.line : ''}\n${src ? src + '\n' : ''}${e.name}: ${e.message}`), { orig: e });
+    }
+    const started = f => { try { return Promise.resolve(f()).catch(e => { throw placed(e); }); } catch (e) { throw placed(e); } };
     srv.load = load;
     // implementation of each service: srv/<file>.js next to its .cds, or @impl
     const ready = [];
@@ -476,8 +483,8 @@
       if (own[js]) {
         const ex = load(js); S2.impl = js.replace(root + '/', '');
         let Impl = ex; if (Impl && typeof Impl === 'object' && Impl.default) Impl = Impl.default;
-        if (typeof Impl === 'function' && Impl.prototype instanceof ApplicationService) { const o = new Impl(S2.name); o._h = []; services[S2.name] = o; S2.inst = o; ready.push(Promise.resolve(o.init())); }
-        else if (typeof Impl === 'function') ready.push(Promise.resolve(Impl.call(inst, inst)));
+        if (typeof Impl === 'function' && Impl.prototype instanceof ApplicationService) { const o = new Impl(S2.name); o._h = []; services[S2.name] = o; S2.inst = o; ready.push(started(() => o.init())); }
+        else if (typeof Impl === 'function') ready.push(started(() => Impl.call(inst, inst)));
       }
     });
     srv.ready = Promise.all(ready).catch(e => { srv.log(`[ERROR] ${e.message}`); throw e; });
@@ -494,6 +501,8 @@
   async function runHandlers(srv, S2, ev, entName, data, extra = {}) {
     const inst = S2.inst; const hs = (inst._h || []).filter(h => (h.ev === ev || h.ev === '*') && (!h.ent || [].concat(h.ent).some(x => (x && x.name || x) === entName)));
     let replied; let rejected = null; const user = extra.user || CAP.User.anonymous; if (srv.cds) srv.cds.context = { user, tenant: user.tenant, event: ev };
+    // in production, the message of an internal error stays in the log: the caller gets the generic text (unless err.$sanitize is false)
+    const failed = e => { const st = e.status || 500; return err(st, srv.profile === 'production' && st >= 500 && e.$sanitize !== false ? STD[st] || STD[500] : e.message); };
     // req.reject(403), req.reject(403, 'text'), req.reject('text'), req.reject({ code, message })
     const why = (c, m, std) => { if (c && typeof c === 'object') { m = c.message; c = +(c.status || c.code) || std; } else if (typeof c !== 'number') { m = c; c = std; } return { status: c, message: m === undefined ? STD[c] || 'Error' : m }; };
     const req = { event: ev, data: data || {}, params: extra.params || [], target: entName ? { name: entName } : null, query: extra.query || null, user, tenant: user.tenant, headers: extra.headers || {}, http: { req: { headers: extra.headers || {} }, res: {} },
@@ -501,19 +510,20 @@
       reply(x) { replied = x; return x; }, notify() {}, warn() {}, info() {} };
     try {
       for (const h of hs.filter(h => h.phase === 'before')) { await h.fn(req); if (rejected) break; }
-      if (rejected) return err(rejected.status, rejected.message);
+      if (rejected) return failed(rejected);
       let result;
       const ons = hs.filter(h => h.phase === 'on');
       if (ons.length) { for (const h of ons) { const r = await h.fn(req, async () => extra.generic ? extra.generic(req) : undefined); if (r !== undefined) { result = r; break; } if (replied !== undefined) { result = replied; break; } if (rejected) break; } }
       else if (extra.generic) result = await extra.generic(req);
       else return err(501, `Service "${S2.short}" has no handler for "${ev}".`);
-      if (rejected) return err(rejected.status, rejected.message);
+      if (rejected) return failed(rejected);
       for (const h of hs.filter(h => h.phase === 'after')) await h.fn(result, req);
       return { status: 200, result };
     } catch (e) {
-      if (e.rejected) { if (e.status === 401 || e.status === 403) srv.log(`[cds] - ${e.status} > rejected by a handler: ${e.message}`); return err(e.status, e.message); }
-      srv.log(`[cds] - ${e.status ? '' : 'Error: '}${e.message}`);
-      return err(e.status || 500, e.message);
+      if (e.rejected) { if (e.status === 401 || e.status === 403) srv.log(`[cds] - ${e.status} > rejected by a handler: ${e.message}`); return failed(e); }
+      // an error that the program did not expect is logged with its place in the source
+      srv.log(`[cds] - ${e.status ? '' : `${e.name || 'Error'}: `}${e.message}`); if (!e.status) BAS.frames(e).slice(0, 4).forEach(x => srv.log(x.text.replace('at <anonymous> (', `at ${S2.short}.<anonymous> (`)));
+      return failed(e.orig || e);
     }
   }
   const xmlType = t => { const b = String(t || 'String').replace(/^cds\./, ''); const m = /^(\w+)(?:\((\d+)(?:,\s*(\d+))?\))?/.exec(b) || []; const T = { UUID: 'Edm.Guid', String: 'Edm.String', LargeString: 'Edm.String', Integer: 'Edm.Int32', Int16: 'Edm.Int16', Int32: 'Edm.Int32', Int64: 'Edm.Int64', UInt8: 'Edm.Byte', Decimal: 'Edm.Decimal', Double: 'Edm.Double', Boolean: 'Edm.Boolean', Date: 'Edm.Date', Time: 'Edm.TimeOfDay', DateTime: 'Edm.DateTimeOffset', Timestamp: 'Edm.DateTimeOffset', Binary: 'Edm.Binary', LargeBinary: 'Edm.Binary', Vector: 'Edm.String' }[m[1]] || 'Edm.String'; return T + (m[2] && m[1] === 'String' ? `" MaxLength="${m[2]}` : '') + (m[1] === 'Decimal' && m[2] ? `" Precision="${m[2]}" Scale="${m[3] || 0}` : ''); };

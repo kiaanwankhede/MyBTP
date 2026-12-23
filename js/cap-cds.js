@@ -108,7 +108,12 @@
       if (['entity', 'view', 'type', 'aspect', 'event'].includes(kw)) {
         j++; const d = define(kw === 'view' ? 'entity' : kw, t, h, { svc });
         if (is(':')) { while (more() && !is('{') && !is(';') && !is('}')) { if (is('@')) one(d.a); else j++; } }
-        if (is('{')) { elements(d); annos(d.a); if (is('actions')) bound(d); else if (is(';')) j++; return; }
+        if (is('{')) {
+          elements(d); const at = j; const late = annos({}); // after the closing brace: annotations of the next definition, unless "actions" or ";" follows
+          if (is('actions') || is(';')) Object.assign(d.a, late); else j = at;
+          if (is('actions')) bound(d); else if (is(';')) j++;
+          return;
+        }
         if (is('as')) {
           j++; if (is('projection')) { j++; if (is('on')) j++; } else if (is('select')) { while (more() && !is('from') && !is(';') && !is('{')) j++; if (is('from')) j++; }
           d.base = name(); d.excl = []; if (is('as')) j += 2;

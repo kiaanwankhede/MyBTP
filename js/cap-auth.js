@@ -151,6 +151,6 @@
   // a token of this account that is valid for the bound instance: the scopes without the prefix are the CAP roles
   X.verify = (tok, bound) => {
     const t = BAS.store().tokens[tok]; if (!t || t.exp < Date.now()) return null; if (bound && t.app !== bound) return null; const scopes = t.scopes || []; const user = t.user || '';
-    return { user: user || 'system', roles: scopes.map(s => s.replace(/^.*?![tb]\d+\./, '')).filter(s => !/^(openid|uaa\.resource)$/.test(s)).concat(user ? [] : ['system-user']), attr: t.attr || {}, tech: !user };
+    return { user: user || 'system', roles: scopes.map(s => s.replace(/^.*?![tb]\d+\./, '')).filter(s => !/^(openid|uaa\.resource)$/.test(s)).concat(user ? [] : ['system-user', 'internal-user']), attr: t.attr || {}, tech: !user };
   };
 })();
