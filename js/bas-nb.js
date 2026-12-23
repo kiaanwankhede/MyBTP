@@ -42,8 +42,8 @@
     // pure-Python wheels that Pyodide does not ship: installed for real from PyPI with micropip
     openpyxl: { v: '3.1.5', pypi: ['openpyxl==3.1.5'], deps: ['et-xmlfile'] }, 'et-xmlfile': { v: '2.0.0', pypi: ['et_xmlfile==2.0.0'] }, tabulate: { v: '0.9.0', pypi: ['tabulate==0.9.0'] },
     'sap-business-document-processing': { v: '0.4.1', pypi: ['sap-business-document-processing==0.4.1'], deps: ['requests-oauthlib', 'requests', 'urllib3'] },
-    pandas: { v: '2.3.3', real: ['pandas'], deps: ['numpy'] }, numpy: { v: '2.2.5', real: ['numpy'] }, matplotlib: { v: '3.8.4', real: ['matplotlib'], deps: ['numpy'] },
-    'scikit-learn': { v: '1.7.0', real: ['scikit-learn'], deps: ['numpy', 'scipy'] }, scipy: { v: '1.14.1', real: ['scipy'], deps: ['numpy'] },
+    pandas: { v: '3.0.2', real: ['pandas'], deps: ['numpy'] }, numpy: { v: '2.4.6', real: ['numpy'] }, matplotlib: { v: '3.10.8', real: ['matplotlib'], deps: ['numpy'] },
+    'scikit-learn': { v: '1.8.0', real: ['scikit-learn'], deps: ['numpy', 'scipy'] }, scipy: { v: '1.18.0', real: ['scipy'], deps: ['numpy'] },
     pydantic: { v: '2.12.5', mods: [] }, openai: { v: '1.99.9', mods: [] }, httpx: { v: '0.28.1', mods: [] },
     // only "installed" (nothing to import in a notebook)
     urllib3: { v: '1.26.20', mods: ['urllib3'] }, idna: { v: '3.10', mods: [] }, certifi: { v: '2025.10.5', mods: [] }, 'charset-normalizer': { v: '3.4.3', mods: [] },
@@ -279,7 +279,7 @@ def _mybtp_new_ns():
     const pre = []; const lines = code.split('\n'); const keep = [];
     lines.forEach(l => {
       const m = /^\s*(?:!|%)?\s*(pip3?|python3? -m pip)\s+(.*)$/.exec(l); const sh = /^\s*!\s*(.+)$/.exec(l); const env = /^\s*%env\s+(\w+)\s*=?\s*(.*)$/.exec(l); const cd = /^\s*%cd\s+(.+)$/.exec(l);
-      if (m && (/^\s*[!%]/.test(l) || /^\s*pip3?\s+(install|list|show|uninstall|freeze)\b/.test(l))) pre.push({ k: 'pip', args: m[2] });
+      if (m && (/^\s*[!%]/.test(l) || /^\s*pip3?\s+(install|list|show|uninstall|freeze)\b/.test(l))) pre.push({ k: 'pip', args: m[2], sh: /^\s*!/.test(l) });
       else if (env) keep.push(`import os as _o; _o.environ[${JSON.stringify(env[1])}] = ${JSON.stringify(env[2].trim())}; print('env: ${env[1]}=' + ${JSON.stringify(env[2].trim())})`);
       else if (cd) keep.push(`import os as _o; _o.chdir(_o.path.expanduser(${JSON.stringify(cd[1].trim())})); print(_o.getcwd())`);
       else if (sh) pre.push({ k: 'sh', cmd: sh[1] });
@@ -288,8 +288,10 @@ def _mybtp_new_ns():
     });
     return { pre, code: keep.join('\n') };
   }
-  async function pip(sp, args, print, dir) {
+  async function pip(sp, args, print0, dir) {
     const a = String(args).split(/\s+/).filter(Boolean); const cmd = a.shift(); const st = pyState(sp);
+    // -q, --quiet: only warnings and errors
+    const quiet = a.some(x => /^(-q+|--quiet)$/.test(x)); const print = (s, err) => { if (err || !quiet || !/^(install|uninstall)$/.test(cmd)) print0(s, err); };
     if (cmd === 'list' || cmd === 'freeze') {
       const all = Object.assign({}, PRE, Object.fromEntries(Object.entries(st.pkgs).map(([n, v]) => [n, v])));
       if (cmd === 'freeze') { Object.keys(all).sort().forEach(n => print(`${n}==${all[n]}`)); return true; }
@@ -324,8 +326,17 @@ def _mybtp_new_ns():
   // large packages of Pyodide that are loaded when the code needs them: sqlite3 (missing in its standard library, also used by boto3's results.db),
   // pydantic and pyarrow (Parquet files of pandas), these two only after pip has installed them or a package that brings them
   const LATER = [['sqlite3', /\bsqlite3\b|\bboto3\b/], ['pydantic', /^\s*(from|import)\s+pydantic\b/m, true], ['pyarrow', /\bpyarrow\b|\b(to|read)_parquet\b/, true]];
-  async function onDemand(sp, src) {
-    for (const [n, re, pip] of LATER) if (re.test(src) && (!pip || pyState(sp).pkgs[n]) && !(K.loaded || (K.loaded = {}))[n]) { try { await K.py.loadPackage([n], { messageCallback: () => {} }); K.loaded[n] = true; } catch (e) { /* offline */ } }
+  // a pandas that was imported before pyarrow came has noted that it is missing; it looks again, otherwise to_parquet fails until the kernel is restarted
+  const PANDAS_AGAIN = `import sys, importlib
+if 'pandas.compat.pyarrow' in sys.modules:
+    import pandas.compat as compat
+    found = importlib.reload(sys.modules['pandas.compat.pyarrow'])
+    for name, value in list(vars(found).items()):
+        if name.startswith('pa_version_') or name == 'HAS_PYARROW': setattr(compat, name, value)`;
+  async function onDemand(sp, src, print) {
+    for (const [n, re, pip] of LATER) if (re.test(src) && (!pip || pyState(sp).pkgs[n]) && !(K.loaded || (K.loaded = {}))[n]) {
+      try { await K.py.loadPackage([n], { messageCallback: () => {} }); K.loaded[n] = true; if (n === 'pyarrow') { const own = K.py.globals.get('dict')(); K.py.runPython(PANDAS_AGAIN, { globals: own }); own.destroy(); } } catch (e) { print(`The package ${n} could not be loaded (it comes over the internet): ${String(e.message || e).split('\n').filter(Boolean).pop()}`); }
+    }
   }
 
   // run one notebook cell; returns { outs, count, ok }
@@ -339,9 +350,9 @@ def _mybtp_new_ns():
       const m = magics(src);
       const termPrint = (s, err) => out(err ? 'stderr' : 'stdout', s);
       const t0 = performance.now();
-      for (const p of m.pre) { if (p.k === 'pip') await pip(sp, p.args, termPrint, path.replace(/\/[^/]*$/, '')); else shell(sp, p.cmd, path, termPrint); }
+      for (const p of m.pre) { if (p.k === 'pip') { await pip(sp, p.args, termPrint, path.replace(/\/[^/]*$/, '')); if (!p.sh) termPrint('Note: you may need to restart the kernel to use updated packages.'); } else shell(sp, p.cmd, path, termPrint); }
       K.status = 'busy'; let res = {};
-      await onDemand(sp, m.code);
+      await onDemand(sp, m.code, s => termPrint(s, true));
       if (m.code.trim()) res = JSON.parse(await K.py.globals.get('_mybtp_exec')(m.code, ns, `Cell In[${n}]`));
       cell._ms = Math.round(performance.now() - t0);
       K.status = 'idle'; cur = null;
@@ -380,7 +391,7 @@ def _mybtp_new_ns():
     (async () => {
       let ok = true;
       try {
-        if (!K.py) io.out('(starting the Python runtime…)'); await boot(sp); await syncPkgs(sp); await onDemand(sp, sp.fs[f]); toPy(sp);
+        if (!K.py) io.out('(starting the Python runtime…)'); await boot(sp); await syncPkgs(sp); await onDemand(sp, sp.fs[f], io.out); toPy(sp);
         cur = { term: (s, err) => (err ? io.errOut : io.out)(s) };
         K.py.runPython(`import os, sys; os.chdir(${JSON.stringify(t.cwd)}); sys.argv = ${JSON.stringify(a)}; os.environ.update(${JSON.stringify(Object.assign({}, t.env || {}, t.cmdEnv || {}))})`);
         const ns = K.py.globals.get('_mybtp_new_ns')(); ns.set('__file__', f);

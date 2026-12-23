@@ -884,45 +884,52 @@
   /* ---------- tabular AI orchestration (SAP's TabularAI collection, data lake, Context Registry) ---------- */
   const bodyRe = (re, to) => ({ js: async () => { const ta = document.querySelector('#apBodyJson'); if (!ta) return; ta.value = ta.value.replace(re, typeof to === 'function' ? to() : to); ta.dispatchEvent(new Event('input', { bubbles: true })); ta.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 400)); } });
   const tabCfg = () => ((S.ai.configs || []).filter(c => c.scenario === 'tabular-orchestration' || /tabular/.test(c.scenarioId || '')).pop() || (S.ai.configs || []).slice(-1)[0] || {}).id;
-  const hdlRow = { click: () => [...document.querySelectorAll('#hcTbl tr')].find(r => r.textContent.includes('genai-practice-hdl')), n: 'The instance <b>genai-practice-hdl</b>: type Data Lake, Files.', after: 900 };
-  const STRAT = [['2. Get predictions - numRows*', '<b>numRows</b> below the model limit: 100 context rows.'], ['3. Get predictions - numRows (above*', '<b>numRows</b> 100,000: above the model limit, a 400.'], ['4. Get predictions - topK', '<b>topK</b>: three candidates per cell.'],
-    ['6. Get predictions - heuristic', '<b>heuristic</b>.'], ['7. Get predictions - auto', '<b>auto</b>: the service picks.'], ['8. Get predictions - none (with context)', '<b>none</b>, with context given in the request.'], ['9. Get predictions - none (with no context)', '<b>none</b> and no context: a 400.']];
+  const LAKE = () => HDL.inst(L.hdl) || {}; const last = sel => () => [...document.querySelectorAll(sel)].pop();
+  const hdlRow = n => ({ click: () => [...document.querySelectorAll('#hcTbl tr')].find(r => r.textContent.includes(L.hdl)), n, after: 900 });
+  const TAB3 = () => [...document.querySelectorAll('.ap-f')].filter(x => x.textContent.includes('3. Tabular Orchestration')).pop();
+  // one authorization: role user and one of the two subject patterns of the data destination
+  const pickUser = { js: async () => { const el = last('.hdl-mcb[data-l="auths"][data-k="roles"]')(); if (!el) return; [...el.querySelectorAll('ui5-mcb-item')].forEach(x => { x.selected = x.text === 'user'; }); el.dispatchEvent(new CustomEvent('selection-change', { bubbles: true })); await new Promise(r => setTimeout(r, 300)); } };
+  const authorize = (who, n1, n2) => [{ click: '#hdlAddAuth', n: n1, after: 500 }, pickUser, { type: last('.hdl-pat'), v: () => HDL.subjects(L.rg)[who], n: n2 }];
+  const STRAT = [['2. Get predictions - numRows*', '<b>numRows</b> 100: only 100 context rows.'], ['3. Get predictions - numRows (above*', '<b>numRows</b> 100,000: more than the model takes. The service cuts it, num_rows is 8195 again.'], ['4. Get predictions - topK', '<b>topK</b>: three candidates per cell.'],
+    ['6. Get predictions - heuristic', '<b>heuristic</b>: rows that resemble your cars. The confidence is much higher.'], ['7. Get predictions - auto', '<b>auto</b>: the service chooses the way.'], ['8. Get predictions - none (with context)', '<b>none</b>: no rows from the data lake, only those in the request.'], ['9. Get predictions - none (with no context)', '<b>none</b> and no rows in the request: an error, the model needs at least 2.']];
   PR.SHOW['ai-core-tabular-ai-orchestration'] = {
     path: 'bruno', pre: PREP,
-    intro: ['The API calls need the key.', 'SAP\'s TabularAI collection.', 'A virtual deployment points to the tabular orchestration.', 'The Context Registry reads tables from your data lake.', 'The data lake and its file of one million used cars.', '', 'The data lake must trust SAP AI Core.', 'SAP\'s sample path is wrong for this lake.', '', 'Predict a missing column from similar rows.', 'How the context rows are chosen changes the answer.'],
+    intro: ['The API calls need the key.', 'SAP\'s TabularAI collection.', 'A virtual deployment points to the tabular orchestration.', 'The Context Registry reads tables from your data lake.', 'The data lake and its file of one million used cars.', '', 'The data lake must know who reads its files.', 'SAP\'s sample path is wrong for this lake.', '', 'Predict a missing column from known rows.', 'How the context rows are chosen changes the answer.'],
     0: viewKey,
     1: [...sapCol("Open SAP's sample: Tabular AI"), selR('GET Bearer Token', 'Request <b>GET Bearer Token</b>.'),
       ...envFill('<b>Fill from a service key</b> into environment test-env1: clientid, clientsecret, auth_url, ai_api_url.'),
-      setVar(null, 'test_prefix', 'genai-practice'), setVar(null, 'modelName', 'sap-rpt-1.5-large'),
-      { at: '#apEnvCfg', n: 'MyBTP also set <b>test_prefix</b> = genai-practice and added <b>modelName</b> = sap-rpt-1.5-large (the prediction requests use it).' },
+      setVar(null, 'test_prefix', L.tabPrefix), { at: '#apEnvCfg', n: 'MyBTP also set <b>test_prefix</b> = genai-practice: your objects start with this name.' },
+      { click: () => { const f = TAB3(); return f && f.querySelector('.ap-more'); }, n: 'The folder <b>3. Tabular Orchestration</b> has a variable of its own: ⋯ › Settings.' }, { click: { menu: 'Settings' }, after: 500 },
+      { at: '.fv-v', n: '<b>modelName</b> = sap-rpt-1.5-large. All prediction requests of this folder use it.' }, { click: '#apFolderNo' },
       selR('GET Bearer Token'), { click: '#apSend', n: 'Send: the script stores <b>bearer_token</b>.', after: 1000 }],
     2: [...sendR('1. GET Scenario - tabular-orchestration', 'The scenario <b>tabular-orchestration</b>.'), ...sendR('2. GET Executables*', 'Its executables.'),
       ...sendR('3. POST Create Configuration', '<b>Create Configuration</b>.'),
       selR('4. POST Create Virtual Deployment'), bodyRe(/"configurationId": "[^"]*"/, () => `"configurationId": "${tabCfg()}"`),
       { at: '#apBodyJson', n: 'SAP\'s body holds a fixed id: MyBTP put your configuration id in.' }, { click: '#apSend', n: 'Create the <b>virtual deployment</b>.', after: 1000 },
       { pause: 9000 }, ...sendR('5. GET Virtual Deployment status', 'Its status...', '...<b>RUNNING</b>.')],
-    3: [selR('1. Register Data Destination', '<b>Register Data Destination</b>.'), bodyRe(/"host": "28de[^"]*"/, () => `"host": "${window.HDL ? HDL.host(HDL.ensure()[0]) : ''}"`),
-      { at: '#apBodyJson', n: 'The active <b>host</b> becomes the Files REST API endpoint of your data lake (the commented hosts are SAP\'s).' },
-      { click: '#apSend', n: 'Send: 202.', after: 1000 }, { pause: 2500 }, ...sendR('1b. Get Data Destination status', 'Status...', '...<b>READY</b>.')],
-    4: [{ go: '#/hana-cloud/instances', n: '<b>SAP HANA Cloud Central</b>.' }, hdlRow,
-      { at: '#hdlHost', n: 'The <b>Files REST API Endpoint</b> (the host used above). Under Files lies <b>/github-pipeline/used-cars-1m.csv</b>: a million used cars, 11 columns.' }],
-    5: [{ go: '#/api-client' }, ...sendR('2. Register Tabular Artifact', '<b>Register Tabular Artifact</b>.'), { pause: 2500 },
-      ...sendR('2b. Get Tabular Artifact status', 'Its status...', '...<b>401</b>: the data lake does not know SAP AI Core yet. The error names the <b>Subject DN</b> (CN=default, OU=..., OU=SAP AI Core...).')],
-    6: [{ go: '#/hana-cloud/instances' }, hdlRow, { click: '#hcManage', n: '<b>Manage Configuration</b>.', after: 700 },
-      { click: '#hdlAddAuth', n: '<b>Authorizations › Add Authorization</b>.', after: 400 },
-      { type: () => [...document.querySelectorAll('.hdl-pat')].pop(), v: 'CN=default, OU=*, OU=SAP AI Core, O=SAP SE, L=Walldorf, C=DE', n: 'Pattern: the Subject DN from the error, with * for the part that changes. Role user.' },
-      { click: '#hdlSave', n: 'Save.', after: 3500 },
-      { go: '#/api-client' }, ...sendR('2b. Get Tabular Artifact status', 'Check the artifact again...', '...now <b>400</b>: SAP\'s body points to /used-cars/used-cars-1m.csv, but the file is under /github-pipeline/.')],
-    7: [selR('Delete Tabular Artifact', 'In Others: <b>Delete Tabular Artifact</b>.'),
-      { type: '#apUrl', v: () => (document.querySelector('#apUrl') || {}).value.replace('preprodeu20-platform-test-2607a-ta', '{{test_prefix}}-platform-test-ta'), n: 'The name in the URL becomes <b>{{test_prefix}}-platform-test-ta</b>.' },
-      { click: '#apSend', n: 'Delete the wrong artifact.', after: 1000 },
-      selR('2. Register Tabular Artifact'), bodyRe('/used-cars/used-cars-1m.csv', '/github-pipeline/used-cars-1m.csv'),
-      { at: '#apBodyJson', n: '"path" now <b>/github-pipeline/used-cars-1m.csv</b>.' }, { click: '#apSend', n: 'Register again.', after: 1000 }, { pause: 2500 },
-      ...sendR('2b. Get Tabular Artifact status', 'Status...', '...<b>REGISTERED</b>.')],
-    8: [...sendR('3. Register Scenario Configurations', '<b>Register Scenario Configurations</b> with your artifact.'), { pause: 2500 },
-      ...sendR('3b. Get Scenario Configuration status', 'Status...', '...<b>READY</b>.')],
-    9: [...sendR('1. Get predictions', '<b>Get predictions</b>: three cars with "Location": "[PREDICT]", strategy random.', 'Per car: the predicted Location with its confidence; metadata.context_selection says how many rows were retrieved.', 1500)],
-    10: STRAT.flatMap(([r, n]) => sendR(r, n, '', 1500)).concat([{ at: '.ap-rb', n: 'Weak retrieval tends towards the most common city, with low confidence.' }]) };
+    3: [selR('1. Register Data Destination', '<b>Register Data Destination</b>.'), bodyRe(/"host": "28de[^"]*"/, () => `"host": "${HDL.host(LAKE())}"`),
+      { at: '#apBodyJson', n: 'The active <b>host</b> becomes the Files REST API Endpoint of your data lake (the commented hosts are SAP\'s).' },
+      { click: '#apSend', n: 'Send: 202.', after: 1000 }, { pause: 2000 }, ...sendR('1b. Get Data Destination status', 'Status...', '...<b>ACTIVE</b>. The answer also lists two <b>subjectPatterns</b>: the certificates that will read your files.')],
+    4: [{ go: '#/hana-cloud/instances', n: '<b>SAP HANA Cloud Central</b>.' }, hdlRow('The instance <b>genai-practice-hdl</b>, type Data Lake.'),
+      { at: '#hdlHost', n: 'The <b>Files REST API Endpoint</b>: the host used above.' }, { click: '#hdlOpen', n: '<b>Open Data Lake Files</b>.', after: 900 },
+      { click: { btn: 'Connect', dlg: 1 }, n: 'Sign in with <b>Single Sign-On</b>.', after: 900 }, { click: '#hdlFiles tr[data-dir]', n: 'The folder <b>github-pipeline</b>.', after: 700 },
+      { click: '#hdlFiles tr[data-file]', n: '<b>used-cars-1m.csv</b>.', after: 700 }, { click: '#hdlMetaTabs a:nth-child(2)', n: '<b>File Content</b>.', after: 800 },
+      { at: '#hdlMetaTabs', n: 'A million used cars with 11 columns. <b>Location</b> is the column to predict later.' }],
+    5: [{ go: '#/api-client' }, ...sendR('2. Register Tabular Artifact', '<b>Register Tabular Artifact</b>: the file, its columns and their types. 202: the registry checks it now.'), { pause: 3000 },
+      ...sendR('2b. Get Tabular Artifact status', 'Its status...', '...<b>ERROR</b>. <b>errorMessage</b>: access denied, no authorization of the data lake fits this subject.')],
+    6: [{ go: '#/hana-cloud/instances' }, hdlRow('Back to the data lake.'), { click: '#hcManage', n: '<b>Manage Configuration</b>.', after: 700 }, { click: '#hdlTabs a[data-k="files"]', n: 'Tab <b>Data Lake Files</b>.', after: 700 },
+      ...authorize('hana', '<b>Authorizations › Add</b>.', 'Role <b>user</b>, and the first pattern of the data destination: SAP HANA Cloud, which reads the file as a virtual table.'),
+      ...authorize('aicore', '<b>Add</b> once more.', 'Role <b>user</b> again, and the second pattern: SAP AI Core for the resource group default.'),
+      { click: '#hdlReview', n: '<b>Review and Save</b>.', after: 600 }, { at: '#hdlDiff', n: 'What changes: two new authorizations.' }, { click: '#hdlSave', n: '<b>Save Changes</b>. The instance updates.', after: 3500 }],
+    7: [{ go: '#/api-client' }, ...sendR('2. Register Tabular Artifact', 'The same request again: a failed artifact is checked once more.'), { pause: 3000 },
+      ...sendR('2b. Get Tabular Artifact status', 'Its status...', '...the access works, but <b>/used-cars/used-cars-1m.csv</b> does not exist here.'),
+      selR('2. Register Tabular Artifact'), bodyRe('/used-cars/used-cars-1m.csv', L.hdlPath),
+      { at: '#apBodyJson', n: '"path" is now <b>/github-pipeline/used-cars-1m.csv</b>.' }, { click: '#apSend', n: 'Register again.', after: 1000 }, { pause: 3000 },
+      ...sendR('2b. Get Tabular Artifact status', 'Status...', '...<b>ACTIVE</b>.')],
+    8: [...sendR('3. Register Scenario Configurations', '<b>Register Scenario Configurations</b> with your artifact.'), { pause: 2000 },
+      ...sendR('3b. Get Scenario Configuration status', 'Status...', '...<b>ACTIVE</b>.')],
+    9: [...sendR('1. Get predictions', '<b>Get predictions</b>: three cars with "Location": "[PREDICT]", strategy random.', 'Per car: the predicted Location with its confidence. metadata: <b>num_rows</b> 8195 = 8,192 rows from the data lake + your 3 cars.', 2000)],
+    10: STRAT.flatMap(([r, n]) => sendR(r, n, '', 2000)).concat([{ at: '.ap-rb', n: 'Random rows mostly give the most common city with a low confidence. Similar rows give a clear answer.' }]) };
 
   /* ---------- Prior Labs TabPFN with a LangChain agent (BAS terminal) ---------- */
   const PLD = '/home/user/projects/prior-labs-agent'; let AGENT = '';

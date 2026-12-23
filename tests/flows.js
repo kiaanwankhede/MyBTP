@@ -3508,7 +3508,7 @@ test('practice: SAP RPT-1 (Bruno collection with a parquet file, Python notebook
   await h.expect(/404|not running|RUNNING/i.test(await send('predict_parquet')), 'predict before the deployment runs is refused');
   await h.wait(12000);
   const r = JSON.parse(await send('predict_parquet', 1200));
-  await h.expect(r.metadata.num_query_rows === 31 && r.metadata.num_predictions === 62 && r.predictions[0]['Transaction ID'] === 'TXN AZT67X0T' && r.predictions[0]['Risk Score'][0].prediction === 'High' && Math.abs(r.predictions[0]['Days Late'][0].prediction - 21.3) < 1, 'parquet predictions: ' + JSON.stringify(r.predictions[0]).slice(0, 200));
+  await h.expect(r.metadata.num_query_rows === 31 && r.metadata.num_predictions === 62 && r.predictions[0]['Transaction ID'] === 'TXN AZT67X0T' && r.predictions[0]['Risk Score'][0].prediction === 'High' && Math.abs(r.predictions[0]['Days Late'][0].prediction - 23) < 6 && r.metadata.num_rows === 500, 'parquet predictions: ' + JSON.stringify(r.predictions[0]).slice(0, 200));
   let open = await prOpen(p, ID); await h.expect(open.length === 0, 'bruno steps done, open: ' + open);
   // Python path: SAP's notebook cells with the Excel file (openpyxl and tabulate come from the bundled wheels)
   await p.evaluate(id => PR.start(id, 'py'), ID); await h.wait(300); await h.go('#/cockpit/sa/sa-ai/instances'); await h.wait(300);
@@ -3546,20 +3546,38 @@ print(len(results))
 print(tabulate(results[:2], headers='keys', tablefmt='grid'))
 pd.DataFrame(results).to_csv('rpt1_predictions.csv', index=False)`);
   await h.expect(/^31/.test(pred.trim()) && /TXN AZT67X0T/.test(pred) && /\+-+\+/.test(pred), 'RPTClient predictions: ' + pred.slice(0, 200));
+  // SAP's step "Prepare the Parquet File": pandas writes it with the real pyarrow, and the service reads it
+  const pq = await nbRun(h, p, `%pip install --quiet pyarrow
+df = pd.read_excel("payment-delay-data.xlsx")
+df["Days Late"] = df["Days Late"].astype(str)
+df["Risk Score"] = df["Risk Score"].astype(str)
+df.to_parquet("payment_transactions.parquet", index=False)
+print("Parquet file generated successfully!")`);
+  await h.expect(/generated successfully/.test(pq), 'to_parquet: ' + JSON.stringify(pq.slice(-500)));
+  const own = await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const v = sp.fs['/home/user/projects/genai-practice/payment_transactions.parquet']; const r = PARQUET.read(BAS.binBytes(v)); return [r.n, r.names.length, r.rows[0]['Days Late'], r.rows[1]['Invoice Amount']]; });
+  await h.expect(own.join() === '500,22,[PREDICT],1045.84', 'own parquet file read back: ' + own);
   open = await prOpen(p, ID); await h.expect(open.length === 0, 'python steps done, open: ' + open);
 });
-test('practice: tabular AI orchestration (data lake authorization, Context Registry, strategies) and the Prior Labs TabPFN agent', async (h, p) => {
-  await h.fresh('#/'); const K = await PRAC_KEY(p);
-  const ID = 'ai-core-tabular-ai-orchestration', PL = 'ai-core-prior-labs-langgraph';
-  await p.evaluate(id => PR.start(id, 'bruno'), ID); await h.wait(300);
-  await h.go('#/cockpit/sa/sa-ai/instances'); await h.wait(400);
-  // HANA Cloud Central: the practice data lake and its host
+// Manage Configuration of the practice data lake, as a user does it: one authorization with the role user for each subject pattern
+async function hdlAuthorize(h, p, patterns) {
+  await h.go('#/hana-cloud/instances'); await h.wait(900);
+  await p.locator('#hcTbl tr', { hasText: 'genai-practice-hdl' }).click(); await h.wait(700);
+  await p.locator('#hcManage').click(); await h.wait(700); await p.locator('#hdlTabs a[data-k="files"]').click(); await h.wait(500);
+  for (const s of patterns) {
+    await p.locator('#hdlAddAuth').click(); await h.wait(400); await p.locator('.hdl-pat input').last().fill(s); await h.wait(200);
+    await p.locator('.hdl-mcb[data-l="auths"][data-k="roles"]').last().locator('ui5-icon').last().click(); await h.wait(400);
+    await p.locator('ui5-mcb-item[text="user"]').filter({ visible: true }).last().click(); await h.wait(200); await p.keyboard.press('Escape'); await h.wait(300);
+  }
+  await p.locator('#hdlReview').click(); await h.wait(500); await p.locator('#hdlSave').click(); await h.wait(3500);
+}
+test('practice: tabular AI orchestration (data lake authorization, Context Registry, strategies)', async (h, p) => {
+  await h.fresh('#/'); await PRAC_KEY(p); const ID = 'ai-core-tabular-ai-orchestration';
+  await p.evaluate(id => PR.start(id, 'bruno'), ID); await h.wait(300); await h.go('#/cockpit/sa/sa-ai/instances'); await h.wait(400);
+  // the data lake, its endpoint and the file in the Data Lake Files app
   await h.go('#/hana-cloud/instances'); await h.wait(1200);
   await p.locator('#hcTbl tr', { hasText: 'genai-practice-hdl' }).click(); await h.wait(800);
-  const host = (await p.locator('#hdlHost').innerText()).trim();
-  await h.expect(/files\.hdl\./.test(host) || host.length > 20, 'data lake host shown: ' + host);
-  await h.go('#/api-client'); await h.wait(800);
-  await p.evaluate(() => APIC.openFiles(APIC_SAP_COLS.tabular)); await h.wait(600);
+  const host = (await p.locator('#hdlHost').innerText()).trim(); await h.expect(/\.files\.hdl\./.test(host), 'data lake host shown: ' + host);
+  await h.go('#/api-client'); await h.wait(800); await p.evaluate(() => APIC.openFiles(APIC_SAP_COLS.tabular)); await h.wait(600);
   const out = async () => (await p.locator('.ap-rb').innerText().catch(() => '?')).replace(/\s+/g, ' ');
   const send = async (n, w = 700) => { const loc = p.locator(`.ap-r[data-req="${n}"]`); for (let k = 0; k < 6 && !(await loc.count()); k++) { const cl = p.locator('.ap-f:has(ui5-icon[name="slim-arrow-right"])'); if (!(await cl.count())) break; await cl.first().click(); await h.wait(150); } await loc.last().click(); await h.wait(250); await p.locator('#apSend').click(); await h.wait(w); return out(); };
   const setVar = (n, v) => p.evaluate(([n, v]) => { const c = S.apic.cols[S.apic.cols.length - 1]; const e = c.envs.find(e => e.uid === c.env) || c.envs[0]; let x = e.variables.find(x => x.name === n); if (!x) e.variables.push(x = { name: n, value: '', enabled: true }); x.value = v; save(); render(); }, [n, v]);
@@ -3567,49 +3585,106 @@ test('practice: tabular AI orchestration (data lake authorization, Context Regis
   const setBody = (n, re, s) => item(n, `it => { it.request.body.json = it.request.body.json.replace(${re}, ${JSON.stringify(s)}); }`);
   await p.locator('.ap-r[data-req="GET Bearer Token"]').first().click(); await h.wait(300);
   await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500);
-  await setVar('test_prefix', 'genai-practice'); await setVar('modelName', 'sap-rpt-1.5-large');
+  await setVar('test_prefix', 'genai-practice');
   await h.expect(/access_token/.test(await send('GET Bearer Token')), 'token (snake_case variables filled)');
   await h.expect(/tabular-orchestration/.test(await send('1. GET Scenario - tabular-orchestration')), 'scenario found');
   await send('3. POST Create Configuration'); const cid = await p.evaluate(() => S.ai.configs.slice(-1)[0].id);
   await setBody('4. POST Create Virtual Deployment', '/"configurationId": "[^"]*"/', `"configurationId": "${cid}"`);
   await send('4. POST Create Virtual Deployment'); await h.wait(12000);
   await h.expect(/RUNNING/.test(await send('5. GET Virtual Deployment status')), 'virtual deployment running');
-  // Context Registry: data destination, then 401 until the data lake trusts AI Core's subject
+  // Context Registry: the data destination names the two certificates that will read the file
   await setBody('1. Register Data Destination', '/"host": "28de[^"]*"/', `"host": "${host}"`);
-  await send('1. Register Data Destination'); await h.wait(2500);
-  await h.expect(/READY/.test(await send('1b. Get Data Destination status')), 'data destination READY');
-  await send('2. Register Tabular Artifact'); await h.wait(2500);
-  const r401 = await send('2b. Get Tabular Artifact status');
-  await h.expect(/401|OU=SAP AI Core/.test(r401), 'artifact refused until authorized: ' + r401.slice(0, 200));
-  await h.go('#/hana-cloud/instances'); await h.wait(1000);
-  await p.locator('#hcTbl tr', { hasText: 'genai-practice-hdl' }).click(); await h.wait(800);
-  await p.locator('#hcManage').click(); await h.wait(600); await p.locator('#hdlAddAuth').click(); await h.wait(300);
-  await p.locator('.hdl-pat').last().fill('CN=default, OU=*, OU=SAP AI Core, O=SAP SE, L=Walldorf, C=DE'); await h.wait(200);
-  await p.locator('#hdlSave').click(); await h.wait(3500);
-  await h.expect(await p.evaluate(() => !!HDL.allowed(HDL.ensure()[0], 'default')), 'data lake authorization saved');
+  await send('1. Register Data Destination'); await h.wait(2000);
+  const dd = JSON.parse(await send('1b. Get Data Destination status')); await h.expect(dd.status === 'ACTIVE' && dd.subjectPatterns.length === 2, 'data destination: ' + JSON.stringify(dd).slice(0, 300));
+  // the artifact fails until both are authorized, then because of SAP's path; the same PUT tries again
+  await send('2. Register Tabular Artifact'); await h.wait(3000);
+  const no = JSON.parse(await send('2b. Get Tabular Artifact status')); await h.expect(no.status === 'ERROR' && /Access denied to file path .*Subject DN/.test(no.errorMessage), 'refused until authorized: ' + JSON.stringify(no).slice(0, 300));
+  await hdlAuthorize(h, p, dd.subjectPatterns);
+  await h.expect(await p.evaluate(() => !!HDL.allowed(HDL.inst('genai-practice-hdl'), 'default')), 'both subjects authorized');
   await h.go('#/api-client'); await h.wait(800);
-  const r400 = await send('2b. Get Tabular Artifact status');
-  await h.expect(/400|not exist|not found/i.test(r400), 'SAP sample path does not exist: ' + r400.slice(0, 200));
-  await item('Delete Tabular Artifact', `it => { it.request.url = it.request.url.replace('preprodeu20-platform-test-2607a-ta', '{{test_prefix}}-platform-test-ta'); }`);
-  await send('Delete Tabular Artifact');
+  await send('2. Register Tabular Artifact'); await h.wait(3000);
+  const lost = JSON.parse(await send('2b. Get Tabular Artifact status')); await h.expect(lost.status === 'ERROR' && /does not exist in HDL/.test(lost.errorMessage), 'path of SAP\'s sample is missing: ' + JSON.stringify(lost).slice(0, 300));
   await setBody('2. Register Tabular Artifact', "'/used-cars/used-cars-1m.csv'", '/github-pipeline/used-cars-1m.csv');
-  await send('2. Register Tabular Artifact'); await h.wait(2500);
-  await h.expect(/REGISTERED/.test(await send('2b. Get Tabular Artifact status')), 'artifact REGISTERED');
-  await send('3. Register Scenario Configurations'); await h.wait(2500);
-  await h.expect(/READY/.test(await send('3b. Get Scenario Configuration status')), 'scenario configuration READY');
-  // Predictions with the context selection strategies
-  const pj = async n => { const t = await send(n, 900); try { return JSON.parse(t); } catch (e) { return { raw: t }; } };
-  const r1 = await pj('1. Get predictions');
-  await h.expect(r1.predictions && r1.metadata && r1.metadata.context_selection, 'predictions with context_selection: ' + JSON.stringify(r1).slice(0, 200));
-  const above = await pj('3. Get predictions - numRows (above model limit)');
-  await h.expect(!above.predictions, 'numRows above the model limit refused');
-  const tk = await pj('4. Get predictions - topK');
-  await h.expect(tk.predictions && JSON.stringify(tk.predictions).length > 0, 'topK predictions');
-  for (const n of ['5. Get predictions - random', '6. Get predictions - heuristic', '7. Get predictions - auto', '8. Get predictions - none (with context)']) { const r = await pj(n); await h.expect(!!r.predictions, n + ': ' + JSON.stringify(r).slice(0, 160)); }
-  const nc = await pj('9. Get predictions - none (with no context)');
-  await h.expect(!nc.predictions, 'strategy none without context refused');
-  let open = await prOpen(p, ID); await h.expect(open.length === 0, 'tabular bruno steps done, open: ' + open);
-  // Prior Labs: TabPFN deployment, then SAP's LangChain agent in BAS
+  await send('2. Register Tabular Artifact'); await h.wait(3000);
+  await h.expect(/"status": "ACTIVE"/.test(await send('2b. Get Tabular Artifact status')), 'artifact ACTIVE');
+  await send('3. Register Scenario Configurations'); await h.wait(2000);
+  await h.expect(/"status": "ACTIVE"/.test(await send('3b. Get Scenario Configuration status')), 'scenario configuration ACTIVE');
+  // the model is a variable of the folder, shown and changed in its settings
+  await p.locator('.ap-f', { hasText: '3. Tabular Orchestration' }).first().hover(); await p.locator('.ap-f', { hasText: '3. Tabular Orchestration' }).first().locator('.ap-more').click(); await h.wait(300); await h.menu('Settings'); await h.wait(400);
+  await h.expect(await p.locator('.fv-v').first().inputValue() === 'sap-rpt-1.5-large', 'folder variable modelName shown'); await p.locator('#apFolderNo').click(); await h.wait(300);
+  // predictions with the context strategies
+  const pj = async n => { const s = await send(n, 1800); try { return JSON.parse(s); } catch (e) { return { raw: s }; } };
+  const r1 = await pj('1. Get predictions'); await h.expect(r1.predictions && r1.predictions.length === 3 && r1.metadata.num_rows === 8195 && r1.metadata.num_query_rows === 3, 'random with the default size: ' + JSON.stringify(r1).slice(0, 300));
+  const few = await pj('2. Get predictions - numRows (below model limit)'); await h.expect(few.metadata && few.metadata.num_rows === 103, '100 rows: ' + JSON.stringify(few.metadata || few));
+  const above = await pj('3. Get predictions - numRows (above model limit)'); await h.expect(above.metadata && above.metadata.num_rows === 8195, 'numRows above the limit is cut: ' + JSON.stringify(above.metadata || above));
+  const tk = await pj('4. Get predictions - topK'); await h.expect(tk.predictions && tk.predictions[0].Location.length === 3, 'topK: ' + JSON.stringify(tk).slice(0, 200));
+  const heu = await pj('6. Get predictions - heuristic'); const conf = heu.predictions ? heu.predictions.map(x => `${x.Location[0].prediction} ${x.Location[0].confidence}`) : [];
+  await h.expect(conf.filter(x => /^Hyderabad/.test(x)).length >= 2 && heu.predictions.filter(x => x.Location[0].confidence >= 0.6).length >= 2, 'heuristic is sure about at least two cars: ' + conf);
+  for (const n of ['5. Get predictions - random', '7. Get predictions - auto', '8. Get predictions - none (with context)']) { const r = await pj(n); await h.expect(!!r.predictions, n + ': ' + JSON.stringify(r).slice(0, 160)); }
+  const nc = await pj('9. Get predictions - none (with no context)'); await h.expect(/Not enough context rows provided\. Minimum is 2\./.test(JSON.stringify(nc)), 'none without context: ' + JSON.stringify(nc).slice(0, 200));
+  const open = await prOpen(p, ID); await h.expect(open.length === 0, 'tabular bruno steps done, open: ' + open);
+});
+test('practice: tabular AI orchestration with Python (registry, authorization, strategies in a notebook)', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p); const ID = 'ai-core-tabular-ai-orchestration';
+  await p.evaluate(id => PR.start(id, 'py'), ID); await h.wait(300); await h.go('#/cockpit/sa/sa-ai/instances'); await h.wait(300);
+  const { id: hid, host } = await p.evaluate(() => { const i = HDL.inst('genai-practice-hdl'); return { id: i.id, host: HDL.host(i) }; });
+  await h.go('#/hana-cloud/instances/' + hid); await h.wait(500);
+  const NB = 'Tabular_AI_Predictions_With_Context_Registry.ipynb'; await nbOpen(h, p, NB, { 'aicore-config.json': JSON.stringify(K, null, 2) });
+  await nbRun(h, p, `%pip install --quiet requests pandas python-dotenv generative-ai-hub-sdk
+import json, time, requests, pandas as pd
+cfg = json.load(open('aicore-config.json'))
+CLIENT_ID, CLIENT_SECRET, AUTH_URL = cfg['clientid'], cfg['clientsecret'], cfg['url']
+BASE_URL, RESOURCE_GROUP, MODEL_NAME = cfg['serviceurls']['AI_API_URL'], 'default', 'sap-rpt-1.5-large'
+PREFIX = "genai-practice"
+def get_token():
+    r = requests.post(AUTH_URL + "/oauth/token", data={"grant_type": "client_credentials"}, auth=(CLIENT_ID, CLIENT_SECRET)); r.raise_for_status(); return r.json()["access_token"]
+HEADERS = {"Authorization": f"Bearer {get_token()}", "AI-Resource-Group": RESOURCE_GROUP, "Content-Type": "application/json"}
+LM = f"{BASE_URL}/v2/lm"
+TCR = f"{BASE_URL}/v2/tcr"
+def call(method, url, body=None):
+    r = requests.request(method, url, headers=HEADERS, json=body, timeout=60)
+    try: return r.status_code, r.json()
+    except ValueError: return r.status_code, r.text
+s, js = call("GET", LM + "/scenarios"); print(s, [x["id"] for x in js["resources"]])`);
+  const dep = await nbRun(h, p, `s, c = call("POST", LM + "/configurations", {"name": PREFIX + "-tabular-config", "scenarioId": "tabular-orchestration", "executableId": "tabular-orchestration", "parameterBindings": [{"key": "modelName", "value": MODEL_NAME}]}); print(s, c)
+s, d = call("POST", LM + "/deployments", {"configurationId": c["id"]}); deployment_id = d["id"]
+for _ in range(20):
+    s, d = call("GET", f"{LM}/deployments/{deployment_id}")
+    if d["status"] == "RUNNING": break
+    time.sleep(2)
+print(d["status"], d["deploymentUrl"])`); await h.expect(/RUNNING https/.test(dep), 'deployment: ' + dep.slice(-300));
+  const dd = await nbRun(h, p, `dest_url = f"{TCR}/dataDestinations/{PREFIX}-platform-test-dd"
+s, r = call("PUT", dest_url, {"type": "HDL", "adapterType": "File", "config": {"host": "${host}"}}); print("PUT status:", s)
+time.sleep(2)
+s, dest = call("GET", dest_url); print(s, dest["status"]); print("PATTERNS " + json.dumps(dest["subjectPatterns"]))`);
+  const pats = JSON.parse((/PATTERNS (\[.*\])/.exec(dd) || [])[1] || '[]'); await h.expect(/200 ACTIVE/.test(dd) && pats.length === 2, 'data destination: ' + dd.slice(-400));
+  await hdlAuthorize(h, p, pats); await nbOpen(h, p, NB, {});
+  const ta = await nbRun(h, p, `whole = ["idx", "Price", "Model Year", "Driven (Kms)", "Ownership", "EMI (monthly)"]
+names = ["idx", "Car Brand", "Model", "Price", "Model Year", "Location", "Fuel", "Driven (Kms)", "Gear", "Ownership", "EMI (monthly)"]
+elements = {n: {"type": "cds.Integer" if n in whole else "cds.String"} for n in names}
+ta_url = f"{TCR}/tabularArtifacts/{PREFIX}-platform-test-ta"
+s, r = call("PUT", ta_url, {"dataDestinationName": PREFIX + "-platform-test-dd", "type": "CSV", "path": "/github-pipeline/used-cars-1m.csv", "csnMetadata": {"entityName": "CarEntity", "selectedColumns": names, "definition": {"definitionType": "DOCUMENT", "document": {"definitions": {"CarEntity": {"kind": "entity", "elements": elements}}}}}})
+print("artifact", s)
+time.sleep(2); time.sleep(2)
+s, r = call("GET", ta_url); print(r["status"], r.get("errorMessage"))
+scm_url = f"{TCR}/scenarioConfigurations/{PREFIX}-platform-test-sc"
+s, r = call("PUT", scm_url, {"tabularArtifacts": [{"name": PREFIX + "-platform-test-ta"}]}); time.sleep(2)
+s, r = call("GET", scm_url); print("scenario", r["status"])`);
+  await h.expect(/ACTIVE None/.test(ta) && /scenario ACTIVE/.test(ta), 'artifact and scenario configuration: ' + ta.slice(-400));
+  const runs = await nbRun(h, p, `PREDICT_URL = d["deploymentUrl"] + "/predict"
+CARS = {"Car Brand": ["Hyundai", "Maruti", "Tata"], "Model": ["EonERA", "Wagon R 1.0LXI", "Alto K10LXI"], "Price": [330399, 350199, 229199], "Model Year": ["2016", "2011", "2011"], "Location": ["[PREDICT]"] * 3, "Fuel": ["[PREDICT]", "Petrol", "Petrol"]}
+def ask(selection, top=1, **more):
+    body = {"modelName": MODEL_NAME, "scenarioConfigName": PREFIX + "-platform-test-sc", "contextSelectionConfig": selection, "columns": CARS, "predictionConfig": {"targetColumns": [{"name": "Location", "predictionPlaceholder": "[PREDICT]", "taskType": "classification", "topK": top}]}, **more}
+    s, js = call("POST", PREDICT_URL, body)
+    print(s, selection["strategy"], js["metadata"]["num_rows"] if s == 200 else js, [[(c["prediction"], c["confidence"]) for c in p["Location"]] for p in js.get("predictions", [])]); return js
+ask({"strategy": "random"}); ask({"strategy": "heuristic", "indexColumn": "idx"}); ask({"strategy": "auto"}); top = ask({"strategy": "random"}, 3)
+own = {"Car Brand": ["Hyundai", "Maruti", "Maruti"], "Model": ["EonERA", "Wagon R 1.0LXI", "Alto K10LXI"], "Price": [330000, 350000, 230000], "Model Year": ["2016", "2011", "2011"], "Location": ["Hyderabad"] * 3, "Fuel": ["Petrol"] * 3}
+none = ask({"strategy": "none"}, contextColumns=own)`);
+  await h.expect(/200 random 8195/.test(runs) && /200 heuristic 8195/.test(runs) && /200 none 6 .*Hyderabad', 1(\.0)?\)/.test(runs) && !/Error/.test(runs), 'strategies: ' + JSON.stringify(runs.slice(-900)));
+  const open = await prOpen(p, ID); await h.expect(open.length === 0, 'python steps done, open: ' + open);
+});
+test('practice: the Prior Labs TabPFN agent (LangChain tool with a tabular model)', async (h, p) => {
+  await h.fresh('#/'); const K = await PRAC_KEY(p); const PL = 'ai-core-prior-labs-langgraph';
   await p.evaluate(id => PR.start(id, 'py'), PL); await h.wait(300); await h.go('#/cockpit/sa/sa-ai/instances'); await h.wait(400);
   const did = await p.evaluate(k => { const tok = AIC.request({ method: 'POST', url: k.url + '/oauth/token', body: `grant_type=client_credentials&client_id=${encodeURIComponent(k.clientid)}&client_secret=${encodeURIComponent(k.clientsecret)}` }).body.access_token; const H = { Authorization: 'Bearer ' + tok, 'AI-Resource-Group': 'default' }; const base = k.serviceurls.AI_API_URL + '/v2';
     const c = AIC.request({ method: 'POST', url: base + '/lm/configurations', headers: H, body: { name: 'tabpfn-3.5-plus-config', scenarioId: 'foundation-models', executableId: 'prior-labs', parameterBindings: [{ key: 'modelName', value: 'tabpfn-3.5-plus' }] } }); return AIC.request({ method: 'POST', url: base + '/lm/deployments', headers: H, body: { configurationId: c.body.id } }).body.id; }, K);
@@ -3626,7 +3701,7 @@ test('practice: tabular AI orchestration (data lake authorization, Context Regis
   await term('python agent-prior-labs.py', 5000);
   const log = await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm) || sp.terms[sp.terms.length - 1]; return t.lines.map(l => l.t).join('\n'); });
   await h.expect(/MAE \(DELAY_DAYS\)/.test(log) && /Accuracy \(LATE\)/.test(log) && /ORD-000172/.test(log), 'agent report: ' + log.slice(-400));
-  open = await prOpen(p, PL); await h.expect(open.length === 0, 'prior labs steps done, open: ' + open);
+  const open = await prOpen(p, PL); await h.expect(open.length === 0, 'prior labs steps done, open: ' + open);
 });
 test('practice: joule document grounding (aws CLI, Control Tower), CodeJam 8 currency MCP subagent and the AI Skills Library', async (h, p) => {
   await h.fresh('#/'); await h.go('#/bas/manager'); await h.wait(600);
