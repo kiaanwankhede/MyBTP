@@ -116,7 +116,9 @@
   /* ---------- outputs of Extraction and Extraction Result nodes ---------- */
   function simple(d) {
     const s = DAW.schema(d.schema); const v = DAW.ver(s, d.ver); const res = d.res || { vals: {}, tabs: {} };
-    const rec = list => { const o = {}; list.forEach(e => { if (e.kind === 'field') o[e.name] = res.vals[e.id] ? res.vals[e.id].v : null; else if (e.kind === 'group') o[e.name] = rec(e.children); else o[e.name] = (res.tabs[e.id] || []).map(r => { const x = {}; e.children.filter(c => c.kind === 'field').forEach(f => { x[f.name] = r.cells[f.id] ? r.cells[f.id].v : null; }); return x; }); }); return o; };
+    // numbers as numbers, dates as YYYY-MM-DD, an empty field as null
+    const val = (f, x) => (!x || x.v === '' || x.v == null ? null : f.type === 'number' && !isNaN(+x.v) ? +x.v : x.v);
+    const rec = list => { const o = {}; list.forEach(e => { if (e.kind === 'field') o[e.name] = val(e, res.vals[e.id]); else if (e.kind === 'group') o[e.name] = rec(e.children); else o[e.name] = (res.tabs[e.id] || []).map(r => { const x = {}; e.children.filter(c => c.kind === 'field').forEach(f => { x[f.name] = val(f, r.cells[f.id]); }); return x; }); }); return o; };
     return v ? rec(v.entities) : {};
   }
   function fetchValue(d, path) {
@@ -210,14 +212,17 @@
       const c = DAW.ws().channels.find(x => x.id === n.cfg.ch); if (!c) throw new Error('Channel not found'); st.in.Channel = c.name;
       if (c.status !== 'Active') throw new Error(`Channel not found or inactive: ${c.name}`);
       const suffix = X.tmpl(n.cfg.suffix || '', ctx.env()); if (/[<>\\^`|]/.test(suffix)) throw new Error('Characters not permitted in URL suffix');
-      const url = c.url.replace(/\/$/, '') + suffix; st.in.URL = url; st.in['HTTP Method'] = n.cfg.method || 'GET';
-      let body = null; if ((n.cfg.method || 'GET') === 'POST') { const txt = X.tmpl(n.cfg.payload || '', ctx.env()); try { body = txt ? JSON.parse(txt) : {}; } catch (e) { throw new Error('Invalid JSON in payload data: ' + e.message); } st.in.Payload = brief(body); }
+      const live = DAW.channelLive(c); const d = ((DAI.access().sa || {}).dests || []).find(x => x.name === c.dest); const url = String((d || c).url || '').replace(/\/$/, '') + suffix; st.in.URL = url; const method = st.in['HTTP Method'] = n.cfg.method || 'GET';
+      let body = null; if (method === 'POST') { const txt = X.tmpl(n.cfg.payload || '', ctx.env()); try { body = txt ? JSON.parse(txt) : {}; } catch (e) { throw new Error('Invalid JSON in payload data: ' + e.message); } st.in.Payload = brief(body); }
       await sleep(ctx.fast ? 0 : 500);
-      // the made-up target system answers like a typical REST service
-      const code = /notfound|missing/i.test(url) ? 404 : 200;
-      const resp = code === 404 ? { error: { code: 'NOT_FOUND', message: 'No record found' } } : (n.cfg.method || 'GET') === 'POST' ? Object.assign({ id: String(10000 + Math.floor(Math.random() * 89999)), received: true, timestamp: now() }, body && body.documentId ? { documentId: body.documentId } : {}) : { id: String(10000 + Math.floor(Math.random() * 89999)), exists: true, data: [{ name: 'Item A' }, { name: 'Item B' }], timestamp: now() };
+      const real = live ? await DAW.channelCall(c, method, suffix, body === null ? undefined : body) : null;
+      const log = (code, msg) => DAW.channelHistory(c, { ev: `External Call (${method})`, doc: ctx.exec.docId || '', docName: `Workflow ${ctx.wf.name}`, code, msg });
+      if (real && real.err) { log(real.code, real.err); throw new Error(real.err); }
+      // a made-up target system answers like a typical REST service
+      const code = real ? real.code : /notfound|missing/i.test(url) ? 404 : 200;
+      const resp = real ? (real.json !== undefined ? real.json : real.text) : code === 404 ? { error: { code: 'NOT_FOUND', message: 'No record found' } } : method === 'POST' ? Object.assign({ id: String(10000 + Math.floor(Math.random() * 89999)), received: true, timestamp: now() }, body && body.documentId ? { documentId: body.documentId } : {}) : { id: String(10000 + Math.floor(Math.random() * 89999)), exists: true, data: [{ name: 'Item A' }, { name: 'Item B' }], timestamp: now() };
       st.out['Status Code'] = code; st.out.Response = brief(resp);
-      (c.hist = c.hist || []).unshift({ at: now(), ev: `External Call (${n.cfg.method || 'GET'})`, doc: '', docName: `Workflow ${ctx.wf.name}`, code, msg: code < 300 ? 'OK' : 'Not Found' });
+      log(code, code < 300 ? 'OK' : real ? DAW.whyNot(real) : 'Not Found');
       const okCodes = (n.cfg.codes || '2xx').split(',').map(x => x.trim()).filter(Boolean);
       if (!okCodes.some(p => new RegExp('^' + p.replace(/x/gi, '\\d') + '$').test(String(code)))) throw new Error(`Status code mismatch: the external system returned ${code}; expected ${okCodes.join(',')}`);
       ctx.out[n.ident] = { getStatusCode: () => code, getResponseJson: () => J(resp) };

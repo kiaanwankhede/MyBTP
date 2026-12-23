@@ -188,7 +188,7 @@
       body = `<section class="daw-card"><div class="daw-ctb"><h3>Execution History (${h.length})</h3><span class="grow"></span><ui5-input id="dawChHq" placeholder="Search" value="${esc(U.chHq || '')}" show-clear-icon><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>
         <div class="daw-tw"><table class="daw-tbl"><thead><tr>${c.dir === 'Inbound' ? '<th>Started On</th><th>Status</th><th>Emails Fetched</th><th>Documents Created</th><th>Message</th>' : '<th>Sent On</th><th>Event</th><th>Document</th><th>Status</th><th>Response</th>'}</tr></thead><tbody>
         ${h.map(x => c.dir === 'Inbound' ? `<tr><td>${fmtD(x.at)}</td><td>${x.ok ? '<span class="daw-st ok">Success</span>' : '<span class="daw-st err">Error</span>'}</td><td>${x.mails}</td><td>${(x.docs || []).map(id => { const d = DAW.doc(id); return d ? `<a href="${H('documents', d.id)}">${esc(d.name)}</a>` : ''; }).join('<br>') || (x.execs || []).map(id => `<a href="${H('workflows', 'executions', id)}">Execution ${esc(id.slice(-6))}</a>`).join('<br>') || '0'}</td><td>${esc(x.msg || '')}</td></tr>`
-          : `<tr><td>${fmtD(x.at)}</td><td>${esc(x.ev)}</td><td>${DAW.doc(x.doc) ? `<a href="${H('documents', x.doc)}">${esc(DAW.doc(x.doc).name)}</a>` : esc(x.docName || '')}</td><td>${x.code < 300 ? '<span class="daw-st ok">Delivered</span>' : '<span class="daw-st err">Failed</span>'}</td><td>${x.code} ${esc(x.msg || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="daw-nodata">No executions yet</td></tr>'}</tbody></table></div></section>`;
+          : `<tr><td>${fmtD(x.at)}</td><td>${esc(x.ev)}</td><td>${DAW.doc(x.doc) ? `<a href="${H('documents', x.doc)}">${esc(DAW.doc(x.doc).name)}</a>` : esc(x.docName || '')}</td><td>${x.code >= 200 && x.code < 300 ? '<span class="daw-st ok">Delivered</span>' : '<span class="daw-st err">Failed</span>'}</td><td>${x.code || ''} ${esc(x.msg || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="daw-nodata">No executions yet</td></tr>'}</tbody></table></div></section>`;
     }
     const sim = c.dir === 'Inbound' && c.status === 'Active' ? learn(`An active inbound channel fetches up to 100 unread mails from <b>${esc(c.folder)}</b> every ${c.interval} minutes. For learning you can send a made-up email to the folder now: <a id="dawChSim" data-cb="${cb(() => simulateMail(c))}">send a test email with an invoice attached</a>.`, 'guess') : '';
     return { title: c.name, html: `<div class="daw-obj"><div class="daw-oh"><div class="daw-ohr"><div class="daw-oht"><div class="daw-crumb"><a href="${H('channels')}">Channels</a> /</div><h1>${esc(c.name)} ${prot}</h1></div><div class="daw-oha">${acts.join('')}</div></div>
@@ -236,25 +236,70 @@
     return ch;
   };
 
+  /* ---------- outbound: the request itself ---------- */
+  // Address and logon of an outbound channel stand in its SAP BTP destination. If an app in Cloud Foundry or a practice system of this site has that
+  // address, the request really goes there. Every other address stands for a made-up target system that accepts everything
+  const hostOf = u => { try { return new URL(u).host; } catch (e) { return ''; } };
+  const destOf = c => dests().find(d => d.name === c.dest);
+  DAW.channelLive = c => { const h = hostOf((destOf(c) || c).url); return /\.cfapps\./.test(h) || !!(AIC.extHost && AIC.extHost(h)); };
+  // One request through the channel: { code, json, text }, or { code: 0, err } when it was not sent. A target system has to protect itself against
+  // cross-site request forgery, so a POST needs a token first: from HEAD <channel>/csrf-token, or from the target itself when it knows such tokens
+  DAW.channelCall = async (c, method, suffix, body) => {
+    const d = destOf(c); if (!d) return { code: 0, err: `The destination ${c.dest} of the channel ${c.name} does not exist in the subaccount.` };
+    const ask = async (m, path, b, h) => {
+      const host = hostOf(d.url); if (/\.cfapps\./.test(host) && !DST.app(d) && !(AIC.extHost && AIC.extHost(host))) return { status: 404, headers: {}, body: `404 Not Found: Requested route ('${host}') does not exist.` };
+      return DST.send(sa(), d, '', m, path, b, h);
+    };
+    const head = (r, n) => { const k = Object.keys(r.headers || {}).find(x => x.toLowerCase() === n); return k ? String(r.headers[k]) : ''; }; const h = {};
+    if (method !== 'GET') {
+      const fetch = { 'x-csrf-token': 'Fetch' }; const first = await ask('HEAD', '/csrf-token', undefined, fetch); if (!first.status) return { code: 0, err: first.error };
+      let t = first; if (first.status !== 200 || !head(first, 'x-csrf-token')) t = await ask('HEAD', suffix, undefined, fetch);
+      if (!head(t, 'x-csrf-token')) return { code: 0, csrf: first.status, err: `The target system gave no CSRF token, so nothing was sent. HEAD ${String(d.url).replace(/\/+$/, '')}/csrf-token answered ${first.status}${first.status === 200 ? ' without the header x-csrf-token' : ''}.` };
+      h['x-csrf-token'] = head(t, 'x-csrf-token'); const jar = head(t, 'set-cookie'); if (jar) h.cookie = jar.split(',').map(x => x.split(';')[0].trim()).join('; ');
+    }
+    const r = await ask(method, suffix, body, h); if (!r.status) return { code: 0, err: r.error };
+    let json = r.body; if (typeof json === 'string') { try { json = JSON.parse(json); } catch (e) { json = undefined; } }
+    return { code: r.status, json, text: typeof r.body === 'string' ? r.body : JSON.stringify(r.body) };
+  };
+  // the reason in an error answer: { error: { message } } of OData, or plain text
+  DAW.whyNot = r => { const e = r.json && r.json.error; return String(r.err || (e && (e.message && e.message.value || e.message)) || (typeof e === 'string' ? e : '') || (r.json ? '' : r.text) || '').slice(0, 300); };
+  const history = (c, e) => { c.hist = c.hist || []; c.hist.unshift(Object.assign({ at: now() }, e)); if (c.hist.length > 200) c.hist.length = 200; };
+  DAW.channelHistory = history;
+
   /* ---------- outbound: notifications and extensions ---------- */
-  const send = (ch, ev, d) => {
+  // the payload has the keys of SAP's example. The extraction results are a text in the notation {name=value, ...}, not JSON
+  function notice(d, from) {
+    const s = DAW.schema(d.schema); const v = DAW.ver(s, d.ver); const types = {}; DAW.walk(v ? v.entities : [], e => { types[e.id] = e; });
+    const one = ({ fid, x, li }) => { const f = types[fid] || {}; const n = f.type === 'number'; const t = f.type === 'date'; return `{name=${f.name}, type=Field, dataType=${n ? 'Number' : t ? 'Date' : 'String'}, occurrence=${(li || 0) + 1}, confidence=${(+x.c).toFixed(4)}, stringValue=${n || t ? null : x.v}, numberValue=${n ? x.v : null}, dateValue=${t && x.v ? '[' + String(x.v).split('-').map(Number).join(', ') + ']' : null}}`; };
+    return Object.assign({ NotificationTargetStatus: d.status, AdditionalInfo: JSON.stringify({ sourceStatus: from, schemaVersion: d.ver, schemaName: s ? s.name : '', schemaId: d.schema, schemaVersionId: `${d.schema}_v${d.ver}` }) },
+      v && v.out.results ? { DocumentResult: `{ID=${d.id}, schemaName=${s.name}, schema_ID=${s.id}, versions=[{entities=[${DAW.allCells(d.res || { vals: {}, tabs: {} }).map(one).join(', ')}]}]}` } : {}, { NotificationObjectType: 'DOCUMENT', NotificationType: 'I', NotificationObjectId: d.id });
+  }
+  // back(answer) is called when the target system has answered
+  const send = (ch, ev, d, from, back) => {
     const c = DAW.ws().channels.find(x => x.id === ch); if (!c) return;
-    const ok = c.status === 'Active'; const entry = { at: now(), ev, doc: d.id, docName: d.name, code: ok ? (c.mode === 'Synchronous' ? 200 : 202) : 0, msg: ok ? (c.mode === 'Synchronous' ? 'OK' : 'Accepted') : 'Not sent: the channel is inactive' };
-    if (!ok) entry.code = 503; c.hist = c.hist || []; c.hist.unshift(entry); if (c.hist.length > 200) c.hist.length = 200;
-    d.msgs = d.msgs || []; d.msgs.unshift({ at: now(), type: ok ? 'Information' : 'Warning', msg: ok ? `${ev} sent to the outbound channel ${c.name}.` : `${ev} not sent: the outbound channel ${c.name} is inactive.`, code: ok ? 'OUTBOUND_SENT' : 'OUTBOUND_INACTIVE', by: 'SAP Document AI' });
+    const note = (code, msg, ok, text, k) => { history(c, { ev, doc: d.id, docName: d.name, code, msg }); d.msgs = d.msgs || []; d.msgs.unshift({ at: now(), type: ok ? 'Information' : 'Warning', msg: text, code: k, by: 'SAP Document AI' }); };
+    if (c.status !== 'Active') { note(503, 'Not sent: the channel is inactive', false, `${ev} not sent: the outbound channel ${c.name} is inactive.`, 'OUTBOUND_INACTIVE'); return c; }
+    const sent = `${ev} sent to the outbound channel ${c.name}.`;
+    if (!DAW.channelLive(c)) { note(c.mode === 'Synchronous' ? 200 : 202, c.mode === 'Synchronous' ? 'OK' : 'Accepted', true, sent, 'OUTBOUND_SENT'); return c; }
+    DAW.channelCall(c, 'POST', '', notice(d, from || 'inProgress')).then(r => {
+      const ok = r.code >= 200 && r.code < 300; const why = ok ? '' : DAW.whyNot(r); note(r.code, ok ? 'OK' : why, ok, ok ? sent : `${ev} not delivered to the outbound channel ${c.name}: ${r.code || ''} ${why}`.trim(), ok ? 'OUTBOUND_SENT' : 'OUTBOUND_FAILED');
+      if (back) back(r, c); DAW.ui.wfDirty = true; save();
+    });
     return c;
   };
+  // a target system that answers at once (response mode Synchronous) can set the status of the document in the same answer
+  DAW.targetStatus = (c, r) => (c.mode === 'Synchronous' && r.json && ['reviewNeeded', 'confirmed', 'failed'].includes(r.json.documentTargetStatus) ? r.json.documentTargetStatus : '');
   const prevNotify = DAW.notify;
   DAW.notify = d => {
     if (prevNotify) prevNotify(d);
     const s = DAW.schema(d.schema); const v = s && DAW.ver(s, d.ver); if (!v || !v.out) return;
-    const label = DAW.stText(d.status); if (d._lastNotified === d.status) return; d._lastNotified = d.status;
-    v.out.notifs.filter(n => n.st.includes(label)).forEach(n => send(n.ch, 'Notification: ' + label, d));
+    const label = DAW.stText(d.status); const from = d._lastNotified; if (from === d.status) return; d._lastNotified = d.status;
+    v.out.notifs.filter(n => n.st.includes(label)).forEach(n => send(n.ch, 'Notification: ' + label, d, from));
   };
   const prevAfter = DAW.afterExtraction;
   DAW.afterExtraction = (d, v) => {
     if (prevAfter) prevAfter(d, v);
-    (v.out.exts || []).filter(x => x.type === 'After Prediction' && x.target === 'Channel').forEach(x => { const c = send(x.ref, 'Extension: After Prediction', d); if (c && c.status === 'Active' && c.mode === 'Synchronous') { /* the target system may set documentTargetStatus in the response */ } });
+    (v.out.exts || []).filter(x => x.type === 'After Prediction' && x.target === 'Channel').forEach(x => send(x.ref, 'Extension: After Prediction', d, 'inProgress', (r, c) => { const x2 = DAW.doc(d.id); const to = DAW.targetStatus(c, r); if (x2 && to) { x2.status = to; x2.changed = now(); if (DAW.notify) DAW.notify(x2); } }));
   };
   DAW.channelSend = send;
 

@@ -322,7 +322,7 @@
     let left = extRun(d, v, 'After Prediction', 'afterPrediction', (ex, wf) => {
       const x = DAW.doc(d.id); if (!x) return; left--; x.extWait = Math.max(0, (x.extWait || 1) - 1); if (!x.extWait) { delete x.extWait; delete x.flowAt; delete x.flowVal; }
       if (ex.status !== 'Completed') { x.status = 'failed'; x.msgs.unshift({ at: now(), type: 'Error', msg: `The extension workflow ${wf.name} failed: ${ex.error}`, code: 'EXTENSION_FAILED', by: 'SAP Document AI' }); }
-      else if (left <= 0 && x.status === 'inProgress') x.status = before === 'confirmed' ? 'confirmed' : 'reviewNeeded';
+      else if (left <= 0 && x.status === 'inProgress') x.status = before;
       x.changed = now(); if (DAW.notify) DAW.notify(x); save(); DAW.ui.wfDirty = true;
     });
     if (!left) d.status = before; else d.extWait = left;
@@ -339,7 +339,7 @@
       else if (left <= 0 && x.status === 'readyForPosting') x.status = 'confirmed';
       x.changed = now(); if (DAW.notify) DAW.notify(x); save(); DAW.ui.wfDirty = true;
     });
-    (v.out.exts || []).filter(x => x.type === 'Validation' && x.target === 'Channel').forEach(x => { const c = DAW.channelSend && DAW.channelSend(x.ref, 'Extension: Validation', d); if (c && c.status === 'Active') { left++; d.valAt = Date.now() + (c.mode === 'Synchronous' ? 1500 : 4000); } });
+    (v.out.exts || []).filter(x => x.type === 'Validation' && x.target === 'Channel').forEach(x => { const c = DAW.channelSend && DAW.channelSend(x.ref, 'Extension: Validation', d, 'reviewNeeded', (r, c2) => { const x2 = DAW.doc(d.id); if (!x2 || !x2.valAt) return; const to = DAW.targetStatus(c2, r); if (to) { delete x2.valAt; x2.status = to; x2.changed = now(); if (DAW.notify) DAW.notify(x2); } else if (!(r.code >= 200 && r.code < 300)) delete x2.valAt; }); if (c && c.status === 'Active') { left++; d.valAt = Date.now() + (c.mode === 'Synchronous' ? 1500 : 4000); } });
   };
   const prevTick = DAW.tickMore;
   DAW.tickMore = () => {

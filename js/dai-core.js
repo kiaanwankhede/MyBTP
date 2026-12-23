@@ -70,7 +70,8 @@
     try { return fn(DAI.store()); } finally { [D.sa, D.inst, D.client] = was; }
   };
   DAI.store = () => {
-    const D = S.dai; const k = D.inst + '|' + D.client;
+    // the practice engine and the timer can ask before anyone has opened Document AI: then the instance is chosen first
+    const D = S.dai; if (!D.inst) DAI.access(); const k = D.inst + '|' + D.client;
     if (!D.data[k]) { D.data[k] = { docs: [], schemas: [], templates: [], seq: 1 }; if (D.client === 'default' && DAI.clients().some(c => c.id === 'default')) seedDocs(D.data[k]); }
     return D.data[k];
   };
