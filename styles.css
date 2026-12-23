@@ -2687,7 +2687,11 @@ ui5-icon.jw-big{width:2.75rem;height:2.75rem;color:#5d36ff}
 .jw-env{border:1px solid #d9dde2;border-radius:.5rem;padding:.6rem .75rem;background:#f5f6f7;cursor:pointer}.jw-env.sel{box-shadow:0 0 0 1px #556b82}.jw-env p{margin:.5rem 0 0}
 @media (max-width:1100px){.jw-tiles{grid-template-columns:repeat(2,minmax(10rem,14rem))}.jw-ib4{grid-template-columns:1fr 1fr}.jw-chat{width:17rem}.jw-list{width:16rem}}
 .jw textarea{border:0!important;box-shadow:none!important;background:transparent}
-.jw-st{min-width:0;flex-shrink:1}.jw-stl{overflow:hidden;text-overflow:ellipsis}
+.jw-st{min-width:0;flex-shrink:1}.jw-stl{overflow:hidden;text-overflow:ellipsis}.jw-dot{flex:none}
+/* little room (practice panel open): only the current phase shows its name, the lists get narrower */
+.jw-steps{container-type:inline-size}.jw-sh>*,.jw-lh>ui5-button{flex:none}.jw-sh>.grow{flex:1 1 0}.jw-sh>.jw-crumb{flex:0 1 auto;min-width:3.5rem}.jw-crumb b{min-width:0;overflow:hidden;text-overflow:ellipsis}.jw-lt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+@container (max-width:44rem){.jw-st:not(.sel) .jw-stl{display:none}.jw-st{flex:none}}
+@media (min-width:701px) and (max-width:1700px){body.pr-open .jw-list{width:14rem}body.pr-open .jw-chat{width:19rem}body.pr-open .jw-list:not(.jwg-list) .jw-lh{gap:0;padding-left:.75rem;padding-right:.6rem}body.pr-open .jw-sh{gap:.3rem;padding-left:.6rem;padding-right:.6rem}}
 .jw-sl{min-width:.5rem}
 .jw-n8ni{position:relative;height:300px}
 .jw-qo{align-self:flex-start}

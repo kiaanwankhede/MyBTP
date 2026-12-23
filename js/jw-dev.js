@@ -496,7 +496,7 @@ window.JW = window.JW || {};
 
   function stepper(s, cur) {
     const pendIdx = PSLUG.indexOf(s.pending || '');
-    return `<div class="jw-steps">${PH.map((p, i) => { const ok = s.phase >= i + 1; const busy = pendIdx === i; const sel = cur === i; return `${i ? '<span class="jw-sl"></span>' : ''}<a class="jw-st ${sel ? 'sel' : ''} ${ok ? 'ok' : busy ? 'busy' : 'todo'}" ${ok || busy ? `data-cb="${cb(() => { ui.view = ''; go(`${base}/develop/${s.id}/${PSLUG[i]}`); })}"` : ''}><span class="jw-dot"></span><span class="jw-stl">${p}</span></a>`; }).join('')}</div>`;
+    return `<div class="jw-steps">${PH.map((p, i) => { const ok = s.phase >= i + 1; const busy = pendIdx === i; const sel = cur === i; return `${i ? '<span class="jw-sl"></span>' : ''}<a class="jw-st ${sel ? 'sel' : ''} ${ok ? 'ok' : busy ? 'busy' : 'todo'}" title="${p}" ${ok || busy ? `data-cb="${cb(() => { ui.view = ''; go(`${base}/develop/${s.id}/${PSLUG[i]}`); })}"` : ''}><span class="jw-dot"></span><span class="jw-stl">${p}</span></a>`; }).join('')}</div>`;
   }
   function solHeader(s, ph) {
     const a = s.assets[at(s)] || s.assets[0];
