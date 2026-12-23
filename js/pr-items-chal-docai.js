@@ -91,11 +91,11 @@
     [D.sa, D.inst, D.client] = k; save(); return s;
   };
 
-  const table = (t, rows) => `<b>${t}</b><dl class="pr-fld">${rows.map(([n, type, d]) => `<dt>${esc(n)}</dt><dd>${[type === 'string' ? '' : type, d].filter(Boolean).map(esc).join('; ') || '&nbsp;'}</dd>`).join('')}</dl>`;
+  const table = (t, rows) => `<div class="pr-fh">${t}</div><dl class="pr-fld">${rows.map(([n, type, d]) => `<dt>${esc(n)}</dt><dd>${[type === 'string' ? '' : type, d].filter(Boolean).map(esc).join('; ') || '&nbsp;'}</dd>`).join('')}</dl>`;
   const UPL = `Schema ${m(SCH)}, document type ${m('Custom')}, no template.`;
   const EDIT = 'To change a description: <b>Deactivate</b> the schema, edit the field, <b>Activate</b> it and upload the page again.';
   PR.chal('chal-dai-schema', { area: 'docai', title: "D1 · One schema reads every supplier's certificate", level: 'Intermediate', mins: 75, book: note('SAP Document AI book: Concepts and document types', 'sap-document-ai-concepts-and-document-types'),
-    docs: [help('extraction-using-generative-ai-premium-edition-best-practices', 'best practices for generative AI'), help('list-of-values-data-type-premium-edition', 'list of values'), help('setup-types', 'setup types')], go: '#/practice',
+    docs: [help('extraction-using-generative-ai-premium-edition-best-practices', 'best practices for generative AI'), help('list-of-values-data-type-premium-edition', 'list of values'), help('setup-types', 'setup types')], go: '#/document-ai/documents',
     goal: 'Glue from Sheffield, oil from Duluth, aluminium from Solingen: every delivery comes with a quality certificate, and every supplier has a form of their own. The goods receipt app wants them all in one format. Build <b>one</b> schema that reads the three certificates completely, without a template and without a value typed by hand.',
     about: `The app finds the values by the names of the fields, so every letter counts:${table('Header fields', HEAD)}${table('Line item fields, one line item for each row of the table', LINE)}The app compares results with their limits. So the numbers in ${code('specification')} and ${code('result')} have a decimal point and no thousands separators: 12.5 and 10400.<br><br>The app team saved this list as a schema file without any description: ${link('PR_D1_FILE()', 'quality_certificate_contract.json')}. Import it, or add the fields yourself.`,
     use: [['Subaccount', `${m(L.aidev)}: its instance has the plan ${m('premium_edition')}, which extraction with generative AI needs`], ['SAP Document AI instance', `${m('doc-ai')} (already there)`], ['Service key', null], ['Client', m('default')], ['Open the app', `${m(L.aidev)} › Instances and Subscriptions › SAP Document AI › Go to Application`], ['Schema', `${m(SCH)}, document type ${m('Custom')}`], ['Certificates', FILES.map(sample).join('<br>')]],
@@ -106,7 +106,7 @@
         `<b>Activate</b> › Document › <b>+</b> › Document Type ${m('Custom')}, Schema ${m(SCH)}, add the three files › <b>Confirm</b>. Look at the results.`,
         `<b>Deactivate</b> the schema › <b>Edit</b> › Description:${pre(TEXT.schema)}`,
         `Pencil at ${code('batchNumber')} › Description:${pre(TEXT.batchNumber)}`, `${code('purchaseOrderNumber')}:${pre(TEXT.purchaseOrderNumber)}`, `${code('testDate')}:${pre(TEXT.testDate)}`, `${code('expiryDate')}:${pre(TEXT.expiryDate)}`,
-        `${code('decision')}:${pre(TEXT.decision)}and for its values:${DEC.map(v => `${code(v)}${pre(TEXT.lov[v])}`).join('')}`, `${code('specification')} (line item field):${pre(TEXT.specification)}The other fields are clear without a description.`,
+        `${code('decision')}:${pre(TEXT.decision)}and for its values:<br>${DEC.map(v => `${code(v)}${pre(TEXT.lov[v])}`).join('')}`, `${code('specification')} (line item field):${pre(TEXT.specification)}The other fields are clear without a description.`,
         `<b>Activate</b>, and upload the three files again. When something is still wrong, look at its <b>(i)</b>.`, 'Open each document, compare the values with the page › <b>Edit</b> › <b>Confirm</b>.')],
     steps: [
       { t: 'Three suppliers, three forms', d: `Download the certificates and open them: ${FILES.map(sample).join(', ')}. Look for the same three things on each page. Which number is our purchase order? What is the batch called? May we use the goods?`, ok: x => FILES.every(f => x.did('dai-sample', e => e.file === f)), live: x => FILES.map((f, i) => [x.did('dai-sample', e => e.file === f), `${WHO[i]}: ${f}`]) },

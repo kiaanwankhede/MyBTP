@@ -1534,6 +1534,14 @@ async function daiUpload(h, p, files) {
   const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator('#daiUpAdd').click()]);
   await fc.setFiles(files.map(n => ({ name: n, mimeType: 'application/octet-stream', buffer: Buffer.from(n.endsWith('.exe') ? 'MZ' : '%PDF-1.4 test') }))); await h.wait(400);
 }
+// the real pages of the practice documents, as files: [name of the sample, other name of the file]
+async function daiFiles(h, p, files, type = 'custom') {
+  const made = await p.evaluate(async ([fs, type]) => { const out = []; for (const [n, as] of fs) { const u = new Uint8Array(await DAI.pdf(Object.assign(DAI.genDoc(type, n), { name: n })).arrayBuffer()); let s = ''; u.forEach(c => { s += String.fromCharCode(c); }); out.push([as || n, btoa(s)]); } return out; }, [files.map(f => [].concat(f)), type]);
+  const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator('#daiUpAdd').click()]);
+  await fc.setFiles(made.map(([name, b]) => ({ name, mimeType: 'application/pdf', buffer: Buffer.from(b, 'base64') }))); await h.wait(400);
+}
+// extraction takes a few seconds: finish it now
+const daiRead = async (h, p) => { await p.evaluate(() => { DAI.store().docs.forEach(d => { if (d.status === 'PENDING') d.readyAt = 0; }); DAI.tick(); save(); render(); }); await h.wait(400); };
 async function daiSelect(p, id, text) { await p.locator('#' + id).click(); await p.waitForTimeout(300); await p.locator('ui5-option', { hasText: text }).filter({ visible: true }).first().click(); await p.waitForTimeout(400); }
 test('document ai: upload, extraction results, edit with a drawn box, confirm, downloads, delete', async (h, p) => {
   await h.fresh('#/document-ai'); await h.wait(800); await h.has('Documents ( 3 )'); await h.has('sample-invoice-1.pdf');
@@ -1557,6 +1565,8 @@ test('document ai: upload, extraction results, edit with a drawn box, confirm, d
   await h.expect(/within/.test(disc.value) && disc.box && disc.conf === 1, 'drawn value assigned to discount: ' + disc.value);
   const [dl] = await Promise.all([p.waitForEvent('download'), (async () => { await p.locator('#daiDlRes').click(); await h.wait(300); await h.menu('json'); })()]);
   await h.expect(/acme-invoice\.json$/.test(dl.suggestedFilename()), 'json download');
+  // instant learning is off until a configuration switches it on
+  await h.expect(!await p.evaluate(() => DAI.learns()), 'instant learning is off at first'); await p.evaluate(() => { DOXAPI.inst(S.dai.inst).config.tenant = { enableInstantLearning: 'true' }; save(); }); await h.expect(await p.evaluate(() => DAI.learns()), 'instant learning is on');
   await p.locator('#daiEdit').click(); await h.wait(400); await p.locator('#daiConfirm').click(); await h.wait(400); await h.has("You can't change the values after confirming them", 'dlg'); await h.ok('Confirm'); await h.wait(500);
   s = await h.state(); d = s.dai.data[k].docs.find(x => x.name === 'acme-invoice.pdf'); await h.expect(d.status === 'CONFIRMED' && d.res.header.filter(x => x.value).every(x => x.conf === 1), 'confirmed with confidence 1');
   await h.expect(s.dai.data[k].learn && Object.keys(s.dai.data[k].learn['sap-inv'] || {}).includes('discount'), 'instant learning remembered the corrected field');
@@ -4171,6 +4181,38 @@ test('joule studio: other solution types (agent skill, custom data fields, appli
   // an agent gets a workflow, a skill and fields of its own
   await k.create('Agent', 'Order Desk Agent', 'Please create an agent for the service desk. It looks up sales orders in SAP S/4HANA and says where the delivery is.', { quick: true }); await k.phase(5); const add = async (type, name, intent) => { await h.go(await p.evaluate(() => `#/joule-studio/develop/${S.js.solutions[0].id}/solution`)); await k.fast(); await h.wait(300); await p.locator('#jwActions').click(); await h.wait(250); await h.menu('Add to Solution'); await h.wait(400); await h.menu(type); await h.wait(400); await p.locator('#jwName input').fill(name); await p.locator('#jwIntent textarea').fill(intent); await p.locator('#jwOk').click(); await h.wait(500); await k.idle(); await h.wait(300); };
   await add('n8n Workflow', 'Late delivery alert', 'Each morning the workflow finds sales orders whose delivery is late and sends a mail to order.desk@example.com.'); await add('Agent Skill', 'Delivery promise', 'A skill that explains how to promise a delivery date: read the order, check the stock, add two working days, then answer with the date.'); await add('Custom Data Fields', 'Order fields', 'Add the fields delivery window and gift message to the sales order.'); const s = await k.sol(); await h.expect(s.parts.length === 3 && s.assets.some(a => /late-delivery-alert/.test(a.name)) && Object.keys(s.files).some(f => /delivery-promise.*SKILL\.md$/.test(f)), 'three additions: ' + s.assets.map(a => a.name)); const open = await p.evaluate(() => JWL.check(S.js.solutions[0]).filter(c => c.level === 'error').map(c => `${c.asset} ${c.node}: ${c.text}`).join('; ')); await h.expect(!open, 'the solution can be deployed: ' + open);
+});
+test('practice: challenge D1 one schema for the certificates of three suppliers (names only, descriptions, list of values, a renamed file, confirm)', async (h, p) => {
+  const k = chalKit(h, p); const id = 'chal-dai-schema'; const F = ['certificate-corvane.pdf', 'certificate-halden-creek.pdf', 'certificate-brennwald.pdf'];
+  const live = async i => { await p.evaluate(([id, i]) => { PR.P.items[id].openStep = i; PR.forceDraw(); }, [id, i]); await h.wait(250); return (await p.locator(`.pr-live[data-live="${i}"]`).innerText()).replace(/\n+/g, ' | '); };
+  const upload = async files => { await h.go('#/document-ai/documents/upload'); await h.wait(400); await daiSelect(p, 'daiUpType', 'Custom'); await daiSelect(p, 'daiUpSchema', 'quality_certificate_schema'); await daiFiles(h, p, files); await p.locator('#daiUpConfirm').click(); await h.wait(500); await daiRead(h, p); };
+  await h.fresh('#/practice/area/docai'); await h.has("D1 · One schema reads every supplier's certificate"); await k.start(id);
+  for (const f of F) { const [dl] = await Promise.all([p.waitForEvent('download'), k.link(id, 0, f)]); await h.expect(dl.suggestedFilename() === f, 'the certificate is downloaded: ' + dl.suggestedFilename()); }
+  await k.steps(id, '0', 'three certificates read');
+  // the contract as a file: names and data types without descriptions
+  await h.expect(/There is no schema quality_certificate_schema/.test(await live(1)), 'the panel says what is missing'); await p.evaluate(() => { go('#/document-ai/schemas'); }); await h.wait(500);
+  const json = await p.evaluate(() => JSON.stringify(DAI.schemaJson(PR.KD.contract())));
+  { const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator('#daiSchImport').click()]); const j = JSON.parse(json); await fc.setFiles([{ name: 'half.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(j).replace('"expiryDate"', '"expirationDate"')) }]); await h.wait(600); }
+  await h.expect(/expiryDate is missing \(header field\)/.test(await live(1)), 'a wrong field name is named: ' + await live(1)); await p.locator('#daiSchDelete').click(); await h.wait(300); await h.ok('Yes'); await h.wait(400);
+  { const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator('#daiSchImport').click()]); await fc.setFiles([{ name: 'quality_certificate_contract.json', mimeType: 'application/json', buffer: Buffer.from(json) }]); await h.wait(600); }
+  await k.steps(id, '0,1', 'the schema has all fields'); await p.locator('#daiSchAct').click(); await h.wait(400);
+  // the names alone: one certificate comes with another file name
+  await upload([F[0], [F[1], 'scan0042.pdf'], F[2]]); await h.has('scan0042.pdf'); await k.steps(id, '0,1,2', 'first draft');
+  await h.expect(/7 of 8 right \| testDate reads 2026-05-12/.test(await live(3)), 'British date misread: ' + await live(3)); { const t = await live(4); await h.expect(/4 of 8 right/.test(t) && /batchNumber reads ACM-5521/.test(t) && /purchaseOrderNumber reads HC-88213/.test(t) && /expiryDate reads 2028-11-30/.test(t) && /decision reads accepted/.test(t), 'the American traps: ' + t); }
+  // a value typed by hand is no solution
+  await p.locator('.dai-row', { hasText: F[0] }).click(); await h.wait(700); await p.locator('#daiEdit').click(); await h.wait(400); await p.locator('.dai-rr', { hasText: 'testDate' }).locator('input').fill('2026-12-05'); await h.wait(150); await p.locator('#daiSave').click(); await h.wait(400);
+  await h.expect(/testDate was typed by hand/.test(await live(3)), 'typed values do not count'); await k.steps(id, '0,1,2', 'still open');
+  // why this value: the words of the description and the texts of the page
+  await p.locator('.dai-rr', { hasText: 'purchaseOrderNumber' }).locator('.dai-wy').click(); await h.wait(400); await h.has('4500081152', 'dlg'); await p.keyboard.press('Escape'); await h.wait(250);
+  // one description in the field panel, the others in the same way
+  await h.go('#/document-ai/schemas'); await h.wait(400); await p.locator('.dai-tbl tr', { hasText: 'quality_certificate_schema' }).first().click(); await h.wait(500); await p.locator('#daiSchDeact').click(); await h.wait(400);
+  await p.locator('.dai-ft tr', { hasText: 'batchNumber' }).locator('ui5-button, button').first().click(); await h.wait(400); await p.locator('#daiF-desc textarea').fill(await p.evaluate(() => PR.KD.TEXT.batchNumber)); await p.locator('#daiFSave').click(); await h.wait(400);
+  await p.evaluate(() => { const T = PR.KD.TEXT; const s = DAI.store().schemas.find(x => x.name === PR.KD.SCH); s.desc = T.schema; const v = s.versions[0]; [...v.header, ...v.line].forEach(f => { if (T[f.name]) f.desc = T[f.name]; f.lov.forEach(x => { x.d = T.lov[x.v]; }); }); save(); render(); }); await h.wait(300); await p.locator('#daiSchAct').click(); await h.wait(400);
+  await h.expect(/read before the last change of the schema, upload it again/.test(await live(7)), 'old results do not count: ' + await live(7));
+  await upload(F); await k.steps(id, '0,1,2,3,4,5,6,7', 'all three pages right with the same texts');
+  for (const f of F) { await h.go('#/document-ai/documents'); await h.wait(350); await p.locator('.dai-row', { hasText: f }).first().click(); await h.wait(600); await p.locator('#daiEdit').click(); await h.wait(300); await p.locator('#daiConfirm').click(); await h.wait(300); await h.ok('Confirm'); await h.wait(350); }
+  await k.steps(id, '0,1,2,3,4,5,6,7,8', 'confirmed');
+  await h.expect(/too much water/.test(await k.ask(id, 9, '30418-B2')), 'answer to the wrong batch'); await k.ask(id, 9, 'EA7-2611-04'); await k.done(id);
 });
 test('practice: joule studio intent batch 4 (balance confirmations, budget variance, demand spike, supplier performance with SAP data)', async (h, p) => {
   await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
