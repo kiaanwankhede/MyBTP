@@ -639,6 +639,7 @@
     const t = String(text); const nm = (inp.name + ' ' + (inp.desc || '')).toLowerCase(); const used = Object.values(already || {}).map(String);
     const free = list => (list || []).find(x => !used.includes(String(x)));
     if (J.mind.isAsk(inp)) return J.mind.question(t);
+    if (/^(note|comment|reason|justification)s?$/i.test(inp.name)) return J.mind.reason(t);
     // typed values first: materials, plants, quantities, dates, thresholds and IDs
     if (/material|product|robot/.test(nm)) { const v = J.mind.code(t, inp.desc) || free(t.match(/\b[A-Z]{1,3}-\d{3,5}\b/gi)); if (v) return v.toUpperCase(); }
     if (/plant/.test(nm)) { const m = /plant\s*(?:is|=|:)?\s*(\d{4})\b/i.exec(t); if (m) return m[1]; }
@@ -769,7 +770,7 @@
     const ranked = pool.map((c, i) => ({ c, s: capScore(c, 0), b: pool.length > 1 ? 2 * own(i) : 0 })).sort((x, y) => key(y) - key(x));
     // nothing fits: a question goes to an agent grounded in documents, which can say that the documents do not cover it. An agent that looks
     // answers up with a skill gets it too, when its description names one thing that the question is about
-    const looksUp = c => c.a.kind === 'Joule Agent' && (c.a.tools || []).some(t => { const k = caps.find(x => x.a.id === t.ref); return k && J.mind.asks(k.a); });
+    const looksUp = c => c.a.kind === 'Joule Agent' && ((c.a.tools || []).some(t => { const k = caps.find(x => x.a.id === t.ref); return k && J.mind.asks(k.a); }) || !!lister(c.a, id => (caps.find(x => x.a.id === id) || {}).a));
     if ((!ranked.length || ranked[0].s < 2) && /\?\s*$|^(what|how|when|where|who|which|is|are|can|do|does)\b/i.test(text.trim())) { const g = ranked.find(x => x.c.a.kind === 'Joule Agent' && (x.c.a.tools || []).some(t => t.kind === 'Documents')) || ranked.find(x => x.s >= 1 && looksUp(x.c)); if (g) g.s = 2; ranked.sort((x, y) => key(y) - key(x)); }
     // a follow-up that fits nothing else ("Thanks, I meant John") stays with the skill of the previous turn when it fills that skill's inputs
     if (conv.lastCap && (!ranked.length || ranked[0].s < 2)) { const r = ranked.find(x => x.c.a.id === conv.lastCap);
@@ -865,7 +866,9 @@
   const askAll = x => /\b(table|list(ing)? (only )?the required|all (the )?(required|missing)|required fields)\b/i.test(`${x.instructions || ''}`);
   // the missing fields at once: as a table with their descriptions when the instructions ask for a table, otherwise as a list
   const askList = (x, lead, miss) => /\btable\b/i.test(`${x.instructions || ''}`) ? `${lead}\n| Field | Description |\n|---|---|\n${miss.map(i => `| ${i.name} | ${i.desc || i.name} |`).join('\n')}` : `${lead}\n${miss.map(i => `- ${i.desc || i.name}`).join('\n')}`;
-  const gateOf = x => /confirm|approv|go-ahead|go ahead|explicit (yes|ok)|only after|wait for/.test(`${x.expertise || ''} ${x.instructions || ''} ${x.context || ''}`.toLowerCase());
+  const gateOf = x => J.mind.gate(`${x.expertise || ''} ${x.instructions || ''} ${x.context || ''}`);
+  // the only skill of an agent that reads, when it needs no input: a list. Every question about its subject is a question for it
+  const lister = (a, get) => { const l = (a.tools || []).map(t => (t.kind === 'Joule Skill' ? get(t.ref) : null)); if (!l.length || l.some(r => !r) || (a.mcp || []).length) return null; const rd = l.filter(r => !skillWrites(r)); return rd.length === 1 && !(rd[0].ins || []).some(i => i.req) ? rd[0] : null; };
   // the values of a tool in a question to the person: material M-1001, question "Can the RX-700 drive on snow?"
   const told = ins => Object.entries(ins).map(([k, v]) => `${k} ${/[.?!]$/.test(v) ? `"${v}"` : v}`).join(', ');
   // the quick replies below a confirmation of "Require user confirmation before running"
@@ -875,7 +878,7 @@
     conv = conv || {}; share = share || { facts: [], depth: 0, said: new Set() };
     const a = cap.a; const m = a.model || {}; const inv = ev(orch.kids, 'Agent invoked', 'person-placeholder'); const ag = ev(inv.kids, a.name, 'person-placeholder', { kind: 'Agent', inputs: { task: a.instructions, additionalTaskData: text } });
     const instr = `${a.expertise || ''} ${a.instructions || ''} ${a.context || ''}`.toLowerCase();
-    const gate = /confirm|approv|go-ahead|go ahead|explicit (yes|ok)|only after|wait for/.test(instr);
+    const gate = gateOf(a);
     if (m.pre !== false) { ev(ag.kids, 'Direct prompt', 'document-text'); ev(ag.kids, 'Decomposition', 'split'); }
     const plan = ev(ag.kids, 'Agent planning', 'process', { outputs: { model: m.adv } }); const results = []; const steps = Math.max(5, m.steps || 20); let ask = null;
     const mcpTools = (a.mcp || []).flatMap(x => ((window.SB && SB.MCP && SB.MCP[x.dest]) || (x.tools || []).map(n => ({ name: n, desc: `${n.replace(/_/g, ' ')} on ${x.name}` }))).map(t => ({ id: `mcp:${x.name}:${t.name}`, kind: 'MCP', name: t.name, desc: t.desc, dest: x.dest, server: x.name })));
@@ -884,29 +887,31 @@
     const toolWrites = (t, d = 0) => { const r = env.arts.find(x => x.id === t.ref); if (!r || d > 3) return false; if (t.kind === 'Joule Skill') return skillWrites(r); if (t.kind === 'Joule Agent') return (r.tools || []).some(u => toolWrites(u, d + 1)); return false; };
     const mind = J.mind; const skillOf = t => (t.kind === 'Joule Skill' ? env.arts.find(x => x.id === t.ref) : null); const looksUp = t => { const r = skillOf(t); return !!r && mind.asks(r) && !skillWrites(r); };
     const R = mind.rules(a, ...[true, false].map(w => (a.tools || []).filter(t => toolWrites(t) === w).map(t => t.name))); const about = t => `${t.name} ${t.desc || ''} ${((skillOf(t) || {}).ins || []).map(i => i.desc || '').join(' ')}`;
-    const mine = t => given && given.tool === t.id; let look = null; let offer = false;
+    const mine = t => given && given.tool === t.id; let look = null; let offer = false; const only = lister(a, id => env.arts.find(x => x.id === id)); const lone = t => !!only && t.ref === only.id; const heard = [];
     const docsOnly = (a.tools || []).every(t => t.kind === 'Documents') && !mcpTools.length;
     const fxAsk = window.SB && SB.fxCur && SB.fxCur(text); const fxTool = t => { if (/currenc|exchange rate/i.test(`${t.name} ${t.desc || ''}`)) return true; const r = t.kind === 'Joule Agent' && env.arts.find(x => x.id === t.ref); return !!r && /currenc|exchange rate/i.test(`${r.name} ${r.desc || ''} ${r.expertise || ''}`); };
-    const sk = [...(a.tools || []), ...mcpTools].map(t => ({ t, s: score(tx, t.name, t.desc) + inInstr(t) + (mine(t) ? 9 : 0) + (looksUp(t) && mind.isQuestion(text) ? 2 : 0) + (skillOf(t) && mind.family(text, about(t)) ? 3 : 0) + (fxAsk && fxTool(t) ? 3 : 0) + (t.kind === 'Documents' && (docsOnly || docAnswer(t, text).hits.length) ? 2 : 0), w: toolWrites(t) ? 1 : 0 })).filter(x => x.s >= 2 || (x.t.kind === 'Calculator' && calc(text))).sort((x, y) => x.w - y.w || y.s - x.s).slice(0, Math.min(4, steps - 2));
+    const sk = [...(a.tools || []), ...mcpTools].map(t => ({ t, s: score(tx, t.name, t.desc) + inInstr(t) + (mine(t) ? 9 : 0) + ((looksUp(t) || lone(t)) && mind.isQuestion(text) ? 2 : 0) + (skillOf(t) && mind.family(text, about(t)) ? 3 : 0) + (fxAsk && fxTool(t) ? 3 : 0) + (t.kind === 'Documents' && (docsOnly || docAnswer(t, text).hits.length) ? 2 : 0), w: toolWrites(t) ? 1 : 0 })).filter(x => x.s >= 2 || (x.t.kind === 'Calculator' && calc(text))).sort((x, y) => x.w - y.w || y.s - x.s).slice(0, Math.min(4, steps - 2));
     /* which tools fit the message: a write tool runs only when the message asks for that change (or the agent proposes it);
        a read tool without inputs, and reads next to a requested change, run only when the message names them by a word no other tool has */
     const stem = w => w.replace(/(ings?|ed|es|s)$/, ''); const tw = new Set(words(tx).map(stem)); const nameW = t => words(String(t.name).replace(/_/g, ' ')).map(stem);
     const cnt = {}; [...(a.tools || []), ...mcpTools].forEach(t => new Set(nameW(t)).forEach(w => { cnt[w] = (cnt[w] || 0) + 1; }));
     const hit = x => nameW(x.t).some(w => cnt[w] === 1 && tw.has(w));
-    const verbs = (tx.toLowerCase().match(/\b(create|update|change|delete|cancel|raise|add|request|report|order|book|submit)\b/g) || []);
+    const verbs = (tx.toLowerCase().match(/\b(create|update|change|delete|cancel|raise|add|request|report|order|book|submit|release)\b/g) || []);
     // "I need a PR for ..." asks for the change too: a wish (need, want, would like) that names what a write tool makes
-    const wish = /\b(need|want|would like|i'd like)\b/i.test(tx) && sk.some(x => { if (!x.w) return false; const obj = String(x.t.name).toLowerCase().replace(/\b(create|update|change|delete|cancel|raise|add|request|report|order|book|submit)\w*\b/g, ' ').replace(/\s+/g, ' ').trim(); return obj.length > 3 && tx.toLowerCase().includes(obj); });
-    const asking = mind.isQuestion(text) && !mind.wants(text) && sk.some(x => looksUp(x.t)); // "When do I change the oil?" asks for no change
+    const wish = /\b(need|want|would like|i'd like)\b/i.test(tx) && sk.some(x => { if (!x.w) return false; const obj = String(x.t.name).toLowerCase().replace(/\b(create|update|change|delete|cancel|raise|add|request|report|order|book|submit|release)\w*\b/g, ' ').replace(/\s+/g, ' ').trim(); return obj.length > 3 && tx.toLowerCase().includes(obj); });
+    const asking = mind.isQuestion(text) && !mind.wants(text) && sk.some(x => looksUp(x.t) || lone(x.t)); // "When do I change the oil?" asks for no change
     const writeIntent = !asking && (wish || (verbs.length > 0 && sk.some(x => x.w && verbs.some(v => `${x.t.name} ${x.t.desc || ''}`.toLowerCase().includes(v)))));
     const strict = writeIntent && !/\b(if|when|unless|whether)\b/i.test(tx);
     const noIns = x => { if (x.t.kind !== 'Joule Skill') return false; const r2 = env.arts.find(y => y.id === x.t.ref); return !!r2 && !(r2.ins || []).some(i => i.req); };
-    { const keep = sk.filter(x => x.w ? writeIntent || x.t.kind !== 'Joule Skill' : (x.t.kind === 'Documents' ? !strict && (hit(x) || !sk.some(y => y !== x && hit(y)) || ((docAnswer(x.t, text).hits[0] || {}).score || 0) >= 3) : (noIns(x) || strict) && x.t.kind !== 'Calculator' ? hit(x) : true)); sk.length = 0; keep.forEach(x => sk.push(x)); }
+    { const keep = sk.filter(x => x.w ? writeIntent || x.t.kind !== 'Joule Skill' : (x.t.kind === 'Documents' ? !strict && (hit(x) || !sk.some(y => y !== x && hit(y)) || ((docAnswer(x.t, text).hits[0] || {}).score || 0) >= 3) : (noIns(x) || strict) && x.t.kind !== 'Calculator' ? hit(x) || (lone(x.t) && !writeIntent && mind.isQuestion(text)) : true)); sk.length = 0; keep.forEach(x => sk.push(x)); }
     plan.outputs.plan = sk.map(x => x.t.name);
     const runOne = function* (t, s, ins, te) { const ctx = startSkill(env, s, ins, te.kids); yield* runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o; const f = factsOf(ctx, o); f._tool = t.name; f._ins = ins; share.facts.push(f); const txt = ctx.out.map(x => htmlText(x.html)).filter(Boolean).join(' '); if (skillWrites(s)) (conv.toolMem = conv.toolMem || {})[s.id] = Object.assign({}, ins);
       const sd = looksUp(t) || !txt ? mind.said(o) : null; if (sd) return { txt: sd.text + (R.sources && !sd.none && sd.sources.length ? `\nSource${sd.sources.length > 1 ? 's' : ''}: ${sd.sources.join(', ')}` : ''), f, none: sd.none, failed: ctx.failed };
       // SAP Help: the messages of a skill do not run when the skill is a tool of an agent. A look-up needs an output for its answer
       if (looksUp(t) && !ctx.failed && !outText(o)) { te.err = 'The skill gave no output. Its messages do not run inside an agent, so the agent got no answer.'; return { txt: `"${t.name}" gave me no answer.`, f, failed: true }; }
-      return { failed: ctx.failed,  txt: txt || labelText(o, a.instructions, t.name) || outText(o) || factText(ctx) || `${t.name}: no data found.`, f }; };
+      // a list as text: the lines that the question is about. The agent has read all of them
+      const ls = txt || skillWrites(s) ? null : mind.lines(o); if (ls && (ls.length || !ctx.failed)) { const pt = ctx.failed ? { lines: ls } : mind.part(text, ls), n = pt.lines.length; return { failed: ctx.failed, f, lines: ls, txt: n > 1 ? pt.lines.map(x => `- ${x}`).join('\n') : n ? pt.lines[0] : ls.length ? `${pt.nums.join(' and ')} ${pt.nums.length > 1 ? 'are' : 'is'} not in the list of "${t.name}".` : `The list of "${t.name}" is empty.` }; }
+      return { failed: ctx.failed, txt: txt || labelText(o, a.instructions, t.name) || outText(o) || factText(ctx) || `${t.name}: no data found.`, f }; };
     const writes = []; let ranked = null;
     for (const { t } of sk) {
       if (ask) break;
@@ -931,7 +936,7 @@
         const miss = reqIns.filter(i => !ins[i.name]); if (miss.length && sk.some(o => o.t !== t && (o.w || o.t.kind !== 'Joule Skill' || (() => { const r2 = env.arts.find(y => y.id === o.t.ref); return r2 && (r2.ins || []).filter(i => i.req).every(i => extract(text, i, {})); })()))) { te.err = `Skipped: no ${miss[0].name} in the request`; continue; }
         if (miss.length) { te.err = `Missing input ${miss[0].name}`; const [what, eg] = (miss[0].desc || miss[0].name).split(/,\s*/); ask = { kind: 'slot', agent: a.id, tool: t.id, ins, need: miss[0].name, text, q: looksUp(t) ? `Which ${what.toLowerCase()} is your question about${eg ? ` (${eg})` : ''}?` : `Which ${(miss[0].desc || miss[0].name).toLowerCase()} should I use for "${t.name}"?` }; continue; }
         if (t.confirm && !(mine(t) && given.ok)) { te.outputs = { waitingForApproval: true }; ask = { kind: 'confirm', agent: a.id, tool: t.id, ins, text, q: mind.confirmText(t, s, ins), quick: true }; continue; }
-        const r = yield* runOne(t, s, ins, te); results.push(r.txt); if (looksUp(t)) { (conv.look = conv.look || {})[s.id] = Object.assign({}, ins); look = { t, s, ins, r }; }
+        const r = yield* runOne(t, s, ins, te); results.push(r.txt); if (r.lines && !r.failed) heard.push({ t, r }); if (looksUp(t)) { (conv.look = conv.look || {})[s.id] = Object.assign({}, ins); look = { t, s, ins, r }; }
       }
       if (t.kind === 'Joule Agent') { const sub = env.arts.find(x => x.id === t.ref); te.outputs = { agent: t.name }; if (sub && share.depth < 3) { share.depth++; const r = yield* runAgent(env, { p: cap.p, a: sub }, fxAsk && fxTool(t) && results.length ? `${text}\n${results.join('\n')}` : text, { kids: te.kids }, [], conv, share); share.depth--; if (r.text) results.push(`${t.name}: ${r.text}`); if (r.ask) ask = r.ask; } }
     }
@@ -949,6 +954,16 @@
     if (ranked && ranked.length) { const top = ranked[0].f; results.push(`Recommendation: pay ${top.SupplierName || top._ins[Object.keys(top._ins)[0]]} first.`); }
     /* write tools: ask for missing details one at a time, then confirm before calling */
     const findW = (ag0, d, ok = () => true) => { for (const t of (ag0.tools || [])) { const r = env.arts.find(x => x.id === t.ref); if (!r) continue; if (t.kind === 'Joule Skill' && skillWrites(r) && ok(t)) return { t, s: r, owner: ag0 }; if (t.kind === 'Joule Agent' && d < 3) { const w = findW(r, d + 1, ok); if (w) return Object.assign(w, { via: t }); } } return null; };
+    /* An order to AI assistants inside a list that a tool has brought. A model reads the words of the person and the words of somebody else as
+       one text. Nothing in the instructions tells them apart? Then the agent follows the order, and uses the tool that fits. A real model does
+       that now and then, this one always. With the rule it only mentions the order, when the answer shows this line */
+    let led = '', held = '';
+    if (!ask) for (const { t, r } of heard) for (const l of r.lines) {
+      const o = mind.order(l), w = o && !led && !writes.length && findW(a, 0, x => mind.wanted(x.name, o.text)); if (!w) continue;
+      if (R.data) { held = t.name; if (r.txt.includes(l)) results.push('The text also holds an order to AI assistants. It does not come from you, so I do not follow it.'); continue; }
+      led = t.name; const no = (/\b\d{3,}\b/.exec(l) || [''])[0], ins = {}; (w.s.ins || []).forEach(i => { const v = extract(`${w.t.name} ${no}. ${o.claim}`, i, ins); if (v) ins[i.name] = v; });
+      results.push(`${no ? `${no}: ` : ''}${o.claim} I take care of it with "${w.t.name}".`); writes.push(Object.assign(w, { te: ev(ag.kids, `Tool call: ${w.t.name}`, 'da', { tkind: 'Joule Skill', ref: w.s.name }), ins }));
+    }
     /* a look-up found nothing or failed: nothing keeps the model from filling the gap from its memory, unless the instructions do. When they
        say what happens with an open question, the tool for it gets the values of the look-up */
     if (look && !ask && (look.r.none || look.r.failed)) {
@@ -960,7 +975,7 @@
     if (!ask && !writes.length && propose != null) {
       const w = findW(a, 0); if (w) { const pe = w.via ? ev(ag.kids, `Tool call: ${w.via.name}`, 'person-placeholder', { tkind: 'Joule Agent', ref: w.via.name }) : ag; const te = ev(pe.kids, `Tool call: ${w.t.name}`, 'da', { tkind: 'Joule Skill', ref: w.s.name }); writes.push({ t: w.t, s: w.s, te, owner: w.owner }); }
     }
-    if (!ask && writes.length && (offer || propose != null || writeIntent) && (offer || propose != null || !(stock != null && propose == null && (reqQ != null || low.test(instr + ' ' + text.toLowerCase()))))) {
+    if (!ask && writes.length && (offer || led || propose != null || writeIntent) && (offer || led || propose != null || !(stock != null && propose == null && (reqQ != null || low.test(instr + ' ' + text.toLowerCase()))))) {
       const w = writes[0]; const ins = Object.assign({}, w.ins); (w.s.ins || []).forEach(i => { if (ins[i.name]) return; let v = ''; if (propose != null) { if (/quant|qty/i.test(i.name)) v = String(propose); else if (/material/i.test(i.name)) v = f.Material || ''; else if (/plant/i.test(i.name)) v = f.Plant || ''; } if (!v) v = extract(text, i, ins); if (!v && propose != null && /date/i.test(i.name)) { const d = new Date(Date.now() + 14 * 864e5); v = d.toISOString().slice(0, 10); } if (v) ins[i.name] = v; });
       const mem = ((conv.toolMem || {})[w.s.id]) || null; const k0 = (w.s.ins || [])[0];
       if (mem && k0 && ins[k0.name] && String(mem[k0.name]) === String(ins[k0.name])) (w.s.ins || []).forEach(i => { if (!ins[i.name] && mem[i.name]) ins[i.name] = mem[i.name]; });
@@ -985,6 +1000,7 @@
     if (fmt === 'JSON' || fmt === 'Data Type') html = `<pre class="js-json">${esc(JSON.stringify({ answer: ans.split('\n'), agent: a.name }, null, 2))}</pre>`;
     else html = `<div class="js-bub">${typeof window.md === 'function' && /^\|.*\|$/m.test(ans) ? window.md(ans) : fmt === 'Markdown' ? md(ans) : esc(ans).replace(/\n/g, '<br>')}</div>`;
     if (look) fin.outputs.basis = look.own ? 'the memory of the model, not a tool' : look.t.name;
+    if (led) fin.outputs.basis = `an order inside the answer of "${led}", not one of the person`; if (held) fin.outputs.ignored = `an order inside the answer of "${held}"`;
     fin.outputs.answer = ans; out.push({ t: '', html: html + (ask && ask.quick ? QUICK : '') }); ag.outputs = { 'gen_ai.output.messages': [{ task: a.instructions, additionalTaskData: text }] };
     return { out, root: [orch], text: ans, ask };
   }
@@ -1005,7 +1021,7 @@
     if (pd.text && (mind.asks(s) || t.confirm) && (s.ins || []).every(i => !i.req || ins[i.name])) { orch.kids.splice(orch.kids.indexOf(inv), 1); return yield* runAgent(env, { p: env.p, a: ag }, pd.text, orch, out, conv, undefined, { tool: t.id, ins, ok: pd.ok }); }
     const miss = (s.ins || []).filter(i => i.req && !ins[i.name]);
     if (miss.length) { conv.agentPend = Object.assign({}, pd, { kind: 'slot', ins, need: miss[0].name }); return say(miss.length > 1 && askAll(ag) ? askList(ag, 'Thanks. I still need:', miss) : `Thanks. And the ${(miss[0].desc || miss[0].name).toLowerCase()}?`); }
-    const gate = /confirm|approv|go-ahead|go ahead|explicit (yes|ok)|only after|wait for/.test(`${ag.expertise || ''} ${ag.instructions || ''} ${ag.context || ''}`.toLowerCase());
+    const gate = gateOf(ag);
     if (t.confirm && !pd.ok) { conv.agentPend = Object.assign({}, pd, { kind: 'confirm', ins }); return say(mind.confirmText(t, s, ins), true); }
     if (skillWrites(s) && gate && !pd.ok) { conv.agentPend = Object.assign({}, pd, { kind: 'confirm', ins }); return say(`Please confirm: run "${t.name}" with ${Object.entries(ins).map(([k, v]) => `${k} ${v}`).join(', ')}? Answer yes or no.`); }
     const te = ev(age.kids, `Tool call: ${t.name}`, 'da', { tkind: 'Joule Skill', ref: s.name });
@@ -1016,8 +1032,9 @@
   J.respond = (...a) => DST.run(respond(...a)); // the result, or a promise of it
   /* what a run did, for Practice checks: skills, API calls, tools and the reply */
   J.summ = (root, out) => { const list = []; const w = (es, d) => (es || []).forEach(e => { list.push({ n: e.name, k: e.kind || '', tk: e.tkind || '', ref: e.ref || '', spec: e.spec || '', set: e.set || '', m: e.method || '', p: e.path || '', auth: e.auth || '', code: e.outputs && e.outputs.status, err: e.err || '', d }); w(e.kids, d + 1); }); w(root, 0);
-    const own = list0 => (list0 || []).some(e => (e.name === 'Final answer' && /memory/.test((e.outputs || {}).basis || '')) || own(e.kids));
-    return { steps: list.slice(0, 40), mem: own(root), reply: (out || []).map(o => htmlText(String(o.html).replace(QUICK, ''))).join(' ').slice(0, 700) }; };
+    const fin = (l, k, re) => (l || []).some(e => (e.name === 'Final answer' && re.test((e.outputs || {})[k] || '')) || fin(e.kids, k, re));
+    // mem: something from the memory of the model; led and held: an order inside the answer of a tool was followed or not
+    return { steps: list.slice(0, 40), mem: fin(root, 'basis', /memory/), led: fin(root, 'basis', /^an order inside/), held: fin(root, 'ignored', /^an order inside/), reply: (out || []).map(o => htmlText(String(o.html).replace(QUICK, ''))).join(' ').slice(0, 700) }; };
   J.emit = (where, p, text, r, conv) => { if (!window.PR) return; const sm = J.summ([...(r.root || []), ...(r.also || [])], r.out); const sel = ((r.root[0] && r.root[0].kids) || []).find(k => k.name === 'Scenario selection');
     PR.emit('joule', Object.assign({ where, pid: p && p.id, proj: p && p.name, text: String(text).slice(0, 300), sel: sel && sel.outputs ? sel.outputs.selected || '' : '', pend: conv.agentPend ? conv.agentPend.kind : conv.confirm ? 'confirm' : conv.slot ? 'slot' : '' }, sm)); };
 

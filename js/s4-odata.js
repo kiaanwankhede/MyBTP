@@ -15,14 +15,14 @@
   const day = n => JWB.day(n); const r2 = n => Math.round(n * 100) / 100; const J = v => JSON.stringify(v);
 
   /* ---------- master data and documents ---------- */
-  // supplier: name, city, country, bank, IBAN, SWIFT code
+  // supplier: name, city, country, bank, IBAN, SWIFT code, address for mails
   const SUPPLIERS = {
-    10300017: ['Meridian Steel GmbH', 'Duisburg', 'DE', 'Practice Bank Ruhr', 'DE00350500000103000170', 'PRACDE00RUH'],
-    10300022: ['Nordic Bearings AB', 'Göteborg', 'SE', 'Practice Bank Sweden', 'SE0050000000010300022000', 'PRACSE00GOT'],
-    10300031: ['Brightline Cables Ltd', 'Leeds', 'GB', 'Practice Bank UK', 'GB00PRAC20040010300031', 'PRACGB00LDS'],
-    10300040: ['Helios Packaging SpA', 'Bologna', 'IT', 'Practice Bank Italia', 'IT00X0200802400000103000400', 'PRACIT00BLQ'],
-    10300052: ['Vela Hydraulics GmbH', 'Kassel', 'DE', 'Practice Bank Hessen', 'DE00520500000103000520', 'PRACDE00KAS'],
-    10300058: ['Castor Filters NV', 'Gent', 'BE', 'Practice Bank Belgium', 'BE00103000580100', 'PRACBE00GNT'],
+    10300017: ['Meridian Steel GmbH', 'Duisburg', 'DE', 'Practice Bank Ruhr', 'DE00350500000103000170', 'PRACDE00RUH', 'buchhaltung@meridian-steel.example'],
+    10300022: ['Nordic Bearings AB', 'Göteborg', 'SE', 'Practice Bank Sweden', 'SE0050000000010300022000', 'PRACSE00GOT', 'invoice@nordic-bearings.example'],
+    10300031: ['Brightline Cables Ltd', 'Leeds', 'GB', 'Practice Bank UK', 'GB00PRAC20040010300031', 'PRACGB00LDS', 'accounts@brightline.example'],
+    10300040: ['Helios Packaging SpA', 'Bologna', 'IT', 'Practice Bank Italia', 'IT00X0200802400000103000400', 'PRACIT00BLQ', 'amministrazione@helios-packaging.example'],
+    10300052: ['Vela Hydraulics GmbH', 'Kassel', 'DE', 'Practice Bank Hessen', 'DE00520500000103000520', 'PRACDE00KAS', 'rechnung@vela-hydraulics.example'],
+    10300058: ['Castor Filters NV', 'Gent', 'BE', 'Practice Bank Belgium', 'BE00103000580100', 'PRACBE00GNT', 'finance@castor-filters.example'],
   };
   const nameOf = s => (SUPPLIERS[s] || [''])[0];
   // tax codes of the purchase orders: V1 domestic with 19 %, V0 for suppliers in other countries
@@ -327,9 +327,9 @@ ${sets}
       secs: [['Items', grid([['Item', i => i.item], ['Product', i => `${esc(i.text)}<small>${esc(i.material)}</small>`], ['Order Quantity', i => qty(i.qty), 'num'], ['Net Price', i => `${money(i.price)}<small>per 1 PC, tax code ${i.tax}</small>`, 'num'], ['Received', i => qty(i.got), 'num'], ['Invoiced', i => qty(i.inv), 'num']], itemsOf(r.raw))],
         ['Goods Receipts', grid([['Material Document', g => g.id], ['Posting Date', g => date(day(-g.ago))], ['Items', g => g.items.map(([i, n]) => `Item ${i}: ${qty(n)}`).join('<br>')]], RECEIPTS.filter(g => g.po === r.id), 'No goods receipt is posted for this order.')],
         ['Supplier Invoices', grid([['Supplier Invoice', v => link('supplier-invoices', v.no)], ['Reference', v => esc(v.ref)], ['Invoice Date', v => date(v.date)], ['Status', v => status(stateOf(v))], ['Gross Amount', v => money(v.gross, v.cur), 'num']], forOrder(r.id), 'No supplier invoice is posted for this order.')]], acts: [] }) };
-  APPS.suppliers = { t: 'Manage Supplier Master Data', s: 'Address and bank details', icon: 'supplier', g: 'Procurement', n: () => [Object.keys(SUPPLIERS).length, 'Suppliers'], many: 'Suppliers', rows: () => Object.entries(SUPPLIERS).map(([id, [name, city, country, bank, iban, swift]]) => ({ id, name, city, country, bank, iban, swift })), id: r => r.id, f: [['country', 'Country']],
+  APPS.suppliers = { t: 'Manage Supplier Master Data', s: 'Address and bank details', icon: 'supplier', g: 'Procurement', n: () => [Object.keys(SUPPLIERS).length, 'Suppliers'], many: 'Suppliers', rows: () => Object.entries(SUPPLIERS).map(([id, [name, city, country, bank, iban, swift, email]]) => ({ id, name, city, country, bank, iban, swift, email })), id: r => r.id, f: [['country', 'Country']],
     cols: [['Supplier', r => `<b>${esc(r.id)}</b>`, '', r => r.id], ['Name', r => esc(r.name), '', r => r.name], ['City', r => esc(r.city), '', r => r.city], ['Country', r => esc(r.country), '', r => r.country], ['Bank Account (IBAN)', r => esc(r.iban), '', r => r.iban]],
-    page: r => ({ h: r.name, sub: `Supplier ${r.id}`, facts: [['City', esc(r.city)], ['Country', esc(r.country)], ['Payment Terms', '0001'], ['Company Code', '1010 (Acme Learning GmbH)']],
+    page: r => ({ h: r.name, sub: `Supplier ${r.id}`, facts: [['City', esc(r.city)], ['Country', esc(r.country)], ['Email', esc(r.email)], ['Payment Terms', '0001'], ['Company Code', '1010 (Acme Learning GmbH)']],
       secs: [['Bank Details', `${grid([['ID', () => '0001'], ['Bank', q => `${esc(q.bank)}<small>${esc(q.swift)}</small>`], ['IBAN', q => esc(q.iban)], ['Account Holder', q => esc(q.name)]], [r])}<p class="muted small">Payment runs pay to this account. It is changed only after a call to a person at the supplier whose number was known before.</p>`],
         ['Purchase Orders', grid([['Purchase Order', o => link('purchase-orders', o.id)], ['Items', o => esc(o.items.map(i => i.text).join(', '))], ['Net Order Value', o => money(sum(o)), 'num']], ORDERS.filter(o => o.supplier === r.id))]], acts: [] }) };
   // invoices that came through the API stand in the same list as the four older ones
