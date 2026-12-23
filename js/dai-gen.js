@@ -9,6 +9,8 @@
 
   /* ---------- words with the same meaning ---------- */
   const LEX = [
+    // the number of a line in the purchase order; the word "item" alone can also be the article
+    ['POSITION PO ORDER', '(?:(?:purchase[- ])?order|po|p\\. ?o\\.)[- ](?:line )?(?:items?|lines?|pos(?:itions?|\\.)?)|(?:line |order )?(?:items?|lines?|positions?)(?: numbers?| nos?\\.?)? (?:of|in|on|from|within) (?:the |our |your |their |this |a )?(?:(?:purchase[- ])?orders?|po)|bestellposition(?:en|snummer)?|best(?:ell)?\\.?-? ?pos(?:ition(?:en)?|\\.)?'],
     ['LINE', 'line items?|table rows?'],
     ['ISSUE DATE', '(?:date|day) of (?:issue|the certificate)|issue dates?|certificate dates?|issued on|dates? issued|ausstellungsdatum|ausgestellt am'],
     ['CERT NUMBER', 'zeugnis-?(?:nummer|nr)'],
@@ -46,7 +48,7 @@
     ['HOURS', 'hours? worked|hours?|stunden|wochenarbeitszeit|working (?:time|hours)'],
     ['UNIT', 'units?(?: of measure(?:ment)?)?|uom|einheit(?:en)?'],
     ['DECISION', 'usage decisions?|decisions?|dispositions?|verdicts?|release (?:status|decision)|quality status|entscheidung|entscheid|verwendungsentscheid|freigabe|conclusions?|assessment'],
-    ['TOTAL AMOUNT', 'gesamtbetrag|grand totals?|amount due|total due'], ['NET AMOUNT', 'nettobetrag|sub-? ?totals?|net'], ['TAX', 'tax(?:es)?|vat|ust|mwst|umsatzsteuer'], ['TOTAL', 'totals?|gross|gesamt|brutto'],
+    ['TOTAL AMOUNT', 'gesamtbetrag|grand totals?|amount due|total due'], ['NET AMOUNT', 'nettobetrag|sub-? ?totals?|before (?:the )?(?:tax(?:es)?|vat)|net'], ['TAX', 'tax(?:es)?|vat|ust|mwst|umsatzsteuer'], ['TOTAL', 'totals?|gross|gesamt|brutto'],
     ['SHIPPING', 'shipping|freight|versand\\p{L}*'], ['AMOUNT', 'amounts?|betrag|sums?'], ['CURRENCY', 'currenc(?:y|ies)|währung(?:en)?'],
     ['PAYMENT', 'payments?|zahlungs\\p{L}*'], ['TERMS', 'terms|conditions?|bedingungen'], ['BANK', 'bank accounts?|iban|bankverbindung|bank'],
     ['FULL NAME', 'full names?'], ['FIRST NAME', 'first names?|given names?|vornamen?'], ['LAST NAME', 'last names?|surnames?|family names?|nachnamen?'],
@@ -115,6 +117,8 @@
   const VERB = /^\s*(?:to )?(?:be )?(?:use|used|take|taken|extract|return|confuse|confused|mix|mixed|read|pick|fill|enter|give|put|write|copy|choose|select|the same as)\b(?:\s+(?:it|this|that|them|in|up|with))*/i;
   // "suppliers also print it as ...": says who prints the value, not whom it belongs to
   const SUBJECT = /\b(?:some |many |most |other |the |our )?(?:suppliers?|vendors?|manufacturers?|sellers?|customers?|buyers?|companies)\b(?=\s+(?:(?:also|often|may|might|sometimes|usually|can|will|then) )*(?:print|call|name|write|use|label|show|state|refer|send|issue|put|list|give|mark))/gi;
+  // "the order that we sent to the supplier" is not the supplier's
+  const TOWHOM = /\b(?:sent|send|gave|given|give|placed|issued|passed|addressed)\b(?:\s+\w+)?\s+(?:to|with|at)\s+(?:the\s+|our\s+|this\s+|a\s+)?(?:suppliers?|vendors?|sellers?|manufacturers?)\b/gi;
   const CONDITION = /^\s*(?:and |or )?(?:if|when|where|in case|unless|should|for example (?:if|when))\b/;
   const OTHERTHING = /\b(?:is|are) (?:something else|wrong|another thing|irrelevant)\b/;
   const ABBR = /\b(?:no|nos|nr|ref|e\.g|i\.e|incl|excl|max|min|mfr|mfg|cert|cust|qty|art|pos|approx|st|vs|z\.b|bzw|prod|ltd|inc|co)\.$/i;
@@ -150,8 +154,9 @@
   // the prompt of one field, read once: words that count, words that exclude, and rules for the output
   function prompt(doc, f, schemaDesc) {
     const name = camel(f.name); const desc = String(f.desc || ''); const both = plain(desc + '. ' + (schemaDesc || ''));
-    // "our order" on the page is the sender's. In a description it means us, the receivers, once the text says who sends the document
-    const ours = /\b(?:suppliers?|vendors?|manufacturers?|sellers?|lieferanten?)\b|\bwe (?:are|receive|get|buy|order)\b|\bsent to us\b|\b(?:incoming|inbound|goods receipts?)\b/.test(both);
+    // "our order" on the page is the sender's. In a description it means us, the receivers, once the text says who
+    // sends the document. A purchase order is always the one of the buyer
+    const ours = /\b(?:suppliers?|vendors?|manufacturers?|sellers?|lieferanten?)\b|\bwe (?:are|receive|get|buy|bought|order|ordered|sent|placed|pay|use|keep)\b|\bsent to us\b|\b(?:incoming|inbound|goods receipts?)\b/.test(both) || senderSide(doc) === 'SELLER' && /\bour (?:own )?(?:purchase[- ]orders?|po|p\. ?o\.|bestellung)/.test(both);
     const T = s => sideTokens(tokens(s), doc, false, ours); const label = s => sideTokens(tokens(s), doc, true);
     const w = new Map(); const put = (t, n) => w.set(t, Math.max(w.get(t) || 0, GENERIC.has(t) ? n / 5 : n));
     const own = T(name); own.forEach(t => put(t, 3)); if (f.label) T(f.label).forEach(t => put(t, 2.5));
@@ -161,8 +166,9 @@
     // a capital inside a sentence ("Our order") quotes the page, where "our" is the sender's
     const addPos = s => chunks(s).forEach((c0, i) => {
       let c = c0; let side = []; const o = /^(.*?\S)\s+(?:of|for|in|from|to|within|next to|beside)\s+(.+)$/i.exec(c0);
-      // "allowed range of the result": what follows says where, it is no other name of the field
-      if (o && T(o[1]).some(z => concept(z) && !SIDES.includes(z) && qual.has(z)) && T(o[2]).some(z => concept(z) && !SIDES.includes(z) && !qual.has(z))) { c = o[1]; side = T(o[2]).filter(z => SIDES.includes(z)); T(o[2]).forEach(z => put(z, 0.3)); }
+      // "allowed range of the result": what follows says where, it is no other name of the field. "Item of the order" is one name
+      const both1 = o ? T(o[1]).concat(T(o[2])) : []; const torn = T(c0).some(z => concept(z) && !both1.includes(z));
+      if (o && !torn && T(o[1]).some(z => concept(z) && !SIDES.includes(z) && qual.has(z)) && T(o[2]).some(z => concept(z) && !SIDES.includes(z) && !qual.has(z))) { c = o[1]; side = T(o[2]).filter(z => SIDES.includes(z)); T(o[2]).forEach(z => put(z, 0.3)); }
       const t = (i && /^(?:Our|Unser)/.test(c) ? label(c) : T(c)).concat(side); P.pos.push({ n: norm(c), core: core(c), t }); t.forEach(z => put(z, 1.5));
     });
     const addNeg = s => chunks(s).forEach(c => { const all = /^(?:the |any )?(?:Our|Unser)/.test(c) ? label(c) : T(c); const t = all.filter(concept); P.neg.push({ n: norm(c), core: core(c), t: t.length ? t : all, text: c }); });
@@ -176,12 +182,14 @@
       const before = part.slice(0, m.index); let after = part.slice(m.index + m[0].length).replace(VERB, ''); const fl = after.search(FLIP); let tail = '';
       if (fl >= 0) { tail = after.slice(fl); after = after.slice(0, fl); }
       const said = T(after).filter(concept);
-      // "a retest date is not an expiry date" and "retest dates do not count": what stands in front is the wrong value
-      if (T(before).some(t => concept(t) && !qual.has(t)) && said.every(t => qual.has(t))) addNeg(before); else { addPos(before); addNeg(after); }
+      // "a retest date is not an expiry date" and "retest dates do not count": what stands in front is the wrong value.
+      // Without a verb ("item of the order, not the article") it is the right one
+      const verb = !said.length || /n't/.test(m[0]) || /\b(?:is|are|was|were|does|do|did|can|must|may|might|should|shall|will|has|have|counts?|means?)\s*$/.test(low.slice(0, m.index));
+      if (verb && T(before).some(t => concept(t) && !qual.has(t)) && said.every(t => qual.has(t))) addNeg(before); else { addPos(before); addNeg(after); }
       if (tail) addPos(tail);
     };
     sentences(desc).forEach(raw => raw.split(/;| - | – /).forEach(part0 => {
-      const part = part0.replace(SUBJECT, ' ');
+      const part = part0.replace(SUBJECT, ' ').replace(TOWHOM, ' ');
       if (!EMPTY.test(plain(part))) { statement(part); return; }
       // "leave empty when only a retest date is printed": the condition names what must not be taken instead
       P.strict = true; let cond = false; const keep = [];

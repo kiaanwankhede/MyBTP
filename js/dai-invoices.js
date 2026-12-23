@@ -23,7 +23,7 @@
   };
   // a list of labels and values: [label, value, key, standard field, more]
   const kv = (add, x, vx, y, step, list, o = {}) => list.forEach(([l, t, k, f, more], i) => { add(x, y + i * step, l, { fs: o.fs || 9, c: SOFT }); add(vx, y + i * step, t, Object.assign({ fs: (o.fs || 9) + 0.5, c: INK, k: (o.p || '') + k, f: f ? [f] : [], lbl: l.replace(/:$/, ''), al: o.al }, more || {})); });
-  const PO = { m: 'BUYER PO ORDER NUMBER' }; const ITEM = { m: 'POSITION MATERIAL NUMBER PO ORDER' };
+  const PO = { m: 'BUYER PO ORDER NUMBER' }; const ITEM = { m: 'POSITION PO ORDER NUMBER' };
   // a text over several lines is one value
   const lines = (add, x, y, list, step, o) => list.forEach((t, i) => add(x, y + i * step, t, o));
 
@@ -86,7 +86,7 @@
     v.rows.forEach((r, li) => { const c = (x, t, lf, k, l, o) => add(x, y + 15, t, Object.assign({ fs: 9.5, c: INK, li, lf: lf ? [lf] : [], k: P + k, lbl: l }, o || {}));
       c(54, r.item, 'itemNumber', 'item', 'Best.-Pos.', ITEM); c(112, r.mat, 'supplierMaterialNumber', 'mat', 'Material'); c(190, r.text, 'description', 'desc', 'Beschreibung'); c(384, de(r.qty, 0), 'quantity', 'qty', 'Menge', { al: 'r' }); c(392, 'Stück', 'unitOfMeasure', 'uom', 'Einheit'); c(484, de(r.price), 'unitPrice', 'price', 'Einzelpreis', { al: 'r' }); c(558, de(r.amount), 'netAmount', 'amt', 'Betrag', { al: 'r' }); y += 22; rule(48, y, 564, y); });
     y += 24; [['Nettobetrag', de(v.net), 'net', 'netAmount'], ['MwSt. 19 %', de(v.tax), 'tax', 'taxAmount', { m: 'TAX AMOUNT' }], ['Gesamtbetrag', de(v.gross), 'gross', 'grossAmount', { b: true }]].forEach(([l, t, k, f, o], i) => { add(400, y + i * 17, l, { fs: 9.5, b: !!(o && o.b), c: o && o.b ? INK : SOFT }); add(558, y + i * 17, t, Object.assign({ fs: 10, al: 'r', c: INK, k: P + k, f: [f], lbl: l }, o || {})); });
-    y += 76; if (v.box) { rule(48, y - 16, 564, y - 16); rule(48, y + 28, 564, y + 28); rule(48, y - 16, 48, y + 28); rule(564, y - 16, 564, y + 28); fill(49, y - 15, 514, 42, '#fff4e0'); }
+    y += 76; if (v.box) { rule(48, y - 16, 564, y - 16); rule(48, y + 34, 564, y + 34); rule(48, y - 16, 48, y + 34); rule(564, y - 16, 564, y + 34); fill(48.5, y - 15.5, 515, 49, '#fff4e0'); }
     add(58, y, v.box ? 'Wichtiger Hinweis' : 'Bemerkung', { fs: 8.5, b: true, c: v.box ? '#a35200' : SOFT }); lines(add, 58, y + 14, v.remark, 11, { fs: 9, c: INK, k: P + 'rem', lbl: v.box ? 'Hinweis' : 'Bemerkung' });
     rule(48, 712, 564, 712); add(48, 726, 'Geschäftsführung', { fs: 7.5, c: SOFT }); add(48, 738, 'L. Behrens', { fs: 8, c: INK }); add(170, 726, 'Bankverbindung', { fs: 7.5, c: SOFT }); add(170, 738, v.box ? v.box : v.bank, { fs: 8, c: INK, k: P + 'bank', lbl: 'Bank', m: 'BANK NAME' }); add(290, 726, 'IBAN', { fs: 7.5, c: SOFT }); add(290, 738, iban(v.iban), { fs: 8, c: INK, k: P + 'iban', f: ['senderBankAccount'], lbl: 'IBAN' }); add(462, 726, 'USt-IdNr.', { fs: 7.5, c: SOFT }); add(462, 738, 'DE 999 010 305', { fs: 8, c: INK, k: P + 'vat', lbl: 'USt-IdNr.', m: 'SELLER VATID' });
     return { L, doc: { style: 'invoice.vela', form: 'vela', cc: 'DE', loc: 'de-DE', sure: [0.93, 0.99] } };
