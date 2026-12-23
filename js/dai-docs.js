@@ -55,7 +55,7 @@
   }
   // removes documents (also for the REST API); a template keeps a copy of its samples
   DAI.dropDocs = list => {
-    const st = DAI.store(); const ids = new Set(list.map(d => d.id)); st.docs.filter(d => ids.has(d.id)).forEach(d => st.templates.forEach(tp => (tp.docs || []).forEach(a => { if (a.id === d.id && !a.snap) a.snap = clone(d); }))); st.docs = st.docs.filter(d => !ids.has(d.id)); if (U.sel) ids.forEach(id => delete U.sel.docs[id]);
+    const st = DAI.store(); const ids = new Set(list.map(d => d.id)); st.docs.filter(d => ids.has(d.id)).forEach(d => st.templates.forEach(tp => (tp.docs || []).forEach(a => { if (a.id === d.id && !a.snap) a.snap = clone(d); }))); st.docs = st.docs.filter(d => !ids.has(d.id)); const sel = (U.sel || {}).docs; if (sel) ids.forEach(id => delete sel[id]);
   };
   function delDocs(list) {
     if (!list.length) return;
