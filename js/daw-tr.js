@@ -189,14 +189,12 @@
   function recPanel(e, r) {
     if (!e.attrs.length) { infoDlg('Create Data Record', 'Add data attributes first (Data Attributes tab).'); return; }
     const fields = e.attrs.map(a => ({ name: 'a_' + a.name, label: a.name + (a.primary ? ' (primary key)' : ''), req: a.primary, type: a.type === 'Number' ? 'number' : a.type === 'Date' ? 'date' : 'text', value: r ? r.v[a.name] : '' }));
-    let again = false;
-    const f = form({ title: r ? 'Edit Data Record' : 'Create Data Record', size: 'sm', fields, submit: 'Save', onSubmit: x => {
+    form({ title: r ? 'Edit Data Record' : 'Create Data Record', size: 'sm', fields, submit: 'Save', submit2: r ? '' : 'Save & New', onSubmit: (x, close, again) => {
       const m = recErr(e, x); if (m) return m;
       const pk = e.attrs.filter(a => a.primary).map(a => String(x['a_' + a.name]).trim()).join('|'); if (pk && e.recs.some(o => o !== r && e.attrs.filter(a => a.primary).map(a => String(o.v[a.name])).join('|') === pk)) return 'A data record with this primary key already exists';
       const v = Object.fromEntries(e.attrs.map(a => [a.name, String(x['a_' + a.name] ?? '').trim()])); if (r) r.v = v; else e.recs.push({ id: uid('r'), v }); e.changed = now(); commit('Data record saved');
       if (again) setTimeout(() => recPanel(e, null), 50);
     } });
-    if (!r) { const foot = $('.dlg-foot', f.el); if (foot) { const b = document.createElement('ui5-button'); b.textContent = 'Save & New'; b.id = 'rdSaveNew'; b.addEventListener('click', () => { again = true; $('.dlg-foot ui5-button[design="Emphasized"]', f.el).click(); }); foot.insertBefore(b, foot.children[1]); } }
   }
   function rdDetails(e) {
     const tab = U.rdTab || 'attrs'; const sel = U.sel.rda || (U.sel.rda = {}); const q = (U.rdRq || '').toLowerCase();

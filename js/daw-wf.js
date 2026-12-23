@@ -95,7 +95,7 @@
   const seq = (list, path, wf, ro) => list.map((n, i) => plus(path, i, ro) + nodeHtml(n, wf, ro)).join('') + plus(path, list.length, ro);
   function addMenu(el, wf) {
     const path = el.dataset.path; const i = +el.dataset.i; const loop = inLoopPath(wf, path); const hasLoop = allNodes(wf.nodes).some(n => n.kind === 'forEach');
-    const insert = n => { if (X.count(wf.nodes) + X.count([n]) > MAX_NODES) { toast(`A workflow can have no more than ${MAX_NODES} nodes`); return; } listAt(wf, path).splice(i, 0, n); wf.changed = now(); U.wfSel = n.id; U.wfPanel = null; commit(); };
+    const insert = n => leave(wf, () => { if (X.count(wf.nodes) + X.count([n]) > MAX_NODES) { toast(`A workflow can have no more than ${MAX_NODES} nodes`); return; } listAt(wf, path).splice(i, 0, n); wf.changed = now(); U.wfSel = n.id; U.wfPanel = null; commit(); });
     const items = ORDER.map(k => ({ label: KINDS[k][0], icon: KINDS[k][1], disabled: (k === 'forEach' && (loop || hasLoop)) || (k === 'deleteDoc' && wf.type === 'Extension'), fn: () => insert(mkNode(wf, k)) }));
     items.push(null, { label: 'Paste', icon: 'paste', disabled: !wf.clip, fn: () => { const n = reIds(JSON.parse(JSON.stringify(wf.clip))); if (n.kind === 'forEach' && (loop || hasLoop)) { toast('A workflow can include only one For-Each node. Delete the current one first.'); return; } if (allNodes(wf.nodes).some(x => x.ident === n.ident)) n.ident = newIdent(wf, n.kind); insert(n); } });
     showMenu(el, items);
@@ -119,6 +119,7 @@
       const p = k.split('.'); let o = P.d; for (let i = 0; i < p.length - 1; i++) { const key = /^\d+$/.test(p[i]) ? +p[i] : p[i]; if (o[key] == null) o[key] = {}; o = o[key]; } o[p[p.length - 1]] = v;
     });
   }
+  const touch = P => { readPanel(P); P.typed = true; };
   const exprErr = (src, req) => { if (!String(src || '').trim()) return req ? 'Enter an expression' : ''; return X.check(src); };
   const tmplErr = src => { const m = String(src || '').match(/\$\{((?:[^{}"']|"[^"]*"|'[^']*')*)\}/g) || []; for (const x of m) { const e = X.check(x.slice(2, -1)); if (e) return e; } return ''; };
   function validateNode(wf, n, d) {
@@ -146,9 +147,9 @@
       body += `<h4>Schema Input Fields</h4>${inF.length ? inF.map(f => { const x = (c.inputs || {})[f.id] || {}; return `<div class="daw-pf"><ui5-label ${f.mand ? 'required' : ''} show-colon>${esc(f.label || f.name)}</ui5-label><div class="wfp-inrow">${inp('cfg.inputs.' + f.id + '.v', x.v, ro)}<ui5-checkbox data-k="cfg.inputs.${f.id}.expr" text="Expression" ${x.expr ? 'checked' : ''} ${ro ? 'disabled' : ''}></ui5-checkbox></div>${E['inp_' + f.id] ? `<div class="daw-err">${esc(E['inp_' + f.id])}</div>` : ''}</div>`; }).join('') : '<div class="muted small">No data</div>'}` + fileX();
     }
     if (n.kind === 'condition') {
-      body += `<h4>Branches</h4>${(d.branches || []).map((b, i) => `<div class="wfp-br"><div class="wfp-brh"><b>${esc(b.label || 'Branch ' + (i + 1))}</b><span class="grow"></span>${ro ? '' : ib('navigation-up-arrow', 'Move Up', () => moveBr(i, -1), i ? '' : 'disabled') + ib('navigation-down-arrow', 'Move Down', () => moveBr(i, 1), i < d.branches.length - 1 ? '' : 'disabled') + ib('delete', 'Delete Branch', () => { readPanel(P); if (d.branches[i].nodes.length) { confirmDlg('Delete Branch', `The branch ${esc(d.branches[i].label || '')} has ${d.branches[i].nodes.length} node(s). Delete it with its nodes?`, () => { d.branches.splice(i, 1); render(); }, 'Delete', true); return; } d.branches.splice(i, 1); render(); })}</div>
+      body += `<h4>Branches</h4>${(d.branches || []).map((b, i) => `<div class="wfp-br"><div class="wfp-brh"><b>${esc(b.label || 'Branch ' + (i + 1))}</b><span class="grow"></span>${ro ? '' : ib('navigation-up-arrow', 'Move Up', () => moveBr(i, -1), i ? '' : 'disabled') + ib('navigation-down-arrow', 'Move Down', () => moveBr(i, 1), i < d.branches.length - 1 ? '' : 'disabled') + ib('delete', 'Delete Branch', () => { touch(P); if (d.branches[i].nodes.length) { confirmDlg('Delete Branch', `The branch ${esc(d.branches[i].label || '')} has ${d.branches[i].nodes.length} node(s). Delete it with its nodes?`, () => { d.branches.splice(i, 1); render(); }, 'Delete', true); return; } d.branches.splice(i, 1); render(); })}</div>
         ${fld('Label', inp(`branches.${i}.label`, b.label, ro))}${fld('Condition Expression', area(`branches.${i}.expr`, b.expr, ro, 2, 'invoiceClassifier.fetchValue("isInvoice") == "true"'), { req: true, err: E['br' + i] })}</div>`).join('')}
-        <div class="wfp-br dflt"><b>default</b><div class="muted small">Taken when no condition is true. It can't be edited or deleted.</div></div>${ro ? '' : `<ui5-button design="Transparent" icon="add" id="wfAddBr" data-cb="${cb(() => { readPanel(P); d.branches.push({ id: uid('br'), label: '', expr: '', nodes: [] }); render(); })}">Add Branch</ui5-button>`}`;
+        <div class="wfp-br dflt"><b>default</b><div class="muted small">Taken when no condition is true. It can't be edited or deleted.</div></div>${ro ? '' : `<ui5-button design="Transparent" icon="add" id="wfAddBr" data-cb="${cb(() => { touch(P); d.branches.push({ id: uid('br'), label: '', expr: '', nodes: [] }); render(); })}">Add Branch</ui5-button>`}`;
     }
     if (n.kind === 'emailSplit') body += fileX() + fld('Nesting Level', `<ui5-step-input data-k="cfg.level" min="1" max="5" value="${+c.level || 1}" ${ro ? 'readonly' : ''}></ui5-step-input>`, { hint: 'Level 1: the email and its attachments. Level 2: also an email attached to it, with its attachments.' }) + fld('Attachment Extensions to Include', inp('cfg.exts', c.exts, ro, 'PDF, DOCX, PPTX'), { hint: 'Empty: all attachments are processed.' }) + fld('Include Email Bodies', sw('cfg.bodies', c.bodies !== false, ro), { row: true });
     if (n.kind === 'forEach') body += fld('Iterator Expression', area('cfg.iter', c.iter, ro, 2, 'email.getFileIds()'), { req: true, err: E.iter, hint: 'An expression that returns a list of file IDs. No more than 100 iterations.' });
@@ -174,34 +175,48 @@
       + (c.status === 'rejected' ? fld('Rejection Reason', sel('cfg.reason', [''].concat(DAW.REJECT), c.reason, ro, 'data-re="1"'), { req: true, err: E.reason }) + (c.reason ? fld('Rejection Comment', inp('cfg.comment', c.comment, ro, 'Document ${extraction_1.fetchValue("documentNumber")} rejected due to quality issues.'), { err: E.comment }) : '') : '');
     if (n.kind === 'deleteDoc') body += fld('Document ID', inp('cfg.docExpr', c.docExpr, ro, 'extraction_1 or extraction_1.getDocumentId()'), { req: true, err: E.docExpr }) + fld('Delete Associated File', sw('cfg.delFile', !!c.delFile, ro), { row: true, hint: 'Caution: other documents linked to the same file are deleted too.' });
     const errN = Object.keys(E).length;
-    return `<aside class="wfp" id="wfPanel"><div class="wfp-h"><span class="wfc-ic k-${k[2]}">${I(k[1])}</span><b>${esc(k[0])}</b><span class="grow"></span>${ro ? '' : ib('overflow', 'More', el => showMenu(el, [{ label: 'Copy', icon: 'copy', fn: () => { wf.clip = JSON.parse(JSON.stringify(n)); delete wf.clip._loop; commit('Node copied to the clipboard of this workflow'); } }, { label: 'Delete', icon: 'delete', fn: () => delNode(wf, n) }]), 'id="wfNodeMore"')}${ib('decline', 'Close', () => { U.wfSel = null; U.wfPanel = null; render(); })}</div>
+    return `<aside class="wfp" id="wfPanel"><div class="wfp-h"><span class="wfc-ic k-${k[2]}">${I(k[1])}</span><b>${esc(k[0])}</b><span class="grow"></span>${ro ? '' : ib('overflow', 'More', el => showMenu(el, [{ label: 'Copy', icon: 'copy', fn: () => { wf.clip = JSON.parse(JSON.stringify(n)); delete wf.clip._loop; commit('Node copied to the clipboard of this workflow'); } }, { label: 'Delete', icon: 'delete', fn: () => delNode(wf, n) }]), 'id="wfNodeMore"')}${ib('decline', 'Close', () => leave(wf, () => { U.wfSel = null; U.wfPanel = null; render(); }))}</div>
       ${errN ? `<ui5-message-strip design="Negative" hide-close-button>Correct ${errN} entr${errN === 1 ? 'y' : 'ies'}.</ui5-message-strip>` : ''}<div class="wfp-b">${body}</div>
-      ${ro ? '' : `<div class="wfp-f"><ui5-button design="Emphasized" id="wfApply" data-cb="${cb(() => applyNode(wf, n))}">Apply</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { U.wfPanel = null; U.wfSel = null; render(); })}">Cancel</ui5-button></div>`}</aside>`;
-    function moveBr(i, dir) { readPanel(P); const b = d.branches.splice(i, 1)[0]; d.branches.splice(i + dir, 0, b); render(); }
+      ${ro ? '' : `<div class="wfp-f"><span class="daw-epd">${P.typed ? 'Not applied yet' : ''}</span><ui5-button design="Emphasized" id="wfApply" data-cb="${cb(() => applyNode(wf, n))}">Apply</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { U.wfPanel = null; U.wfSel = null; render(); })}">Cancel</ui5-button></div>`}</aside>`;
+    function moveBr(i, dir) { touch(P); const b = d.branches.splice(i, 1)[0]; d.branches.splice(i + dir, 0, b); render(); }
   }
+  /* What is typed in the panel stays over a redraw, and other clicks ask before they throw it away */
+  function leave(wf, fn) {
+    const P = U.wfPanel, Q = U.wfParams, n = P && P.typed ? findNode(wf, P.id) : null, start = !!Q && Q.id === wf.id && Q.typed;
+    if (!n && !start) { fn(); return; }
+    form({ title: 'Unsaved Changes', size: 'sm', html: `<p style="margin:0">You have changed ${n ? `the settings of <b>${esc(n.label || KINDS[n.kind][0])}</b>` : 'the <b>workflow parameters</b>'}, but you have not applied them yet.</p>`, submit: 'Apply', submit2: 'Discard Changes',
+      onSubmit: (x, close, discard) => { if (!discard && !(n ? applyNode(wf, n) : applyParams(wf))) return; U.wfPanel = null; U.wfParams = null; fn(); } });
+  }
+  // true when the settings are fine and stored
   function applyNode(wf, n) {
     const P = U.wfPanel; readPanel(P); const d = P.d;
     if (d.cfg && d.cfg.inputs) Object.values(d.cfg.inputs).forEach(x => { x.expr = !!x.expr; });
     P.errs = validateNode(wf, n, d); if (Object.keys(P.errs).length) { render(); return; }
     n.ident = d.ident; n.label = d.label; n.cfg = d.cfg; if (n.kind === 'emailSplit') n.cfg.level = +n.cfg.level || 1;
     if (n.branches) { const old = n.branches; n.branches = d.branches.map(b => Object.assign(old.find(o => o.id === b.id) || { nodes: [] }, { id: b.id, label: b.label, expr: b.expr })); }
-    wf.changed = now(); U.wfErr = (U.wfErr || []).filter(x => x !== n.id); U.wfPanel = null; commit('Node saved');
+    wf.changed = now(); U.wfErr = (U.wfErr || []).filter(x => x !== n.id); U.wfPanel = null; commit('Node saved'); return true;
   }
   function delNode(wf, n) {
     const go2 = () => { const l = parentList(wf, n.id); l.splice(l.indexOf(n), 1); wf.changed = now(); U.wfSel = null; U.wfPanel = null; commit('Node deleted'); };
     const inner = (n.body || []).length + (n.branches || []).reduce((a, b) => a + b.nodes.length, 0) + (n.dflt || []).length;
     if (inner) confirmDlg('Delete Node', `Delete <b>${esc(n.label || KINDS[n.kind][0])}</b> and the ${inner} node(s) inside it?`, go2, 'Delete', true); else go2();
   }
+  function readParams(P) { $$('[data-pn]').forEach(el => { P.list[+el.dataset.pn].name = el.value; }); $$('[data-pt]').forEach(el => { P.list[+el.dataset.pt].type = el.selectedOption.getAttribute('value'); }); $$('[data-pm]').forEach(el => { P.list[+el.dataset.pm].mand = el.checked; }); $$('[data-psel]').forEach(el => { P.sel[+el.dataset.psel] = el.checked; }); P.err = ''; }
+  function applyParams(wf) {
+    const P = U.wfParams; readParams(P); const names = P.list.map(p => p.name.trim()); const bad = names.find(nm => !ID_RE.test(nm));
+    if (bad !== undefined) { P.err = `Parameter names start with a letter and use letters, numbers and underscores${bad ? ': ' + bad : ''}`; render(); return; }
+    if (new Set(names).size !== names.length) { P.err = 'Parameter names must be unique'; render(); return; }
+    wf.params = P.list.map(p => ({ name: p.name.trim(), type: p.type, mand: !!p.mand })); wf.changed = now(); U.wfParams = null; U.wfSel = null; commit('Workflow parameters saved'); return true;
+  }
   function startPanel(wf, ro) {
     const P = U.wfParams && U.wfParams.id === wf.id ? U.wfParams : (U.wfParams = { id: wf.id, list: JSON.parse(JSON.stringify(wf.params || [])), sel: {}, err: '' });
-    return `<aside class="wfp" id="wfPanel"><div class="wfp-h"><span class="wfc-ic k-s">${I('home')}</span><b>Start</b><span class="grow"></span>${ib('decline', 'Close', () => { U.wfSel = null; U.wfParams = null; render(); })}</div><div class="wfp-b">
+    return `<aside class="wfp" id="wfPanel"><div class="wfp-h"><span class="wfc-ic k-s">${I('home')}</span><b>Start</b><span class="grow"></span>${ib('decline', 'Close', () => leave(wf, () => { U.wfSel = null; U.wfParams = null; render(); }))}</div><div class="wfp-b">
       ${wf.type === 'Extension' ? `<h4>Built-In Global Parameters</h4><table class="daw-tbl small"><tbody><tr><td class="mono">start.getDocumentId()</td><td>ID of the document being processed</td></tr><tr><td class="mono">start.getExtensionPhase()</td><td>afterPrediction or validation</td></tr></tbody></table>` : ''}
-      <div class="daw-ctb" style="padding-left:0"><h3>Workflow Parameters (${P.list.length})</h3><span class="grow"></span>${ro ? '' : `<ui5-button design="Transparent" id="wfPAdd" data-cb="${cb(() => { rdP(); P.list.push({ name: '', type: 'String', mand: false }); render(); })}">Add</ui5-button><ui5-button design="Transparent" id="wfPDel" data-cb="${cb(() => { rdP(); P.list = P.list.filter((x, i) => !P.sel[i]); P.sel = {}; render(); })}">Delete</ui5-button>`}</div>
+      <div class="daw-ctb" style="padding-left:0"><h3>Workflow Parameters (${P.list.length})</h3><span class="grow"></span>${ro ? '' : `<ui5-button design="Transparent" id="wfPAdd" data-cb="${cb(() => { readParams(P); P.typed = true; P.list.push({ name: '', type: 'String', mand: false }); render(); })}">Add</ui5-button><ui5-button design="Transparent" id="wfPDel" data-cb="${cb(() => { readParams(P); P.typed = true; P.list = P.list.filter((x, i) => !P.sel[i]); P.sel = {}; render(); })}">Delete</ui5-button>`}</div>
       ${P.err ? `<ui5-message-strip design="Negative" hide-close-button>${esc(P.err)}</ui5-message-strip>` : ''}
       <table class="daw-tbl small"><thead><tr><th class="ck"></th><th>Name</th><th>Type</th><th>Mandatory</th></tr></thead><tbody>${P.list.map((p, i) => `<tr><td class="ck">${ro ? '' : `<ui5-checkbox data-psel="${i}" ${P.sel[i] ? 'checked' : ''}></ui5-checkbox>`}</td><td><ui5-input data-pn="${i}" value="${esc(p.name)}" ${ro ? 'readonly' : ''}></ui5-input></td><td><ui5-select data-pt="${i}" ${ro ? 'disabled' : ''}>${['String', 'Number', 'Boolean'].map(t => `<ui5-option value="${t}" ${p.type === t ? 'selected' : ''}>${t}</ui5-option>`).join('')}</ui5-select></td><td><ui5-switch data-pm="${i}" ${p.mand ? 'checked' : ''} ${ro ? 'disabled' : ''}></ui5-switch></td></tr>`).join('') || '<tr><td colspan="4" class="daw-nodata">No parameters</td></tr>'}</tbody></table>
       <div class="hint" style="margin-top:.5rem">Use a parameter in expressions with start.getInputParameter('name').</div></div>
-      ${ro ? '' : `<div class="wfp-f"><ui5-button design="Emphasized" id="wfPApply" data-cb="${cb(() => { rdP(); const names = P.list.map(p => p.name.trim()); const bad = names.find(nm => !ID_RE.test(nm)); if (bad !== undefined) { P.err = `Parameter names start with a letter and use letters, numbers and underscores${bad ? ': ' + bad : ''}`; render(); return; } if (new Set(names).size !== names.length) { P.err = 'Parameter names must be unique'; render(); return; } wf.params = P.list.map(p => ({ name: p.name.trim(), type: p.type, mand: !!p.mand })); wf.changed = now(); U.wfParams = null; U.wfSel = null; commit('Workflow parameters saved'); })}">Apply</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { U.wfParams = null; U.wfSel = null; render(); })}">Cancel</ui5-button></div>`}</aside>`;
-    function rdP() { $$('[data-pn]').forEach(el => { P.list[+el.dataset.pn].name = el.value; }); $$('[data-pt]').forEach(el => { P.list[+el.dataset.pt].type = el.selectedOption.getAttribute('value'); }); $$('[data-pm]').forEach(el => { P.list[+el.dataset.pm].mand = el.checked; }); $$('[data-psel]').forEach(el => { P.sel[+el.dataset.psel] = el.checked; }); P.err = ''; }
+      ${ro ? '' : `<div class="wfp-f"><span class="daw-epd">${P.typed ? 'Not applied yet' : ''}</span><ui5-button design="Emphasized" id="wfPApply" data-cb="${cb(() => applyParams(wf))}">Apply</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { U.wfParams = null; U.wfSel = null; render(); })}">Cancel</ui5-button></div>`}</aside>`;
   }
 
   /* ---------- activation and execution ---------- */
@@ -235,7 +250,7 @@
   function details(wf, ctx) {
     const ro = wf.status === 'Active' || !DAW.can('wfEdit'); const can = DAW.can('wfEdit'); const tab = U.wfTab || 'definition';
     const acts = [];
-    if (can) acts.push(wf.status === 'Active' ? `<ui5-button id="wfDeact" data-cb="${cb(() => { wf.status = 'Inactive'; wf.changed = now(); U.wfTab = 'definition'; commit('Workflow deactivated'); })}">Deactivate</ui5-button>` : `<ui5-button design="Emphasized" id="wfAct" data-cb="${cb(() => activate(wf))}">Activate</ui5-button>`);
+    if (can) acts.push(wf.status === 'Active' ? `<ui5-button id="wfDeact" data-cb="${cb(() => { wf.status = 'Inactive'; wf.changed = now(); U.wfTab = 'definition'; commit('Workflow deactivated'); })}">Deactivate</ui5-button>` : `<ui5-button design="Emphasized" id="wfAct" data-cb="${cb(() => leave(wf, () => activate(wf)))}">Activate</ui5-button>`);
     if (wf.status === 'Active' && wf.type === 'Basic' && DAW.can('workflows')) acts.push(`<ui5-button design="Emphasized" id="wfExec" data-cb="${cb(() => execute(wf))}">Execute</ui5-button>`);
     if (can) acts.push(`<ui5-button design="Transparent" id="wfEdit" ${wf.status === 'Active' ? 'disabled tooltip="Deactivate the workflow to edit it"' : ''} data-cb="${cb(() => form({ title: 'Edit Workflow', size: 'sm', fields: [{ name: 'label', label: 'Label', value: wf.label }, { name: 'desc', label: 'Description', type: 'textarea', rows: 3, value: wf.desc }], submit: 'Save', onSubmit: v => { wf.label = v.label; wf.desc = v.desc; wf.changed = now(); commit('Workflow saved'); } }))}">Edit</ui5-button>`,
       `<ui5-button design="Transparent" id="wfDel1" data-cb="${cb(() => delWfs([wf]))}">Delete</ui5-button>`);
@@ -250,14 +265,19 @@
       const selN = U.wfSel && U.wfSel !== 'start' ? findNode(wf, U.wfSel) : null; const panel = U.wfSel === 'start' ? startPanel(wf, ro) : selN ? nodePanel(wf, selN, ro) : '';
       const z = U.wfZoom || 1;
       body = `${wf.status === 'Active' ? `<ui5-message-strip hide-close-button class="wfc-msg">The workflow is active. Deactivate it to change nodes or parameters.</ui5-message-strip>` : ''}
-        <div class="wfc-wrap ${panel ? 'with-p' : ''}"><div class="wfc" id="wfCanvas"><div class="wfc-tools">${ib('zoom-in', 'Zoom In', () => { U.wfZoom = Math.min(1.6, z + 0.1); render(); })}${ib('zoom-out', 'Zoom Out', () => { U.wfZoom = Math.max(0.5, z - 0.1); render(); })}${ib('full-screen', 'Fit', () => { U.wfZoom = 1; render(); })}</div>
-          <div class="wfc-in" style="transform:scale(${z})"><div class="wfc-row">${startPill(false, 'wfStart')}${seq(wf.nodes, 'root', wf, ro)}${endPill(false)}</div></div></div>${panel}</div>`;
+        <div class="wfc-wrap ${panel ? 'with-p' : ''}"><div class="wfc-box"><div class="wfc-tools">${ib('zoom-in', 'Zoom In', () => { U.wfZoom = Math.min(1.6, z + 0.1); render(); })}${ib('zoom-out', 'Zoom Out', () => { U.wfZoom = Math.max(0.5, z - 0.1); render(); })}${ib('full-screen', 'Fit', () => { const cv = document.getElementById('wfCanvas'), row = $('.wfc-in>.wfc-row', cv); U.wfZoom = Math.max(0.5, Math.min(1, Math.floor((cv.clientWidth - 48) / row.scrollWidth * 20) / 20)); U.wfLeft = 0; render(); })}</div>
+          <div class="wfc" id="wfCanvas"><div class="wfc-in" style="transform:scale(${z})"><div class="wfc-row">${startPill(false, 'wfStart')}${seq(wf.nodes, 'root', wf, ro)}${endPill(false)}</div></div></div></div>${panel}</div>`;
     }
     return { title: wf.name, html: `<div class="daw-obj">${head}${body}</div>`,
       after: () => {
-        document.getElementById('wfTabs').addEventListener('tab-select', e => { U.wfTab = e.detail.tab.dataset.k; render(); });
+        document.getElementById('wfTabs').addEventListener('tab-select', e => { const k = e.detail.tab.dataset.k; if ((U.wfPanel || {}).typed || (U.wfParams || {}).typed) render(); leave(wf, () => { U.wfTab = k; render(); }); });
+        // the canvas stays where it was, and a node that has just been added or chosen is in view
+        const cv = document.getElementById('wfCanvas');
+        if (cv) { if (U.wfAt !== wf.id) { U.wfAt = wf.id; U.wfLeft = 0; } cv.scrollLeft = U.wfLeft || 0; const nd = $('.wfc-node.sel', cv); if (nd) { const a = nd.getBoundingClientRect(), b = cv.getBoundingClientRect(); if (a.right > b.right - 40) cv.scrollLeft += a.right - b.right + 80; else if (a.left < b.left + 40) cv.scrollLeft -= b.left - a.left + 80; } U.wfLeft = cv.scrollLeft; cv.addEventListener('scroll', () => { U.wfLeft = cv.scrollLeft; }); }
         $$('.wfc-plus').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); addMenu(b, wf); }));
-        $$('.wfc-node[data-n]').forEach(nd => nd.addEventListener('click', e => { e.stopPropagation(); U.wfSel = nd.dataset.n; U.wfPanel = null; U.wfParams = null; render(); }));
+        $$('.wfc-node[data-n]').forEach(nd => nd.addEventListener('click', e => { e.stopPropagation(); if (U.wfSel !== nd.dataset.n) leave(wf, () => { U.wfSel = nd.dataset.n; U.wfPanel = null; U.wfParams = null; render(); }); }));
+        const pn = document.getElementById('wfPanel'), touched = e => { const start = e.target.closest('[data-pn],[data-pt],[data-pm]'), P = start ? U.wfParams : e.target.closest('[data-k]') && U.wfPanel; if (!P || ro) return; if (start) { readParams(P); P.typed = true; } else touch(P); const s = pn.querySelector('.daw-epd'); if (s) s.textContent = 'Not applied yet'; };
+        if (pn) ['input', 'change'].forEach(ev => pn.addEventListener(ev, touched));
         $$('#wfPanel [data-re]').forEach(el => el.addEventListener('change', () => { if (U.wfPanel) { readPanel(U.wfPanel); render(); } }));
         wireExecList(wf);
       } };

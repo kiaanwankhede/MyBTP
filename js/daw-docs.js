@@ -309,7 +309,7 @@
 
   /* ---------- preview ---------- */
   function page(d, st, res, ver) {
-    const s = 1 + st.zoom * 0.2; const rng = ver ? ver.conf.range : [50, 80];
+    const s = (U.fit || 1) * (1 + st.zoom * 0.2); const rng = ver ? ver.conf.range : [50, 80];
     const boxes = st.showBoxes && res ? DAW.allCells(res).filter(c => c.x.box && c.x.v !== '').map(c => { const f = DAW.find(ver.entities, c.fid) || {}; const b = c.x.box; return `<div class="dai-bb" data-f="${c.fid}" data-li="${c.li ?? ''}" style="left:${b[0] * s}px;top:${b[1] * s}px;width:${b[2] * s}px;height:${b[3] * s}px;border-color:${BCOL[band(c.x.c, f.crange || rng)]}"><span class="dai-bbt">${esc(f.label || f.name || '')}${c.li != null ? ` (Row ${c.li + 1})` : ''}</span></div>`; }).join('') : '';
     return `<div class="dai-page ${editing(d, st) ? 'cross' : ''}" id="dawPage" data-s="${s}" style="width:${612 * s}px;height:${792 * s}px">${DAI.ink(d, s)}${boxes}<div class="dai-draw" id="dawDraw"></div></div>`;
   }
@@ -459,6 +459,8 @@
       ${ib('action-settings', 'Settings', el => { const pop = document.createElement('ui5-popover'); pop.setAttribute('header-text', 'Settings'); pop.innerHTML = `<div class="dlg-content daw-row"><ui5-switch id="dawShowExt" ${st.showBoxes ? 'checked' : ''}></ui5-switch><ui5-label>Show Extractions</ui5-label></div>`; document.body.appendChild(pop); pop.opener = el; pop.open = true; pop.addEventListener('close', () => pop.remove()); $('#dawShowExt', pop).addEventListener('change', e => { st.showBoxes = e.target.checked; pop.open = false; render(); }); }, 'id="dawPrevSet"')}</div>`;
   }
   function wireDetail(d, st, ver) {
+    // at zoom 0 the page is as wide as its pane, whatever the window and the panel beside it leave
+    const pv = $('.daw-pv'), fit = pv ? Math.max(0.55, Math.min(1.6, Math.round((pv.offsetWidth - 48) / 6.12) / 100)) : U.fit; if (pv && fit !== (U.fit || 1)) { U.fit = fit; render(); return; }
     const tc = document.getElementById('dawDetTabs'); if (tc) tc.addEventListener('tab-select', e => { st.tab = e.detail.tab.dataset.k; render(); });
     const lq = document.getElementById('dawLogQ'); if (lq) lq.addEventListener('change', () => { st.logQ = lq.value; render(); });
     $$('[data-coll]').forEach(h => h.addEventListener('click', () => { st.coll[h.dataset.coll] = !st.coll[h.dataset.coll]; render(); }));

@@ -180,11 +180,14 @@
     const { d, close } = dialogShell('Mailbox', 'xl'); let sel = st().length ? st()[st().length - 1].id : '';
     const draw = () => {
       const m = mailOf(sel); const x = st().find(z => z.id === sel);
-      d.innerHTML = `<div class="dlg-content apm"><div class="apm-t"><ui5-icon name="folder-blank"></ui5-icon> <b>${esc(FOLDER)}</b> <span>${esc(BOX)} · ${plural(st().length, 'mail')}, ${AM.unread()} unread</span></div>
+      d.innerHTML = `<div class="dlg-content apm"><div class="apm-t"><ui5-icon name="folder-blank"></ui5-icon> <b>${esc(FOLDER)}</b> <span>${esc(BOX)} · ${plural(st().length, 'mail')}, ${AM.unread()} unread</span>${st().some(z => z.read) ? '<span class="grow"></span><a class="apm-b" id="apmAll">Mark all as unread</a>' : ''}</div>
         <div class="apm-g"><div class="apm-l">${st().slice().reverse().map(z => { const v = mailOf(z.id); return `<a class="apm-i ${z.id === sel ? 'on' : ''} ${z.read ? '' : 'new'}" data-m="${z.id}"><b>${esc(v.body.split('\n').pop())}</b><span>${esc(v.subject)}</span></a>`; }).join('') || '<div class="apm-n">No mails yet</div>'}</div>
-        ${m ? `<div class="apm-m"><h4>${esc(m.subject)}</h4><div class="apm-h"><span>From</span> ${esc(m.from)}<br><span>To</span> ${esc(BOX)}<br><span>Sent</span> ${fmtDate(x.at)}</div><p>${esc(m.body).replace(/\n/g, '<br>')}</p>${m.atts.map(a => `<a class="apm-a" data-pdf="${esc(a)}"><ui5-icon name="pdf-attachment"></ui5-icon> ${esc(a)}</a>`).join('')}</div>` : ''}</div></div>
+        ${m ? `<div class="apm-m"><h4>${esc(m.subject)}</h4><div class="apm-h"><span>From</span> ${esc(m.from)}<br><span>To</span> ${esc(BOX)}<br><span>Sent</span> ${fmtDate(x.at)}${x.read ? '<br><span>Read</span> yes, a channel has fetched it. <a id="apmUnread">Mark as unread</a>' : ''}</div><p>${esc(m.body).replace(/\n/g, '<br>')}</p>${m.atts.map(a => `<a class="apm-a" data-pdf="${esc(a)}"><ui5-icon name="pdf-attachment"></ui5-icon> ${esc(a)}</a>`).join('')}</div>` : ''}</div></div>
         <div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="apmClose">Close</ui5-button></div>`;
       $$('[data-m]', d).forEach(a => a.addEventListener('click', () => { sel = a.dataset.m; draw(); }));
+      // as in every mail program: an unread mail is fetched once more
+      const again = list => { AM.arrive(list); draw(); render(); }; const one = d.querySelector('#apmUnread'), all = d.querySelector('#apmAll');
+      if (one) one.addEventListener('click', () => again([m])); if (all) all.addEventListener('click', () => again(st().map(z => mailOf(z.id))));
       $$('[data-pdf]', d).forEach(a => a.addEventListener('click', () => { const doc = DAI.sampleOf(a.dataset.pdf); d.querySelector('.apm-m').innerHTML = `<a class="apm-b" id="apmBack"><ui5-icon name="nav-back"></ui5-icon> Back to the mail</a><a class="apm-b" id="apmSave"><ui5-icon name="download"></ui5-icon> Download</a><div class="apm-p">${DAI.pageHtml(doc, { scale: 1, id: 'apmPage' })}</div>`; d.querySelector('#apmBack').addEventListener('click', draw); d.querySelector('#apmSave').addEventListener('click', () => DAI_SAMPLE(a.dataset.pdf)); }));
       d.querySelector('#apmClose').addEventListener('click', close);
     };

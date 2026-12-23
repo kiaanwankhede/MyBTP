@@ -114,9 +114,9 @@
     if (st.edit) acts.push(`<ui5-button design="Emphasized" id="dawVSave" data-cb="${cb(() => saveTab(s, v, st))}">Save</ui5-button><ui5-button design="Transparent" id="dawVCancel" data-cb="${cb(() => { st.edit = null; st.draft = null; render(); })}">Cancel</ui5-button>`);
     else {
       if (tab !== 'entities') acts.push(`<ui5-button design="Emphasized" id="dawVEdit" ${lock || (tab === 'processing' && active) ? `disabled tooltip="${lock ? 'The version is protected' : 'Deactivate the version first'}"` : ''} data-cb="${cb(() => { st.edit = tab; st.draft = DAW.clone(v); render(); })}">Edit</ui5-button>`);
-      acts.push(active ? `<ui5-button id="dawVDeact" ${lock ? 'disabled' : ''} data-cb="${cb(() => { v.status = 'INACTIVE'; v.changed = now(); commit('Version deactivated'); })}">Deactivate</ui5-button>` : `<ui5-button id="dawVAct" ${lock || !DAW.fields(v.entities).length && s.doc !== 'custom' ? 'disabled' : ''} data-cb="${cb(() => activate(s, v))}">Activate</ui5-button>`);
-      acts.push(`<ui5-button design="Transparent" id="dawVExport" data-cb="${cb(() => { DAI.download(`${s.name}_v${v.v}.json`, JSON.stringify(DAW.schemaJson(s, v), null, 2), 'application/json'); toast('Schema version exported'); })}">Export</ui5-button>`);
-      acts.push(`<ui5-button design="Transparent" id="dawVCopy" data-cb="${cb(() => newVersion(s, v))}">Create Version</ui5-button>`);
+      acts.push(active ? `<ui5-button id="dawVDeact" ${lock ? 'disabled' : ''} data-cb="${cb(() => guard(s, v, st, () => { v.status = 'INACTIVE'; v.changed = now(); commit('Version deactivated'); }))}">Deactivate</ui5-button>` : `<ui5-button id="dawVAct" ${lock || !DAW.fields(v.entities).length && s.doc !== 'custom' ? 'disabled' : ''} data-cb="${cb(() => guard(s, v, st, () => activate(s, v)))}">Activate</ui5-button>`);
+      acts.push(`<ui5-button design="Transparent" id="dawVExport" data-cb="${cb(() => guard(s, v, st, () => { DAI.download(`${s.name}_v${v.v}.json`, JSON.stringify(DAW.schemaJson(s, v), null, 2), 'application/json'); toast('Schema version exported'); }))}">Export</ui5-button>`);
+      acts.push(`<ui5-button design="Transparent" id="dawVCopy" data-cb="${cb(() => guard(s, v, st, () => newVersion(s, v)))}">Create Version</ui5-button>`);
       acts.push(`<ui5-button design="Transparent" id="dawVDel" ${lock || s.versions.length < 2 ? 'disabled' : ''} data-cb="${cb(() => confirmDlg('Delete Version', `Delete version ${v.v}?${verDocs(s, v.v).length ? ` ${verDocs(s, v.v).length} document(s) uploaded with it are deleted too.` : ''}`, () => { s.versions = s.versions.filter(x => x !== v); DAW.ws().docs = DAW.ws().docs.filter(d => !(d.schema === s.id && d.ver === v.v)); commit('Version deleted'); go(H('schemas', s.id)); }, 'Delete', true))}">Delete</ui5-button>`);
     }
     const prot = `<ui5-button design="Transparent" icon="${lock ? 'locked' : 'unlocked'}" id="dawVLock" tooltip="${lock ? 'Remove protection' : 'Add protection'}${canProt ? '' : ' (needs the Admin policy)'}" ${canProt ? '' : 'disabled'} data-cb="${cb(() => { v.protected = !v.protected; commit(v.protected ? 'Protection added' : 'Protection removed'); })}"></ui5-button>`;
@@ -127,7 +127,7 @@
     return { title: `${s.name} v${v.v}`, html: `<div class="daw-obj"><div class="daw-oh"><div class="daw-ohr"><div class="daw-oht"><div class="daw-crumb"><a href="${H('schemas')}">Schemas</a> / <a href="${H('schemas', s.id)}">${esc(s.name)}</a> /</div><h1>${esc(s.name)} ${prot}</h1></div><div class="daw-oha">${acts.join('')}</div></div>
       <div class="daw-ohb"><div class="daw-ohk"><div><span>Version:</span> <b>${v.v}</b></div><div><span>Document Type:</span> <b>${esc(DAW.dtName(s.doc))}</b></div></div><div class="daw-ohk"><div><span>Changed:</span> <b>${esc(fmtD(v.changed))}</b></div><div><span>Documents:</span> <a href="${H('bysv', s.id, v.v)}">${verDocs(s, v.v).length}</a></div></div><div class="daw-ohs"><div class="lbl">Status</div><div class="big">${active ? '<span class="daw-st ok">Active</span>' : '<span class="daw-st">Inactive</span>'}</div>${lock ? `<div class="muted small">${I('locked')} Protected</div>` : ''}</div></div></div>
       ${tabs}<div class="daw-tabb">${body}</div></div>`,
-      after: () => { const tc = document.getElementById('dawVTabs'); tc.addEventListener('tab-select', e => { if (st.edit) { st.edit = null; st.draft = null; } go(H('schemas', s.id, 'v', v.v, e.detail.tab.dataset.k)); }); wireVersion(s, v, st, tab); } };
+      after: () => { const tc = document.getElementById('dawVTabs'); tc.addEventListener('tab-select', e => { const k = e.detail.tab.dataset.k; if (st.typed) render(); guard(s, v, st, () => { if (st.edit) { st.edit = null; st.draft = null; } go(H('schemas', s.id, 'v', v.v, k)); }); }); wireVersion(s, v, st, tab); } };
   }
   function activate(s, v) {
     const bad = DAW.fields(v.entities).filter(f => f.fallback);
@@ -146,15 +146,26 @@
   function entitiesTab(s, v, st, ctx) {
     const locked = v.protected || v.status === 'ACTIVE';
     const selId = ctx.q && ctx.q.e;
-    const acts = e => locked ? '' : `${ib('edit', 'Edit Settings', () => go(H('schemas', s.id, 'v', v.v, 'entities') + '?e=' + e.id), `data-es="${e.id}"`)}${ib('delete', 'Delete', () => delEntity(s, v, e), `data-ed="${e.id}"`)}`;
+    // label and description can be edited in an active version too
+    const acts = e => v.protected ? '' : `${ib('edit', 'Edit Settings', () => openEntity(s, v, st, e.id), `data-es="${e.id}"`)}${locked ? '' : ib('delete', 'Delete', () => delEntity(s, v, e), `data-ed="${e.id}"`)}`;
     const panel = selId ? DAW.find(v.entities, selId) : null;
     return `${locked ? `<ui5-message-strip design="Information" hide-close-button>${v.protected ? 'The version is protected.' : 'The version is active. Deactivate it before you change settings that affect extraction (names, processor types, reference entities, additional settings), or create a new version.'}</ui5-message-strip>` : ''}
       <div class="daw-ents ${panel ? 'withp' : ''}"><section class="daw-card"><div class="daw-ctb"><h3>Entities (${DAW.fields(v.entities).length} fields)</h3><span class="grow"></span>
-      <ui5-button design="Transparent" id="dawEntAdd" end-icon="slim-arrow-down" ${locked ? 'disabled' : ''} data-cb="${cb(el => showMenu(el, [{ label: 'Add Group', icon: 'folder-blank', fn: () => addEntity(s, v, 'group') }, { label: 'Add Table', icon: 'table-view', fn: () => addEntity(s, v, 'table') }, { label: 'Add Field', icon: 'text', fn: () => addEntity(s, v, 'field') }]))}">Add</ui5-button>
+      <ui5-button design="Transparent" id="dawEntAdd" end-icon="slim-arrow-down" ${locked ? 'disabled' : ''} data-cb="${cb(el => showMenu(el, [{ label: 'Add Group', icon: 'folder-blank', fn: () => guard(s, v, st, () => addEntity(s, v, 'group')) }, { label: 'Add Table', icon: 'table-view', fn: () => guard(s, v, st, () => addEntity(s, v, 'table')) }, { label: 'Add Field', icon: 'text', fn: () => guard(s, v, st, () => addEntity(s, v, 'field')) }]))}">Add</ui5-button>
       ${ib('expand-group', 'Expand All', () => { st.coll = {}; render(); })}${ib('collapse-group', 'Collapse All', () => { DAW.walk(v.entities, e => { if (e.children) st.coll[e.id] = true; }); render(); })}</div>
       ${entTable(v.entities, { coll: st.coll, actions: acts, full: true, sel: selId, drag: !locked, empty: 'Choose Add to add groups, tables and fields.' })}</section>
-      ${panel ? `<section class="daw-card daw-epanel" id="dawEPanel">${entityPanel(s, v, panel, locked)}</section>` : ''}</div>`;
+      ${panel ? `<section class="daw-card daw-epanel" id="dawEPanel">${entityPanel(s, v, st, panel, locked)}</section>` : ''}</div>`;
   }
+  /* The details panel: what is typed stays over a redraw (st.typed = {id, vals}), and other actions ask before they throw it away */
+  const readPanel = () => {
+    const pn = $('#dawEPanel'), o = {}; $$('[data-k]', pn).forEach(el => { o[el.dataset.k] = el.tagName === 'UI5-SELECT' ? (el.selectedOption ? el.selectedOption.getAttribute('value') : '') : el.tagName === 'UI5-SWITCH' ? el.checked : el.value; });
+    const own = $('#dawFcr', pn), bar = $('#dawFRange', pn); if (own) o.crange = own.checked ? (bar ? readRange(bar) : [50, 80]) : null; return o;
+  };
+  const guard = (s, v, st, fn) => {
+    const e = st.typed && DAW.find(v.entities, st.typed.id); if (!e) { st.typed = null; fn(); return; }
+    form({ title: 'Unsaved Changes', size: 'sm', html: `<p style="margin:0">You have changed the settings of <b>${esc(e.name)}</b>, but you have not saved them yet.</p>`, submit: 'Save', submit2: 'Discard Changes', onSubmit: (x, close, discard) => { if (!discard && !saveEntity(s, v, st, e)) return; st.typed = null; fn(); } });
+  };
+  const openEntity = (s, v, st, id) => { if (!CTX.q || CTX.q.e !== id) guard(s, v, st, () => go(H('schemas', s.id, 'v', v.v, 'entities') + '?e=' + id)); };
   const containers = (v, kind) => { const r = []; DAW.walk(v.entities, (e, p, depth) => { if (e.kind === kind) r.push({ v: e.id, l: (depth ? '  '.repeat(depth) : '') + (e.label || e.name) + ` (${e.name})` }); }); return r; };
   function addEntity(s, v, kind, keep) {
     const topGroups = v.entities.filter(e => e.kind === 'group').length;
@@ -162,9 +173,9 @@
     if (kind === 'group') fields.push({ name: 'par', label: 'Parent Entity', type: 'radio', value: 'none', options: [{ v: 'none', l: 'None (top level)' }, { v: 'group', l: 'Group' }] }, { name: 'pid', label: 'Parent Group', type: 'select', options: containers(v, 'group'), show: x => x.par === 'group', req: true });
     if (kind === 'table') fields.push({ name: 'par', label: 'Select Parent', type: 'radio', value: 'none', options: [{ v: 'none', l: 'None' }, { v: 'group', l: 'Group' }, { v: 'table', l: 'Table' }] }, { name: 'pid', label: 'Parent', type: 'select', options: x => containers(v, x.par), show: x => x.par !== 'none', req: true });
     if (kind === 'field') fields.push({ name: 'par', label: 'Select Parent', type: 'radio', value: keep ? keep.par : 'group', options: [{ v: 'group', l: 'Group' }, { v: 'table', l: 'Table' }] }, { name: 'pid', label: 'Parent', type: 'select', req: true, value: keep ? keep.pid : '', options: x => containers(v, x.par) }, { name: 'type', label: 'Data Type', type: 'select', req: true, placeholder: false, value: 'string', options: DAW.DTYPES.map(([a, b]) => ({ v: a, l: b })) }, { name: 'ref', label: 'Reference Entity', type: 'select', options: x => refOpts(s, x.type) });
-    let next = false;
-    const f = form({ title: `Add ${ENT_TYPE[kind]}`, size: 'sm', fields, submit: 'Add',
-      onSubmit: x => {
+    // Add & Next adds the entity and opens a new dialog at once
+    form({ title: `Add ${ENT_TYPE[kind]}`, size: 'sm', fields, submit: 'Add', submit2: 'Add & Next',
+      onSubmit: (x, close, next) => {
         const par = x.par && x.par !== 'none' ? DAW.find(v.entities, x.pid) : null;
         if (kind === 'group' && !par && topGroups >= 10) return 'A schema can have no more than 10 top-level groups.';
         if (kind === 'group' && par && par.children.filter(c => c.kind === 'group').length >= 1) return 'A parent group can have no more than one child group.';
@@ -178,8 +189,6 @@
         if (next) { setTimeout(() => addEntity(s, v, kind, { par: x.par, pid: x.pid }), 50); }
         commit(`${ENT_TYPE[kind]} added`);
       } });
-    // Add & Next adds the entity and opens a new dialog at once
-    const foot = $('.dlg-foot', f.el); if (foot) { const b = document.createElement('ui5-button'); b.textContent = 'Add & Next'; b.id = 'dawAddNext'; b.addEventListener('click', () => { next = true; $('.dlg-foot ui5-button[design="Emphasized"]', f.el).click(); }); foot.insertBefore(b, foot.children[1]); }
   }
   // reference entities: names that the pretrained models extract for this document type (from the content schema)
   function refOpts(s, type) {
@@ -199,17 +208,18 @@
       <div class="daw-rin"><span>Low ≤</span><ui5-step-input data-rlo value="${r[0]}" min="0" max="99" ${dis ? 'disabled' : ''}></ui5-step-input><span>%</span><span>High ≥</span><ui5-step-input data-rhi value="${r[1]}" min="1" max="100" ${dis ? 'disabled' : ''}></ui5-step-input><span>%</span></div><div class="daw-rlg"><span class="low">Low</span><span class="med">Medium</span><span class="high">High</span></div></div>`;
   }
   const readRange = el => { const lo = +$('[data-rlo]', el).value; const hi = +$('[data-rhi]', el).value; return [Math.min(lo, hi - 1), Math.max(hi, lo + 1)]; };
-  function entityPanel(s, v, e, locked) {
-    const p = DAW.parentOf(v.entities, e.id); const dis = locked ? 'disabled' : '';
+  function entityPanel(s, v, st, saved, locked) {
+    const typed = st.typed && st.typed.id === saved.id ? st.typed.vals : null; const e = Object.assign({}, saved, typed || {});
+    const p = typed && (typed.ptable || typed.pgroup) ? DAW.find(v.entities, typed.ptable || typed.pgroup) : DAW.parentOf(v.entities, e.id); const dis = locked ? 'disabled' : '';
     const sw = (k, l, hint) => `<div class="daw-pf row"><ui5-switch data-k="${k}" text-on="YES" text-off="NO" ${e[k] ? 'checked' : ''} ${dis}></ui5-switch><div><ui5-label>${l}</ui5-label><div class="hint">${hint}</div></div></div>`;
     const inGroup = p && p.kind === 'group';
-    return `<div class="daw-ctb"><h3>Entity Details</h3><span class="grow"></span>${ib('decline', 'Close', () => go(H('schemas', s.id, 'v', v.v, 'entities')))}</div><div class="daw-ep">
+    return `<div class="daw-ctb"><h3>Entity Details</h3><span class="grow"></span>${ib('decline', 'Close', () => guard(s, v, st, () => go(H('schemas', s.id, 'v', v.v, 'entities'))))}</div><div class="daw-ep">
       <h4>General Settings</h4>
       ${e.kind === 'field' ? `<div class="daw-pf"><ui5-label show-colon>Group</ui5-label><ui5-select data-k="pgroup" ${dis}><ui5-option value=""></ui5-option>${containers(v, 'group').map(o => `<ui5-option value="${o.v}" ${p && p.id === o.v ? 'selected' : ''}>${esc(o.l)}</ui5-option>`).join('')}</ui5-select></div>
         <div class="daw-pf"><ui5-label show-colon>Table</ui5-label><ui5-select data-k="ptable" ${dis}><ui5-option value=""></ui5-option>${containers(v, 'table').map(o => `<ui5-option value="${o.v}" ${p && p.id === o.v ? 'selected' : ''}>${esc(o.l)}</ui5-option>`).join('')}</ui5-select></div>` : ''}
       <div class="daw-pf"><ui5-label show-colon>Label</ui5-label><ui5-input data-k="label" value="${esc(e.label || '')}"></ui5-input></div>
       <div class="daw-pf"><ui5-label required show-colon>Name</ui5-label><ui5-input data-k="name" value="${esc(e.name)}" ${dis}></ui5-input>${e.fallback ? `<div class="daw-err">${I('message-warning')} Generated fallback name: rename the field before you run an extraction.</div>` : ''}${e.name === 'unitOfMeasure' ? '<div class="hint">unitOfMeasure is reserved: only values on the UN/CEFACT unit list are returned.</div>' : ''}</div>
-      <div class="daw-pf"><ui5-label show-colon>Description</ui5-label><ui5-textarea data-k="desc" rows="2" value="${esc(e.desc || '')}"></ui5-textarea></div>
+      <div class="daw-pf"><ui5-label show-colon>Description</ui5-label><ui5-textarea data-k="desc" rows="2" growing growing-max-rows="6" value="${esc(e.desc || '')}"></ui5-textarea></div>
       ${e.kind === 'field' ? `<div class="daw-pf"><ui5-label required show-colon>Data Type</ui5-label><ui5-select data-k="type" ${dis}>${DAW.DTYPES.map(([a, b]) => `<ui5-option value="${a}" ${e.type === a ? 'selected' : ''}>${b}</ui5-option>`).join('')}</ui5-select></div>` : ''}
       ${e.kind !== 'group' ? `<h4>Processing Settings</h4>
         <div class="daw-pf"><ui5-label required show-colon>Processor Type</ui5-label><ui5-select data-k="proc" ${dis}>${['Auto', 'Manual', 'Input'].filter(x => x !== 'Input' || (e.kind === 'field' && inGroup)).map(x => `<ui5-option value="${x}" ${(e.proc || 'Auto') === x ? 'selected' : ''}>${x}</ui5-option>`).join('')}</ui5-select><div class="hint">Auto: ${s.doc === 'custom' ? 'generative AI' : 'machine learning with a reference entity, otherwise generative AI'}. Manual: not extracted, filled in on the details screen. Input: not extracted, entered at upload, in an inbound channel or in a workflow.</div></div>
@@ -218,10 +228,11 @@
       ${e.kind === 'field' ? `<h4>Additional Settings</h4>${sw('mand', 'Mandatory', 'Warn when confirming a document without this field.')}${sw('auth', 'Authorization Relevant', 'Only authorized users see this field and its values.')}${sw('ro', 'Read Only', 'Users can\'t change the extracted value.')}${sw('hide', 'Hide in Prediction', 'Not shown in the extraction results in the workspace (the API still returns it).')}
         <div class="daw-pf two"><div><ui5-label show-colon>Minimum Occurrence</ui5-label><ui5-step-input data-k="min" value="${e.min || 0}" min="0" max="100" ${dis}></ui5-step-input></div><div><ui5-label show-colon>Maximum Occurrence</ui5-label><ui5-step-input data-k="max" value="${e.max ?? 1}" min="0" max="100" ${dis}></ui5-step-input></div></div>
         <h4>Confidence Ranges</h4><div class="daw-pf row"><ui5-switch id="dawFcr" ${e.crange ? 'checked' : ''}></ui5-switch><ui5-label>Custom confidence ranges for this field</ui5-label></div>${e.crange ? rangeBar('dawFRange', e.crange) : `<div class="hint">Uses the document confidence range of the version (Configuration tab).</div>`}` : ''}
-      <div class="daw-epf"><ui5-button design="Emphasized" id="dawEntSave" data-cb="${cb(() => saveEntity(s, v, e))}">Save</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => go(H('schemas', s.id, 'v', v.v, 'entities')))}">Cancel</ui5-button></div></div>`;
+      </div><div class="daw-epf"><span class="daw-epd">${typed ? 'Not saved yet' : ''}</span><ui5-button design="Emphasized" id="dawEntSave" data-cb="${cb(() => saveEntity(s, v, st, saved))}">Save</ui5-button><ui5-button design="Transparent" data-cb="${cb(() => { st.typed = null; go(H('schemas', s.id, 'v', v.v, 'entities')); })}">Cancel</ui5-button></div>`;
   }
-  function saveEntity(s, v, e) {
-    const pn = $('#dawEPanel'); const g = k => $(`[data-k="${k}"]`, pn); const val = k => { const el = g(k); if (!el) return undefined; if (el.tagName === 'UI5-SELECT') return el.selectedOption ? el.selectedOption.getAttribute('value') : ''; if (el.tagName === 'UI5-SWITCH') return el.checked; return el.value; };
+  // true when the values are fine and stored
+  function saveEntity(s, v, st, e) {
+    const o = st.typed && st.typed.id === e.id ? st.typed.vals : readPanel(), val = k => o[k];
     const name = val('name'); if (!ENT_RE.test(name)) { toast('Name: start with a letter; use letters, numbers and underscores'); return; }
     const p = DAW.parentOf(v.entities, e.id);
     if (e.kind === 'field') {
@@ -229,11 +240,11 @@
       if (p && np !== p.id) { const docs = verDocs(s, v.v); (p ? p.children : v.entities).splice((p ? p.children : v.entities).indexOf(e), 1); DAW.find(v.entities, np).children.push(e); if (docs.length) { DAW.ws().docs = DAW.ws().docs.filter(d => !docs.includes(d)); toast(`The field moved. ${docs.length} document(s) of this version were deleted.`); } }
       ['type', 'regex'].forEach(k => { const x = val(k); if (x !== undefined) e[k] = x; }); ['mand', 'auth', 'ro', 'hide'].forEach(k => { const x = val(k); if (x !== undefined) e[k] = x; }); e.min = +val('min') || 0; e.max = val('max') === undefined ? 1 : +val('max');
       if (e.min > e.max) { toast('Minimum occurrence must not be greater than maximum occurrence'); return; }
-      const cr = $('#dawFRange'); e.crange = $('#dawFcr').checked ? (cr ? readRange(cr) : [50, 80]) : null;
+      e.crange = o.crange;
     }
     if (e.kind !== 'group') { const pr = val('proc'); if (pr) e.proc = pr; const rf = val('ref'); if (rf !== undefined) e.ref = rf; }
     if (e.fallback && name !== e.name) e.fallback = false;
-    e.name = name; e.label = val('label'); e.desc = val('desc'); v.changed = now(); commit('Entity saved');
+    e.name = name; e.label = val('label'); e.desc = val('desc'); v.changed = now(); st.typed = null; commit('Entity saved'); return true;
   }
 
   /* ---------- other tabs ---------- */
@@ -289,11 +300,17 @@
   }
   function wireVersion(s, v, st, tab) {
     // entity rows: open the details panel, collapse, drag and drop within the same parent
-    $$('.daw-er').forEach(r => r.addEventListener('click', e => { if (e.target.closest('ui5-button,[data-tg]')) return; if (tab === 'entities' && !v.protected && v.status !== 'ACTIVE') go(H('schemas', s.id, 'v', v.v, 'entities') + '?e=' + r.dataset.e); }));
+    $$('.daw-er').forEach(r => r.addEventListener('click', e => { if (e.target.closest('ui5-button,[data-tg]')) return; if (tab === 'entities' && !v.protected) openEntity(s, v, st, r.dataset.e); }));
     wireTree(st.coll);
     let dragId = null;
     $$('.daw-er[draggable]').forEach(r => { r.addEventListener('dragstart', () => { dragId = r.dataset.e; }); r.addEventListener('dragover', e => e.preventDefault()); r.addEventListener('drop', e => { e.preventDefault(); const a = dragId; const b = r.dataset.e; if (!a || a === b) return; const pa = DAW.parentOf(v.entities, a); const pb = DAW.parentOf(v.entities, b); if ((pa && pa.id) !== (pb && pb.id)) { toast('You can only move entities within their current table or group'); return; } const list = pa ? pa.children : v.entities; const ea = DAW.find(v.entities, a); list.splice(list.indexOf(ea), 1); list.splice(list.indexOf(DAW.find(v.entities, b)), 0, ea); v.changed = now(); commit(); }); });
-    const fr = $('#dawFcr'); if (fr) fr.addEventListener('change', () => { const e = DAW.find(v.entities, CTX.q.e); e.crange = fr.checked ? (e.crange || [50, 80]) : null; render(); });
+    const pn = $('#dawEPanel');
+    if (pn) ['input', 'change'].forEach(ev => pn.addEventListener(ev, x => {
+      const el = x.target.closest('[data-k],#dawFcr,#dawFRange'); if (!el) return; const o = readPanel(), k = el.dataset.k;
+      // a field has one parent: the group or the table that was chosen last
+      if (ev === 'change' && k === 'ptable' && o.ptable) o.pgroup = ''; if (ev === 'change' && k === 'pgroup' && o.pgroup) o.ptable = '';
+      st.typed = { id: CTX.q.e, vals: o }; $('.daw-epd', pn).textContent = 'Not saved yet'; if (ev === 'change' && (el.id === 'dawFcr' || ['pgroup', 'ptable', 'type'].includes(k))) render();
+    }));
     if (!st.edit) return; const D = st.draft;
     const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el.addEventListener(ev, () => fn(el)); };
     $$('[data-disp]').forEach(c => c.addEventListener('change', () => { const k = c.dataset.disp; const id = c.getAttribute('value'); D.display[k] = D.display[k].filter(x => x !== id); if (c.checked) D.display[k].push(id); if (D.display[k].length > 5) { toast('Select no more than 5 fields'); } }));
