@@ -180,8 +180,8 @@
   PR.emit = (t, data, join) => {
     const id = PR.P.active; if (!id || !PR.items[id]) return; const r = rec(id); if (r.st !== 'active') return; let e1 = Object.assign({ t, at: new Date().toISOString() }, data || {}); let before = r.ev || [];
     const last = join && before.filter(e => e.t === t).pop(); const both = last && join(last, e1); if (both) { before = before.filter(e => e !== last); e1 = both; }
-    // the workflow editor reports every change: only the newest twelve stay, so that they don't push out the test runs
-    const l = before.concat([e1]); const old = new Set(['jw-flow', 'jw-open', 'jw-step', 'jw-node'].flatMap(k => l.filter(e => e.t === k).slice(0, -12))); r.ev = l.filter(e => !old.has(e)).slice(-60); PR.saveP(true);
+    // the workflow editor reports every change, and an app every call to another system: only the newest twelve stay, so that they don't push out the test runs
+    const l = before.concat([e1]); const old = new Set(['jw-flow', 'jw-open', 'jw-step', 'jw-node', 'cap-remote', 's4-api'].flatMap(k => l.filter(e => e.t === k).slice(0, -12))); r.ev = l.filter(e => !old.has(e)).slice(-60); PR.saveP(true);
     if (!soon) soon = setTimeout(() => { soon = 0; PR.check(); }, 50); // many events in a row: one check
   };
   PR.onRender = ctx => {
