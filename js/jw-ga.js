@@ -125,7 +125,10 @@ window.JWG = (function () {
   const side = s => { const el = $('#jwgSide'); if (!el || el.dataset.sid !== s.id) return; const y = el.scrollTop; const q = document.activeElement && document.activeElement.id === 'jwgQ'; el.innerHTML = sideHtml(s); el.scrollTop = y; if (q) $('#jwgQ')?.focus(); };
 
   /* ---------- the chat ---------- */
-  const chatOn = () => (onPhone.matches ? g.sheet === 'chat' : g.chat); const sideOn = () => (onPhone.matches ? g.sheet === 'side' : g.side);
+  const chatOn = () => (onPhone.matches ? g.sheet === 'chat' : g.chat);
+  // a workflow needs width: beside the practice panel or in a small window its page starts without the navigation (flow: the page shows the editor)
+  const tight = () => AT.area === 'develop' && AT.flow && window.innerWidth - (document.body.classList.contains('pr-open') ? 640 : 370) - (g.chat ? g.cw || 330 : 0) < 520;
+  const sideOn = () => (onPhone.matches ? g.sheet === 'side' : tight() ? !!g.side2 : g.side); const flipSide = () => { if (onPhone.matches) g.sheet = g.sheet === 'side' ? '' : 'side'; else if (tight()) g.side2 = !g.side2; else g.side = !g.side; render(); };
   const copyB = t => `<button type="button" class="jwk-cp" title="Copy" aria-label="Copy" data-cb="${cb(() => { copy(t); })}">${I('copy')}</button>`; const time = l => { const s = l.reduce((a, x) => a + (parseFloat(x.ms) || 0) * (/ms$/.test(x.ms) ? 0.001 : 1), 0); return s < 1 ? `${Math.round(s * 1000)}ms` : `${Math.round(s)}s`; };
   const bubble = t => `<div class="jwk-u"><div>${esc(t)}</div>${copyB(t)}</div>`; const words = t => `<div class="jwk-t jw-md">${JW.md(t)}</div>`;
   const stepRow = (x, more = '') => `<div class="jwk-s">${I(X.stepIcon(x.t))}<span class="t" title="${esc(x.t)}">${esc(x.t)}</span><span class="ms">${esc(x.ms || '')}${more}</span></div>`;
@@ -177,12 +180,12 @@ window.JWG = (function () {
     if (!IAS.isDev() && !IAS.isAdmin()) return { html: `<div class="jwg start">${noRole()}</div>` };
     keep(); const list = listOn(s) && (sols().length || s) ? listPane(s) : ''; if (!s) return { html: `${list}<div class="jwg start">${createPage()}</div>`, after: () => { if (!onPhone.matches && !list) $('#jwDesc')?.focus(); } };
     let [, , part, ...rest] = ctx.parts; const full = s.phase < 1; if (part === 'deployment') { part = 'manage'; rest = ['history']; } if (!part) part = s.phase >= 5 ? 'solution' : ['intent', 'intent', 'requirement', 'specification', 'specification'][s.phase]; if (full) JWP.flush();
-    Object.assign(AT, { part, rest, area: part === 'manage' ? 'manage' : 'develop', file: part === 'file' ? rest[0] || '' : '' }); let html; let page = null;
+    Object.assign(AT, { part, rest, area: part === 'manage' ? 'manage' : 'develop', file: part === 'file' ? rest[0] || '' : '', flow: part === 'solution' && s.phase >= 5 && s.assets.some(a => a.kind === 'n8n Workflow' && a.name === decodeURIComponent(rest[0] || '')) }); let html; let page = null;
     if (full) html = talk(s);
     else {
       page = AT.area === 'manage' ? JWG.manage.page(s, rest) : JWP.page(s, part, rest); const k = `${s.id}|${part}|${rest.join('/')}`;
       html = `<div class="jwg-main"><header class="jwg-hd" id="jwgHd">${header(s, AT.area)}</header><div class="jwg-ws ${sideOn() ? '' : 'noside'}">${sideOn() ? `<nav class="jwg-side" id="jwgSide" data-sid="${s.id}" aria-label="${AT.area === 'manage' ? 'Manage' : 'Solution'}">${sideHtml(s)}</nav>` : ''}
-        <section class="jwg-card" id="jwgBody"><div class="jwg-bh">${icb('jwgSideT', PANEL.left, sideOn() ? 'Hide the navigation' : 'Show the navigation', () => { if (onPhone.matches) g.sheet = g.sheet === 'side' ? '' : 'side'; else g.side = !g.side; render(); })}<b class="jwg-bt" title="${esc(page.title)}">${esc(page.title)}</b>${page.sub || ''}<span class="grow"></span>${page.act || ''}</div><div class="jwg-in ${page.cls || ''}" id="jwgIn" data-k="${esc(k)}">${page.html}</div>${page.foot ? `<div class="jwg-bf">${page.foot}</div>` : ''}</section></div></div>${chatOn() ? chat(s) : ''}`;
+        <section class="jwg-card" id="jwgBody"><div class="jwg-bh">${icb('jwgSideT', PANEL.left, sideOn() ? 'Hide the navigation' : 'Show the navigation', flipSide)}<b class="jwg-bt" title="${esc(page.title)}">${esc(page.title)}</b>${page.sub || ''}<span class="grow"></span>${page.act || ''}</div><div class="jwg-in ${page.cls || ''}" id="jwgIn" data-k="${esc(k)}">${page.html}</div>${page.foot ? `<div class="jwg-bf">${page.foot}</div>` : ''}</section></div></div>${chatOn() ? chat(s) : ''}`;
     }
     return { html: `${list}<div class="jwg ${full ? 'talk' : ''} ${onPhone.matches && g.sheet ? `sheet-${g.sheet}` : ''}" data-sid="${s.id}">${html}</div>`, after: () => {
       if (page && page.after) page.after($('#jwgIn')); const i = $('#jwgIn'); if (i) i.scrollTop = g.top[i.dataset.k] || 0; const d = $('#jwgSide'); if (d) d.scrollTop = g.top[`side|${s.id}`] || 0; const l = $('#jwLog'); if (l) { if (g.near[s.id] === false) l.scrollTop = g.top[`chat|${s.id}`] || 0; else down(l); }

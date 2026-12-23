@@ -209,7 +209,8 @@
   };
   // starts a test run. o: dest (Execute step), from (trigger), input (items for the trigger)
   const start = (E, o = {}) => {
-    if (E.busy) return false; closeMenu(E); const wf = E.wf; const tr = N.triggers(wf).filter(t => !t.disabled); const up = o.dest ? new Set([...N.before(wf, o.dest), o.dest]) : null; const cand = tr.filter(t => !up || up.has(t.name)); const target = o.dest && N.node(wf, o.dest);
+    if (E.busy) return false; closeMenu(E); const box = q('.n8-ts', E.root); if (box) box.replaceChildren(); // messages about the run before
+    const wf = E.wf; const tr = N.triggers(wf).filter(t => !t.disabled); const up = o.dest ? new Set([...N.before(wf, o.dest), o.dest]) : null; const cand = tr.filter(t => !up || up.has(t.name)); const target = o.dest && N.node(wf, o.dest);
     if (target && isSub(target)) { tell(E, 'bad', 'This node does not run on its own', 'It is used by the node above it. Run that node instead.'); return false; } if (!o.dest && !tr.length) { openCreator(E, { mode: 'trigger' }); return false; }
     if (E.ex && E.ex.status === 'waiting') { E.ex.status = 'canceled'; Object.values(E.ex.run).forEach(rs => rs.forEach(r => { if (r.st === 'waiting') r.st = 'error'; })); if (E.opt.onRun) E.opt.onRun(E.ex); }
     const from = (o.from && N.node(wf, o.from)) || cand.find(t => t.name === E.trig) || cand.find(t => pinned(E, t.name)) || cand[0]; const has = n => runsOf(E, n).some(r => r.out && r.st === 'success') && !E.dirty.has(n);

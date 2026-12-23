@@ -172,7 +172,8 @@
   let soon = 0;
   PR.emit = (t, data) => {
     const id = PR.P.active; if (!id || !PR.items[id]) return; const r = rec(id); if (r.st !== 'active') return;
-    r.ev = (r.ev || []).concat([Object.assign({ t, at: new Date().toISOString() }, data || {})]).slice(-60); PR.saveP(true);
+    // the workflow editor reports every change: only the newest twelve stay, so that they don't push out the test runs
+    const l = (r.ev || []).concat([Object.assign({ t, at: new Date().toISOString() }, data || {})]); const old = new Set(l.filter(e => e.t === 'jw-flow').slice(0, -12)); r.ev = l.filter(e => !old.has(e)).slice(-60); PR.saveP(true);
     if (!soon) soon = setTimeout(() => { soon = 0; PR.check(); }, 50); // many events in a row: one check
   };
   PR.onRender = ctx => {
