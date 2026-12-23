@@ -121,6 +121,7 @@
     const rec = list => { const o = {}; list.forEach(e => { if (e.kind === 'field') o[e.name] = val(e, res.vals[e.id]); else if (e.kind === 'group') o[e.name] = rec(e.children); else o[e.name] = (res.tabs[e.id] || []).map(r => { const x = {}; e.children.filter(c => c.kind === 'field').forEach(f => { x[f.name] = val(f, r.cells[f.id]); }); return x; }); }); return o; };
     return v ? rec(v.entities) : {};
   }
+  DAW.simple = simple;
   function fetchValue(d, path) {
     const s = DAW.schema(d.schema); const v = DAW.ver(s, d.ver); if (!v) return null; const res = d.res || { vals: {}, tabs: {} };
     const segs = String(path).match(/[A-Za-z0-9_]+(\(\d*\))?/g) || [];
@@ -247,7 +248,6 @@
       const to = n.cfg.status; if (!to) throw new Error('No target document status');
       d.status = to; d.changed = now(); st.out['New Status'] = DAW.stText(to);
       if (to === 'rejected') { d.rejectReason = n.cfg.reason + (n.cfg.comment ? ': ' + X.tmpl(n.cfg.comment, ctx.env()) : ''); st.out['Rejection Reason'] = d.rejectReason; }
-      if (to === 'confirmed') DAW.allCells(d.res || { vals: {}, tabs: {} }).forEach(c => { if (c.x.v !== '') c.x.c = 1; });
       d.msgs.unshift({ at: now(), type: 'Information', msg: `Status set to ${DAW.stText(to)} by the workflow ${ctx.wf.name}.`, code: 'WORKFLOW_STATUS', by: 'workflow' }); d.wfStatusSet = ctx.exec.id;
       if (DAW.notify) DAW.notify(d);
     },

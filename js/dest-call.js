@@ -3,7 +3,7 @@
      signed-in person along: the Destination service signs an assertion with the active trust certificate of the subaccount
      (js/cockpit-dcert.js) and the token service of the other subaccount exchanges it (XSUAA.saml in js/cap-auth.js).
      OAuth2UserTokenExchange and OAuth2JWTBearer do that inside one subaccount. Client credentials give a technical user.
-   - DST.look(sa, d, email): the same question without a token, for OAuth2SAMLBearerAssertion: { roles } or { err }.
+   - DST.look(sa, d, email): the same question without a token, for OAuth2SAMLBearerAssertion and OAuth2ClientCredentials: { roles } or { err }.
    - DST.send(sa, d, email, method, path, body, headers): one request to the address of the destination. An app on Cloud Foundry answers
      with a promise.
    - DST.then(value, f) and DST.run(generator) go on at once with a value and later with a promise, so that everything without a
@@ -34,13 +34,14 @@
     if (!person) return { err: `The destination ${d.name} needs a signed-in person.` }; const T = Cockpit.destTrust(sa); if (!T || !T.active) return { err: `Subaccount ${sa.name} has no trust certificate, so no assertion can be signed. Generate it in Connectivity › Destination Trust.` };
     return f({ issuer: Cockpit.dtEntity(sa), cert: Cockpit.dtCert(sa, T.active), until: T.active.to, user: person, audience: val(d, 'audience') }, val(d, 'tokenServiceURL'), `${val(d, 'tokenServiceUser')}:${val(d, 'tokenServicePassword')}`);
   };
-  D.look = (sa, d, email) => { const r = signed(sa, d, email || '', XSUAA.samlTest); return r.err ? r : r.status === 200 ? { roles: r.roles } : { err: noToken(d, r).err }; };
+  const client = d => XSUAA.clientTest(tokenUrl(d), `${val(d, 'clientId')}:${val(d, 'clientSecret')}`);
+  D.look = (sa, d, email) => { const r = d.auth === 'OAuth2ClientCredentials' ? client(d) : signed(sa, d, email || '', XSUAA.samlTest); return r.err ? r : r.status === 200 ? { roles: r.roles } : { err: noToken(d, r).err }; };
   D.auth = (sa, d, email) => {
     const basic = `${val(d, 'clientId')}:${val(d, 'clientSecret')}`; const person = email || '';
     switch (d.auth) {
       case undefined: case '': case 'NoAuthentication': return { headers: {} };
       case 'BasicAuthentication': return { headers: { authorization: 'Basic ' + btoa(unescape(encodeURIComponent(`${val(d, 'User')}:${val(d, 'Password')}`))) } };
-      case 'OAuth2ClientCredentials': return bearer(d, XSUAA.token({ grant_type: 'client_credentials' }, basic));
+      case 'OAuth2ClientCredentials': { const t = client(d); return bearer(d, t.status === 200 ? XSUAA.token({ grant_type: 'client_credentials' }, basic) : t); }
       case 'OAuth2Password': return bearer(d, XSUAA.token({ grant_type: 'password', username: val(d, 'User'), password: val(d, 'Password') }, basic));
       case 'OAuth2UserTokenExchange': case 'OAuth2JWTBearer': return person ? bearer(d, XSUAA.exchange(sa, person, tokenUrl(d), basic)) : { st: 0, err: `The destination ${d.name} needs a signed-in person.` };
       case 'OAuth2SAMLBearerAssertion': { const r = signed(sa, d, person, XSUAA.saml); return r.err ? { st: 0, err: r.err } : bearer(d, r); }

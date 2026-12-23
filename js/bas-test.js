@@ -157,7 +157,7 @@
     }
     if (stopped) return; const total = performance.now() - t0; io.out(`ℹ tests ${n.tests}\nℹ suites ${n.suites}\nℹ pass ${n.pass}\nℹ fail ${n.fail}\nℹ cancelled 0\nℹ skipped ${n.skip}\nℹ todo ${n.todo}\nℹ duration_ms ${total.toFixed(4)}`);
     if (fails.length) io.errOut(`\n✖ failing tests:\n${fails.map(x => `\ntest at ${x.f}\n✖ ${x.name}\n  ${(x.e.file ? `${x.e.file.replace(root + '/', '')}${x.e.loc ? ':' + x.e.loc.line : ''}: ` : '') + `${x.e.name || 'Error'}${x.e.code === 'ERR_ASSERTION' ? ' [ERR_ASSERTION]' : ''}: ${x.e.message}`.split('\n').join('\n  ')}${x.e.expected !== undefined && x.e.code === 'ERR_ASSERTION' ? `\n    actual: ${show(x.e.actual)}\n    expected: ${show(x.e.expected)}` : ''}`).join('\n')}`);
-    t.busy = null; save(); if (window.PR && !sp.ci) PR.emit('test-run', { root, kind, files, tests: n.tests, pass: n.pass, fail: n.fail, names: names.slice(0, 40), failed: fails.map(x => x.name).slice(0, 10) }); sp.lastTest = { kind, tests: n.tests, pass: n.pass, fail: n.fail, failed: fails.map(x => x.name).slice(0, 10) }; io.fin(!n.fail);
+    t.busy = null; save(); if (window.PR && !sp.ci) PR.emit('test-run', { root, kind, files, tests: n.tests, pass: n.pass, fail: n.fail, names: names.slice(0, 40), failed: fails.map(x => x.name).slice(0, 40) }); sp.lastTest = { kind, tests: n.tests, pass: n.pass, fail: n.fail, failed: fails.map(x => x.name).slice(0, 10) }; io.fin(!n.fail);
   };
   const inst = (sp, t, pkg) => { const r = FS.projectOf(sp, t.cwd); return !!(r && BAS.installedOf(sp, r)[pkg]); };
   BAS.cdsTest = (sp, t, a, io) => {

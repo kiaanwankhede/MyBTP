@@ -200,6 +200,6 @@ ${cert}
       { t: 'Without the role, no answer', d: `Somebody leaves the service team. Take the role collection away from your user of ${m('Build-Dev')}, and ask Joule again. The app refuses, and the person still gets a sentence that helps. Then give the role back, and ask once more.`, go: USERS, ok: x => { const r = refusal(x); return !!r && HELPS.test(r.reply) && again(x) && twinRoles().includes('Technician'); },
         live: x => { const r = refusal(x); return [[!!r, 'Without the role, the app answers 403'], [!!r && HELPS.test(r.reply), 'Joule says what is missing'], [again(x) && twinRoles().includes('Technician'), 'With the role, there is an answer again']]; } }] });
 
-  // the texts and commands, for the tests
-  PR.KC2 = { CDS1, CDS2, CDS3, meta, CKEY, PROPS, NOROLE1, NOROLE2, SAVED, D1, D2, DA, EXPERT, INSTR, CONFIRM, Q1, Q2, SVC, ALIAS, TOKENS, RC, JPROJ, SK1, SK2, AGENT, DVAR, AC1, AC2, c1 };
+  // the texts and commands, for the tests, and the helpers for the next capstone
+  PR.KC2 = { UI: { code, pre, prog, list, bullets, link, goTo, form, sec, help, ds }, CDS1, CDS2, CDS3, meta, CKEY, PROPS, NOROLE1, NOROLE2, SAVED, D1, D2, DA, EXPERT, INSTR, CONFIRM, Q1, Q2, SVC, ALIAS, TOKENS, RC, JPROJ, SK1, SK2, AGENT, DVAR, AC1, AC2, c1 };
 })();

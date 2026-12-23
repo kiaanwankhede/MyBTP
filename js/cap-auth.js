@@ -171,6 +171,11 @@
   };
   // would there be a token, and with which roles? No token is issued and no user is created
   X.samlTest = (a, url, basic) => { const r = samlUser(a, url, basic); return r.hit ? { status: 200, roles: r.who ? X.grants(r.hit.sa, r.hit.i, r.who.email, r.t.origin).scopes.map(s => s.split('.').pop()) : [] } : r; };
+  // the same question for a technical user: a client at the token service of an address
+  X.clientTest = (url, basic) => {
+    let host = ''; try { host = new URL(url).host; } catch (e) { return { status: 0, error: `Invalid URL: ${url}` }; } const sa = window.Cockpit.saOfUaa(host); if (!sa) return { status: 0, error: `getaddrinfo ENOTFOUND ${host}` };
+    const hit = clientOf(...ids(basic)); return hit && hit.sa === sa ? { status: 200, roles: ['system-user', 'internal-user'] } : refuse(401, 'unauthorized', 'Bad credentials');
+  };
   // the token of a signed-in person of subaccount `from`, exchanged for a token of another client: only the same subaccount knows the issuer
   X.exchange = (from, email, url, basic) => {
     const sa = window.Cockpit.saOfUaa((() => { try { return new URL(url).host; } catch (e) { return ''; } })()); if (!sa) return { status: 0, error: `getaddrinfo ENOTFOUND ${url}` };
