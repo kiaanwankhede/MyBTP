@@ -16,8 +16,9 @@ window.JWK = (function () {
   const opening = s => [user(prompt(s)), step('Thought', 200, 700), step('Activate Skill', 100, 200), step('Activate Skill', 100, 200), step('Read File', 60, 200), step('Read 2 files', 60, 200), text('This project is empty, so I start at the beginning. First I look at your business landscape.'), looked(s)];
   // profiles bring their own questions. Without a profile Joule asks for the reason and the goal of an extension
   const GOAL = { Agent: 'What is the business goal, and how do you measure it? For example: “A question about an order takes one minute instead of ten”.', 'n8n Workflow': 'What is the business goal, and how do you measure it? For example: “Every customer has an answer within one hour”.' };
+  const WHO = { q: 'Who gets the approval task in the SAP Task Center? Write the email address of a person, or the ID of a group.', who: 1, opts: [] };
   const questions = s => {
-    const own = s.type === 'Agent Extension' && s.prof === 'gen' ? [{ q: 'What is the main business reason for this extension? Choose the answer that fits best, or write your own.', opts: ['Audit or compliance: the company must be able to show that a rule is followed', 'Fewer errors: something is found before it causes work', 'Transparency: the users should see what the agent did', OTHER] }, { q: 'What is the business goal, and how do you measure it? For example: “100% of the entries above the limit are approved by a person, from the first day”.', goal: 1, opts: [] }] : (JWX.prof(s).qs || []).map(q => Object.assign({}, q, { opts: (q.opts || []).filter(o => !/^Other\b/.test(o)).concat(q.opts && q.opts.length ? [OTHER] : []) })).concat(s.prof === 'gen' && GOAL[s.type] ? [{ q: GOAL[s.type], goal: 1, opts: [] }] : []);
+    const own = s.type === 'Agent Extension' && s.prof === 'gen' ? [{ q: 'What is the main business reason for this extension? Choose the answer that fits best, or write your own.', opts: ['Audit or compliance: the company must be able to show that a rule is followed', 'Fewer errors: something is found before it causes work', 'Transparency: the users should see what the agent did', OTHER] }, { q: 'What is the business goal, and how do you measure it? For example: “100% of the entries above the limit are approved by a person, from the first day”.', goal: 1, opts: [] }] : (JWX.prof(s).qs || []).map(q => (q.who ? WHO : Object.assign({}, q, { opts: (q.opts || []).filter(o => !/^Other\b/.test(o)).concat(q.opts && q.opts.length ? [OTHER] : []) }))).concat(s.prof === 'gen' && GOAL[s.type] ? [{ q: GOAL[s.type], goal: 1, opts: [] }] : []);
     return (s.type === 'Agent Extension' && !s.base ? [{ q: 'Which agent do you want to extend?', agent: 1, opts: [...D.AGENTS.filter(a => !a.extended).slice(0, 5).map(a => a.name), 'Browse Agent Catalog'] }] : []).concat(own).map(q => Object.assign({ a: '' }, q));
   };
   const start = s => {
@@ -29,8 +30,12 @@ window.JWK = (function () {
   const answer = (s, qi, a, sel) => {
     if (a === 'Browse Agent Catalog') { JW.agentCatalog(g => answer(s, qi, g.name)); return; }
     const q = s.qa[qi]; q.a = a; if (sel) q.sel = sel; if (q.agent) { const g = D.AGENTS.find(x => a.toLowerCase().includes(x.name.toLowerCase())); if (!g) { q.a = ''; toast('Choose one of the agents'); return; } q.a = s.base = g.name; emit('jw-ext', { sol: s.name, base: s.base, what: 'base' }); }
+    if (q.who) {
+      const t = a.trim().replace(/[.!]$/, ''); const m = mailsIn(t); q.skip = /^(?:skip|later|not yet|nobody|no one|none|i don['’]?t know|no idea|leave (?:it|this|that)\b.*)$/i.test(t); q.a = m.length ? m.join(', ') : q.skip ? t : /^(?:me|myself|i|i do|to me|it['’]s me)$/i.test(t) ? S.me.email : t.split(/\s*[,;]\s*|\s+and\s+/).every(g => /^[\w.:-]{2,60}$/.test(g)) ? t : '';
+      if (!q.a) { s.chat = s.chat.filter(c => !(c.k === 'q' && c.qi === qi)); s.chat.push(user(a)); run(s, [step('Thought', 200, 900), text(`I cannot send a task to “${t}”. I need an address such as \`${S.me.email}\`, or the ID of a group such as \`AP_CLERKS\`. If you want to decide it later, write **skip**.`), { k: 'q', qi }], null, ''); return; }
+    }
     const next = s.qa.findIndex(x => !x.a); if (next >= 0) { run(s, [step('Thought', 200, 900), { k: 'q', qi: next }], null, ''); return; }
-    plan(s); if (s.quick) write(s, 'intent'); else ask(s, 'intent', [step('Thought', 200, 900)]);
+    plan(s); if (q.who && s.phase >= 2) { if (!q.skip) redo(s, `The approval task goes to ${q.a}`); createSpec(s); return; } if (s.quick) write(s, 'intent'); else ask(s, 'intent', [step('Thought', 200, 900)]);
   };
   // assets follow the intent and everything that was said later, as long as nothing is built
   const plan = s => { if (s.phase < 5) s.assets = JWX.assets(s) || s.assets; };
@@ -65,8 +70,13 @@ window.JWK = (function () {
   };
   const free = s => { if (s.busy) { toast('Joule is still working'); return false; } return true; };
   const createReq = (s, t) => { if (!free(s)) return; if (s.type === 'Data Product') { JW._.buildDP(s); return; } const items = [step('Thought', 200, 900), step('Activate Skill', 100, 200), step('Read File', 60, 200)]; if (s.quick) { run(s, items, () => write(s, 'requirement'), 'Prepares the requirements'); return; } s.chat.push(user(t || 'Build requirement for this project')); ask(s, 'requirement', items); };
+  // Quick Create skips the questions of Joule. Only one thing cannot be guessed: who decides
+  const askWho = s => {
+    if (!s.quick || s.type !== 'n8n Workflow' || s.qa.some(q => q.who && q.skip) || !JWF.list(s).some(n => JWW.nobody(s, n))) return false; let qi = s.qa.findIndex(q => q.who); if (qi < 0) qi = s.qa.push(Object.assign({ a: '' }, WHO)) - 1; s.chat = s.chat.filter(c => !(c.k === 'q' && c.qi === qi));
+    s.pending = ''; run(s, [step('Thought', 200, 900), step('Activate Skill', 100, 200), step('Read File', 60, 200), text('Before I can plan the workflow, I need one detail that I must not guess.'), { k: 'q', qi }], null, 'Reads the requirements'); return true;
+  };
   const createSpec = (s, t) => {
-    if (!free(s)) return; if (!s.quick) s.chat.push(user(t || 'Build specification for this project')); s.ask = ''; s.pending = 'specification';
+    if (!free(s)) return; if (askWho(s)) return; if (!s.quick) s.chat.push(user(t || 'Build specification for this project')); s.ask = ''; s.pending = 'specification';
     run(s, [step('Thought', 200, 900), step('Activate Skill', 100, 200), step('Activate Skill', 100, 200), step('Read File', 60, 200), text('I have everything that I need. Now I write the specification.'), step('Execute Command', 20, 60), ...many(Math.min(4, s.assets.length + 1), 'Write File'), ...(s.quick ? [] : [text(JWX.specSummary(s))])], () => { APPLY.specification(s); open(s, 'specification'); if (s.quick) build(s); }, 'Writes the specification');
   };
   const SKILL = { 'AI Agent': 'the agent', 'n8n Workflow': 'the workflow', 'Agent Extension': 'the extension', 'MCP Server': 'the MCP server' };
@@ -201,7 +211,7 @@ window.JWK = (function () {
   const send = (s, raw) => {
     const t = String(raw || '').trim(); if (!t || !free(s)) return; const qi = s.qa.findIndex(q => !q.a); const help = /\?\s*$/.test(t) && !/^(?:can|could|would) you\b/i.test(t) && HELP.find(([re]) => re.test(t));
     // a question of the learner between the questions of Joule: the open question comes again after the answer
-    if (qi >= 0 && s.phase < 1) { if (!help) { answer(s, qi, t, []); return; } s.chat = s.chat.filter(m => !(m.k === 'q' && m.qi === qi)); s.chat.push(user(t)); run(s, [step('Thought', 200, 900), text(help[1]), { k: 'q', qi }], null, ''); return; }
+    if (qi >= 0 && (s.phase < 1 || s.qa[qi].who)) { if (!help) { answer(s, qi, t, []); return; } s.chat = s.chat.filter(m => !(m.k === 'q' && m.qi === qi)); s.chat.push(user(t)); run(s, [step('Thought', 200, 900), text(help[1]), { k: 'q', qi }], null, ''); return; }
     if (s.ask) { if (YES.test(t)) confirm(s, t); else if (help) reply(s, t, help[1]); else change(s, t); return; } const built = s.phase >= 5; const asks = /\?\s*$|^(?:what|why|how|which|who|when|where|is|are|does|do|can|could)\b/i.test(t) && !(built && mailsIn(t).length);
     // "go on" is the next step, also after a stop
     if (!built && s.phase >= 1 && YES.test(t) && s.type !== 'Data Product') { if (s.quick) s.chat.push(user(t)); (s.phase === 1 ? createReq : s.phase === 2 ? createSpec : build)(s, t); commit(); return; }

@@ -2892,8 +2892,10 @@ body:not(.pr-open) .jwg-chat .jwk-log{padding-right:2.1rem}.jwk-col{width:min(42
 .jwk-s .ms{font-size:.75rem;white-space:nowrap;display:inline-flex;align-items:center;gap:.3rem}.jwk-s .ms ui5-icon{width:.7rem;height:.7rem}
 .jwk-s+.jwk-s{margin-top:.5rem}.jwk-s+.jwk-s::before{content:"";position:absolute;left:.7rem;top:-.5rem;height:.55rem;border-left:1px solid #8b98a6}.jwk-s.off{color:#8a5a00}.jwk-s.off .t{white-space:normal}
 .jwk-tools{margin:.6rem 0;border:1px solid transparent;border-radius:.4rem}.jwk-tools.open{border-color:#bcc3ca;background:#fff;padding:0 .6rem .3rem}.jwk-tools .hd{cursor:pointer;font-weight:600}.jwk-tools .jwk-s:not(.hd){padding-left:.5rem}
-.jwk-q{margin:1rem 0}.jwk-qh{display:flex;gap:.5rem;align-items:flex-start;font-weight:600}.jwk-qh>span{flex:1}.jwk-qh ui5-icon{width:.75rem;height:.75rem;margin-top:.25rem;flex:none;color:inherit}.jwk-qh .jwk-cp ui5-icon{margin:0}
-.jwk-qb{padding:.4rem 0 0 1.2rem;display:flex;flex-direction:column;gap:.55rem;align-items:flex-start}
+.jwk-q{margin:1rem 0}.jwk-qh{display:flex;gap:.5rem;align-items:flex-start}.jwk-qh>span{flex:1}
+.jwk-qa{border:0;background:none;padding:0;margin:.2rem 0 0;flex:none;line-height:1;cursor:pointer;color:inherit;border-radius:.2rem}.jwk-qa ui5-icon{width:.75rem;height:.75rem;color:inherit;display:block;transition:transform .15s}.jwk-qa[aria-expanded="false"] ui5-icon{transform:rotate(-90deg)}
+.jwk-qb{padding:.4rem 0 0 1.25rem;display:flex;flex-direction:column;gap:.55rem;align-items:flex-start}.jwk-qb[hidden]{display:none}.jwk-qb:empty{padding:0}.jwk-qb .jw-submit{align-self:flex-end}
+.jwk-q.done .jwk-op{color:#758494;cursor:default}
 .jwk-op{display:flex;gap:.6rem;align-items:flex-start;cursor:pointer;font-size:.875rem;line-height:1.4}.jwk-op input{width:1.05rem;height:1.05rem;min-height:0;margin:.08rem 0 0;padding:0;flex:none;accent-color:#0064d9;box-shadow:none;outline-offset:2px}
 .jwk-o{align-self:stretch}.jwk-o[hidden]{display:none}.jwg .jwk-o textarea{width:100%;border:1px solid #89919a!important;border-radius:.25rem;background:#fff;padding:.4rem .6rem;font:inherit;font-size:.875rem;box-sizing:border-box;resize:vertical}.jwg .jwk-o textarea:focus{border-color:#0064d9!important;outline:1px solid #0064d9}
 .jwk-w{display:flex;gap:.6rem;align-items:center;padding:.6rem .25rem;font-size:.8125rem;color:#3b4652}.jwk-w .jw-spin{margin:0}
