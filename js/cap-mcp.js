@@ -146,7 +146,7 @@
   async function mcpRpc(srv, svc, b, via, user, headers) {
     const id = b.id === undefined ? null : b.id; const res = result => ({ status: 200, type: 'text/event-stream', body: `event: message\ndata: ${J({ result, jsonrpc: '2.0', id })}` });
     const log = s => { if (debug(srv, 'mcp')) srv.log(s); }; const cfg = mcpCfg(srv); const p = b.params || {}; const a = p.arguments || {}; const pre = String(cfg.prefix || '').replace('{service.name}', svc.name); const tool = String(p.name || '').startsWith(pre) ? String(p.name || '').slice(pre.length) : '';
-    const ev = o => emit('mcp', Object.assign({ svc: svc.short, act: b.method, tool: p.name || '', cql: a.cql || '', via, user: user.id }, o));
+    const ev = o => emit('mcp', Object.assign({ svc: svc.short, act: b.method, tool: p.name || '', cql: a.cql || '', via, user: user.id, app: srv.app || '' }, o));
     if (b.method === 'tools/call') {
       const opn = tool === 'call' ? String(a.action || a.name || '') : svc.ops[tool] && cfg.per_action_tool ? tool : '';
       try {
@@ -172,7 +172,7 @@
     const at = (l, k) => l.map(s => ({ s, e: ep(s, k) })).find(x => path === x.e || path.startsWith(x.e + '/')); const M = at(mcpSvcs(srv), 'mcp'); const A = M ? null : at(agSvcs(srv), 'agent'); const hit = M || A; if (!hit) return null;
     const svc = hit.s; const rest = path.slice(hit.e.length); const client = headers['x-mybtp-client'];
     if (A && /\.well-known\/agent(-card)?\.json$/.test(rest)) { emit('agent-card', { svc: svc.short }); return Promise.resolve({ status: 200, type: 'application/json', body: agentCard(srv, svc) }); }
-    const c = CAP.checkService(srv, svc, user); if (c) { emit(M ? 'mcp' : 'agent-chat', { svc: svc.short, act: method, ok: false, st: c.st, via: client || 'http', user: user.id }); return Promise.resolve(CAP.refused(srv, c)); }
+    const c = CAP.checkService(srv, svc, user); if (c) { emit(M ? 'mcp' : 'agent-chat', { svc: svc.short, act: method, ok: false, st: c.st, via: client || 'http', user: user.id, app: srv.app || '' }); return Promise.resolve(CAP.refused(srv, c)); }
     if (M) {
       if (method !== 'POST') { emit('mcp', { svc: svc.short, act: method, via: client || 'http' }); return Promise.resolve({ status: 405, type: 'application/json', body: { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null } }); }
       return mcpRpc(srv, svc, body && typeof body === 'object' ? body : {}, client || 'http', user, headers);

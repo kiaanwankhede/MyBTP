@@ -219,5 +219,5 @@ Lists
         ask: 'Which policy refused the most calls?', askph: 'its name', answer: (v, x) => { const t = Date.parse(x.r.started) || 0; const top = [refused(() => true)[0], refused(e => e.t >= t)[0]].filter(Boolean).map(e => e[0].split(' ')[0].toLowerCase()); if (!top.length) return 'No call was refused yet. Finish the steps above first.'; return top.some(k => v.toLowerCase().includes(k)) || 'Look at the chart MCP Policy Errors on the page Health.'; },
         why: () => { const l = refused(() => true); return `${l.map(([k, n]) => `${k}: ${fmtNum(n)}`).join(', ')}. Each policy tells its own story. Many refusals by Surge Protection mean a loop, or a limit that is too low for normal work. The quota shows who needs a bigger share. Refusals by Authentication are often tokens that have expired, and Authorization shows clients that knock at the wrong door.`; } }] });
 
-  PR.KM = { LOOP, POST, POSTB, TOKEN, TEXT, BAL, TOOLS, CLOSED, CODES, POLICY, ARGS, PLAN, LISTB, BALB, REQB, IDENT, NAMES: { PKG, SRV, DST, PATH, PROD, HR, TRAVEL, PAY, PRIYA } };
+  PR.KM = { SEED: { cell, pkg, product, subscribe }, LOOP, POST, POSTB, TOKEN, TEXT, BAL, TOOLS, CLOSED, CODES, POLICY, ARGS, PLAN, LISTB, BALB, REQB, IDENT, NAMES: { PKG, SRV, DST, PATH, PROD, HR, TRAVEL, PAY, PRIYA } };
 })();

@@ -273,5 +273,5 @@ describe('DeskService', () => {
         ask: 'What does a real project use for the deployment instead of a personal user?', askph: 'one or two words', answer: v => /techn|service (?:user|account)|robot|bot\b|system user|functional user/i.test(v) || 'Think of a user that belongs to no person.',
         why: () => 'A technical user, with only the rights that it needs: Space Developer in the target space. SAP also recommends to rotate such credentials. With a personal user, every deployment stops when the password changes or the person leaves.' }] });
 
-  PR.KC = { API, ORG, ME, LOGIN, PRJ, ROWS, cap, skipped, ds, files, ROOT, CSV, SYS, SCHEMA, CDS, JS, LOOK, SETUSERS, SETUP, KEY, POST, AISVC, withAi, DEPLOY, KEYS, TOKEN, CGET, CPOST, BEARER, CLOUD, APP, TEST, TESTSET, PUSH1, CHANGE, BREAK, REPAIR, GURL, JOB };
+  PR.KC = { build: put, API, ORG, ME, LOGIN, PRJ, ROWS, cap, skipped, ds, files, ROOT, CSV, SYS, SCHEMA, CDS, JS, LOOK, SETUSERS, SETUP, KEY, POST, AISVC, withAi, DEPLOY, KEYS, TOKEN, CGET, CPOST, BEARER, CLOUD, APP, TEST, TESTSET, PUSH1, CHANGE, BREAK, REPAIR, GURL, JOB };
 })();
