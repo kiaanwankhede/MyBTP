@@ -70,7 +70,7 @@ window.JW = window.JW || {};
   const flowNames = (s, a) => JWW.names((s.flows || {})[a.name] || JWW.draft(s, a.name));
 
   function newSolution(v) {
-    const s = { id: uid('sol'), v2: 1, name: v.name.trim(), type: v.type, intent: v.intent.trim(), quick: !!v.quick, created: now(), updated: now(), prof: v.prof || (JW.ga() ? JWY.profOf(v.type, `${v.intent} ${v.name}`) : D.pick(v.intent + ' ' + v.name)), phase: 0, chat: [], files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] } };
+    const s = { id: uid('sol'), v2: 1, name: v.name.trim(), type: v.type, intent: v.intent.trim(), quick: !!v.quick, fast: !!v.quick, created: now(), updated: now(), prof: v.prof || (JW.ga() ? JWY.profOf(v.type, `${v.intent} ${v.name}`) : D.pick(v.intent + ' ' + v.name)), phase: 0, chat: [], files: {}, deploys: [], tries: {}, qa: [], ext: { instr: '', mcp: [], pre: [], post: [] } };
     if (s.type === 'Agent Extension' && v.base) s.base = v.base;
     else if (s.type === 'Agent Extension') { const ag = D.AGENTS.find(a => s.intent.toLowerCase().includes(a.name.toLowerCase().replace(/ agent$/, ''))); s.base = ag ? ag.name : (s.prof === 'ap' ? 'AP Invoice Agent' : ''); }
     if (JW.ga()) s.ga = 1; s.assets = (s.ga && JWX.assets(s)) || assetsFor(s);
@@ -144,7 +144,7 @@ window.JW = window.JW || {};
   function codeFiles(s) {
     const f = {}; const p = prof(s);
     s.assets.forEach(a => {
-      if (a.kind === 'MCP Server') return; const r = `assets/${a.name}/`; if (s.ga && a.kind === 'AI Agent') { Object.assign(f, JWR.files(s, a)); return; }
+      if (a.kind === 'MCP Server') return; const r = `assets/${JWF.dirOf(s, a)}/`; if (s.ga && a.kind === 'AI Agent') { Object.assign(f, JWR.files(s, a)); return; }
       f[r + 'asset.yaml'] = `name: ${a.name}\ntype: ${a.kind === 'AI Agent' ? 'agent' : a.kind === 'n8n Workflow' ? 'n8n-workflow' : a.kind === 'Agent Extension' ? 'agent-extension' : a.kind === 'Agent Skill' ? 'agent-skill' : a.kind === 'Custom Data Fields' ? 'data-extension' : 'btp-extension'}\nversion: 1.0.0\ndescription: ${s.intent.slice(0, 120)}\n`;
       if (a.kind === 'AI Agent') {
         const tools = p.tools.map(t => t[0].replace(/-/g, '_'));
@@ -164,7 +164,7 @@ window.JW = window.JW || {};
         f[r + 'README.md'] = `# ${a.name}\n\n${s.intent}\n\n## Run locally\n\n\`\`\`\npip install -r requirements.txt\npython app/main.py\n\`\`\`\n`;
         f[r + 'test_report.json'] = JSON.stringify({ total: p.tests, passed: p.tests, failed: 0, coverage: 0.94 }, null, 2);
       } else if (a.kind === 'n8n Workflow') {
-        f[JWF.path(a.name)] = N8N.toJson(JWF.flow(s, a.name));
+        f[JWF.path(s, a.name)] = N8N.toJson(JWF.flow(s, a.name));
       } else if (a.kind === 'Agent Extension') {
         f[r + 'extension.yaml'] = `apiVersion: joule.sap.com/v1\nkind: AgentExtension\nmetadata:\n  name: ${a.name}\nspec:\n  agent: ${slug(s.base || 'sap-agent')}\n  capability: default\n  instructions: |\n    ${(s.ext.instr || '').split('\n').join('\n    ')}\n  mcpServers:\n${(s.ext.mcp || []).map(m => `    - name: ${slug(m)}`).join('\n') || '    []'}\n  hooks:\n${(s.ext.post || []).map(h => `    - name: ${h.name}\n      type: AFTER\n      deploymentType: N8N\n      onFailure: ${h.fail || 'CONTINUE'}\n      timeout: ${h.to || 600}\n      url: https://<n8n-host>/webhook/${a.name}-hook`).join('\n') || '    []'}\n`;
       } else if (s.ga && a.kind === 'BTP Extension (CAP + React)' && s.prof === 'gen') { Object.entries(JWY.files(s, a.name)).forEach(([k, v]) => { f[r + k] = v; });
@@ -208,7 +208,7 @@ window.JW = window.JW || {};
   const ms = (a, b) => { const v = a + Math.random() * (b - a); return v >= 1000 ? Math.round(v / 1000) + 's' : Math.round(v) + 'ms'; };
   const step = (t, a = 80, b = 700) => ({ k: 'step', t, ms: t === 'Thought' ? Math.ceil(1 + Math.random() * 7) + 's' : ms(a, b) });
   const text = md => ({ k: 'text', md });
-  const tools = list => ({ k: 'tools', items: list.map(x => ({ t: x[0], ms: x[1] })), ms: '' });
+  const tools = list => ({ k: 'tools', items: list.map(x => Object.assign({ t: x[0], ms: x[1] }, x[2] ? { d: x[2] } : {})), ms: '' });
   JW.SPEED = 260;
   const working = new Set(); // the solutions that Joule works on since the page was loaded
   function run(s, items, done, wait) {

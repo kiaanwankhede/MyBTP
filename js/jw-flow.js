@@ -10,8 +10,10 @@ window.JWF = (function () {
 
   /* ---------- the workflows of a solution ---------- */
   const list = s => (s.assets || []).filter(a => a.kind === 'n8n Workflow').map(a => a.name);
-  const path = name => `assets/${name}/workflows/${name}.n8n.json`;
-  const mirror = (s, name) => { s.files = s.files || {}; s.files[path(name)] = N.toJson(s.flows[name]); s.updated = now(); };
+  // today's layout keeps all workflows in one folder. In the older layout each workflow stands beside the other assets
+  const dirOf = (s, a) => (s.ga && a.kind === 'n8n Workflow' ? `workflows/${a.name}` : a.name);
+  const path = (s, name) => (s.ga ? `assets/workflows/${name}/${name}.n8n.json` : `assets/${name}/workflows/${name}.n8n.json`);
+  const mirror = (s, name) => { s.files = s.files || {}; s.files[path(s, name)] = N.toJson(s.flows[name]); s.updated = now(); };
   // the draft of a workflow is written when it is needed for the first time
   const flow = (s, name) => {
     s.flows = s.flows || {}; let wf = s.flows[name]; if (!wf) { wf = s.flows[name] = JWW.draft(s, name); if (s.files && s.files['solution.yaml']) mirror(s, name); }
@@ -24,7 +26,7 @@ window.JWF = (function () {
   const callable = s => (s.live && s.status === 'Deployed' ? Object.keys(s.live.flows).filter(n => N.triggers(s.live.flows[n]).some(t => t.type === HOOK && !t.disabled)) : []);
   // the JSON file was changed in the code editor: '' or what is wrong with it
   const fromFile = (s, p) => {
-    const name = list(s).find(n => path(n) === p); if (!name) return ''; let wf; try { wf = N.fromJson(s.files[p]); } catch (e) { return `${e.message} ${e.description || ''}`.trim(); }
+    const name = list(s).find(n => path(s, n) === p); if (!name) return ''; let wf; try { wf = N.fromJson(s.files[p]); } catch (e) { return `${e.message} ${e.description || ''}`.trim(); }
     wf.name = wf.name || name; s.flows = s.flows || {}; s.flows[name] = wf; own.set(wf, { sol: s.id }); s.updated = now(); return '';
   };
 
@@ -126,7 +128,7 @@ window.JWF = (function () {
   /* ---------- options of the editor for one workflow ---------- */
   const edit = (s, name, more) => { s.store = s.store || {}; const wf = flow(s, name); const t = testOf(s, name); return Object.assign({ key: `${s.id}/${name}`, wf, env: { sol: s.id }, store: (s.store[name] = s.store[name] || {}), title: name, ex: t ? t.ex : null, samples: () => JWW.samples(s, name), onChange: () => { mirror(s, name); save(); fire('flow', { s, name }); }, onRun: ex => keepTest(s, name, ex), on: ev => note(s, name, ev), openTask: id => { if (JWF.openTask) JWF.openTask(id); } }, more); };
   // what the learner did in the editor, for the practice checks
-  const note = (s, name, ev) => { if (ev.act === 'run') emit('jw-n8n', { sol: s.name, exec: true, status: ev.status, nodes: flow(s, name).nodes.length }); if (ev.act === 'run' || ev.act === 'start') return; if (/^(add|delete|connect|unlink|pin|param|setting|map|rename|disable)$/.test(ev.act)) emit('jw-flow', Object.assign({ sol: s.name, asset: name }, ev, { value: typeof ev.value === 'object' ? JSON.stringify(ev.value).slice(0, 300) : ev.value })); if (ev.act === 'add') emit('jw-n8n', { sol: s.name, node: N.def(ev.type).label || N.def(ev.type).name, how: ev.how === 'panel' ? 'plus' : ev.how, type: ev.type, nodes: flow(s, name).nodes.length }); };
+  const note = (s, name, ev) => { if (ev.act === 'run') emit('jw-n8n', { sol: s.name, exec: true, status: ev.status, nodes: flow(s, name).nodes.length }); if (ev.act === 'open') { emit('jw-node', { sol: s.name, asset: name, node: ev.node, type: ev.type }); return; } if (ev.act === 'run' || ev.act === 'start') return; if (/^(add|delete|connect|unlink|pin|param|setting|map|rename|disable)$/.test(ev.act)) emit('jw-flow', Object.assign({ sol: s.name, asset: name }, ev, { value: typeof ev.value === 'object' ? JSON.stringify(ev.value).slice(0, 300) : ev.value })); if (ev.act === 'add') emit('jw-n8n', { sol: s.name, node: N.def(ev.type).label || N.def(ev.type).name, how: ev.how === 'panel' ? 'plus' : ev.how, type: ev.type, nodes: flow(s, name).nodes.length }); };
 
   /* ---------- clock: ends waiting times, also after a reload ---------- */
   const watch = []; let clock = 0; const tick = () => { const t = Date.now(); runs(r => r.ex && r.ex.status === 'waiting' && !r.going).forEach(r => { const h = r.ex.hold || {}; if (h.until && h.until <= t) resume(r, {}); }); watch.forEach(f => f(t)); };
@@ -148,5 +150,5 @@ window.JWF = (function () {
     envOf: wf => own.get(wf) || null, agents, mcpServers: env => (env && env.sol ? servers(sol(env.sol), env.live).map(v => ({ name: v.name, desc: v.desc, tools: v.tools.map(t => ({ name: t.name, desc: t.desc, schema: t.schema })) })) : []),
     callAgent: (name, text, o, x) => JWA.ask(name, text, o, x), callTool: async (name, tool, args, x) => { const env = x.env || {}; const s = env.sol && sol(env.sol); if (s && offOf(s, name, env.live).includes(tool)) return { isError: true, message: `${name} has no tool ${tool}`, description: 'The tool is switched off in this solution.' }; const r = await JWB.call(name, tool, args, x); emit('jw-tool', { server: name, tool, args: JSON.stringify(args).slice(0, 300), ok: !(r && r.isError), live: x.mode === 'production', sol: (sol((x.env || {}).sol) || {}).name || '' }); return r; }, createTask: task, send,
   });
-  return { st, sol, on, fire, list, path, mirror, flow, liveFlow, flowOf, callable, fromFile, servers, addServer, ord, agents, tasks, taskOf, task, decide, decisions, cancelTasks, send, runs, rec, testOf, keepTest, start, retry, forget, resume, stop, settle, label, problems, publish, withdraw, drop, edit, tick, watch, wake, clean, rich };
+  return { st, sol, on, fire, list, path, dirOf, mirror, flow, liveFlow, flowOf, callable, fromFile, servers, addServer, ord, agents, tasks, taskOf, task, decide, decisions, cancelTasks, send, runs, rec, testOf, keepTest, start, retry, forget, resume, stop, settle, label, problems, publish, withdraw, drop, edit, tick, watch, wake, clean, rich };
 })();

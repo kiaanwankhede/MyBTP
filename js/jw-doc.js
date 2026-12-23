@@ -57,7 +57,7 @@ window.MDE = (function () {
   const LINE = {
     json: l => esc(l).replace(/(&quot;(?:[^&\\]|\\.|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false|null)\b|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)/g, (a, s, colon, kw, n) => (s ? span(colon ? 'k' : 's', s) + (colon || '') : kw ? span('b', kw) : span('n', n))),
     yaml: l => { if (/^\s*#/.test(l)) return span('c', esc(l)); const m = /^(\s*(?:- )?)([\w."'/-]+)(:)(\s.*|)$/.exec(l); return m ? esc(m[1]) + span('k', esc(m[2])) + m[3] + value(m[4]) : esc(l); },
-    md: l => (HEAD.test(l) ? span('k', esc(l)) : esc(l).replace(/`[^`]+`/g, x => span('s', x)).replace(/\*\*[^*]+\*\*/g, x => span('b', x)).replace(/^(\s*(?:[-*+]|\d+[.)])\s)/, x => span('n', x)).replace(/^(\|.*\|)$/, x => x.replace(/\|/g, span('n', '|')))),
+    md: l => (HEAD.test(l) ? span('k', esc(l)) : esc(l).replace(/\[[^\]]+\]\([^)\s]+\)/g, x => span('l', x)).replace(/`[^`]+`/g, x => span('s', x)).replace(/\*\*[^*]+\*\*/g, x => span('b', x)).replace(/^(\s*(?:[-*+]|\d+[.)])\s)/, x => span('n', x)).replace(/^(\|.*\|)$/, x => x.replace(/\|/g, span('n', '|')))),
     py: l => words(l, 'py'), js: l => words(l, 'js'), cds: l => words(l, 'cds'), txt: l => esc(l),
   };
   const langOf = f => (/\.json$/i.test(f) ? 'json' : /\.ya?ml$/i.test(f) ? 'yaml' : /\.md$/i.test(f) ? 'md' : /\.py$/i.test(f) ? 'py' : /\.(?:jsx?|ts|mjs)$/i.test(f) ? 'js' : /\.cds$/i.test(f) ? 'cds' : 'txt');

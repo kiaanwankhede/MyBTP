@@ -173,7 +173,7 @@ window.JWH = (function () {
   const solOf = r => { const k = GH.key(r.url); return st().solutions.find(s => s.git && s.git.key === k) || st().solutions.find(s => (GH.branch(r, r.branch) || { files: {} }).files['solution.yaml'] === (s.files || {})['solution.yaml']) || null; };
   // the solution with the content of the commit that the run uses
   function atCommit(s, all) {
-    const q = Object.assign({}, N.clone(Object.assign({}, s, { chat: [], deploys: [], versions: [], runs: [], aruns: [], xruns: [], tries: {}, live: null }))); q.bad = {}; q.files = without(all); s.assets.filter(a => a.kind === 'n8n Workflow').forEach(a => { const f = JWF.path(a.name); if (q.files[f] === undefined) q.bad[f] = 'the file is missing'; }); Object.keys(q.files).forEach(p => { if (q.files[p] !== s.files[p]) JWX.read(q, p); }); return q;
+    const q = Object.assign({}, N.clone(Object.assign({}, s, { chat: [], deploys: [], versions: [], runs: [], aruns: [], xruns: [], tries: {}, live: null }))); q.bad = {}; q.files = without(all); s.assets.filter(a => a.kind === 'n8n Workflow').forEach(a => { const f = JWF.path(s, a.name); if (q.files[f] === undefined) q.bad[f] = 'the file is missing'; }); Object.keys(q.files).forEach(p => { if (q.files[p] !== s.files[p]) JWX.read(q, p); }); return q;
   }
   Object.assign(GH.STEP, {
     cli: () => ({ ok: true, log: ['$ npm install -g @sap/joule-studio-cli', 'added 1 package', '$ jl version', 'jl version 1.6.2'] }),

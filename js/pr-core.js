@@ -173,7 +173,7 @@
   PR.emit = (t, data) => {
     const id = PR.P.active; if (!id || !PR.items[id]) return; const r = rec(id); if (r.st !== 'active') return;
     // the workflow editor reports every change: only the newest twelve stay, so that they don't push out the test runs
-    const l = (r.ev || []).concat([Object.assign({ t, at: new Date().toISOString() }, data || {})]); const old = new Set(l.filter(e => e.t === 'jw-flow').slice(0, -12)); r.ev = l.filter(e => !old.has(e)).slice(-60); PR.saveP(true);
+    const l = (r.ev || []).concat([Object.assign({ t, at: new Date().toISOString() }, data || {})]); const old = new Set(['jw-flow', 'jw-open', 'jw-step', 'jw-node'].flatMap(k => l.filter(e => e.t === k).slice(0, -12))); r.ev = l.filter(e => !old.has(e)).slice(-60); PR.saveP(true);
     if (!soon) soon = setTimeout(() => { soon = 0; PR.check(); }, 50); // many events in a row: one check
   };
   PR.onRender = ctx => {
@@ -231,7 +231,7 @@
     const el = e.target.closest('[data-pr]'); if (!el) return;
     const [act, arg] = el.dataset.pr.split(':'); const id = PR.P.active;
     if (act === 'min') PR.close();
-    else if (act === 'go') { const s = stepsOf(PR.items[id])[+arg]; if (s && s.go) { if (typeof s.go === 'function') s.go(PR.ctx(id)); else go(s.go); } }
+    else if (act === 'go') { const s = stepsOf(PR.items[id])[+arg]; if (s && s.go) { const to = typeof s.go === 'function' ? s.go(PR.ctx(id)) : s.go; if (typeof to === 'string' && to[0] === '#') { if (location.hash === to) render(); else go(to); } } }
     else if (act === 'star') { PR.toggleStar(id, +arg); }
     else if (act === 'zoom') { const src = PR.shot(id, +arg); const st = stepsOf(PR.items[id])[+arg]; if (src) PR.zoom(src, `Step ${+arg + 1}: ${st ? st.t : ''}`); }
     else if (act === 'check') PR.check(true);

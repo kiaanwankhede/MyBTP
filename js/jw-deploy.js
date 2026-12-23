@@ -66,7 +66,7 @@ window.JWL = (function () {
   const DO = [
     (s, d) => {
       const old = d.again && versions(s).find(q => q.v === d.ver && q.snap); const x = old ? asWas(s, old) : s; const l = check(x); const err = l.filter(p => p.level === 'error'); say(d, 'INFO', `Reads solution.yaml: ${slug(s.name)}, version ${version(x)}, ${plural(x.assets.length, 'asset')}`);
-      x.assets.forEach(a => { if (!l.some(p => p.asset === a.name && p.level === 'error')) say(d, 'INFO', `assets/${a.name}: no errors`); }); l.forEach(p => say(d, p.level === 'error' ? 'ERROR' : 'WARN', `${where(p)}: ${p.text}`));
+      x.assets.forEach(a => { if (!l.some(p => p.asset === a.name && p.level === 'error')) say(d, 'INFO', `assets/${JWF.dirOf(x, a)}: no errors`); }); l.forEach(p => say(d, p.level === 'error' ? 'ERROR' : 'WARN', `${where(p)}: ${p.text}`));
       if (err.length) { d.errors = err; say(d, 'ERROR', `${plural(err.length, 'error')} found. The deployment stops before the build.`); return false; } d.warnings = l; return true;
     },
     (s, d) => { const c = pack(s, d); d.assets.forEach(a => say(d, 'INFO', `Packs ${typeOf(a.kind)} ${a.name}`)); say(d, 'INFO', `build/${slug(s.name)}-${d.ver}.zip, ${kb(c)}`); return true; },
