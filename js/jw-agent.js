@@ -250,6 +250,8 @@ window.JWR = (function () {
      A line that waits after a reload of the page is cut off: the run lived only in the page */
   const flight = new Set(); const CUT = 'This answer was cut off when the page was loaded again. Please send your message once more.';
   const waits = m => { if (m.wait && !flight.has(m.wait)) { delete m.wait; m.md = CUT; } return !!m.wait; };
+  // a waiting line for an answer that comes later from somewhere else. The returned function puts the answer in its place
+  const hold = (msgs, agent) => { const m = { r: 'a', t: '', md: '', wait: uid('rn'), agent }; flight.add(m.wait); msgs.push(m); return list => { flight.delete(m.wait); const i = msgs.indexOf(m); if (i >= 0) msgs.splice(i, 1, ...list); }; };
   async function say(s, msgs, text, o, paint) {
     const a = agentOf(s); const m = { r: 'a', t: '', md: '', wait: uid('rn'), agent: a.name }; flight.add(m.wait); msgs.push(m); paint(); let r;
     try { r = await ask(s, text, o); } catch (e) { console.error(e); r = { md: `The agent stopped with an error: ${e.message}`, tools: [], th: 1, ok: false, run: { id: '', spans: [], ms: 0 } }; }
@@ -324,5 +326,5 @@ window.JWR = (function () {
     const s = l.find(named) || (/^@/.test(t) ? null : l.find(q => q.id === box.own && wants(q, text, mem(q))) || l.find(q => wants(q, text))); box.own = s ? s.id : ''; return s ? { s, mem: mem(s) } : null;
   };
 
-  return { find, wants, mark, skills, addSkill, dropSkill, docs, search, say, waits, judge, P, MODEL, CONF, RULES, agentOf, root, isGen, conf, promptOf, set, wrong, models, catalog, usable, llm, bare, agentPy, patch, readPy, file, files, sync, tools, simTools, sample, example, label, low, py, ask, runsOf, runTests, repair, scenarios, makeScenarios, putScenario, dropScenario, readScenario, yamlOf, ZERO, dir, choose, words, tell, val, argOf, SHAPE, YES, NO, trim, hex };
+  return { find, wants, mark, skills, addSkill, dropSkill, docs, search, say, hold, waits, judge, P, MODEL, CONF, RULES, agentOf, root, isGen, conf, promptOf, set, wrong, models, catalog, usable, llm, bare, agentPy, patch, readPy, file, files, sync, tools, simTools, sample, example, label, low, py, ask, runsOf, runTests, repair, scenarios, makeScenarios, putScenario, dropScenario, readScenario, yamlOf, ZERO, dir, choose, words, tell, val, argOf, SHAPE, YES, NO, trim, hex };
 })();

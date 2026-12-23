@@ -16,8 +16,9 @@
     if (!table && JW.intentAnswer(c, text)) return; if (JWA.route(c, text, table)) return; const flow = table ? null : JWC.find(text); if (flow) { JWC.say(flow, c.msgs, text, 'conv'); return; }
     const own = /leave balance/i.test(text) ? null : JWR.find(text, c); if (own) { JWR.say(own.s, c.msgs, text, { live: true, mem: own.mem, where: 'conv' }, () => { if (shown === c && $('#jwCLog') && !$('.jwc-hero')) paint(c, true); }); return; }
     Joule.ctx = 'site'; Joule.msgs = c.msgs; Joule.jconv = c.jconv = c.jconv || {}; const n = c.msgs.length; Joule.msgs.push({ r: 'u', t: text });
-    try { Joule.respond(text); } catch (e) { Joule.say('Something went wrong: ' + e.message); }
-    c.msgs.splice(n, 1); c.msgs.slice(n).forEach(m => { m.src = m.src || { steps: ['Understand request', 'Match intent', 'Compose answer'] }; }); // the message of the user is already in the list
+    let later; try { later = Joule.respond(text); } catch (e) { Joule.say('Something went wrong: ' + e.message); }
+    const how = () => c.msgs.slice(n).forEach(m => { m.src = m.src || { steps: ['Understand request', 'Match intent', 'Compose answer'] }; }); c.msgs.splice(n, 1); if (!later) how(); // the message of the user is already in the list
+    else later.then(() => { how(); save(); if (shown === c && $('#jwCLog') && !$('.jwc-hero')) paint(c, true); });
   }
 
   /* ---------- files ---------- */

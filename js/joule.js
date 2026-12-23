@@ -49,10 +49,11 @@ const Joule = {
   },
   send(text) {
     text = String(text || '').trim(); if (!text) return;
-    this.msgs.push({ r: 'u', t: text });
-    try { this.respond(text); } catch (e) { this.say('Something went wrong in the dummy: ' + e.message); }
-    this.draw();
+    const msgs = this.msgs; msgs.push({ r: 'u', t: text }); let later;
+    try { later = this.respond(text); } catch (e) { this.say('Something went wrong in the dummy: ' + e.message); }
+    this.draw(); if (later) later.then(() => { if (this.msgs === msgs) this.draw(); });
   },
+  // gives a promise when the answer comes later (a skill or an agent that calls a deployed app)
   respond(text) {
     const t = text.toLowerCase(); const box = this.jconv = this.jconv || {}; const mine = box.agents = box.agents || {};
     const flow = JWC.find(text); if (flow) { JWC.say(flow, this.msgs, text, 'joule'); return; } // only with its name, because a workflow may change data
@@ -75,7 +76,8 @@ const Joule = {
     if (add) { this.addUser(add[1], add[2], add[3] && add[3].trim()); return; }
     if (/leave (balance|days)|my leave/.test(t)) { this.say('', '<b>Leave balance</b><br>Dear Learner, your leave balance is 12 days. (Dummy data.)'); return; }
     // deployed skills and agents of Joule Studio, classic edition: the runtime in sb-joule.js (scenario selection, input slots, activities)
-    if (window.SB && SB.joule && SB.joule.answer) { const r = SB.joule.answer(text, this.jconv || (this.jconv = {})); if (r) { r.forEach(m => this.say(m.t || '', m.html)); return; } }
+    if (window.SB && SB.joule && SB.joule.answer) { const r = SB.joule.answer(text, this.jconv || (this.jconv = {})); const line = m => ({ r: 'a', t: m.t || '', html: m.html });
+      if (r && r.then) { const put = JWR.hold(this.msgs, 'Joule'); return r.then(l => put((l || []).map(line)), e => put([line({ t: 'Something went wrong in the dummy: ' + e.message })])); } if (r) { this.msgs.push(...r.map(line)); return; } }
     const own = JWR.find(text, mine); if (own) { this.askAgent(own.s, text, own.mem); return; }
     const caps = this.capabilities().filter(c => !c.flow); const words = t.split(/\W+/).filter(w => w.length > 3);
     const scored = caps.map(c => ({ c, s: (t.includes(c.name.toLowerCase()) ? 5 : 0) + words.filter(w => c.name.toLowerCase().includes(w)).length * 2 + words.filter(w => (c.desc || '').toLowerCase().includes(w)).length })).sort((a, b) => b.s - a.s);
