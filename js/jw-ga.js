@@ -6,7 +6,8 @@ window.JWG = (function () {
   const D = JWD; const ui = JW.ui; const X = JW._; const base = '#/joule-studio/develop'; const PURPLE = 'jwg-main-btn';
   // what the page remembers while the learner works: open sections and folders, texts that are not sent yet, scroll positions
   const g = ui.g = { side: true, chat: true, secs: {}, open: {}, msg: {}, top: {}, near: {}, sel: {}, own: {}, q: '', cw: 0, sheet: '' };
-  const sols = () => { S.js = S.js || {}; return (S.js.solutions = S.js.solutions || []); }; const url = (s, part) => `${base}/${s.id}/${part}`; const onSol = s => location.hash.startsWith(`${base}/${s.id}`);
+  // all solutions, and the ones that the learner can open: not those that belong to somebody else now (jw-share.js)
+  const sols = () => { S.js = S.js || {}; return (S.js.solutions = S.js.solutions || []); }; const mine = () => sols().filter(s => !s.away); const url = (s, part) => `${base}/${s.id}/${part}`; const onSol = s => location.hash.startsWith(`${base}/${s.id}`);
   const I = (n, extra = '') => `<ui5-icon name="${n}" ${extra}></ui5-icon>`; const emit = (t, d) => { if (window.PR) PR.emit(t, d); };
   const svg = inner => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3">${inner}</svg>`; const FRAME = '<rect x="1.4" y="2.4" width="13.2" height="11.2" rx="1.8"/>';
   const PANEL = { left: svg(`${FRAME}<path d="M6.4 2.4v11.2"/><path d="M3.1 4.1h1.8v7.8H3.1z" fill="currentColor" stroke="none"/>`), right: svg(`${FRAME}<path d="M9.6 2.4v11.2"/><path d="M11.1 4.1h1.8v7.8h-1.8z" fill="currentColor" stroke="none"/>`), git: svg('<circle cx="4.4" cy="3.4" r="1.7"/><circle cx="4.4" cy="12.6" r="1.7"/><circle cx="11.8" cy="5" r="1.7"/><path d="M4.4 5.1v5.8M11.8 6.7c0 2.4-3.6 1.8-6 3.4"/>') };
@@ -21,16 +22,16 @@ window.JWG = (function () {
   // one sentence about a solution: what Joule understood, or the intent as long as nothing is written
   const about = s => (s.ga && s.phase >= 1 ? JWX.solution(s) : s.intent.split('\n')[0]).replace(/\s*\(`[^)]*`\)/g, '').replace(/[`*]/g, '');
   function listPane(cur) {
-    const f = ui.filter; const DAYS = { Today: 1, 'Last 7 Days': 7, 'Last 30 Days': 30 }; const q = ui.q.trim().toLowerCase(); const all = sols(); if (f.tm && !DAYS[f.tm]) f.tm = '';
+    const f = ui.filter; const DAYS = { Today: 1, 'Last 7 Days': 7, 'Last 30 Days': 30 }; const q = ui.q.trim().toLowerCase(); const all = mine(); if (f.tm && !DAYS[f.tm]) f.tm = '';
     const list = all.filter(s => (!q || `${s.name}\n${s.intent}`.toLowerCase().includes(q)) && (!f.st || (f.st === 'Deployed') === (s.status === 'Deployed')) && (!f.ty || s.type === f.ty) && (!f.tm || Date.now() - new Date(s.created) < 86400000 * DAYS[f.tm]));
     const pick = (all0, key, opts) => `<a class="jw-dd" role="button" tabindex="0" data-cb="${cb(el => showMenu(el, [all0, ...opts].map(o => ({ label: o, fn: () => { f[key] = o === all0 ? '' : o; render(); } }))))}">${esc(f[key] || all0)} ${I('slim-arrow-down')}</a>`;
-    const sort = (l, by) => ({ label: l, fn: () => { all.sort(by); commit(); } });
+    const sort = (l, by) => ({ label: l, fn: () => { sols().sort(by); commit(); } });
     return `<aside class="jw-list jwg-list"><div class="jw-lh"><span class="jw-lt">Solutions</span>${icb('jwgLS', I('search'), 'Search', () => { ui.search = !ui.search; if (!ui.search) ui.q = ''; render(); $('#jwLQ')?.focus(); }, ui.search ? 'on' : '')}${icb('jwgLF', I('filter'), 'Filter and sort', el => showMenu(el, [{ label: ui.nofil ? 'Show filters' : 'Hide filters', fn: () => { ui.nofil = !ui.nofil; render(); } }, null, sort('Newest first', (a, b) => b.created.localeCompare(a.created)), sort('Oldest first', (a, b) => a.created.localeCompare(b.created)), sort('Name (A-Z)', (a, b) => a.name.localeCompare(b.name))]))}
       <span class="jwg-split">${btn('New', () => JW.pick(base), { id: 'jwNew', icon: 'add' })}${icb('jwNewM', I('slim-arrow-down'), 'New solution of a type', el => showMenu(el, NEW.map(([l, icon]) => ({ label: l, icon, fn: () => createDlg(l) }))))}</span>${onPhone.matches ? icb('', I('decline'), 'Close the list', () => flipList(cur)) : ''}</div>
       ${ui.search ? `<div class="jwg-lq"><ui5-input id="jwLQ" placeholder="Search" value="${esc(ui.q)}" show-clear-icon data-inp="${cb(el => { ui.q = el.value; clearTimeout(ui.lt); ui.lt = setTimeout(() => { render(); $('#jwLQ')?.focus(); }, 350); })}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>` : ''}
       ${ui.nofil ? '' : `<div class="jw-lf">${pick('All Statuses', 'st', ['Draft', 'Deployed'])}${pick('All Types', 'ty', ['Agent', 'n8n Workflow', 'Application', 'Agent Extension', 'Agent Skill', 'Custom Data Fields', 'Data Product'])}${pick('Any Time', 'tm', Object.keys(DAYS))}</div>`}
       <div class="jw-cards">${list.map(s => `<div class="jw-sc ${cur === s ? 'sel' : ''}" data-cb="${cb(() => JW.pick(`${base}/${s.id}`))}"><div class="jw-sch"><a class="jw-sn" tabindex="0" role="button" data-cb="${cb(() => JW.pick(`${base}/${s.id}`))}">${esc(s.name)}</a>${icb('', I('overflow'), 'More', el => showMenu(el, [{ label: 'Open', icon: 'open-folder', fn: () => JW.pick(`${base}/${s.id}`) }, { label: 'Rename', icon: 'edit', fn: () => X.renameDlg(s) }, { label: 'Delete', icon: 'delete', disabled: !!s.busy, fn: () => X.delDlg(s) }]), 'jw-more')}</div>
-        <div class="jw-scd">Created ${JW.ago(s.created)}${s.status === 'Deployed' ? ' · Deployed' : ''}</div><div class="jw-sct">${esc(about(s))}</div>${s.assets.length && s.phase >= 1 ? `<div class="jw-tags">${X.tags(s)}</div>` : ''}</div>`).join('') || `<p class="jw-small">${all.length ? 'No solution fits the search and the filters.' : 'No solutions yet.'}</p>`}</div></aside>`;
+        <div class="jw-scd">Created ${JW.ago(s.created)}${s.status === 'Deployed' ? ' · Deployed' : ''}${JWS.note(s)}</div><div class="jw-sct">${esc(about(s))}</div>${s.assets.length && s.phase >= 1 ? `<div class="jw-tags">${X.tags(s)}</div>` : ''}</div>`).join('') || `<p class="jw-small">${all.length ? 'No solution fits the search and the filters.' : 'No solutions yet.'}</p>`}${JWS.gone()}</div></aside>`;
   }
 
   /* ---------- the start page: three tiles, or a description ---------- */
@@ -53,7 +54,7 @@ window.JWG = (function () {
     'Custom Data Fields': ['Create Custom Data Fields', 'Enrich SAP business objects with custom fields.', 'Name', 'Please create custom data fields. The fields should…'], Application: ['Create an Application', 'Build a web application for the business data of SAP systems.', 'Application name', 'Please create an application. The application should…'],
   };
   // solutions that can take one more asset of this type
-  const hosts = type => (type === 'Application' ? [] : sols().filter(s => s.ga && !s.busy && !s.ask && s.phase >= 1 && s.type !== 'Data Product' && !(type === 'Agent Extension' && s.assets.some(a => a.kind === 'Agent Extension')) && !(type === 'Agent' && s.assets.some(a => a.kind === 'AI Agent'))));
+  const hosts = type => (type === 'Application' ? [] : mine().filter(s => s.ga && !s.busy && !s.ask && s.phase >= 1 && s.type !== 'Data Product' && !(type === 'Agent Extension' && s.assets.some(a => a.kind === 'Agent Extension')) && !(type === 'Agent' && s.assets.some(a => a.kind === 'AI Agent'))));
   function createDlg(type, intent, into) {
     if (!DLG[type]) type = 'Agent Extension'; const [title, sub, nameP, intentP] = DLG[type]; const ext = type === 'Agent Extension'; const { d, close } = dialogShell(title, 'wide'); d.classList.add('jw-dlg', 'jwg-dlg'); d.removeAttribute('header-text');
     const first = intent ? intent.split(/[.,:;]/)[0].split(/\s+/).slice(0, 4).join(' ') : '';

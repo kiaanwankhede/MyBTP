@@ -467,7 +467,7 @@ window.JW = window.JW || {};
   /* ---------- pages ---------- */
   function listPane(curId) {
     const f = ui.filter; const day = 86400000;
-    const list = st().solutions.filter(s => (!ui.q || (s.name + s.intent).toLowerCase().includes(ui.q.toLowerCase())) && (!f.st || (f.st === 'Deployed' ? s.status === 'Deployed' : s.status !== 'Deployed')) && (!f.ty || s.type === f.ty) && (!f.tm || Date.now() - new Date(s.created) < { Today: day, 'Last 7 days': 7 * day, 'Last 30 days': 30 * day }[f.tm]));
+    const list = st().solutions.filter(s => !s.away && (!ui.q || (s.name + s.intent).toLowerCase().includes(ui.q.toLowerCase())) && (!f.st || (f.st === 'Deployed' ? s.status === 'Deployed' : s.status !== 'Deployed')) && (!f.ty || s.type === f.ty) && (!f.tm || Date.now() - new Date(s.created) < { Today: day, 'Last 7 days': 7 * day, 'Last 30 days': 30 * day }[f.tm]));
     const dd = (lab, cur, opts, key) => `<a class="jw-dd" data-cb="${cb(el => showMenu(el, [{ label: lab, fn: () => { f[key] = ''; render(); } }, ...opts.map(o => ({ label: o, fn: () => { f[key] = o; render(); } }))]))}">${esc(cur || lab)} ${I('slim-arrow-down')}</a>`;
     return `<aside class="jw-list"><div class="jw-lh"><span class="jw-lt">Solutions</span>${ib('search', 'Search', () => { ui.search = !ui.search; render(); })}${ib('sort', 'Sort', el => showMenu(el, [{ label: 'Newest first', fn: () => { st().solutions.sort((a, b) => b.created.localeCompare(a.created)); commit(); } }, { label: 'Oldest first', fn: () => { st().solutions.sort((a, b) => a.created.localeCompare(b.created)); commit(); } }, { label: 'Name (A-Z)', fn: () => { st().solutions.sort((a, b) => a.name.localeCompare(b.name)); commit(); } }]))}<ui5-button icon="add" id="jwNew" data-cb="${cb(() => JW.pick(`${base}/develop`))}">New</ui5-button>${JW.listClose()}</div>
       ${ui.search ? `<div style="padding:0 1rem .5rem"><ui5-input id="jwLQ" placeholder="Search" value="${esc(ui.q)}" show-clear-icon style="width:100%" data-inp="${cb(el => { ui.q = el.value; clearTimeout(JW._t); JW._t = setTimeout(() => { render(); const i = $('#jwLQ'); if (i) { i.focus(); } }, 400); })}"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>` : ''}
@@ -720,6 +720,7 @@ window.JW = window.JW || {};
   JW.develop = function (ctx) {
     const [, id, ph] = ctx.parts; const s = id && sol(id);
     if (id && !s) return { full: true, html: illus('UnableToLoad', 'Solution not found', 'It may have been deleted.', `<ui5-button data-cb="${cb(() => go(base + '/develop'))}">Back to Solutions</ui5-button>`) };
+    if (s && s.away) return { full: true, html: JWS.lost(s) };
     if (s) normalize(s);
     if (JW.ga()) return JWG.develop(ctx, s);
     const showList = JW.listOn() && st().solutions.length;
