@@ -3703,6 +3703,7 @@ body[data-shell=dai] .main{background:#e7e9eb;padding:0;overflow:hidden}
 .dai-w{position:absolute;white-space:pre;line-height:1.15}.dai-w.b{font-weight:700}
 .dai-rl{position:absolute;background:#9aa4ad}
 .dai-fl{position:absolute}
+.dai-stamp{position:absolute;box-sizing:border-box;border-style:solid;border-color:currentColor;border-radius:3px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15;opacity:.8;pointer-events:none}.dai-stamp b{letter-spacing:.06em}.dai-stamp .s{font-size:.62em}
 .dai-why{border-collapse:collapse;width:100%;font-size:.8125rem;margin:.5rem 0}.dai-why th{text-align:left;font-weight:600;border-bottom:1px solid var(--line,#d9d9d9);padding:.3rem .5rem .3rem 0}.dai-why td{vertical-align:top;border-bottom:1px solid #eee;padding:.3rem .5rem .3rem 0}.dai-why tr.on td{font-weight:600}
 .dai-wy{float:right;margin-left:.375rem;color:#556b82;opacity:.6;cursor:pointer}.dai-wy ui5-icon{width:.875rem;height:.875rem;color:inherit}.dai-rr:hover .dai-wy,.dai-wy:focus-visible{opacity:1;color:#0064d9}
 .dai-tip{position:fixed;z-index:1200;max-width:min(24rem,calc(100vw - 1rem));background:#fff;border:1px solid #d9d9d9;border-radius:.5rem;box-shadow:0 .25rem 1rem rgba(34,53,72,.25);padding:.5rem .75rem;font-size:.8125rem;line-height:1.45;color:#131e29;pointer-events:none;overflow-wrap:anywhere}

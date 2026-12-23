@@ -181,7 +181,8 @@
     const txt = d.blocks.map((b, i) => `<span class="dai-w ${b.b ? 'b' : ''}" data-i="${i}" style="left:${b.x * s}px;top:${(b.y - b.fs * 0.85) * s}px;font-size:${b.fs * s}px${b.c ? ';color:' + b.c : ''}">${esc(b.t)}</span>`).join('');
     const fills = (d.fills || []).map(f => `<i class="dai-fl" style="left:${f[0] * s}px;top:${f[1] * s}px;width:${f[2] * s}px;height:${f[3] * s}px;background:${f[4]}"></i>`).join('');
     const rules = d.rules.map(r => r[1] === r[3] ? `<i class="dai-rl" style="left:${r[0] * s}px;top:${r[1] * s}px;width:${(r[2] - r[0]) * s}px;height:1px"></i>` : `<i class="dai-rl" style="left:${r[0] * s}px;top:${r[1] * s}px;width:1px;height:${(r[3] - r[1]) * s}px"></i>`).join('');
-    return `<div class="dai-page" id="${o.id || 'daiPage'}" style="width:${612 * s}px;height:${792 * s}px">${fills}${rules}${txt}${boxes.join('')}<div class="dai-draw" id="daiDraw"></div></div>`;
+    const stamps = (d.stamps || []).map(z => `<div class="dai-stamp" style="left:${z.x * s}px;top:${z.y * s}px;width:${z.w * s}px;height:${z.h * s}px;border-width:${2 * s}px;color:${z.c};font-size:${z.h * 0.34 * s}px;transform:rotate(${z.turn}deg)">${z.t.map((t, i) => `<b${i ? ' class="s"' : ''}>${esc(t)}</b>`).join('')}</div>`).join('');
+    return `<div class="dai-page" id="${o.id || 'daiPage'}" style="width:${612 * s}px;height:${792 * s}px">${fills}${rules}${txt}${stamps}${boxes.join('')}<div class="dai-draw" id="daiDraw"></div></div>`;
   };
 
   /* ---------- details ---------- */

@@ -57,6 +57,7 @@
     ['EMAIL', 'e-?mails?(?: address(?:es)?)?'], ['PHONE', '(?:tele)?phones?(?: numbers?)?|mobile'], ['CONTACT', 'contacts?(?: (?:information|details?|persons?))?'], ['ADDRESS', 'address(?:es)?|adresse|anschrift'], ['STATE', 'states?|provinces?'],
     ['EIN', 'ein|employer identification numbers?'], ['SIGNER', 'signers?|signator(?:y|ies)|signed by'], ['DEGREE', 'degrees?|education|qualifications?'], ['JOB TITLE', 'job titles?|current (?:position|role)'], ['LANGUAGE', 'languages?|sprachen?'],
     ['SERIAL NUMBER', 'serial(?: numbers?| no\\.?)?|seriennummer'], ['MACHINE', 'machines?|equipment|devices?'], ['TECHNICIAN', 'technicians?|service (?:staff|person\\p{L}*)'], ['CARRIER', 'carriers?|freight forwarders?|spediteur|spedition|shipping compan(?:y|ies)'], ['PACKAGES', 'packages?|parcels?|cartons?|packstücke?'],
+    ['REMARK', 'remarks?|free text|bemerkung(?:en)?|anmerkung(?:en)?|hinweise?s?'], ['POSITION', 'pos(?:ition(?:en|s)?)?\\.?'],
     ['ISSUE', 'issued?|ausgestellt'], ['NEXT', 'next|follow-?up'], ['SERVICE DATE', 'service dates?|dates? of service'],
     ['NUMBER', 'numbers?|no\\.?|nos\\.?|nr\\.?|nummer|编号|identifiers?|ids?|codes?|digits?'], ['TEST', 'test(?:ed|ing|s)?|analy[sz]\\p{L}*|examin\\p{L}*|inspect\\p{L}*|measured|geprüft|prüfung(?:en)?'], ['DATE', 'dates?|datum|日期'],
     // who a value belongs to
@@ -100,7 +101,7 @@
       c.idx.push(i); map.set(key, c);
     });
     return [...map.values()].map(c => {
-      const text = c.idx.map(i => doc.blocks[i].t).join(' ').replace(/,$/, '');
+      const text = c.idx.map(i => doc.blocks[i].ocr || doc.blocks[i].t).join(' ').replace(/,$/, '');
       const tok = new Set(sideTokens(c.b.m ? c.b.m.split(' ') : tokens(c.lbl), doc, true)); const side = SIDES.find(s => tok.has(s)) || '';
       return { lbl: c.lbl, nl: norm(c.lbl), core: core(c.lbl), idx: c.idx, k: c.b.k, text, tok, side, near: new Set((c.b.nr || '').split(' ').filter(Boolean)), date: DATEISH.test(text), x: c.b.x, y: c.b.y };
     }).filter(c => c.text && !/^[-–—]+$/.test(c.text));
@@ -303,8 +304,10 @@
     const rows = rank(doc, P, li); const top = rows[0];
     return { P, rows, out: top && top.s >= 1 ? finish(doc, top.c, P, li) : null };
   }
-  // confidence scores of generative AI are no measure of quality (SAP Help says so), so they do not depend on the choice
-  DAI.gen.field = (doc, f, li, schemaDesc) => { const r = run(doc, f, li, schemaDesc); if (!r.out || (r.out.value === '' && !r.out.raw)) return null; return Object.assign({ conf: 0.66 + seeded(doc, f, li) * 0.32 }, r.out); };
+  // confidence scores of generative AI are no measure of quality (SAP Help says so), so they do not depend on the choice.
+  // A sample page can fix them: for single texts (b.sure) or as a range for the whole page (doc.sure)
+  DAI.gen.sure = (doc, f, li, idx) => { const own = (idx || []).map(i => (doc.blocks[i] || {}).sure).filter(Boolean); if (own.length) return Math.min(...own); const [a, b] = doc.sure || [0.66, 0.98]; return a + seeded(doc, f, li) * (b - a); };
+  DAI.gen.field = (doc, f, li, schemaDesc) => { const r = run(doc, f, li, schemaDesc); if (!r.out || (r.out.value === '' && !r.out.raw)) return null; return Object.assign({ conf: DAI.gen.sure(doc, f, li, r.out.idx) }, r.out); };
 
   /* ---------- Why this value? (learning aid of this practice site) ---------- */
   DAI.gen.explain = (doc, f, li, schemaDesc) => {

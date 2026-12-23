@@ -125,7 +125,8 @@
     let res = null;
     if (f.ref && !instr && doc.type !== 'custom') {
       const tv = li != null ? (doc.truth.l[li] || {})[f.ref] : doc.truth.h[f.ref];
-      if (tv && r() > 0.05) { const idx = slotIdx(doc, f.ref, li); const x = r(); res = { v: String(tv), c: x < 0.75 ? 0.8 + r() * 0.19 : x < 0.92 ? 0.52 + r() * 0.27 : 0.25 + r() * 0.24, box: idx.length ? DAI.union(idx.map(i => DAI.brect(doc.blocks[i]))) : null }; }
+      if (tv && doc.sure) { const idx = slotIdx(doc, f.ref, li); const b = idx.length === 1 ? doc.blocks[idx[0]] : null; res = { v: b && b.ocr ? b.ocr : String(tv), c: DAI.gen.sure(doc, f, li, idx), box: idx.length ? DAI.union(idx.map(i => DAI.brect(doc.blocks[i]))) : null }; }
+      else if (tv && r() > 0.05) { const idx = slotIdx(doc, f.ref, li); const x = r(); res = { v: String(tv), c: x < 0.75 ? 0.8 + r() * 0.19 : x < 0.92 ? 0.52 + r() * 0.27 : 0.25 + r() * 0.24, box: idx.length ? DAI.union(idx.map(i => DAI.brect(doc.blocks[i]))) : null }; }
     }
     if (!res) res = aiHit(doc, f, li, instr);
     if (!res) return null;

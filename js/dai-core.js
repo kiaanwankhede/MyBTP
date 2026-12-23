@@ -134,11 +134,12 @@
   function layout() {
     const L = { blocks: [], rules: [], fmap: {}, lmap: [] };
     // k: name of the place on the page, lbl: the label printed next to the text, m and nr: what the text is about (words of
-    // DAI.gen) when the label alone does not say it, gt: the heading a table row belongs to, c: colour
+    // DAI.gen) when the label alone does not say it, gt: the heading a table row belongs to, c: colour, ocr: what is read in
+    // place of the printed text, sure: the confidence for this text
     const add = (x, y, t, o = {}) => {
       const fs = o.fs || 9; t = String(t); if (o.al === 'r') x -= W(t, fs, o.b);
       const b = { x: Math.round(x * 10) / 10, y, t, fs, b: !!o.b, k: o.k || '', lbl: o.lbl || '', g: o.g || '' };
-      ['m', 'nr', 'gt', 'c'].forEach(z => { if (o[z]) b[z] = o[z]; });
+      ['m', 'nr', 'gt', 'c', 'ocr', 'sure'].forEach(z => { if (o[z]) b[z] = o[z]; });
       L.blocks.push(b); const i = L.blocks.length - 1;
       [].concat(o.f || []).forEach(f => (L.fmap[f] = L.fmap[f] || []).push(i));
       if (o.li != null) { const m = L.lmap[o.li] = L.lmap[o.li] || {}; [].concat(o.lf || []).forEach(f => (m[f] = m[f] || []).push(i)); b.li = o.li; }
@@ -148,9 +149,11 @@
     const row = (x, y, pieces, o = {}) => { let cx = x; pieces.forEach(([t, f, k]) => { if (t === '' || t == null) return; add(cx, y, t, Object.assign({}, o, { f: (o.f ? [].concat(o.f) : []).concat(f || []), k: k || o.k })); cx += W(t + ' ', o.fs || 9, o.b); }); };
     const rule = (x1, y1, x2, y2) => L.rules.push([x1, y1, x2, y2]);
     const fill = (x, y, w, h, c) => (L.fills = L.fills || []).push([x, y, w, h, c]);
-    return { L, add, row, rule, fill };
+    // a rubber stamp over the text: a frame with lines of text, turned by some degrees
+    const stamp = (x, y, w, h, t, c, turn) => (L.stamps = L.stamps || []).push({ x, y, w, h, t, c, turn });
+    return { L, add, row, rule, fill, stamp };
   }
-  DAI.layout = layout;
+  DAI.layout = layout; DAI.textWidth = (t, fs, b) => W(t, fs, b);
   function addrRows(row, x, y, p, pre, o) {
     const lines = [];
     if (p.extra) lines.push([[p.extra, [pre + 'ExtraAddressPart', pre + 'Address'], pre + '.extra']]);
@@ -375,7 +378,8 @@
           // now and then a less important value is overlooked
           if (!tv || (!KEYF.test(f.ext) && !d.form && r() < 0.05)) return null;
           const idx = li != null ? ((d.lmap[li] || {})[f.ext] || []) : (d.fmap[f.ext] || []);
-          return { value: readAs(tv, f.type, method === 'AI Only' ? '' : dm), raw: idx.length ? textOf(idx) : tv, conf: conf(r), box: boxOf(idx), m: 'ml' };
+          const seen = idx.length === 1 && d.blocks[idx[0]].ocr;
+          return { value: readAs(seen || tv, f.type, method === 'AI Only' ? '' : dm), raw: idx.length ? textOf(idx) : tv, conf: d.sure ? DAI.gen.sure(d, f, li, idx) : conf(r), box: boxOf(idx), m: 'ml' };
         }
         if (!prem) return null; // generative AI needs the premium or embedded edition
         const g = DAI.gen.field(d, f, li, DAI.descOf(sch, ver)); return g ? { value: g.value, raw: g.raw, conf: g.conf, box: boxOf(g.idx), m: 'ai' } : null;
@@ -439,7 +443,8 @@
     const WIN = { '€': 128, '…': 133, '‘': 145, '’': 146, '“': 147, '”': 148, '•': 149, '–': 150, '—': 151 };
     const pe = s => String(s).replace(/[\\()]/g, m => '\\' + m).replace(/[^\x20-\x7e]/g, c => { const n = WIN[c] || (c.charCodeAt(0) > 159 && c.charCodeAt(0) < 256 ? c.charCodeAt(0) : 0); return n ? '\\' + n.toString(8) : '?'; });
     const rgb = c => { const h = String(c || '#000000').replace('#', ''); const x = h.length === 3 ? h.replace(/./g, z => z + z) : h; return [0, 2, 4].map(i => Math.round(parseInt(x.slice(i, i + 2), 16) / 2.55) / 100).join(' '); };
-    const ops = (d.fills || []).map(f => `${rgb(f[4])} rg ${f[0]} ${792 - f[1] - f[3]} ${f[2]} ${f[3]} re f`).concat(d.blocks.map(b => `${rgb(b.c)} rg BT /${b.b ? 'F2' : 'F1'} ${b.fs} Tf ${b.x} ${792 - b.y} Td (${pe(b.t)}) Tj ET`), '0.5 w 0.6 G', d.rules.map(r => `${r[0]} ${792 - r[1]} m ${r[2]} ${792 - r[3]} l S`)).join('\n');
+    const stampOp = s => { const a = -s.turn * Math.PI / 180; const [c, n] = [Math.cos(a), Math.sin(a)].map(z => Math.round(z * 1e4) / 1e4); const fs = Math.round(s.h * 0.34 * 10) / 10; return `q ${c} ${n} ${-n} ${c} ${s.x + s.w / 2} ${792 - s.y - s.h / 2} cm ${rgb(s.c)} RG ${rgb(s.c)} rg 2 w ${-s.w / 2} ${-s.h / 2} ${s.w} ${s.h} re S ${s.t.map((t, i) => { const z = i ? fs * 0.62 : fs; return `BT /F2 ${z} Tf ${Math.round(-W(t, z, true) / 2 * 10) / 10} ${Math.round((i ? -s.h * 0.3 : s.h * 0.02) * 10) / 10} Td (${pe(t)}) Tj ET`; }).join(' ')} Q`; };
+    const ops = (d.fills || []).map(f => `${rgb(f[4])} rg ${f[0]} ${792 - f[1] - f[3]} ${f[2]} ${f[3]} re f`).concat(d.blocks.map(b => `${rgb(b.c)} rg BT /${b.b ? 'F2' : 'F1'} ${b.fs} Tf ${b.x} ${792 - b.y} Td (${pe(b.t)}) Tj ET`), '0.5 w 0.6 G', d.rules.map(r => `${r[0]} ${792 - r[1]} m ${r[2]} ${792 - r[3]} l S`), (d.stamps || []).map(stampOp)).join('\n');
     const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
       '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>', `<< /Length ${ops.length} >>\nstream\n${ops}\nendstream`,
       `<< /Producer (MyBTP practice) /Subject (${MARK}${pe(d.file || d.name || '')}) >>`];
@@ -453,6 +458,7 @@
     const k = 150 / 72; const c = document.createElement('canvas'); c.width = 612 * k; c.height = 792 * k; const g = c.getContext('2d'); g.scale(k, k); g.fillStyle = '#fff'; g.fillRect(0, 0, 612, 792);
     (d.fills || []).forEach(f => { g.fillStyle = f[4]; g.fillRect(f[0], f[1], f[2], f[3]); }); g.strokeStyle = '#999'; g.lineWidth = 0.5; d.rules.forEach(r => { g.beginPath(); g.moveTo(r[0], r[1]); g.lineTo(r[2], r[3]); g.stroke(); });
     d.blocks.forEach(b => { g.fillStyle = b.c || '#000'; g.font = `${b.b ? 'bold ' : ''}${b.fs}px Helvetica, Arial, sans-serif`; g.fillText(b.t, b.x, b.y); });
+    (d.stamps || []).forEach(s => { g.save(); g.translate(s.x + s.w / 2, s.y + s.h / 2); g.rotate(s.turn * Math.PI / 180); g.strokeStyle = g.fillStyle = s.c; g.globalAlpha = 0.8; g.lineWidth = 2; g.strokeRect(-s.w / 2, -s.h / 2, s.w, s.h); g.textAlign = 'center'; const fs = s.h * 0.34; s.t.forEach((t, i) => { g.font = `bold ${i ? fs * 0.62 : fs}px Helvetica, Arial, sans-serif`; g.fillText(t, 0, i ? s.h * 0.3 : -s.h * 0.02); }); g.restore(); });
     return Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), z => z.charCodeAt(0));
   };
   // a practice document carries its first file name, so a renamed file still shows the right page: resolves to the name or ''

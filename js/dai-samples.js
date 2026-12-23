@@ -7,7 +7,7 @@
   const LIST = []; // { re, make }
   DAI.sampleOf = name => { const s = LIST.find(x => x.re.test(name)); return s ? s.make() : null; };
   DAI.addSample = (re, make) => LIST.push({ re, make });
-  const finish = (L, rows, o) => Object.assign({ blocks: L.blocks, rules: L.rules, fills: L.fills || [], fmap: L.fmap, lmap: L.lmap, truth: { h: {}, l: Array.from({ length: rows }, () => ({})) } }, o);
+  const finish = DAI.finishSample = (L, rows, o) => Object.assign({ blocks: L.blocks, rules: L.rules, fills: L.fills || [], fmap: L.fmap, lmap: L.lmap }, L.stamps ? { stamps: L.stamps } : {}, { truth: { h: {}, l: Array.from({ length: rows }, () => ({})) } }, o);
   const INK = '#22313a'; const SOFT = '#5b6b73';
 
   /* ---------- quality certificates: three suppliers, three layouts ---------- */
