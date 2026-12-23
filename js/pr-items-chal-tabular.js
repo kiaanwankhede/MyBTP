@@ -1,10 +1,14 @@
 /* Practice challenges, track "Tabular AI" of the plan "SAP GenAI developer plan for MyBTP" (area 'tabular').
    T1: SAP-RPT-1.6 fills the missing G/L account of supplier invoices. The posted invoices are the context and the exam at the same
    time: a number that is a name, a column that gives the answer away, a limit for the confidence, a supplier that nobody knows.
-   The files come from js/gl-data.js. Checks read the events 'rpt-predict' (js/rpt.js) with what GLD.judge says about them, and
-   the result file in the dev space.
-   Sources: SAP Help, Generative AI hub: SAP-RPT-1.6, example payloads, explainability; SAP tutorial
-   ai-core-genaihub-sap-rpt-model-usage; reference of the library sap-ai-sdk-gen (gen_ai_hub.proxy.native.sap). */
+   T2: the same work when the posted invoices are too many for a request. They stay in the data lake, and tabular orchestration
+   picks the context rows: random or similar ones, how many of them, for how many questions, and own rows on top.
+   The files come from js/gl-data.js. Checks read the events 'rpt-predict' (js/rpt.js) and 'tab-predict' (js/tab-ai.js) with what
+   GLD.judge says about them, the objects of the Context Registry (js/tcr.js), the data lake (js/hdl.js) and the result files in
+   the dev space.
+   Sources: SAP Help, Generative AI hub: SAP-RPT-1.6, example payloads, explainability, Tabular AI (tabular artifact, consume
+   tabular orchestration, API specification); SAP tutorials ai-core-genaihub-sap-rpt-model-usage and
+   ai-core-tabular-ai-orchestration; reference of the library sap-ai-sdk-gen (gen_ai_hub.proxy.native.sap). */
 'use strict';
 (function () {
   if (!window.PR || !window.GLD || !window.RPT) return;
@@ -48,14 +52,14 @@
   // the lowest limit from which on every limit keeps the promise
   const lowest = e => { let low = null; for (const t of [...LIMITS].reverse()) { if (!keeps(e, t)) break; low = t; } return low; };
   const top = () => { const c = GLD.table('posted')[T]; const n = {}; c.forEach(a => { n[a] = (n[a] || 0) + 1; }); const [acc, k] = Object.entries(n).sort((a, b) => b[1] - a[1])[0]; return { acc, k, n: c.length, all: Object.keys(n).length }; };
-  // the result file against the open invoices
-  function result() {
-    const text = fileIn(OUT); if (!text) return null; const rows = AIC.os.csv(text).filter(r => r.some(v => v.trim())); const head = (rows.shift() || []).map(h => h.trim().toLowerCase()); const at = ['invoice', T.toLowerCase(), 'confidence', 'decision'].map(h => head.indexOf(h));
+  // the result file against the open invoices; taught: the context has invoices of the new supplier, so its accounts must be right
+  function result(file = OUT, taught = false) {
+    const text = fileIn(file); if (!text) return null; const rows = AIC.os.csv(text).filter(r => r.some(v => v.trim())); const head = (rows.shift() || []).map(h => h.trim().toLowerCase()); const at = ['invoice', T.toLowerCase(), 'confidence', 'decision'].map(h => head.indexOf(h));
     if (at.some(i => i < 0)) return { lost: ['Invoice', T, 'Confidence', 'Decision'].filter((h, i) => at[i] < 0) }; const by = {}; rows.forEach(r => { by[parseInt(r[at[0]], 10)] = at.slice(1).map(i => String(r[i] || '').trim()); });
-    const c = GLD.table('open'); const truth = GLD.truth('open'); const o = { n: c.Invoice.length, found: 0, odd: 0, post: 0, right: 0, news: 0, newPost: 0, lo: 1, hi: 0, blank: 0 };
+    const c = GLD.table('open'); const truth = GLD.truth('open'); const o = { n: c.Invoice.length, found: 0, odd: 0, post: 0, right: 0, news: 0, newPost: 0, newOk: 0, lo: 1, hi: 0, blank: 0 };
     c.Invoice.forEach((id, i) => { const r = by[+id]; if (!r) return; o.found++; const [acc, conf, dec] = r; const post = /^post$/i.test(dec); const isNew = c.Supplier[i] === GLD.NEW; if (!/^\d{6}$/.test(acc)) o.odd++; if (!/^(post|check)$/i.test(dec)) o.blank++;
-      if (isNew) { o.news++; if (post) o.newPost++; return; } if (post) { o.post++; if (acc === truth[id]) o.right++; o.lo = Math.min(o.lo, +conf); } else o.hi = Math.max(o.hi, +conf); });
-    o.clear = o.post > 0 && o.hi < o.lo; o.ok = o.found === o.n && !o.odd && !o.blank && !o.newPost && o.clear && o.lo >= 0.5 && o.post >= 0.6 * o.n && o.right / o.post >= 0.93; return o;
+      if (isNew) { o.news++; if (post) o.newPost++; if (acc === truth[id]) o.newOk++; if (!taught) return; } if (post) { o.post++; if (acc === truth[id]) o.right++; o.lo = Math.min(o.lo, +conf); } else o.hi = Math.max(o.hi, +conf); });
+    o.clear = o.post > 0 && o.hi < o.lo; o.ok = o.found === o.n && !o.odd && !o.blank && (taught ? o.newOk === o.news : !o.newPost) && o.clear && o.lo >= 0.5 && o.post >= 0.6 * o.n && o.right / o.post >= 0.93; return o;
   }
   const PY = {
     open: `%pip install --quiet sap-ai-sdk-gen pandas
@@ -184,5 +188,192 @@ print(predict(pd.concat([posted, by_hand]), rest, LEAK))`,
         note: 'Two rows did it: no training, no new deployment, only another context. In two months you will have more than 2,048 posted invoices, too many for one request. Which ones do you send then? That is T2.' },
     ] });
 
-  PR.KT = { F, DIR, OUT, T, LEAK, PY, lowest, from, result, honest, NEW_ACC };
+  /* ===================== T2: tabular orchestration over a file in the data lake ===================== */
+  const G = { lake: 'finance-lake', table: 'posted-invoices', scm: 'gl-coding', dir: 'finance', file: 'invoices-history.csv', checked: 'invoices-checked.csv', out: 'gl-accounts-lake.csv', exec: 'tabular-orchestration', large: MODEL + '-large' }; G.path = `/${G.dir}/${G.file}`; const ALL = GLD.size('checked');
+  PR.CK.addSample(G.file, () => GLD.csv('history')); PR.CK.addSample(G.checked, () => GLD.csv('checked'));
+  window.PR_T2_FILES = () => { if (put({ [`${DIR}/${G.checked}`]: GLD.csv('checked'), [`${DIR}/${F.open}`]: GLD.csv('open') })) toast(`Two files are in ${HOME} of ${L.devSpace}`); };
+  const lakeOf = () => window.HDL && HDL.inst(L.hdl); const toLake = sub => { const i = lakeOf(); return '#/hana-cloud/instances' + (i ? `/${i.id}${sub || ''}` : ''); }; const obj = (kind, name) => TCR.list(kind, RG).find(o => o.name === name);
+  // a line about an object of the Context Registry, for the panel
+  const stateOf = (o, name) => !o ? [false, `no ${name} in the resource group ${RG} yet`] : [o.status === 'ACTIVE', `${name} is ${o.status}`];
+
+  // the tests with the checked invoices: { model, strategy, ctx (rows), query (questions per request), asked (different invoices), n, ok }, newest last. A smaller last request belongs to the one before
+  const sameTest = (a, b) => ['model', 'strategy', 'numRows', 'own', 'scm'].every(k => a[k] === b[k]) && (b.query === a.query || (b.query < a.query && !(b.calls > 1)));
+  const tests = x => x.evs('tab-predict').filter(e => e.st === 200 && e.gl && GLD.asked(e.gl)).reduce((l, e) => { const last = l[l.length - 1]; const gl = last && sameTest(last, e) && GLD.join(last.gl, e.gl); if (gl) l[l.length - 1] = Object.assign({}, last, { gl, ctx: Math.max(last.ctx, e.ctx) }); else l.push(e); return l; }, [])
+    .map(e => Object.assign({}, e, { asked: GLD.asked(e.gl), n: e.gl.n.checked, ok: e.gl.ok.checked || 0 }));
+  const right = e => e.ok / e.n; const about500 = e => e.ctx >= 450 && e.ctx <= 550 && !e.own; const full = (x, f) => tests(x).filter(e => e.asked === ALL && f(e)); const num = v => v.toLocaleString('en-US');
+  // equal tests as one, because random rows are different ones each time: { ctx, n, ok }
+  const mean = l => l.length ? { ctx: l[0].ctx, n: l.reduce((s, e) => s + e.n, 0), ok: l.reduce((s, e) => s + e.ok, 0) } : null; const chosen = x => mean(full(x, e => e.strategy === 'heuristic' && about500(e)));
+  const chance = x => { const by = {}; full(x, e => e.strategy === 'random' && !e.own).forEach(e => { (by[e.ctx] = by[e.ctx] || []).push(e); }); return Object.values(by).map(mean).sort((a, b) => a.ctx - b.ctx); };
+  const testLines = (x, strategy) => { const e = tests(x).filter(t => t.strategy === strategy && about500(t)).pop(); if (!e) return [[false, `no request with 500 ${strategy === 'random' ? 'random' : 'chosen'} context rows yet`]]; return [[e.asked === ALL, `${e.asked} of ${ALL} invoices asked for`], [e.asked === ALL, `${e.ok} of ${e.n} accounts are right (${pct(right(e))})`]]; };
+  const few = (x, f) => tests(x).filter(e => e.strategy === 'heuristic' && e.ctx <= 120 && !e.own && f(e)).pop(); const crowd = x => few(x, e => e.query >= 100); const small = x => few(x, e => e.query <= 10 && e.asked >= 60);
+  // the columns of the artifact against the ones that a new invoice has
+  const columnsOf = o => { const m = o.o.csnMetadata || {}; const def = m.definition || {}; const all = ((((def.document || {}).definitions || {})[m.entityName] || {}).elements); return (m.selectedColumns || []).length ? m.selectedColumns : def.definitionType === 'DOCUMENT' && all ? Object.keys(all) : GLD.COLS; };
+  const PY2 = {
+    open: `%pip install --quiet pandas requests
+import json, os, time
+import pandas as pd
+import requests
+
+with open(os.path.expanduser('~/.aicore/config.json')) as f:
+    key = json.load(f)
+token = requests.post(
+    key['AICORE_AUTH_URL'], data={'grant_type': 'client_credentials'},
+    auth=(key['AICORE_CLIENT_ID'], key['AICORE_CLIENT_SECRET']),
+).json()['access_token']
+HEAD = {'Authorization': f'Bearer {token}',
+        'AI-Resource-Group': '${RG}'}
+
+
+def call(method, path, body=None):
+    url = path if path.startswith('http') else key['AICORE_BASE_URL'] + path
+    answer = requests.request(method, url, headers=HEAD, json=body)
+    if not answer.ok:
+        raise RuntimeError(f'{answer.status_code} {answer.text}')
+    return answer.json() if answer.text else {}
+
+
+def wait(path):
+    """Asks for the object until its status is final."""
+    while True:
+        found = call('GET', path)
+        if found['status'] in ('ACTIVE', 'RUNNING', 'ERROR', 'DEAD'):
+            print(path, found['status'], found.get('errorMessage') or '')
+            return found
+        time.sleep(2)`,
+    lake: `HOST = 'the Files REST API Endpoint of your data lake'
+LAKE = '/tcr/dataDestinations/${G.lake}'
+call('PUT', LAKE, {'type': 'HDL', 'adapterType': 'File',
+                   'config': {'host': HOST}})
+for subject in wait(LAKE)['subjectPatterns']:
+    print(subject)`,
+    table: `GOAL, LEAK = '${T}', '${LEAK}'
+NAMES = ['Invoice', 'Document Date', 'Supplier', 'Country', 'Item Text',
+         'Net Amount', 'Tax Code', 'Cost Center', LEAK, GOAL]
+elements = {name: {'type': 'cds.String'} for name in NAMES}
+elements['Document Date'] = {'type': 'cds.Date'}
+elements['Net Amount'] = {'type': 'cds.Decimal', 'precision': 15, 'scale': 2}
+TABLE = '/tcr/tabularArtifacts/${G.table}'
+call('PUT', TABLE, {
+    'dataDestinationName': '${G.lake}',
+    'type': 'CSV',
+    'path': '${G.path}',
+    'csnMetadata': {
+        'entityName': 'Invoices',
+        'selectedColumns': [n for n in NAMES if n != LEAK],
+        'definition': {
+            'definitionType': 'DOCUMENT',
+            'document': {'definitions': {
+                'Invoices': {'kind': 'entity', 'elements': elements}}}}}})
+state = wait(TABLE)`,
+    run: `SCENARIO = '/tcr/scenarioConfigurations/${G.scm}'
+call('PUT', SCENARIO, {'tabularArtifacts': [{'name': '${G.table}'}]})
+wait(SCENARIO)
+config = call('POST', '/lm/configurations', {
+    'name': '${G.scm}', 'scenarioId': '${G.exec}',
+    'executableId': '${G.exec}', 'parameterBindings': []})
+started = call('POST', '/lm/deployments', {'configurationId': config['id']})
+URL = wait('/lm/deployments/' + started['id'])['deploymentUrl']`,
+    random: `checked = pd.read_csv('${G.checked}', dtype=str)
+
+
+def ask(rows, strategy, num_rows, model='${MODEL}', own=None):
+    """Account and confidence for up to 128 invoices."""
+    rows = rows.drop(columns=LEAK).assign(**{GOAL: '[PREDICT]'})
+    body = {
+        'modelName': model,
+        'scenarioConfigName': '${G.scm}',
+        'contextSelectionConfig': {
+            'strategy': strategy, 'numRows': num_rows,
+            'indexColumn': 'Invoice'},
+        'predictionConfig': {'targetColumns': [{
+            'name': GOAL, 'predictionPlaceholder': '[PREDICT]',
+            'taskType': 'classification'}]},
+        'rows': rows.to_dict('records')}
+    if own is not None:
+        body['contextRows'] = own.drop(columns=LEAK).to_dict('records')
+    answer = call('POST', URL + '/predict', body)
+    return [(p['Invoice'], p[GOAL][0]['prediction'], p[GOAL][0]['confidence'])
+            for p in answer['predictions']]
+
+
+def measure(strategy, num_rows, model='${MODEL}', size=128, n=${ALL}):
+    found = []
+    for i in range(0, n, size):
+        found += ask(checked[i:i + size], strategy, num_rows, model)
+    result = pd.DataFrame(found, columns=['Invoice', 'Suggested', 'Confidence'])
+    result = result.merge(checked, on='Invoice')
+    right = (result['Suggested'] == result[GOAL]).mean()
+    print(f'{strategy}, {num_rows} rows: {right:.1%} of {len(result)} right')
+    return result
+
+
+some = measure('random', 500)`,
+    chosen: `best = measure('heuristic', 500)`,
+    more: `more = measure('random', 2048)`,
+    most: `most = measure('random', 8192, '${G.large}')`,
+    few: `crowd = measure('heuristic', 100)
+small = measure('heuristic', 100, size=8, n=64)`,
+    fill: `LIMIT = 0.8  # your own limit
+todo = pd.read_csv('${F.open}', dtype=str).fillna('')
+own = todo[todo['Supplier'] == '${GLD.NEW}'].head(2)
+own = own.assign(**{GOAL: '${NEW_ACC}'})
+rest = todo.drop(own.index)
+found = [(i, '${NEW_ACC}', 1.0) for i in own['Invoice']]
+for i in range(0, len(rest), 120):
+    found += ask(rest[i:i + 120], 'heuristic', 500, own=own)
+result = pd.DataFrame(found, columns=['Invoice', GOAL, 'Confidence'])
+result['Decision'] = 'check'
+result.loc[result['Confidence'] >= LIMIT, 'Decision'] = 'post'
+result.to_csv('${G.out}', index=False)
+print(result['Decision'].value_counts())
+print(result[result[GOAL] == '${NEW_ACC}'])`,
+  };
+  PR.chal('chal-tab-lake', { area: 'tabular', title: 'T2 · 60,000 invoices stay in the data lake', level: 'Advanced', mins: 90, book: note('SAP AI book: tabular orchestration', 'sap-ai-tutorial-ai-core-tabular-ai-orchestration'),
+    docs: [help('tabular-artifact', 'tabular artifact'), help('api-specification', 'API specification'), tut('ai-core-tabular-ai-orchestration', 'tabular orchestration')], go: '#/hana-cloud/instances',
+    goal: `Four years of posted invoices are 60,000 rows. No request has room for them. Leave the file in the <b>data lake</b>, and let <b>tabular orchestration</b> pick the context rows for every request. Then find out which way of picking is worth it, and give this week's 240 invoices their account.`,
+    about: `Tabular orchestration stands between your program and the model. Your program sends only the invoices in question and the name of a scenario configuration. The service reads the file in the lake, picks the context rows and asks the model. The strategy ${code('random')} takes any rows. The strategy ${code('heuristic')} takes the rows that look most like the ones in question.<br><br>Three objects of the Context Registry lead to the file: the <b>data destination</b> (which lake), the <b>tabular artifact</b> (which file, which columns) and the <b>scenario configuration</b> (which artifacts belong together). They live in a resource group, like the deployment.<br><br>Limits of one request: 128 questions, and as context 2,048 rows for ${code(MODEL)} or 8,192 rows for ${code(G.large)}.<br><br>Use Python or the API Client. The steps look at the objects and at the requests, not at the tool. The full steps show a Python notebook. It reads the service key from ${code('~/.aicore/config.json')}. Not there yet? ${link('PR_T_KEY()', 'Put it there')}.`,
+    use: [['Resource group', m(RG)], ['Data lake', `${m(L.hdl)} (SAP HANA Cloud Central, subaccount ${m(L.aidev)})`], ['File in the lake', m(G.path)], ['Data destination', m(G.lake)], ['Tabular artifact', `${m(G.table)}, entity ${m('Invoices')}`], ['Scenario configuration', m(G.scm)], ['Deployment', `scenario and executable ${m(G.exec)}`], ['Models', `${m(MODEL)}, ${m(G.large)}`], ['Dev space', `${m(L.devSpace)}, folder ${m(HOME)}`], ['Files', `${m(G.checked)} (${ALL} rows)<br>${m(F.open)} (240 rows)`], ['Result', m(G.out)]],
+    hints: ['Think of a new colleague who asks: "Which account does this invoice get?" You would not show them 500 old invoices out of a hat. You would show them the ones from the same supplier, with similar texts. And 128 questions need more examples than eight.',
+      `<b>Data lake</b>: SAP HANA Cloud Central › ${code(L.hdl)} › Open Data Lake Files. The authorizations are in Manage Configuration › Data Lake Files.<br><br><b>Registry</b>: ${code('PUT /v2/tcr/dataDestinations/{name}')}, ${code('…/tabularArtifacts/{name}')} and ${code('…/scenarioConfigurations/{name}')}. Each PUT only starts the work. Read the object with GET until its status is ACTIVE. With ERROR read ${code('errorMessage')}, repair the cause, and send the same PUT again.<br><br><b>Request</b>: ${code('POST <deployment URL>/predict')} with ${code('modelName')}, ${code('scenarioConfigName')}, ${code('contextSelectionConfig')} (${code('strategy')}, ${code('numRows')}, ${code('indexColumn')}), ${code('predictionConfig.targetColumns')} and ${code('rows')}. Your own context rows go into ${code('contextRows')}. All rows need the same columns, and the artifact must have them, too.`,
+      list(`SAP HANA Cloud Central › ${code(L.hdl)} › <b>Open Data Lake Files</b> › connect with Single Sign-On › <b>Upload</b>. Relative Path: ${code(G.dir)}. File: ${code(G.file)}.`,
+        `Business Application Studio › ${L.devSpace} › folder ${code('gl-coding')} › New File... › ${code('gl-lake.ipynb')}. The first cell makes two helpers:${py(PY2.open)}The second one registers the lake. Copy the endpoint in SAP HANA Cloud Central (${code('⋯ › Copy Files REST API Endpoint')}):${py(PY2.lake)}Then SAP HANA Cloud Central › ${code(L.hdl)} › <b>Manage Configuration › Data Lake Files › Authorizations</b>: <b>Add</b> twice, role ${code('user')}, one of the two subjects as the pattern in each row. <b>Review and Save › Save Changes</b>.`,
+        `The description of the table. All ten columns stand in the document, nine are selected:${py(PY2.table)}`, `The scenario configuration and the deployment. A deployment from the tutorial does the job as well: then take its URL.${py(PY2.run)}`,
+        `${link('PR_T2_FILES()', 'Put the two files into the dev space')}. One function asks, one measures:${py(PY2.random)}`, `Only the strategy changes:${py(PY2.chosen)}`, `The small model takes up to 2,048 rows:${py(PY2.more)}The large one takes 8,192, and that takes its time:${py(PY2.most)}`, `${code('numRows')} is the number for the whole request:${py(PY2.few)}`,
+        `Two invoices are posted by hand and travel with every request:${py(PY2.fill)}`, 'A tabular artifact is a virtual table: it points to the file and holds no copy of its rows. So there is nothing to do.')],
+    steps: [
+      { t: 'The history is in the data lake', d: `Download ${SM(G.file)} (60,000 rows, 6.3 MB). Upload it into the folder ${code(G.dir)} of the data lake ${m(L.hdl)}, with the SAP HANA Cloud Data Lake Files app. The folder doesn't exist yet: the upload can create it.`, go: () => { const i = lakeOf(); return i ? `#/hana-cloud/data-lake-files/${i.id}` : '#/hana-cloud/instances'; }, ok: () => { const i = lakeOf(); return !!i && (i.files[G.path] || {}).src === 'gl:history'; },
+        live: () => { const i = lakeOf(); if (!i) return [[false, `the data lake ${L.hdl} is gone`]]; if (i.files[G.path]) return [[false, `${G.path} has other rows than ${G.file}`]]; const p = Object.keys(i.files).find(k => i.files[k].src === 'gl:history'); return p ? [[false, `the file is ${p}, it belongs to ${G.path}`]] : []; } },
+      { t: 'SAP AI Core may read the lake', d: `Register the lake as the data destination ${m(G.lake)}. The answer names two subjects: SAP AI Core and its SAP HANA database come to the lake as these two. Give both an authorization to read in ${m(L.hdl)}. (If you did the tutorial, they have it already. Look it up.)`, go: () => toLake('/manage/files'), ok: () => { const o = obj('dd', G.lake); const i = lakeOf(); return !!o && !!i && o.status === 'ACTIVE' && (o.o.config || {}).host === HDL.host(i) && HDL.allowed(i, RG); },
+        live: () => { const i = lakeOf(); const o = obj('dd', G.lake); const l = [stateOf(o, G.lake)]; if (o && i && o.status === 'ACTIVE' && (o.o.config || {}).host !== HDL.host(i)) l.push([false, `it leads to another lake than ${L.hdl}`]); if (i) l.push(HDL.allowed(i, RG) ? [true, 'both subjects may read'] : [false, 'the lake doesn\'t let both subjects read yet']); return l; } },
+      { t: 'The file becomes a table', d: `Create the tabular artifact ${m(G.table)} for ${m(G.path)}. The document has to describe all ten columns, in the order of the file. But select only the columns that an invoice has on the morning when it arrives, and the account. You know from T1 which one is too good to be true.`, go: goD,
+        ok: () => { const o = obj('ta', G.table); return !!o && o.status === 'ACTIVE' && o.o.path === G.path && o.o.dataDestinationName === G.lake && !columnsOf(o).includes(LEAK) && GLD.COLS.every(c => c === LEAK || columnsOf(o).includes(c)); },
+        live: () => { const o = obj('ta', G.table); const l = [stateOf(o, G.table)]; if (!o) return l; if (o.status === 'ERROR') l.push([false, 'read errorMessage in the answer of GET']); if (o.o.path !== G.path) l.push([false, `it reads ${esc(o.o.path)}`]); if (o.o.dataDestinationName !== G.lake) l.push([false, `it uses the data destination ${esc(o.o.dataDestinationName)}`]); const c = columnsOf(o); if (c.includes(LEAK)) l.push([false, `it offers the column ${LEAK}: a new invoice doesn't have it`]); const lost = GLD.COLS.filter(k => k !== LEAK && !c.includes(k)); if (lost.length) l.push([false, `these columns are missing: ${lost.join(', ')}`]); return l; },
+        note: `An artifact can't be changed. To choose other columns, delete it and register it again.` },
+      { t: 'The service runs', d: `Create the scenario configuration ${m(G.scm)} with this one artifact. Then deploy the service: a configuration with the scenario and the executable ${m(G.exec)}, without parameters, and a deployment of it. One deployment serves every scenario configuration, so an older one is fine, too.`, go: goD, ok: () => { const o = obj('scm', G.scm); return !!o && o.status === 'ACTIVE' && (o.o.tabularArtifacts || []).some(a => a.name === G.table) && running(G.exec, () => true); },
+        live: () => { const o = obj('scm', G.scm); const l = [stateOf(o, G.scm)]; if (o && !(o.o.tabularArtifacts || []).some(a => a.name === G.table)) l.push([false, `it doesn't use ${G.table}`]); l.push(running(G.exec, () => true) ? [true, `a deployment of ${G.exec} is running`] : [false, `no running deployment of ${G.exec} yet`]); return l; } },
+      { t: 'The exam with 500 random rows', d: `People have posted ${SM(G.checked)} by hand, ${ALL} invoices, and none of them is in the lake: a fair exam. (${link('PR_T2_FILES()', 'Put it into the dev space')}, together with ${code(F.open)}.) Ask ${m(MODEL)} for their accounts, with the strategy ${code('random')} and 500 context rows. One request takes 128 questions, so you need three.`, go: goD, ok: x => full(x, e => e.strategy === 'random' && about500(e) && e.model === MODEL).length > 0, live: x => testLines(x, 'random'),
+        note: 'The history has 460 suppliers. Two out of three write less than twice a month, so 500 rows out of 60,000 often have not one invoice of the supplier in question.' },
+      { t: 'The exam with 500 chosen rows', d: `The same three requests with the strategy ${code('heuristic')}. It compares each question with the whole file and takes the rows that look most alike. It needs the name of the ${code('indexColumn')}, because an invoice number is no likeness.`, go: goD, ok: x => full(x, e => e.strategy === 'heuristic' && about500(e) && e.model === MODEL && right(e) >= 0.85).length > 0, live: x => testLines(x, 'heuristic'),
+        note: `Same model, same number of rows, only other rows. About a third of them is still picked by chance (${code('methodRatio')} is 0.67), so that the model also sees what else there is.` },
+      { t: 'Can chance win with more rows?', d: `Rows are easy to add. Give the strategy ${code('random')} more and more of them, always with the ${ALL} checked invoices. When you reach the limit of ${m(MODEL)}, take ${m(G.large)}.`, go: goD, ask: 'How many random rows are about as good as your 500 chosen ones (at most 2 points less)?', askl: 'Rows', askph: 'for example 1000',
+        answer: (v, x) => { const n = +((/\d+/.exec(String(v).replace(/(\d)[.,\s](?=\d{3}(?!\d))/g, '$1')) || [NaN])[0]); if (!n) return 'Answer with a number of rows.'; const best = chosen(x); if (!best) return 'First the exam with 500 chosen rows.'; const all = chance(x); const hit = all.find(e => Math.abs(e.ctx - n) <= 0.03 * n);
+          if (n > 8192) return `No request takes more than 8,192 context rows, not even with ${G.large}.`; if (!hit) return tests(x).some(e => e.strategy === 'random' && e.numRows >= n && e.ctx < n) ? `You asked for ${num(n)} rows, but ${MODEL} took only 2,048. ${G.large} has room for more.` : `Try it: all ${ALL} checked invoices with ${num(n)} random rows.`;
+          // a full request of the large model is the end of the way, whatever comes out
+          const good = e => right(e) >= right(best) - 0.02; if (!good(hit) && hit.ctx < 8000) return `${num(hit.ctx)} random rows: ${pct(right(hit))} right. 500 chosen rows: ${pct(right(best))}.`; const less = all.find(e => e.ctx < 0.9 * hit.ctx && good(e)); return less ? `That is enough. But ${num(less.ctx)} rows were enough in your tests, too.` : true; },
+        why: () => { const x = PR.ctx('chal-tab-lake'); const best = chosen(x), l = chance(x);
+          return `${best && l.length ? `Your tests: ${l.map(e => `${num(e.ctx)} random rows ${pct(right(e))}`).join(', ')}, but 500 chosen rows ${pct(right(best))}. ` : ''}Chance needs the large model and a request that is full of rows. Chosen rows do the same work with the small model, because each of them is there for a reason. Every row is sent to the model and takes time, so fewer good rows are better than many random ones.`; } },
+      { t: 'Rows are for all questions together', d: `Somebody in the team wants shorter requests: "The chosen rows are so good, 100 are enough." Test it with ${code('heuristic')} and 100 rows, once with 128 questions in a request and once with only 8 (64 invoices are enough for this one).`, go: goD, ok: x => !!crowd(x) && !!small(x) && right(small(x)) >= 0.8 && right(small(x)) > right(crowd(x)),
+        live: x => { const a = crowd(x), b = small(x); return [a ? [true, `128 questions, ${a.ctx} rows: ${pct(right(a))} right`] : [false, 'no request with 128 questions and 100 chosen rows yet'], b ? [true, `8 questions, ${b.ctx} rows: ${pct(right(b))} right`] : [false, `8 questions, 100 chosen rows: ${(few(x, e => e.query <= 10) || { asked: 0 }).asked} of 64 invoices so far`]]; },
+        note: `${code('numRows')} counts for the whole request. 100 rows for 128 questions is less than one example for each of them. For 8 questions it is a dozen.` },
+      { t: 'This week\'s invoices get their account', d: `Now ${SM(F.open)}, the 240 invoices from T1. 14 of them come from ${m(GLD.NEW)}, and the lake has no invoice of this supplier. So a person posts two of the 14 by hand: ${m(`${NEW_ACC} ${GLD.ACC[NEW_ACC][0]}`)}. Send these two as your own context rows with every request. The service puts them together with the rows from the lake. Write ${m(G.out)} with all 240 invoices and the columns of T1: ${code('Invoice')}, ${code(T)}, ${code('Confidence')}, ${code('Decision')} (${m('post')} from a limit on, else ${m('check')}).`, go: goD,
+        ok: x => { const r = result(G.out, true); return !!r && !!r.ok && x.did('tab-predict', e => e.st === 200 && e.own > 0 && e.ctx > 0); },
+        live: x => { const l = [x.did('tab-predict', e => e.st === 200 && e.own > 0 && e.ctx > 0) ? [true, 'your own rows went along with rows from the lake'] : [false, 'no request with your own context rows and rows from the lake yet']]; const r = result(G.out, true); if (!r) return l.concat([[false, `no file ${G.out} in ${HOME} yet`]]); if (r.lost) return l.concat([[false, `these columns are missing: ${r.lost.map(esc).join(', ')}`]]);
+          l.push([r.found === r.n, `${r.found} of ${r.n} invoices`]); if (r.odd) l.push([false, `${r.odd} accounts don't look like 476100`]); if (r.blank) l.push([false, `${r.blank} decisions are neither post nor check`]); l.push([r.newOk === r.news && r.news > 0, `${r.newOk} of 14 invoices of the new supplier have the right account`]);
+          if (r.post) l.push([r.clear, r.clear ? `${r.post} posted, all of them from ${r.lo.toFixed(2)} on` : `${r.post} posted, but others with a confidence of ${r.hi.toFixed(2)} are not`], [r.right / r.post >= 0.93, `an accountant looked at the posted ones: ${r.right} of ${r.post} are right`]); if (r.found === r.n && r.post < 0.6 * r.n) l.push([false, 'most invoices still go to a person']); return l; } },
+      { t: 'And next week?', d: `From now on a job adds the new postings to ${m(G.path)} every night. The path and the columns stay the same.`, go: () => { const i = lakeOf(); return i ? `#/hana-cloud/data-lake-files/${i.id}/explorer/${G.dir}` : '#/hana-cloud/instances'; }, ask: 'What do you have to do so that the service uses the new rows: register the artifact again, restart the deployment, or nothing?', askl: 'Your answer', askph: 'artifact, deployment or nothing',
+        answer: v => /noth|none|not needed|\bno\b/i.test(v) ? true : /arti|regist/i.test(v) ? 'The artifact holds no copy of the rows. What does it hold?' : /deploy|restart/i.test(v) ? 'The deployment knows neither the file nor its rows. It learns both with every request.' : 'Answer with artifact, deployment or nothing.',
+        why: `Nothing. A tabular artifact is a virtual table: it points to the file and holds no copy of the rows. The service reads the context anew for every request. So the invoices of ${GLD.NEW} come from the lake next week, and your program can stop sending two of them. A new column would be another matter: then the description no longer fits the file, and you need a new artifact.` },
+    ] });
+
+  PR.KT = { F, DIR, OUT, T, LEAK, PY, PY2, G, lowest, from, result, honest, tests, NEW_ACC };
 })();

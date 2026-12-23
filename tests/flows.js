@@ -3078,12 +3078,12 @@ test('practice: Document AI tutorials, generative AI schema for delivery notes, 
 const PRAC_KEY = p => p.evaluate(() => { const sa = S.subaccounts.find(s => s.id === 'sa-ai'); const i = sa.insts.find(x => x.svc === 'aicore'); i.keys = i.keys || []; const j = Cockpit.keyJson('aicore', sa); i.keys.push({ name: 'aicore-practice-key', created: now(), json: j }); save(); return typeof j === 'string' ? JSON.parse(j) : j; });
 const prOpen = (p, id) => p.evaluate(id => { const it = PR.items[id]; const r = PR.P.items[id]; return PR.stepsOf(it, r).filter((s, i) => !r.done[i]).map(s => s.t); }, id);
 // a notebook in MyDevSpace › projects/genai-practice; cells run through the cell's run button like a user
-async function nbOpen(h, p, nb, files) {
+async function nbOpen(h, p, nb, files, dir = '/home/user/projects/genai-practice') {
   await h.go('#/bas/manager'); await h.wait(500);
   const id = await p.evaluate(() => S.build.devSpaces.find(s => s.name === 'MyDevSpace').id);
   await h.go('#/bas/' + id); await h.wait(2500);
-  await p.evaluate(([nb, files]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const D = '/home/user/projects/genai-practice/';
-    Object.entries(files || {}).forEach(([f, t]) => BAS.fs.write(sp, f.startsWith('/') ? f : D + f, t)); BAS.fs.write(sp, D + nb, ''); save(); BAS.openFile(sp, D + nb); }, [nb, files]); await h.wait(700);
+  await p.evaluate(([nb, files, dir]) => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const D = dir + '/';
+    Object.entries(files || {}).forEach(([f, t]) => BAS.fs.write(sp, f.startsWith('/') ? f : D + f, t)); BAS.fs.write(sp, D + nb, ''); save(); BAS.openFile(sp, D + nb); }, [nb, files, dir]); await h.wait(700);
 }
 async function nbRun(h, p, code, t = 150000, kernel = null) {
   const i = await p.evaluate(code => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const tb = sp.ui.tabs.find(x => x.id === sp.ui.cur); const nb = tb._nb;
@@ -4382,6 +4382,49 @@ jq -r '.extraction.headerFields[] | "\\(.name): \\(.value)"' answer.json
   await b.write({ 'receipts.csv': 'file,order,todo\na.pdf,4500081152,post\nb.pdf,4500081190,check\n', 'night_run.py': D.PY }); { const t = await live(10); await h.expect(/order 4500081152: post/.test(t) && /not read by a program yet/.test(t) && /4500081207: no post or check/.test(t), 'the report is checked line by line: ' + t); }
   o = await b.run(1, 'pip install sap-business-document-processing\npython3 night_run.py', '', 90000); await h.expect(/certificate-corvane\.pdf \| 4500081152 \| accepted \| check \| Pot life/.test(o) && /certificate-halden-creek-2\.pdf \| 4500081305 \| accepted \| post/.test(o), 'the program judges all four: ' + o.split('\n').slice(-12).join(' | ')); await k.done(id);
 });
+test('practice: challenge T1 SAP-RPT-1.6 fills the missing account (Python: regression by accident, a leak, the limit, the result file, a new supplier)', async (h, p) => {
+  const k = chalKit(h, p); const id = 'chal-tab-fill'; const live = i => k.live(id, i); await h.fresh('#/practice/area/tabular'); await h.has('T1 · SAP-RPT-1.6 fills the missing account'); await h.has('T2 · 60,000 invoices stay in the data lake'); await k.start(id); await k.steps(id, '', 'nothing yet');
+  const { PY, OUT, DIR } = await p.evaluate(() => PR.KT); await k.link(id, 0, 'Put them there'); await k.steps(id, '0', 'the files'); await p.evaluate(() => PR_T_KEY());
+  await h.expect(/How many percent/.test(await k.ask(id, 1, '151')) && !(await k.ask(id, 1, '9.4 %')), 'the most frequent account'); await h.expect(/Send the request first/.test(await k.ask(id, 3, 'regression')), 'no answer without a request');
+  // the model from the Model Library
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); await h.go('#/launchpad/models'); await h.wait(900); await p.locator('.mb-search input').fill('sap-rpt-1.6'); await h.wait(600); await p.locator('.mb-card', { hasText: /\(sap-rpt-1\.6\)/ }).click(); await h.wait(500); await h.btn('Deploy'); await h.ok('Deploy');
+  await nbOpen(h, p, 'gl-coding.ipynb', {}, DIR); const run = async (n, re, msg) => { const out = await nbRun(h, p, PY[n]); await h.expect(re.test(out), `${msg || n}: ${JSON.stringify(out.slice(-700))}`); return out; };
+  await run('open', /476100\s+0\.094/); for (let i = 0; i < 12 && !(await p.evaluate(() => S.ai.deployments.some(d => d.status === 'RUNNING' && ((S.ai.configs.find(c => c.id === d.config) || {}).params || {}).modelName === 'sap-rpt-1.6'))); i++) await h.wait(1500); await k.steps(id, '0,1,2', 'the model runs');
+  // decimals instead of accounts, then an exam that is too good
+  await run('quick', /\d{6}\.\d+/, 'a number instead of an account'); await h.expect(/on the list/.test(await k.ask(id, 3, 'classification')) && !(await k.ask(id, 3, 'a regression')), 'kind of task'); await run('test', /(9[5-9]|100)\.\d% of 400 are right/); await k.steps(id, '0,1,2,3,4', 'the exam');
+  await h.expect(/Ask for the explanations first/.test(await k.ask(id, 5, 'Commitment Item')), 'the reasons were not asked for'); await run('why', /^Commitment Item\s+0\.[5-9]/); await h.expect(/It counts a little/.test(await k.ask(id, 5, 'Item Text')) && !(await k.ask(id, 5, 'commitment item')), 'the leak'); await h.expect(/still had the column Commitment Item/.test(await live(6)), 'the column is still there: ' + await live(6));
+  const table = await run('honest', /(8|9)\d\.\d% of 400 are right[\s\S]*0\.95: \d+% posted/); await k.steps(id, '0,1,2,3,4,5,6', 'the honest exam');
+  // the limit comes from the learner's own table
+  const lines = [...table.matchAll(/^(0\.\d\d): \d+% posted, ([\d.]+)% right/gm)].map(m => [m[1], +m[2]]); let low = null; for (const [t, v] of [...lines].reverse()) { if (v < 95) break; low = t; } await h.expect(!!low, 'a limit keeps the promise: ' + JSON.stringify(lines));
+  if (+low > 0.5) await h.expect(/are right, that is/.test(await k.ask(id, 7, '0.5')), 'a limit that is too low'); if (+low < 0.85) await h.expect(/A lower limit keeps it, too/.test(await k.ask(id, 7, '0.95')), 'a limit that is too high'); await h.expect(!(await k.ask(id, 7, low.replace('.', ','))), 'the limit ' + low);
+  // a result that posts too much, then the right one
+  await nbRun(h, p, PY.fill.replace('LIMIT = 0.75', 'LIMIT = 0.1').replace('known & sure', 'sure')); { const t = await live(8); await h.expect(/0 of 14 invoices of a new supplier go to a person/.test(t), 'the rule for new suppliers: ' + t); }
+  await run('fill', /check\s+\d+/); await k.steps(id, '0,1,2,3,4,5,6,7,8', 'the result file'); await h.expect((await p.evaluate(f => BAS.spOf('MyDevSpace').fs[f].split('\n').length, `${DIR}/${OUT}`)) === 242, 'all invoices in the file');
+  const news = await run('fresh', /446500/); await h.expect((news.match(/446500/g) || []).length === 12, 'two rows are enough: ' + JSON.stringify(news.slice(0, 400))); await k.done(id);
+});
+
+test('practice: challenge T2 invoices in the data lake (upload, authorizations, Context Registry, random and chosen rows, own context rows)', async (h, p) => {
+  const k = chalKit(h, p); const id = 'chal-tab-lake'; const live = i => k.live(id, i); await h.fresh('#/practice/item/chal-tab-lake'); await k.start(id); const { PY2, G, DIR } = await p.evaluate(() => PR.KT);
+  // download the file from the step, upload it with the Data Lake Files app; the first time without its folder
+  await p.evaluate(id => { PR.P.items[id].openStep = 0; PR.forceDraw(); }, id); await h.wait(250); const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('.pr-panel a', { hasText: G.file }).filter({ visible: true }).first().click()]); const csv = { name: G.file, mimeType: 'text/csv', buffer: fs.readFileSync(await dl.path()) };
+  await h.go('#/hana-cloud/data-lake-files/' + await p.evaluate(() => HDL.inst('genai-practice-hdl').id)); await h.wait(600); await h.ok('Connect'); await h.wait(700);
+  const up = async rel => { await p.locator('#hdlUpload').click(); await h.wait(400); await p.locator('#hdlRel input').fill(rel); await p.locator('#hdlFile input[type=file]').setInputFiles(csv); await h.wait(300); await p.locator('#hdlUpGo').click(); await h.wait(2500); };
+  await up(''); await h.expect(/the file is \/invoices-history.csv, it belongs to \/finance/.test(await live(0)), 'the wrong folder: ' + await live(0)); await up(G.dir); await k.steps(id, '0', 'the history is in the lake');
+  // the registry: refused first, because nobody may read the lake yet
+  await p.evaluate(() => PR_T_KEY()); await k.link(id, 4, 'Put it into the dev space'); const host = await p.evaluate(() => HDL.host(HDL.inst('genai-practice-hdl'))); await nbOpen(h, p, 'gl-lake.ipynb', {}, DIR);
+  const run = async (code, re, msg) => { const out = await nbRun(h, p, code); await h.expect(re.test(out), `${msg}: ${JSON.stringify(out.slice(-700))}`); return out; }; await run(PY2.open, /./, 'first cell');
+  const subjects = (await run(PY2.lake.replace('the Files REST API Endpoint of your data lake', host), /finance-lake ACTIVE/, 'data destination')).split('\n').filter(l => /^CN=/.test(l)); await h.expect(subjects.length === 2, 'two subjects'); await run(PY2.table, /posted-invoices ERROR Access denied/, 'no authorization yet'); await k.steps(id, '0', 'the lake is still closed');
+  await hdlAuthorize(h, p, subjects); await k.steps(id, '0,1', 'both may read'); await h.go('#/bas/' + await p.evaluate(() => BAS.spOf('MyDevSpace').id)); await h.wait(1500);
+  // the column that gives the account away; an artifact can't be changed, so it is registered again
+  await run(PY2.table.replace('if n != LEAK', ''), /posted-invoices ACTIVE/, 'all columns'); await h.expect(/offers the column Commitment Item/.test(await live(2)), 'one column too many: ' + await live(2)); await run(`call('DELETE', TABLE)\ntime.sleep(2)\ntime.sleep(2)\n${PY2.table}`, /posted-invoices ACTIVE/, 'registered again'); await k.steps(id, '0,1,2', 'the table'); await run(PY2.run, /gl-coding ACTIVE[\s\S]*RUNNING/, 'scenario and deployment'); await k.steps(id, '0,1,2,3', 'the service');
+  // random rows against chosen rows
+  const share = t => +/([\d.]+)% of \d+ right/.exec(t)[1]; const rnd = share(await run(PY2.random, /random, 500 rows: \d/, 'random')); await k.steps(id, '0,1,2,3,4', 'exam with random rows'); const best = share(await run(PY2.chosen, /heuristic, 500 rows/, 'chosen')); await h.expect(best > rnd + 15, `chosen rows are far better: ${rnd} and ${best}`); await k.steps(id, '0,1,2,3,4,5', 'exam with chosen rows');
+  await h.expect(/Try it/.test(await k.ask(id, 6, '2,048')), 'not measured yet'); await run(`x = measure('random', 8192)`, /8192 rows/, 'more rows than the model takes'); await h.expect(/took only 2,048/.test(await k.ask(id, 6, '8192')) && /chosen rows: /.test(await k.ask(id, 6, '2048')), 'the small model is full'); await run(PY2.most, /8192 rows/, 'the large model'); { const t = await k.ask(id, 6, '8,192 rows'); await h.expect(!t, 'answer 8,192: ' + t); }
+  await run(PY2.few, /of 384 right\s+heuristic, 100 rows: \d+\.\d% of 64 right/, '100 rows'); await k.steps(id, '0,1,2,3,4,5,6,7', 'rows are for all questions');
+  // this week's invoices with two own rows, then the question about next week
+  await run(PY2.fill, /post\s+\d+/, 'result'); await k.steps(id, '0,1,2,3,4,5,6,7,8', 'the result file'); await h.expect(/no copy of the rows/.test(await k.ask(id, 9, 'register the artifact again')) && !(await k.ask(id, 9, 'nothing')), 'a virtual table'); await k.done(id);
+});
+
 test('practice: joule studio intent batch 4 (balance confirmations, budget variance, demand spike, supplier performance with SAP data)', async (h, p) => {
   await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
   const sol = name => p.evaluate(n => S.js.solutions.find(x => x.name === n), name);

@@ -81,22 +81,34 @@
   }
   /* what a prediction run on these invoices got right, for the checks of the practice exercises; rows are recognised by their invoice
      number. n and ok by file, fresh: rows of the new supplier [asked, right, labeled in the context], hist: 'confidence:right/wrong',
-     twice: invoices that somebody asked for although their row with the account is in the context, too */
+     twice: invoices that somebody asked for although their row with the account is in the context, too,
+     ask: which ones of the checked invoices, for example '0-127,130' */
+  const spans = l => { const out = []; [...l].sort((a, b) => a - b).forEach(v => { const s = out[out.length - 1]; if (s && v === s[1] + 1) s[1] = v; else out.push([v, v]); }); return out.map(([a, b]) => a === b ? a : `${a}-${b}`).join(','); };
+  const unspan = t => new Set(String(t || '').split(',').filter(Boolean).flatMap(p => { const [a, b = a] = p.split('-').map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); }));
+  const histText = h => Object.keys(h).sort((a, b) => a - b).map(c => `${c}:${h[c].join('/')}`).join(',');
   const kindOf = id => Object.keys(SPEC).find(k => id >= SPEC[k].first && id < SPEC[k].first + SPEC[k].n) || '';
   const idOf = v => parseInt(String(v == null ? '' : v).replace(/^\D+/, ''), 10);
   GLD.judge = o => {
     const inv = o.table.cols.Invoice; const k = o.targets.findIndex(t => t.name === 'G/L Account'); if (!inv || k < 0) return null;
-    const out = { n: {}, ok: {}, leak: o.feats.includes('Commitment Item'), fresh: [0, 0, 0] }; const hist = {};
+    const out = { n: {}, ok: {}, leak: o.feats.includes('Commitment Item'), fresh: [0, 0, 0] }; const hist = {}; const checked = new Set();
     o.query.forEach((row, i) => {
       const id = idOf(inv[row]); const kind = kindOf(id); if (!kind) return; const m = make(kind); const at = id - SPEC[kind].first; const p = o.preds[k][i][0]; const ok = String(p.prediction) === (kind === 'open' ? m.truth : m.cols['G/L Account'])[at];
-      out.n[kind] = (out.n[kind] || 0) + 1; if (ok) out.ok[kind] = (out.ok[kind] || 0) + 1; if (m.cols.Supplier[at] === GLD.NEW) { out.fresh[0]++; if (ok) out.fresh[1]++; }
+      out.n[kind] = (out.n[kind] || 0) + 1; if (ok) out.ok[kind] = (out.ok[kind] || 0) + 1; if (kind === 'checked') checked.add(at); if (m.cols.Supplier[at] === GLD.NEW) { out.fresh[0]++; if (ok) out.fresh[1]++; }
       if (p.confidence != null) { const h = hist[p.confidence] = hist[p.confidence] || [0, 0]; h[ok ? 0 : 1]++; }
     });
     o.ctx.forEach(row => { const id = idOf(inv[row]); if (kindOf(id) === 'open' && make('open').cols.Supplier[id - SPEC.open.first] === GLD.NEW && String(o.table.cols['G/L Account'][row]) === make('open').truth[id - SPEC.open.first]) out.fresh[2]++; });
     const asked = new Set(o.query.map(row => idOf(inv[row]))); out.twice = o.ctx.filter(row => asked.has(idOf(inv[row]))).length;
-    out.hist = Object.keys(hist).sort((a, b) => a - b).map(c => `${c}:${hist[c].join('/')}`).join(',');
+    out.hist = histText(hist); out.ask = spans(checked);
     if (o.columns && o.columns.length) { const sum = {}; o.columns.forEach(l => l.forEach(([c, s]) => { sum[c] = (sum[c] || 0) + s / o.columns.length; })); out.top = Object.entries(sum).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, s]) => [c, +s.toFixed(2)]); }
     return out;
+  };
+  GLD.asked = j => unspan((j || {}).ask).size;
+  // two judgements as one: requests of the same test. null when both ask for the same checked invoice, or for none: then it is another test
+  GLD.join = (a, b) => {
+    const p = unspan((a || {}).ask), q = unspan((b || {}).ask); if (!p.size || !q.size || [...q].some(v => p.has(v))) return null;
+    const sum = (x, y) => Object.fromEntries([...new Set(Object.keys(x).concat(Object.keys(y)))].map(k => [k, (x[k] || 0) + (y[k] || 0)])); const hist = {};
+    [a, b].forEach(j => String(j.hist || '').split(',').filter(Boolean).forEach(t => { const [c, ok, no] = t.split(/[:/]/).map(Number); const h = hist[c] = hist[c] || [0, 0]; h[0] += ok; h[1] += no; }));
+    return { n: sum(a.n, b.n), ok: sum(a.ok, b.ok), leak: a.leak || b.leak, fresh: [a.fresh[0] + b.fresh[0], a.fresh[1] + b.fresh[1], Math.max(a.fresh[2], b.fresh[2])], twice: a.twice + b.twice, hist: histText(hist), ask: spans(new Set([...p, ...q])) };
   };
   GLD.NEW = 'Brightwater Childcare'; // writes its first invoices in December, on an account nobody has used before
   GLD.table = kind => make(kind).cols;

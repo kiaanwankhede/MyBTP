@@ -8,7 +8,9 @@
 'use strict';
 (function () {
   const err = (code, message) => [code, { error: { code: String(code), message } }];
-  const emit = (e, d) => { if (window.PR) PR.emit(e, Object.assign({ via: (window.AIC && AIC._via) || 'api' }, d)); };
+  const emit = (e, d, join) => { if (window.PR) PR.emit(e, Object.assign({ via: (window.AIC && AIC._via) || 'api' }, d), join); };
+  // a test of many invoices takes several requests: the ones with the same settings and other invoices count as one event
+  const SAME = ['st', 'model', 'strategy', 'numRows', 'own', 'query', 'topK', 'index', 'scm', 'rg']; const oneTest = (a, b) => { const gl = a.st === 200 && SAME.every(k => a[k] === b[k]) && GLD.join(a.gl, b.gl); return gl ? Object.assign({}, b, { gl, calls: (a.calls || 1) + 1 }) : null; };
 
   /* ================= context selection ================= */
   const codes = new WeakMap(); // columns of the data, prepared for quick comparisons
@@ -82,7 +84,7 @@
     const b = body || {}; const rg = d.rg; const start = performance.now(); const cs = b.contextSelectionConfig || {}; const targets0 = Array.isArray((b.predictionConfig || {}).targetColumns) ? b.predictionConfig.targetColumns.filter(isObj) : []; let ctx = [], own = 0, tSel = 0, tRun = 0, r = null, gl = null;
     const scm = b.scenarioConfigName || ''; const strategy = !scm || cs.numRows === 0 || cs.numRows === null ? 'none' : cs.strategy || 'random';
     const secs = ms => (ms / 1000).toFixed(3); const heads = () => ({ 'x-context-selector-t': secs(tSel), 'x-tfm-t': secs(tRun), 'x-rtt': secs(performance.now() - start), 'x-trace-id': guid().replace(/-/g, '') });
-    const done = (st, js, code) => { emit('tab-predict', { model: b.modelName || '', strategy, asked: cs.strategy || '', numRows: cs.numRows == null ? null : cs.numRows, ctx: ctx.length, own, query: r && r.query ? r.query.length : 0, topK: targets0.some(t => t.topK > 1), targets: targets0.map(t => t.name), index: cs.indexColumn || '', scm, st, code: code || '', rg, gl }); return [st, js, heads()]; };
+    const done = (st, js, code) => { emit('tab-predict', { model: b.modelName || '', strategy, asked: cs.strategy || '', numRows: cs.numRows == null ? null : cs.numRows, ctx: ctx.length, own, query: r && r.query ? r.query.length : 0, topK: targets0.some(t => t.topK > 1), targets: targets0.map(t => t.name), index: cs.indexColumn || '', scm, st, code: code || '', rg, gl }, oneTest); return [st, js, heads()]; };
     const stop = (st, code, message) => done(st, { error: { code, message } }, code); const e = mistake(b); if (e) return stop(400, 'VALIDATION_ERROR', e);
     const max = MODELS[b.modelName]; const q = RPT.tableOf(b.rows, b.columns); const mine = b.contextColumns || b.contextRows ? RPT.tableOf(b.contextRows, b.contextColumns) : { n: 0, cols: {} }; own = mine.n;
     const targets = targets0.map(t => ({ name: t.name, placeholder: t.predictionPlaceholder == null ? '[PREDICT]' : t.predictionPlaceholder, task: t.taskType || 'classification', top: t.topK || 1 })); const idx = cs.indexColumn || '';
