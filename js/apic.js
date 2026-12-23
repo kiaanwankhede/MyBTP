@@ -20,7 +20,7 @@
   const findItem = uidv => { for (const c of A().cols) { let hit = null; walk(c.items, (it, path) => { if (it.uid === uidv) hit = { c, it, path }; }); if (hit) return hit; } return null; };
   const listOf = (c, path) => path.length ? itemAt(c, path.slice(0, -1)).items : c.items; // the array that holds the item at path
   const blankReq = name => ({ uid: uid('r'), type: 'http', name, seq: 1, request: { url: '', method: 'GET', headers: [], params: [], body: { mode: 'none', json: '', formUrlEncoded: [], text: '' }, script: {}, vars: {}, assertions: [], tests: '', docs: '', auth: { mode: 'inherit' } } });
-  function normalize(items) { walk(items, it => { it.uid = it.uid || uid('r'); if (it.type === 'folder') it.items = it.items || []; else { const r = it.request = it.request || {}; r.headers = r.headers || []; r.params = r.params || []; r.body = Object.assign({ mode: 'none', json: '', formUrlEncoded: [], text: '' }, r.body || {}); r.script = r.script || {}; r.vars = r.vars || {}; r.assertions = r.assertions || []; r.auth = r.auth || { mode: 'none' }; } }); return items; }
+  function normalize(items) { walk(items, it => { it.uid = it.uid || uid('r'); if (it.type === 'folder') { it.items = it.items || []; if (it.root) { it.vars = it.vars || ((it.root.request || {}).vars || {}).req || []; delete it.root; } } else { const r = it.request = it.request || {}; r.headers = r.headers || []; r.params = r.params || []; r.body = Object.assign({ mode: 'none', json: '', formUrlEncoded: [], text: '' }, r.body || {}); r.script = r.script || {}; r.vars = r.vars || {}; r.assertions = r.assertions || []; r.auth = r.auth || { mode: 'none' }; } }); return items; }
   function importCol(json, file) {
     let d; try { d = typeof json === 'string' ? JSON.parse(json) : json; } catch (e) { return toast('This is not a JSON file'); }
     if (!d || !Array.isArray(d.items)) return toast(d && d.info && d.info.schema ? 'This looks like a Postman collection. MyBTP imports Bruno collections (JSON with "items").' : 'Not a Bruno collection: the file has no "items"');
@@ -46,12 +46,13 @@
 
   /* ---------- variables and interpolation ---------- */
   const envOf = c => c && c.envs.find(e => e.uid === c.env);
+  // the folders around a request, the outer one first
+  const foldersOf = (c, it) => { let out = []; walk(c.items, (x, path) => { if (x === it) out = path.slice(0, -1).map((_, i) => itemAt(c, path.slice(0, i + 1))); }); return out; };
+  // like Bruno: runtime variables win over the ones of the request, the folders (the inner one first), the environment and the collection
   function vars(c, it) {
-    const v = {}; (c.vars || []).forEach(x => { if (x.enabled !== false) v[x.name] = x.value; });
-    const e = envOf(c); if (e) e.variables.forEach(x => { if (x.enabled !== false) v[x.name] = x.value; });
-    Object.assign(v, (A().runtime || {})[c.uid] || {});
-    ((it && it.request.vars && it.request.vars.req) || []).forEach(x => { if (x.enabled !== false) v[x.name] = x.value; });
-    return v;
+    const v = {}; const add = l => (l || []).forEach(x => { if (x.enabled !== false && x.name) v[x.name] = x.value; });
+    add(c.vars); const e = envOf(c); if (e) add(e.variables); if (it) { foldersOf(c, it).forEach(f => add(f.vars)); add((it.request.vars || {}).req); }
+    return Object.assign(v, (A().runtime || {})[c.uid] || {});
   }
   const interp1 = (s, v) => String(s ?? '').replace(/\{\{\s*([\w.$-]+)\s*\}\}/g, (m, k) => v[k] != null ? v[k] : m);
   const interp = (s, v) => interp1(interp1(s, v), v); // a variable may hold another one, e.g. {{ai_api_url}}/v2/inference/...
@@ -97,7 +98,7 @@
     const r = it.request; const v = vars(c, it); const tl = []; const results = [];
     const runtime = (A().runtime = A().runtime || {})[c.uid] = (A().runtime[c.uid] || {});
     const setEnv = (k, val) => { const e = envOf(c); if (!e) { runtime[k] = val; return; } const x = e.variables.find(y => y.name === k); if (x) x.value = String(val); else e.variables.push({ name: k, value: String(val), enabled: true, secret: false }); v[k] = val; };
-    const bru = { getEnvVar: k => { const e = envOf(c); const x = e && e.variables.find(y => y.name === k); return x ? x.value : undefined; }, setEnvVar: setEnv, getVar: k => runtime[k], setVar: (k, val) => { runtime[k] = val; v[k] = val; }, interpolate: s => interp(s, v), getEnvName: () => (envOf(c) || {}).name, getCollectionVar: k => ((c.vars || []).find(x => x.name === k) || {}).value };
+    const bru = { getEnvVar: k => { const e = envOf(c); const x = e && e.variables.find(y => y.name === k); return x ? x.value : undefined; }, setEnvVar: setEnv, getVar: k => runtime[k], setVar: (k, val) => { runtime[k] = val; v[k] = val; }, interpolate: s => interp(s, v), getEnvName: () => (envOf(c) || {}).name, getCollectionVar: k => ((c.vars || []).find(x => x.name === k) || {}).value, getFolderVar: k => (foldersOf(c, it).flatMap(f => f.vars || []).filter(x => x.name === k && x.enabled !== false).pop() || {}).value };
     // the request as sent
     const q = { method: r.method, url: r.url, headers: {}, body: undefined };
     const reqApi = { getUrl: () => q.url, setUrl: u => { q.url = u; }, getMethod: () => q.method, setMethod: m => { q.method = m; }, getHeader: k => q.headers[k], setHeader: (k, val) => { q.headers[k] = val; }, getHeaders: () => q.headers, getBody: () => q.body, setBody: b => { q.body = b; } };
@@ -243,13 +244,23 @@
     const addTo = list => [{ label: 'New Request', icon: 'add-document', fn: () => form({ title: 'New Request', size: 'sm', fields: [{ name: 'n', label: 'Request Name', req: true }, { name: 'm', label: 'Method', type: 'select', options: METHODS, value: 'GET' }, { name: 'u', label: 'URL', placeholder: '{{ai_api_url}}/v2/lm/scenarios' }], submit: 'Create', onSubmit: v => { const r = blankReq(v.n.trim()); r.request.method = v.m; r.request.url = v.u; r.request.auth = { mode: 'inherit' }; list.push(r); A().cur = r.uid; save(); render(); } }) },
       { label: 'New Folder', icon: 'folder-blank', fn: () => form({ title: 'New Folder', size: 'sm', fields: [{ name: 'n', label: 'Folder Name', req: true }], submit: 'Create', onSubmit: v => { list.push({ uid: uid('f'), type: 'folder', name: v.n.trim(), items: [] }); save(); render(); } }) }];
     if (!it) items.push(...addTo(c.items), { label: 'Environments…', icon: 'settings', fn: () => envDlg(c) }, { label: 'Collection Settings (Auth)', icon: 'locked', fn: () => colAuth(c) }, { label: 'Rename', icon: 'edit', fn: () => rename(c) }, { label: 'Export (Bruno JSON)', icon: 'download', fn: () => exportCol(c) }, { label: 'Remove', icon: 'delete', fn: () => confirmDlg('Remove Collection', `Remove <b>${esc(c.name)}</b> and its environments from the API client?`, () => { A().cols = A().cols.filter(x => x !== c); save(); render(); }, 'Remove', true) });
-    else if (it.type === 'folder') items.push(...addTo(it.items), { label: 'Rename', icon: 'edit', fn: () => rename(it) }, { label: 'Delete', icon: 'delete', fn: () => { listOf(c, path).splice(path[path.length - 1], 1); save(); render(); } });
+    else if (it.type === 'folder') items.push(...addTo(it.items), { label: 'Settings', icon: 'settings', fn: () => folderDlg(it) }, { label: 'Rename', icon: 'edit', fn: () => rename(it) }, { label: 'Delete', icon: 'delete', fn: () => { listOf(c, path).splice(path[path.length - 1], 1); save(); render(); } });
     else items.push({ label: 'Clone', icon: 'copy', fn: () => { const x = JSON.parse(JSON.stringify(it)); x.uid = uid('r'); x.name = it.name + ' copy'; listOf(c, path).splice(path[path.length - 1] + 1, 0, x); save(); render(); } }, { label: 'Generate Code', icon: 'source-code', fn: () => genCode(c, it) }, { label: 'Rename', icon: 'edit', fn: () => rename(it) }, { label: 'Delete', icon: 'delete', fn: () => { listOf(c, path).splice(path[path.length - 1], 1); save(); render(); } });
     showMenu(el, items);
   }
   const rename = x => form({ title: 'Rename', size: 'sm', fields: [{ name: 'n', label: 'Name', req: true, value: x.name }], submit: 'Rename', onSubmit: v => { x.name = v.n.trim(); save(); render(); } });
+  // Folder Settings: the variables that all requests of a folder share
+  function folderDlg(f) {
+    const rows = JSON.parse(JSON.stringify(f.vars || [])); const { d, close } = dialogShell(`Folder Settings: ${f.name}`, 'wide');
+    const draw = () => { d.innerHTML = `<div class="dlg-content" id="apFolder">${IS.tabBar([['vars', `Vars (${rows.filter(x => x.name).length})`]], 'vars', () => {}, 'apFolderTabs')}<h4>Pre Request</h4>${kvTable(rows, 'fv')}<p class="muted small">Every request in this folder can use them, for example {{${esc((rows[0] || {}).name || 'name')}}}. They win over variables of the environment; a variable of the request itself wins over them.</p></div>
+      <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" id="apFolderSave">Save</ui5-button><ui5-button design="Transparent" id="apFolderNo">Cancel</ui5-button></div>`;
+      let n = rows.length; bindKv(d, 'fv', rows, () => { if (rows.length !== n) { n = rows.length; draw(); } }); $('#apFolderNo', d).addEventListener('click', close);
+      $('#apFolderSave', d).addEventListener('click', () => { f.vars = rows.filter(x => x.name.trim()).map(x => Object.assign(x, { name: x.name.trim() })); save(); close(); render(); if (window.PR) PR.emit('apic-folder', { name: f.name, vars: Object.fromEntries(f.vars.map(x => [x.name, x.value])) }); toast('Folder settings saved'); }); };
+    draw();
+  }
   const colAuth = c => form({ title: `Auth of ${c.name}`, size: 'sm', intro: 'Requests with Auth mode "inherit" use this.', fields: [{ name: 'mode', label: 'Mode', type: 'select', options: ['none', 'bearer'], value: (c.auth || {}).mode || 'none' }, { name: 't', label: 'Token', value: ((c.auth || {}).bearer || {}).token || '{{access_token}}' }], submit: 'Save', onSubmit: v => { c.auth = v.mode === 'bearer' ? { mode: 'bearer', bearer: { token: v.t } } : { mode: 'none' }; save(); render(); } });
-  function exportCol(c) { const d = { name: c.name, version: '1', items: c.items, environments: c.envs.map(e => ({ name: e.name, variables: e.variables.map(x => Object.assign({ type: 'text' }, x, { value: x.secret ? '' : x.value })) })) }; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([J2(d)], { type: 'application/json' })); a.download = c.name + '.json'; a.click(); }
+  const outItem = it => it.type !== 'folder' ? it : Object.assign({}, it, { vars: undefined, root: { request: { vars: { req: it.vars || [] } } }, items: it.items.map(outItem) });
+  function exportCol(c) { const d = { name: c.name, version: '1', items: c.items.map(outItem), environments: c.envs.map(e => ({ name: e.name, variables: e.variables.map(x => Object.assign({ type: 'text' }, x, { value: x.secret ? '' : x.value })) })) }; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([J2(d)], { type: 'application/json' })); a.download = c.name + '.json'; a.click(); }
 
   // multipart form parts: text (name, value) or file (name, file chosen with Select File; kept as base64)
   // like Bruno, // and /* */ comments in a JSON body are removed before sending (strings are kept)

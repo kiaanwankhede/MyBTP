@@ -193,6 +193,10 @@ const MODELS = [
   MX('prior-labs--tabpfn-2.5', 'TabPFN-2.5', 'Prior Labs', 'prior-labs', [], ['Text'], 0, { c: 2, orch: false, d: 'Tabular foundation model for classification and regression.' }),
   MX('sap-rpt-1-small', 'SAP-RPT-1 Small', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 1, orch: false, d: 'Relational pretrained transformer: predicts missing values in tables without training.' }),
   MX('sap-rpt-1-large', 'SAP-RPT-1 Large', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 2, orch: false, d: 'Larger SAP-RPT-1 model for tabular prediction.' }),
+  MX('sap-rpt-1.5', 'SAP-RPT-1.5', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 1, orch: false, d: 'Predicts missing cells of a table and explains them. Up to 2,048 context rows, 512 query rows and 100 columns in one request.' }),
+  MX('sap-rpt-1.5-large', 'SAP-RPT-1.5 Large', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 2, orch: false, d: 'Predicts missing cells of a table and explains them. Up to 65,536 context rows, 512 query rows and 256 columns in one request.' }),
+  MX('sap-rpt-1.6', 'SAP-RPT-1.6', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 1, orch: false, d: 'Newest table model of SAP, the one SAP recommends to try first. Up to 2,048 context rows, 512 query rows and 100 columns in one request, with explanations.' }),
+  MX('sap-rpt-1.6-large', 'SAP-RPT-1.6 Large', 'SAP', 'aicore-sap', [], ['Text'], 0, { c: 2, orch: false, d: 'For large and difficult tables: up to 65,536 context rows and 256 columns, with an optional deep context mode.' }),
   MX('sap-abap-1', 'SAP-ABAP-1', 'SAP', 'aicore-sap', [TG], ['Text'], 128000, { c: 2, d: 'Generates and explains ABAP code.' }),
 ];
 // newest version of a model id, or a given model@version key

@@ -20,7 +20,7 @@
   function parseBru(text) {
     const B = bruBlocks(text); const get = n => B.find(b => b.name === n); const meta = Object.fromEntries(dict((get('meta') || { body: [] }).body).map(x => [x.name, x.value]));
     const mb = B.find(b => /^(get|post|put|patch|delete|head|options)$/.test(b.name));
-    if (!mb) return { meta, folder: true };
+    if (!mb) return { meta, folder: true, vars: dict((get('vars:pre-request') || { body: [] }).body) };
     const mi = Object.fromEntries(dict(mb.body).map(x => [x.name, x.value]));
     const raw = n => ((get(n) || {}).body || []).join('\n');
     const body = { mode: 'none', json: '', formUrlEncoded: [], text: '' };
@@ -90,7 +90,7 @@
   const kv = list => (Array.isArray(list) ? list : []).map(x => ({ name: String(x.name ?? ''), value: x.value == null ? '' : String(x.value), enabled: !x.disabled }));
   function parseYml(text) {
     const d = yaml(text) || {}; const info = d.info || {}; const h = d.http || d.request || null;
-    if (!h || info.type === 'folder' || !(h.method || h.url)) return { meta: { name: info.name, seq: info.seq }, folder: true };
+    if (!h || info.type === 'folder' || !(h.method || h.url)) return { meta: { name: info.name, seq: info.seq }, folder: true, vars: kv((d.request || {}).variables) };
     const b = h.body || {}; const body = { mode: 'none', json: '', formUrlEncoded: [], text: '' };
     if (b.type === 'json') { body.mode = 'json'; body.json = String(b.data || ''); }
     else if (/form/.test(b.type || '')) { body.mode = 'formUrlEncoded'; body.formUrlEncoded = kv(b.data); }
@@ -124,7 +124,7 @@
       if (/^environments\//.test(rel)) { const n = rel.replace(/^environments\//, '').replace(/\.(bru|ya?ml|json)$/, ''); envs.push(/\.(bru|json)$/.test(rel) ? parseBruEnv(f.text, n.replace(/\.json$/, '')) : parseYmlEnv(f.text, n)); return; }
       if (!/\.(bru|ya?ml)$/i.test(rel) || /(^|\/)collection\.bru$/.test(rel)) return;
       const it = /\.bru$/.test(rel) ? parseBru(f.text) : parseYml(f.text);
-      if (it.folder) { if (/(^|\/)folder\.(bru|ya?ml)$/.test(rel)) { const fo = folderOf(rel.replace(/[^/]*$/, 'x')); if (fo !== root && it.meta.name) fo.name = it.meta.name; if (fo !== root && it.meta.seq) fo.seq = +it.meta.seq; } return; }
+      if (it.folder) { if (/(^|\/)folder\.(bru|ya?ml)$/.test(rel)) { const fo = folderOf(rel.replace(/[^/]*$/, 'x')); if (fo !== root && it.meta.name) fo.name = it.meta.name; if (fo !== root && it.meta.seq) fo.seq = +it.meta.seq; if (fo !== root && it.vars.length) fo.vars = it.vars; } return; }
       ((it.request.body || {}).multipartForm || []).filter(x => x.type === 'file' && x.path).forEach(x => { const dir = f.path.replace(/[^/]*$/, ''); const want = (dir + x.path).split('/').reduce((o, pt) => { if (pt === '..') o.pop(); else if (pt !== '.' && pt !== '') o.push(pt); return o; }, []).join('/'); const b = bins[want] || bins[want.replace(/^\//, '')];
         if (b) Object.assign(x, { b64: b.b64, size: b.size, contentType: b.type || '' }); });
       folderOf(rel).items.push(it);

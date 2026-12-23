@@ -4,7 +4,7 @@
    POST <deployment>/predict_parquet   multipart/form-data: file (parquet), prediction_config (JSON text), index_column, parse_data_types
    Rows with a placeholder in a target column are predicted, rows with known targets are the context; the predictions come from
    the in-context model of tab-model.js. Limits, request fields, answers and the error format follow SAP Help (SAP-RPT-1, 1.5, 1.6,
-   their explainability pages, example payloads). A parquet file is read only if it is SAP's payment_transactions.parquet (RPT_DATA). */
+   their explainability pages, example payloads). Parquet files are read by parquet.js. */
 'use strict';
 (function () {
   const J = o => JSON.stringify(o);
@@ -19,12 +19,6 @@
   };
   const blank = v => TABM.blank(v);
 
-  // SAP's sample files, as rows of objects (the Excel and the parquet hold the same table)
-  function sapRows(asText) { const D = window.RPT_DATA; if (!D) return null;
-    return D.rows.map(r => Object.fromEntries(D.cols.map((c, i) => { let v = r[i]; if (asText && v != null) v = typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v); if (v == null) v = asText ? '' : null; return [c, v]; }))); }
-  function parquetRows(b64) { const D = window.RPT_DATA; if (!D || !b64) return null; if (fnv(b64) !== D.parquetHash) return null;
-    // generate_parquet.py turned Days Late and Risk Score into strings
-    return sapRows(false).map(r => Object.assign(r, { 'Days Late': String(r['Days Late']), 'Risk Score': String(r['Risk Score']) })); }
 
   // JSON.parse turns 476100.0 into 476100, but the service treats a target with such a number as a regression: keep the text of these numbers
   const FLOAT = '\u0002';
@@ -103,8 +97,7 @@
     let pc; try { pc = typeof cfg.value === 'string' ? JSON.parse(cfg.value) : cfg.value; } catch (e) { return { e: 'prediction_config is not valid JSON' }; }
     if (pc && pc.prediction_config) { const whole = pc; pc = whole.prediction_config; if (whole.index_column && !get('index_column')) parts.push({ name: 'index_column', value: whole.index_column }); }
     if (!/\.parquet$/i.test(f.file.name || '') && !/parquet/.test(f.file.type || '')) return { e: `The file ${f.file.name || ''} is not a parquet file` };
-    const rows = parquetRows(f.file.b64);
-    if (!rows) return { e: `Could not read ${f.file.name}: MyBTP's practice model reads only SAP's payment_transactions.parquet of the RPT-1 tutorial (with a real deployment any parquet file works)` };
+    let rows; try { rows = PARQUET.read(Uint8Array.from(atob(String(f.file.b64 || '').replace(/^data:[^,]*,/, '')), c => c.charCodeAt(0))).rows; } catch (e) { return { e: `Could not read ${f.file.name}. ${e.message}` }; }
     return { body: { prediction_config: pc, index_column: (get('index_column') || {}).value, parse_data_types: (get('parse_data_types') || {}).value, rows, _parquet: true } };
   }
 
@@ -118,5 +111,5 @@
     return err(404, `No route ${sub} on ${model}: use /predict or /predict_parquet`);
   }
 
-  window.RPT = { predict, solve, tableOf, reason, route, fromMultipart, sapRows, parquetRows, fnv, LIMITS };
+  window.RPT = { predict, solve, tableOf, reason, route, fromMultipart, fnv, LIMITS };
 })();

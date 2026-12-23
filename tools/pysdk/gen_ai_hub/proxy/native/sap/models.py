@@ -1,106 +1,148 @@
-"""Request models of SAP RPT-1 (predict endpoint): RPTRequest with a PredictionConfig of TargetColumns."""
+"""Request and answer of SAP RPT (/predict). The classes take keyword arguments only, check them and, like the SDK's,
+ignore arguments they do not know."""
 import math
 
 
+class ValidationError(ValueError):
+    pass
+
+
 def _clean(v):
-    # pandas NaN and numpy scalars become JSON-friendly values
-    try:
-        if isinstance(v, float) and math.isnan(v):
-            return None
-    except Exception:
-        pass
+    # missing values of pandas become null, numpy numbers become plain ones, dates become text
+    if isinstance(v, float) and math.isnan(v):
+        return None
+    if type(v).__name__ in ("NaTType", "NAType"):
+        return None
+    if hasattr(v, "isoformat"):
+        return v.isoformat()
     if hasattr(v, "item") and not isinstance(v, (str, bytes)):
-        try:
-            return v.item()
-        except Exception:
-            pass
+        return _clean(v.item())
     return v
 
 
-class _Model:
-    _fields = ()
-
-    def model_dump(self, exclude_none=True):
-        out = {}
-        for f in self._fields:
-            v = getattr(self, f, None)
-            if v is None and exclude_none:
-                continue
-            out[f] = _dump(v)
-        return out
-
-    dict = model_dump
-
-    def __repr__(self):
-        return f"{type(self).__name__}({', '.join(f'{f}={getattr(self, f, None)!r}' for f in self._fields)})"
-
-
-def _dump(v):
-    if isinstance(v, _Model):
+def dump(v):
+    if isinstance(v, BaseModel):
         return v.model_dump()
-    if isinstance(v, list):
-        return [_dump(x) for x in v]
+    if isinstance(v, (list, tuple)):
+        return [dump(x) for x in v]
     if isinstance(v, dict):
-        return {str(k): _dump(x) for k, x in v.items()}
+        return {str(k): dump(x) for k, x in v.items()}
     return _clean(v)
 
 
-class TargetColumn(_Model):
-    _fields = ("name", "prediction_placeholder", "task_type")
-
-    def __init__(self, name, prediction_placeholder="[PREDICT]", task_type=None):
-        if task_type not in (None, "regression", "classification"):
-            raise ValueError(f"task_type must be 'regression' or 'classification', not {task_type!r}")
-        self.name = name
-        self.prediction_placeholder = prediction_placeholder
-        self.task_type = task_type
+_REQUIRED = object()
 
 
-class PredictionConfig(_Model):
-    _fields = ("target_columns",)
+class BaseModel:
+    _fields = {}
 
-    def __init__(self, target_columns):
-        if not target_columns:
-            raise ValueError("target_columns needs at least one TargetColumn")
-        self.target_columns = list(target_columns)
+    def __init__(self, **data):
+        errors = []
+        for name, default in self._fields.items():
+            if name not in data and default is _REQUIRED:
+                errors.append(f"{name}\n  Field required [type=missing, input_value={data!r:.80}, input_type=dict]")
+            setattr(self, name, data.get(name, None if default is _REQUIRED else default))
+        if not errors:
+            errors = self._check()
+        if errors:
+            n = len(errors)
+            raise ValidationError(f"{n} validation error{'s' if n > 1 else ''} for {type(self).__name__}\n" + "\n".join(errors))
 
+    def _check(self):
+        return []
 
-class RPTRequest(_Model):
-    _fields = ("prediction_config", "index_column", "rows", "columns", "data_schema", "parse_data_types")
+    def model_dump(self, exclude_none=False, **kw):
+        out = {f: dump(getattr(self, f)) for f in self._fields}
+        return {k: v for k, v in out.items() if v is not None} if exclude_none else out
 
-    def __init__(self, prediction_config, index_column=None, rows=None, columns=None, data_schema=None, parse_data_types=None):
-        if rows is None and columns is None:
-            raise ValueError("Give the data as rows (a list of dicts) or columns (a dict of lists)")
-        self.prediction_config = prediction_config
-        self.index_column = index_column
-        self.rows = rows
-        self.columns = columns
-        self.data_schema = data_schema
-        self.parse_data_types = parse_data_types
-
-
-class Prediction:
-    def __init__(self, d):
-        self.prediction = d.get("prediction")
-        self.confidence = d.get("confidence")
-        self.confidence_interval = d.get("confidence_interval")
+    def __eq__(self, other):
+        return type(self) is type(other) and self.model_dump() == other.model_dump()
 
     def __repr__(self):
-        return f"Prediction(prediction={self.prediction!r}, confidence={self.confidence!r})"
+        return f"{type(self).__name__}({', '.join(f'{f}={getattr(self, f)!r}' for f in self._fields)})"
 
 
-class RPTResponse:
-    def __init__(self, d):
-        self._raw = d
-        self.id = d.get("id")
-        self.metadata = d.get("metadata") or {}
-        self.status = d.get("status") or {}
-        self.predictions = []
-        for p in d.get("predictions") or []:
-            self.predictions.append({k: ([Prediction(x) for x in v] if isinstance(v, list) else v) for k, v in p.items()})
+def _literal(name, value, allowed):
+    if value in allowed:
+        return []
+    words = [f"'{a}'" for a in allowed if a is not None]
+    text = ", ".join(words[:-1]) + " or " + words[-1]
+    return [f"{name}\n  Input should be {text} [type=literal_error, input_value={value!r}, input_type={type(value).__name__}]"]
 
-    def model_dump(self):
-        return self._raw
 
-    def __repr__(self):
-        return f"RPTResponse(id={self.id!r}, predictions={len(self.predictions)})"
+class DataType(BaseModel):
+    _fields = {"dtype": _REQUIRED}
+
+    def _check(self):
+        return _literal("dtype", self.dtype, ("string", "numeric", "date"))
+
+
+class TargetColumn(BaseModel):
+    _fields = {"name": _REQUIRED, "prediction_placeholder": "[PREDICT]", "task_type": None}
+
+    def _check(self):
+        return _literal("task_type", self.task_type, ("classification", "regression", None))
+
+
+class PredictionConfig(BaseModel):
+    _fields = {"target_columns": _REQUIRED}
+
+    def _check(self):
+        self.target_columns = [t if isinstance(t, TargetColumn) else TargetColumn(**t) for t in self.target_columns]
+        return []
+
+
+class RPTRequest(BaseModel):
+    _fields = {"prediction_config": _REQUIRED, "index_column": None, "rows": None, "columns": None, "data_schema": None,
+               "parse_data_types": True}
+
+    def _check(self):
+        if (self.rows is None) == (self.columns is None):
+            return ["  Value error, Provide exactly one of rows or columns [type=value_error, input_type=dict]"]
+        if isinstance(self.prediction_config, dict):
+            self.prediction_config = PredictionConfig(**self.prediction_config)
+        if self.data_schema is not None:
+            self.data_schema = {k: v if isinstance(v, DataType) else DataType(**v) for k, v in self.data_schema.items()}
+        return []
+
+    def model_dump(self, **kw):
+        out = super().model_dump(exclude_none=True)
+        out["prediction_config"] = {"target_columns": [t.model_dump(exclude_none=True) for t in self.prediction_config.target_columns]}
+        return out
+
+
+class PredictionItem(BaseModel):
+    _fields = {"prediction": _REQUIRED, "confidence": None}
+
+
+class Prediction(dict):
+    """One query row: the predicted cells of each target column and the value of the index column."""
+
+    def __init__(self, root):
+        super().__init__({k: [PredictionItem(**x) for x in v] if isinstance(v, list) else v for k, v in root.items()})
+
+    @property
+    def root(self):
+        return self
+
+
+class ResponseStatus(BaseModel):
+    _fields = {"code": _REQUIRED, "message": _REQUIRED}
+
+
+class ErrorResponseDetails(BaseModel):
+    _fields = {"loc": _REQUIRED, "msg": _REQUIRED, "type": _REQUIRED}
+
+
+class ResponseMetadata(BaseModel):
+    _fields = {"num_rows": _REQUIRED, "num_columns": _REQUIRED, "num_predictions": _REQUIRED, "num_query_rows": _REQUIRED}
+
+
+class RPTResponse(BaseModel):
+    _fields = {"id": _REQUIRED, "status": _REQUIRED, "predictions": _REQUIRED, "metadata": _REQUIRED}
+
+    def _check(self):
+        self.status = ResponseStatus(**self.status)
+        self.predictions = [Prediction(p) for p in self.predictions]
+        self.metadata = ResponseMetadata(**self.metadata)
+        return []

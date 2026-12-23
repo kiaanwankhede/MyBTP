@@ -6,8 +6,9 @@
    - classification: the confidence is the share of the trees, brought in line with how often they are right on context rows
      that they have not seen; a value that is not in the context can never be predicted;
    - regression: the mean of the trees, with the 5 % and 95 % quantiles of the rows near the query as the interval;
-   - context rows that are the same case as a query row (all texts equal, numbers and dates almost equal) count as evidence of their own,
-     next to the trees: that is how a few close rows, picked by a context selection, outweigh thousands of other rows;
+   - context rows that are the same case as a query row (all texts equal, numbers and dates almost equal; if there is none, the rows
+     that differ in a single column, with half the weight) count as evidence of their own, next to the trees: that is how a few close
+     rows, picked by a context selection, outweigh thousands of other rows;
    - explanations: how far the splits on a column moved the predicted value, and the context rows that end next to the query.
    TABM.run(job) is used by rpt.js and tab-ai.js. job: { table {column: [values]}, ctx [row numbers], query [row numbers],
    feats [columns], types {column: 'string' | 'numeric' | 'date'}, parse, targets [{name, task}], seed, trees, top, explain,
@@ -107,13 +108,16 @@
     return best;
   }
 
-  // for each query row the context rows that are the same case: every text equal, every number and date within a hundredth of the spread
+  // for each query row the context rows that are the same case: every text equal, every number and date within a hundredth of the spread.
+  // Without such a row, in a table of at least four columns: the rows where one column differs. Result: { rows, w: weight of a row }
   const SAME = 2; // the answer of the trees counts for as much as this number of such rows
   function sameCase(cols, nc, nq) {
-    const text = cols.filter(c => !c.x), nums = cols.filter(c => c.x); const key = i => text.map(c => c.v[i]).join('\u0001'); if (!cols.length) return Array.from({ length: nq }, () => []);
+    const text = cols.filter(c => !c.x), nums = cols.filter(c => c.x); const key = i => text.map(c => c.v[i]).join('\u0001'); if (!cols.length) return Array.from({ length: nq }, () => ({ rows: [], w: 1 }));
     nums.forEach(c => { let n = 0, s = 0, q = 0; for (let i = 0; i < nc; i++) if (!isNaN(c.x[i])) { n++; s += c.x[i]; q += c.x[i] * c.x[i]; } c.near = n ? Math.sqrt(Math.max(0, q / n - (s / n) ** 2)) / 100 : 0; });
     const by = new Map(); for (let i = nc; i < nc + nq; i++) by.set(key(i), []); for (let i = 0; i < nc; i++) { const l = by.get(key(i)); if (l) l.push(i); }
-    return Array.from({ length: nq }, (_, k) => by.get(key(nc + k)).filter(i => nums.every(c => { const a = c.x[i], b = c.x[nc + k]; return isNaN(a) ? isNaN(b) : Math.abs(a - b) <= c.near; })));
+    const eq = (c, i, k) => { if (!c.x) return c.v[i] === c.v[k]; const a = c.x[i], b = c.x[k]; return isNaN(a) ? isNaN(b) : Math.abs(a - b) <= c.near; };
+    return Array.from({ length: nq }, (_, k) => { const rows = by.get(key(nc + k)).filter(i => nums.every(c => eq(c, i, nc + k))); if (rows.length || cols.length < 4) return { rows, w: 1 };
+      for (let i = 0; i < nc; i++) { let miss = 0; for (const c of cols) if (!eq(c, i, nc + k) && ++miss > 1) break; if (miss < 2) rows.push(i); } return { rows, w: 0.5 }; });
   }
 
   // the most likely value: the one with the most weight around it; near is a sorted list of [value, weight]
@@ -132,7 +136,7 @@
       for (let k = 0; k < (job.trees || 48); k++) { const rows = new Array(size); const bag = new Uint8Array(nc); for (let i = 0; i < size; i++) bag[rows[i] = Math.floor(rnd() * nc)] = 1; forest.push(grow(T, rows, null, 0)); bags.push(bag); }
       const g = reg ? 1 : sharpness(T, forest, bags, nc, labels.length);
       return query.map((_, qi) => {
-        const paths = forest.map(root => walk(T, root, nc + qi)); const own = same[qi]; const part = SAME / (SAME + own.length); const share = part / forest.length; let out, cls = -1; // own.length same cases: the trees keep this part of the vote
+        const paths = forest.map(root => walk(T, root, nc + qi)); const own = same[qi].rows; const part = SAME / (SAME + own.length * same[qi].w); const share = part / forest.length; let out, cls = -1; // the trees keep this part of the vote, the rest goes to the same cases
         if (reg) { let mean = 0; const near = []; paths.forEach(p => { let m = p[0].mean; for (let i = 1; i < p.length; i++) m = p[i].side ? m : (p[i].n * p[i].mean + A * m) / (p[i].n + A); mean += share * m; let i = p.length - 1; while (i && p[i].n < 5) i--; p[i].rows.forEach(r => near.push([y[r], share / p[i].n])); }); own.forEach(r => { mean += y[r] * (1 - part) / own.length; near.push([y[r], (1 - part) / own.length]); });
           near.sort((a, b) => a[0] - b[0]); const at = w => { let s = 0; for (const [v, x] of near) { s += x; if (s >= w) return v; } return near[near.length - 1][0]; }; out = { value: mean, low: Math.min(at(0.05), mean), high: Math.max(at(0.95), mean) };
           if (job.quantiles) { out.q = job.quantiles.map(at); out.mode = peak(near, at); } }

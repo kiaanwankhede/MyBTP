@@ -37,7 +37,7 @@
     boto3: { v: '1.37.4', mods: ['boto3'], deps: ['botocore', 's3transfer', 'jmespath'] }, botocore: { v: '1.37.4', mods: ['botocore'] }, s3transfer: { v: '0.11.3', mods: [] }, jmespath: { v: '1.0.1', mods: [] },
     json2html: { v: '1.3.0', mods: ['json2html'] }, ipywidgets: { v: '8.1.0', mods: [] },
     streamlit: { v: '1.52.0', mods: ['streamlit'], deps: ['pandas', 'numpy', 'pillow', 'altair', 'protobuf', 'tornado', 'pyarrow'] }, 'streamlit-mic-recorder': { v: '0.0.8', mods: ['streamlit_mic_recorder'], deps: ['streamlit'] },
-    pillow: { v: '11.3.0', real: ['pillow'] }, altair: { v: '5.5.0', mods: [] }, protobuf: { v: '6.33.0', mods: [] }, tornado: { v: '6.5.2', mods: [] }, pyarrow: { v: '21.0.0', mods: [] },
+    pillow: { v: '11.3.0', real: ['pillow'] }, altair: { v: '5.5.0', mods: [] }, protobuf: { v: '6.33.0', mods: [] }, tornado: { v: '6.5.2', mods: [] }, pyarrow: { v: '22.0.0', mods: [], deps: ['numpy'] },
     // installed for real from Pyodide
     // pure-Python wheels that Pyodide does not ship: installed for real from PyPI with micropip
     openpyxl: { v: '3.1.5', pypi: ['openpyxl==3.1.5'], deps: ['et-xmlfile'] }, 'et-xmlfile': { v: '2.0.0', pypi: ['et_xmlfile==2.0.0'] }, tabulate: { v: '0.9.0', pypi: ['tabulate==0.9.0'] },
@@ -321,6 +321,13 @@ def _mybtp_new_ns():
   }
   function nsOf(key) { if (!K.ns[key]) { K.ns[key] = K.py.globals.get('_mybtp_new_ns')(); K.counts[key] = 0; } return K.ns[key]; }
 
+  // large packages of Pyodide that are loaded when the code needs them: sqlite3 (missing in its standard library, also used by boto3's results.db),
+  // pydantic and pyarrow (Parquet files of pandas), these two only after pip has installed them or a package that brings them
+  const LATER = [['sqlite3', /\bsqlite3\b|\bboto3\b/], ['pydantic', /^\s*(from|import)\s+pydantic\b/m, true], ['pyarrow', /\bpyarrow\b|\b(to|read)_parquet\b/, true]];
+  async function onDemand(sp, src) {
+    for (const [n, re, pip] of LATER) if (re.test(src) && (!pip || pyState(sp).pkgs[n]) && !(K.loaded || (K.loaded = {}))[n]) { try { await K.py.loadPackage([n], { messageCallback: () => {} }); K.loaded[n] = true; } catch (e) { /* offline */ } }
+  }
+
   // run one notebook cell; returns { outs, count, ok }
   async function runCell(sp, path, cell) {
     const outs = []; cur = { outs, wait: false };
@@ -334,10 +341,7 @@ def _mybtp_new_ns():
       const t0 = performance.now();
       for (const p of m.pre) { if (p.k === 'pip') await pip(sp, p.args, termPrint, path.replace(/\/[^/]*$/, '')); else shell(sp, p.cmd, path, termPrint); }
       K.status = 'busy'; let res = {};
-      // sqlite3 is not in Pyodide's default standard library: load it when a cell (or boto3's results.db) needs it
-      if (/\bsqlite3\b|\bboto3\b/.test(m.code) && !(K.loaded || (K.loaded = {})).sqlite3) { try { await K.py.loadPackage(['sqlite3'], { messageCallback: () => {} }); K.loaded.sqlite3 = true; } catch (e) { /* offline */ } }
-      // pydantic is real (Pyodide's build): it is loaded when a cell imports it and a package that brings it is installed
-      if (/^\s*(from|import)\s+pydantic\b/m.test(m.code) && pyState(sp).pkgs.pydantic && !(K.loaded || (K.loaded = {})).pydantic) { try { await K.py.loadPackage(['pydantic'], { messageCallback: () => {} }); K.loaded.pydantic = true; } catch (e) { /* offline */ } }
+      await onDemand(sp, m.code);
       if (m.code.trim()) res = JSON.parse(await K.py.globals.get('_mybtp_exec')(m.code, ns, `Cell In[${n}]`));
       cell._ms = Math.round(performance.now() - t0);
       K.status = 'idle'; cur = null;
@@ -376,7 +380,7 @@ def _mybtp_new_ns():
     (async () => {
       let ok = true;
       try {
-        if (!K.py) io.out('(starting the Python runtime…)'); await boot(sp); await syncPkgs(sp); toPy(sp);
+        if (!K.py) io.out('(starting the Python runtime…)'); await boot(sp); await syncPkgs(sp); await onDemand(sp, sp.fs[f]); toPy(sp);
         cur = { term: (s, err) => (err ? io.errOut : io.out)(s) };
         K.py.runPython(`import os, sys; os.chdir(${JSON.stringify(t.cwd)}); sys.argv = ${JSON.stringify(a)}; os.environ.update(${JSON.stringify(Object.assign({}, t.env || {}, t.cmdEnv || {}))})`);
         const ns = K.py.globals.get('_mybtp_new_ns')(); ns.set('__file__', f);
