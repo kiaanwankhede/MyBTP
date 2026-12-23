@@ -262,6 +262,10 @@
   // a challenge's background and sample texts, also in the panel: they are needed on the screens (open until the first step is done)
   const aboutOpen = {};
   const aboutBox = (it, n) => it.kind === 'challenge' && it.about ? `<details class="pr-about" data-id="${esc(it.id)}" ${aboutOpen[it.id] != null ? (aboutOpen[it.id] ? 'open' : '') : n ? '' : 'open'}><summary><ui5-icon name="notes"></ui5-icon>${/pr-pre/.test(it.about) ? 'Background and texts to copy' : 'Background'}</summary><div>${it.about}</div></details>` : '';
+  // the full solution of a long challenge has a foldable part for each step: PR.sec('3. The cloud', html). The part of the current step is open, unless the person has folded it
+  PR.sec = (title, html) => `<details class="pr-sec" data-n="${parseInt(title, 10)}"><summary>${title}</summary><div>${html}</div></details>`; const secOpen = {};
+  const foldSecs = (id, step, n) => { const l = [...panel.querySelectorAll('.pr-sec[data-n]')]; const own = l.find(d => +d.dataset.n === n) || (step && !step.ask && l.filter(d => +d.dataset.n < n).pop());
+    l.forEach(d => { const k = `${id}|${d.dataset.n}`; d.open = k in secOpen ? secOpen[k] : d === own; d.querySelector('summary').addEventListener('click', () => { secOpen[k] = !d.open; }); }); };
   // a copy icon for each sample; programs (pr-code), long programs and JSON keep their lines and scroll inside the box
   PR.copyIcons = root => root.querySelectorAll('.pr-pre').forEach(x => { if (x.querySelector('.pr-cp')) return;
     const l = x.textContent.split('\n'); if (x.classList.contains('pr-code') || (l.length > 12 && l.filter(t => /^\s{2}/.test(t)).length > 5)) { const b = document.createElement('span'); b.className = 'pr-long'; b.tabIndex = 0; b.append(...x.childNodes); x.append(b); }
@@ -316,7 +320,7 @@
         <ui5-button design="Transparent" icon="reset" tooltip="Reset this item" data-pr="reset"></ui5-button>
         ${r.st === 'done' ? '<ui5-button design="Transparent" icon="decline" tooltip="Close this item" data-pr="leave"></ui5-button>' : ''}</div>
       <div class="pr-sync small muted">${window.PRS ? PRS.statusText() : ''}</div>`;
-    if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; panel.querySelectorAll('.pr-askin').forEach(f => { const v = typed[`${id}|${f.dataset.i}`]; if (v) f.value = v; }); if (PR.marksIn) PR.marksIn(panel); PR.copyIcons(panel);
+    if (html !== lastHtml) { const sc = panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; panel.innerHTML = html; lastHtml = html; foldSecs(id, steps[cur], cur + 1); const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; panel.querySelectorAll('.pr-askin').forEach(f => { const v = typed[`${id}|${f.dataset.i}`]; if (v) f.value = v; }); if (PR.marksIn) PR.marksIn(panel); PR.copyIcons(panel);
       panel.querySelectorAll('.pr-about').forEach(d => d.addEventListener('toggle', () => { aboutOpen[d.dataset.id] = d.open; })); }
     liveBox(it, r);
   };
