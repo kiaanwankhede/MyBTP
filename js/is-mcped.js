@@ -90,6 +90,7 @@
   // MCP servers: Overview, MCP Configuration, Policies. APIs: Overview, Target EndPoint, Resources, Policies.
   const tabsOf = a => (isMcp(a) ? ['Overview', 'MCP Configuration', 'Policies'] : work(a).source === 'reusable' ? ['Overview', 'Policies'] : ['Overview', 'Target EndPoint', 'Resources', 'Policies']);
   const tabOf = a => { const t = U()[isMcp(a) ? 'mcpTab' : 'apiTab']; const l = tabsOf(a); return l.includes(t) ? t : l[0]; };
+  M.editing = editing;
   M.setTab = (a, t) => { U()[isMcp(a) ? 'mcpTab' : 'apiTab'] = t; };
   function actions(p, a) {
     const dev = IS.canDesign(); const can = dev && p.mode === 'Editable'; const spec = U().apiView === 'spec'; const reuse = a.data.source === 'reusable';

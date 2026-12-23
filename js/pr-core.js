@@ -165,7 +165,7 @@
     steps.forEach((s, i) => {
       if (r.done[i] || s.manual || s.ask || !s.ok) return;
       let ok = false; try { ok = !!s.ok(x); } catch (e) { ok = false; }
-      if (ok) { r.done[i] = new Date().toISOString(); changed = true; if (r.openStep === i) delete r.openStep;
+      if (ok) { r.done[i] = new Date().toISOString(); changed = true; if (r.openStep === i || r.done[r.openStep]) delete r.openStep;
         if (window.__stepDone) { // the picture: the terminal when the step's action printed there, else the app
           const term = /^#\/bas\/(?!manager)/.test(location.hash) && window.BAS && Date.now() - (BAS.lastPrint || 0) < 4000 && document.querySelector('.bx-panel #bxTerm') ? '.bx-panel' : '';
           document.body.classList.add('pr-shoot'); Promise.resolve(window.__stepDone(id, i, r.path || '', term)).finally(() => document.body.classList.remove('pr-shoot')); } else if (!manual) toast(`Step done: ${s.t}`); } // __stepDone: picture capture by the tests (SHOTS=1)
@@ -212,16 +212,16 @@
     const val = String(v == null ? '' : v).trim(); r.ask = r.ask || {};
     if (!val) { r.ask[i] = Object.assign(r.ask[i] || {}, { bad: 'Type your answer first.' }); PR.saveP(true); PR.draw(); return false; }
     let res = false; try { res = s.answer(val, ctxOf(it, r)); } catch (e) { res = false; }
-    if (res === true) { r.ask[i] = { a: val }; delete typed[`${id}|${i}`]; r.done[i] = new Date().toISOString(); if (r.openStep === i) delete r.openStep; r.u = Date.now(); PR.saveP(); toast(`Step done: ${s.t}`); PR.check(); PR.draw(); return true; }
+    if (res === true) { r.ask[i] = { a: val }; delete typed[`${id}|${i}`]; r.done[i] = new Date().toISOString(); if (r.openStep === i) delete r.openStep; r.u = Date.now(); PR.saveP(); toast(`Step done: ${s.t}`); PR.check(); if (s.why) { r.openStep = i; PR.saveP(true); } PR.draw(); setTimeout(() => { const box = panel && panel.querySelector('.pr-step.cur .pr-askw'); if (box) box.parentElement.scrollIntoView({ block: 'nearest' }); }, 80); return true; } // the explanation stays open until the person goes on
     r.ask[i] = { n: ((r.ask[i] || {}).n || 0) + 1, bad: typeof res === 'string' ? res : 'Not right yet.' }; r.u = Date.now(); PR.saveP(true); PR.draw(); return false;
   };
   PR.markDone = (id, i) => { const r = rec(id); r.done[i] = new Date().toISOString(); if (r.openStep === i) delete r.openStep; r.u = Date.now(); PR.saveP(); PR.check(true); };
   PR.close = () => { PR.P.open = false; PR.saveP(true); PR.draw(); };
 
   /* ---------- side panel and launcher (outside #app, so page renders keep them) ---------- */
-  let panel = null; let launcher = null; let lastHtml = ''; let drawn = '';
-  // the panel opens at the step that comes next; it does not move when that step is in sight already
-  const toStep = box => { const li = box.querySelector('.pr-step.cur'); if (!li) return; const a = li.getBoundingClientRect(), b = box.getBoundingClientRect(); if (a.top + Math.min(a.height, b.height / 2) > b.bottom) box.scrollTop += a.top - b.top - 12; };
+  let panel = null; let launcher = null; let lastHtml = ''; let drawn = {}; // drawn: the item and the step that the panel shows
+  // the panel opens at the step that comes next, and it follows when another step opens; it does not move when that step is in sight already
+  const toStep = box => { const li = box.querySelector('.pr-step.cur'); if (!li) return; const a = li.getBoundingClientRect(), b = box.getBoundingClientRect(); if (a.top < b.top || a.top + Math.min(a.height, b.height / 2) > b.bottom) box.scrollTop += a.top - b.top - 12; };
   function ensureDom() {
     if (!launcher) {
       launcher = document.createElement('button'); launcher.className = 'pr-launch'; launcher.type = 'button';
@@ -250,6 +250,7 @@
     else if (act === 'mark') PR.markDone(id, +arg);
     else if (act === 'ask') { const f = panel.querySelector(`.pr-askin[data-i="${+arg}"]`); PR.answer(id, +arg, f ? f.value : ''); }
     else if (act === 'open') { const r = rec(id); r.openStep = +arg; PR.saveP(true); PR.draw(); }
+    else if (act === 'on') { delete rec(id).openStep; PR.saveP(true); PR.draw(); }
     else if (act === 'hint') { const r = rec(id); r.hints = Math.max(r.hints || 0, +arg); r.u = Date.now(); PR.saveP(); PR.draw(); }
     else if (act === 'reset') PR.reset(id);
     else if (act === 'cat') go('#/practice');
@@ -259,7 +260,7 @@
   const ICON_OK = '<ui5-icon name="sys-enter-2" class="pr-ok"></ui5-icon>'; const ICON_TODO = '<ui5-icon name="circle-task" class="pr-todo"></ui5-icon>';
   // ask and why can be functions, for figures that depend on the date; why explains the right answer once it is given
   const askBox = (it, r, s, i, done) => { const a = (r.ask || {})[i] || {}; const lbl = esc(String(s.askl || 'Your answer')); const txt = f => { try { return typeof f === 'function' ? f() : f || ''; } catch (e) { return ''; } };
-    return `<div class="pr-ask"><div class="pr-askq">${txt(s.ask)}</div>${done ? (a.a ? `<div class="pr-aska"><b>Your answer</b> ${esc(a.a)}</div>` : '') + (s.why ? `<div class="pr-askw">${txt(s.why)}</div>` : '')
+    return `<div class="pr-ask"><div class="pr-askq">${txt(s.ask)}</div>${done ? (a.a ? `<div class="pr-aska"><b>Your answer</b> ${esc(a.a)}</div>` : '') + (s.why ? `<div class="pr-askw">${txt(s.why)}</div>${r.st === 'done' ? '' : '<div class="pr-askn"><ui5-button design="Emphasized" icon="navigation-right-arrow" icon-end data-pr="on">Go On</ui5-button></div>'}` : '')
       : `<div class="pr-askr"><ui5-input class="pr-askin" data-i="${i}" placeholder="${esc(s.askph || 'Type your answer')}" accessible-name="${lbl}" ${a.bad ? 'value-state="Negative"' : ''}></ui5-input><ui5-button design="Default" data-pr="ask:${i}">Check Answer</ui5-button></div>${a.bad ? `<div class="pr-askbad">${esc(a.bad)}</div>` : ''}`}</div>`; };
   // a challenge's background and sample texts, also in the panel: they are needed on the screens (open until the first step is done)
   const aboutOpen = {};
@@ -292,7 +293,7 @@
       return `<li class="pr-step ${done ? 'done' : ''} ${isCur ? 'cur' : ''}">
         <div class="pr-sh" data-pr="open:${i}">${done ? ICON_OK : ICON_TODO}<span class="pr-n">${i + 1}</span><span class="pr-st">${esc(s.t)}</span></div>
         ${isCur ? `<div class="pr-sd">${done ? `<div class="pr-donenote">${ICON_OK} Done. You can still look at it or redo it.</div>` : ''}<div class="pr-sdt" data-hl="${esc(it.id)}" data-i="${i}">${s.d || ''}</div>${s.note ? `<div class="pr-note">${s.note}</div>` : ''}${s.live && !done ? `<div class="pr-live" data-live="${i}" aria-live="polite"></div>` : ''}${s.ask ? askBox(it, r, s, i, done) : ''}${PR.shot && PR.shot(it.id, i) ? `<img class="pr-thumb" src="${esc(PR.shot(it.id, i))}" alt="Picture of step ${i + 1}" title="Click to enlarge" data-pr="zoom:${i}">` : ''}
-          <div class="pr-sa">${s.go ? `<ui5-button design="Emphasized" icon="navigation-right-arrow" icon-end data-pr="go:${i}">Take Me There</ui5-button>` : ''}
+          <div class="pr-sa">${s.go ? `<ui5-button design="${done && s.why ? 'Default' : 'Emphasized'}" icon="navigation-right-arrow" icon-end data-pr="go:${i}">Take Me There</ui5-button>` : ''}
           ${!done && !(s.ask && !s.optional) && (s.manual || !s.ok || s.optional) ? `<ui5-button design="Default" icon="sys-enter" data-pr="mark:${i}">${s.ask ? 'Skip' : 'Mark as Done'}</ui5-button>` : ''}
           ${PR.isStar ? `<ui5-button design="Transparent" icon="${PR.isStar(it.id, i) ? 'favorite' : 'unfavorite'}" tooltip="Mark this step as important" data-pr="star:${i}">${PR.isStar(it.id, i) ? 'Important' : 'Star'}</ui5-button>` : ''}</div>
           <div class="pr-nav">${i > 0 ? `<a data-pr="open:${i - 1}">‹ Previous step</a>` : '<span></span>'}${i < steps.length - 1 ? `<a data-pr="open:${i + 1}">Next step ›</a>` : ''}</div>
@@ -322,8 +323,8 @@
         <ui5-button design="Transparent" icon="reset" tooltip="Reset this item" data-pr="reset"></ui5-button>
         ${r.st === 'done' ? '<ui5-button design="Transparent" icon="decline" tooltip="Close this item" data-pr="leave"></ui5-button>' : ''}</div>
       <div class="pr-sync small muted">${window.PRS ? PRS.statusText() : ''}</div>`;
-    if (html !== lastHtml) { const sc = drawn === id && panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; drawn = id; panel.innerHTML = html; lastHtml = html; foldSecs(id, steps[cur], cur + 1); const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; panel.querySelectorAll('.pr-askin').forEach(f => { const v = typed[`${id}|${f.dataset.i}`]; if (v) f.value = v; }); if (PR.marksIn) PR.marksIn(panel); PR.copyIcons(panel);
-      panel.querySelectorAll('.pr-about').forEach(d => d.addEventListener('toggle', () => { aboutOpen[d.dataset.id] = d.open; })); if (sc2 && !sc && nDone && r.st !== 'done') toStep(sc2); }
+    if (html !== lastHtml) { const sc = drawn.id === id && panel.querySelector('.pr-pb'); const top = sc ? sc.scrollTop : 0; const moved = sc ? drawn.cur !== cur : nDone && r.st !== 'done'; drawn = { id, cur }; panel.innerHTML = html; lastHtml = html; foldSecs(id, steps[cur], cur + 1); const sc2 = panel.querySelector('.pr-pb'); if (sc2) sc2.scrollTop = top; panel.querySelectorAll('.pr-askin').forEach(f => { const v = typed[`${id}|${f.dataset.i}`]; if (v) f.value = v; }); if (PR.marksIn) PR.marksIn(panel); PR.copyIcons(panel);
+      panel.querySelectorAll('.pr-about').forEach(d => d.addEventListener('toggle', () => { aboutOpen[d.dataset.id] = d.open; })); if (sc2 && moved) toStep(sc2); }
     liveBox(it, r);
   };
   PR.forceDraw = () => { lastHtml = ''; PR.draw(); };
