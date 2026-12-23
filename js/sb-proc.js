@@ -93,7 +93,9 @@
       <ui5-button design="Transparent" icon="${U.cons ? 'collapse-group' : 'expand-group'}" tooltip="${U.cons ? 'Collapse' : 'Expand'}" data-cb="${cb(() => { U.cons = !U.cons; render(); })}"></ui5-button></div>
       ${U.cons ? `<div class="pa-consb">${U.ctab === 'test' && opt.testConsole ? opt.testConsole.map(l => `<div class="pa-cl ${l.err ? 'err' : ''}"><ui5-icon name="${l.err ? 'error' : 'message-success'}"></ui5-icon><span class="mono small">${esc(l.at)}</span> ${esc(l.t)}</div>`).join('') || '<div class="pa-cl muted">Run a test to see its log here.</div>'
         : iss.length ? `<div class="pa-cfil">${[['All', iss.length], ['Errors', iss.length - nW], ['Warnings', nW], ['Info', 0]].map(([k, n]) => `<span class="pa-cf ${cf === k ? 'on' : ''}" data-cb="${cb(() => { U.cf = k; render(); })}">${k === 'Errors' ? '<ui5-icon name="error"></ui5-icon>' : k === 'Warnings' ? '<ui5-icon name="alert"></ui5-icon>' : k === 'Info' ? '<ui5-icon name="information"></ui5-icon>' : ''}${k} (${n})</span>`).join('')}</div>` + shown.map(i => `<div class="pa-cl ${i.lvl === 'warn' ? 'warn' : 'err'}" data-cb="${cb(() => { U.sel[i.art.id] = i.step || null; U.panel = true; go(H(`project/${p.id}/${i.art.id}`)); })}"><ui5-icon name="${i.lvl === 'warn' ? 'alert' : 'error'}"></ui5-icon><b>${esc(i.art.name)}</b><span>${esc(i.where ? i.where + ': ' : '')}${esc(i.msg)}</span></div>`).join('') : '<div class="pa-cl muted">There are no errors or warnings.</div>'}</div>` : ''}</div>`;
-    return { full: true, cls: 'pa-page', html: top + tabH + `<div class="pa-body ${opt.cls || ''}">${body}</div>` + cons, after: opt.after };
+    return { full: true, cls: 'pa-page', html: top + tabH + `<div class="pa-body ${opt.cls || ''}">${body}</div>` + cons, after: () => {
+      const on = $('.pa-tabs .pa-tab.on'); const bar = on && on.parentElement; if (bar && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = on.offsetLeft - bar.offsetLeft - 60; // on a phone the strip scrolls to the open tab
+      if (opt.after) opt.after(); } };
   }
   PA.frame = frame;
   function verMenu(p, el) {

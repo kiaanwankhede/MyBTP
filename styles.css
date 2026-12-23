@@ -2431,7 +2431,9 @@ ui5-input.js-fx{--sapField_TextColor:#5d36ff;font-family:monospace}
 .jt-k ui5-icon{width:.75rem;height:.75rem}
 .jt-v{color:#1d2d3e;overflow-wrap:anywhere}
 .msg.js-raw{background:none!important;padding:0!important;border:0!important;box-shadow:none!important}
-@media (max-width:700px){.jt{flex-direction:column;flex:none}.jt-chat,.jt-det{width:auto}.jt-chat{height:26rem}.jt-tl{flex:none}.jt-tlb{max-height:18rem}.jt-tlh{flex-wrap:wrap}}
+@media (max-width:700px){.jt{flex-direction:column;flex:none}.jt-chat,.jt-det{width:auto}.jt-chat{height:26rem}.jt-tl{flex:none}.jt-tlb{max-height:18rem}.jt-tlh{flex-wrap:wrap}
+.pa-tabs{overflow-x:auto;scrollbar-width:none;padding:.375rem .5rem 0}.pa-tabs>*{flex:none}
+.ja-tr{grid-template-columns:2.5rem 1fr auto}.ja-tr.head{display:none}.ja-tr>:nth-child(3),.ja-tr>:nth-child(4){grid-column:2/-1}.ja-tr>:nth-child(5){grid-column:3;grid-row:1}}
 .pe-node .pe-more{display:inline-block;margin-left:auto}
 
 /* ===== Joule Work (new Joule Studio): rail, Develop, Conversations, Spaces ===== */
