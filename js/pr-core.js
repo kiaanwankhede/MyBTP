@@ -234,6 +234,8 @@
   // the text of a link that opens another site: the icon stays on the line of the last word
   const extLink = t => { const w = String(t).split(' '); const last = w.pop(); return `${esc(w.join(' '))} <span class="pr-nb">${esc(last)} <ui5-icon name="action"></ui5-icon></span>`; };
   function onPanelClick(e) {
+    // on a phone the panel covers the page: it closes when one of its links opens a page
+    if (onPhone.matches && e.target.closest('a[href^="#/"],[data-pr^="go:"],[data-pr="cat"],[data-pr="item"]')) setTimeout(PR.close, 0);
     const el = e.target.closest('[data-pr]'); if (!el) return;
     const [act, arg] = el.dataset.pr.split(':'); const id = PR.P.active;
     if (act === 'min') PR.close();
@@ -258,7 +260,10 @@
   // a challenge's background and sample texts, also in the panel: they are needed on the screens (open until the first step is done)
   const aboutOpen = {};
   const aboutBox = (it, n) => it.kind === 'challenge' && it.about ? `<details class="pr-about" data-id="${esc(it.id)}" ${aboutOpen[it.id] != null ? (aboutOpen[it.id] ? 'open' : '') : n ? '' : 'open'}><summary><ui5-icon name="notes"></ui5-icon>${/pr-pre/.test(it.about) ? 'Background and texts to copy' : 'Background'}</summary><div>${it.about}</div></details>` : '';
-  PR.copyIcons = root => root.querySelectorAll('.pr-pre').forEach(x => { if (x.querySelector('.pr-cp')) return; const i = document.createElement('ui5-icon'); i.setAttribute('name', 'copy'); i.setAttribute('interactive', ''); i.setAttribute('title', 'Copy'); i.setAttribute('accessible-name', 'Copy this text'); i.className = 'pr-cp';
+  // a copy icon for each sample; long programs and JSON keep their lines and scroll inside the box
+  PR.copyIcons = root => root.querySelectorAll('.pr-pre').forEach(x => { if (x.querySelector('.pr-cp')) return;
+    const l = x.textContent.split('\n'); if (l.length > 12 && l.filter(t => /^\s{2}/.test(t)).length > 5) { const b = document.createElement('span'); b.className = 'pr-long'; b.tabIndex = 0; b.append(...x.childNodes); x.append(b); }
+    const i = document.createElement('ui5-icon'); i.setAttribute('name', 'copy'); i.setAttribute('interactive', ''); i.setAttribute('title', 'Copy'); i.setAttribute('accessible-name', 'Copy this text'); i.className = 'pr-cp';
     i.addEventListener('click', e => { e.stopPropagation(); copy(x.textContent); }); x.appendChild(i); });
   PR.draw = () => {
     ensureDom();

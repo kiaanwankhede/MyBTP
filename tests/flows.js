@@ -3096,6 +3096,19 @@ async function nbRun(h, p, code, t = 150000, kernel = null) {
 }
 const sample = async (p, f) => { const [dl] = await Promise.all([p.waitForEvent('download'), p.evaluate(f => PY_SAMPLE(f), f)]); return fs.readFileSync(await dl.path(), 'utf8'); };
 
+test('api client: a file in the request, files as answers with a preview and a download, an answer that comes later (Document AI)', async (h, p) => {
+  await h.fresh('#/api-client'); const [pdf] = await daiPdfs(p, ['certificate-corvane.pdf']);
+  await p.evaluate(b64 => {
+    const j = DOXAPI.keys().find(z => z.inst.name === 'doc-ai').j; const tok = AIC.request({ method: 'GET', url: j.uaa.url + '/oauth/token?grant_type=client_credentials', headers: { authorization: 'Basic ' + btoa(j.uaa.clientid + ':' + j.uaa.clientsecret) }, via: 'browser' }).body.access_token;
+    const R = (name, method, url, body) => ({ type: 'http', name, request: { url: `${j.url}/document-information-extraction/v1${url}`, method, headers: [], params: [], body: body || { mode: 'none' }, script: {}, vars: {}, assertions: [], tests: '', docs: '', auth: { mode: 'bearer', bearer: { token: tok } } } }); const file = (n, b) => ({ type: 'file', name: 'file', value: n, fileName: n, b64: b, enabled: true });
+    let z = ''; DAI.zipBytes([{ name: 'readme.txt', data: 'no template in here' }]).forEach(c => { z += String.fromCharCode(c); });
+    APIC.importCol({ name: 'doc', version: '1', items: [R('up', 'POST', '/document/jobs', { mode: 'multipartForm', multipartForm: [file('certificate-corvane.pdf', b64), { type: 'text', name: 'options', value: '{"clientId":"default","documentType":"invoice","schemaName":"SAP_invoice_schema"}', enabled: true }] }), R('file', 'GET', '/document/jobs/JOB/file'), R('page', 'GET', '/document/jobs/JOB/pages/1'), R('later', 'POST', '/templates/import?clientId=default', { mode: 'multipartForm', multipartForm: [file('t.zip', btoa(z))] })], environments: [] }, 'doc');
+  }, pdf.buffer.toString('base64')); await h.wait(400); if (!(await p.locator('.ap-r').count())) { await p.locator('.ap-c').first().click(); await h.wait(300); }
+  const send = async (name, ms = 600) => { await p.locator(`.ap-r[data-req="${name}"]`).click(); await h.wait(250); await p.locator('#apSend').click(); await h.wait(ms); return p.locator('.ap-resp').innerText(); };
+  let t = await send('up'); await h.expect(/201/.test(t) && /PENDING/.test(t), 'uploaded: ' + t.slice(0, 200)); await p.evaluate(() => { const id = DAI.store().docs[0].id; const walk = l => l.forEach(x => (x.items ? walk(x.items) : x.request.url = x.request.url.replace('JOB', id))); S.apic.cols.forEach(c => walk(c.items)); save(); render(); }); await h.wait(300);
+  t = await send('file'); await h.expect(/200/.test(t) && /application\/pdf/.test(t), 'the file as the answer: ' + t.slice(0, 300)); const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#apSaveBin').click()]); await h.expect(dl.suggestedFilename() === 'certificate-corvane.pdf' && fs.readFileSync(await dl.path()).equals(pdf.buffer), 'the same file comes back: ' + dl.suggestedFilename());
+  await p.evaluate(() => { DAI.store().docs.forEach(d => { d.readyAt = 0; }); DAI.tick(); }); await send('page', 900); await h.expect(await p.locator('.ap-bin img').evaluate(i => i.complete && i.naturalWidth > 1000), 'the picture of the page'); t = await send('later', 900); await h.expect(/400/.test(t) && !/Waiting for the response/.test(t), 'the answer that comes later: ' + t.slice(0, 300));
+});
 test('api client: MyBTP sample collection, environment from a service key, token, grounding practice path (Bruno)', async (h, p) => {
   await h.fresh('#/api-client'); await PRAC_KEY(p);
   await p.evaluate(() => PR.start('ai-core-orchestration-grounding', 'bruno')); await h.go('#/cockpit/sa/sa-ai/instances'); await h.go('#/api-client'); await h.wait(500);
@@ -4271,8 +4284,7 @@ test('practice: challenge D3 certificates through the REST API (client, schema f
   await w.op('POST /document/jobs/{id}/confirm', { id: d1 }); await k.link(id, 10, 'Put the four certificates'); await h.wait(500); const b = basKit(h, p, D.DIR);
   await b.write({ 'doc-ai-key.json': JSON.stringify(D.key, null, 2), 'read.sh': `#!/bin/bash
 set -e
-get() { :; }
-`.replace('get() { :; }\n', '') + `KEY=doc-ai-key.json   # the service key
+KEY=doc-ai-key.json   # the service key
 TOKEN=$(curl -s -u "$(jq -r .uaa.clientid $KEY):$(jq -r .uaa.clientsecret $KEY)" \\
   "$(jq -r .uaa.url $KEY)/oauth/token?grant_type=client_credentials" | jq -r .access_token)
 API="$(jq -r .url $KEY)/document-information-extraction/v1"
@@ -4286,14 +4298,14 @@ for i in {1..20}; do
 done
 jq -r '.extraction.headerFields[] | "\\(.name): \\(.value)"' answer.json
 ` });
-  let o = await b.run(1, `chmod +x read.sh\n./read.sh certificates/${D.HC2}`); await h.expect(/purchaseOrderNumber: 4500081305/.test(o) && /batchNumber: 30977-A1/.test(o), 'the script reads the next certificate: ' + o); await k.steps(id, '0,1,2,3,4,5,6,7,8', 'right without a new word in the schema');
+  let o = await b.run(1, `cd ~/projects/goods-receipt\nchmod +x read.sh\n./read.sh certificates/${D.HC2}`); await h.expect(/purchaseOrderNumber: 4500081305/.test(o) && /batchNumber: 30977-A1/.test(o), 'the script reads the next certificate: ' + o.split('\n').slice(-12).join(' | ')); await k.steps(id, '0,1,2,3,4,5,6,7,8', 'right without a new word in the schema');
   // another form: version 2 with the fields of D1; without schemaVersion an upload gets version 1
   await p.evaluate(() => PR_D3_D1()); await w.open(D.key); r = await w.op('GET /schemas', { clientId: 'default', predefined: 'false' }); const src = (await w.op('GET /schemas/{schemaId}/versions/{version}', { schemaId: r.body.schemas.find(s => s.name === D.SCH).id, version: '1', clientId: 'default' })).body; const V = { schemaId: sid, version: '2', clientId: D.APP };
   r = await w.op('POST /schemas/{schemaId}', { schemaId: sid, clientId: D.APP }); await h.expect(r.body.version === '2', 'version 2: ' + JSON.stringify(r.body)); await w.op('POST /schemas/{schemaId}/versions/{version}/fields', Object.assign({ payload: src }, V)); await w.op('PUT /schemas/{schemaId}/versions/{version}', Object.assign({ payload: { schemaDescription: D.text } }, V)); await act('2');
   await w.result((await up(bw)).body.id); await h.expect(/read with version 1: 6 of 8/.test(await live(9)) && /without schemaVersion an upload gets version 1/.test(await live(9)), 'the default is version 1: ' + await live(9)); await w.result((await up(bw, { schemaVersion: '2' })).body.id); await k.steps(id, '0,1,2,3,4,5,6,7,8,9', 'another form needs descriptions');
   // the night run: a wrong verdict is named, then the program of hint 3 with SAP's library
   await b.write({ 'receipts.csv': 'file,order,todo\na.pdf,4500081152,post\nb.pdf,4500081190,check\n', 'night_run.py': D.PY }); { const t = await live(10); await h.expect(/order 4500081152: post/.test(t) && /not read by a program yet/.test(t) && /4500081207: no post or check/.test(t), 'the report is checked line by line: ' + t); }
-  o = await b.run(1, 'pip install sap-business-document-processing\npython3 night_run.py', '', 90000); await h.expect(/certificate-corvane\.pdf \| 4500081152 \| accepted \| check \| Pot life/.test(o) && /certificate-halden-creek-2\.pdf \| 4500081305 \| accepted \| post/.test(o), 'the program judges all four: ' + o); await k.done(id);
+  o = await b.run(1, 'pip install sap-business-document-processing\npython3 night_run.py', '', 90000); await h.expect(/certificate-corvane\.pdf \| 4500081152 \| accepted \| check \| Pot life/.test(o) && /certificate-halden-creek-2\.pdf \| 4500081305 \| accepted \| post/.test(o), 'the program judges all four: ' + o.split('\n').slice(-12).join(' | ')); await k.done(id);
 });
 test('practice: joule studio intent batch 4 (balance confirmations, budget variance, demand spike, supplier performance with SAP data)', async (h, p) => {
   await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
@@ -6367,12 +6379,16 @@ test('github practice: pages (README, new file, branch, history, commit, secret 
   await h.go(R + '/settings'); await h.wait(300); await p.locator('#ghRen input').fill('demo-two'); await h.btn('Rename'); await h.wait(400); await h.has('demo-two'); await h.btn('Delete This Repository'); await h.wait(300); await h.fill('n', 'demo-two'); await h.ok('Delete'); await h.has('The text does not match', 'dlg'); await h.fill('n', 'practice-learner/demo-two'); await h.ok('Delete'); await h.wait(300); await h.expect(!(await p.evaluate(() => Object.keys(S.gh || {}).some(k => /demo/.test(k)))), 'deleted');
 });
 
-test('bas: shell of the terminal and Node.js output (loops, if, pipes, sed, base64, console.table, unknown commands)', async (h, p) => {
+test('bas: shell of the terminal and Node.js output (loops, if, pipes, sed, base64, script files, exit codes, console.table, unknown commands)', async (h, p) => {
   await h.fresh('#/bas/manager'); const b = basKit(h, p, '/home/user/projects/shell'); await p.evaluate(() => { const sp = BAS.spOf(PR.L.devSpace); BAS.ensureFs(sp); sp.terms = []; BAS.fs.write(sp, '/home/user/projects/shell/rows.json', '[{"id":1,"st":"open"},{"id":2,"st":"done"},{"id":3,"st":"open"}]\n'); });
-  const is = async (cmd, want) => { const o = await b.run(1, cmd); await h.expect(o.replace(/^\$.*\n?/, '') === want, `${cmd}\n${o}\nwanted\n${want}`); };
+  const is = async (cmd, want) => { const o = await b.run(1, cmd); await h.expect(o.replace(/^\$.*\n?/, '') === want, `${cmd} → ${o.split('\n').slice(1).join(' | ')}, wanted ${want.split('\n').join(' | ')}`); };
   await is('for i in {1..3}; do echo "no $i"; done', 'no 1\nno 2\nno 3'); await is('for i in 1 2 3 4; do if [ $i -eq 3 ]; then break; fi; echo $i; done | wc -l', '2'); await is('A=hello; if [ -n "$A" ]; then echo "$A world"; else echo empty; fi', 'hello world'); await is("printf 'b\\na\\nb\\n' | sort | uniq -c | sort -rn | head -n 1 | tr -s ' '", ' 2 b');
   await is("jq -r '.[] | select(.st==\"open\") | .id' rows.json", '1\n3'); await is("echo 'data: {\"x\":1}' | sed -n 's/^data: //p' | jq .x", '1'); await is('echo -n practice | base64', 'cHJhY3RpY2U='); await is('echo cHJhY3RpY2U= | base64 -d', 'practice'); await is('seq 3 | tail -n 1', '3');
   let o = await b.run(1, 'while true; do echo x; done'); await h.expect(/while/.test(o) && !/\nx\nx/.test(o), 'no endless loop: ' + o); o = await b.run(1, 'nosuchtool --help'); await h.expect(/command not found/.test(o), 'unknown command: ' + o);
+  // script files: arguments, exit codes, set -e, variables of a sourced file, ./file only after chmod, a carriage return, no here-documents
+  await b.write({ 'hi.sh': '#!/bin/bash\n# one line for each file\necho "$0 got $# files"\nfor f in "$@"\ndo\n  if [ -f "$f" ]; then\n    echo "$f: found"   # a comment\n  else\n    echo "$f: missing"\n    exit 3\n  fi\ndone\n', 'stop.sh': 'set -e\necho one\nls nothing.txt\necho two\n', 'env.sh': 'GREETING=hello\nexport PLACE="the lab"\n' });
+  await is('bash hi.sh rows.json no.txt a.sh; echo "code $?"', 'hi.sh got 3 files\nrows.json: found\nno.txt: missing\ncode 3'); await is('bash stop.sh; echo "code $?"', "one\nls: cannot access 'nothing.txt': No such file or directory\ncode 2"); await is('nosuchtool 2>/dev/null; echo $?', '127'); await is("echo '{}' | jq 'nofilter' 2>/dev/null; echo $?", '3'); await is('grep x nothing.txt 2>/dev/null || echo "code $?"', 'code 2'); await is('source env.sh; echo "$GREETING ${NAME:-you} in $PLACE, ${#GREETING} letters"', 'hello you in the lab, 5 letters');
+  o = await b.run(1, './hi.sh'); await h.expect(/Permission denied/.test(o), 'not executable yet: ' + o); await is('chmod +x hi.sh; ./hi.sh && echo fine', './hi.sh got 0 files\nfine'); await is("printf 'a,1\\r\\nb,2\\r\\n'", 'a,1\nb,2'); await is("printf '%-6s|%5.1f|%03d\\n' ab 2.26 7 cde -1 -4", 'ab    |  2.3|007\ncde   | -1.0|-04'); o = await b.run(1, 'cat <<EOF'); await h.expect(!/\nEOF/.test(o) && o.split('\n').length > 1, 'a here-document gets a message: ' + o);
   await b.write({ 'a.js': "console.table([{ id: 1, st: 'open' }, { id: 2, st: 'done' }]);\nconsole.log({ a: [1, 2, { b: { c: { d: 1 } } }], s: \"it's\" });\nconsole.log('%s has %d', 'list', 3);\n" }); o = await b.run(1, 'node a.js'); await h.expect(o.includes("│ 0       │ 1  │ 'open' │") && o.includes("{ a: [ 1, 2, { b: [Object] } ], s: \"it's\" }") && o.includes('list has 3'), 'like Node.js: ' + o);
 });
 

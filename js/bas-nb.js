@@ -376,7 +376,7 @@ def _mybtp_new_ns():
     (async () => {
       let ok = true;
       try {
-        io.out(K.py ? '' : '(starting the Python runtime…)'); await boot(sp); await syncPkgs(sp); toPy(sp);
+        if (!K.py) io.out('(starting the Python runtime…)'); await boot(sp); await syncPkgs(sp); toPy(sp);
         cur = { term: (s, err) => (err ? io.errOut : io.out)(s) };
         K.py.runPython(`import os, sys; os.chdir(${JSON.stringify(t.cwd)}); sys.argv = ${JSON.stringify(a)}; os.environ.update(${JSON.stringify(Object.assign({}, t.env || {}, t.cmdEnv || {}))})`);
         const ns = K.py.globals.get('_mybtp_new_ns')(); ns.set('__file__', f);

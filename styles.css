@@ -4379,6 +4379,7 @@ body.pr-open .joule-panel{right:21rem}
 .pr-launch:hover{background:#4b25e6}.pr-launch ui5-icon{color:#fff;width:1rem;height:1rem}.pr-launch[hidden]{display:none}
 .pr-panel{position:fixed;right:0;top:0;bottom:0;width:21rem;z-index:40;background:#fff;border-left:1px solid #d9d9d9;box-shadow:-.125rem 0 .75rem rgba(34,53,72,.12);display:flex;flex-direction:column;font-size:.875rem}
 .pr-panel[hidden]{display:none}
+@media (max-width:700px){body.pr-open #app{margin-right:0}body.pr-open .joule-panel{right:0}.pr-panel{width:100%;border-left:0}}
 .pr-ph{padding:.75rem 1rem .5rem;border-bottom:1px solid #e5e5e5;background:linear-gradient(180deg,#f3f0ff,#fff)}
 .pr-pt{display:flex;align-items:center;gap:.25rem}.pr-kind{flex:1;font-size:.75rem;color:#5d36ff;font-weight:bold;text-transform:uppercase;letter-spacing:.02em}
 .pr-ph h2{margin:.125rem 0 .25rem;font-size:1.0625rem;line-height:1.3;cursor:pointer}
@@ -4704,6 +4705,8 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .jw-qn{font-size:.75rem;color:var(--sapContent_LabelColor);margin-top:.25rem}
 .pr-pre{white-space:pre-wrap;word-break:break-word;font-size:.75rem;line-height:1.4;font-family:var(--sapFontFamilyMono,monospace);background:var(--sapList_HeaderBackground,#f5f6f7);padding:.4rem .5rem;border-radius:.25rem;margin:.35rem 0}
 .pr-pre{position:relative}
+.pr-long{display:block;max-height:18rem;overflow:auto;white-space:pre;word-break:normal}
+.pr-pb{overflow-wrap:break-word}
 .pr-pre:has(>.pr-cp){padding-right:1.6rem}
 .pr-pre .pr-cp{position:absolute;top:.25rem;right:.25rem;width:.95rem;height:.95rem;padding:.15rem;border-radius:.25rem;color:var(--sapButton_TextColor,#0064d9);background:var(--sapList_HeaderBackground,#f5f6f7);cursor:pointer;opacity:.75}
 .pr-pre .pr-cp:hover,.pr-pre .pr-cp:focus{opacity:1;background:var(--sapButton_Lite_Hover_Background,#e3f0ff)}

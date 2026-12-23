@@ -159,7 +159,7 @@
         return pipe(sp, t, it[0].pipe, null, true, (ok, text) => one(sp, t, raw.slice(0, i) + `\${${k}}` + raw.slice(e), stdin, cap, done, Object.assign({}, vars, { [k]: String(text || '').replace(/\n+$/, '') }))); }
       i++;
     }
-    const E = T.names(t, vars); const r = redirects(raw); const err = s => { if (!r.quiet) T.print(sp, t, s, 'err'); };
+    const E = T.names(t, vars); const r = redirects(raw); const err = s => { if (r.quiet) T.fails(t, s); else T.print(sp, t, s, 'err'); };
     let a; try { ['file', 'input'].forEach(k => { if (r[k]) r[k] = T.args(r[k], E).join(' '); }); a = T.args(r.cmd, E, /^echo\b/.test(r.cmd)); } catch (e) { err(e.message); return done(false, ''); }
     if (t.set && t.set.x && a.length) T.print(sp, t, '+ ' + a.map(w => /^[\w@%+=:,./-]+$/.test(w) ? w : `'${w}'`).join(' '), 'err');
     const toFile = r.file !== null; const hold = cap || toFile;
@@ -241,6 +241,20 @@
     return TOOLS[name](args, read, { sp, t, stdin });
   }
   const res = (l, ok = true) => ({ ok, out: l.length ? l.join('\n') + '\n' : '' });
+  // the text of printf: %s %b %c %d %i %f %x %X with -, 0, + and a width; the format starts again while there are arguments left
+  function format(f, args) {
+    const l = args.slice(); let out = ''; let used;
+    do {
+      used = false;
+      out += f.replace(/%([-0 +]*)(\d*)(?:\.(\d+))?([sbcdifxX%])/g, (m, flags, width, prec, kind) => {
+        if (kind === '%') return '%'; used = true; const v = l.length ? l.shift() : ''; const w = +width || 0; const p = prec === undefined ? undefined : +prec; let s; let sign = '';
+        if (/[sbc]/.test(kind)) s = (kind === 'b' ? T.escapes(v) : kind === 'c' ? v.slice(0, 1) : v).slice(0, p);
+        else { const n = Number(v) || 0; const x = Math.abs(n); s = kind === 'f' ? x.toFixed(p === undefined ? 6 : p) : Math.trunc(x).toString(/x/i.test(kind) ? 16 : 10); if (kind === 'X') s = s.toUpperCase(); sign = n < 0 ? '-' : flags.includes('+') ? '+' : ''; }
+        return flags.includes('-') ? (sign + s).padEnd(w) : flags.includes('0') && !/[sbc]/.test(kind) ? sign + s.padStart(w - sign.length, '0') : (sign + s).padStart(w);
+      });
+    } while (used && l.length);
+    return out;
+  }
   const TOOLS = {
     head: (a, read) => { const { o, pos } = opts(a, ['n', 'c'], 'head'); const s = read(pos).map(f => f.s).join(''); if (o.c) return { ok: true, out: s.slice(0, +o.c) }; const n = o.n === undefined ? 10 : +o.n; return res(n < 0 ? linesOf(s).slice(0, n) : linesOf(s).slice(0, n)); },
     tail: (a, read) => { const { o, pos } = opts(a, ['n', 'c'], 'tail'); const s = read(pos).map(f => f.s).join(''); const n = String(o.n === undefined ? 10 : o.n); const l = linesOf(s); return res(n[0] === '+' ? l.slice(+n.slice(1) - 1) : +n === 0 ? [] : l.slice(-Math.abs(+n))); },
@@ -297,7 +311,7 @@
       const vals = o.n ? [null] : src.flatMap(f => BAS.jsonValues(f.s, f.n || '<stdin>')); const inp = o.s ? [vals] : vals; const f = BAS.jq(filt); const out = []; inp.forEach(v => f(v, Object.assign({}, o.args)).forEach(r => out.push((o.r || o.j) && typeof r === 'string' ? r : o.c ? JSON.stringify(r) : JSON.stringify(o.S ? sortKeys(r) : r, null, 2))));
       return { ok: !(o.e && [undefined, null, false].includes(out.length ? JSON.parse(out[out.length - 1]) : null)), out: out.length ? (o.j ? out.join('') : out.join('\n') + '\n') : '' }; },
     cat: (a, read) => ({ ok: true, out: read(a.filter(x => x[0] !== '-' || x === '-')).map(f => f.s).join('') }),
-    printf: a => ({ ok: true, out: (() => { let i = 1; const f = String(a[0] || '').replace(/\\n/g, '\n').replace(/\\t/g, '\t'); let s = ''; do { s += f.replace(/%[sd]/g, () => a[i++] === undefined ? '' : a[i - 1]); } while (i < a.length && /%[sd]/.test(f)); return s; })() }),
+    printf: a => { if (!a.length) throw new Error('printf: usage: printf format [arguments]'); return { ok: true, out: format(T.escapes(a[0]), a.slice(1)) }; },
   };
   TOOLS.less = TOOLS.more = (a, read) => TOOLS.cat(a, read);
   TOOLS.seq = a => { const n = a.map(Number); if (!n.length || n.some(isNaN)) throw new Error(n.length ? `seq: invalid floating point argument: '${a[n.findIndex(isNaN)]}'` : 'seq: missing operand'); const [from, by, to] = n.length === 1 ? [1, 1, n[0]] : n.length === 2 ? [n[0], 1, n[1]] : n; return res((to - from) * by < 0 ? [] : range(from, to, by)); };

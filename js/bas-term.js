@@ -98,7 +98,12 @@
   const T = BAS.term = {};
   T.table = rows => { const w = rows[0].map((_, i) => Math.max(...rows.map(r => String(r[i] || '').length))); return rows.map(r => r.map((c, i) => i === r.length - 1 ? c : String(c).padEnd(w[i])).join('   ').trimEnd()).join('\n'); };
   T.newTerm = (sp, cwd) => { const t = { id: 't' + uid(), cwd: cwd || PROJ, lines: [], busy: null, ask: null, hist: [], title: 'bash' }; sp.terms = sp.terms || []; sp.terms.push(t); sp.curTerm = t.id; return t; };
-  const print = (sp, t, s, c) => { if (t.cap && c === 'err' && t.cap.quiet) return; if (t.cap && c !== 'err' && c !== 'cmd') { t.cap.lines.push(String(s)); return; } BAS.lastPrint = Date.now(); String(s).split('\n').forEach(l => t.lines.push({ t: l, c: c || '' })); if (t.lines.length > 1500) t.lines.splice(0, t.lines.length - 1500); BAS.refreshTerm && BAS.refreshTerm(sp, t); };
+  // after a carriage return the terminal writes over the start of the line
+  const shown = l => (l.includes('\r') ? l.split('\r').reduce((a, b) => b + a.slice(b.length)) : l);
+  // the exit code that belongs to an error message; without one of these a command that fails ends with 1
+  const CODES = [[/^curl: \((\d+)\)/m], [/^(ls|grep|sort|bash: test|sed: can't read|jq: error: Could not open)\b/, 2], [/^jq: 1 compile error/m, 3], [/^jq: (parse )?error/, 5], [/: command not found$/, 127], [/^bash: (?!cd:).*: No such file or directory$/, 127], [/: Permission denied$/, 126]];
+  const fails = T.fails = (t, s) => { for (const [rx, code] of CODES) { const m = rx.exec(s); if (m) { t.last = code || +m[1]; return; } } };
+  const print = (sp, t, s, c) => { if (c === 'err') fails(t, s); if (t.cap && c === 'err' && t.cap.quiet) return; if (t.cap && c !== 'err' && c !== 'cmd') { t.cap.lines.push(String(s)); return; } BAS.lastPrint = Date.now(); String(s).split('\n').forEach(l => t.lines.push({ t: shown(l), c: c || '' })); if (t.lines.length > 1500) t.lines.splice(0, t.lines.length - 1500); BAS.refreshTerm && BAS.refreshTerm(sp, t); };
   T.print = print;
   T.prompt = (sp, t) => `${t.venv ? '(' + t.venv.split('/').pop() + ') ' : ''}user: ${t.cwd === PROJ ? 'projects' : t.cwd.startsWith(PROJ + '/') ? t.cwd.slice(PROJ.length + 1).split('/').pop() : t.cwd === HOME ? '~' : t.cwd.split('/').pop() || '/'} $ `;
   const later = (fn, ms) => setTimeout(fn, ms);
@@ -112,7 +117,7 @@
   // the names that a command of this terminal sees; $? is the exit code of the last command
   T.names = (t, vars) => Object.assign({ HOME, USER: 'user', PWD: t.cwd, '?': String(t.last || 0) }, t.set && t.set.u ? { '-u': 1 } : {}, t.env || {}, t.vars || {}, vars || {});
   // the words of a command line: quotes, backslashes and $NAME, ${NAME}, ${NAME:-other}, ${#NAME} (not between single quotes). Without quotes a
-  // value is split at its spaces, except in NAME=value. Unknown names stay as they are (OData options such as $filter), with strict they are empty.
+  // value is split at its spaces, except in NAME=value; "$@" gives one word for each argument of a script. Unknown names stay as they are (OData options such as $filter), with strict they are empty.
   const argsOf = T.args = (s, E, strict) => {
     const out = []; let cur = ''; let has = false; let q = null; const push = () => { if (has) out.push(cur); cur = ''; has = false; };
     for (let i = 0; i < s.length; i++) {
@@ -120,6 +125,7 @@
       if (ch === '\\' && q !== "'" && nx !== undefined && (q ? /["\\$`]/ : /[^\w\s]/).test(nx)) { cur += nx; has = true; i++; continue; }
       const v = ch === '$' && E && q !== "'" ? /^\$(?:\{(#?)([A-Za-z_]\w*|\d+|[@*#?])(?::?-([^{}]*))?\}|([A-Za-z_]\w*|[\d@*#?]))/.exec(s.slice(i)) : null;
       if (v) { const k = v[2] || v[4]; i += v[0].length - 1; const known = k in E; if (!known && E['-u'] && v[3] === undefined) throw new Error(`bash: ${k}: unbound variable`); if (!known && v[3] === undefined && !v[1]) { if (!strict && !(/^\d$/.test(k) && '#' in E)) { cur += v[0]; has = true; } continue; }
+        if (k === '@' && q && known && !v[1]) { const l = Array.from({ length: +E['#'] }, (_, n) => String(E[n + 1])); if (!l.length && !cur) has = false; l.forEach((y, n) => { if (n) push(); cur += y; has = true; }); continue; }
         const y0 = known ? String(E[k]) : v[3] === undefined ? '' : argsOf(`"${v[3]}"`, E, true).join(' '); const x = v[1] ? String(y0.length) : y0 || v[3] === undefined ? y0 : argsOf(`"${v[3]}"`, E, true).join(' ');
         if (q || /^[A-Za-z_]\w*=/.test(cur)) { cur += x; has = true; continue; } if (/^\s/.test(x)) push(); x.split(/\s+/).filter(Boolean).forEach((y, n) => { if (n) push(); cur += y; has = true; }); if (/\s$/.test(x)) push(); continue; }
       if (q) { if (ch === q) q = null; else cur += ch; continue; } if (ch === '"' || ch === "'") { q = ch; has = true; continue; } if (/\s/.test(ch)) { push(); continue; } cur += ch; has = true;
@@ -133,7 +139,7 @@
     t.hist.push(raw); if (t.hist.length > 100) t.hist.shift();
     t.cap = null; T.sh(sp, t, raw);
   };
-  const escapes = s => s.replace(/\\([nt\\])/g, (m, c) => ({ n: '\n', t: '\t', '\\': '\\' })[c]);
+  const escapes = T.escapes = s => s.replace(/\\([nrt\\])/g, (m, c) => ({ n: '\n', r: '\r', t: '\t', '\\': '\\' })[c]);
   // runs one command; with o.cap its output goes to done(ok, text) instead of the screen (pipes, files and $( ), see bas-sh.js);
   // t.cap.open: the output has no newline at its end (echo -n, printf)
   function exec(sp, t, raw, done = () => {}, o = {}) {
@@ -144,7 +150,7 @@
     t.cmdEnv = {}; while (a.length > 1 && /^[A-Za-z_]\w*=/.test(a[0])) { const kv = a.shift(); const i = kv.indexOf('='); t.cmdEnv[kv.slice(0, i)] = kv.slice(i + 1); } const cmd = a.shift();
     if (cmd === 'export') a.forEach((x, i) => { if (t.vars && x in t.vars) { a[i] = `${x}=${t.vars[x]}`; delete t.vars[x]; } });
     const prev = t.cap; if (o.cap) t.cap = { lines: [], quiet: o.quiet };
-    const out = s => print(sp, t, s); const errOut = s => { if (!o.quiet) print(sp, t, s, 'err'); };
+    const out = s => print(sp, t, s); const errOut = s => { if (o.quiet) fails(t, s); else print(sp, t, s, 'err'); };
     const fin = (ok = true) => { let txt = ''; if (o.cap) { txt = t.cap && t.cap.lines.length ? t.cap.lines.join('\n') + (t.cap.open ? '' : '\n') : ''; t.cap = prev; } save(); BAS.refreshTerm && BAS.refreshTerm(sp, t, true); done(ok, txt); };
     try {
       switch (cmd) {
@@ -165,7 +171,6 @@
         case 'rm': { const rec = a.some(x => /^-\w*r/.test(x)); for (const x of a.filter(x => !x.startsWith('-'))) { const p = FS.resolve(t.cwd, x); if (FS.isDir(sp, p) && !FS.isFile(sp, p) && !rec) { errOut(`rm: cannot remove '${x}': Is a directory`); return fin(false); } if (!FS.isFile(sp, p) && !FS.isDir(sp, p)) { if (!a.some(y => /^-\w*f/.test(y))) { errOut(`rm: cannot remove '${x}': No such file or directory`); return fin(false); } continue; } FS.rm(sp, p); } BAS.refreshTree && BAS.refreshTree(sp); return fin(); }
         case 'mv': case 'cp': { const [s1, d1] = a.filter(x => !x.startsWith('-')); const ps = FS.resolve(t.cwd, s1); let pd = FS.resolve(t.cwd, d1); if (!FS.isFile(sp, ps) && !FS.isDir(sp, ps)) { errOut(`${cmd}: cannot stat '${s1}': No such file or directory`); return fin(false); } if (FS.isDir(sp, pd) && !FS.isFile(sp, pd)) pd += '/' + ps.split('/').pop(); if (cmd === 'mv') FS.mv(sp, ps, pd); else if (FS.isFile(sp, ps)) FS.write(sp, pd, sp.fs[ps]); else Object.keys(sp.fs).filter(f => f.startsWith(ps + '/')).forEach(f => FS.write(sp, pd + f.slice(ps.length), sp.fs[f])); BAS.refreshTree && BAS.refreshTree(sp); return fin(); }
         case 'echo': { let e = false; while (/^-[neE]+$/.test(a[0] || '')) { const f = a.shift(); e = f.includes('e') || e; if (t.cap && f.includes('n')) t.cap.open = true; } const txt = a.join(' '); out(e ? escapes(txt) : txt); return fin(); }
-        case 'printf': { if (!a.length) { errOut('printf: usage: printf format [arguments]'); return fin(false); } const f = escapes(a.shift()); const n = (f.match(/%[sd]/g) || []).length; let txt = ''; do { txt += f.replace(/%([sd%])/g, (m, k) => k === '%' ? '%' : k === 'd' ? String(parseInt(a.shift(), 10) || 0) : String(a.shift() || '')); } while (n && a.length); if (t.cap) t.cap.open = !txt.endsWith('\n'); out(txt.replace(/\n$/, '')); return fin(); }
         case 'node': if (a[0] === '-v' || a[0] === '--version') { out('v22.17.0'); return fin(); } if (BAS.extCmd && BAS.extCmd.node && a.length) return BAS.extCmd.node(sp, t, a, { out, errOut, fin, raw }); errOut('Run a file with node <file>.js (or npx tsx <file>.ts); run your CAP application with cds watch or npm start.'); return fin(false);
         case 'help': out('Commands in this dev space: ls, cd, pwd, cat, mkdir, touch, rm, mv, cp, echo, clear, git, npm, npx, cds, cds-tsx, cf, mbt, curl, node, npx tsx, python, pip. Text tools: jq, grep, head, tail, wc, sort, uniq, cut, tr, sed, base64, tee, seq, date. Also if, for, test, sleep and script files (bash file). && || ; | > >> $( ) and NAME=value work as in bash. Ctrl+C stops a running process.'); return fin();
         case 'npm': return npm(sp, t, a, fin);
@@ -406,7 +411,7 @@
     return { name, file: { name: file, type: opt.type || MIME[(/\.(\w+)$/.exec(p) || ['', ''])[1].toLowerCase()] || 'application/octet-stream', b64: (BAS.isBin(s) ? s : BAS.binOf(new TextEncoder().encode(s))).slice(BAS.BIN.length) } };
   }
   function curl(sp, t, a, fin) {
-    const out = s => print(sp, t, s); const err = s => { const code = /curl: \((\d+)\)/.exec(s); if (code) t.last = +code[1]; print(sp, t, s, 'err'); };
+    const out = s => print(sp, t, s); const err = s => print(sp, t, s, 'err');
     const VAL = { X: 'request', d: 'data', F: 'form', H: 'header', u: 'user', o: 'output', w: 'write-out', A: 'user-agent', m: 'max-time' }; const LONG = ['request', 'data', 'data-raw', 'data-binary', 'data-ascii', 'data-urlencode', 'form', 'form-string', 'header', 'user', 'output', 'write-out', 'user-agent', 'max-time', 'url'];
     const o = { header: [], data: [], form: [], on: '' }; const pos = [];
     for (let i = 0; i < a.length; i++) {
