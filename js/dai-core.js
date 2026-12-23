@@ -315,7 +315,7 @@
   const COUNTRY = { 'United States': 'US', Germany: 'DE', Canada: 'CA', Australia: 'AU', 'United Kingdom': 'GB', France: 'FR', India: 'IN', Japan: 'JP' };
   DAI.norm = (v, type) => {
     v = String(v ?? '').trim(); if (!v) return '';
-    if (type === 'date') { const m = v.match(/^(\d{2})\.(\d{2})\.(\d{4})$/); if (m) return `${m[3]}-${m[2]}-${m[1]}`; const zh = v.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日$/); if (zh) return `${zh[1]}-${zh[2].padStart(2, '0')}-${zh[3].padStart(2, '0')}`; const t = Date.parse(v + (/\d{4}-\d{2}-\d{2}/.test(v) ? '' : ' UTC')); return isNaN(t) ? v : new Date(t).toISOString().slice(0, 10); }
+    if (type === 'date') { const m = v.match(/^(\d{2})\.(\d{2})\.(\d{4})$/); if (m) return `${m[3]}-${m[2]}-${m[1]}`; const sl = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (sl && +sl[1] > 12 && +sl[1] < 32 && +sl[2] < 13) return `${sl[3]}-${sl[2].padStart(2, '0')}-${sl[1]}`; const zh = v.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日$/); if (zh) return `${zh[1]}-${zh[2].padStart(2, '0')}-${zh[3].padStart(2, '0')}`; const t = Date.parse(v + (/\d{4}-\d{2}-\d{2}/.test(v) ? '' : ' UTC')); return isNaN(t) ? v : new Date(t).toISOString().slice(0, 10); }
     if (type === 'number') { let s = v.replace(/[^\d,.\-]/g, ''); if (/,\d{1,2}$/.test(s) && !/\.\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); const n = parseFloat(s); return isNaN(n) ? '' : String(n); }
     if (type === 'currency') { const m = v.match(/\b[A-Z]{3}\b/); if (m) return m[0]; const k = Object.keys(CUR).sort((a, b) => b.length - a.length).find(s => v.includes(s)); return k ? CUR[k] : v.slice(0, 3).toUpperCase(); }
     if (type === 'country/region') return COUNTRY[v] || (/^[A-Z]{2}$/.test(v) ? v : v.slice(0, 2).toUpperCase());
@@ -325,27 +325,50 @@
   /* ---------- extraction ---------- */
   const bySlot = (doc, k, li) => doc.blocks.map((b, i) => i).filter(i => doc.blocks[i].k === k && (li != null ? doc.blocks[i].li === li : doc.blocks[i].li == null));
   DAI.blocksIn = (doc, rect) => doc.blocks.map((b, i) => i).filter(i => { const r = DAI.brect(doc.blocks[i]); return r[0] < rect[0] + rect[2] && r[0] + r[2] > rect[0] && r[1] < rect[1] + rect[3] && r[1] + r[3] > rect[1]; });
-  const valOf = (doc, idx, type) => DAI.norm(idx.map(i => doc.blocks[i].t).join(' ').replace(/,$/, ''), type);
+  const textAt = (doc, idx) => idx.map(i => doc.blocks[i].t).join(' ').replace(/,$/, '');
+  // a printed text as a value of its data type; order: day and month of 05/11/2026 as a template learned them, otherwise the month comes first. A text that is no date gives no value.
+  const readAs = (text, type, order) => { if (type !== 'date') return DAI.norm(text, type); const r = DAI.gen.readings(text); const v = r ? (order === 'dmy' ? r.dmy || r.mdy : r.mdy || r.dmy) : DAI.norm(text, 'date'); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; };
+  /* ---------- what a template learns from a sample document: the place of each value that has a box, and the order of day and
+     month if a printed date shows it (one of its numbers is greater than 12) ---------- */
+  DAI.knows = d => {
+    const k = { form: d.form || '', an: {}, bx: {}, dm: '' };
+    const take = (x, line) => { if (!x.box || x.value === '') return; const idx = DAI.blocksIn(d, x.box); const slot = idx.length && d.blocks[idx[0]].k; const key = x.name + (line ? '#l' : ''); if (!slot) return; k.an[key] = slot; if (!line) k.bx[key] = x.box;
+      const m = x.type === 'date' && textAt(d, idx).match(/\b(\d{1,2})\/(\d{1,2})\/\d{2,4}\b/); if (m && +m[1] > 12) k.dm = 'dmy'; else if (m && +m[2] > 12) k.dm = 'mdy'; };
+    (d.res ? d.res.header : []).forEach(x => take(x)); (d.res ? d.res.lines : []).forEach(l => l.forEach(x => take(x, true))); return k;
+  };
+  // the samples may have been corrected since they were added
+  DAI.learnTemplate = tp => { const l = tp.docs || []; l.forEach(a => { const d = DAI.doc(a.id) || a.snap; if (d && d.res) a.k = DAI.knows(d); }); if (l.every(a => a.k)) tp.anchors = Object.assign({}, ...l.map(a => a.k.an)); };
+  DAI.sampleChanged = d => DAI.store().templates.forEach(tp => { if ((tp.docs || []).some(a => a.id === d.id)) DAI.learnTemplate(tp); });
   const conf = (r, q) => { const x = r(); return q === 'low' ? 0.2 + x * 0.3 : x < 0.72 ? 0.8 + r() * 0.19 : x < 0.9 ? 0.52 + r() * 0.27 : 0.25 + r() * 0.25; };
   const KEYF = /^(?:documentNumber|documentDate|senderName|receiverName|grossAmount|netAmount|currencyCode|purchaseOrderNumber|description|quantity|unitPrice|materialNumber)$/;
   DAI.extract = (d) => {
     const sch = DAI.schema(d.schema); const ver = DAI.ver(sch, d.ver); const tpl = d.tpl ? DAI.template(d.tpl) : null;
     const prem = DAI.premium(); const learn = (DAI.learns() && (DAI.store().learn || {})[d.schema]) || {}; const only = d.fields ? new Set(d.fields) : null;
-    const boxOf = idx => idx.length ? union(idx.map(i => DAI.brect(d.blocks[i]))) : null; const textOf = idx => idx.map(i => d.blocks[i].t).join(' ').replace(/,$/, '');
+    const boxOf = idx => idx.length ? union(idx.map(i => DAI.brect(d.blocks[i]))) : null; const textOf = idx => textAt(d, idx);
+    const known = tpl ? (tpl.docs || []).map(a => a.k).filter(Boolean) : []; const dm = known.map(k => k.dm).filter(Boolean).pop() || '';
     // m: how the value was found (tpl template, fix fixed value, il instant learning, ml default extractor, ai generative AI); the same file always gives the same results
     const one = (f, li) => {
       const r = rng([d.name, f.name, li == null ? '' : li].join('|')); const t = tpl && tpl.fields[f.id] || {}; const method = t.method || 'Template with AI';
       if (t.fixed) return { value: t.fixed, conf: 1, box: null, m: 'fix' };
-      const viaTpl = () => { const k = tpl && tpl.anchors && tpl.anchors[f.name + (li != null ? '#l' : '')]; if (!k) return null; const idx = bySlot(d, k, li); return idx.length ? { value: valOf(d, idx, f.type), raw: textOf(idx), conf: 0.9 + r() * 0.09, box: boxOf(idx), m: 'tpl' } : null; };
+      const viaTpl = () => {
+        const key = f.name + (li != null ? '#l' : ''); let idx = []; let sure = true;
+        if (d.form && known.some(k => k.form)) {
+          const same = known.filter(k => k.form === d.form && k.an[key]).pop(); const old = known.filter(k => k.bx[key]).pop();
+          if (same) idx = bySlot(d, same.an[key], li);
+          // a form that no sample shows: the template looks where the value used to be
+          else if (old && li == null) { const [x, y, w, h] = old.bx[key]; idx = DAI.blocksIn(d, [x + 1, y + h * 0.3, Math.max(w - 2, 2), h * 0.4]).filter(i => d.blocks[i].li == null); sure = false; }
+        } else { const k = tpl && tpl.anchors && tpl.anchors[key]; if (k) idx = bySlot(d, k, li); }
+        return idx.length ? { value: readAs(textOf(idx), f.type, dm), raw: textOf(idx), conf: sure ? 0.9 + r() * 0.09 : 0.54 + r() * 0.2, box: boxOf(idx), m: 'tpl' } : null;
+      };
       const viaAI = () => {
-        const lk = learn[f.name + (li != null ? '#l' : '')]; if (lk && f.setup === 'auto') { const idx = bySlot(d, lk, li); if (idx.length) return { value: valOf(d, idx, f.type), raw: textOf(idx), conf: 0.93 + r() * 0.06, box: boxOf(idx), m: 'il' }; }
+        const lk = learn[f.name + (li != null ? '#l' : '')]; if (lk && f.setup === 'auto') { const idx = bySlot(d, lk, li); if (idx.length) return { value: readAs(textOf(idx), f.type), raw: textOf(idx), conf: 0.93 + r() * 0.06, box: boxOf(idx), m: 'il' }; }
         if (f.setup !== 'auto') return null;
         if (f.ext && d.type !== 'custom') {
           const tv = li != null ? (d.truth.l[li] || {})[f.ext] : d.truth.h[f.ext];
           // now and then a less important value is overlooked
           if (!tv || (!KEYF.test(f.ext) && !d.form && r() < 0.05)) return null;
           const idx = li != null ? ((d.lmap[li] || {})[f.ext] || []) : (d.fmap[f.ext] || []);
-          return { value: DAI.norm(tv, f.type), raw: idx.length ? textOf(idx) : tv, conf: conf(r), box: boxOf(idx), m: 'ml' };
+          return { value: readAs(tv, f.type, method === 'AI Only' ? '' : dm), raw: idx.length ? textOf(idx) : tv, conf: conf(r), box: boxOf(idx), m: 'ml' };
         }
         if (!prem) return null; // generative AI needs the premium or embedded edition
         const g = DAI.gen.field(d, f, li, sch.desc); return g ? { value: g.value, raw: g.raw, conf: g.conf, box: boxOf(g.idx), m: 'ai' } : null;

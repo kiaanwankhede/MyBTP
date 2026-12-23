@@ -219,11 +219,9 @@
   /* ======================= Template ======================= */
   const PRE_MS = 3000;
   DAI.associate = (tp, d) => {
-    tp.docs = tp.docs || []; tp.docs.push({ id: d.id, name: d.name, at: Date.now() + PRE_MS });
+    tp.docs = tp.docs || []; tp.docs.push({ id: d.id, name: d.name, at: Date.now() + PRE_MS, k: DAI.knows(d) });
     // remember where each field sits in this layout (the slot of the text under its box)
-    tp.anchors = tp.anchors || {}; tp.senders = tp.senders || [];
-    const take = (x, line) => { if (!x.box || x.value === '') return; const idx = DAI.blocksIn(d, x.box); const k = idx.length && d.blocks[idx[0]].k; if (k) tp.anchors[x.name + (line ? '#l' : '')] = k; };
-    (d.res ? d.res.header : []).forEach(x => take(x)); (d.res ? d.res.lines : []).forEach(l => l.forEach(x => take(x, true)));
+    tp.anchors = Object.assign(tp.anchors || {}, DAI.knows(d).an); tp.senders = tp.senders || [];
     if (!tp.senders.includes(d.sender)) tp.senders.push(d.sender);
   };
   const pre = a => a.at && Date.now() < a.at ? 'PENDING' : 'DONE';
@@ -279,7 +277,7 @@
       if (!sch) { sch = DAI.importSchemaJson(sj); sch.versions.forEach(v => { v.status = 'ACTIVE'; }); }
       let name = tj.name; let i = 1; while (DAI.store().templates.some(x => x.name === name)) name = tj.name + '_' + i++;
       const tp = { id: guid(), name, desc: tj.description || '', doc: tj.documentType, schema: sch.id, ver: 1, status: 'DRAFT', created: now(), docs: [], fields: {}, anchors: tj.layoutAnchors || {}, senders: [] };
-      Object.keys(z).filter(k => /^documents\/.*\.json$/.test(k)).forEach(k => { const d = JSON.parse(dec.decode(z[k])); d.id = guid(); tp.docs.push({ id: d.id, name: d.name, at: 0, snap: d }); if (!tp.senders.includes(d.sender)) tp.senders.push(d.sender); });
+      Object.keys(z).filter(k => /^documents\/.*\.json$/.test(k)).forEach(k => { const d = JSON.parse(dec.decode(z[k])); d.id = guid(); tp.docs.push({ id: d.id, name: d.name, at: 0, snap: d, k: DAI.knows(d) }); if (!tp.senders.includes(d.sender)) tp.senders.push(d.sender); });
       const fmap = {}; const nv = DAI.ver(sch, 1); [...nv.header, ...nv.line].forEach(fl => { const old = Object.entries(tj.fields || {}).find(([, x]) => x && x.name === fl.name); if (old) fmap[fl.id] = old[1]; }); tp.fields = fmap;
       DAI.store().templates.unshift(tp); go(H('templates', tp.id)); commit(`Template ${tp.name} imported`);
     });
@@ -289,7 +287,7 @@
     const all = ver ? [...ver.header.map(f => [f, 'Header']), ...ver.line.map(f => [f, 'Line Item'])] : [];
     const fe = U.tplEdit && U.tplEdit.id === tp.id ? U.tplEdit : null;
     const anyPending = (tp.docs || []).some(a => pre(a) === 'PENDING'); if (anyPending) setTimeout(() => { if (CTX.parts[1] === tp.id && !document.querySelector('.overlay')) render(); }, 1200);
-    const docsTab = `<table class="dai-tbl"><tr><th>Document Name</th><th>Preprocessing Status</th><th class="r">Action</th></tr>${(tp.docs || []).map((a, i) => { const live = DAI.doc(a.id); return `<tr><td>${live ? `<a href="${H('documents', a.id)}">${esc(a.name)}</a>` : esc(a.name) + ' <span class="dai-sub">(deleted from Document)</span>'}</td><td>${stc(pre(a))}</td><td class="r">${ib('broken-link', 'Remove from template', () => { if (!draft) { toast('Deactivate the template before you remove documents'); return; } confirmDlg('Remove Document', `Remove <b>${esc(a.name)}</b> from the template?`, () => { tp.docs.splice(i, 1); commit('Document removed from template'); }, 'OK'); }, draft ? '' : 'disabled')}</td></tr>`; }).join('') || '<tr><td colspan="3" class="dai-nodata">No data</td></tr>'}</table>
+    const docsTab = `<table class="dai-tbl"><tr><th>Document Name</th><th>Preprocessing Status</th><th class="r">Action</th></tr>${(tp.docs || []).map((a, i) => { const live = DAI.doc(a.id); return `<tr><td>${live ? `<a href="${H('documents', a.id)}">${esc(a.name)}</a>` : esc(a.name) + ' <span class="dai-sub">(deleted from Document)</span>'}</td><td>${stc(pre(a))}</td><td class="r">${ib('broken-link', 'Remove from template', () => { if (!draft) { toast('Deactivate the template before you remove documents'); return; } confirmDlg('Remove Document', `Remove <b>${esc(a.name)}</b> from the template?`, () => { tp.docs.splice(i, 1); DAI.learnTemplate(tp); commit('Document removed from template'); }, 'OK'); }, draft ? '' : 'disabled')}</td></tr>`; }).join('') || '<tr><td colspan="3" class="dai-nodata">No data</td></tr>'}</table>
       <p class="small muted">Add up to 5 documents with the same schema from <a href="${H('documents')}">Document</a>: open a document and choose <b>Add to Template</b>.</p>`;
     const fq = (U.tplFq || '').toLowerCase(); const so = U.tplFs || 'asc';
     const rows = all.filter(([f]) => f.name.toLowerCase().includes(fq)).sort((a, b) => (a[0].name < b[0].name ? -1 : 1) * (so === 'asc' ? 1 : -1));
@@ -299,7 +297,7 @@
         return `<tr><td>${esc(f.name)}</td><td>${k}</td><td>${esc(f.type)}</td><td>${esc(f.setup)}</td><td>${fe ? `<ui5-input class="dai-tfx" data-f="${f.id}" value="${esc(c.fixed || '')}"></ui5-input>` : esc(c.fixed || '')}</td><td>${fe ? `<ui5-select class="dai-tme" data-f="${f.id}">${meth.map(m => `<ui5-option ${(c.method || 'Template with AI') === m ? 'selected' : ''}>${m}</ui5-option>`).join('')}</ui5-select>` : esc(c.method || 'Template with AI')}</td><td>${anch ? I('accept') : '<span class="dai-sub">-</span>'}</td></tr>`; }).join('')}</table>`;
     const canAct = (tp.docs || []).some(a => pre(a) === 'DONE');
     return `<section class="dai-col dai-mid dai-tdet"><div class="dai-dhh"><div class="dai-bc"><a href="${H('templates')}">${t('Templates')}</a> /</div><div class="dai-dtrow"><h2>${esc(tp.name)}</h2><span class="grow"></span><div class="dai-acts b">
-        ${draft ? `<ui5-button design="Emphasized" id="daiTplAct" ${canAct ? '' : 'disabled'} tooltip="${canAct ? '' : 'Add at least one document from Document first'}" data-cb="${cb(() => { tp.status = 'ACTIVE'; commit('Template activated'); })}">Activate</ui5-button>` : `<ui5-button design="Emphasized" id="daiTplDeact" data-cb="${cb(() => { tp.status = 'DRAFT'; commit('Template deactivated'); })}">Deactivate</ui5-button>`}
+        ${draft ? `<ui5-button design="Emphasized" id="daiTplAct" ${canAct ? '' : 'disabled'} tooltip="${canAct ? '' : 'Add at least one document from Document first'}" data-cb="${cb(() => { DAI.learnTemplate(tp); tp.status = 'ACTIVE'; tp.at = now(); commit('Template activated'); })}">Activate</ui5-button>` : `<ui5-button design="Emphasized" id="daiTplDeact" data-cb="${cb(() => { tp.status = 'DRAFT'; commit('Template deactivated'); })}">Deactivate</ui5-button>`}
         <ui5-button design="Transparent" id="daiTplEdit" ${draft ? '' : 'disabled'} data-cb="${cb(() => editTemplate(tp))}">${t('Edit')}</ui5-button><ui5-button design="Transparent" id="daiTplDel" ${draft ? '' : 'disabled'} tooltip="${draft ? '' : 'Deactivate the template before you delete it'}" data-cb="${cb(() => confirmDlg('Delete', `Delete the template <b>${esc(tp.name)}</b>?`, () => { const st = DAI.store(); st.templates = st.templates.filter(x => x !== tp); st.docs.forEach(d => { if (d.tpl === tp.id) d.tpl = ''; }); go(H('templates')); commit('Template deleted'); }, 'OK', true))}">${t('Delete')}</ui5-button>
         <ui5-button design="Transparent" id="daiTplExport" data-cb="${cb(() => exportTemplate(tp))}">Export</ui5-button>${ib('refresh', 'Refresh', () => render())}</div></div>
       <div class="dai-hdr"><div class="dai-av">${I('dimension')}</div><div class="dai-hf"><div>${t('Document Type')}: ${esc(DAI.typeName(tp.doc))}</div><div>${t('Schema')}: ${sch ? `<a href="${H('schemas', sch.id)}?v=${tp.ver || 1}">${esc(sch.name)}</a>` : '-'}${ver && sch && sch.versions.length > 1 ? ` (version ${ver.v})` : ''}</div></div><div class="dai-hf"><div>${t('Description')}: ${esc(tp.desc)}</div><div>${t('Creation Date')}: ${longDay(tp.created)}</div></div><div class="dai-hf"><div>${t('Status')}:</div><div class="dai-bigst">${stc(tp.status)}</div></div></div>

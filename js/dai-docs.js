@@ -244,8 +244,8 @@
   function fieldDef(d, fid, line) { const v = DAI.ver(DAI.schema(d.schema), d.ver); return v && (line ? v.line : v.header).find(f => f.id === fid); }
   function addLine(d, st) { const v = DAI.ver(DAI.schema(d.schema), d.ver); st.draft.lines.push(v.line.filter(f => !d.fields || d.fields.includes(f.id)).map(f => ({ fid: f.id, name: f.name, label: f.label, type: f.type, value: '', conf: 0, box: null, cat: f.cat || '' }))); autosave(d); render(); }
   function startEdit(d) { const st = detState(d); st.edit = true; st.draft = clone(d.res); st.dirty = false; DAI.ui.editing = true; render(); }
-  function autosave(d) { const st = detState(d); st.dirty = true; if (S.dai.ui.autosave) { d.res = clone(st.draft); save(); } }
-  function saveEdit(d, quiet) { const st = detState(d); d.res = clone(st.draft); d.edited = now(); if (window.PR) PR.emit('dai-edit', { doc: d.id, type: d.type, schema: d.schema }); st.dirty = false; if (!quiet) { st.edit = false; DAI.ui.editing = false; } save(); if (!quiet) commit('Changes saved'); }
+  function autosave(d) { const st = detState(d); st.dirty = true; if (S.dai.ui.autosave) { d.res = clone(st.draft); DAI.sampleChanged(d); save(); } }
+  function saveEdit(d, quiet) { const st = detState(d); d.res = clone(st.draft); d.edited = now(); DAI.sampleChanged(d); if (window.PR) PR.emit('dai-edit', { doc: d.id, type: d.type, schema: d.schema }); st.dirty = false; if (!quiet) { st.edit = false; DAI.ui.editing = false; } save(); if (!quiet) commit('Changes saved'); }
   function cancelEdit(d, then) {
     const st = detState(d); const done = () => { st.edit = false; st.draft = null; DAI.ui.editing = false; if (then) then(); else render(); };
     if (st.dirty && !S.dai.ui.autosave) confirmDlg('Discard Changes', 'You have unsaved changes. Discard them?', done, 'Discard'); else done();
@@ -260,7 +260,7 @@
           const learnOne = (x, old, line) => { const f = (line ? ver.line : ver.header).find(z => z.id === x.fid); if (!f || f.setup !== 'auto' || !x.value) return; if (old && old.value === x.value && old.box === x.box) return; const idx = x.box ? DAI.blocksIn(d, x.box) : d.blocks.map((b, i) => i).filter(i => DAI.norm(d.blocks[i].t, f.type) === x.value); if (!idx.length) return; const k = d.blocks[idx[0]].k; if (k) { m[f.name + (line ? '#l' : '')] = k; learnt.push(f.label || f.name); } };
           after.header.forEach(x => learnOne(x, before.header.find(o => o.fid === x.fid))); after.lines.forEach((l, i) => l.forEach(x => learnOne(x, (before.lines[i] || []).find(o => o.fid === x.fid), true))); }
         after.header.forEach(x => { if (x.value !== '') x.conf = 1; }); after.lines.forEach(l => l.forEach(x => { if (x.value !== '') x.conf = 1; }));
-        d.res = clone(after); d.status = 'CONFIRMED'; d.confirmed = now(); st.edit = false; st.draft = null; DAI.ui.editing = false;
+        d.res = clone(after); d.status = 'CONFIRMED'; d.confirmed = now(); DAI.sampleChanged(d); st.edit = false; st.draft = null; DAI.ui.editing = false;
         const fixed = !on && DAI.premium() && [...after.header, ...after.lines.flat()].some(x => x.ed);
         commit('Document confirmed' + (fixed ? '. Instant learning is off (configuration key enableInstantLearning), so your corrections count for this document only' : learnt.length ? `. Instant learning uses your corrections for: ${[...new Set(learnt)].slice(0, 4).join(', ')}${learnt.length > 4 ? '…' : ''}` : ''));
       } });
