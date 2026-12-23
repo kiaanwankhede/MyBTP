@@ -4505,6 +4505,7 @@ body.pr-open .oe-left{grid-template-columns:minmax(13rem,.36fr) minmax(15rem,.64
 .ap-x { cursor: pointer; color: var(--sapContent_LabelColor); }
 .ap-row { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; } .ap-row label { width: 6rem; color: var(--sapContent_LabelColor); }
 .ap-row input { flex: 1; border: 1px solid var(--sapField_BorderColor, #bfbfbf); border-radius: .25rem; padding: .35rem; background: var(--sapField_Background); color: var(--sapTextColor); }
+.ap-bin { text-align: center; padding: 1rem; } .ap-bin img { display: block; max-width: 100%; max-height: 28rem; margin: 0 auto; border: 1px solid #d9d9d9; } .ap-bin > ui5-icon { width: 2.5rem; height: 2.5rem; margin-top: 2rem; }
 .ap-ph { text-align: center; margin-top: 4rem; color: var(--sapContent_LabelColor); } .ap-ph ui5-icon { width: 2.5rem; height: 2.5rem; }
 .ap-tl { margin-bottom: .8rem; } .ap-test.ok { color: #188918; } .ap-test.no { color: #bb0000; } .ap-test { padding: .2rem 0; }
 .ap-err { color: #bb0000; }

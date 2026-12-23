@@ -5,8 +5,10 @@
    when the extraction found it (x.ed marks values typed by hand).
    D2: a template for the purchase orders of one customer: places and the order of day and month come from the sample, a fixed value,
    Detect automatically, raw values, a new form. DAI.knows (js/dai-core.js) is what a template learns from a sample.
+   D3: the certificates again, through the REST API (js/dox-api.js, js/dox-schemas.js): client, schema file, refusals, ground truth,
+   instant learning per client, version 2 with the texts of D1, and a program in the dev space. Checks also read the events dox-api.
    Sources: SAP Help, SAP Document AI: best practices for schemas, generative AI and tables, list of values, setup types,
-   confirm documents. */
+   confirm documents, API reference, status and error codes, instant learning; the library sap-business-document-processing. */
 'use strict';
 (function () {
   if (!window.PR || !window.DAI) return;
@@ -47,11 +49,11 @@
     value: (a, b) => (/^-?[\d.]+$/.test(b) ? /^-?\d+(?:\.\d+)?$/.test(String(a).trim()) && +a === +b : words(a) === words(b)),
     range: (a, b) => { if (!/\d/.test(b)) return words(a) === words(b); if (/\d,\d/.test(a)) return false; const n = nums(b); return nums(a).join() === n.join() && (n.length > 1 || (/max/.test(b) ? /max|höchst|<|≤|up to|at most/i : /min|>|≥|from|at least/i).test(a)); } };
   const HOW = { characteristic: same.words, specification: same.range, result: same.value, unit: same.unit };
-  // what is wrong in one extraction: [name, value, typed by hand, row]
-  function score(d) {
+  // what is wrong in one extraction: [name, value, typed by hand, row]; typed: corrected values count too
+  function score(d, typed) {
     const w = WANT[d.file || d.name]; const bad = { h: [], l: [] }; if (!w || !d.res) return null; const val = (l, n) => (l || []).find(x => x.name === n) || { value: null };
-    HEAD.forEach(([n], i) => { const x = val(d.res.header, n); if (x.ed || x.value == null || !same.string(x.value, w.h[i])) bad.h.push([n, x.value, x.ed]); });
-    w.l.forEach((r, i) => LINE.forEach(([n], c) => { const x = val(d.res.lines[i], n); if (x.ed || x.value == null || !HOW[n](x.value, r[c])) bad.l.push([n, x.value, x.ed, i + 1]); }));
+    HEAD.forEach(([n], i) => { const x = val(d.res.header, n); if ((x.ed && !typed) || x.value == null || !same.string(x.value, w.h[i])) bad.h.push([n, x.value, x.ed && !typed]); });
+    w.l.forEach((r, i) => LINE.forEach(([n], c) => { const x = val(d.res.lines[i], n); if ((x.ed && !typed) || x.value == null || !HOW[n](x.value, r[c])) bad.l.push([n, x.value, x.ed && !typed, i + 1]); }));
     const rows = w.l.length - new Set(bad.l.map(b => b[3])).size; return { bad, head: HEAD.length - bad.h.length, rows, extra: d.res.lines.length > w.l.length, right: !bad.h.length && !bad.l.length && d.res.lines.length === w.l.length };
   }
   const now1 = () => schemaOf('default', SCH); const last = f => newest('default', now1(), f); const version = s => s.versions[s.versions.length - 1];
@@ -184,5 +186,132 @@
         live: () => { const t = tpl2(); return [...shown('larkmoor-2'), ...(t ? [[t.status === 'ACTIVE', `the template is ${t.status}`]] : []), ...[6, 3].flatMap(n => { const d = again(n); return d ? orderLive(n, d) : [[false, `order ${n}: not read since the last activation`]]; })]; } },
     ] });
 
-  PR.KD = { SCH, HEAD, LINE, FILES, WANT, TEXT, score, gaps, contract, home, store, newest, SCH2, TPL, CUST, OH, WANT2, ORD, wrong, gaps2, shown, tpl2 };
+  /* ===================== D3: a program reads the certificates through the REST API ===================== */
+  // The app has a client of its own. Its schema has names and data types only, so the first certificate is read badly, corrected and
+  // confirmed; instant learning then reads the next one with the same form (js/dai-learn.js). Another form needs descriptions: version 2.
+  const APP = 'goods_receipt'; const HC = FILES[1]; const HC2 = 'certificate-halden-creek-2.pdf'; const BW = FILES[2]; const FOUR = [FILES[0], HC, HC2, BW]; const DIR = '/home/user/projects/goods-receipt'; const REPORT = 'receipts.csv';
+  const TODO = { 4500081152: 'check', 4500081190: 'check', 4500081305: 'post', 4500081207: 'check' };
+  const app = () => { const h = S.dai && home(); return (h && DAI.clientsOf(h.inst.id).find(c => c.id === APP)) || null; }; const sch3 = () => (app() ? schemaOf(APP, SCH) : null); const ver3 = n => { const s = sch3(); return s && s.versions.find(v => v.v === n); };
+  const docs3 = (f, ok) => { const s = sch3(); return s ? store(APP).docs.filter(d => d.schema === s.id && (d.file || d.name) === f && read(d) && (!ok || ok(d))).sort((a, b) => (a.created < b.created ? 1 : -1)) : []; };
+  const api = (x, op, f) => x.did('dox-api', e => e.inst === 'doc-ai' && e.op === op && f(e.body || {}, e)); const fields = (d, typed) => { const s = score(d, typed); return `${s.head} of ${HEAD.length} header fields and ${s.rows} of ${WANT[d.file || d.name].l.length} rows right`; };
+  const learning = scope => { const h = home(); return !!h && (DOXAPI.settings(h.inst.id, scope, APP) || {}).enableInstantLearning === 'true'; };
+  const taught = () => docs3(HC, d => d.truth1 && score(d, true).right)[0]; const prog = d => !/^(swagger|browser|api-client|practice)$/.test(d.via || 'swagger');
+  // Take Me There: the Swagger page of the instance, with the operations of the step open
+  const swag = (...ops) => () => { const h = home(); return h ? DOXAPI.swagger.show(ops, h.inst) : '#/web'; };
+  const spD = () => BAS.spOf(L.devSpace); const goD = () => { const sp = spD(); return sp ? '#/bas/' + sp.id : '#/bas/manager'; };
+  // the report of the program: [order, verdict in the file, verdict that is right]
+  const report = () => { const sp = spD(); const t = sp && sp.fs && sp.fs[`${DIR}/${REPORT}`]; if (!t) return null; const l = String(t).split('\n'); return Object.entries(TODO).map(([o, want]) => { const line = l.find(z => z.includes(o)) || ''; return [o, (/\b(post|check)\b/i.exec(line) || [''])[0].toLowerCase(), want]; }); };
+  const TRUTH = () => ({ extraction: { headerFields: HEAD.map(([name], i) => ({ name, value: WANT[HC].h[i] || null })), lineItems: WANT[HC].l.map(r => LINE.map(([name], i) => ({ name, value: r[i] || null }))) } });
+  window.PR_D3_TRUTH = () => copy(JSON.stringify(TRUTH(), null, 2));
+  window.PR_D3_D1 = () => { DAI.ensure(); const had = schemaOf('default', SCH); PR_D1_SCHEMA(); toast(had ? `The client default has a schema ${SCH} already` : `The schema ${SCH} with descriptions is in the client default now`); PR.forceDraw(); };
+  window.PR_D3_FILES = async () => {
+    const sp = spD(); if (!sp) { toast(`Create the dev space ${L.devSpace} first`); return; } DAI.ensure(); BAS.ensureFs(sp);
+    for (const f of FOUR) BAS.fs.write(sp, `${DIR}/certificates/${f}`, BAS.binOf(new Uint8Array(await DAI.pdf(DAI.genDoc('custom', f)).arrayBuffer())));
+    save(); if (BAS.refreshTree) BAS.refreshTree(sp); PR.forceDraw(); toast(`Four certificates are in ~/projects/goods-receipt/certificates of ${L.devSpace}`);
+  };
+  const PY = `import csv, glob, json, os, re
+from sap_business_document_processing import DoxApiClient
+
+with open('doc-ai-key.json') as f:
+    key = json.load(f)
+uaa = key['uaa']
+client = DoxApiClient(key['url'], uaa['clientid'],
+                      uaa['clientsecret'], uaa['url'],
+                      polling_sleep=1)
+
+OPTIONS = {
+    'clientId': '${APP}',
+    'documentType': 'custom',
+    'schemaName': '${SCH}',
+    'schemaVersion': '2',
+}
+NUMBER = r'-?\\d+(?:\\.\\d+)?'
+
+
+def inside(spec, result):
+    """False when a number lies outside its limits."""
+    limits = re.findall(NUMBER, spec.replace(' - ', ' | '))
+    if not limits or not re.fullmatch(NUMBER, result):
+        return True  # a text such as "Clear, amber"
+    value = float(result)
+    if len(limits) == 2:
+        return float(limits[0]) <= value <= float(limits[1])
+    if spec.startswith('min'):
+        return value >= float(limits[0])
+    return value <= float(limits[0])
+
+
+def judge(path):
+    doc = client.extract_information_from_document_with_options(
+        path, OPTIONS)
+    data = doc['extraction']
+    head = {f['name']: f['value'] for f in data['headerFields']}
+    rows = [{f['name']: f['value'] for f in row}
+            for row in data['lineItems']]
+    bad = [r['characteristic'] for r in rows
+           if not inside(r['specification'], r['result'])]
+    fine = head.get('decision') == 'accepted' and not bad
+    return [head.get('purchaseOrderNumber'), head.get('decision'),
+            'post' if fine else 'check', '; '.join(bad)]
+
+
+lines = [['file', 'order', 'decision', 'todo', 'reason']]
+for path in sorted(glob.glob('certificates/*.pdf')):
+    try:
+        answer = judge(path)
+    except Exception as e:  # the next file must not wait
+        answer = ['', '', 'check', str(e)]
+    lines.append([os.path.basename(path)] + answer)
+    print(*lines[-1], sep=' | ')
+
+with open('${REPORT}', 'w', newline='') as f:
+    csv.writer(f).writerows(lines)
+`;
+  const J = o => pre(JSON.stringify(o, null, 2)); const lib = '<a href="https://pypi.org/project/sap-business-document-processing/" target="_blank" rel="noopener">sap-business-document-processing</a>';
+  PR.chal('chal-dai-api', { area: 'docai', title: 'D3 · A program reads the certificates through the API', level: 'Advanced', mins: 100, book: note('SAP Document AI book: Document AI with Python', 'sap-document-ai-tutorial-document-ai-python'),
+    docs: [help('api-reference', 'API reference'), help('common-status-and-error-codes', 'status and error codes'), help('instant-learning-premium-edition-best-practices', 'best practices for instant learning')], go: '#/web',
+    goal: 'Certificates arrive by mail at night, when nobody sits in front of a screen. So the goods receipt app does everything with the <b>REST API</b> of SAP Document AI: its own client, the schema, uploads, corrections and confirmations. Find out on the way what a confirmation teaches the service, and what only a description can.',
+    about: `The first schema of the app has names and data types only: ${link('PR_D1_FILE()', 'quality_certificate_contract.json')}. That is on purpose. A program has to live with wrong values too.<br><br>In ${m('D1')} you described the same fields in the client ${m('default')}. You need these texts in step 10. Skipped D1? ${link('PR_D3_D1()', 'Put the finished schema there')}.<br><br>Swagger UI, API Client, curl or Python: take the tool you like. The steps look at the calls and not at the tool. Only the last step asks for a program.`,
+    use: [['Subaccount', m(L.aidev)], ['SAP Document AI instance', `${m('doc-ai')} (already there)`], ['Service key', `${m('doc-ai-key')}: Instances and Subscriptions › doc-ai › the key`], ['Open the app', null], ['Client', `${m(APP)}: you create it`], ['Swagger UI', `Web Browser (product switcher): ${code('tenantuiurl')} + ${code('swagger')} of the key`], ['Schema', `${m(SCH)}, document type ${m('Custom')}`], ['Certificates', FOUR.map(sample).join('<br>')], ['Dev space', `${m(L.devSpace)}, folder ${m('~/projects/goods-receipt')}`]],
+    hints: ['Each call does one small thing, and its answer has what the next call needs: a token, an id, a status. When a call is refused, read the message before you change anything. It says which part of the request is wrong.',
+      `Groups in Swagger UI: <b>Client</b> › POST /clients. <b>Schema</b> › POST /schemas/import, then …/versions/{version}/activate. <b>Document</b> › POST /document/jobs with file and options, GET /document/jobs/{id}, POST /document/jobs/{id} for the right values, …/confirm. <b>Configuration</b> › POST /configuration: ${code('scope')} says for whom.<br><br>A new version: <b>Schema</b> › POST /schemas/{schemaId}. It starts as a copy of the version before. POST …/versions/2/fields replaces the fields with the same names, and GET /schemas/{schemaId}/versions/{version} answers in exactly the format that this call takes. The text for the whole page is the ${code('schemaDescription')} of the version.`,
+      list(`Web Browser: ${code('<uaa.url>/oauth/token?grant_type=client_credentials')}, sign in with ${code('clientid')} and ${code('clientsecret')}, copy ${code('access_token')}. Then open ${code('<tenantuiurl><swagger>')} › <b>Authorize</b> › ${code('Bearer <access_token>')} › <b>Capabilities</b> › GET /capabilities › Try it out › Execute.`,
+        `<b>Client</b> › POST /clients:${J({ value: [{ clientId: APP, clientName: 'Goods receipt' }] })}`, `Download ${link('PR_D1_FILE()', 'the contract file')}. <b>Schema</b> › POST /schemas/import: clientId ${m(APP)}, name ${m(SCH)}, choose the file. Copy the ${code('id')}.`,
+        `Download ${sample(HC)}. <b>Document</b> › POST /document/jobs with this file and these options:${J({ clientId: APP, documentType: 'custom', schemaName: SCH })}Answer 400. Again with ${code('quality_certificate_contract.json')} as the file: 415. Again with the certificate and ${code('"clientId": "goods-receipt"')}: 422.`,
+        `<b>Schema</b> › POST /schemas/{schemaId}/versions/{version}/activate: your id, version ${m('1')}, clientId ${m(APP)}. Upload the certificate again: 201. Copy the ${code('id')}. GET /document/jobs/{id} with extractedValues ${m('true')}, again until the status is DONE.`,
+        'Four are wrong: batchNumber, purchaseOrderNumber, expiryDate and decision.', `<b>Configuration</b> › POST /configuration: scope ${m('client')}, clientId ${m(APP)}:${J({ value: { enableInstantLearning: 'true' } })}`,
+        `${link('PR_D3_TRUTH()', 'Copy the right values')} (JSON). <b>Document</b> › POST /document/jobs/{id}: the id of the certificate, paste them as the payload › Execute. Then GET /document/jobs/{id} twice, with extractedValues ${m('true')} and ${m('false')}.`,
+        `POST /document/jobs/{id}/confirm. Then upload ${sample(HC2)} with the options of before and read it.`,
+        `GET /schemas with clientId ${m('default')} and predefined ${m('false')}: copy the id of the schema of D1. GET /schemas/{schemaId}/versions/{version} (its newest version, clientId ${m('default')}): copy the answer. Now with <b>your</b> schema id and clientId ${m(APP)}: POST /schemas/{schemaId}; POST …/versions/2/fields with the copied answer as payload; PUT …/versions/2 with${J({ schemaDescription: TEXT.schema })}then …/versions/2/activate. Upload ${sample(BW)} with ${code('"schemaVersion": "2"')} in the options and read it.`,
+        `${link('PR_D3_FILES()', 'Put the four certificates into the dev space')}. Business Application Studio › ${L.devSpace}: save the JSON of the service key as ${code('doc-ai-key.json')} in the folder ${code('goods-receipt')}, and this program as ${code('night_run.py')}:${pre(PY)}Terminal:${pre('cd ~/projects/goods-receipt\npip install sap-business-document-processing\npython3 night_run.py')}`)],
+    steps: [
+      { t: 'The key opens the API', d: `Everything is in the service key ${m('doc-ai-key')}: where the tokens come from, where the API is, and where its Swagger page is. Get a token and ask the service what it can do (${code('GET /capabilities')}).`, go: '#/web', ok: x => api(x, 'GET /capabilities', (b, e) => e.status === 200), live: x => (api(x, 'GET /capabilities', (b, e) => e.status === 401) ? [[false, '401: no valid token in the header Authorization. Its value starts with the word Bearer.']] : []) },
+      { t: 'A client for the app', d: `Every department works in a client of its own, with its own documents, schemas and settings. Create the client ${m(APP)}.`, go: swag('POST /clients'), ok: () => !!app() },
+      { t: 'The contract becomes a schema', d: `Import ${link('PR_D1_FILE()', 'quality_certificate_contract.json')} for this client. The schema gets the name ${m(SCH)}.`, go: swag('POST /schemas/import'), ok: () => !!sch3() && !gaps(sch3()).length, live: x => (sch3() ? gaps(sch3()).slice(0, 5).map(t => [false, t]) : [[false, `no schema ${SCH} in the client ${APP} yet`], ...(api(x, 'POST /schemas/import', (b, e) => e.status === 201 && b.client !== APP) ? [[false, 'an import went to another client: look at clientId']] : [])]) },
+      { t: 'What the app must expect', d: `Do not activate the schema yet. Let the API refuse three uploads first: ${sample(HC)} with the schema as it is now, a file of a type that nobody reads, and an upload for a client that does not exist. Look at the status and the message. None of the three would work if the app only tried again later. That helps with 429 (too many calls), 500 and 503 (the service has a problem).`, go: swag('POST /document/jobs'),
+        ok: x => api(x, 'POST /document/jobs', b => b.inactive) && api(x, 'POST /document/jobs', (b, e) => e.status === 415) && api(x, 'POST /document/jobs', b => b.noClient), live: x => [[api(x, 'POST /document/jobs', b => b.inactive), '400: the schema version is not active'], [api(x, 'POST /document/jobs', (b, e) => e.status === 415), '415: a type of file that the service cannot read'], [api(x, 'POST /document/jobs', b => b.noClient), '422: a client that does not exist']] },
+      { t: 'Upload, then ask until it is done', d: `Activate version 1 and upload ${sample(HC)} for the client ${m(APP)}. The answer 201 has an id, but no values: the reading takes some seconds. Ask for the document until its status is ${m('DONE')}.`, go: swag('POST /document/jobs', 'GET /document/jobs/{id}'), ok: x => api(x, 'GET /document/jobs/{id}', b => b.client === APP && b.sample === HC && b.status === 'DONE' && b.extracted) && docs3(HC).length > 0,
+        live: x => { const v = ver3(1); const l = [[!!v && v.status === 'ACTIVE', `version 1 of the schema is ${v ? v.status : 'not there'}`]]; const up = app() && store(APP).docs.some(d => (d.file || d.name) === HC); l.push([!!up, up ? 'uploaded' : `${HC}: not uploaded yet`]); if (up) l.push([api(x, 'GET /document/jobs/{id}', b => b.client === APP && b.sample === HC && b.status === 'DONE'), 'read with the status DONE']); return l; } },
+      { t: 'Very sure, and wrong', d: 'Compare the eight header values of the answer with the page. Look at the confidence of each value as well.', go: swag('GET /document/jobs/{id}'), ask: 'How many of the eight header values are wrong?', askl: 'Number', askph: 'for example 1',
+        answer: v => { const t = String(v).trim().toLowerCase(); return !docs3(HC).length ? `Upload ${HC} and wait until it is read.` : /^(4|four)$/.test(t) ? true : /^(3|three|2|two|1|one)$/.test(t) ? 'There are more. Read the words in front of each number and date on the page: whose order, whose lot, which kind of date? And what does the supplier decide at the end?' : false; },
+        why: 'Batch, purchase order, expiry date and decision. The lot is the one of the customer, the order is the one of the supplier, and the date is a retest date. Two of the wrong values have a confidence of 0.97, and a right one has 0.75. So an app cannot sort out errors by the confidence alone.' },
+      { t: 'Learning, for this client only', d: `Instant learning takes confirmed documents as examples. It is off by default. Switch on ${code('enableInstantLearning')} for the client ${m(APP)}, and for nobody else: the other departments did not ask for it.`, go: swag('POST /configuration', 'GET /configuration'), ok: () => !!app() && learning('client') && !learning('tenant') && !learning('instance'),
+        live: x => { const wide = ['tenant', 'instance'].filter(learning); return [...(app() ? [[learning('client'), `client ${APP}: ${learning('client') ? 'on' : 'off'}`]] : []), ...wide.map(s => [false, `on for the whole ${s}. Delete this setting again (DELETE /configuration, scope ${s})`]), ...(wide.length && api(x, 'POST /configuration', b => b.idle) ? [[false, 'a clientId alone changes nothing: without scope the setting counts for the tenant']] : [])]; } },
+      { t: 'Send back what is right', d: `Save the right values for ${m(HC)} (Save Ground Truth): all header fields and all rows, as the app wants them. You can take the answer of the service, correct it and send it back. Rows are replaced as a whole. Dates look like 2026-12-31, numbers like 12.5, and what the page does not say is ${code('null')}. Then read the document twice, with ${code('extractedValues')} true and false.`, go: swag('POST /document/jobs/{id}', 'GET /document/jobs/{id}'),
+        ok: x => { const d = taught(); return !!d && [true, false].every(o => api(x, 'GET /document/jobs/{id}', b => b.id === d.id && b.saved && b.original === o)); },
+        live: x => { const d = docs3(HC, z => z.truth1)[0]; if (!d) return [[false, 'no corrected values yet']]; const s = score(d, true); const l = [[s.right, `the saved values: ${fields(d, true)}`], ...s.bad.h.concat(s.bad.l).slice(0, 4).map(says)]; if (s.extra) l.push([false, 'there are more rows than on the page']);
+          return s.right ? l.concat([[true, 'extractedValues true: what the service read'], [false, 'extractedValues false: what is right']].map(([o, t]) => [api(x, 'GET /document/jobs/{id}', b => b.id === d.id && b.saved && b.original === o), t])) : l; } },
+      { t: 'Confirm, and the next one is right', d: `Confirm the document. Four weeks later Halden Creek sends the next delivery with ${sample(HC2)}. Upload and read it. You did not change a word in the schema.`, go: swag('POST /document/jobs/{id}/confirm', 'POST /document/jobs'), ok: x => docs3(HC, d => d.status === 'CONFIRMED' && score(d, true).right).length > 0 && docs3(HC2, d => score(d).right).length > 0 && api(x, 'GET /document/jobs/{id}', b => b.sample === HC2 && b.client === APP && b.status !== 'PENDING'),
+        live: () => { const a = taught() || docs3(HC)[0]; const b = docs3(HC2)[0]; return [[!!a && a.status === 'CONFIRMED', `${HC}: ${a ? a.status : 'not read yet'}`], b ? [score(b).right, `${HC2}: ${fields(b)}`] : [false, `${HC2}: not read yet`]]; } },
+      { t: 'What a confirmation does not teach', d: `Upload ${sample(BW)}: the example does not help here, because Brennwald uses another form. Descriptions work for every form, and you wrote them in D1. Bring them over with the API: create <b>version 2</b> of the schema, and version 1 stays as it is for the running app. Then read Brennwald's certificate with version 2. Everything is right.`, go: swag('POST /schemas/{schemaId}', 'GET /schemas/{schemaId}/versions/{version}', 'POST /schemas/{schemaId}/versions/{version}/fields'),
+        ok: () => { const v = ver3(1); return !!v && v.status === 'ACTIVE' && !v.header.some(f => f.desc) && docs3(BW, d => d.ver >= 2 && score(d).right).length > 0; },
+        live: () => { const s = sch3(); if (!s) return []; const v1 = ver3(1); const v = version(s); const d = docs3(BW)[0]; const n = v.header.concat(v.line).filter(f => f.desc).length; const l = []; if (!v1 || v1.status !== 'ACTIVE' || v1.header.some(f => f.desc)) l.push([false, 'version 1 has to stay active and without descriptions']);
+          l.push(v.v > 1 ? [v.status === 'ACTIVE', `version ${v.v}: ${v.status}, ${n} fields with a description, ${v.desc ? 'with' : 'without'} a text for the page`] : [false, 'there is no version 2 yet']); if (d) l.push([d.ver > 1 && score(d).right, `${BW}, read with version ${d.ver}: ${fields(d)}`]); if (d && d.ver === 1 && v.v > 1 && v.status === 'ACTIVE') l.push([false, `without ${code('schemaVersion')} an upload gets version 1`]); return l; } },
+      { t: 'The night run', d: `${link('PR_D3_FILES()', 'Put the four certificates into the dev space')}: ${code('~/projects/goods-receipt/certificates')} in ${m(L.devSpace)}. Write a program that reads all files of this folder with version 2 of the schema, and that says for each order what to do: ${m('post')} when the supplier accepted the batch and every result lies inside its specification, otherwise ${m('check')}. The answers go into ${code(REPORT)} next to the program, one line for each order. A file that can't be read must not stop the others.`, go: goD,
+        ok: () => FOUR.every(f => docs3(f, d => prog(d) && d.ver >= 2 && score(d).right).length > 0) && (report() || [[0, 1, 2]]).every(r => r[1] === r[2]),
+        live: () => { const r = report(); return FOUR.map(f => { const d = docs3(f, prog)[0]; return d ? [d.ver >= 2 && score(d).right, `${f}: read by a program with version ${d.ver}, ${fields(d)}`] : [false, `${f}: not read by a program yet`]; }).concat(r ? r.map(([o, is, want]) => [is === want, `${REPORT}, order ${o}: ${is || 'no post or check in its line'}`]) : [[false, `no file ${REPORT} in ~/projects/goods-receipt yet`]]); },
+        note: `SAP has a library for Python: ${lib}. Its usual functions for uploads have no place for a schema version. Look for the ones that take the options as they are.` },
+    ] });
+
+  PR.KD = { SCH, HEAD, LINE, FILES, WANT, TEXT, score, gaps, contract, home, store, newest, SCH2, TPL, CUST, OH, WANT2, ORD, wrong, gaps2, shown, tpl2, APP, HC, HC2, BW, FOUR, DIR, REPORT, TODO, TRUTH, PY, sch3, docs3 };
 })();

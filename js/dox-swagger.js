@@ -156,7 +156,7 @@
   let focus = null; const KEEP = ['sw-th', 'sw-oh', 'sw-ol', 'sw-in', 'sw-file', 'sw-exec', 'sw-try', 'sw-cancel', 'sw-clear', 'sw-undo'];
   const place = el => { const c = el && el.classList && KEEP.find(x => el.classList.contains(x)); if (!c) return null; const o = el.closest('.sw-op'); const t = el.closest('.sw-tag'); return JSON.stringify([c, o ? o.dataset.op : '', t ? t.dataset.tag : '', el.dataset.p || '']); };
   function html(origin) {
-    focus = place(document.activeElement);
+    focus = place(document.activeElement); SW.origin = origin;
     const h = origin.replace(/^https?:\/\//, ''); const json = `${origin}${BASE}/swagger.json`;
     return `<div class="sw"><div class="sw-info"><h2>Document Information Extraction API <span class="sw-ver">1.0</span></h2><div class="sw-bu">[ Base URL: ${esc(h + BASE)} ]</div><a class="sw-js" href="#/web?u=${encodeURIComponent(json)}">${BASE}/swagger.json</a><p>REST API of SAP Document AI, practice version. It works on the same clients, documents, schemas and templates as the basic UI.</p></div>
       <div class="sw-sch"><button type="button" class="sw-auth" id="swAuthorize" data-cb="${cb(() => { SW.dlg = true; render(); })}">Authorize ${lock(!!SW.auth)}</button></div>
@@ -193,10 +193,18 @@
   document.addEventListener('input', e => { if (e.target.classList && e.target.classList.contains('sw-in')) keep(e.target); });
   document.addEventListener('change', e => { const el = e.target; if (!el.classList) return; if (el.classList.contains('sw-in')) keep(el); if (el.classList.contains('sw-file')) { SW.files[el.dataset.op] = el.files[0] || null; render(); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && SW.dlg && $('#swDlg')) { SW.dlg = false; render(); } });
+  // the address of the page with these operations open; the first one is scrolled into view. inst: its instance, otherwise the page that was
+  // open last. The links of the practice exercises use it
+  function show(ops, inst) {
+    const l = X.keys(); const k = inst ? l.find(z => z.inst.id === inst.id) : l.find(z => z.j.tenantuiurl === SW.origin) || l.find(z => z.inst.name === PR.L.daiInst); if (!k) return '#/web';
+    ops.forEach(o => { const d = OPS.find(z => z.k === o); SW.tags[d.tag] = true; SW.open[o] = true; }); SW.to = ops[0] || ''; return '#/web?u=' + encodeURIComponent(k.j.tenantuiurl + k.j.swagger);
+  }
+  // returns the operation that has to be scrolled into view
   function after() {
     // a redraw makes new file inputs: give them the chosen file back, so they show its name like a browser does
     $$('.sw-file').forEach(el => { const f = SW.files[el.dataset.op]; if (!f || el.disabled) return; try { const dt = new DataTransfer(); dt.items.add(f); el.files = dt.files; const n = el.nextElementSibling; if (n && n.classList.contains('sw-fname')) n.textContent = ''; } catch (x) { /* the name stays next to the input */ } });
     const d = $('#swDlg'); if (d) { if (!d.contains(document.activeElement)) (d.querySelector('#swTok') || d.querySelector('#swAuthClose')).focus(); } else if (focus) { const swap = { 'sw-try': 'sw-cancel', 'sw-cancel': 'sw-try' }; const want = [focus, focus.replace(/^\["([\w-]+)"/, (m, c) => (swap[c] ? `["${swap[c]}"` : m))]; const el = $$('.sw a,.sw button,.sw input,.sw select,.sw textarea').find(x => want.includes(place(x))); if (el) el.focus({ preventScroll: true }); }
+    const to = SW.to; SW.to = ''; return to ? $$('.sw-op').find(x => x.dataset.op === to) : null;
   }
-  Object.assign(X, { SW, SAMPLES, PAGES: OPS, swagger: { html, overlay, after } });
+  Object.assign(X, { SW, SAMPLES, PAGES: OPS, swagger: { html, overlay, after, show } });
 })();

@@ -1535,10 +1535,12 @@ async function daiUpload(h, p, files) {
   await fc.setFiles(files.map(n => ({ name: n, mimeType: 'application/octet-stream', buffer: Buffer.from(n.endsWith('.exe') ? 'MZ' : '%PDF-1.4 test') }))); await h.wait(400);
 }
 // the real pages of the practice documents, as files: [name of the sample, other name of the file]
-async function daiFiles(h, p, files, type = 'custom') {
+async function daiPdfs(p, files, type = 'custom') {
   const made = await p.evaluate(async ([fs, type]) => { const out = []; for (const [n, as] of fs) { const u = new Uint8Array(await DAI.pdf(Object.assign(DAI.genDoc(type, n), { name: n })).arrayBuffer()); let s = ''; u.forEach(c => { s += String.fromCharCode(c); }); out.push([as || n, btoa(s)]); } return out; }, [files.map(f => [].concat(f)), type]);
-  const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator('#daiUpAdd').click()]);
-  await fc.setFiles(made.map(([name, b]) => ({ name, mimeType: 'application/pdf', buffer: Buffer.from(b, 'base64') }))); await h.wait(400);
+  return made.map(([name, b]) => ({ name, mimeType: 'application/pdf', buffer: Buffer.from(b, 'base64') }));
+}
+async function daiFiles(h, p, files, type) {
+  const l = await daiPdfs(p, files, type); const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.locator('#daiUpAdd').click()]); await fc.setFiles(l); await h.wait(400);
 }
 // extraction takes a few seconds: finish it now
 const daiRead = async (h, p) => { await p.evaluate(() => { DAI.store().docs.forEach(d => { if (d.status === 'PENDING') d.readyAt = 0; }); DAI.tick(); save(); render(); }); await h.wait(400); };
@@ -4184,7 +4186,7 @@ test('joule studio: other solution types (agent skill, custom data fields, appli
 });
 test('practice: challenge D1 one schema for the certificates of three suppliers (names only, descriptions, list of values, a renamed file, confirm)', async (h, p) => {
   const k = chalKit(h, p); const id = 'chal-dai-schema'; const F = ['certificate-corvane.pdf', 'certificate-halden-creek.pdf', 'certificate-brennwald.pdf'];
-  const live = async i => { await p.evaluate(([id, i]) => { PR.P.items[id].openStep = i; PR.forceDraw(); }, [id, i]); await h.wait(250); return (await p.locator(`.pr-live[data-live="${i}"]`).innerText()).replace(/\n+/g, ' | '); };
+  const live = i => k.live(id, i);
   const upload = async files => { await h.go('#/document-ai/documents/upload'); await h.wait(400); await daiSelect(p, 'daiUpType', 'Custom'); await daiSelect(p, 'daiUpSchema', 'quality_certificate_schema'); await daiFiles(h, p, files); await p.locator('#daiUpConfirm').click(); await h.wait(500); await daiRead(h, p); };
   await h.fresh('#/practice/area/docai'); await h.has("D1 · One schema reads every supplier's certificate"); await k.start(id);
   for (const f of F) { const [dl] = await Promise.all([p.waitForEvent('download'), k.link(id, 0, f)]); await h.expect(dl.suggestedFilename() === f, 'the certificate is downloaded: ' + dl.suggestedFilename()); }
@@ -4216,7 +4218,7 @@ test('practice: challenge D1 one schema for the certificates of three suppliers 
 });
 test("practice: challenge D2 template for a customer's orders (manual fields, the better sample, fixed value, detect automatically, raw value ASAP, new form)", async (h, p) => {
   const k = chalKit(h, p); const id = 'chal-dai-template'; const F = n => `larkmoor-order-${n}.pdf`; const R = 'riverbend-order-1.pdf';
-  const live = async i => { await p.evaluate(([id, i]) => { PR.P.items[id].openStep = i; PR.forceDraw(); }, [id, i]); await h.wait(250); return (await p.locator(`.pr-live[data-live="${i}"]`).innerText()).replace(/\n+/g, ' | '); };
+  const live = i => k.live(id, i);
   const upload = async (files, tpl) => { await h.go('#/document-ai/documents/upload'); await h.wait(400); await daiSelect(p, 'daiUpType', 'Purchase Order'); await daiSelect(p, 'daiUpSchema', 'customer_order_schema'); if (tpl) await daiSelect(p, 'daiUpTpl', tpl); await daiFiles(h, p, files, 'purchaseOrder'); await p.locator('#daiUpConfirm').click(); await h.wait(400); await daiRead(h, p); };
   const open = async n => { await h.go('#/document-ai/documents'); await h.wait(300); await p.locator('.dai-row', { hasText: F(n) }).first().click(); await h.wait(600); };
   // a box around one text of the page, assigned to a field
@@ -4245,6 +4247,53 @@ test("practice: challenge D2 template for a customer's orders (manual fields, th
   // corrected afterwards: the template learns it from the saved document
   await p.locator('#daiEdit').click(); await h.wait(400); await draw('4402', 'costCenter'); await draw('Dock 1', 'unloadingPoint'); await p.locator('#daiSave').click(); await h.wait(300); await h.expect(/new form: costCenter has its place \| new form: unloadingPoint has its place \| the template is DRAFT/.test(await live(9)), 'corrected sample: ' + await live(9));
   await h.go(tpl); await h.wait(3400); await p.locator('#daiTplAct').click(); await h.wait(300); await upload([F(6), F(3)], 'larkmoor_orders'); await k.done(id);
+});
+test('practice: challenge D3 certificates through the REST API (client, schema file, refusals, learning for one client, ground truth, version 2, a script with curl, a Python program)', async (h, p) => {
+  const k = chalKit(h, p), w = swagKit(h, p); const id = 'chal-dai-api'; const live = i => k.live(id, i); await h.fresh('#/practice/area/docai'); await h.has('D3 · A program reads the certificates through the API'); await k.start(id);
+  const D = await p.evaluate(() => { const K = PR.KD; return { SCH: K.SCH, APP: K.APP, HC: K.HC, HC2: K.HC2, BW: K.BW, DIR: K.DIR, PY: K.PY, truth: K.TRUTH(), text: K.TEXT.schema, contract: JSON.stringify(DAI.schemaJson(K.contract())), key: DOXAPI.keys().find(x => x.inst.name === 'doc-ai').j }; });
+  const [hc, bw] = await daiPdfs(p, [D.HC, D.BW]); const json = { name: 'quality_certificate_contract.json', mimeType: 'application/json', buffer: Buffer.from(D.contract) }; const opt = o => Object.assign({ clientId: D.APP, documentType: 'custom', schemaName: D.SCH }, o); const up = (file, o) => w.op('POST /document/jobs', { options: opt(o) }, file);
+  // the first call without a token and with one, then the client; the schema file goes to the wrong client first
+  await w.open(D.key); let r = await w.op('GET /capabilities'); await h.expect(r.code === 401 && /401: no valid token/.test(await live(0)), 'refused without a token'); await w.auth(await w.token(D.key)); r = await w.op('GET /capabilities'); await k.steps(id, '0', 'the key works');
+  r = await w.op('POST /clients', { payload: { value: [{ clientId: D.APP, clientName: 'Goods receipt' }] } }); await k.steps(id, '0,1', 'a client of its own'); r = await w.op('POST /schemas/import', { clientId: 'default', name: 'contract_copy' }, json); await h.expect(r.code === 201 && /went to another client/.test(await live(2)), 'import into the client default: ' + await live(2));
+  r = await w.op('POST /schemas/import', { clientId: D.APP, name: D.SCH }, json); const sid = r.body.id; await k.steps(id, '0,1,2', 'the schema of the app');
+  // three refusals
+  r = await up(hc); await h.expect(r.code === 400 && /not active/.test(r.body.error.message), 'version 1 is not active: ' + JSON.stringify(r)); r = await up(json); await h.expect(r.code === 415, 'type of file: ' + r.code); await k.steps(id, '0,1,2', 'one refusal is missing'); r = await up(hc, { clientId: 'goods-receipt' }); await h.expect(r.code === 422, 'unknown client: ' + r.code); await k.steps(id, '0,1,2,3', 'three refusals');
+  // the first certificate: read, but not right
+  const act = v => w.op('POST /schemas/{schemaId}/versions/{version}/activate', { schemaId: sid, version: v, clientId: D.APP }); await act('1'); const d1 = (await up(hc)).body.id; r = await w.result(d1); await h.expect(r.body.extraction.headerFields.find(f => f.name === 'purchaseOrderNumber').value === 'HC-88213', 'the order of the supplier'); await k.steps(id, '0,1,2,3,4', 'read with the status DONE');
+  await h.expect(/There are more/.test(await k.ask(id, 5, '3')) && !(await k.ask(id, 5, '4')), 'four values are wrong');
+  // instant learning for the tenant by mistake, then for the client
+  const on = { value: { enableInstantLearning: 'true' } }; await w.op('POST /configuration', { clientId: D.APP, payload: on }); { const t = await live(6); await h.expect(/on for the whole tenant/.test(t) && /a clientId alone changes nothing/.test(t), 'the setting counts for everybody: ' + t); }
+  await w.op('DELETE /configuration', { payload: { value: ['enableInstantLearning'] } }); await w.op('POST /configuration', { scope: 'client', clientId: D.APP, payload: on }); await k.steps(id, '0,1,2,3,4,5,6', 'for this client only');
+  // ground truth: a value is still wrong, then all are right; the values of the service stay readable
+  const half = JSON.parse(JSON.stringify(D.truth)); half.extraction.headerFields[3].value = 'ACM-5521'; await w.op('POST /document/jobs/{id}', { id: d1, payload: half }); await h.expect(/7 of 8 header fields and 6 of 6 rows right \| batchNumber reads ACM-5521/.test(await live(7)), 'one value is wrong: ' + await live(7)); await w.op('POST /document/jobs/{id}', { id: d1, payload: D.truth });
+  r = await w.result(d1); await h.expect(r.body.extraction.headerFields.find(f => f.name === 'batchNumber').value === 'ACM-5521', 'what the service read'); await k.steps(id, '0,1,2,3,4,5,6', 'the right values were not read yet'); r = await w.result(d1, { extractedValues: 'false' }); await h.expect(r.body.extraction.headerFields.find(f => f.name === 'batchNumber').value === '30418-B2', 'what is right'); await k.steps(id, '0,1,2,3,4,5,6,7', 'both answers read');
+  // confirmed, and the next certificate with the same form comes from a shell script
+  await w.op('POST /document/jobs/{id}/confirm', { id: d1 }); await k.link(id, 10, 'Put the four certificates'); await h.wait(500); const b = basKit(h, p, D.DIR);
+  await b.write({ 'doc-ai-key.json': JSON.stringify(D.key, null, 2), 'read.sh': `#!/bin/bash
+set -e
+get() { :; }
+`.replace('get() { :; }\n', '') + `KEY=doc-ai-key.json   # the service key
+TOKEN=$(curl -s -u "$(jq -r .uaa.clientid $KEY):$(jq -r .uaa.clientsecret $KEY)" \\
+  "$(jq -r .uaa.url $KEY)/oauth/token?grant_type=client_credentials" | jq -r .access_token)
+API="$(jq -r .url $KEY)/document-information-extraction/v1"
+ID=$(curl -s -X POST "$API/document/jobs" -H "Authorization: Bearer $TOKEN" -F "file=@$1;type=application/pdf" -F 'options=${JSON.stringify(opt())}' | jq -r .id)
+for i in {1..20}; do
+  curl -s "$API/document/jobs/$ID?extractedValues=true" -H "Authorization: Bearer $TOKEN" > answer.json
+  if [ "$(jq -r .status answer.json)" = DONE ]; then
+    break
+  fi
+  sleep 0.5
+done
+jq -r '.extraction.headerFields[] | "\\(.name): \\(.value)"' answer.json
+` });
+  let o = await b.run(1, `chmod +x read.sh\n./read.sh certificates/${D.HC2}`); await h.expect(/purchaseOrderNumber: 4500081305/.test(o) && /batchNumber: 30977-A1/.test(o), 'the script reads the next certificate: ' + o); await k.steps(id, '0,1,2,3,4,5,6,7,8', 'right without a new word in the schema');
+  // another form: version 2 with the fields of D1; without schemaVersion an upload gets version 1
+  await p.evaluate(() => PR_D3_D1()); await w.open(D.key); r = await w.op('GET /schemas', { clientId: 'default', predefined: 'false' }); const src = (await w.op('GET /schemas/{schemaId}/versions/{version}', { schemaId: r.body.schemas.find(s => s.name === D.SCH).id, version: '1', clientId: 'default' })).body; const V = { schemaId: sid, version: '2', clientId: D.APP };
+  r = await w.op('POST /schemas/{schemaId}', { schemaId: sid, clientId: D.APP }); await h.expect(r.body.version === '2', 'version 2: ' + JSON.stringify(r.body)); await w.op('POST /schemas/{schemaId}/versions/{version}/fields', Object.assign({ payload: src }, V)); await w.op('PUT /schemas/{schemaId}/versions/{version}', Object.assign({ payload: { schemaDescription: D.text } }, V)); await act('2');
+  await w.result((await up(bw)).body.id); await h.expect(/read with version 1: 6 of 8/.test(await live(9)) && /without schemaVersion an upload gets version 1/.test(await live(9)), 'the default is version 1: ' + await live(9)); await w.result((await up(bw, { schemaVersion: '2' })).body.id); await k.steps(id, '0,1,2,3,4,5,6,7,8,9', 'another form needs descriptions');
+  // the night run: a wrong verdict is named, then the program of hint 3 with SAP's library
+  await b.write({ 'receipts.csv': 'file,order,todo\na.pdf,4500081152,post\nb.pdf,4500081190,check\n', 'night_run.py': D.PY }); { const t = await live(10); await h.expect(/order 4500081152: post/.test(t) && /not read by a program yet/.test(t) && /4500081207: no post or check/.test(t), 'the report is checked line by line: ' + t); }
+  o = await b.run(1, 'pip install sap-business-document-processing\npython3 night_run.py', '', 90000); await h.expect(/certificate-corvane\.pdf \| 4500081152 \| accepted \| check \| Pot life/.test(o) && /certificate-halden-creek-2\.pdf \| 4500081305 \| accepted \| post/.test(o), 'the program judges all four: ' + o); await k.done(id);
 });
 test('practice: joule studio intent batch 4 (balance confirmations, budget variance, demand spike, supplier performance with SAP data)', async (h, p) => {
   await h.fresh('#/joule-studio/develop'); await h.wait(800); await p.evaluate(() => { JW.SPEED = 15; });
@@ -4402,6 +4451,26 @@ test('practice: CAP MCP and agents (MCP adapter, opencode, MCP inspector, @agent
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '199-bas-cap-agent-preview-aicore.png' });
   await done('cap-connect-agent-to-llm');
 });
+// the Swagger page of SAP Document AI: authorize it, run an operation with its parameters and files, wait for the result of a document
+const swagKit = (h, p) => {
+  const w = {
+    open: async key => { await h.go('#/web?u=' + encodeURIComponent(key.tenantuiurl + key.swagger)); await h.wait(500); },
+    token: key => p.evaluate(j => AIC.request({ method: 'GET', url: j.uaa.url + '/oauth/token?grant_type=client_credentials', headers: { authorization: 'Basic ' + btoa(j.uaa.clientid + ':' + j.uaa.clientsecret) }, via: 'browser' }).body.access_token, key),
+    auth: async tok => { await p.evaluate(() => { document.querySelector('.wb-body').scrollTop = 0; }); await p.locator('#swAuthorize').click(); await p.locator('#swTok').fill('Bearer ' + tok); await p.locator('#swAuthGo').click(); await h.expect(/Authorized/.test(await p.locator('#swDlg').innerText()), 'authorized'); await p.locator('#swAuthClose').click(); await h.wait(200); },
+    // the groups of operations are closed at first
+    op: async (key, vals = {}, files) => {
+      const g = p.locator('.sw-tag').filter({ has: p.locator('h3', { hasText: new RegExp('^' + ({ clients: 'Client', schemas: 'Schema', templates: 'Template' }[key.split('/')[1]] || key.split('/')[1]) + '$', 'i') }) }); const o = p.locator(`.sw-op[data-op="${key}"]`); if (!(await o.count())) { await g.locator('.sw-th').click(); await h.wait(200); } if (!(await o.locator('.sw-ob').count())) { await o.locator('.sw-oh').click(); await h.wait(250); }
+      if (await o.locator('.sw-try').count()) { await o.locator('.sw-try').click(); await h.wait(250); }
+      for (const [n, v] of Object.entries(vals)) { const el = o.locator(`.sw-in[data-p="${n}"]`); if (await el.evaluate(e => e.tagName === 'SELECT')) await el.selectOption(v); else await el.fill(typeof v === 'string' ? v : JSON.stringify(v)); await h.wait(60); }
+      if (files) { await o.locator('.sw-file').setInputFiles(files); await h.wait(300); }
+      await o.locator('.sw-exec').click(); await h.wait(500);
+      const code = await o.locator('.sw-code').textContent(); const body = await o.locator('.sw-rb').textContent(); return { code: +code, body: (() => { try { return JSON.parse(body); } catch (e) { return body; } })() };
+    },
+    // the result of a document, asked for until the job has finished
+    result: async (id, q = {}) => { let x; for (let i = 0; i < 12; i++) { x = await w.op('GET /document/jobs/{id}', Object.assign({ id, extractedValues: 'true' }, q)); if (x.body.status !== 'PENDING') break; await h.wait(500); } return x; },
+  };
+  return w;
+};
 test('practice: Document AI Swagger UI (token in the browser, extraction, instant learning, enrichment data)', async (h, p) => {
   await h.fresh('#/web'); await h.wait(500);
   let back = ''; const start = async id => { if (process.env.NOPR) return; await p.evaluate(id => PR.start(id), id); await h.wait(300); if (back) { await h.go(back); await h.wait(500); } };
@@ -4415,16 +4484,7 @@ test('practice: Document AI Swagger UI (token in the browser, extraction, instan
   await done(ID1);
   const ID2 = 'cp-aibus-dox-swagger-ui'; await start(ID2);
   await h.go('#/web'); await h.wait(300); await addr(k.tenantuiurl + k.swagger); await h.has('Document Information Extraction'); back = '#/web?u=' + encodeURIComponent(k.tenantuiurl + k.swagger);
-  await p.locator('#swAuthorize').click(); await p.locator('#swTok').fill('Bearer ' + tok); await p.locator('#swAuthGo').click(); await h.expect(/Authorized/.test(await p.locator('#swDlg').innerText()), 'authorized'); await p.locator('#swAuthClose').click(); await h.wait(200);
-  // the groups of operations are closed at first
-  const op = async (key, vals = {}, files) => { const g = p.locator('.sw-tag').filter({ has: p.locator('h3', { hasText: new RegExp('^' + ({ clients: 'Client' }[key.split('/')[1]] || key.split('/')[1]) + '$', 'i') }) }); const o = p.locator(`.sw-op[data-op="${key}"]`); if (!(await o.count())) { await g.locator('.sw-th').click(); await h.wait(200); } if (!(await o.locator('.sw-ob').count())) { await o.locator('.sw-oh').click(); await h.wait(250); }
-    if (await o.locator('.sw-try').count()) { await o.locator('.sw-try').click(); await h.wait(250); }
-    for (const [n, v] of Object.entries(vals)) { const el = o.locator(`.sw-in[data-p="${n}"]`); if (await el.evaluate(e => e.tagName === 'SELECT')) await el.selectOption(v); else await el.fill(v); await h.wait(60); }
-    if (files) { await o.locator('.sw-file').setInputFiles(files); await h.wait(300); }
-    await o.locator('.sw-exec').click(); await h.wait(500);
-    const code = await o.locator('.sw-code').textContent(); const body = await o.locator('.sw-rb').textContent(); return { code: +code, body: (() => { try { return JSON.parse(body); } catch (e) { return body; } })() }; };
-  // the result of a document, asked for until the job has finished
-  const result = async (id, q = {}) => { let x; for (let i = 0; i < 12; i++) { x = await op('GET /document/jobs/{id}', Object.assign({ id, extractedValues: 'true' }, q)); if (x.body.status !== 'PENDING') break; await h.wait(500); } return x; };
+  const { auth, op, result } = swagKit(h, p); await auth(tok);
   let r = await op('GET /capabilities'); await h.expect(r.code === 200 && r.body.extraction.headerFields.some(f => f.name === 'documentNumber' && f.supportedDocumentTypes.includes('invoice')), 'capabilities ' + JSON.stringify(r.body).slice(0, 200));
   r = await op('GET /clients', { limit: '10' }); await h.expect(r.code === 200 && r.body.payload.some(c => c.clientId === 'default'), 'clients listed');
   const newClient = async (old, c) => { r = await op('GET /clients', { limit: '10' }); r = await op('DELETE /clients', { payload: JSON.stringify({ value: [old] }) }); await h.expect(r.code === 200, 'client deleted ' + JSON.stringify(r.body));
@@ -5720,6 +5780,8 @@ const chalKit = (h, p) => {
     start: async id => { await h.go('#/practice/item/' + id); await h.btn('Start'); await h.wait(700); },
     steps: async (id, want, msg) => { await p.evaluate(() => PR.check()); await h.wait(150); const r = await k.prog(id); await h.expect(r.done.join() === want, `${msg}: ${r.done}, wanted ${want}`); },
     done: async id => { await p.evaluate(() => PR.check()); await h.wait(150); const r = await k.prog(id); await h.expect(r.st === 'done', `${id} done: ${JSON.stringify(r)}, open: ${r.st === 'done' ? '' : await prOpen(p, id)}`); },
+    // what the panel says about step i
+    live: async (id, i) => { await p.evaluate(([id, i]) => { PR.P.items[id].openStep = i; PR.forceDraw(); }, [id, i]); await h.wait(250); return (await p.locator(`.pr-live[data-live="${i}"]`).innerText()).replace(/\n+/g, ' | '); },
     // type an answer into the question of the open step (the panel shows it when the step is the current one)
     ask: async (id, i, v) => { await p.evaluate(([id, i]) => { PR.P.items[id].openStep = i; PR.forceDraw(); }, [id, i]); await h.wait(250); await p.locator(`.pr-askin[data-i="${i}"] input`).fill(v); await p.locator(`[data-pr="ask:${i}"]`).click(); await h.wait(350); return (await p.locator('.pr-askbad').count()) ? p.locator('.pr-askbad').first().innerText() : ''; },
     // choose a link in the text of a step (the notice of Prompt Management covers the panel until it is dismissed)

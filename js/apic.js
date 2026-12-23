@@ -7,7 +7,7 @@
 'use strict';
 (function () {
   const H = p => '#/api-client' + (p ? '/' + p : '');
-  const U = { tab: 'body', rtab: 'response', resp: {}, open: {}, q: '' };
+  const U = { tab: 'body', rtab: 'response', resp: {}, wait: {}, open: {}, q: '' };
   const A = () => { S.apic = S.apic || { cols: [], cur: null, runtime: {} }; return S.apic; };
   const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
   const MCOL = { GET: 'g', POST: 'p', PUT: 'u', PATCH: 'u', DELETE: 'd', OPTIONS: 'o', HEAD: 'o' };
@@ -121,9 +121,15 @@
     if (b.mode === 'file') { const fl = (b.file || []).find(x => x.selected !== false); if (fl) { q.body = fl.text || ''; if (!Object.keys(q.headers).some(k => k.toLowerCase() === 'content-type')) q.headers['Content-Type'] = fl.contentType || 'application/octet-stream'; } }
     const left = (url + J2(q.headers) + (q.body && q.body.__multipart ? J2(q.body.__multipart.map(x => x.value || '')) : (q.body || ''))).match(/\{\{\s*[\w.$-]+\s*\}\}/g);
     tl.push({ k: 'req', t: `${q.method} ${url}`, h: q.headers, b: q.body });
-    let resp;
-    if (!/^https?:\/\//.test(url)) resp = { status: 0, error: left ? `Invalid URL: ${url}. These variables have no value: ${[...new Set(left)].join(', ')}. Select an environment or set them.` : `Invalid URL: ${url}`, headers: {}, ms: 0 };
-    else resp = AIC.request({ method: q.method, url, headers: q.headers, body: q.body, via: 'api-client' });
+    const done = resp => answered(c, it, { q, url, v, tl, results, pre, bru, reqApi, test }, resp);
+    if (!/^https?:\/\//.test(url)) return done({ status: 0, error: left ? `Invalid URL: ${url}. These variables have no value: ${[...new Set(left)].join(', ')}. Select an environment or set them.` : `Invalid URL: ${url}`, headers: {}, ms: 0 });
+    const resp = AIC.request({ method: q.method, url, headers: q.headers, body: q.body, via: 'api-client' }); if (!resp || !resp.then) return done(resp);
+    // some services answer later (a file is read, a request goes through a gateway)
+    U.wait[it.uid] = true; render(); return resp.then(done, e => done({ status: 0, error: e.message, headers: {}, ms: 0 }));
+  }
+  // the answer of a request: scripts, assertions and tests, then the response pane
+  function answered(c, it, { q, url, v, tl, results, pre, bru, reqApi, test }, resp) {
+    const r = it.request; delete U.wait[it.uid];
     const body = resp.body; const status = resp.status;
     const resApi = { status, body, headers: resp.headers, getStatus: () => status, getBody: () => body, getHeader: k => (resp.headers || {})[String(k).toLowerCase()], getHeaders: () => resp.headers, getResponseTime: () => resp.ms, responseTime: resp.ms };
     const post = runScript(r.script && r.script.res, { bru, req: reqApi, res: resApi, test });
@@ -134,12 +140,24 @@
       results.push({ name: `assert: ${a.name} ${a.value}`, ok: !!ok, err: ok ? '' : `got ${JSON.stringify(got)}` }); });
     const tst = runScript(r.tests, { bru, req: reqApi, res: resApi, test });
     tl.push({ k: 'res', t: status ? `${status} ${STXT[status] || ''}` : 'Error', h: resp.headers, b: resp.error || body });
-    U.resp[it.uid] = { status, body, headers: resp.headers, ms: resp.ms, error: resp.error, size: typeof body === 'string' ? body.length : JSON.stringify(body || '').length, tl, results, logs: [...pre.logs, ...post.logs, ...tst.logs], at: Date.now() };
+    U.resp[it.uid] = { status, body, headers: resp.headers, ms: resp.ms, error: resp.error, size: typeof body === 'string' || isBin(body) ? body.length : JSON.stringify(body || '').length, tl, results, logs: [...pre.logs, ...post.logs, ...tst.logs], at: Date.now() };
     save();
-    if (window.PR) PR.emit('apic-send', { col: c.name, name: it.name, method: q.method, url, status, rg: q.headers['AI-Resource-Group'] || q.headers['ai-resource-group'] || '', body: (q.body && q.body.__multipart ? JSON.stringify(q.body.__multipart.map(x => x.file ? { name: x.name, file: x.file.name } : x)) : String(q.body || '')).slice(0, 3000), out: typeof body === 'object' ? JSON.stringify(body).slice(0, 3000) : String(body || '').slice(0, 1000), env: (envOf(c) || {}).name || '' });
+    if (window.PR) PR.emit('apic-send', { col: c.name, name: it.name, method: q.method, url, status, rg: q.headers['AI-Resource-Group'] || q.headers['ai-resource-group'] || '', body: (q.body && q.body.__multipart ? JSON.stringify(q.body.__multipart.map(x => x.file ? { name: x.name, file: x.file.name } : x)) : String(q.body || '')).slice(0, 3000), out: isBin(body) ? '' : typeof body === 'object' ? JSON.stringify(body).slice(0, 3000) : String(body || '').slice(0, 1000), env: (envOf(c) || {}).name || '' });
     render();
   }
-  const STXT = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 412: 'Precondition Failed', 413: 'Payload Too Large', 500: 'Internal Server Error', 503: 'Service Unavailable' };
+  const STXT = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 412: 'Precondition Failed', 413: 'Payload Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Entity', 429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout' };
+  // a file in the answer (PDF, picture, ZIP file)
+  const isBin = b => b instanceof Uint8Array;
+  const mimeOf = resp => String((resp.headers || {})['content-type'] || 'application/octet-stream').split(';')[0];
+  const sizeOf = n => n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB';
+  function saveFile(resp) {
+    const type = mimeOf(resp); const name = (/filename="?([^";]+)/.exec((resp.headers || {})['content-disposition'] || '') || [])[1] || 'response.' + ({ 'application/json': 'json', 'application/pdf': 'pdf', 'image/png': 'png', 'application/zip': 'zip', 'text/html': 'html', 'text/csv': 'csv' }[type] || 'txt');
+    DAI.download(name, isBin(resp.body) ? new Blob([resp.body], { type }) : typeof resp.body === 'string' ? resp.body : J2(resp.body), type);
+  }
+  function fileView(resp) {
+    const type = mimeOf(resp); if (/^image\//.test(type) && !resp.src) resp.src = URL.createObjectURL(new Blob([resp.body], { type }));
+    return `<div class="ap-bin">${resp.src ? `<img src="${resp.src}" alt="The picture in the response">` : `<ui5-icon name="${/pdf/.test(type) ? 'pdf-attachment' : /zip/.test(type) ? 'attachment-zip-file' : 'document'}"></ui5-icon>`}<p>${esc(type)}, ${sizeOf(resp.body.length)}</p><ui5-button icon="download" id="apSaveBin" data-cb="${cb(() => saveFile(resp))}">Save to File</ui5-button></div>`;
+  }
 
   /* ---------- environments dialog ---------- */
   function envDlg(c) {
@@ -274,18 +292,18 @@
     if (tab === 'tests') body = `<textarea id="apTests" class="ap-code" spellcheck="false" placeholder="test('status is 200', () => { expect(res.getStatus()).to.equal(200); });">${esc(r.tests || '')}</textarea>`;
     if (tab === 'docs') body = `<textarea id="apDocs" class="ap-code sm" placeholder="Notes about this request (Markdown)">${esc(r.docs || '')}</textarea>`;
     const st = resp ? resp.status : null;
-    const rbody = !resp ? '<div class="ap-ph"><ui5-icon name="paper-plane"></ui5-icon><p>Send the request to see the response.</p><p class="small muted">Ctrl+Enter sends.</p></div>'
+    const rbody = U.wait[it.uid] ? '<div class="ap-ph"><ui5-busy-indicator active></ui5-busy-indicator><p>Waiting for the response…</p></div>' : !resp ? '<div class="ap-ph"><ui5-icon name="paper-plane"></ui5-icon><p>Send the request to see the response.</p><p class="small muted">Ctrl+Enter sends.</p></div>'
       : U.rtab === 'headers' ? `<table class="ap-kv ro"><tbody>${Object.entries(resp.headers || {}).map(([k, x]) => `<tr><td class="mono">${esc(k)}</td><td class="mono">${esc(x)}</td></tr>`).join('')}</tbody></table>`
-      : U.rtab === 'timeline' ? resp.tl.map(x => `<div class="ap-tl"><b>${x.k === 'req' ? '→' : '←'} ${esc(x.t)}</b><pre class="ap-pre">${esc(Object.entries(x.h || {}).map(([k, y]) => `${k}: ${/authorization/i.test(k) ? String(y).slice(0, 24) + '…' : y}`).join('\n'))}${x.b ? '\n\n' + esc(typeof x.b === 'string' ? x.b : J2(x.b)) : ''}</pre></div>`).join('')
+      : U.rtab === 'timeline' ? resp.tl.map(x => `<div class="ap-tl"><b>${x.k === 'req' ? '→' : '←'} ${esc(x.t)}</b><pre class="ap-pre">${esc(Object.entries(x.h || {}).map(([k, y]) => `${k}: ${/authorization/i.test(k) ? String(y).slice(0, 24) + '…' : y}`).join('\n'))}${x.b ? '\n\n' + esc(typeof x.b === 'string' ? x.b : isBin(x.b) ? `(file, ${sizeOf(x.b.length)})` : J2(x.b)) : ''}</pre></div>`).join('')
       : U.rtab === 'tests' ? (resp.results.map(t => `<div class="ap-test ${t.ok ? 'ok' : 'no'}">${t.ok ? '✔' : '✘'} ${esc(t.name)}${t.err ? ` <span class="muted">${esc(t.err)}</span>` : ''}</div>`).join('') || '<p class="muted">No tests or assertions.</p>') + (resp.logs.length ? `<h4>Console</h4><pre class="ap-pre">${esc(resp.logs.join('\n'))}</pre>` : '')
-      : resp.error ? `<div class="ap-err"><b>Error invoking remote method 'send-http-request'</b><pre class="ap-pre">${esc(resp.error)}</pre></div>` : `<pre class="ap-pre ap-json" id="apResp">${esc(typeof resp.body === 'string' ? resp.body || '(empty body)' : J2(resp.body))}</pre>`;
+      : resp.error ? `<div class="ap-err"><b>Error invoking remote method 'send-http-request'</b><pre class="ap-pre">${esc(resp.error)}</pre></div>` : isBin(resp.body) ? fileView(resp) : `<pre class="ap-pre ap-json" id="apResp">${esc(typeof resp.body === 'string' ? resp.body || '(empty body)' : J2(resp.body))}</pre>`;
     const left = (r.url.match(/\{\{\s*([\w.$-]+)\s*\}\}/g) || []).map(x => x.replace(/[{}\s]/g, '')).filter(k => v[k] == null);
     return `<section class="ap-main"><div class="ap-top"><span class="ap-crumb">${esc(c.name)} › ${esc(it.name)}</span><span class="grow"></span>
         <select id="apEnv" title="Environment">${['<option value="">No Environment</option>', ...c.envs.map(e => `<option value="${e.uid}" ${c.env === e.uid ? 'selected' : ''}>${esc(e.name)}</option>`)].join('')}</select><ui5-button id="apEnvCfg" design="Transparent" icon="settings" tooltip="Configure environments" data-cb="${cb(() => envDlg(c))}"></ui5-button></div>
       <div class="ap-urlbar"><select id="apMethod" class="ap-m-${MCOL[r.method] || 'o'}">${METHODS.map(m => `<option ${r.method === m ? 'selected' : ''}>${m}</option>`).join('')}</select><input id="apUrl" class="mono" value="${esc(r.url)}" spellcheck="false" placeholder="Enter URL or paste a curl request"><ui5-button id="apSend" design="Emphasized" icon="paper-plane" data-cb="${cb(() => send(c, it))}">Send</ui5-button></div>
       ${left.length ? `<div class="ap-warn">Variables without a value: ${left.map(k => `<span class="mono">${esc(k)}</span>`).join(', ')}. ${c.envs.length ? (c.env ? 'Set them in the environment.' : 'Select an environment.') : 'Create an environment (gear icon).'}</div>` : ''}
       <div class="ap-split"><div class="ap-reqp"><div class="ap-tabs">${TABS.map(([k, l, n]) => `<a class="${tab === k ? 'on' : ''}" data-cb="${cb(() => { U.tab = k; render(); })}">${l}${n ? `<sup>${n}</sup>` : ''}</a>`).join('')}</div><div class="ap-tb">${body}</div></div>
-        <div class="ap-resp"><div class="ap-rhead">${resp ? `<span class="ap-st ${st >= 200 && st < 300 ? 'ok' : 'no'}">${st ? `${st} ${STXT[st] || ''}` : 'Error'}</span><span class="muted small">${resp.ms} ms · ${resp.size < 1024 ? resp.size + ' B' : (resp.size / 1024).toFixed(1) + ' KB'}</span>` : '<span class="muted">Response</span>'}<span class="grow"></span>
+        <div class="ap-resp"><div class="ap-rhead">${resp ? `<span class="ap-st ${st >= 200 && st < 300 ? 'ok' : 'no'}">${st ? `${st} ${STXT[st] || ''}` : 'Error'}</span><span class="muted small">${resp.ms} ms · ${sizeOf(resp.size)}</span>${resp.error ? '' : `<ui5-button id="apSave" design="Transparent" icon="download" tooltip="Save response to file" data-cb="${cb(() => saveFile(resp))}"></ui5-button>`}` : '<span class="muted">Response</span>'}<span class="grow"></span>
           <div class="ap-tabs sm">${[['response', 'Response'], ['headers', 'Headers'], ['timeline', 'Timeline'], ['tests', `Tests${resp && resp.results.length ? ` ${resp.results.filter(x => x.ok).length}/${resp.results.length}` : ''}`]].map(([k, l]) => `<a class="${U.rtab === k ? 'on' : ''}" data-cb="${cb(() => { U.rtab = k; render(); })}">${l}</a>`).join('')}</div></div><div class="ap-rb">${rbody}</div></div></div></section>`;
   }
   function page(ctx) {

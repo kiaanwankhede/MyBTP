@@ -53,7 +53,7 @@
       <div class="wb-bar"><ui5-button design="Transparent" icon="nav-back" data-cb="${cb(() => history.back())}"></ui5-button><ui5-button design="Transparent" icon="refresh" id="wbReload" data-cb="${cb(() => { delete VIEW[url]; render(); })}"></ui5-button>
       <input id="wbAddr" class="wb-addr" value="${esc(url)}" placeholder="Search or type a URL" spellcheck="false"><ui5-button design="Transparent" icon="navigation-right-arrow" id="wbGo" data-cb="${cb(() => nav($('#wbAddr').value))}"></ui5-button></div>
       <div class="wb-view"><div class="wb-body">${body}</div>${swag ? X.swagger.overlay() : ''}</div></div>`,
-      after: () => { const a = $('#wbAddr'); if (a) a.onkeydown = e => { if (e.key === 'Enter') nav(a.value); }; if (swag) X.swagger.after(); const b = $('.wb-body'); if (b && top) b.scrollTop = top; } };
+      after: () => { const a = $('#wbAddr'); if (a) a.onkeydown = e => { if (e.key === 'Enter') nav(a.value); }; const to = swag && X.swagger.after(); const b = $('.wb-body'); if (to) to.scrollIntoView({ block: 'start' }); else if (b && top) b.scrollTop = top; } };
   }
   Products.web = { title: 'Web Browser', homeHash: '#/web', page };
   if (typeof SWITCH !== 'undefined') SWITCH.splice(SWITCH.length - 2, 0, { t: 'Web Browser', s: 'Token URLs, Swagger UI', i: 'internet-browser', h: '#/web' });

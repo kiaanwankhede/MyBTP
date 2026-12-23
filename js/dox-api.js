@@ -211,6 +211,7 @@
     if (!/^[^.].*\.[a-z0-9]+$/i.test(file.name)) throw fail(400, `The file name "${file.name}" is not valid: it needs a name and an extension.`);
     const client = clientIn(c, o.clientId); const ext = /\.([a-z0-9]+)$/i.exec(file.name)[1].toLowerCase();
     if (file.size > 52428800) throw fail(413, 'The file is larger than 50 MB.');
+    const all = [...new Set(['custom', 'paymentAdvice'].flatMap(t => fileTypes(t, c.inst.plan)))].sort(); if (!all.includes(ext)) throw fail(415, `Files of the type .${ext} are not supported. Supported: ${all.map(x => '.' + x).join(', ')}`);
     return at(c, client, () => {
       const how = want(c, o); const may = fileTypes(how.type, c.inst.plan); if (!may.includes(ext)) throw fail(415, `Files of the type .${ext} are not supported for ${how.type}. Supported: ${may.map(x => '.' + x).join(', ')}`);
       if (!file.size) throw fail(422, `The file ${file.name} is empty.`);
@@ -218,7 +219,7 @@
       return chain(file.latin(), t => {
         if (ext === 'pdf' && !t.slice(0, 1024).includes('%PDF')) throw fail(422, `The file ${file.name} cannot be read: its content is not a PDF.`);
         const d = at(c, client, () => DAI.newDoc(Object.assign({ name: file.name, sample: DAI.markOf(t) || file.name, size: file.size }, how)));
-        Object.assign(d, { opts: o }, how.free ? { free: 1 } : {}, how.more ? { more: how.more } : {}); save();
+        Object.assign(d, { opts: o, via: c.req.via || 'api' }, how.free ? { free: 1 } : {}, how.more ? { more: how.more } : {}); save();
         Object.assign(c.ev, { id: d.id, sample: d.file || d.name, type: d.type, schema: how.free ? '' : DAI.at(c.inst.id, client, () => DAI.schema(d.schema)).name, version: d.ver, template: d.tpl, enrich: o.enrichment || null, fields: how.free ? how.count : 0 });
         return ok(201, { id: d.id, status: 'PENDING', processedTime: stamp(d.created) });
       });
@@ -246,7 +247,7 @@
   op('GET', '/document/jobs', c => { if (c.q.clientId) clientIn(c, c.q.clientId); return ok(200, { results: stores(c).filter(x => !c.q.clientId || x.client === c.q.clientId).flatMap(x => x.s.docs.map(d => row(d, x.client))) }); });
   op('GET', '/document/jobs/{id}', c => {
     const { d, client } = find(c, c.p.id); const o = { original: yes(c.q.extractedValues), nulls: yes(c.q.returnNullValues) }; const r = at(c, client, () => result(d, client, o));
-    Object.assign(c.ev, { status: r.status, extracted: !!(r.extraction && r.extraction.headerFields.length), enrich: r.enrichment || null, original: o.original, nulls: o.nulls, schema: r.schemaName || '', version: d.ver }); return ok(200, r);
+    Object.assign(c.ev, { status: r.status, extracted: !!(r.extraction && r.extraction.headerFields.length), enrich: r.enrichment || null, original: o.original, nulls: o.nulls, saved: !!d.truth1, schema: r.schemaName || '', version: d.ver }); return ok(200, r);
   });
   // the values that a person or another system knows to be right. Fields that are not sent keep their values, line items are replaced as a whole
   op('POST', '/document/jobs/{id}', c => {
