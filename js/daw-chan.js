@@ -190,7 +190,9 @@
         ${h.map(x => c.dir === 'Inbound' ? `<tr><td>${fmtD(x.at)}</td><td>${x.ok ? '<span class="daw-st ok">Success</span>' : '<span class="daw-st err">Error</span>'}</td><td>${x.mails}</td><td>${(x.docs || []).map(id => { const d = DAW.doc(id); return d ? `<a href="${H('documents', d.id)}">${esc(d.name)}</a>` : ''; }).join('<br>') || (x.execs || []).map(id => `<a href="${H('workflows', 'executions', id)}">Execution ${esc(id.slice(-6))}</a>`).join('<br>') || '0'}</td><td>${esc(x.msg || '')}</td></tr>`
           : `<tr><td>${fmtD(x.at)}</td><td>${esc(x.ev)}</td><td>${DAW.doc(x.doc) ? `<a href="${H('documents', x.doc)}">${esc(DAW.doc(x.doc).name)}</a>` : esc(x.docName || '')}</td><td>${x.code >= 200 && x.code < 300 ? '<span class="daw-st ok">Delivered</span>' : '<span class="daw-st err">Failed</span>'}</td><td>${x.code || ''} ${esc(x.msg || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="daw-nodata">No executions yet</td></tr>'}</tbody></table></div></section>`;
     }
-    const sim = c.dir === 'Inbound' && c.status === 'Active' ? learn(`An active inbound channel fetches up to 100 unread mails from <b>${esc(c.folder)}</b> every ${c.interval} minutes. For learning you can send a made-up email to the folder now: <a id="dawChSim" data-cb="${cb(() => simulateMail(c))}">send a test email with an invoice attached</a>.`, 'guess') : '';
+    const mine = APMAIL.of(c); const wait = APMAIL.unread();
+    const sim = mine ? learn(`${c.status === 'Active' ? `An active inbound channel fetches up to 100 unread mails from <b>${esc(c.folder)}</b> every ${c.interval} minutes and marks them as read.` : 'The first fetch starts a few seconds after the activation.'} Unread now: <b id="dawChUnread">${wait}</b>. ${c.status === 'Active' && wait ? `Here you need not wait: <a id="dawChFetch" data-cb="${cb(() => { fetchRun(c, APMAIL.take()); commit('Mails fetched'); })}">fetch them now</a> or ` : ''}<a id="dawChBox" data-cb="${cb(() => APMAIL.open())}">open the mailbox</a>.`, 'guess')
+      : c.dir === 'Inbound' && c.status === 'Active' ? learn(`An active inbound channel fetches up to 100 unread mails from <b>${esc(c.folder)}</b> every ${c.interval} minutes. For learning you can send a made-up email to the folder now: <a id="dawChSim" data-cb="${cb(() => simulateMail(c))}">send a test email with an invoice attached</a>.`, 'guess') : '';
     return { title: c.name, html: `<div class="daw-obj"><div class="daw-oh"><div class="daw-ohr"><div class="daw-oht"><div class="daw-crumb"><a href="${H('channels')}">Channels</a> /</div><h1>${esc(c.name)} ${prot}</h1></div><div class="daw-oha">${acts.join('')}</div></div>
       <div class="daw-ohb"><div class="daw-ohk">${kv('Direction', c.dir)}${kv('Channel Type', c.type)}</div><div class="daw-ohk">${kv('Destination', esc(c.dest))}${kv(c.dir === 'Inbound' ? 'Email ID' : 'URL', esc(c.dir === 'Inbound' ? c.email : c.url))}</div><div class="daw-ohs"><div class="lbl">Status</div><div class="big">${stHtml(c)}</div></div>${lock ? `<div class="daw-ohs"><div class="lbl">Protection</div><div class="big">${I('locked')} Protected</div></div>` : ''}</div></div>
       <ui5-tabcontainer id="dawChTabs" class="daw-tabs" collapsed fixed>${tabs.map(([k, l]) => `<ui5-tab text="${l}" data-k="${k}" ${st === k ? 'selected' : ''}></ui5-tab>`).join('')}</ui5-tabcontainer>${sim}${body}</div>`,
@@ -217,21 +219,22 @@
       } else {
         c.targets.forEach(k => { const [sid, vv] = k.split('|'); const s = DAW.schema(sid); if (!s) return;
           const files = c.parts === 'One File' ? parts(m).map(f => Object.assign(f, { kind: 'body' })) : parts(m);
-          files.forEach(f => { const type = f.kind === 'att' ? s.doc : s.doc; const d = DAW.newDoc({ name: f.name, type, schema: s.id, ver: +vv, size: 40000, input: ((c.inputs || {})[k]) || {}, kind: type, channel: c.id, by: c.name + ' (channel)' }); run.docs.push(d.id); }); });
+          files.forEach(f => { const type = f.kind === 'att' ? s.doc : s.doc; const d = DAW.newDoc({ name: f.name, type, schema: s.id, ver: +vv, size: 40000, input: ((c.inputs || {})[k]) || {}, kind: type, channel: c.id, by: c.name + ' (channel)', page: f.kind === 'body' ? DAI.mailPage(m, c.email) : null, wait: run.docs.length * 700 }); run.docs.push(d.id); }); });
       }
     });
     if (!c.targets.length) { run.ok = false; run.msg = 'No target'; }
     run.msg = run.msg || (c.target === 'Workflow' ? `${run.execs.length} workflow execution(s) started` : `${run.docs.length} document(s) uploaded`);
     c.hist = c.hist || []; c.hist.unshift(run); c.lastFetch = Date.now(); if (c.hist.length > 200) c.hist.length = 200;
   }
-  // an active inbound channel fetches at its interval; the first fetch comes a few seconds after activation (one test email, for learning)
+  // an active inbound channel fetches at its interval; the first fetch comes a few seconds after activation: the unread mails of the practice mailbox
+  // (js/dai-invoices.js), or one test email for any other address
   const prevTick = DAW.tickMore;
   DAW.tickMore = () => {
     let ch = prevTick ? prevTick() : false; const w = DAW.ws();
     w.channels.forEach(c => {
       if (c.dir !== 'Inbound' || c.status !== 'Active') return;
       if (c.tokenExp && Date.parse(c.tokenExp) < Date.now()) { c.status = 'Inactive'; c.hist.unshift({ at: now(), ok: false, mails: 0, msg: 'The refresh token expired. Choose Activate and authenticate again.' }); ch = true; return; }
-      if (Date.now() - (c.lastFetch || 0) >= c.interval * 60000) { if (!c.firstDone) { c.firstDone = true; simulateMail(c, true); } else fetchRun(c, []); ch = true; }
+      if (Date.now() - (c.lastFetch || 0) >= c.interval * 60000) { if (APMAIL.of(c)) fetchRun(c, APMAIL.take()); else if (!c.firstDone) { c.firstDone = true; simulateMail(c, true); } else fetchRun(c, []); ch = true; }
     });
     return ch;
   };

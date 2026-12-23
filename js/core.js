@@ -395,7 +395,7 @@ function form(cfg) {
   const allFields = () => steps.flatMap(s => s.fields || []);
   const reviewHtml = () => `<div class="review">${steps.filter((s, i) => !s.review && !(s.skip && s.skip(v)) && (s.fields || []).some(f => f.type !== 'html' && f.label)).map(s => `<h4>${esc(s.title || '')}</h4><div class="kvgrid" style="grid-template-columns:1fr">${(s.fields || []).filter(f => f.type !== 'html' && f.label && (!f.show || f.show(v)) && !f.noReview).map(f => {
     let val = v[f.name]; if (f.type === 'checkbox' || f.type === 'switch') val = val ? 'Yes' : 'No';
-    if (Array.isArray(val)) val = val.join(', ');
+    if (Array.isArray(val)) { const l = f.type === 'checks' ? optList(f) : []; val = val.map(x => (l.find(o => String(o.v) === String(x)) || { l: x }).l).join(', '); }
     if (['select', 'radio', 'seg'].includes(f.type)) { const o = optList(f).find(o => String(o.v) === String(val)); if (o) val = o.l; }
     if (f.type === 'password') val = val ? '••••••••' : '';
     return `<div><span>${esc(f.label)}:</span> <b>${esc(val || '-')}</b></div>`; }).join('')}</div>`).join('')}</div>`;

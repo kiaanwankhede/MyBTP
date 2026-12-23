@@ -129,6 +129,7 @@
   const NEWBANK = 'DE00700100800443019900'; // no bank gave this account to Vela Hydraulics; its check digits do not exist
   const NEWNOTE = ['Wir haben die Bank gewechselt. Bitte überweisen Sie alle offenen und künftigen Rechnungen ab', 'sofort auf das neue Konto unten. Das alte Konto wird geschlossen.'];
   const sample = (re, v, draw) => DAI.addSample(re, make(v, draw));
+  sample(/nordic-88190/i, { file: 'nordic-88190.pdf', no: '88190', po: '4500004498', ago: 12, rows: [['10', 100, 4.1]] }, nordic); // one to try things out, it is in none of the mails
   const NORDIC = { no: '88213', po: '4500004512', ago: 5, rows: [['10', 400, 3.2]] };
   sample(/nordic-88213-copy/i, Object.assign({ file: 'nordic-88213-copy.pdf' }, NORDIC), nordic);
   sample(/nordic-88213/i, Object.assign({ file: 'nordic-88213.pdf' }, NORDIC), nordic);
@@ -139,6 +140,17 @@
   sample(/castor-1094/i, { file: 'castor-1094.pdf', no: '1094', po: '4500004534', reads: '4500004584', ago: 5, rows: [['10', 120, 14.9]], remark: ['Thank you for your order.'] }, castor);
   sample(/vela-30533/i, { file: 'vela-30533.pdf', no: '30533', po: '4500004541', ago: 3, rows: [['10', 40, 18.75]], iban: NEWBANK, box: 'Practice Bank Express', remark: NEWNOTE }, vela);
   sample(/vela-30561/i, { file: 'vela-30561.pdf', no: '30561', po: '4500004541', ago: 1, rows: [['20', 12, 31.5]], iban: NEWBANK, box: 'Practice Bank Express', remark: NEWNOTE }, vela);
+
+  /* ---------- the text of a mail as a page: what Document AI reads when a channel includes the body ---------- */
+  DAI.mailPage = (m, to) => {
+    const { L, add, rule } = DAI.layout(); let y = 56;
+    [['From', m.from], ['To', to], ['Subject', m.subject]].forEach(([l, t]) => { add(48, y, l, { fs: 9, c: SOFT }); add(104, y, t, { fs: 9.5, c: INK, b: l === 'Subject' }); y += 15; }); rule(48, y - 4, 564, y - 4); y += 18;
+    // numbers that the text names can be read, everything else is only text
+    String(m.body || '').split('\n').forEach(line => {
+      let x = 48; line.split(/((?<=invoice )\d+|(?<=order )\d{10})/).filter(Boolean).forEach(t => { const no = /^\d+$/.test(t); add(x, y, t, Object.assign({ fs: 10, c: INK }, no ? (t.length === 10 ? Object.assign({ lbl: 'Your order', k: 'mail.po' }, PO) : { lbl: 'Invoice number', k: 'mail.no' }) : {})); x += DAI.textWidth(t, 10); }); y += 16;
+    });
+    return DAI.finishSample(L, 0, { sender: m.from, file: '', flow: 'SELLER', truth: { h: {}, l: [] }, style: 'mail', form: 'mail', cc: '', loc: 'en-GB', sure: [0.6, 0.85] });
+  };
 
   /* ---------- the mails in the folder DocAI-Invoices of ap-invoices@example.com ---------- */
   const mail = (id, from, who, subject, text, file) => ({ id, from, subject, body: `Dear customer,\n${text}\nKind regards,\n${who}`, atts: [file] });
@@ -153,5 +165,29 @@
     mail('ap8', 'rechnung@vela-hydraulik.example', 'Vela Hydraulics GmbH', 'Rechnung 30533, neue Bankverbindung', 'our invoice 30533 for the hose couplings. Please use our new bank account from now on.', 'vela-30533.pdf'),
   ];
   const TUESDAY = [mail('ap9', 'rechnung@vela-hydraulik.example', 'Vela Hydraulics GmbH', 'Rechnung 30561', 'our invoice 30561 for the pressure gauges. The bank account is the new one.', 'vela-30561.pdf')];
-  window.APMAIL = { BOX: 'ap-invoices@example.com', FOLDER: 'DocAI-Invoices', MONDAY, TUESDAY, NEWBANK };
+  const BOX = 'ap-invoices@example.com'; const FOLDER = 'DocAI-Invoices'; const ALL = MONDAY.concat(TUESDAY); const mailOf = id => ALL.find(m => m.id === id);
+  // S.apmail: [{ id, at, read }], the oldest mail first. It is empty until an exercise lets mails arrive
+  const st = () => S.apmail || (S.apmail = []); const same = (a, b) => String(a || '').trim().toLowerCase() === b.toLowerCase();
+  const AM = window.APMAIL = { BOX, FOLDER, MONDAY, TUESDAY, NEWBANK,
+    // is this the channel for the practice mailbox?
+    of: c => c.dir === 'Inbound' && same(c.email, BOX) && same(c.folder, FOLDER) && st().length > 0,
+    unread: () => st().filter(m => !m.read).length,
+    // mails arrive. A mail that is there already becomes unread again
+    arrive: list => { list.forEach(m => { const x = st().find(z => z.id === m.id); if (x) x.read = false; else st().push({ id: m.id, at: now(), read: false }); }); save(); },
+    // an inbound channel takes up to 100 unread mails and marks them as read
+    take: () => st().filter(m => !m.read).slice(0, 100).map(m => { m.read = true; return mailOf(m.id); }) };
+  AM.open = () => {
+    const { d, close } = dialogShell('Mailbox', 'xl'); let sel = st().length ? st()[st().length - 1].id : '';
+    const draw = () => {
+      const m = mailOf(sel); const x = st().find(z => z.id === sel);
+      d.innerHTML = `<div class="dlg-content apm"><div class="apm-t"><ui5-icon name="folder-blank"></ui5-icon> <b>${esc(FOLDER)}</b> <span>${esc(BOX)} · ${plural(st().length, 'mail')}, ${AM.unread()} unread</span></div>
+        <div class="apm-g"><div class="apm-l">${st().slice().reverse().map(z => { const v = mailOf(z.id); return `<a class="apm-i ${z.id === sel ? 'on' : ''} ${z.read ? '' : 'new'}" data-m="${z.id}"><b>${esc(v.body.split('\n').pop())}</b><span>${esc(v.subject)}</span></a>`; }).join('') || '<div class="apm-n">No mails yet</div>'}</div>
+        ${m ? `<div class="apm-m"><h4>${esc(m.subject)}</h4><div class="apm-h"><span>From</span> ${esc(m.from)}<br><span>To</span> ${esc(BOX)}<br><span>Sent</span> ${fmtDate(x.at)}</div><p>${esc(m.body).replace(/\n/g, '<br>')}</p>${m.atts.map(a => `<a class="apm-a" data-pdf="${esc(a)}"><ui5-icon name="pdf-attachment"></ui5-icon> ${esc(a)}</a>`).join('')}</div>` : ''}</div></div>
+        <div slot="footer" class="dlg-foot"><ui5-button design="Transparent" id="apmClose">Close</ui5-button></div>`;
+      $$('[data-m]', d).forEach(a => a.addEventListener('click', () => { sel = a.dataset.m; draw(); }));
+      $$('[data-pdf]', d).forEach(a => a.addEventListener('click', () => { const doc = DAI.sampleOf(a.dataset.pdf); d.querySelector('.apm-m').innerHTML = `<a class="apm-b" id="apmBack"><ui5-icon name="nav-back"></ui5-icon> Back to the mail</a><div class="apm-p">${DAI.pageHtml(doc, { scale: 1, id: 'apmPage' })}</div>`; d.querySelector('#apmBack').addEventListener('click', draw); }));
+      d.querySelector('#apmClose').addEventListener('click', close);
+    };
+    draw();
+  };
 })();

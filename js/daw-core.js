@@ -153,8 +153,8 @@
 
   /* ---------- documents ---------- */
   DAW.newDoc = o => {
-    const w = DAW.ws(); const g = DAI.genDoc(DAW.genType(o.type), o.name);
-    const d = Object.assign({ id: guid(), name: o.name, type: o.type, schema: o.schema, ver: o.ver, by: o.by || DAW.me(), created: now(), changed: now(), status: 'open', t0: Date.now(), fail: !!o.fail, input: o.input || {}, channel: o.channel || '', exec: o.exec || '', ai: !!o.ai, log: [], msgs: [], runs: 0, size: o.size || 0, file: o.file || '' }, g);
+    const w = DAW.ws(); const g = o.page || DAI.genDoc(DAW.genType(o.type), o.name); // o.page: a page that was drawn already, such as the text of a mail
+    const d = Object.assign({ id: guid(), name: o.name, type: o.type, schema: o.schema, ver: o.ver, by: o.by || DAW.me(), created: now(), changed: now(), status: 'open', t0: Date.now() + (o.wait || 0), fail: !!o.fail, input: o.input || {}, channel: o.channel || '', exec: o.exec || '', ai: !!o.ai, log: [], msgs: [], runs: 0, size: o.size || 0, file: o.file || '' }, g);
     d.docKind = o.kind || o.type; w.docs.unshift(d); return d;
   };
   const addLog = (d, type, path, nv, ov, by) => d.log.unshift({ at: now(), by: by || DAW.me(), type, path, nv: nv == null ? '' : String(nv), ov: ov == null ? '' : String(ov) });
@@ -179,7 +179,8 @@
   DAW.finishExtraction = finishExtraction;
   DAW.tick = () => {
     if (!S.dai) return false; let ch = false;
-    Object.values(S.dai.data).forEach(st => (st.ws ? st.ws.docs : []).forEach(d => {
+    // the oldest document first
+    Object.values(S.dai.data).forEach(st => (st.ws ? st.ws.docs : []).slice().reverse().forEach(d => {
       const age = Date.now() - (d.t0 || 0);
       if (d.status === 'open' && age > 1200) { d.status = 'inProgress'; ch = true; if (DAW.notify) DAW.notify(d); }
       else if (d.status === 'inProgress' && d.flowAt) { if (!d.extWait && Date.now() > d.flowAt) { d.status = d.flowVal ? 'readyForPosting' : 'confirmed'; delete d.flowAt; delete d.flowVal; d.changed = now(); ch = true; if (DAW.notify) DAW.notify(d); } }

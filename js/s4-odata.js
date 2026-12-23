@@ -29,6 +29,7 @@
   const TAX = { V1: 19, V0: 0 };
   // purchase order: supplier, ordered (days ago), items [item, text, material, quantity, price]
   const ORDERS = [
+    ['4500004498', '10300022', 47, [['10', 'Ball bearing 6205', 'BB-6205', 100, 4.1]]],
     ['4500004512', '10300022', 34, [['10', 'Ball bearing 6204', 'BB-6204', 400, 3.2]]],
     ['4500004518', '10300017', 31, [['10', 'Steel sheet 2 mm', 'ST-0200', 60, 17.9], ['20', 'Steel angle 40x40', 'ST-4040', 25, 12.4]]],
     ['4500004523', '10300031', 29, [['10', 'Fibre cable 50 m', 'FC-0050', 30, 210]]],
@@ -38,7 +39,7 @@
     ['4500004541', '10300052', 20, [['10', 'Hose coupling G1/2', 'HY-0112', 40, 18.75], ['20', 'Pressure gauge 250 bar', 'HY-0250', 12, 31.5]]],
   ].map(([id, supplier, ago, items]) => ({ id, supplier, ago, items: items.map(([item, text, material, qty, price]) => ({ item, text, material, qty, price, tax: SUPPLIERS[supplier][2] === 'DE' ? 'V1' : 'V0' })) }));
   // goods receipt: document, purchase order, days ago, [item, quantity] … Nothing has arrived for 4500004531
-  const RECEIPTS = [['5000007304', '4500004512', 12, ['10', 400]], ['5000007311', '4500004518', 11, ['10', 60], ['20', 25]], ['5000007315', '4500004523', 9, ['10', 30]], ['5000007322', '4500004526', 8, ['10', 50]], ['5000007328', '4500004534', 7, ['10', 120]], ['5000007336', '4500004541', 6, ['10', 40], ['20', 12]]].map(([id, po, ago, ...items]) => ({ id, po, ago, items }));
+  const RECEIPTS = [['5000007289', '4500004498', 24, ['10', 100]], ['5000007304', '4500004512', 12, ['10', 400]], ['5000007311', '4500004518', 11, ['10', 60], ['20', 25]], ['5000007315', '4500004523', 9, ['10', 30]], ['5000007322', '4500004526', 8, ['10', 50]], ['5000007328', '4500004534', 7, ['10', 120]], ['5000007336', '4500004541', 6, ['10', 40], ['20', 12]]].map(([id, po, ago, ...items]) => ({ id, po, ago, items }));
   const orderOf = id => ORDERS.find(o => o.id === String(id));
   const received = (po, item) => RECEIPTS.filter(g => g.po === String(po)).reduce((n, g) => n + g.items.filter(i => i[0] === String(item)).reduce((m, i) => m + i[1], 0), 0);
   // supplier invoices that came through the API, and the four older ones of the practice company (js/jw-biz.js)
