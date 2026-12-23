@@ -185,10 +185,19 @@
   const pick = (r, cols) => { const o = {}; (cols && cols.length && cols[0] !== '*' ? cols : Object.keys(r)).forEach(c => { const m = /^(.+?)\s+as\s+(\w+)$/i.exec(c); const k = m ? m[1] : c; o[m ? m[2] : c] = r[k] === undefined ? null : r[k]; }); return o; };
   // new values of UPDATE: a value, or a change of the old one: { '+=': 1 }
   const change = v => v && typeof v === 'object' ? ['+=', '-='].find(k => k in v) : undefined;
+  const namesOf = (base, pe) => (pe ? CAP.elementsOf(pe).concat((pe.cols || []).filter(c => c.as).map(c => ({ name: c.as }))) : CAP.columns(base)).map(x => x.name);
+  const refOf = (pe, k) => { const e = pe && CAP.elementsOf(pe).find(x => x.name === k); return e ? e.ref : k; };
+  const TEXTS = /'(?:[^']|'')*'|[A-Za-z_]\w*/g; // literals and names of a condition
+  // SELECT.from(Products, 'HT-1000') means the key, whatever its name is
+  const keyed = (w, base, pe) => { if (!w || !('ID' in w) || namesOf(base, pe).includes('ID')) return w; const { ID, ...more } = w; return Object.assign({ [pe ? CAP.keyName(pe) : CAP.keyOf(base)]: ID }, more); };
+  const checkNames = (q, base, pe) => {
+    const own = namesOf(base, pe); const cols = (q._cols || []).map(c => String(c).split(/\s+as\s+/i)); const as = cols.map(c => c[1]).filter(Boolean); const no = Object.keys(q._where || {}).concat(cols.map(c => c[0]), (q._order || []).map(o => String(o).split(/\s+/)[0]).filter(c => !as.includes(c))).find(n => /^[A-Za-z_]\w*$/.test(n) && !own.includes(n));
+    if (no) throw Object.assign(new Error(`no such column: ${no}`), { code: 'SQLITE_ERROR' });
+  };
   function execOn(D, M, q, user) {
     const { ent: base, pe } = resolve(M, q.target); const name = base ? base.name : q.target; const rows = D[name]; const view = r => pe ? CAP.project(pe, r) : r; const who = { id: user || 'anonymous', attr: {} }; const seen = r => !pe || !pe.where || CAP.matches(r, pe.where, who); const hit = r => match(r, q._where) && (!q._raw || CAP.matches(r, q._raw, who));
     if (!rows) throw Object.assign(new Error(`no such table: ${q.target.replace(/\./g, '_')}`), { code: 'SQLITE_ERROR' });
-    const ent = base;
+    const ent = base; if (q._where) q = Object.assign(Object.create(q), { _where: keyed(q._where, base, pe) }); checkNames(q, base, pe);
     if (q.kind === 'SELECT') {
       let out = rows.filter(seen).map(view).filter(hit);
       if (q._order) { const by = q._order.map(o => String(o).split(/\s+/)); out = out.slice().sort((a, b) => by.reduce((n, [c, d]) => n || (a[c] > b[c] ? 1 : a[c] < b[c] ? -1 : 0) * (/desc/i.test(d || '') ? -1 : 1), 0)); }
@@ -202,7 +211,7 @@
         if (ex >= 0) { if (q.kind === 'INSERT') throw Object.assign(new Error('Entity already exists'), { code: 400 }); rows[ex] = Object.assign(rows[ex], e); } else rows.push(o); (q._made = q._made || []).push(ex >= 0 ? rows[ex] : o); });
       return { affectedRows: (q._entries || []).length };
     }
-    if (q.kind === 'UPDATE') { let n = 0; rows.forEach(r => { if (seen(r) && hit(view(r))) { Object.entries((pe ? CAP.unproject(pe, q._data) : q._data) || {}).forEach(([k, v]) => { const c = change(v); r[k] = c ? Number(r[k] || 0) + (c === '+=' ? 1 : -1) * Number(v[c]) : v; }); n++; } }); return n; }
+    if (q.kind === 'UPDATE') { let n = 0; rows.forEach(r => { if (seen(r) && hit(view(r))) { Object.entries((pe ? CAP.unproject(pe, q._data) : q._data) || {}).forEach(([k, v]) => { if (!(k in r) && !CAP.columns(ent).some(f => f.name === k)) return; const c = change(v); r[k] = c ? Number(r[k] || 0) + (c === '+=' ? 1 : -1) * Number(v[c]) : v; }); n++; } }); return n; }
     if (q.kind === 'DELETE') { const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) if (seen(rows[i]) && hit(view(rows[i]))) rows.splice(i, 1); return before - rows.length; }
     throw new Error('Unsupported query');
   }
@@ -272,15 +281,15 @@
   }
   CAP.rowsOf = rowsOf;
   const col = c => /^[A-Za-z_]\w*$/.test(c) ? `"${c.toUpperCase()}"` : c;
-  const whereSql = (q, ent, pe) => { const parts = []; const ref = k => { const e = pe && CAP.elementsOf(pe).find(x => x.name === k); return e ? e.ref : k; }; const list = (v, f) => `(${[].concat(v).map(x => CAP.lit(x, f)).join(', ')})`;
-    if (q._where) Object.entries(q._where).forEach(([k0, v]) => { const k = ref(k0); const f = ent.fields.find(x => x.name === k); if (isOps(v)) Object.entries(v).forEach(([o, y]) => parts.push(`${col(k)} ${o === '==' ? '=' : o.toUpperCase()} ${/in$/.test(o) ? list(y, f) : CAP.lit(y, f)}`)); else parts.push(Array.isArray(v) && !(f && f.vec) ? `${col(k)} IN ${list(v, f)}` : v === null ? `${col(k)} IS NULL` : `${col(k)} = ${CAP.lit(v, f)}`); }); if (pe && pe.where && !/\$/.test(pe.where)) parts.push(`(${pe.where})`); if (q._raw) parts.push(q._raw); return parts.length ? ' WHERE ' + parts.join(' AND ') : ''; };
+  const whereSql = (q, ent, pe) => { const parts = []; const ref = k => refOf(pe, k); const list = (v, f) => `(${[].concat(v).map(x => CAP.lit(x, f)).join(', ')})`;
+    if (q._where) Object.entries(keyed(q._where, ent, pe)).forEach(([k0, v]) => { const k = ref(k0); const f = ent.fields.find(x => x.name === k); if (isOps(v)) Object.entries(v).forEach(([o, y]) => parts.push(`${col(k)} ${o === '==' ? '=' : o.toUpperCase()} ${/in$/.test(o) ? list(y, f) : CAP.lit(y, f)}`)); else parts.push(Array.isArray(v) && !(f && f.vec) ? `${col(k)} IN ${list(v, f)}` : v === null ? `${col(k)} IS NULL` : `${col(k)} = ${CAP.lit(v, f)}`); }); if (pe && pe.where && !/\$/.test(pe.where)) parts.push(`(${pe.where})`); if (q._raw) parts.push(pe ? q._raw.replace(TEXTS, x => (x[0] === "'" ? x : ref(x))) : q._raw); return parts.length ? ' WHERE ' + parts.join(' AND ') : ''; };
   function sqlExec(srv, q) {
     const M = srv.M; const { ent, pe } = resolve(M, q.target);
     if (!ent) throw Object.assign(new Error(srv.hana ? `invalid table name: Could not find table/view ${String(q.target).replace(/\./g, '_').toUpperCase()} in schema ${srv.hana.schema}` : `no such table: ${String(q.target).replace(/\./g, '_')}`), { code: srv.hana ? 259 : 'SQLITE_ERROR' });
     const T = `"${CAP.tableOf(ent)}"`;
     if (q.kind === 'SELECT') {
-      const cols = q._cols && q._cols.length && q._cols[0] !== '*' ? q._cols.map(c => { const a = /^(.*?)\s+as\s+(\w+)$/i.exec(c); return a ? `${col(a[1].trim())} AS "${a[2]}"` : col(c); }).join(', ') : '*';
-      const order = q._order ? ' ORDER BY ' + q._order.map(o => { const [c, d] = String(o).trim().split(/\s+(?=asc$|desc$)/i); const al = (q._cols || []).some(x => new RegExp(`\\s+as\\s+${c}$`, 'i').test(x)); return `${al ? `"${c}"` : col(c)}${d ? ' ' + d.toUpperCase() : ''}`; }).join(', ') : '';
+      const cols = q._cols && q._cols.length && q._cols[0] !== '*' ? q._cols.map(c => { const a = /^(.*?)\s+as\s+(\w+)$/i.exec(c); const own = (a ? a[1] : c).trim(); const fn = /^(\w+)\s*\(/.exec(own); const as = a ? a[2] : fn ? fn[1].toLowerCase() : refOf(pe, own) !== own ? own : ''; return `${fn && pe ? own.replace(TEXTS, x => (x[0] === "'" ? x : refOf(pe, x))) : col(refOf(pe, own))}${as ? ` AS "${as}"` : ''}`; }).join(', ') : '*';
+      const order = q._order ? ' ORDER BY ' + q._order.map(o => { const [c, d] = String(o).trim().split(/\s+(?=asc$|desc$)/i); const al = (q._cols || []).some(x => new RegExp(`\\s+as\\s+${c}$`, 'i').test(x)); return `${al ? `"${c}"` : col(refOf(pe, c))}${d ? ' ' + d.toUpperCase() : ''}`; }).join(', ') : '';
       const lim = q._one ? ' LIMIT 1' : q._limit ? ` LIMIT ${q._limit[0]} OFFSET ${q._limit[1] || 0}` : '';
       const rs = runSql(srv, `SELECT ${cols} FROM ${T}${whereSql(q, ent, pe)}${order}${lim}`);
       const out = rowsOf(rs, ent).map(r => pe && cols === '*' ? CAP.project(pe, r) : r); return q._one ? (out[0] || null) : out;
