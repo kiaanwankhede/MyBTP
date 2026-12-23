@@ -22,7 +22,7 @@
     'generative-ai-hub-sdk': { v: '4.12.4', mods: ['gen_ai_hub'], deps: ['ai-core-sdk', 'requests', 'python-dotenv', 'pydantic', 'openai', 'httpx'], extras: { all: LC, langchain: LC } },
     'ai-core-sdk': { v: '2.6.2', mods: ['ai_core_sdk'], deps: ['ai-api-client-sdk'] },
     'ai-api-client-sdk': { v: '2.6.1', mods: ['ai_api_client_sdk'], deps: ['requests'] },
-    requests: { v: '2.34.2', mods: ['requests'], deps: ['urllib3', 'idna', 'certifi', 'charset-normalizer'] },
+    requests: { v: '2.34.2', mods: ['requests'], deps: ['urllib3', 'idna', 'certifi', 'charset-normalizer'] }, 'requests-oauthlib': { v: '1.3.1', mods: ['requests_oauthlib'], deps: ['oauthlib', 'requests'] }, oauthlib: { v: '4.0.1', mods: ['oauthlib'] },
     'python-dotenv': { v: '1.2.4', mods: ['dotenv'] },
     hdbcli: { v: '2.30.32', mods: ['hdbcli'] },
     'hana-ml': { v: '2.30.26091800', mods: ['hana_ml'], deps: ['hdbcli', 'pandas', 'numpy'] },
@@ -41,11 +41,12 @@
     // installed for real from Pyodide
     // pure-Python wheels that Pyodide does not ship: installed for real from PyPI with micropip
     openpyxl: { v: '3.1.5', pypi: ['openpyxl==3.1.5'], deps: ['et-xmlfile'] }, 'et-xmlfile': { v: '2.0.0', pypi: ['et_xmlfile==2.0.0'] }, tabulate: { v: '0.9.0', pypi: ['tabulate==0.9.0'] },
+    'sap-business-document-processing': { v: '0.4.1', pypi: ['sap-business-document-processing==0.4.1'], deps: ['requests-oauthlib', 'requests', 'urllib3'] },
     pandas: { v: '2.3.3', real: ['pandas'], deps: ['numpy'] }, numpy: { v: '2.2.5', real: ['numpy'] }, matplotlib: { v: '3.8.4', real: ['matplotlib'], deps: ['numpy'] },
     'scikit-learn': { v: '1.7.0', real: ['scikit-learn'], deps: ['numpy', 'scipy'] }, scipy: { v: '1.14.1', real: ['scipy'], deps: ['numpy'] },
     pydantic: { v: '2.12.5', mods: [] }, openai: { v: '1.99.9', mods: [] }, httpx: { v: '0.28.1', mods: [] },
     // only "installed" (nothing to import in a notebook)
-    urllib3: { v: '2.5.0', mods: [] }, idna: { v: '3.10', mods: [] }, certifi: { v: '2025.10.5', mods: [] }, 'charset-normalizer': { v: '3.4.3', mods: [] },
+    urllib3: { v: '1.26.20', mods: ['urllib3'] }, idna: { v: '3.10', mods: [] }, certifi: { v: '2025.10.5', mods: [] }, 'charset-normalizer': { v: '3.4.3', mods: [] },
     'sap-ai-core-metaflow': { v: '1.1.20', mods: ['metaflow'], deps: ['metaflow', 'boto3', 'kubernetes'] }, metaflow: { v: '2.12.36', mods: ['metaflow'], deps: ['requests', 'boto3'] }, kubernetes: { v: '31.0.0', mods: [] },
     notebook: { v: '7.4.7', mods: [] }, jupyter: { v: '1.1.1', mods: [] }, ipykernel: { v: '7.1.0', mods: [] }, mcp: { v: '1.20.0', mods: [] },
   };
@@ -102,6 +103,26 @@ def _mybtp_sleep(s):
     while _time.time() < end:
         pass
 _time.sleep = _mybtp_sleep
+# the browser gives this interpreter no threads: a pool runs its jobs one after the other
+import concurrent.futures as _futures
+class _MybtpPool(_futures.Executor):
+    def __init__(self, max_workers=None, thread_name_prefix='', initializer=None, initargs=()):
+        if initializer is not None:
+            initializer(*initargs)
+        self._closed = False
+    def submit(self, fn, /, *args, **kwargs):
+        if self._closed:
+            raise RuntimeError('cannot schedule new futures after shutdown')
+        f = _futures.Future()
+        f.set_running_or_notify_cancel()
+        try:
+            f.set_result(fn(*args, **kwargs))
+        except BaseException as e:
+            f.set_exception(e)
+        return f
+    def shutdown(self, wait=True, *, cancel_futures=False):
+        self._closed = True
+_futures.ThreadPoolExecutor = _MybtpPool
 def _mybtp_input(prompt=''):
     raise RuntimeError('StdinNotImplementedError: raw_input was called, but this frontend does not support input requests.')
 builtins.input = _mybtp_input
@@ -206,6 +227,7 @@ def _mybtp_new_ns():
         catch (e) { return JSON.stringify({ status: 0, error: 'download failed' }); }
       }
       const res = AIC.request({ method: r.method, url: r.url, headers: r.headers || {}, body: r.body, via: r.via || 'python' });
+      if (res.body instanceof Uint8Array) return JSON.stringify({ status: res.status, headers: res.headers || {}, b64: BAS.binOf(res.body).slice(BAS.BIN.length) }); // a file
       return JSON.stringify({ status: res.status, headers: res.headers || {}, text: res.body == null ? '' : typeof res.body === 'string' ? res.body : JSON.stringify(res.body), error: res.error || '' });
     },
     tick() { try { if (window.LP && LP.ml && LP.ml.tick) LP.ml.tick(); } catch (e) { /* none */ } },
@@ -404,7 +426,6 @@ def _mybtp_body(code, data):
         return json.dumps({'error': f"{type(e).__name__}: {e}", 'line': tb[-1].lineno if tb else None})
 `;
   BAS.pyNeeds = async (sp, names) => { await boot(sp); const need = names.filter(n => !(K.loaded || (K.loaded = {}))[n]); if (need.length) { await K.py.loadPackage(need, { messageCallback: () => {} }); need.forEach(n => { K.loaded[n] = true; }); } };
-  BAS.extCmd.source = (sp, t, a, io) => io.fin();
   BAS.extCmd.jupyter = (sp, t, a, io) => { io.out('Open a .ipynb file in the editor to use Jupyter in this dev space (File > New Jupyter Notebook).'); io.fin(); };
 
   /* ---------- notebook model ---------- */

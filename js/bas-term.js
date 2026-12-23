@@ -109,15 +109,18 @@
     step();
   }
   T.stream = stream;
-  // the words of a command line: quotes, backslashes and $NAME or ${NAME} (not between single quotes). Without quotes a value is
-  // split at its spaces, except in NAME=value. Unknown names stay as they are (OData options such as $filter), with strict they are empty.
+  // the names that a command of this terminal sees; $? is the exit code of the last command
+  T.names = (t, vars) => Object.assign({ HOME, USER: 'user', PWD: t.cwd, '?': String(t.last || 0) }, t.set && t.set.u ? { '-u': 1 } : {}, t.env || {}, t.vars || {}, vars || {});
+  // the words of a command line: quotes, backslashes and $NAME, ${NAME}, ${NAME:-other}, ${#NAME} (not between single quotes). Without quotes a
+  // value is split at its spaces, except in NAME=value. Unknown names stay as they are (OData options such as $filter), with strict they are empty.
   const argsOf = T.args = (s, E, strict) => {
     const out = []; let cur = ''; let has = false; let q = null; const push = () => { if (has) out.push(cur); cur = ''; has = false; };
     for (let i = 0; i < s.length; i++) {
       const ch = s[i]; const nx = s[i + 1];
       if (ch === '\\' && q !== "'" && nx !== undefined && (q ? /["\\$`]/ : /[^\w\s]/).test(nx)) { cur += nx; has = true; i++; continue; }
-      const v = ch === '$' && E && q !== "'" ? /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/.exec(s.slice(i)) : null;
-      if (v) { const k = v[1] || v[2]; i += v[0].length - 1; if (!(k in E)) { if (!strict) { cur += v[0]; has = true; } continue; } const x = String(E[k]);
+      const v = ch === '$' && E && q !== "'" ? /^\$(?:\{(#?)([A-Za-z_]\w*|\d+|[@*#?])(?::?-([^{}]*))?\}|([A-Za-z_]\w*|[\d@*#?]))/.exec(s.slice(i)) : null;
+      if (v) { const k = v[2] || v[4]; i += v[0].length - 1; const known = k in E; if (!known && E['-u'] && v[3] === undefined) throw new Error(`bash: ${k}: unbound variable`); if (!known && v[3] === undefined && !v[1]) { if (!strict && !(/^\d$/.test(k) && '#' in E)) { cur += v[0]; has = true; } continue; }
+        const y0 = known ? String(E[k]) : v[3] === undefined ? '' : argsOf(`"${v[3]}"`, E, true).join(' '); const x = v[1] ? String(y0.length) : y0 || v[3] === undefined ? y0 : argsOf(`"${v[3]}"`, E, true).join(' ');
         if (q || /^[A-Za-z_]\w*=/.test(cur)) { cur += x; has = true; continue; } if (/^\s/.test(x)) push(); x.split(/\s+/).filter(Boolean).forEach((y, n) => { if (n) push(); cur += y; has = true; }); if (/\s$/.test(x)) push(); continue; }
       if (q) { if (ch === q) q = null; else cur += ch; continue; } if (ch === '"' || ch === "'") { q = ch; has = true; continue; } if (/\s/.test(ch)) { push(); continue; } cur += ch; has = true;
     }
@@ -134,7 +137,7 @@
   // runs one command; with o.cap its output goes to done(ok, text) instead of the screen (pipes, files and $( ), see bas-sh.js);
   // t.cap.open: the output has no newline at its end (echo -n, printf)
   function exec(sp, t, raw, done = () => {}, o = {}) {
-    const E = Object.assign({ HOME, USER: 'user', PWD: t.cwd }, t.env || {}, t.vars || {}, o.vars || {}); const a = argsOf(raw, E, /^echo\b/.test(raw));
+    const E = T.names(t, o.vars); const a = argsOf(raw, E, /^echo\b/.test(raw));
     if (/\$\{?[A-Za-z_]/.test(raw)) raw = raw.split("'").map((x, i) => i % 2 ? x : x.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (m, k) => k in E ? E[k] : m)).join("'");
     // NAME=value: alone it sets a shell variable, in front of a command it counts for that command
     if (a.length && a.every(x => /^[A-Za-z_]\w*=/.test(x))) { a.forEach(x => { const i = x.indexOf('='); const k = x.slice(0, i); if (t.env && k in t.env) t.env[k] = x.slice(i + 1); else (t.vars = t.vars || {})[k] = x.slice(i + 1); }); save(); return done(true, ''); }
@@ -153,8 +156,9 @@
         case 'sleep': { const n = parseFloat(a[0]); if (isNaN(n)) { errOut(`sleep: ${a[0] === undefined ? 'missing operand' : `invalid time interval '${a[0]}'`}`); return fin(false); } const id = setTimeout(() => { t.busy = null; fin(); }, n * 1000 * (/m$/.test(a[0]) ? 60 : 1)); t.busy = { name: 'sleep', stop: () => { clearTimeout(id); t.busy = null; out('^C'); fin(false); } }; return; }
         case 'env': case 'printenv': { const E = Object.assign({ HOME, USER: 'user', PWD: t.cwd, SHELL: '/bin/bash', NODE_VERSION: '22.17.0' }, t.env || {}); if (a[0]) out(E[a[0]] || ''); else Object.entries(E).forEach(([k, v]) => out(`${k}=${v}`)); return fin(); }
         case 'cd': { const p = FS.resolve(t.cwd, a[0] || HOME); if (!FS.isDir(sp, p)) { errOut(`bash: cd: ${a[0]}: No such file or directory`); return fin(false); } t.cwd = p; return fin(); }
-        case 'ls': case 'll': { const all = a.includes('-a') || a.includes('-la') || a.includes('-al') || cmd === 'll'; const long = a.some(x => /^-\w*l/.test(x)) || cmd === 'll'; const p = FS.resolve(t.cwd, a.find(x => !x.startsWith('-'))); if (FS.isFile(sp, p)) { out(p.split('/').pop()); return fin(); } if (!FS.isDir(sp, p)) { errOut(`ls: cannot access '${a.find(x => !x.startsWith('-'))}': No such file or directory`); return fin(false); }
-          const items = FS.list(sp, p).filter(([n]) => all || !n.startsWith('.')); if (long) items.forEach(([n, k]) => out(`${k === 'dir' ? 'drwxr-xr-x' : '-rw-r--r--'} 1 user user ${String(k === 'dir' ? 4096 : (sp.fs[p + '/' + n] || '').length).padStart(6)} ${new Date().toLocaleString('en-US', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })} ${n}`)); else if (items.length) out(t.cap ? items.map(x => x[0]).join('\n') : items.map(([n, k]) => k === 'dir' ? n + '/' : n).join('  ')); return fin(); } // one name per line in a pipe
+        case 'ls': case 'll': { const all = a.includes('-a') || a.includes('-la') || a.includes('-al') || cmd === 'll'; const long = a.some(x => /^-\w*l/.test(x)) || cmd === 'll'; const p = FS.resolve(t.cwd, a.find(x => !x.startsWith('-'))); const row = (n, k, f) => out(`${k === 'dir' ? 'drwxr-xr-x' : (sp.exe || {})[f] ? '-rwxr-xr-x' : '-rw-r--r--'} 1 user user ${String(k === 'dir' ? 4096 : BAS.isBin(sp.fs[f]) ? BAS.binBytes(sp.fs[f]).length : new Blob([sp.fs[f] || '']).size).padStart(6)} ${new Date().toLocaleString('en-US', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })} ${n}`);
+          if (FS.isFile(sp, p)) { const n = a.find(x => !x.startsWith('-')); if (long) row(n, 'file', p); else out(n); return fin(); } if (!FS.isDir(sp, p)) { errOut(`ls: cannot access '${a.find(x => !x.startsWith('-'))}': No such file or directory`); return fin(false); }
+          const items = FS.list(sp, p).filter(([n]) => all || !n.startsWith('.')); if (long) items.forEach(([n, k]) => row(n, k, p + '/' + n)); else if (items.length) out(t.cap ? items.map(x => x[0]).join('\n') : items.map(([n, k]) => k === 'dir' ? n + '/' : n).join('  ')); return fin(); } // one name per line in a pipe
         case 'cat': { for (const f of a) { const p = FS.resolve(t.cwd, f); if (!FS.isFile(sp, p)) { errOut(`cat: ${f}: ${FS.isDir(sp, p) ? 'Is a directory' : 'No such file or directory'}`); return fin(false); } out(sp.fs[p].replace(/\n$/, '')); } return fin(); }
         case 'mkdir': { a.filter(x => !x.startsWith('-')).forEach(x => FS.mkdir(sp, FS.resolve(t.cwd, x))); BAS.refreshTree && BAS.refreshTree(sp); return fin(); }
         case 'touch': { a.forEach(x => { const p = FS.resolve(t.cwd, x); if (!FS.isFile(sp, p)) FS.write(sp, p, ''); }); BAS.refreshTree && BAS.refreshTree(sp); return fin(); }
@@ -163,7 +167,7 @@
         case 'echo': { let e = false; while (/^-[neE]+$/.test(a[0] || '')) { const f = a.shift(); e = f.includes('e') || e; if (t.cap && f.includes('n')) t.cap.open = true; } const txt = a.join(' '); out(e ? escapes(txt) : txt); return fin(); }
         case 'printf': { if (!a.length) { errOut('printf: usage: printf format [arguments]'); return fin(false); } const f = escapes(a.shift()); const n = (f.match(/%[sd]/g) || []).length; let txt = ''; do { txt += f.replace(/%([sd%])/g, (m, k) => k === '%' ? '%' : k === 'd' ? String(parseInt(a.shift(), 10) || 0) : String(a.shift() || '')); } while (n && a.length); if (t.cap) t.cap.open = !txt.endsWith('\n'); out(txt.replace(/\n$/, '')); return fin(); }
         case 'node': if (a[0] === '-v' || a[0] === '--version') { out('v22.17.0'); return fin(); } if (BAS.extCmd && BAS.extCmd.node && a.length) return BAS.extCmd.node(sp, t, a, { out, errOut, fin, raw }); errOut('Run a file with node <file>.js (or npx tsx <file>.ts); run your CAP application with cds watch or npm start.'); return fin(false);
-        case 'help': out('Commands in this dev space: ls, cd, pwd, cat, mkdir, touch, rm, mv, cp, echo, clear, git, npm, npx, cds, cds-tsx, cf, mbt, curl, node, npx tsx, python, pip. Text tools: jq, grep, head, tail, wc, sort, uniq, cut, tr, sed, base64, tee, seq, date. Also if, for, test and sleep. && || ; | > >> $( ) and NAME=value work as in bash. Ctrl+C stops a running process.'); return fin();
+        case 'help': out('Commands in this dev space: ls, cd, pwd, cat, mkdir, touch, rm, mv, cp, echo, clear, git, npm, npx, cds, cds-tsx, cf, mbt, curl, node, npx tsx, python, pip. Text tools: jq, grep, head, tail, wc, sort, uniq, cut, tr, sed, base64, tee, seq, date. Also if, for, test, sleep and script files (bash file). && || ; | > >> $( ) and NAME=value work as in bash. Ctrl+C stops a running process.'); return fin();
         case 'npm': return npm(sp, t, a, fin);
         case 'npx': if (BAS.npxExt) { const r = BAS.npxExt(sp, t, a, { out, errOut, fin, raw }); if (r !== false) return r; } if (a[0] === 'cds') return cds(sp, t, a.slice(1), fin); if (a[0] === 'mbt') return mbt(sp, t, a.slice(1), fin); if (BAS.extCmd && /^(tsx|ts-node|node)$/.test(a[0]) && BAS.extCmd[a[0]]) return BAS.extCmd[a[0]](sp, t, a.slice(1), { out, errOut, fin, raw }); errOut(`npm error could not determine executable to run`); return fin(false);
         case 'cds': case 'cds-tsx': return cds(sp, t, a, fin);
@@ -171,7 +175,7 @@
         case 'mbt': return mbt(sp, t, a, fin);
         case 'git': return BAS.git(sp, t, a, fin); // bas-git.js
         case 'curl': return curl(sp, t, a, fin);
-        default: if (BAS.extCmd && BAS.extCmd[cmd]) return BAS.extCmd[cmd](sp, t, a, { out, errOut, fin, raw }); errOut(`bash: ${cmd}: command not found`); return fin(false);
+        default: if (BAS.extCmd && BAS.extCmd[cmd]) return BAS.extCmd[cmd](sp, t, a, { out, errOut, fin, raw }); if (cmd && cmd.includes('/')) return T.file(sp, t, cmd, a, { out, errOut, fin, raw }); errOut(`bash: ${cmd}: command not found`); return fin(false);
       }
     } catch (e) { errOut(e.message); return fin(false); }
   }
@@ -390,29 +394,41 @@
   }
 
   /* ---------- curl ---------- */
-  const HTTP = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 302: 'Found', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 429: 'Too Many Requests', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway' };
+  const HTTP = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 302: 'Found', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 413: 'Payload Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Entity', 429: 'Too Many Requests', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable' };
+  // -F name=text, name=@file (upload), name=<file (its text); after a semicolon type=… and filename=…. curl knows these file types itself
+  const MIME = { gif: 'image/gif', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', svg: 'image/svg+xml', txt: 'text/plain', htm: 'text/html', html: 'text/html', pdf: 'application/pdf', xml: 'application/xml' };
+  function formPart(sp, t, v, plain) {
+    const e = v.indexOf('='); if (e < 1) return { err: "curl: option -F: is badly used here\ncurl: try 'curl --help' or 'curl --manual' for more information" };
+    const name = v.slice(0, e); const x = v.slice(e + 1); if (plain) return { name, value: x }; if (!/^[@<]/.test(x)) return { name, value: x.replace(/;type=[\w.+-]+\/[\w.+-]+$/, '') };
+    const [f, ...more] = x.slice(1).split(';'); const opt = Object.fromEntries(more.map(z => { const i = z.indexOf('='); return [z.slice(0, i).trim(), z.slice(i + 1).trim().replace(/^"|"$/g, '')]; }));
+    const p = FS.resolve(t.cwd, f.replace(/^"|"$/g, '')); if (!FS.isFile(sp, p)) return { err: 'curl: (26) Failed to open/read local data from file/application' }; const s = sp.fs[p];
+    if (x[0] === '<') return { name, value: BAS.isBin(s) ? '' : s }; const file = opt.filename || p.split('/').pop();
+    return { name, file: { name: file, type: opt.type || MIME[(/\.(\w+)$/.exec(p) || ['', ''])[1].toLowerCase()] || 'application/octet-stream', b64: (BAS.isBin(s) ? s : BAS.binOf(new TextEncoder().encode(s))).slice(BAS.BIN.length) } };
+  }
   function curl(sp, t, a, fin) {
-    const out = s => print(sp, t, s); const err = s => print(sp, t, s, 'err');
-    const VAL = { X: 'request', d: 'data', H: 'header', u: 'user', o: 'output', w: 'write-out', A: 'user-agent', m: 'max-time' }; const LONG = ['request', 'data', 'data-raw', 'data-binary', 'data-ascii', 'data-urlencode', 'header', 'user', 'output', 'write-out', 'user-agent', 'max-time', 'url'];
-    const o = { header: [], data: [], on: '' }; const pos = [];
+    const out = s => print(sp, t, s); const err = s => { const code = /curl: \((\d+)\)/.exec(s); if (code) t.last = +code[1]; print(sp, t, s, 'err'); };
+    const VAL = { X: 'request', d: 'data', F: 'form', H: 'header', u: 'user', o: 'output', w: 'write-out', A: 'user-agent', m: 'max-time' }; const LONG = ['request', 'data', 'data-raw', 'data-binary', 'data-ascii', 'data-urlencode', 'form', 'form-string', 'header', 'user', 'output', 'write-out', 'user-agent', 'max-time', 'url'];
+    const o = { header: [], data: [], form: [], on: '' }; const pos = [];
     for (let i = 0; i < a.length; i++) {
       const x = a[i]; let k = ''; let v; const sm = /^-([A-Za-z])([\s\S]*)$/.exec(x);
-      if (x.startsWith('--')) { const e = /^--([\w-]+)(?:=([\s\S]*))?$/.exec(x); k = e ? e[1] : ''; if (LONG.includes(k)) v = e[2] !== undefined ? e[2] : a[++i]; else o.on += { verbose: 'v', include: 'i', fail: 'f', head: 'I', silent: 's', 'show-error': 'S' }[k] || ''; }
+      if (x.startsWith('--')) { const e = /^--([\w-]+)(?:=([\s\S]*))?$/.exec(x); k = e ? e[1] : ''; if (LONG.includes(k)) v = e[2] !== undefined ? e[2] : a[++i]; else o.on += { verbose: 'v', include: 'i', fail: 'f', head: 'I', silent: 's', 'show-error': 'S', 'remote-name': 'O', 'remote-header-name': 'J' }[k] || ''; }
       else if (sm) { const fl = (sm[1] + sm[2]).split(''); const at = fl.findIndex(c => VAL[c]); o.on += fl.slice(0, at < 0 ? fl.length : at).join(''); if (at >= 0) { k = VAL[fl[at]]; const rest = fl.slice(at + 1).join(''); v = rest || a[++i]; } }
       else pos.push(x);
-      if (v === undefined) continue; if (k === 'header') o.header.push(v); else if (k === 'url') pos.push(v); else if (k === 'data-urlencode') { const e = v.indexOf('='); o.data.push(e > 0 ? v.slice(0, e) + '=' + encodeURIComponent(v.slice(e + 1)) : encodeURIComponent(v)); }
+      if (v === undefined) continue; if (k === 'header') o.header.push(v); else if (k === 'url') pos.push(v); else if (/^form/.test(k)) { const x = formPart(sp, t, v, k === 'form-string'); if (x.err) { err(x.err); return fin(false); } o.form.push(x); } else if (k === 'data-urlencode') { const e = v.indexOf('='); o.data.push(e > 0 ? v.slice(0, e) + '=' + encodeURIComponent(v.slice(e + 1)) : encodeURIComponent(v)); }
       else if (/^data/.test(k)) { if (v[0] === '@' && k !== 'data-raw') { const p = FS.resolve(t.cwd, v.slice(1)); if (!FS.isFile(sp, p)) { err(`curl: option -d: error encountered when reading a file\ncurl: (26) Failed to open/read local data from file/application`); return fin(false); } v = k === 'data-binary' ? sp.fs[p] : sp.fs[p].replace(/\r?\n/g, ''); } o.data.push(v); }
       else o[k] = v;
     }
-    const url = pos.find(x => /^https?:\/\/|^localhost|^127\.0\.0\.1/.test(x)) || pos[0]; const body = o.data.length ? o.data.join('&') : null; const method = String(o.request || (o.on.includes('I') ? 'HEAD' : body !== null ? 'POST' : 'GET')).toUpperCase();
-    const hdrs = {}; o.header.forEach(h => { const k = h.indexOf(':'); if (k > 0) hdrs[h.slice(0, k).trim().toLowerCase()] = h.slice(k + 1).trim(); }); if (body !== null && !hdrs['content-type'] && !/^\s*[{[]/.test(body)) hdrs['content-type'] = 'application/x-www-form-urlencoded';
+    const url = pos.find(x => /^https?:\/\/|^localhost|^127\.0\.0\.1/.test(x)) || pos[0]; if (o.form.length && o.data.length) { err('Warning: You can only select one HTTP request method! You asked for both POST \nWarning: (-d, --data) and multipart formpost (-F, --form).'); return fin(false); } const body = o.form.length ? { __multipart: o.form } : o.data.length ? o.data.join('&') : null; const method = String(o.request || (o.on.includes('I') ? 'HEAD' : body !== null ? 'POST' : 'GET')).toUpperCase();
+    const hdrs = {}; o.header.forEach(h => { const k = h.indexOf(':'); if (k > 0) hdrs[h.slice(0, k).trim().toLowerCase()] = h.slice(k + 1).trim(); }); if (o.form.length) hdrs['content-type'] = `${hdrs['content-type'] || 'multipart/form-data'}; boundary=------------------------${guid().replace(/-/g, '').slice(0, 22)}`; else if (body !== null && !hdrs['content-type'] && !/^\s*[{[]/.test(body)) hdrs['content-type'] = 'application/x-www-form-urlencoded';
     if (!url) { err("curl: (2) no URL specified\ncurl: try 'curl --help' or 'curl --manual' for more information"); return fin(false); }
     t.busy = { name: 'curl' }; const u = /^(?:https?:\/\/)?(?:[^/@]*@)?([^/]+)(\/.*)?$/.exec(url) || ['', url, '/'];
     BAS.http(sp, method === 'HEAD' ? 'GET' : method, url, body, hdrs, o.user || null).then(r => { t.busy = null; const st = `HTTP/1.1 ${r.status}${HTTP[r.status] ? ' ' + HTTP[r.status] : ''}`; const rh = Object.entries(r.headers || {}).map(([k, v]) => `${k}: ${v}`);
       if (o.on.includes('v')) print(sp, t, [`* Connected to ${u[1]}`, `> ${method} ${u[2] || '/'} HTTP/1.1`, `> Host: ${u[1]}`, ...(o.user ? [`> Authorization: Basic ${btoa(unescape(encodeURIComponent(o.user)))}`] : []), '> User-Agent: curl/8.14.1', '> Accept: */*', ...Object.entries(hdrs).map(([k, v]) => `> ${k}: ${v}`), '>', `< ${st}`, ...rh.map(x => '< ' + x), '<'].join('\n'), 'err');
       if (o.on.includes('f') && r.status >= 400) { err(`curl: (22) The requested URL returned error: ${r.status}`); return fin(false); }
-      if (/[iI]/.test(o.on)) out(`${st}\n${rh.join('\n')}\n`); const page = r.body === 'index' ? 'Welcome to @sap/cds Server' : r.body && r.body.__agentPreview ? `${r.body.__agentPreview} · Agent Preview` : ''; const txt = method === 'HEAD' ? '' : page ? `<!DOCTYPE html>\n<html>\n  <head><title>${page}</title></head>\n  <body><h1>${page}</h1><p>Open this address in a browser (Preview) to see the page.</p></body>\n</html>` : typeof r.body === 'string' ? r.body : JSON.stringify(r.body);
-      if (o.output) { if (o.output !== '/dev/null') { FS.write(sp, FS.resolve(t.cwd, o.output), txt); BAS.refreshTree && BAS.refreshTree(sp); } } else if (method !== 'HEAD') out(txt);
-      if (o['write-out']) out(o['write-out'].replace(/%\{(http_code|response_code)\}/g, r.status).replace(/\\n/g, '\n').replace(/\n$/, '')); return fin(); }).catch(e => { t.busy = null; if (!o.on.includes('s') || o.on.includes('S')) err(e.message); if (o['write-out']) out(o['write-out'].replace(/%\{(http_code|response_code)\}/g, '000').replace(/\\n/g, '\n').replace(/\n$/, '')); fin(false); });
+      if (/[iI]/.test(o.on)) out(`${st}\n${rh.join('\n')}\n`); const page = r.body === 'index' ? 'Welcome to @sap/cds Server' : r.body && r.body.__agentPreview ? `${r.body.__agentPreview} · Agent Preview` : ''; const bin = r.body instanceof Uint8Array; const txt = method === 'HEAD' || bin ? '' : page ? `<!DOCTYPE html>\n<html>\n  <head><title>${page}</title></head>\n  <body><h1>${page}</h1><p>Open this address in a browser (Preview) to see the page.</p></body>\n</html>` : typeof r.body === 'string' ? r.body : JSON.stringify(r.body);
+      if (!o.output && o.on.includes('O')) o.output = (o.on.includes('J') && (/filename="([^"]+)"/.exec((r.headers || {})['content-disposition'] || '') || [])[1]) || u[2]?.split('?')[0].split('/').pop() || 'curl_response';
+      if (bin && !o.output && method !== 'HEAD') { err('Warning: Binary output can mess up your terminal. Use "--output -" to tell curl to output\nWarning: it to your terminal anyway, or consider "--output <FILE>" to save to a file.'); return fin(false); }
+      if (o.output) { if (o.output !== '/dev/null') { FS.write(sp, FS.resolve(t.cwd, o.output), bin ? BAS.binOf(r.body) : txt); BAS.refreshTree && BAS.refreshTree(sp); } } else if (method !== 'HEAD') out(txt);
+      if (o['write-out']) out(o['write-out'].replace(/%\{(http_code|response_code)\}/g, r.status).replace(/\\n/g, '\n').replace(/\n$/, '')); return fin(); }).catch(e => { t.busy = null; const code = /curl: \((\d+)\)/.exec(e.message); if (code) t.last = +code[1]; if (!o.on.includes('s') || o.on.includes('S')) err(e.message); if (o['write-out']) out(o['write-out'].replace(/%\{(http_code|response_code)\}/g, '000').replace(/\\n/g, '\n').replace(/\n$/, '')); fin(false); });
   }
 })();

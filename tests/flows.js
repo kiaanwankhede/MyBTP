@@ -4415,14 +4415,17 @@ test('practice: Document AI Swagger UI (token in the browser, extraction, instan
   await done(ID1);
   const ID2 = 'cp-aibus-dox-swagger-ui'; await start(ID2);
   await h.go('#/web'); await h.wait(300); await addr(k.tenantuiurl + k.swagger); await h.has('Document Information Extraction'); back = '#/web?u=' + encodeURIComponent(k.tenantuiurl + k.swagger);
-  await p.locator('#swAuthorize').click(); await h.wait(300); await h.fill('val', 'Bearer ' + tok); await h.ok('Authorize'); await h.wait(300);
-  const op = async (key, vals = {}, files) => { const o = p.locator(`.sw-op[data-op="${key}"]`); if (!(await o.locator('.sw-ob').count())) { await o.locator('.sw-oh').click(); await h.wait(250); }
+  await p.locator('#swAuthorize').click(); await p.locator('#swTok').fill('Bearer ' + tok); await p.locator('#swAuthGo').click(); await h.expect(/Authorized/.test(await p.locator('#swDlg').innerText()), 'authorized'); await p.locator('#swAuthClose').click(); await h.wait(200);
+  // the groups of operations are closed at first
+  const op = async (key, vals = {}, files) => { const g = p.locator('.sw-tag').filter({ has: p.locator('h3', { hasText: new RegExp('^' + ({ clients: 'Client' }[key.split('/')[1]] || key.split('/')[1]) + '$', 'i') }) }); const o = p.locator(`.sw-op[data-op="${key}"]`); if (!(await o.count())) { await g.locator('.sw-th').click(); await h.wait(200); } if (!(await o.locator('.sw-ob').count())) { await o.locator('.sw-oh').click(); await h.wait(250); }
     if (await o.locator('.sw-try').count()) { await o.locator('.sw-try').click(); await h.wait(250); }
     for (const [n, v] of Object.entries(vals)) { const el = o.locator(`.sw-in[data-p="${n}"]`); if (await el.evaluate(e => e.tagName === 'SELECT')) await el.selectOption(v); else await el.fill(v); await h.wait(60); }
     if (files) { await o.locator('.sw-file').setInputFiles(files); await h.wait(300); }
     await o.locator('.sw-exec').click(); await h.wait(500);
     const code = await o.locator('.sw-code').textContent(); const body = await o.locator('.sw-rb').textContent(); return { code: +code, body: (() => { try { return JSON.parse(body); } catch (e) { return body; } })() }; };
-  let r = await op('GET /capabilities'); await h.expect(r.code === 200 && r.body.documentTypes.includes('invoice'), 'capabilities');
+  // the result of a document, asked for until the job has finished
+  const result = async (id, q = {}) => { let x; for (let i = 0; i < 12; i++) { x = await op('GET /document/jobs/{id}', Object.assign({ id, extractedValues: 'true' }, q)); if (x.body.status !== 'PENDING') break; await h.wait(500); } return x; };
+  let r = await op('GET /capabilities'); await h.expect(r.code === 200 && r.body.extraction.headerFields.some(f => f.name === 'documentNumber' && f.supportedDocumentTypes.includes('invoice')), 'capabilities ' + JSON.stringify(r.body).slice(0, 200));
   r = await op('GET /clients', { limit: '10' }); await h.expect(r.code === 200 && r.body.payload.some(c => c.clientId === 'default'), 'clients listed');
   const newClient = async (old, c) => { r = await op('GET /clients', { limit: '10' }); r = await op('DELETE /clients', { payload: JSON.stringify({ value: [old] }) }); await h.expect(r.code === 200, 'client deleted ' + JSON.stringify(r.body));
     r = await op('POST /clients', { payload: JSON.stringify({ value: [{ clientId: c, clientName: 'client ' + c.slice(2) }] }) }); await h.expect(r.code === 201, 'client created ' + JSON.stringify(r.body)); };
@@ -4430,45 +4433,44 @@ test('practice: Document AI Swagger UI (token in the browser, extraction, instan
   let C = 'c_00'; const opt = o => JSON.stringify(Object.assign({ extraction: { headerFields: ['documentNumber', 'senderName', 'senderAddress', 'grossAmount', 'receiverContact', 'taxId'], lineItemFields: ['description', 'quantity'] }, clientId: C, documentType: 'invoice', receivedDate: '2020-02-17', enrichment: { sender: { top: 5, type: 'businessEntity', subtype: 'supplier' }, employee: { type: 'employee' } } }, o || {}));
   const pdf = n => ({ name: n, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 practice') });
   r = await op('POST /document/jobs', { options: opt() }, pdf('dox-sample-invoice-1.pdf')); await h.expect(r.code === 201 && r.body.status === 'PENDING', 'document uploaded'); const id1 = r.body.id;
-  await h.wait(3500);
-  r = await op('GET /document/jobs/{id}', { id: id1, extractedValues: 'true' }); await h.expect(r.code === 200 && r.body.status === 'DONE' && r.body.extraction.headerFields.some(f => f.name === 'senderName' && /Bluefin/.test(f.value)), 'extraction ' + JSON.stringify(r.body).slice(0, 300));
-  await p.locator('.sw-op[data-op="GET /document/jobs/{id}"] .sw-res').scrollIntoViewIfNeeded();
+  r = await result(id1); await h.expect(r.code === 200 && r.body.status === 'DONE' && r.body.extraction.headerFields.some(f => f.name === 'senderName' && /Bluefin/.test(f.value)), 'extraction ' + JSON.stringify(r.body).slice(0, 300));
+  await p.locator('.sw-op[data-op="GET /document/jobs/{id}"] .sw-live').scrollIntoViewIfNeeded();
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '203-dox-swagger-extraction.png' });
   await done(ID2);
   const ID3 = 'cp-aibus-dox-activate-instant-learning'; await start(ID3);
   r = await op('GET /capabilities');
-  r = await op('POST /configuration', { payload: JSON.stringify({ value: { enableInstantLearning: 'true' } }) }); await h.expect(r.code === 200, 'instant learning ' + JSON.stringify(r.body));
-  r = await op('GET /configuration'); await h.expect(r.body.value.some(x => x.key === 'enableInstantLearning'), 'configuration listed');
+  r = await op('POST /configuration', { payload: JSON.stringify({ value: { enableInstantLearning: 'true' } }) }); await h.expect(r.code === 201 && r.body.inserted === 1, 'instant learning ' + JSON.stringify(r.body));
+  r = await op('GET /configuration'); await h.expect((r.body.results.enableInstantLearning || {}).value === 'true' && r.body.results.enableInstantLearning.scope === 'tenant', 'configuration listed ' + JSON.stringify(r.body));
   r = await op('DELETE /configuration', { payload: JSON.stringify({ value: ['enableInstantLearning'] }) }); await h.expect(r.code === 200, 'configuration deleted');
   await done(ID3);
   const ID4 = 'cp-aibus-dox-data-api-bus'; const ID5 = 'cp-aibus-dox-data-api-emp'; await start(ID4);
   await newClient('c_00', 'c_29'); C = 'c_29';
-  r = await op('POST /data/jobs', { payload: JSON.stringify({ value: [{ id: 'BE0001', name: 'Bluefin Design Co.', address1: 'Suite 5A-1204 123 Somewhere Street Your City AZ 12345', bankAccount: '12341234', taxId: '94-3021778' }, { id: 'BE0002', name: 'Bluefin', address1: 'Suite 9A-1204 123 Somewhere Boulevard Your City AZ 32323', bankAccount: '12341235', taxId: '94-3021779' }] }), dataType: 'businessEntity', clientId: C, subtype: 'supplier' });
+  r = await op('POST /data/jobs', { payload: JSON.stringify({ value: [{ id: 'BE0001', name: 'Bluefin Design Co.', address1: 'Suite 5A-1204 123 Somewhere Street Your City AZ 12345', bankAccount: '12341234', taxId: '94-3021778' }, { id: 'BE0002', name: 'Bluefin', address1: 'Suite 9A-1204 123 Somewhere Boulevard Your City AZ 32323', bankAccount: '12341235', taxId: '94-3021779' }] }), type: 'businessEntity', clientId: C, subtype: 'supplier' });
   await h.expect(r.code === 201, 'data job ' + JSON.stringify(r.body)); const dj = r.body.id; await h.wait(3200);
-  r = await op('GET /data/jobs/{id}', { id: dj }); await h.expect(r.body.status === 'SUCCESS', 'data job SUCCESS');
-  r = await op('POST /configuration', { payload: JSON.stringify({ value: { manualDataActivation: 'true' } }) }); await h.expect(r.code === 200, 'manual activation config');
-  r = await op('POST /data/activation'); await h.expect(r.code === 201, 'activation ' + JSON.stringify(r.body));
-  r = await op('POST /document/jobs', { options: opt() }, pdf('dox-sample-invoice-1.pdf')); const id2 = r.body.id; await h.wait(3500);
-  r = await op('GET /document/jobs/{id}', { id: id2, extractedValues: 'true', returnNullValues: 'true' }); await h.expect(r.body.enrichment.sender[0].id === 'BE0001' && r.body.enrichment.sender.length === 2 && r.body.enrichment.sender[0].confidence > r.body.enrichment.sender[1].confidence, 'supplier enrichment ' + JSON.stringify(r.body.enrichment));
-  r = await op('GET /data', { dataType: 'businessEntity', clientId: C, subtype: 'supplier' }); await h.expect(r.body.value.length === 2, 'data listed');
-  r = await op('DELETE /data', { payload: JSON.stringify({ value: [{ id: 'BE0001' }, { id: 'BE0002' }] }), dataType: 'businessEntity', clientId: C, subtype: 'supplier' }); await h.expect(r.code === 200, 'data deleted');
+  r = await op('GET /data/jobs/{id}', { id: dj }); await h.expect(r.body.value.status === 'SUCCESS', 'data job SUCCESS ' + JSON.stringify(r.body));
+  r = await op('POST /configuration', { payload: JSON.stringify({ value: { manualDataActivation: 'true' } }) }); await h.expect(r.code === 201, 'manual activation config');
+  r = await op('POST /data/activation'); await h.expect(r.code === 201, 'activation ' + JSON.stringify(r.body)); await h.wait(2700);
+  r = await op('POST /document/jobs', { options: opt() }, pdf('dox-sample-invoice-1.pdf')); const id2 = r.body.id;
+  r = await result(id2, { returnNullValues: 'true' }); await h.expect(r.body.enrichment.sender[0].id === 'BE0001' && r.body.enrichment.sender.length === 2 && r.body.enrichment.sender[0].confidence > r.body.enrichment.sender[1].confidence, 'supplier enrichment ' + JSON.stringify(r.body.enrichment));
+  r = await op('GET /data', { type: 'businessEntity', clientId: C, subtype: 'supplier' }); await h.expect(r.body.value.length === 2, 'data listed');
+  r = await op('DELETE /data', { payload: JSON.stringify({ value: [{ id: 'BE0001' }, { id: 'BE0002' }] }), type: 'businessEntity', clientId: C, subtype: 'supplier' }); await h.expect(r.code === 200, 'data deleted');
   await done(ID4);
   await start(ID5);
   await newClient('c_29', 'c_27'); C = 'c_27';
   r = await op('POST /configuration', { payload: JSON.stringify({ value: { manualDataActivation: 'true' } }) });
-  r = await op('POST /data/jobs', { payload: JSON.stringify({ value: [{ id: 'E0001', firstName: 'Priya', lastName: 'Sharma' }, { id: 'E0002', firstName: 'Pri', lastName: 'Sharma' }] }), dataType: 'employee', clientId: C, subtype: '' }); await h.expect(r.code === 201, 'employee data job'); const dj2 = r.body.id; await h.wait(3200);
-  r = await op('GET /data/jobs/{id}', { id: dj2 }); await h.expect(r.body.status === 'SUCCESS', 'employee data job SUCCESS');
-  r = await op('POST /data/activation'); await h.expect(r.body.status === 'NOT_STARTED', 'activation is limited ' + JSON.stringify(r.body));
-  await p.evaluate(() => { Object.values(S.doxApi.inst).forEach(x => { x.act.at -= 61000; }); }); // skip the wait until the next activation
-  r = await op('POST /data/activation'); await h.expect(r.code === 201, 'second activation');
-  r = await op('POST /document/jobs', { options: opt({ enrichment: { employee: { type: 'employee' } } }) }, pdf('dox-sample-invoice-2.pdf')); const id3 = r.body.id; await h.wait(3500);
-  r = await op('GET /document/jobs/{id}', { id: id3, extractedValues: 'true', returnNullValues: 'true' }); await h.expect(r.body.enrichment.employee.length === 1 && r.body.enrichment.employee[0].id === 'E0001', 'employee enrichment ' + JSON.stringify(r.body.enrichment));
-  r = await op('GET /data', { dataType: 'employee', clientId: C, subtype: '' }); r = await op('DELETE /data', { payload: JSON.stringify({ value: [{ id: 'E0001' }, { id: 'E0002' }] }), dataType: 'employee', clientId: C, subtype: '' }); await h.expect(r.code === 200, 'employee data deleted');
+  r = await op('POST /data/jobs', { payload: JSON.stringify({ value: [{ id: 'E0001', firstName: 'Priya', lastName: 'Sharma' }, { id: 'E0002', firstName: 'Pri', lastName: 'Sharma' }] }), type: 'employee', clientId: C, subtype: '' }); await h.expect(r.code === 201, 'employee data job'); const dj2 = r.body.id; await h.wait(3200);
+  r = await op('GET /data/jobs/{id}', { id: dj2 }); await h.expect(r.body.value.status === 'SUCCESS', 'employee data job SUCCESS');
+  r = await op('POST /data/activation'); await h.expect(r.code === 400 && r.body.error.code === 'E144', 'activation is limited ' + JSON.stringify(r.body));
+  await p.evaluate(() => { Object.values(S.doxApi.inst).forEach(x => (x.acts || []).forEach(a => { a.at -= 61000; if (a.done) a.done -= 61000; })); }); // skip the wait until the next activation
+  r = await op('POST /data/activation'); await h.expect(r.code === 201, 'second activation'); await h.wait(2700);
+  r = await op('POST /document/jobs', { options: opt({ enrichment: { employee: { type: 'employee' } } }) }, pdf('dox-sample-invoice-2.pdf')); const id3 = r.body.id;
+  r = await result(id3, { returnNullValues: 'true' }); await h.expect(r.body.enrichment.employee.length === 1 && r.body.enrichment.employee[0].id === 'E0001', 'employee enrichment ' + JSON.stringify(r.body.enrichment));
+  r = await op('GET /data', { type: 'employee', clientId: C, subtype: '' }); r = await op('DELETE /data', { payload: JSON.stringify({ value: [{ id: 'E0001' }, { id: 'E0002' }] }), type: 'employee', clientId: C, subtype: '' }); await h.expect(r.code === 200, 'employee data deleted');
   await p.locator('.sw-op[data-op="POST /data/jobs"]').scrollIntoViewIfNeeded();
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '204-dox-swagger-employee.png' });
   await done(ID5);
-  // the document also shows in the Document AI UI of the instance, clients c_00, c_29, c_27
-  const n = await p.evaluate(() => Object.entries(S.dai.data).filter(([k2]) => /\|c_(00|29|27)$/.test(k2)).reduce((a, [, v]) => a + v.docs.length, 0)); await h.expect(n === 3, 'documents mirrored to the UI: ' + n);
+  // the document also shows in the Document AI UI of the instance; the deleted clients c_00 and c_29 took theirs with them
+  const n = await p.evaluate(() => Object.entries(S.dai.data).filter(([k2]) => /\|c_(00|29|27)$/.test(k2)).map(([k2, v]) => k2.split('|')[1] + ':' + v.docs.length).join()); await h.expect(n === 'c_27:1', 'documents in the UI: ' + n);
 });
 
 test('integration suite analyze: MCP calls by agent, error and policy, filter, own view with a chart, runtime Integration Cell on the monitor, log level, trace of a call', async (h, p) => {

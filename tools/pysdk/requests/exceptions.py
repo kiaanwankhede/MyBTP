@@ -5,7 +5,7 @@ class RequestException(IOError):
     def __init__(self, *args, response=None, request=None):
         super().__init__(*args)
         self.response = response
-        self.request = request
+        self.request = request or getattr(response, "request", None)
 
 
 class ConnectionError(RequestException):
@@ -17,6 +17,26 @@ class HTTPError(RequestException):
 
 
 class Timeout(RequestException):
+    pass
+
+
+class ConnectTimeout(ConnectionError, Timeout):
+    pass
+
+
+class ReadTimeout(Timeout):
+    pass
+
+
+class MissingSchema(RequestException, ValueError):
+    pass
+
+
+class InvalidSchema(RequestException, ValueError):
+    pass
+
+
+class InvalidURL(RequestException, ValueError):
     pass
 
 

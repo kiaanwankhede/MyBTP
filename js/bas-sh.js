@@ -4,6 +4,7 @@
    - > and >> write the output of a command into a file, 2>/dev/null drops its error messages
    - the text tools that people put behind a pipe: jq, grep, head, tail, wc, sort, uniq, cut, tr, sed, base64, tee, cat,
      python3 -m json.tool. They also read files. test and [ ] answer questions about files, texts and numbers.
+   - script files: bash file, ./file after chmod +x, and source file, with $1, $#, $@, $? and set -e, -u and -x
    A server (cds watch, npm start) keeps running, so its output can't go into a pipe or a file here. */
 'use strict';
 (function () {
@@ -96,7 +97,7 @@
   function loopWords(sp, t, s, done) {
     const fill = l => done(l.flatMap(braces).flatMap(w => files(sp, t, w)));
     if (s.includes('$(')) return one(sp, t, 'echo ' + s, null, true, (ok, text) => fill(String(text || '').split(/\s+/).filter(Boolean)));
-    return fill(T.args(s, Object.assign({ HOME: '/home/user', USER: 'user', PWD: t.cwd }, t.env || {}, t.vars || {})));
+    return fill(T.args(s, T.names(t)));
   }
 
   /* ---------- running ---------- */
@@ -106,25 +107,28 @@
     const l = (BAS.servers ? BAS.servers(sp) : []).filter(s => s.watch).map(s => [s, of(s)]);
     return () => l.filter(([s]) => BAS.servers(sp).includes(s)).forEach(([s, was]) => { const now = of(s); const f = [...now.keys()].find(k => now.get(k) !== was.get(k)) || [...was.keys()].find(k => !now.has(k)); if (f) BAS.onSave(sp, f); });
   }
-  T.sh = (sp, t, line, end = () => {}) => {
+  // quit: exit ends only these commands (a script that runs in a shell of its own) and not the terminal
+  T.sh = (sp, t, line, end = () => {}, quit = false) => {
     const restart = changes(sp); const done = ok => { restart(); return end(ok); };
     const items = parse(String(line)); const syntax = items.find((x, n) => x.pipe.some(c => !c) && !(items.length === 1 && x.pipe.length === 1) && !(n === items.length - 1 && x.op === ';'));
     let list = []; try { if (syntax) throw bad(syntax.pipe.length > 1 ? '|' : syntax.op || (items[1] || {}).op || 'newline'); list = tree(items); } catch (e) { T.print(sp, t, e.message, 'err'); return done(false); }
     // exit ends the command line of a build and closes a terminal
-    const leave = code => { if (!/^-?\d+$/.test(code)) { T.print(sp, t, `bash: exit: ${code}: numeric argument required`, 'err'); code = 2; } if (t.busy === LOOP) t.busy = null; done(!(Number(code) & 255)); if (!sp.ci && T.close) T.close(sp, t); };
+    const leave = code => { if (!/^-?\d+$/.test(code)) { T.print(sp, t, `bash: exit: ${code}: numeric argument required`, 'err'); code = 2; } if (t.busy === LOOP) t.busy = null; t.last = Number(code) & 255; done(!t.last); if (!quit && !sp.ci && T.close) T.close(sp, t); };
     return run(sp, t, list, false, leave, (ok, text, jump) => { if (jump) T.print(sp, t, `bash: ${jump}: only meaningful in a \`for' loop`, 'err'); return done(ok); });
   };
   const LOOP = { name: 'bash' };
-  // runs a list of commands; with cap the output goes to done(ok, text, jump) instead of the screen. jump: break or continue ended the list
-  function run(sp, t, list, cap, leave, done) {
-    const todo = list.slice(); let text = '';
+  // runs a list of commands; with cap the output goes to done(ok, text, jump) instead of the screen. jump: break or continue ended the list;
+  // test: the list is the condition of an if, so set -e does not count
+  function run(sp, t, list, cap, leave, done, test) {
+    const todo = list.slice(); let text = ''; const stop = t.int || 0;
     const next = ok => {
+      if (t.script && (t.int || 0) !== stop) return done(false, text);
       const it = todo.shift(); if (!it) return done(ok, text); if ((it.op === '&&' && ok === false) || (it.op === '||' && ok !== false)) return next(ok);
-      const add = (ok2, s, jump) => { text += s || ''; return jump ? done(ok2, text, jump) : next(ok2); };
+      const add = (ok2, s, jump) => { text += s || ''; t.last = ok2 === false ? t.last || 1 : 0; if (ok2 === false && t.set && t.set.e && !test && !/^(&&|\|\|)$/.test((todo[0] || {}).op)) { if (cap && text) T.print(sp, t, text.replace(/\n$/, '')); return leave(t.last); } return jump ? done(ok2, text, jump) : next(ok2); };
       const more = (it.rest || []).length > 0; const hold = cap || more; const fin = more ? (ok2, s, jump) => pipe(sp, t, it.rest, s || '', cap, (ok3, s3) => add(ok3, s3, jump)) : add;
       if (it.conds) {
         let o = ''; const end = (ok2, s, jump) => fin(ok2, o + (s || ''), jump);
-        const step = n => n === it.conds.length ? run(sp, t, it.other, hold, leave, end) : run(sp, t, it.conds[n][0], hold, leave, (yes, s) => { o += s || ''; return yes === false ? step(n + 1) : run(sp, t, it.conds[n][1], hold, leave, end); });
+        const step = n => n === it.conds.length ? run(sp, t, it.other, hold, leave, end) : run(sp, t, it.conds[n][0], hold, leave, (yes, s) => { o += s || ''; return yes === false ? step(n + 1) : run(sp, t, it.conds[n][1], hold, leave, end); }, true);
         return step(0);
       }
       if (it.name) {
@@ -135,7 +139,7 @@
           return turn();
         });
       }
-      if (it.pipe.length === 1) { const ex = /^exit(?:\s+(.+))?$/.exec(it.pipe[0]); if (ex) return leave(ex[1] === undefined ? (ok === false ? 1 : 0) : T.args(ex[1], Object.assign({}, t.env, t.vars))[0]); if (/^(break|continue)$/.test(it.pipe[0])) return done(true, text, it.pipe[0]); }
+      if (it.pipe.length === 1) { const ex = /^exit(?:\s+(.+))?$/.exec(it.pipe[0]); if (ex) return leave(ex[1] === undefined ? (ok === false ? 1 : 0) : T.args(ex[1], T.names(t))[0]); if (/^(break|continue)$/.test(it.pipe[0])) return done(true, text, it.pipe[0]); }
       return pipe(sp, t, it.pipe, null, cap, add);
     };
     return next(true);
@@ -155,18 +159,70 @@
         return pipe(sp, t, it[0].pipe, null, true, (ok, text) => one(sp, t, raw.slice(0, i) + `\${${k}}` + raw.slice(e), stdin, cap, done, Object.assign({}, vars, { [k]: String(text || '').replace(/\n+$/, '') }))); }
       i++;
     }
-    const E = Object.assign({ HOME: '/home/user', USER: 'user', PWD: t.cwd }, t.env || {}, t.vars || {}, vars); const r = redirects(raw); ['file', 'input'].forEach(k => { if (r[k]) r[k] = T.args(r[k], E).join(' '); }); const err = s => { if (!r.quiet) T.print(sp, t, s, 'err'); };
+    const E = T.names(t, vars); const r = redirects(raw); const err = s => { if (!r.quiet) T.print(sp, t, s, 'err'); };
+    let a; try { ['file', 'input'].forEach(k => { if (r[k]) r[k] = T.args(r[k], E).join(' '); }); a = T.args(r.cmd, E, /^echo\b/.test(r.cmd)); } catch (e) { err(e.message); return done(false, ''); }
+    if (t.set && t.set.x && a.length) T.print(sp, t, '+ ' + a.map(w => /^[\w@%+=:,./-]+$/.test(w) ? w : `'${w}'`).join(' '), 'err');
     const toFile = r.file !== null; const hold = cap || toFile;
     if (hold && RUNS.test(r.cmd)) { err(`bash: ${r.cmd.split(/\s+/).slice(0, 2).join(' ')} keeps running or asks questions; MyBTP can't send its output into a pipe or a file`); return done(false, ''); }
     if (r.input !== null) { const p = FS.resolve(t.cwd, r.input); if (!FS.isFile(sp, p)) { err(`bash: ${r.input}: No such file or directory`); return done(false, ''); } stdin = sp.fs[p]; }
     const fin = (ok, text = '') => { if (toFile && r.file) { const p = FS.resolve(t.cwd, r.file); FS.write(sp, p, (r.append ? (sp.fs[p] || '') : '') + (text && !text.endsWith('\n') ? text + '\n' : text)); BAS.refreshTree && BAS.refreshTree(sp); if (BAS.onSave) BAS.onSave(sp, p); save(); BAS.refreshTerm && BAS.refreshTerm(sp, t, true); return done(ok, ''); } return done(ok, text); };
-    const a = T.args(r.cmd, E); const name = a[0]; const json = /^python3?$/.test(name) && a[1] === '-m' && a[2] === 'json.tool';
+    t.last = 0; const name = a[0]; const json = /^python3?$/.test(name) && a[1] === '-m' && a[2] === 'json.tool';
     if (json || (name === 'cat' ? stdin !== null : TOOLS[name])) { // cat with files is a command of the terminal
       let res; try { res = json ? tool(sp, t, 'jq', ['.'].concat(a.slice(3)), stdin) : tool(sp, t, name, a.slice(1), stdin); } catch (e) { err(e.message); res = { ok: false, out: '' }; }
       if (hold) return fin(res.ok, res.out); if (res.out) T.print(sp, t, res.out.replace(/\n$/, '')); save(); BAS.refreshTerm && BAS.refreshTerm(sp, t, true); return done(res.ok, '');
     }
-    return T.exec(sp, t, r.cmd, fin, { cap: hold, vars, quiet: r.quiet });
+    return T.exec(sp, t, r.cmd, fin, { cap: hold, vars: Object.assign({}, vars, { '?': E['?'] }), quiet: r.quiet });
   }
+
+  /* ---------- script files ---------- */
+  // the text of a script as one command line: comments go; a command goes on after \\, inside quotes and $( ), and after | && ||
+  function script(s) {
+    let out = ''; s = s.replace(/\r\n?/g, '\n').replace(/\\\n/g, ' ');
+    for (let i = 0; i < s.length;) {
+      const c = s[i]; const e = c === '\\' ? i + 2 : c === '"' || c === "'" ? skip(s, i) : c === '$' && s[i + 1] === '(' ? skip(s, i + 1) : 0; if (e) { out += s.slice(i, e); i = e; continue; }
+      if (c === '#' && (!out || /[\s;]$/.test(out))) { while (i < s.length && s[i] !== '\n') i++; continue; }
+      if (c === '\n') { out = out.trimEnd(); out += !out || /(\||&&|;)$/.test(out) ? ' ' : '; '; } else out += c; i++;
+    }
+    return out.trim().replace(/;$/, '');
+  }
+  // runs the commands of a script. own: in a shell of its own (bash file, ./file), which sees the exported names only and changes nothing here
+  function runScript(sp, t, name, text, args, own, fin, set = {}) {
+    if (/<<-?\s*['"]?\w/.test(text)) { T.print(sp, t, `${name}: << (a text up to a closing word) is not part of this terminal: write the text into a file and use < file`, 'err'); return fin(false); }
+    if (own && t.script > 8) { T.print(sp, t, `bash: ${name}: the script starts itself again and again`, 'err'); return fin(false); }
+    const was = { vars: t.vars, env: t.env, cwd: t.cwd, set: t.set }; const depth = t.script || 0; t.script = depth + 1;
+    const pos = own || args.length ? Object.assign({ '#': String(args.length), '@': args.join(' '), '*': args.join(' ') }, own ? { 0: name } : {}, Object.fromEntries(args.map((x, i) => [i + 1, x]))) : {};
+    if (own) { t.env = Object.assign({}, t.env); t.vars = pos; t.set = set; } else t.vars = Object.assign(t.vars || {}, pos);
+    return T.sh(sp, t, script(text), ok => { t.script = depth; if (own) Object.assign(t, was); else Object.keys(pos).forEach(k => { delete t.vars[k]; }); return fin(ok); }, own);
+  }
+  const X = BAS.extCmd = BAS.extCmd || {};
+  const read = (sp, t, f) => { const p = FS.resolve(t.cwd, f); return FS.isFile(sp, p) ? sp.fs[p] : null; };
+  X.bash = (sp, t, a, io) => {
+    const set = {}; while (/^-[eux]+$/.test(a[0] || '')) a.shift().slice(1).split('').forEach(k => { set[k] = true; });
+    if (a[0] === '-c') return runScript(sp, t, a[2] || 'bash', a[1] || '', a.slice(3), true, io.fin, set);
+    if (a[0] === '--version') { io.out('GNU bash, version 5.2.15(1)-release (x86_64-pc-linux-gnu)'); return io.fin(); } if (!a.length) return io.fin();
+    const s = read(sp, t, a[0]); if (s === null) { io.errOut(`bash: ${a[0]}: ${FS.isDir(sp, FS.resolve(t.cwd, a[0])) ? 'Is a directory' : 'No such file or directory'}`); return io.fin(false); }
+    return runScript(sp, t, a[0], s, a.slice(1), true, io.fin, set);
+  };
+  X.sh = X.bash;
+  X.source = X['.'] = (sp, t, a, io) => {
+    if (!a[0]) { io.errOut('bash: source: filename argument required'); return io.fin(false); } const s = read(sp, t, a[0]); if (s === null) { io.errOut(`bash: ${a[0]}: No such file or directory`); return io.fin(false); }
+    return runScript(sp, t, a[0], s, a.slice(1), false, io.fin);
+  };
+  // set -e: a command that fails ends the script; -u: an unknown name is an error; -x: shows each command before it runs
+  X.set = (sp, t, a, io) => { t.set = Object.assign({}, t.set); a.forEach((x, i) => { const m = /^([-+])([a-z]+)$/.exec(x); if (m) m[2].split('').forEach(k => { if (k !== 'o') t.set[k] = m[1] === '-'; else if (a[i + 1] === 'errexit') t.set.e = m[1] === '-'; }); }); return io.fin(); };
+  X.chmod = (sp, t, a, io) => {
+    const [mode, ...l] = a.filter(x => !/^-[Rv]+$/.test(x)); if (!mode || !l.length) { io.errOut(mode ? `chmod: missing operand after '${mode}'` : 'chmod: missing operand'); return io.fin(false); }
+    const m = /^[ugoa]*([-+=])([rwx]+)$/.exec(mode); if (!m && !/^0?[0-7]{3}$/.test(mode)) { io.errOut(`chmod: invalid mode: '${mode}'`); return io.fin(false); }
+    for (const f of l) { const p = FS.resolve(t.cwd, f); if (!FS.isFile(sp, p) && !FS.isDir(sp, p)) { io.errOut(`chmod: cannot access '${f}': No such file or directory`); return io.fin(false); } if (m && !m[2].includes('x')) continue; sp.exe = sp.exe || {}; if (m ? m[1] !== '-' : Number(mode.slice(-3, -2)) & 1) sp.exe[p] = 1; else delete sp.exe[p]; }
+    return io.fin();
+  };
+  // a command that is a path: ./file runs with the program of its first line (#!)
+  T.file = (sp, t, cmd, a, io) => {
+    const p = FS.resolve(t.cwd, cmd); if (FS.isDir(sp, p)) { io.errOut(`bash: ${cmd}: Is a directory`); return io.fin(false); } if (!FS.isFile(sp, p)) { io.errOut(`bash: ${cmd}: No such file or directory`); return io.fin(false); }
+    if (!(sp.exe || {})[p]) { io.errOut(`bash: ${cmd}: Permission denied`); return io.fin(false); }
+    const by = (/^#!\s*(?:\/usr\/bin\/env\s+)?(\S+)/.exec(sp.fs[p]) || [])[1] || 'bash'; const x = by.split('/').pop(); if (!X[x]) { io.errOut(`bash: ${cmd}: ${by}: bad interpreter: No such file or directory`); return io.fin(false); }
+    return X[x](sp, t, [cmd].concat(a), io);
+  };
 
   /* ---------- text tools ---------- */
   const linesOf = s => { const l = String(s).split('\n'); if (l[l.length - 1] === '') l.pop(); return l; };

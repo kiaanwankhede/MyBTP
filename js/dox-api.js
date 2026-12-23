@@ -80,7 +80,9 @@
   const listIn = (c, name = 'value') => { const b = json(c); const l = Array.isArray(b) ? null : b[name]; if (l == null) throw missing(name); if (!Array.isArray(l)) throw fail(400, `"${name}" must be a list`); return l; };
   // a multipart form: from a page (FormData) or from curl, Python and the API Client ({ __multipart: [{ name, value } | { name, file: { name, type, b64 } }] })
   function formOf(c) {
-    const b = c.req.body; const many = b && Array.isArray(b.__multipart) ? b.__multipart : null;
+    const b = c.req.body; const form = b && Array.isArray(b.__multipart) ? b.__multipart : null; const ct = hget(c.req.headers, 'content-type');
+    if (form && ct && !/^multipart\/form-data/i.test(ct)) throw fail(400, `Send a form (Content-Type: multipart/form-data) and not ${ct.split(';')[0]}`);
+    const many = form && ct && !/;\s*boundary=/i.test(ct) ? [] : form; // a Content-Type that was set by hand without the boundary: the server finds no parts
     const raw = n => (many ? (x => (x ? x.file || String(x.value ?? '') : null))(many.find(z => z.name === n)) : b instanceof FormData ? b.get(n) : null);
     return {
       text: n => { const x = raw(n); return typeof x === 'string' ? x : ''; },

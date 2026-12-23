@@ -195,11 +195,10 @@
 
   /* ====================== terminal: venv, which, docker buildx / interactive login ====================== */
   BAS.extCmd = BAS.extCmd || {};
+  const src0 = BAS.extCmd.source; // other files: the commands in them (bas-sh.js)
   const activate = (sp, t, a, io) => {
-    const f = a[0]; if (!f) { io.errOut('bash: source: filename argument required'); return io.fin(false); }
-    const p = FS.resolve(t.cwd, f); if (!FS.isFile(sp, p)) { io.errOut(`bash: ${f}: No such file or directory`); return io.fin(false); }
-    if (/\/bin\/activate$/.test(p)) { const d = p.replace(/\/bin\/activate$/, ''); t.venv = d; t.env = Object.assign(t.env || {}, { VIRTUAL_ENV: d }); emit('venv', { dir: d }); }
-    return io.fin();
+    const p = a[0] ? FS.resolve(t.cwd, a[0]) : ''; if (!/\/bin\/activate$/.test(p) || !FS.isFile(sp, p)) return src0(sp, t, a, io);
+    const d = p.replace(/\/bin\/activate$/, ''); t.venv = d; t.env = Object.assign(t.env || {}, { VIRTUAL_ENV: d }); emit('venv', { dir: d }); return io.fin();
   };
   BAS.extCmd.source = activate; BAS.extCmd['.'] = activate;
   BAS.extCmd.deactivate = (sp, t, a, io) => { if (!t.venv) { io.errOut('bash: deactivate: command not found'); return io.fin(false); } const d = t.venv; t.venv = null; if (t.env) delete t.env.VIRTUAL_ENV; emit('venv', { dir: d, off: true }); return io.fin(); };

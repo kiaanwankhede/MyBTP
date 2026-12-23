@@ -1,6 +1,6 @@
 /* Show me scripts: SAP Document AI REST API in Swagger UI (cp-aibus-dox-web-oauth-token, cp-aibus-dox-swagger-ui,
    cp-aibus-dox-activate-instant-learning, cp-aibus-dox-data-api-bus, cp-aibus-dox-data-api-emp). The token URL and
-   the Swagger UI open in MyBTP's Web Browser (dox-api.js). All five use the key doc-ai-key of doc-ai-instance (plan
+   the Swagger UI open in MyBTP's Web Browser (web-browser.js, dox-swagger.js). All five use the key doc-ai-key of doc-ai-instance (plan
    free) in DocAI-Practice, which the pre-run makes first ("Use Free Tier to Create a Service Instance ..."). */
 'use strict';
 (function () {
@@ -39,13 +39,16 @@
     { go: () => location.hash.startsWith('#/web') ? location.hash : '#/web' },
     { type: '#wbAddr', v: SWU, n: full ? 'Address: <b>tenantuiurl</b> plus <b>swagger</b> from the key (both outside the uaa section).' : 'Address: <b>tenantuiurl</b> + <b>swagger</b> from the key.' },
     { click: '#wbGo', n: 'Go.', after: 1200 },
-    { at: '.sw-info', n: full ? 'The Swagger UI of the <b>Document Information Extraction</b> API: every operation, grouped by tag (capabilities, clients, configuration, document, data...), with its parameters and a button to call it.' : 'The Swagger UI.' },
-    { click: '#swAuthorize', n: full ? '<b>Authorize</b>: the open lock icons show that no token is set yet.' : '<b>Authorize</b>...', after: 500 },
-    { type: `${D} [name="val"]`, v: () => 'Bearer ' + lastTok(), n: full ? 'Value: the word <b>Bearer</b>, one space, then the access token.' : '...<b>Bearer</b>, a space and the token...' },
-    ok('Authorize', full ? '<b>Authorize</b>. The locks close: from now on every call sends the header Authorization: Bearer ….' : '...<b>Authorize</b>.', 600)];
+    { at: '.sw-tag[data-tag="Capabilities"]', n: full ? 'The Swagger UI of the <b>Document Information Extraction</b> API. Its operations are in groups: Capabilities, Client, Configuration, Data, Document, Schema and Template. Each one shows its parameters and has a button to call it.' : 'The Swagger UI.' },
+    { click: '#swAuthorize', n: full ? '<b>Authorize</b>: the open lock shows that no token is set yet.' : '<b>Authorize</b>...', after: 500 },
+    { type: '#swTok', v: () => 'Bearer ' + lastTok(), n: full ? 'Value: the word <b>Bearer</b>, one space, then the access token.' : '...<b>Bearer</b>, a space and the token...' },
+    { click: '#swAuthGo', n: full ? '<b>Authorize</b>. From now on every call sends the header Authorization: Bearer ….' : '...<b>Authorize</b>...', after: 500 },
+    { click: '#swAuthClose', n: full ? 'The page says <b>Authorized</b> and hides the value. <b>Close</b>: the locks are closed now.' : '...<b>Close</b>.', after: 500 }];
 
   /* ---------- Swagger operations: expand, Try it out, parameters, Execute, response ---------- */
   const OP = k => `.sw-op[data-op="${k}"]`;
+  // the groups are closed at first: a demo opens each one where it needs it for the first time
+  const group = (t, n) => ({ when: () => !SW().tags[t], click: `.sw-tag[data-tag="${t}"] .sw-th`, n: n || `Open the group <b>${t}</b>.`, after: 400 });
   const expand = (k, n) => ({ when: () => !SW().open[k], click: `${OP(k)} .sw-oh`, n: n || `Expand <b>${k}</b>.`, after: 400 });
   const tryIt = (k, n) => ({ when: () => !SW().tryOn[k], click: `${OP(k)} .sw-try`, n: n || '<b>Try it out</b>: the fields become editable.', after: 400 });
   const inp = (k, p, v, n) => ({ type: `${OP(k)} .sw-in[data-p="${p}"]`, v, n });
@@ -54,22 +57,23 @@
   const res = (k, n) => ({ at: `${OP(k)} .sw-code`, n });
   const idOf = k => () => ((SW().res[k] || {}).body || {}).id || '';
   // a job that is still PENDING: run the GET again, as the tutorial says, until it has finished
-  const again = k => ({ js: async () => { for (let i = 0; i < 10; i++) { const r = SW().res[k]; if (r && r.body && r.body.status && r.body.status !== 'PENDING') return; await w8(900); const b = document.querySelector(`${OP(k)} .sw-exec`); if (b) b.click(); await w8(300); } } });
+  const again = k => ({ js: async () => { for (let i = 0; i < 10; i++) { const r = SW().res[k]; const b0 = (r && r.body) || {}; const s = (b0.value || b0).status; if (s && s !== 'PENDING') return; await w8(900); const b = document.querySelector(`${OP(k)} .sw-exec`); if (b) b.click(); await w8(300); } } });
   // a long response body: scroll it to the part the note talks about
-  const scrollRes = (k, needle) => ({ js: async () => { const pre = document.querySelector(`${OP(k)} .sw-rb`); const t = pre && pre.firstChild; const i = pre ? pre.textContent.indexOf(needle) : -1; if (!t || i < 0) return;
-    const r = document.createRange(); r.setStart(t, i); r.setEnd(t, i + needle.length); pre.scrollTop += r.getBoundingClientRect().top - pre.getBoundingClientRect().top - 24; await w8(300); } });
-  const call = (k, o) => [expand(k, o.open), tryIt(k, o.try), ...(o.set || []).flat(3), exec(k, o.exec), ...(o.wait ? [again(k)] : []),
+  const scrollRes = (k, needle) => ({ js: async () => { const pre = document.querySelector(`${OP(k)} .sw-rb`); let i = pre ? pre.textContent.indexOf(needle) : -1; if (i < 0) return;
+    const w = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT); let t = w.nextNode(); while (t && i >= t.data.length) { i -= t.data.length; t = w.nextNode(); } if (!t) return;
+    const r = document.createRange(); r.setStart(t, i); r.setEnd(t, Math.min(t.data.length, i + needle.length)); pre.scrollTop += r.getBoundingClientRect().top - pre.getBoundingClientRect().top - 24; await w8(300); } });
+  const call = (k, o) => [...(o.group ? [group(o.group)] : []), expand(k, o.open), tryIt(k, o.try), ...(o.set || []).flat(3), exec(k, o.exec), ...(o.wait ? [again(k)] : []),
     ...(o.find ? [scrollRes(k, o.find), { at: `${OP(k)} .sw-rb`, n: o.res }] : [res(k, o.res)])];
 
-  const caps = full => call('GET /capabilities', { open: 'Expand <b>GET /capabilities</b> (tag capabilities).', exec: 'No parameters: <b>Execute</b>.',
-    res: full ? '<b>200</b>: the token works. The body lists the document types (invoice, paymentAdvice, purchaseOrder, custom), the header and line item fields of each type and the enrichment data types. A <b>401</b> would mean that the value lacks "Bearer " or that the token was cut off.' : '<b>200</b>: the token works.' });
-  const listClients = call('GET /clients', { open: 'Expand <b>GET /clients</b> (tag clients).', set: [inp('GET /clients', 'limit', '10', 'limit <b>10</b>: at most ten clients per page (offset would skip some).')], res: '<b>200</b>: a new instance has one client, <b>default</b>.' });
+  const caps = full => call('GET /capabilities', { group: 'Capabilities', exec: 'No parameters: <b>Execute</b>.',
+    res: full ? '<b>200</b>: the token works. The body lists the header and line item fields of each document type (invoice, payment advice, purchase order, business card), the file types and the enrichment data types. A <b>401</b> would mean that the value lacks "Bearer " or that the token was cut off.' : '<b>200</b>: the token works.' });
+  const listClients = call('GET /clients', { group: 'Client', set: [inp('GET /clients', 'limit', '10', 'limit <b>10</b>: at most ten clients per page (offset would skip some).')], res: '<b>200</b>: a new instance has one client, <b>default</b>.' });
   const delDefault = call('DELETE /clients', { open: 'Expand <b>DELETE /clients</b>.', set: [inp('DELETE /clients', 'payload', J({ value: ['default'] }), 'payload: the client to delete, <b>default</b>. The free plan allows only one client per tenant, so default makes room for yours.')], res: '<b>200</b>: default is deleted.' });
   const newClient = c => call('POST /clients', { open: 'Expand <b>POST /clients</b>.', set: [inp('POST /clients', 'payload', J({ value: [{ clientId: c, clientName: 'client ' + c.slice(2) }] }), `payload: clientId <b>${c}</b> and the display name <b>client ${c.slice(2)}</b>.`)], res: `<b>201</b>: the client ${c} is created.` });
 
   const UP = 'POST /document/jobs'; const GJ = 'GET /document/jobs/{id}'; const CFG = 'POST /configuration';
   const opts = (c, emp) => J({ extraction: { headerFields: ['documentNumber', 'taxId', 'purchaseOrderNumber', 'shippingAmount', 'netAmount', 'senderAddress', 'senderName', 'grossAmount', 'currencyCode', 'receiverContact', 'documentDate', 'taxAmount', 'taxRate', 'receiverName', 'receiverAddress'], lineItemFields: ['description', 'netAmount', 'quantity', 'unitPrice', 'materialNumber'] }, clientId: c, documentType: 'invoice', receivedDate: '2020-02-17', enrichment: emp ? { employee: { type: 'employee' } } : { sender: { top: 5, type: 'businessEntity', subtype: 'supplier' }, employee: { type: 'employee' } } });
-  const upload = (c, name, i, emp, why) => [expand(UP, 'Expand <b>POST /document/jobs</b> (tag document).'),
+  const upload = (c, name, i, emp, why) => [group('Document'), expand(UP),
     { at: `${OP(UP)} .sw-sample[data-n="${name}"]`, n: `<b>Sample Invoice ${i}</b> downloads ${name}. MyBTP has the file ready, so nothing is downloaded now.` },
     tryIt(UP),
     { js: async () => { const el = document.querySelector(`${OP(UP)} .sw-file`); if (!el) return; const dt = new DataTransfer(); dt.items.add(new File([DAI.pdf(DAI.genDoc('invoice', name))], name, { type: 'application/pdf' })); el.files = dt.files; el.dispatchEvent(new Event('change', { bubbles: true })); await w8(500); } },
@@ -79,7 +83,7 @@
     res(UP, '<b>201</b>, status <b>PENDING</b>: the job runs in the background. Its <b>id</b> identifies it: copy it.')];
   const result = (nul, n, find) => call(GJ, { find, open: 'Expand <b>GET /document/jobs/{id}</b>.', set: [inp(GJ, 'id', idOf(UP), 'id: the job id from the upload.'),
     ...(nul ? nsel(GJ, 'returnNullValues', 'true', 'returnNullValues <b>true</b>: fields without a value come back too, as null.') : []),
-    nsel(GJ, 'extractedValues', 'true', 'extractedValues <b>true</b>: include the extracted values (without it the extraction part stays empty).')], wait: true, res: n });
+    nsel(GJ, 'extractedValues', 'true', 'extractedValues <b>true</b>: the values that the service read, not corrections that somebody saved later.')], wait: true, res: n });
 
   /* ---------- the tutorials ---------- */
   PR.SHOW['cp-aibus-dox-web-oauth-token'] = {
@@ -107,16 +111,16 @@
     0: [...keyView(false), ...token(false)],
     1: swag(false),
     2: caps(false),
-    3: call(CFG, { open: 'Expand <b>POST /configuration</b> (tag configuration).', set: [inp(CFG, 'payload', J({ value: { enableInstantLearning: 'true' } }), 'payload: <b>enableInstantLearning</b> = "true" (a string). scope, clientId and tenantId stay empty: the setting is for the whole tenant.')], res: '<b>200</b>, status SUCCESS: instant learning is on for the tenant.' }),
-    4: call('GET /configuration', { open: 'Expand <b>GET /configuration</b>.', exec: 'No values needed: <b>Execute</b>.', res: 'The list shows <b>enableInstantLearning</b> = true with scope tenant.' }),
-    5: call('DELETE /configuration', { open: 'Expand <b>DELETE /configuration</b>.', set: [inp('DELETE /configuration', 'payload', J({ value: ['enableInstantLearning'] }), 'payload: the key to remove. Do this only when you want instant learning off again.')], res: '<b>200</b>: the configuration is deleted.' }) };
+    3: call(CFG, { group: 'Configuration', set: [inp(CFG, 'payload', J({ value: { enableInstantLearning: 'true' } }), 'payload: <b>enableInstantLearning</b> = "true" (a string). scope, clientId and tenantId stay empty: the setting is for the whole tenant.')], res: '<b>201</b>, inserted 1: instant learning is on for the tenant.' }),
+    4: call('GET /configuration', { open: 'Expand <b>GET /configuration</b>.', exec: 'No values needed: <b>Execute</b>.', res: 'The results show <b>enableInstantLearning</b> with the value true and the scope tenant.' }),
+    5: call('DELETE /configuration', { open: 'Expand <b>DELETE /configuration</b>.', set: [inp('DELETE /configuration', 'payload', J({ value: ['enableInstantLearning'] }), 'payload: the key to remove. Do this only when you want instant learning off again.')], res: '<b>200</b>, deleted 1: the setting is gone.' }) };
 
   const enrich = (slug, emp) => {
     const c = emp ? 'c_27' : 'c_29'; const type = emp ? 'employee' : 'businessEntity'; const file = emp ? 'dox-sample-invoice-2.pdf' : 'dox-sample-invoice-1.pdf';
     const recs = emp ? [{ id: 'E0001', firstName: 'Priya', lastName: 'Sharma' }, { id: 'E0002', firstName: 'Pri', lastName: 'Sharma' }]
       : [{ id: 'BE0001', name: 'Bluefin Design Co.', address1: 'Suite 5A-1204 123 Somewhere Street Your City AZ 12345', bankAccount: '12341234', taxId: '94-3021778' }, { id: 'BE0002', name: 'Bluefin', address1: 'Suite 9A-1204 123 Somewhere Boulevard Your City AZ 32323', bankAccount: '12341235', taxId: '94-3021779' }];
     const DJ = 'POST /data/jobs'; const GDJ = 'GET /data/jobs/{id}';
-    const q = (k, full) => [nsel(k, 'dataType', type, full ? `dataType <b>${type}</b>${emp ? ': people, matched with the receiver contact' : ': suppliers, customers or company codes'}.` : `dataType <b>${type}</b>...`),
+    const q = (k, full) => [nsel(k, 'type', type, full ? `type <b>${type}</b>${emp ? ': people, matched with the receiver contact' : ': suppliers, customers or company codes'}.` : `type <b>${type}</b>...`),
       inp(k, 'clientId', c, full ? `clientId <b>${c}</b>: the data belongs to one client.` : `...clientId <b>${c}</b>${emp ? '.' : '...'}`),
       ...(emp ? [] : [nsel(k, 'subtype', 'supplier', full ? 'subtype <b>supplier</b>.' : '...subtype <b>supplier</b>.')])];
     PR.SHOW[slug] = {
@@ -127,12 +131,12 @@
       0: [...keyView(false), ...token(false)],
       1: swag(false),
       2: listClients, 3: delDefault, 4: newClient(c),
-      5: call(DJ, { open: 'Expand <b>POST /data/jobs</b> (tag data).', set: [inp(DJ, 'payload', J({ value: recs }), emp ? 'payload: two employees, <b>E0001 Priya Sharma</b> (the receiver contact on Sample Invoice 2) and <b>E0002 Pri Sharma</b>, a near miss.' : 'payload: two suppliers, <b>BE0001 Bluefin Design Co.</b> (the real sender of Sample Invoice 1) and <b>BE0002 Bluefin</b>, a similar name. Name, address, bank account and tax ID all help the matching.'), q(DJ, true)],
+      5: call(DJ, { group: 'Data', set: [inp(DJ, 'payload', J({ value: recs }), emp ? 'payload: two employees, <b>E0001 Priya Sharma</b> (the receiver contact on Sample Invoice 2) and <b>E0002 Pri Sharma</b>, a near miss.' : 'payload: two suppliers, <b>BE0001 Bluefin Design Co.</b> (the real sender of Sample Invoice 1) and <b>BE0002 Bluefin</b>, a similar name. Name, address, bank account and tax ID all help the matching.'), q(DJ, true)],
         res: '<b>201</b>, status <b>PENDING</b>: a data job. Copy its id.' }),
       6: call(GDJ, { open: 'Expand <b>GET /data/jobs/{id}</b>.', set: [inp(GDJ, 'id', idOf(DJ), 'id: the data job id.')], wait: true,
         res: 'Status <b>SUCCESS</b>: the records are stored. refreshedAt is still null: stored data is used only after an activation (automatic about every 4 hours; in MyBTP after 4 minutes).' }),
-      7: call(CFG, { open: 'Expand <b>POST /configuration</b> (tag configuration).', set: [inp(CFG, 'payload', J({ value: { manualDataActivation: 'true' } }), 'payload: <b>manualDataActivation</b> = "true": you start the activation yourself instead of waiting. (Did it in the other enrichment tutorial? Then it is set already.)')], res: '<b>200</b>, status SUCCESS: manual data activation is on.' }),
-      8: call('POST /data/activation', { open: 'Expand <b>POST /data/activation</b>.', exec: 'No parameters: <b>Execute</b>.', res: '<b>201</b>, status SUCCESS: the data is active now. One activation per minute is possible: an earlier call answers NOT_STARTED with the next possible time.' }),
+      7: call(CFG, { group: 'Configuration', set: [inp(CFG, 'payload', J({ value: { manualDataActivation: 'true' } }), 'payload: <b>manualDataActivation</b> = "true": you start the activation yourself instead of waiting. (Did it in the other enrichment tutorial? Then it is set already.)')], res: '<b>201</b>: manual data activation is on.' }),
+      8: call('POST /data/activation', { open: 'Expand <b>POST /data/activation</b>.', exec: 'No parameters: <b>Execute</b>.', res: '<b>201</b>: the activation has started and takes a moment. SAP allows one per hour, MyBTP one per minute: an earlier call gets the error E144 with the next possible time.' }),
       9: upload(c, file, emp ? 2 : 1, emp, emp ? `options: the same fields, client <b>${c}</b>, and enrichment <b>employee</b>: compare the receiver contact with your employees.` : `options: the fields to extract, client <b>${c}</b>, and enrichment <b>sender</b> (top 5, businessEntity, supplier): rank your suppliers against the sender.`),
       10: result(true, emp ? 'enrichment.employee suggests <b>E0001</b> with confidence 1: the receiver contact Priya Sharma matches exactly. E0002 (Pri Sharma) is not suggested.' : 'enrichment.sender ranks <b>BE0001</b> (Bluefin Design Co.) first, with a higher confidence than BE0002 (Bluefin). A process can take the top ID, for example into a posting.', '"enrichment"'),
       11: call('GET /data', { open: 'Expand <b>GET /data</b>.', set: q('GET /data', false), res: 'The two records you uploaded.' }),
