@@ -38,6 +38,8 @@ window.JWG = (function () {
   const TILES = [['Agent', 'Agent', 'Create, test, and deploy custom Joule agents tailored to your SAP landscape and business processes.', 'jw-ill-agent'], ['n8n Workflow', 'n8n Workflow', 'Build workflows that orchestrate Joule agents and n8n agents and automations across the enterprise.', 'jw-ill-n8n'], ['Extension', 'Agent Extension', 'Develop custom solutions, such as agent extensions, data model extensions, and agent skills.', 'jw-ill-ext']];
   // an administrator who is not a developer sees and deploys all solutions, but creates none
   const noDev = () => illus('UnableToLoad', 'Only developers can create solutions', 'You are not a member of the group JouleStudioDeveloper in SAP Cloud Identity Services.', `<ui5-button id="jwgGrp" data-cb="${cb(() => go(`#/ias/${IAS.JOULE.dev}/groups/JouleStudioDeveloper`))}">Open the Group</ui5-button>`, 'Dialog');
+  // somebody in neither of the two groups sees nothing of Joule Studio
+  const noRole = () => `<div class="jw-create jwg-create"><div class="jwg-ch"><b>Joule Studio</b></div>${illus('UnableToLoad', 'You have no access to Joule Studio', 'You need the group JouleStudioDeveloper or JouleStudioAdministrator in SAP Cloud Identity Services.', `<ui5-button id="jwgGrps" data-cb="${cb(() => go(`#/ias/${IAS.JOULE.dev}/groups`))}">Open the Groups</ui5-button>`, 'Dialog')}</div>`;
   function createPage() {
     if (!IAS.isDev()) return `<div class="jw-create jwg-create"><div class="jwg-ch">${sols().length ? icb('jwgList', PANEL.left, listOn() ? 'Hide solutions' : 'Show solutions', () => flipList()) : ''}<b>Joule Studio</b></div>${noDev()}</div>`;
     const mode = ui.mode || 'Quick Create'; const set = m => () => { ui.mode = m; const t = $('#jwDesc').value; render(); const el = $('#jwDesc'); el.value = t; el.focus(); };
@@ -172,6 +174,7 @@ window.JWG = (function () {
     });
   }
   function develop(ctx, s) {
+    if (!IAS.isDev() && !IAS.isAdmin()) return { html: `<div class="jwg start">${noRole()}</div>` };
     keep(); const list = listOn(s) && (sols().length || s) ? listPane(s) : ''; if (!s) return { html: `${list}<div class="jwg start">${createPage()}</div>`, after: () => { if (!onPhone.matches && !list) $('#jwDesc')?.focus(); } };
     let [, , part, ...rest] = ctx.parts; const full = s.phase < 1; if (part === 'deployment') { part = 'manage'; rest = ['history']; } if (!part) part = s.phase >= 5 ? 'solution' : ['intent', 'intent', 'requirement', 'specification', 'specification'][s.phase]; if (full) JWP.flush();
     Object.assign(AT, { part, rest, area: part === 'manage' ? 'manage' : 'develop', file: part === 'file' ? rest[0] || '' : '' }); let html; let page = null;

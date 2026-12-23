@@ -36,7 +36,7 @@ window.JWN = (function () {
   };
   function field(c, name, label, o = {}) {
     const e = (ui.err[c.k] || {})[name]; const id = `jwnG-${c.k}-${name}`;
-    return `<div class="jwn-fi"><ui5-label for="${id}" show-colon ${o.req ? 'required' : ''}>${label}</ui5-label><ui5-input id="${id}" value="${esc(c[name] || '')}" placeholder="${esc(o.ph || '')}" ${e ? 'value-state="Negative"' : ''} data-inp="${cb(el => { c[name] = el.value; if (e) { el.removeAttribute('value-state'); const t = $(`#${id}-e`); if (t) t.textContent = ''; } refoot(GIT); })}"></ui5-input>${e ? `<small class="jwn-err" id="${id}-e">${esc(e)}</small>` : ''}<small>${o.hint || ''}</small></div>`;
+    return `<div class="jwn-fi"><ui5-label for="${id}" show-colon ${o.req ? 'required' : ''}>${label}</ui5-label><ui5-input id="${id}" value="${esc(c[name] || '')}" placeholder="${esc(o.ph || '')}" ${e ? 'value-state="Negative"' : ''} data-inp="${cb(el => { c[name] = el.value; if (e) { el.removeAttribute('value-state'); delete (ui.err[c.k] || {})[name]; const t = $(`#${id}-e`); if (t) t.textContent = ''; } refoot(GIT); })}">${e ? `<div slot="valueStateMessage">${esc(e)}</div>` : ''}</ui5-input>${e ? `<small class="jwn-err" id="${id}-e">${esc(e)}</small>` : ''}<small>${o.hint || ''}</small></div>`;
   }
   // the server is inside of the company network: is there a way to it?
   function network(c) {
