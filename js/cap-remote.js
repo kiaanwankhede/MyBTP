@@ -53,7 +53,7 @@
       const Sv = M.services[name] = { name, short: name.split('.').pop(), path: '', file, line: 1, entities: {}, ops: {}, a: annos(d), doc: '', mcp: false, agent: false };
       Object.entries(defs).filter(([n]) => n.startsWith(name + '.')).forEach(([n, x]) => { const short = n.slice(name.length + 1);
         if (x.kind === 'action' || x.kind === 'function') { Sv.ops[short] = { kind: x.kind, name: short, params: Object.entries(x.params || {}).map(([k, p]) => ({ name: k, type: ty(p), a: {}, doc: '' })), returns: x.returns ? ty(x.returns) : '', a: annos(x), doc: '' }; return; } if (x.kind !== 'entity') return;
-        M.entities[n] = { name: n, short, ns: name, file, a: {}, doc: '', fields: Object.entries(x.elements || {}).map(([k, e]) => (e.target ? { name: k, type: 'Association', key: false, assoc: 'Association', target: e.target, many: !!e.cardinality } : { name: k, type: ty(e), key: !!e.key, nn: !!e.notNull, a: annos(e) })) };
+        M.entities[n] = { name: n, short, ns: name, file, a: {}, doc: '', fields: Object.entries(x.elements || {}).map(([k, e]) => (e.target ? { name: k, type: 'Association', key: false, assoc: 'Association', target: e.target, many: !!e.cardinality, nokeys: true } : { name: k, type: ty(e), key: !!e.key, nn: !!e.notNull, a: annos(e) })) };
         Sv.entities[short] = { name: short, base: n, excl: [], cols: null, a: annos(x), doc: '', ea: {}, actions: {} }; });
     });
   };
@@ -115,7 +115,11 @@
   const confOf = (srv, name) => ((srv.conf || {}).requires || {})[name]; const addressed = c => !!(c && c.credentials && (c.credentials.url || c.credentials.destination)); const defOf = (srv, name) => { const c = confOf(srv, name) || {}; return srv.M.ext[c.service || name] || Object.values(srv.M.ext).find(x => x.short === (c.service || name)) || null; };
   // which imported services does cds watch play itself?
   CAP.mocks = srv => (srv.profile === 'production' ? [] : Object.values(srv.M.ext).filter(x => !addressed(confOf(srv, x.name))));
-  const entOf = (X, t) => { const n = String(t).split('.').pop(); const e = X && X.entities[n]; if (!e || !e.ent) throw new Error(`The service ${X ? X.name : ''} has no entity ${n}.${X ? ` It has: ${Object.keys(X.entities).join(', ')}.` : ''}`); return e.ent; };
+  // the entity that a query means: one of the imported service, or one of your own projections on it
+  const aim = (srv, X, t) => {
+    const n = String(t); const short = n.split('.').pop(); const own = X.entities[short]; if (own && n === `${X.name}.${short}`) return { e: own.ent }; const r = CAP.resolve(srv.M, n); if (r.ent && r.ent.remote === X.name) return { e: r.ent, pe: r.pe }; if (own) return { e: own.ent };
+    throw new Error(`The service ${X.name} has no entity ${short}. It has: ${Object.keys(X.entities).join(', ')}.`);
+  };
   // reads and changes of an entity, by query or with read, create, update, delete
   const crud = (o, run, path) => {
     const own = q => { q._exec = run; return q; }; const Q = CAP.ql; const isPath = x => typeof x === 'string' && /[/(?]/.test(x);
@@ -125,17 +129,21 @@
   };
   // an imported service without an address: its handlers and its data live in this process
   const mocked = (srv, X) => {
-    const cds = srv.cds; const M1 = { entities: srv.M.extEnts, services: {} }; const exec = q => CAP.execOn(srv.D, M1, Object.assign(Object.create(Object.getPrototypeOf(q)), q, { target: `${X.name}.${String(q.target).split('.').pop()}` }), srv.user);
-    const fire = async (ev, name, data, q, generic) => { const ctx = cds.context; const r = await CAP.run(srv, X, ev, name, data, { user: ctx.user, query: q, generic }); cds.context = ctx; if (r.body) throw Object.assign(new Error(r.body.error.message), { status: r.status }); return r.result; };
+    const cds = srv.cds; const like = (q, x) => Object.assign(Object.create(Object.getPrototypeOf(q)), q, { _exec: null }, x);
+    const fire = async (ev, name, data, q, generic) => { const ctx = cds.context; const r = await CAP.run(srv, X, ev, name, data, { user: ctx.user, query: q, generic }); cds.context = ctx; if (r.body) throw Object.assign(new Error(r.body.error.message), { status: r.status, logged: true }); return r.result; };
     const run = async q => {
-      if (!q || !q.kind) throw new Error('A mocked service takes queries, for example SELECT.from(…).'); const e = entOf(X, q.target); const name = e.short; if (e.fields.every(f => f.name !== 'ID') && q._where && 'ID' in q._where) { const { ID, ...w } = q._where; q._where = Object.assign({ [CAP.keyOf(e)]: ID }, w); }
-      if (q.kind === 'SELECT') return fire('READ', name, {}, q, async () => exec(q)); if (q.kind === 'UPDATE') return fire('UPDATE', name, Object.assign({}, q._data), q, async () => exec(q)); if (q.kind === 'DELETE') return fire('DELETE', name, {}, q, async () => exec(q));
-      const made = []; for (const x of q._entries || []) { made.push(await fire('CREATE', name, Object.assign({}, x), q, async req => { const n = keysOf(e).filter(k => req.data[k] === undefined || req.data[k] === null); if (n.length) throw new Error(`The mocked entity ${e.name} needs a value for ${n.join(' and ')}. A real system gives new documents their number; here, a handler in ${X.file.replace(srv.root + '/', '').replace(/\.\w+$/, '.js')} can do it.`); await exec(CAP.ql.INSERT.into(e.name).entries(req.data)); return req.data; })); } return made.length === 1 ? made[0] : made;
+      if (!q || !q.kind) throw new Error('A mocked service takes queries, for example SELECT.from(…).'); const { e, pe } = aim(srv, X, q.target); const name = e.short; const at = like(q, { target: pe ? q.target : e.name });
+      if (!pe && q._where && 'ID' in q._where && !e.fields.some(f => f.name === 'ID')) { const { ID, ...w } = q._where; at._where = Object.assign({ [CAP.keyOf(e)]: ID }, w); }
+      if (q.kind === 'SELECT') return fire('READ', name, {}, at, () => srv.exec(at)); if (q.kind === 'UPDATE') return fire('UPDATE', name, Object.assign({}, q._data), at, req => srv.exec(like(at, { _data: req.data }))); if (q.kind === 'DELETE') return fire('DELETE', name, {}, at, () => srv.exec(at));
+      const add = async req => {
+        const none = CAP.keysOf(e).filter(k => req.data[k] === undefined || req.data[k] === null); if (none.length) throw new Error(`The mocked entity ${e.name} needs a value for ${none.join(' and ')}. A real system numbers new documents by itself; here, a handler in ${X.file.replace(srv.root + '/', '').replace(/\.\w+$/, '.js')} can do that.`);
+        await srv.exec(CAP.ql.INSERT.into(e.name).entries(req.data)); return req.data;
+      };
+      const made = []; for (const x of q._entries || []) { const r = await fire('CREATE', name, Object.assign({}, pe ? CAP.unproject(pe, x) : x), at, add); made.push(pe ? CAP.project(pe, r) : r); } return made.length === 1 ? made[0] : made;
     };
-    const o = { name: X.name, kind: 'app-service', definition: { name: X.name, kind: 'service' }, get entities() { return X.inst.entities; } }; crud(o, run, (m, p) => { throw new Error(`${X.name} is mocked, so the path ${p} leads nowhere. Use a query like SELECT.from(…), or give the service an address in cds.requires.`); });
-    o.send = (ev, data) => (ev && typeof ev === 'object' ? (ev.query ? run(ev.query) : fire(ev.event || `${ev.method} ${ev.path}`, null, ev.data || {})) : fire(ev, null, data || {})); Object.values(X.ops).forEach(op => { o[op.name] = d => fire(op.name, null, d || {}); }); return o;
+    const o = { name: X.name, kind: 'app-service', definition: { name: X.name, kind: 'service' }, get entities() { return X.inst.entities; } }; crud(o, run, async (m, p) => { throw new Error(`${X.name} is mocked, so the path ${p} leads nowhere. Use a query like SELECT.from(…), or give the service an address in cds.requires.`); });
+    o.send = (a, b) => { if (!a || typeof a !== 'object') return fire(a, null, b || {}); return a.query ? run(a.query) : a.event ? fire(a.event, null, a.data || {}) : o.get(String(a.path || '/x')); }; Object.values(X.ops).forEach(op => { o[op.name] = d => fire(op.name, null, d || {}); }); return o;
   };
-  const keysOf = e => e.fields.filter(f => f.key).map(f => f.name);
   // where the requests go: { sa, d (destination), base (path in front of the service) }
   const place = (srv, name, cred) => {
     if (cred.url) return { sa: (srv.dest || {}).sa, base: cred.path || '', d: { name, url: cred.url, auth: cred.authentication || (cred.username || cred.user ? 'BasicAuthentication' : 'NoAuthentication'), f: { User: cred.username || cred.user, Password: cred.password, clientId: cred.clientId, clientSecret: cred.clientSecret, tokenServiceURL: cred.tokenServiceUrl || cred.tokenServiceURL }, props: Object.entries(cred.headers || {}).map(([k, v]) => ({ k: `URL.headers.${k}`, v })) } };
@@ -147,7 +155,7 @@
     const user = () => { const u = srv.cds.context && srv.cds.context.user; return u && /@/.test(u.id) ? u.id : ''; };
     // one request. A change of data gets the x-csrf-token of the system first, when the configuration asks for it
     const call = async (method, path, data, headers) => {
-      const P = place(srv, name, conf.credentials); const at = P.base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, ''); const h = Object.assign({}, headers); const go = async (m, p, b, x) => { const r = await DST.send(P.sa, P.d, user(), m, p, b, x); srv.log(`[remote] - ${m} ${decodeURI(r.url || p)} → ${r.status || r.error}`); return r; };
+      const P = place(srv, name, conf.credentials); const at = P.base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, ''); const h = Object.assign({}, headers); const front = P.base.replace(/\/+$/, '') + '/'; const go = async (m, p, b, x) => { const r = await DST.send(P.sa, P.d, user(), m, p, b, x); srv.log(`[remote] - ${name}: ${m} ${decodeURI(p.startsWith(front) ? p.slice(front.length) : p)}${m === 'HEAD' ? ' for a CSRF token' : ''} → ${r.status || r.error}`); return r; };
       if (conf.csrf && !['GET', 'HEAD'].includes(method)) { const c = conf.csrf === true ? {} : conf.csrf; const r = await go(String(c.method || 'HEAD').toUpperCase(), c.url || at.split('?')[0].replace(/\([^)]*\)$/, ''), undefined, { 'x-csrf-token': 'Fetch' }); if (r.headers && r.headers['x-csrf-token']) { h['x-csrf-token'] = r.headers['x-csrf-token']; if (r.headers['set-cookie']) h.cookie = String(r.headers['set-cookie']).split(';')[0]; } }
       const r = await go(method, at, data, h); const cut = x => (x === undefined || x === null ? '' : (typeof x === 'string' ? x : JSON.stringify(x)).slice(0, 700));
       if (window.PR && !srv.quiet) PR.emit('cap-remote', { root: srv.root || '', app: srv.app || '', profile: srv.profile || '', svc: name, dest: P.d.name, m: method, url: decodeURIComponent(r.url || at).slice(0, 400), st: r.status, body: cut(data), res: cut(r.body || r.error) });
@@ -157,9 +165,9 @@
     const open = b => { const d = v === 2 && b && typeof b === 'object' && 'd' in b ? b.d : b; return d && typeof d === 'object' ? (Array.isArray(d.results) ? d.results : v === 4 && Array.isArray(d.value) ? d.value : d) : d; };
     const mapped = (e, b) => { const d = open(b); return Array.isArray(d) ? d.map(x => read(M, e, x, v)) : read(M, e, d, v); };
     const quote = (e, k, x) => { const f = e.fields.find(y => y.name === k); return f && num(f) ? String(x) : `'${String(x).replace(/'/g, "''")}'`; };
-    const byKey = (e, w) => { const ks = keysOf(e); const o = 'ID' in w && !ks.includes('ID') ? { [ks[0]]: w.ID } : w; if (!ks.every(k => o[k] !== undefined)) throw new Error(`A change of ${e.short} needs its key: ${ks.join(', ')}.`); return `${e.short}(${ks.length > 1 ? ks.map(k => `${k}=${quote(e, k, o[k])}`).join(',') : quote(e, ks[0], o[ks[0]])})`; };
+    const byKey = (e, w) => { const ks = CAP.keysOf(e); const o = 'ID' in w && !ks.includes('ID') ? { [ks[0]]: w.ID } : w; if (!ks.every(k => o[k] !== undefined)) throw new Error(`A change of ${e.short} needs its key: ${ks.join(', ')}.`); return `${e.short}(${ks.length > 1 ? ks.map(k => `${k}=${quote(e, k, o[k])}`).join(',') : quote(e, ks[0], o[ks[0]])})`; };
     const run = async q => {
-      if (!q || !q.kind) throw new Error('A remote service takes queries like SELECT.from(…), not SQL.'); const pe = X && !X.entities[String(q.target).split('.').pop()] ? Object.values(M.services).flatMap(s => Object.values(s.entities)).find(e => e.ent && e.ent.remote === X.name && e.name === String(q.target).split('.').pop()) : null; const e = pe ? pe.ent : entOf(X, q.target); const name1 = k => { const el = pe && CAP.elementsOf(pe).find(x => x.name === k); return el ? el.ref : k === 'ID' && !e.fields.some(f => f.name === 'ID') ? CAP.keyOf(e) : k; }; const back = r => (pe && r ? CAP.project(pe, r) : r);
+      if (!q || !q.kind) throw new Error('A remote service takes queries like SELECT.from(…), not SQL.'); if (!X) throw new Error(`${name} has no model, so it only knows requests by path: get('/…'), post('/…', data), send({ method, path, data }).`); const { e, pe } = aim(srv, X, q.target); const name1 = k => { const el = pe && CAP.elementsOf(pe).find(x => x.name === k); return el ? el.ref : k === 'ID' && !e.fields.some(f => f.name === 'ID') ? CAP.keyOf(e) : k; }; const back = r => (pe && r ? CAP.project(pe, r) : r);
       if (q.kind === 'SELECT') {
         const p = []; const w = whereText(q, name1); if (w) p.push(`$filter=${toFilter(w.replace(/^\((.*)\)$/, (m, x) => (/[()]/.test(x) ? m : x)), e.fields, v)}`);
         const cnt = q._cols && q._cols.length === 1 && /^count\(\s*[*1]?\s*\)(?:\s+as\s+(\w+))?$/i.exec(q._cols[0]); if (cnt) { const r = await call('GET', `${e.short}/$count${p.length ? '?' + p.join('&') : ''}`); return q._one ? { [cnt[1] || 'count']: Number(r.body) } : [{ [cnt[1] || 'count']: Number(r.body) }]; }
@@ -179,8 +187,8 @@
     Object.values((X || {}).ops || {}).forEach(f => { o[f.name] = (...a) => op(f, a.length === 1 && a[0] && typeof a[0] === 'object' ? a[0] : Object.fromEntries(f.params.map((q, i) => [q.name, a[i]]))); }); return o;
   };
   // the service for cds.connect.to(name), or null when neither cds.requires nor an imported file knows it
-  CAP.remote = (srv, name) => {
-    srv.remotes = srv.remotes || {}; if (srv.remotes[name]) return srv.remotes[name]; const conf = confOf(srv, name); const X = defOf(srv, name); if (!X && !(conf && /^(odata|odata-v2|odata-v4|rest)$/.test(conf.kind || '') )) return null;
+  CAP.remote = (srv, name, opt) => {
+    srv.remotes = srv.remotes || {}; if (srv.remotes[name] && !opt) return srv.remotes[name]; const conf = opt ? Object.assign({}, confOf(srv, name), opt) : confOf(srv, name); const X = defOf(srv, name); if (!X && !(conf && /^(odata|odata-v2|odata-v4|rest)$/.test(conf.kind || '') )) return null;
     if (!addressed(conf)) { if (srv.profile === 'production') throw new Error(`cds.requires.${name} has no address in the profile production. Add "[production]": { "credentials": { "destination": "…", "path": "…" } }.`); if (!X) throw new Error(`cds.requires.${name} has neither an address nor a model.`); return (srv.remotes[name] = mocked(srv, X)); }
     const c = conf.credentials; srv.log(`[cds] - connect to ${name} > ${conf.kind || 'odata'} { ${c.url ? `url: '${c.url}'` : `destination: '${c.destination}'`}${c.path ? `, path: '${c.path}'` : ''} }`); return (srv.remotes[name] = remote(srv, name, conf, X));
   };

@@ -37,13 +37,15 @@
     const { c, sa, space } = BAS.cfTarget(sp);
     if (!c.user) { err('[bind] - Error: Not logged in. Use \'cf login\' to log in.'); return fin(false); }
     if (!space) { err('[bind] - Error: No org and space targeted. Use \'cf target -o ORG -s SPACE\'.'); return fin(false); }
-    const [inst, keyName] = to.split(':'); const r = keyOfInstance(sa, inst, keyName);
-    if (r.err) { err(`[bind] - Error: ${r.err} (org ${c.org}, space ${c.space}).`); return fin(false); }
-    const kind = { aicore: 'aicore', xsuaa: 'xsuaa', hana: 'hana', destination: 'destination' }[r.i.svc] || r.i.svc;
-    const svcName = name || ({ hana: 'db', xsuaa: 'auth' }[kind] || kind); const p = priv(sp, root); p.requires = p.requires || {}; p.requires[`[${prof}]`] = p.requires[`[${prof}]`] || {};
-    p.requires[`[${prof}]`][svcName] = { binding: { type: 'cf', apiEndpoint: c.api, org: c.org, space: c.space, instance: inst, key: r.k.name, resolved: false }, kind, vcap: { name: svcName } };
+    const p = priv(sp, root); p.requires = p.requires || {}; const P = p.requires[`[${prof}]`] = p.requires[`[${prof}]`] || {}; const list = to.split(',').filter(Boolean); const said = [];
+    for (const one of list) {
+      const [inst, keyName] = one.split(':'); const r = keyOfInstance(sa, inst, keyName);
+      if (r.err) { err(`[bind] - Error: ${r.err} (org ${c.org}, space ${c.space}).`); return fin(false); }
+      const kind = { destination: 'destinations' }[r.i.svc] || r.i.svc; const svcName = (list.length === 1 && name) || ({ hana: 'db', xsuaa: 'auth' }[kind] || kind);
+      P[svcName] = { binding: { type: 'cf', apiEndpoint: c.api, org: c.org, space: c.space, instance: inst, key: r.k.name, resolved: false }, kind, vcap: { name: svcName } }; said.push(`[bind] - Binding ${svcName} to Cloud Foundry managed service ${inst}:${r.k.name} with kind ${kind}.`);
+    }
     out('[bind] - Retrieving data from Cloud Foundry...');
-    setTimeout(() => { FS.write(sp, root + '/.cdsrc-private.json', JSON.stringify(p, null, 2) + '\n'); out(`[bind] - Binding ${svcName} to Cloud Foundry managed service ${inst}:${r.k.name} with kind ${kind}.\n[bind] - Saving bindings to .cdsrc-private.json in profile ${prof}.\n\nTIP: Run with cloud bindings: cds watch --profile ${prof}`); BAS.refreshTree && BAS.refreshTree(sp); fin(); }, 700);
+    setTimeout(() => { FS.write(sp, root + '/.cdsrc-private.json', JSON.stringify(p, null, 2) + '\n'); out(`${said.join('\n')}\n[bind] - Saving bindings to .cdsrc-private.json in profile ${prof}.\n\nTIP: Run with cloud bindings: cds watch --profile ${prof}`); BAS.refreshTree && BAS.refreshTree(sp); fin(); }, 700);
   };
 
   /* ---------- cds watch / serve ---------- */
@@ -79,13 +81,13 @@
         if (Object.keys(hy).length) {
           out('[cds] - resolving cloud service bindings...');
           const { c, sa } = BAS.cfTarget(sp);
-          for (const [name, b] of Object.entries(hy)) {
+          for (const [name, b] of Object.entries(hy).filter(([, x]) => x && x.binding)) {
             if (!c.user) { err('[cds] - Error: Not logged in. Use \'cf login\' to log in. (needed to resolve the cloud bindings of profile hybrid)'); t.busy = null; return fin(false); }
             const bsa = S.subaccounts.find(x => x.cf && x.cf.org === b.binding.org) || sa;
             const r = keyOfInstance(bsa, b.binding.instance, b.binding.key);
             if (r.err) { err(`[cds] - Error: ${r.err}`); t.busy = null; return fin(false); }
             out(`[cds] - bound ${name} to cf managed service ${b.binding.instance}:${b.binding.key}`);
-            if (b.kind === 'aicore') srv.ai = r.k.json;
+            if (b.kind === 'aicore') srv.ai = r.k.json; if (/^destinations?$/.test(b.kind)) srv.dest = { sa: bsa, name: b.binding.instance };
             if (b.kind === 'xsuaa' && name === 'auth') { srv.authKind = 'xsuaa'; srv.xsuaa = b.binding.instance; }
             if (b.kind === 'hana') { const hi = bsa.insts.find(x => x.name === b.binding.instance); if (hi && hi.hana) srv.hana = { inst: hi.hana, schema: hi.schema, name, host: r.k.json.host, user: r.k.json.user }; }
           }
@@ -96,12 +98,14 @@
         else out(`[cds] - connect to db > sqlite { url: ':memory:' }`);
         CAP.start(srv);
         if (srv.hana) { try { CAP.hanaLoad(srv); } catch (e) { err(`[cds] - ${e.message}`); } out(''); }
-        else { Object.values(srv.M.entities).forEach(e => { if (srv.D[e.name]._csv) out(`  > init from ${rel(srv.D[e.name]._csv)}`); }); out('/> successfully deployed to in-memory database.\n'); }
+        else { Object.values(srv.M.entities).concat(Object.values(srv.M.extEnts).filter(e => srv.D[e.name])).forEach(e => { if (srv.D[e.name]._csv) out(`  > init from ${rel(srv.D[e.name]._csv)}`); }); out('/> successfully deployed to in-memory database.\n'); }
         out(`[cds] - using auth strategy {\n  kind: '${srv.authKind === 'none' ? 'mocked' : srv.authKind}',\n  impl: 'node_modules/@sap/cds/lib/srv/middlewares/auth/${{ xsuaa: 'jwt-auth', jwt: 'jwt-auth', ias: 'ias-auth', dummy: 'dummy-auth' }[srv.authKind] || 'basic-auth'}'\n}\n`);
         if (srv.authKind === 'xsuaa' && !installed['@sap/xssec']) { err("[cds] - Error: Cannot find '@sap/xssec'. Make sure to install it with 'npm add @sap/xssec'"); t.busy = null; return fin(false); }
         out('[cds] - using new OData adapter');
         const xp = BAS.capPlug ? BAS.capPlug(srv, out, err) : {};
         Object.values(srv.M.services).forEach(s => { if (xp[s.name]) { xp[s.name].before.forEach(l => out(l)); out(`[cds] - serving ${s.short} {\n  at: [ ${[s.path].concat(xp[s.name].at).map(x => `'${x}'`).join(', ')} ],\n  decl: '${rel(s.file)}:${xp[s.name].line || 1}'${s.impl ? `,\n  impl: '${s.impl}'` : ''}\n}`); xp[s.name].after.forEach(l => out(l)); } else out(`[cds] - serving ${s.short} { ${s.impl ? `impl: '${s.impl}', ` : ''}path: '${s.path}' }`); });
+        if (srv.custom) out(`[cds] - custom server code: ${srv.custom}`);
+        srv.mocks.forEach(s => out(`[cds] - mocking ${s.short} { ${s.impl ? `impl: '${s.impl}', ` : ''}path: '${s.path}' }`));
         (xp._after || []).forEach(l => out(l));
         srv.ready.then(() => {
           out(`\n[cds] - server listening on { url: 'http://localhost:${port}' }\n[cds] - server launched in: ${(800 + Math.random() * 600).toFixed(3)}ms\n[cds] - [ terminate with ^C ]\n`);
@@ -125,6 +129,8 @@
   const parseUrl = u => { const m = /^(?:(https?):\/\/)?(?:([^/@]*)@)?([^/:]+)(?::(\d+))?(\/.*)?$/.exec(u); return m ? { proto: m[1] || 'http', cred: m[2], host: m[3], port: m[4] ? +m[4] : (m[1] === 'https' ? 443 : 80), path: m[5] || '/' } : null; };
   BAS.http = async (sp, method, url, body, headers = {}, user) => {
     const u = parseUrl(url); if (!u) throw new Error(`curl: (3) URL using bad/illegal format or missing URL`);
+    // HEAD: CAP apps and SAP S/4HANA know it, the other practice hosts get it as GET
+    const verb = method; if (method === 'HEAD' && !(window.S4API && u.host === S4API.HOST)) method = 'GET';
     if (u.cred !== undefined && !user) user = decodeURIComponent(u.cred); if (u.cred !== undefined) url = url.replace(u.cred + '@', ''); // http://alice:@localhost:4004/…
     const form = body && body.__multipart ? body : undefined; // a form with files (curl -F): only the simulated APIs read it
     let data = form ? undefined : body; if (typeof data === 'string' && data.trim()) { try { data = JSON.parse(data); } catch (e) { if (!/x-www-form-urlencoded/.test(headers['content-type'] || '') && !/grant_type/.test(data)) throw new Error('400 Bad Request: the body is not valid JSON'); } }
@@ -151,11 +157,11 @@
       const port = u.host.startsWith('port-') ? +u.host.split('-')[1] : u.port === 80 ? 4004 : u.port;
       const s = RT[rtKey(sp, port)]; if (!s || s.failed) throw new Error(`curl: (7) Failed to connect to localhost port ${port} after 0 ms: Couldn't connect to server`);
       if (user && !headers.authorization) headers = Object.assign({}, headers, { authorization: 'Basic ' + user }); const bc = CAP.basic(headers.authorization); s.user = bc ? bc.user : headers.authorization ? 'alice' : 'anonymous';
-      return s.handle ? s.handle(method, u.path, data, headers) : CAP.handle(s, method, u.path, data, headers);
+      return s.handle ? s.handle(method, u.path, data, headers) : CAP.handle(s, verb, u.path, data, headers);
     }
     // deployed apps
     const app = BAS.findCfApp(u.host);
-    if (app) return BAS.cfRequest(app, method, u.path, data, headers);
+    if (app) return BAS.cfRequest(app, verb, u.path, data, headers);
     throw new Error(`curl: (6) Could not resolve host: ${u.host}`);
   };
 
@@ -280,7 +286,7 @@
     const log = (msg, type = 'STDOUT') => { ap.logs.push({ t: ts(), type, src: '[APP/PROC/WEB/0]', msg }); if (ap.logs.length > 200) ap.logs.shift(); };
     const pkg = (() => { try { return JSON.parse(rec.files[rec.root + '/package.json']); } catch (e) { return {}; } })();
     const installed = Object.fromEntries(Object.keys({ ...(pkg.dependencies || {}) }).map(k => [k, '1'])); const xs = rec.auth && rec.vcap.xsuaa ? rec.vcap.xsuaa[0].name : '';
-    const srv = { id, root: rec.root, built: true, profile: 'production', files: rec.files, installed, ai: rec.ai, hana: rec.hana ? Object.assign({ name: 'db' }, rec.hana) : null, app: rec.name, authKind: rec.auth ? 'xsuaa' : 'none', xsuaa: xs, env: Object.assign({}, ap.env, { VCAP_SERVICES: JSON.stringify(rec.vcap || {}) }), logs: [], log };
+    const srv = { id, root: rec.root, built: true, profile: 'production', files: rec.files, installed, ai: rec.ai, hana: rec.hana ? Object.assign({ name: 'db' }, rec.hana) : null, dest: (rec.vcap || {}).destination ? { sa: S.subaccounts.find(x => x.id === rec.sa), name: rec.vcap.destination[0].name } : null, app: rec.name, authKind: rec.auth ? 'xsuaa' : 'none', xsuaa: xs, env: Object.assign({}, ap.env, { VCAP_SERVICES: JSON.stringify(rec.vcap || {}) }), logs: [], log };
     const crash = (e, known) => { if (RT[id] === srv) delete RT[id]; ap.crash = String(e.message || e); if (!known) ap.crash.split('\n').forEach(l => log(l, 'STDERR')); log('Exit status 1'); };
     if (rec.hana) log(`[cds] - connect to db > hana { schema: '${rec.hana.schema}' }`); log(`[cds] - using auth strategy { kind: '${rec.auth ? 'xsuaa' : 'mocked'}' }`);
     try { CAP.start(srv); } catch (e) { return crash(e); }

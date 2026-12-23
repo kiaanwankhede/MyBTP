@@ -37,13 +37,13 @@
       let [, key, name, rest] = m; rest = rest.trim(); const el = (els || []).find(x => x.name === name);
       const def = /\s+default\s+(.+)$/i.exec(rest); if (def) rest = rest.slice(0, def.index).trim();
       const nn = /\s+not\s+null\s*$/i.test(rest); rest = rest.replace(/\s+not\s+null\s*$/i, '');
-      const loc = /^localized\s+/.test(rest); if (loc) rest = rest.replace(/^localized\s+/, '');
+      const loc = /^localized\s+/.test(rest); if (loc) rest = rest.replace(/^localized\s+/, ''); const nokeys = /\{\s*\}$/.test(rest);
       const typeName = rest.split(/[\s(]/)[0];
       if (!KNOWN.test(rest) && !types[typeName] && !/^[A-Z]/.test(typeName)) { const [l, c] = lineOf(src, off + m.index + m[0].indexOf(rest)); throw new CdsErr(file, l, c, `No artifact has been found with name “${typeName}”`); }
       const cm = /^(?:sap\.common\.)?(Currency|Country|Language)$/.exec(rest); if (cm) { name = name + '_code'; rest = cm[1] === 'Currency' ? 'String(3)' : cm[1] === 'Country' ? 'String(3)' : 'String(14)'; }
       const f = { name, type: rest, key: !!key, nn }; if (loc) f.localized = true; if (el) { f.a = Object.assign({}, el.a); f.doc = el.doc; }
       if (def) f.def = def[1].trim().replace(/^#/, '').replace(/^'(.*)'$/, '$1'); // an enum symbol (#open) or a literal
-      const as = /^(Association|Composition)\s+(?:to|of)\s+(?:many\s+|one\s+)?([\w.]+)/.exec(rest); if (as) { f.assoc = as[1]; f.target = as[2]; f.many = /\bmany\b/.test(rest); }
+      const as = /^(Association|Composition)\s+(?:to|of)\s+(?:many\s+|one\s+)?([\w.]+)/.exec(rest); if (as) { f.assoc = as[1]; f.target = as[2]; f.many = /\bmany\b/.test(rest); if (nokeys) f.nokeys = true; }
       const vec = /^(?:cds\.)?Vector\s*\(\s*(\d+)\s*\)/.exec(rest); if (vec) f.vec = +vec[1];
       out.push(f);
     }
@@ -51,7 +51,8 @@
   }
   /* parse all .cds files of a project into a model */
   CAP.model = files => {
-    const M = { entities: {}, services: {}, errors: [], files: [] };
+    const M = { entities: {}, services: {}, views: {}, ext: {}, extEnts: {}, errors: [], files: [] };
+    const proj = (e, base, usings) => { const pe = { name: e.name, base, excl: e.excl || [], cols: e.cols || null, a: Object.assign({}, e.a), doc: e.doc, ea: {}, actions: Object.fromEntries((e.actions || []).map(o => [o.name, opOf(o)])) }; if (e.base) { const parts = e.base.split('.'); pe.base = usings[parts[0]] ? usings[parts[0]] + (parts.length > 1 ? '.' + parts.slice(1).join('.') : '') : e.base; if (e.where) pe.where = e.where; } return pe; };
     const cds = Object.keys(files).filter(f => /\.cds$/.test(f) && !/node_modules|\/gen\//.test(f)).sort((a, b) => (/\/db\//.test(b) - /\/db\//.test(a)) || a.localeCompare(b));
     const types = {}; const scans = []; const opOf = o => ({ kind: o.kind, name: o.name, params: o.params.map(x => ({ name: x.name, type: x.type, a: Object.assign({}, x.a), doc: x.doc })), returns: o.returns.replace(/^array\s+of\s+/, 'many '), a: Object.assign({}, o.a), doc: o.doc });
     cds.forEach(file => {
@@ -74,9 +75,8 @@
           X.defs.filter(e => e.svc === d && !e.ent).forEach(e => {
             if (e.kind === 'action' || e.kind === 'function') { S.ops[e.name] = opOf(e); return; }
             if (e.kind !== 'entity') return;
-            const pe = S.entities[e.name] = { name: e.name, base: name + '.' + e.name, excl: e.excl || [], cols: e.cols || null, a: Object.assign({}, e.a), doc: e.doc, ea: {}, actions: Object.fromEntries((e.actions || []).map(o => [o.name, opOf(o)])) };
-            if (e.base) { const parts = e.base.split('.'); pe.base = usings[parts[0]] ? usings[parts[0]] + (parts.length > 1 ? '.' + parts.slice(1).join('.') : '') : e.base; if (e.where) pe.where = e.where; }
-            else if (e.open !== undefined) M.entities[pe.base] = { name: pe.base, short: e.name, ns: name, file, a: {}, doc: e.doc, fields: fields(src.slice(e.open + 1, e.close), file, src, e.open + 1, types, e.elements) };
+            const pe = S.entities[e.name] = proj(e, name + '.' + e.name, usings);
+            if (!e.base && e.open !== undefined) M.entities[pe.base] = { name: pe.base, short: e.name, ns: name, file, a: {}, doc: e.doc, fields: fields(src.slice(e.open + 1, e.close), file, src, e.open + 1, types, e.elements) };
           });
         });
         // entities outside services
@@ -91,15 +91,24 @@
           fl = fl.concat(fields(src.slice(open + 1, close), file, src, open + 1, types, d.elements));
           M.entities[q(em[1])] = { name: q(em[1]), short: em[1], ns, file, fields: fl, a: Object.assign({}, d.a), doc: d.doc };
         }
+        // projections outside of services, for example an own view on an entity of an imported service
+        X.defs.filter(d => d.kind === 'entity' && !d.svc && d.base).forEach(d => { M.views[q(d.name)] = Object.assign(proj(d, '', usings), { full: q(d.name), short: d.name, file }); });
       } catch (e) { M.errors.push(e instanceof CdsErr ? e : new CdsErr(file, 1, 1, e.message)); }
     });
+    Object.keys(files).filter(f => /\/srv\/external\/[^/]+\.csn$/.test(f) && !/\/(node_modules|gen)\//.test(f) && files[f.replace(/csn$/, 'cds')] === undefined).forEach(f => { M.files.push(f); try { CAP.csn(M, f, files[f]); } catch (e) { M.errors.push(new CdsErr(f, 1, 1, e.message)); } });
     CAP.annotate(M, scans);
     Object.values(M.services).forEach(S => { S.path = CAP.svcPath(S.short, CAP.annoText(S.a.path)); ['mcp', 'agent'].forEach(k => { S[k] = S.a[k] !== undefined && S.a[k] !== false; }); });
     // resolve service projections; annotations of the base entity count too, own ones win
-    Object.values(M.services).forEach(S => Object.values(S.entities).forEach(e => {
-      const base = M.entities[e.base] || Object.values(M.entities).find(x => x.short === e.base.split('.').pop());
-      if (!base) M.errors.push(new CdsErr(S.file, 1, 1, `No artifact has been found with name “${e.base}”`)); else { e.ent = base; e.a = Object.assign({}, base.a, e.a); e.doc = e.doc || base.doc; }
-    }));
+    const bind = (e, file) => {
+      if (e.ent || e.lost) return; const by = n => l => l[n] || Object.values(l).find(x => x.short === n.split('.').pop() && x !== e); const find = by(e.base); const base = M.entities[e.base] || M.views[e.base] || find(M.entities) || find(M.views);
+      if (!base) { e.lost = true; M.errors.push(new CdsErr(file, 1, 1, `No artifact has been found with name “${e.base}”`)); return; }
+      if (!base.full) { e.ent = base; e.a = Object.assign({}, base.a, e.a); e.doc = e.doc || base.doc; return; }
+      // a projection on a projection: its names lead to the elements of the entity behind both
+      e.lost = true; bind(base, base.file); if (!base.ent) return; e.lost = false; const of = CAP.elementsOf(base).map(x => ({ ref: x.ref, as: x.name, a: x.f.a, doc: x.f.doc })); const own = (e.cols || []).filter(c => !c.all); const ref = n => (of.find(x => x.as === n) || { ref: n }).ref;
+      e.cols = e.cols ? e.cols.flatMap(c => c.all ? of.filter(x => !own.some(y => y.as === x.as)) : of.some(x => x.as === c.ref) ? [Object.assign({}, c, { ref: ref(c.ref) })] : []) : of; e.where = [base.where, e.where && e.where.replace(/'(?:[^']|'')*'|[\w$.]+/g, w => (w[0] === "'" ? w : ref(w)))].filter(Boolean).map(w => `(${w})`).join(' and ') || undefined; e.ent = base.ent; e.a = Object.assign({}, base.a, e.a); e.doc = e.doc || base.doc;
+    };
+    Object.values(M.views).forEach(v => bind(v, v.file)); Object.values(M.services).forEach(S => Object.values(S.entities).forEach(e => bind(e, S.file)));
+    CAP.setApart(M);
     // the structured types that the operations and elements of a service use, also inside of each other: its $metadata describes them
     Object.values(M.services).forEach(S => {
       S.types = {}; S.alias = types; const use = t => { const n = bareType(t).split('.').pop(); if (!M.types || !M.types[n] || S.types[n]) return; S.types[n] = M.types[n]; M.types[n].forEach(f => use(f.type)); };
@@ -109,6 +118,7 @@
     return M;
   };
   CAP.keyOf = ent => (ent.fields.find(f => f.key) || ent.fields[0] || { name: 'ID' }).name;
+  CAP.keysOf = ent => { const l = ent.fields.filter(f => f.key).map(f => f.name); return l.length ? l : [CAP.keyOf(ent)]; };
 
   /* ---------- CSV ---------- */
   CAP.csv = text => {
@@ -121,10 +131,10 @@
   const conv = (f, v) => { if (v === null || v === undefined || v === '') return v === '' && /String/.test(f.type) ? '' : null; if (/^(cds\.)?(Integer|Int\d+|UInt8)/.test(f.type)) return parseInt(v, 10); if (/^(cds\.)?(Decimal|Double)/.test(f.type)) return Number(v); if (/^(cds\.)?Boolean/.test(f.type)) return v === true || v === 'true'; return v; };
 
   /* ---------- database (in-memory, like sqlite :memory:) ---------- */
-  CAP.db = (M, files, root) => {
+  CAP.db = (M, files, root, mocked = []) => {
     const D = {};
-    Object.values(M.entities).forEach(e => {
-      const csvFile = Object.keys(files).find(f => f.startsWith(root + '/') && /\/(db|srv)\/(data|csv)\//.test(f) && (f.endsWith('/' + e.name.replace(/\.(?=[^.]*$)/, '-') + '.csv') || f.endsWith('/' + e.name.replace(/\./g, '-') + '.csv') || f.endsWith('/' + e.name + '.csv')));
+    Object.values(M.entities).concat(mocked).forEach(e => {
+      const csvFile = Object.keys(files).find(f => f.startsWith(root + '/') && /\/(db|srv|external)\/(data|csv)\//.test(f) && (f.endsWith('/' + e.name.replace(/\.(?=[^.]*$)/, '-') + '.csv') || f.endsWith('/' + e.name.replace(/\./g, '-') + '.csv') || f.endsWith('/' + e.name + '.csv')));
       D[e.name] = csvFile ? CAP.csv(files[csvFile]).map(r => { const o = {}; e.fields.forEach(f => { if (f.assoc && !f.many) { const fk = f.name + '_' + 'ID'; if (r[fk] !== undefined) o[fk] = /^-?\d+$/.test(r[fk]) ? +r[fk] : r[fk]; } else if (!f.assoc) o[f.name] = r[f.name] !== undefined ? conv(f, r[f.name]) : dflt(f); }); if (e.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); return o; }) : [];
       D[e.name]._csv = csvFile || null;
     });
@@ -132,25 +142,35 @@
   };
   // the default value of an element, and all columns of a table
   const dflt = CAP.dflt = f => f.def === undefined ? null : conv(f, /^\$now$/i.test(f.def) ? new Date().toISOString() : f.def);
-  CAP.columns = e => e.fields.filter(f => !f.many).map(f => f.assoc ? { name: f.name + '_ID', type: 'UUID', fk: f } : f);
+  CAP.columns = e => e.fields.filter(f => !f.many && !f.nokeys && !/\son\s/.test(f.assoc ? f.type : '')).map(f => f.assoc ? { name: f.name + '_ID', type: 'UUID', fk: f } : f);
 
   /* ---------- queries (cds.ql subset) ---------- */
+  // columns(o => { o.ID, o.title.as('name'), o.items(i => { i.quantity }) }): the elements that the function touches, and the associations it follows
+  const touched = fn => {
+    const cols = []; const exp = {}; const rec = name => new Proxy(function () {}, { get: (_, k) => (k === 'as' ? a => { cols[cols.lastIndexOf(name)] = `${name} as ${a}`; } : undefined), apply: (_, me, [x]) => { cols.splice(cols.lastIndexOf(name), 1); exp[name] = typeof x === 'function' ? touched(x) : { cols: ['*'], exp: {} }; } });
+    const add = k => { cols.push(k); return rec(k); }; fn(new Proxy(function () {}, { get: (_, k) => (typeof k === 'string' ? add(k) : undefined), apply: (_, me, [x]) => add(/^\.?\*$/.test([].concat(x)[0]) ? '*' : String([].concat(x)[0]))})); return { cols: cols.includes('*') ? ['*'] : cols, exp };
+  };
+  const listOf = v => `(${[].concat(v).map(x => CAP.lit(x)).join(', ')})`;
   class Query {
     constructor(kind, target) { this.kind = kind; this.target = target; this._where = null; this._cols = null; this._limit = null; this._order = null; this._one = false; }
-    columns(...c) { this._cols = c.flat().map(x => typeof x === 'string' ? x : x && x.ref ? x.ref[0] : String(x)); return this; }
-    where(w, ...vals) { if (Array.isArray(w) && w.raw) { this._raw = (this._raw ? this._raw + ' AND ' : '') + '(' + w.reduce((a, str, i) => a + str + (i < vals.length ? CAP.lit(vals[i]) : ''), '') + ')'; return this; } if (typeof w === 'string' && /\(|\b(like|in|between|or)\b|[<>]/i.test(w)) { let k = 0; this._raw = (this._raw ? this._raw + ' AND ' : '') + '(' + w.replace(/\?/g, () => CAP.lit(vals[k++])) + ')'; return this; } if (typeof w === 'string') { const o = {}; const parts = w.split(/\s+and\s+/i); let k = 0; parts.forEach(p => { const mm = /(\w+)\s*=\s*(\?|'[^']*'|[\w.-]+)/.exec(p); if (mm) o[mm[1]] = mm[2] === '?' ? vals[k++] : mm[2].replace(/^'|'$/g, ''); }); this._where = Object.assign(this._where || {}, o); } else this._where = Object.assign(this._where || {}, w); return this; }
+    columns(...c) { if (typeof c[0] === 'function') { const t = touched(c[0]); this._cols = t.cols; this._exp = t.exp; return this; } if (c[0] && c[0].raw) c = c[0][0].split(','); this._cols = c.flat().map(x => typeof x === 'string' ? x.trim() : x && x.ref ? x.ref[0] + (x.as ? ` as ${x.as}` : '') : String(x)); return this; }
+    // where`ID = ${x} and price > ${y}`, where({ ID: x }), where('ID = ?', x), where('ID =', x, 'and price >', y)
+    where(w, ...vals) { if (Array.isArray(w) && w.raw) { this._raw = (this._raw ? this._raw + ' AND ' : '') + '(' + w.reduce((a, str, i) => a + str + (i < vals.length ? (/\bin\s*$/i.test(str) && Array.isArray(vals[i]) ? listOf(vals[i]) : CAP.lit(vals[i])) : ''), '') + ')'; return this; } if (typeof w === 'string' && vals.length && !w.includes('?')) { this._raw = (this._raw ? this._raw + ' AND ' : '') + '(' + [w, ...vals].map((x, i, l) => i % 2 ? (Array.isArray(x) && /\bin\s*$/i.test(l[i - 1]) ? listOf(x) : CAP.lit(x)) : x).join(' ') + ')'; return this; } if (typeof w === 'string' && /\(|\b(like|in|between|or)\b|[<>]/i.test(w)) { let k = 0; this._raw = (this._raw ? this._raw + ' AND ' : '') + '(' + w.replace(/\?/g, () => CAP.lit(vals[k++])) + ')'; return this; } if (typeof w === 'string') { const o = {}; const parts = w.split(/\s+and\s+/i); let k = 0; parts.forEach(p => { const mm = /(\w+)\s*=\s*(\?|'[^']*'|[\w.-]+)/.exec(p); if (mm) o[mm[1]] = mm[2] === '?' ? vals[k++] : mm[2].replace(/^'|'$/g, ''); }); this._where = Object.assign(this._where || {}, o); } else this._where = Object.assign(this._where || {}, w); return this; }
     limit(n, o) { this._limit = [n, o || 0]; return this; }
-    orderBy(...o) { this._order = o.flat(); return this; }
+    and(...a) { return this.where(...a); }
+    // orderBy('price desc'), orderBy({ price: 'desc' }), orderBy`price desc, title`
+    orderBy(...o) { this._order = o.flatMap(x => x && x.raw ? x[0].split(',') : typeof x === 'string' ? x.split(/,(?![^(]*\))/) : Array.isArray(x) ? x : Object.entries(x || {}).map(([k, d]) => `${k} ${d}`)).map(x => String(x).trim()); return this; }
     entries(...e) { this._entries = e.flat(); return this; }
     with(d) { this._data = d; return this; }
     set(d) { this._data = d; return this; }
-    then(res, rej) { return Promise.resolve().then(() => (Query.exec || (() => { throw new Error('No database connection'); }))(this)).then(res, rej); }
+    // _exec: the service that this query belongs to, otherwise the database
+    then(res, rej) { return Promise.resolve().then(() => (this._exec || Query.exec || (() => { throw new Error('No database connection'); }))(this)).then(res, rej); }
   }
   const tgt = t => typeof t === 'string' ? t : t && t.name ? (t._svc ? `${t._svc}.${t.name}` : t.name) : String(t); // an entity of a service keeps its service: DeskService.Tickets
   const byKey = (q, k) => k === undefined ? q : q.where(typeof k === 'object' && k !== null ? k : { ID: k }); const isEnt = t => !!t && typeof t === 'object' && !!t.name && !Array.isArray(t);
-  const selFrom = (t, k) => { const q = byKey(new Query('SELECT', tgt(t)), k); if (k !== undefined) q._one = true; return q; }; const oneFrom = (t, k) => { const q = selFrom(t, k); q._one = true; return q; };
+  const selFrom = (t, k, f) => { if (typeof k === 'function') { f = k; k = undefined; } const q = byKey(new Query('SELECT', tgt(t)), k); if (k !== undefined) q._one = true; return f === undefined ? q : q.columns(f); }; const oneFrom = (t, k, f) => { const q = selFrom(t, k, f); q._one = true; return q; };
   CAP.ql = {
-    SELECT: Object.assign((...c) => isEnt(c[0]) ? selFrom(c[0], c[1]) : ({ from: (t, k) => selFrom(t, k).columns(...c) }), { from: selFrom, one: Object.assign((...c) => isEnt(c[0]) ? oneFrom(c[0], c[1]) : ({ from: (t, k) => oneFrom(t, k).columns(...c) }), { from: oneFrom }) }),
+    SELECT: Object.assign((...c) => isEnt(c[0]) ? selFrom(...c) : ({ from: (t, k) => selFrom(t, k).columns(...c) }), { from: selFrom, one: Object.assign((...c) => isEnt(c[0]) ? oneFrom(...c) : ({ from: (t, k) => oneFrom(t, k).columns(...c) }), { from: oneFrom }) }),
     INSERT: { into: t => new Query('INSERT', tgt(t)) },
     UPSERT: { into: t => new Query('UPSERT', tgt(t)) },
     UPDATE: Object.assign((t, k) => byKey(new Query('UPDATE', tgt(t)), k), { entity: (t, k) => byKey(new Query('UPDATE', tgt(t)), k) }),
@@ -161,29 +181,51 @@
   const OPS = { '=': (a, b) => String(a) === String(b), '==': (a, b) => String(a) === String(b), '!=': (a, b) => String(a) !== String(b), '<>': (a, b) => String(a) !== String(b), '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b, in: (a, b) => [].concat(b).some(x => String(x) === String(a)), 'not in': (a, b) => ![].concat(b).some(x => String(x) === String(a)), like: (a, b) => new RegExp('^' + String(b).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.') + '$', 'is').test(String(a)) };
   const isOps = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0 && Object.keys(v).every(k => OPS[k]);
   const match = (r, w) => !w || Object.entries(w).every(([k, v]) => { const x = r[k] === undefined ? null : r[k]; return isOps(v) ? Object.entries(v).every(([o, y]) => x !== null && OPS[o](x, y)) : Array.isArray(v) ? OPS.in(x, v) : v === null ? x === null : String(x) === String(v); });
+  // the chosen columns of a row: 'title', 'title as name'
+  const pick = (r, cols) => { const o = {}; (cols && cols.length && cols[0] !== '*' ? cols : Object.keys(r)).forEach(c => { const m = /^(.+?)\s+as\s+(\w+)$/i.exec(c); const k = m ? m[1] : c; o[m ? m[2] : c] = r[k] === undefined ? null : r[k]; }); return o; };
   // new values of UPDATE: a value, or a change of the old one: { '+=': 1 }
   const change = v => v && typeof v === 'object' ? ['+=', '-='].find(k => k in v) : undefined;
   function execOn(D, M, q, user) {
-    const { ent: base, pe } = resolve(M, q.target); const name = base ? base.name : q.target; const rows = D[name]; const view = r => pe ? CAP.project(pe, r) : r; const seen = r => !pe || !pe.where || CAP.matches(r, pe.where, { id: user || 'anonymous', attr: {} });
+    const { ent: base, pe } = resolve(M, q.target); const name = base ? base.name : q.target; const rows = D[name]; const view = r => pe ? CAP.project(pe, r) : r; const who = { id: user || 'anonymous', attr: {} }; const seen = r => !pe || !pe.where || CAP.matches(r, pe.where, who); const hit = r => match(r, q._where) && (!q._raw || CAP.matches(r, q._raw, who));
     if (!rows) throw Object.assign(new Error(`no such table: ${q.target.replace(/\./g, '_')}`), { code: 'SQLITE_ERROR' });
-    const ent = M.entities[name];
+    const ent = base;
     if (q.kind === 'SELECT') {
-      let out = rows.filter(seen).map(view).filter(r => match(r, q._where));
-      if (q._order) { const [col, dir] = String(q._order[0]).split(/\s+/); out = out.slice().sort((a, b) => (a[col] > b[col] ? 1 : a[col] < b[col] ? -1 : 0) * (/desc/i.test(dir || '') ? -1 : 1)); }
+      let out = rows.filter(seen).map(view).filter(hit);
+      if (q._order) { const by = q._order.map(o => String(o).split(/\s+/)); out = out.slice().sort((a, b) => by.reduce((n, [c, d]) => n || (a[c] > b[c] ? 1 : a[c] < b[c] ? -1 : 0) * (/desc/i.test(d || '') ? -1 : 1), 0)); }
       if (q._limit) out = out.slice(q._limit[1], q._limit[1] + q._limit[0]);
-      out = out.map(r => { const o = {}; (q._cols && q._cols.length && q._cols[0] !== '*' ? q._cols : Object.keys(r)).forEach(c => { o[c] = r[c] === undefined ? null : r[c]; }); return o; });
+      out = out.map(r => pick(r, q._cols));
       return q._one ? (out[0] || null) : out;
     }
     if (q.kind === 'INSERT' || q.kind === 'UPSERT') {
       (q._entries || []).forEach(e => { const o = {}; ent.fields.forEach(f => { if (!f.assoc) o[f.name] = e[f.name] !== undefined ? e[f.name] : dflt(f); }); if (ent.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); if (ent.fields.some(f => f.name === 'createdAt')) { o.createdAt = o.modifiedAt = new Date().toISOString(); o.createdBy = o.modifiedBy = user || 'anonymous'; }
-        const k = CAP.keyOf(ent); const ex = rows.findIndex(r => String(r[k]) === String(o[k]));
+        const ks = CAP.keysOf(ent); const ex = rows.findIndex(r => ks.every(k => String(r[k]) === String(o[k])));
         if (ex >= 0) { if (q.kind === 'INSERT') throw Object.assign(new Error('Entity already exists'), { code: 400 }); rows[ex] = Object.assign(rows[ex], e); } else rows.push(o); (q._made = q._made || []).push(ex >= 0 ? rows[ex] : o); });
       return { affectedRows: (q._entries || []).length };
     }
-    if (q.kind === 'UPDATE') { let n = 0; rows.forEach(r => { if (seen(r) && match(view(r), q._where)) { Object.entries((pe ? CAP.unproject(pe, q._data) : q._data) || {}).forEach(([k, v]) => { const c = change(v); r[k] = c ? Number(r[k] || 0) + (c === '+=' ? 1 : -1) * Number(v[c]) : v; }); n++; } }); return n; }
-    if (q.kind === 'DELETE') { const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) if (seen(rows[i]) && match(view(rows[i]), q._where)) rows.splice(i, 1); return before - rows.length; }
+    if (q.kind === 'UPDATE') { let n = 0; rows.forEach(r => { if (seen(r) && hit(view(r))) { Object.entries((pe ? CAP.unproject(pe, q._data) : q._data) || {}).forEach(([k, v]) => { const c = change(v); r[k] = c ? Number(r[k] || 0) + (c === '+=' ? 1 : -1) * Number(v[c]) : v; }); n++; } }); return n; }
+    if (q.kind === 'DELETE') { const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) if (seen(rows[i]) && hit(view(rows[i]))) rows.splice(i, 1); return before - rows.length; }
     throw new Error('Unsupported query');
   }
+
+  // the records behind the associations of some rows, read with further queries: exp = { items: { cols, exp } }
+  async function expand(srv, ent, rows, exp) {
+    for (const [name, s] of Object.entries(exp)) {
+      const f = ent.fields.find(x => x.name === name && x.assoc); if (!f) throw new Error(`“${name}” is not an association of ${ent.name}`);
+      const to = resolve(srv.M, ent.remote ? `${ent.remote}.${f.target.split('.').pop()}` : f.target).ent; const on = /\son\s+(.+)$/i.exec(f.type.replace(/\s+/g, ' '));
+      if (!on && f.nokeys) throw new Error(`The association ${name} of ${ent.name} does not say how its records are found: cds import writes an empty list of keys. The real system knows it. For the mock, change the imported file: on ${name}.<element> = <element>`);
+      for (const r of rows) {
+        const w = {}; if (on) on[1].split(/\s+and\s+/i).forEach(p => { const [a, b] = p.split('=').map(x => x.trim()); const [far, near] = a.startsWith(name + '.') ? [a, b] : [b, a]; const k = far.slice(name.length + 1); if (near === '$self') w[`${k}_ID`] = r[CAP.keyOf(ent)]; else w[k] = near[0] === "'" ? near.slice(1, -1) : r[near]; }); else w[CAP.keyOf(to)] = r[`${name}_ID`];
+        const none = Object.values(w).some(x => x === undefined || x === null); r[name] = none ? (f.many ? [] : null) : await srv.exec(Object.assign(new Query('SELECT', to.name), { _where: w, _cols: s.cols, _exp: s.exp, _one: !f.many }));
+      }
+    }
+    return rows;
+  }
+  async function withExpand(srv, q) {
+    const { ent } = resolve(srv.M, q.target); if (!ent) return srv.exec(Object.assign(Object.create(Object.getPrototypeOf(q)), q, { _exp: null })); const all = await srv.exec(Object.assign(Object.create(Object.getPrototypeOf(q)), q, { _cols: null, _exp: null })); const rows = await expand(srv, ent, [].concat(all || []), q._exp);
+    const out = rows.map(r => Object.assign(q._cols && !q._cols.length ? {} : pick(r, q._cols), Object.fromEntries(Object.keys(q._exp).map(k => [k, r[k]])))); return q._one ? out[0] || null : out;
+  }
+  // $expand=items($select=product,quantity),customer
+  const expandOf = text => Object.fromEntries(String(text).split(/,(?![^(]*\))/).map(x => { const m = /^\s*(\w+)\s*(?:\((.*)\))?\s*$/.exec(x) || [x, x]; const sel = /\$select=([^;)]*)/.exec(m[2] || ''); return [m[1], { cols: sel ? sel[1].split(',').map(y => y.trim()) : ['*'], exp: {} }]; }));
 
   /* ---------- SQL backends: SAP HANA Cloud (HDI container) or the in-memory SQLite stand-in ---------- */
   CAP.lit = (v, f) => { if (v === null || v === undefined) return 'NULL'; if (f && f.vec) return `TO_REAL_VECTOR('${typeof v === 'string' ? v : JSON.stringify(Array.from(v))}')`; if (Array.isArray(v) || v instanceof Float32Array) return `TO_REAL_VECTOR('${JSON.stringify(Array.from(v))}')`; if (typeof v === 'number') return String(v); if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'; return `'${String(v).replace(/'/g, "''")}'`; };
@@ -191,12 +233,12 @@
   const VEC_FN = /\b(cosine_similarity|l2distance|to_real_vector|vector_embedding)\s*\(/i;
   // the entity behind a name: of the database model (Tickets, desk.Tickets), or of a service (OpenTickets, DeskAgent.OpenTickets) with its projection
   function resolve(M, target) {
-    const t = String(target); const e = M.entities[t]; if (e) return { ent: e }; const i = t.lastIndexOf('.'); const own = i < 0 ? null : Object.values(M.services).find(x => x.name === t.slice(0, i) || x.short === t.slice(0, i)); const pe0 = own && own.entities[t.slice(i + 1)]; if (pe0 && pe0.ent) return { ent: pe0.ent, pe: pe0 };
+    const t = String(target); const e = M.entities[t] || (M.extEnts || {})[t]; if (e) return { ent: e }; const v = (M.views || {})[t]; if (v && v.ent) return { ent: v.ent, pe: v }; const i = t.lastIndexOf('.'); const own = i < 0 ? null : Object.values(M.services).find(x => x.name === t.slice(0, i) || x.short === t.slice(0, i)); const pe0 = own && own.entities[t.slice(i + 1)]; if (pe0 && pe0.ent) return { ent: pe0.ent, pe: pe0 };
     const s = Object.values(M.entities).find(x => x.short === t || x.name.endsWith('.' + t)); if (s) return { ent: s };
-    for (const S2 of Object.values(M.services)) { const pe = S2.entities[t.slice(i + 1)]; if (pe && pe.ent) return { ent: pe.ent, pe }; }
+    for (const l of [M.views || {}, ...Object.values(M.services).map(x => x.entities)]) { const pe = l[t.slice(i + 1)] || Object.values(l).find(x => x.full && x.short === t); if (pe && pe.ent) return { ent: pe.ent, pe }; }
     return {};
   }
-  const entOf = CAP.entOf = (M, target) => resolve(M, target).ent;
+  CAP.resolve = resolve; const entOf = CAP.entOf = (M, target) => resolve(M, target).ent;
   function hanaOf(srv) {
     const inst = typeof HC !== 'undefined' ? HC.inst(srv.hana.inst) : null;
     if (!inst) throw Object.assign(new Error(`Connection failed: the SAP HANA Cloud instance of binding ${srv.hana.name || 'db'} does not exist any more.`), { code: 'ECONNREFUSED' });
@@ -210,7 +252,7 @@
     else {
       if (VEC_FN.test(sql)) { const fn = VEC_FN.exec(sql)[1]; throw Object.assign(new Error(`SQLITE_ERROR: no such function: ${fn}`), { code: 'SQLITE_ERROR', query: sql }); }
       inst = { id: 'sqlite', name: 'sqlite' }; db = HSQL.newDb('APP'); schema = 'APP';
-      Object.values(srv.M.entities).forEach(e => { const cols = CAP.columns(e); const rows = srv.D[e.name] || [];
+      Object.values(srv.M.entities).concat(Object.values(srv.M.extEnts || {}).filter(e => srv.D[e.name])).forEach(e => { const cols = CAP.columns(e); const rows = srv.D[e.name] || [];
         HSQL.run(db, inst, `CREATE COLUMN TABLE "${CAP.tableOf(e)}" (${cols.map(c => `"${c.name.toUpperCase()}" ${BAS.sqlType(c.type)}`).join(', ')})`);
         rows.forEach(r => HSQL.run(db, inst, `INSERT INTO "${CAP.tableOf(e)}" VALUES (${cols.map(c => CAP.lit(r[c.name], c)).join(', ')})`)); });
     }
@@ -402,9 +444,9 @@
     const at = f => (shipped(f) ? own[f] : undefined); const place = f => (srv.built ? f.replace(root, '/home/vcap/app') : f);
     const M = CAP.model(own); srv.M = M;
     if (M.errors.length) { M.errors.forEach(e => srv.log(`[ERROR] ${e.message.replace(root + '/', '')}`)); throw new Error('CDS compilation failed'); }
-    const D = CAP.db(M, own, root); srv.D = D;
     const pkg = (() => { try { return JSON.parse(own[root + '/package.json'] || '{}'); } catch (e) { return {}; } })(); srv.pkg = pkg;
-    const installed = srv.installed || {}; srv.conf = srv.conf || CAP.conf(own, root, srv.profile, srv.env);
+    const installed = srv.installed || {}; srv.conf = srv.conf || CAP.conf(own, root, srv.profile, srv.env); srv.mocks = CAP.mocks(srv); srv.remotes = {};
+    const D = CAP.db(M, own, root, srv.mocks.flatMap(x => Object.values(x.entities).map(e => e.ent).filter(Boolean))); srv.D = D;
     srv.handlers = {};
     // the cds facade given to handler files
     const services = {}; const entMap = l => Object.assign(() => Object.fromEntries(l), Object.fromEntries(l)); // this.entities and this.entities('ns')
@@ -414,7 +456,7 @@
       before(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'before', ev: e, ent, fn })); return this; }
       after(ev, ent, fn) { if (typeof ent === 'function') { fn = ent; ent = null; } [].concat(ev).forEach(e => this._h.push({ phase: 'after', ev: e, ent, fn })); return this; }
       init() { return Promise.resolve(); }
-      get entities() { const S2 = M.services[this.name]; return entMap(Object.keys((S2 || {}).entities || {}).map(n => [n, { name: n, _svc: this.name }])); }
+      get entities() { const S2 = M.services[this.name] || M.ext[this.name]; return entMap(Object.keys((S2 || {}).entities || {}).map(n => [n, { name: n, _svc: this.name }])); }
       run(q, p) { return CAP.runAny(srv, q, p); }
     }
     // cds.connect.to('CatalogService'): another service of this application, called without HTTP; the roles of the current user count there too
@@ -431,18 +473,29 @@
       const o = { name: S3.name, kind: 'app-service', get entities() { return S3.inst.entities; }, run: (q, p) => CAP.runAny(srv, q, p), read: (e, k) => k === undefined ? CAP.ql.SELECT.from(e) : CAP.ql.SELECT.one.from(e).where(typeof k === 'object' ? k : { ID: k }), send: (ev, data) => ev && typeof ev === 'object' ? call(ev.event || ev.method, ev.data) : call(ev, data) };
       Object.values(S3.ops).forEach(op => { o[op.name] = (...a) => call(op.name, args(op, a)); }); return o;
     };
+    // cds.on('bootstrap', app => …), cds.once('served', …), cds.on('listening', …)
+    const events = []; const emit = async (ev, ...a) => { for (const h of events.filter(x => x.ev === ev)) { if (h.once) events.splice(events.indexOf(h), 1); await h.fn(...a); } }; srv.express = CAP.express();
+    // what cds.connect.to and cds.services know: services of this app, services of cds.requires, and the technical ones
+    const TECH = /^(db|auth|aicore|llm|messaging|outbox|queue|audit-log|attachments|notifications|telemetry|html5-runtime|destinations|connectivity|toggles|extensibility|multitenancy|mcp|agents?)$/;
+    const connect = async (n, o) => {
+      const name = typeof n === 'string' ? n : (n && n.name) || ''; const s = localOf(name) || CAP.remote(srv, name, o); if (s) return s;
+      if (!TECH.test(name) && !((srv.conf || {}).requires || {})[name] && !(cds.env.requires || {})[name]) throw new Error(`cds.connect.to('${name}'): neither the model nor cds.requires has a service with this name.${Object.keys(M.ext).length ? ` Imported services: ${Object.keys(M.ext).join(', ')}` : ' Import its API first: cds import <file>'}`);
+      return { run: (q, p) => CAP.runAny(srv, q, p), kind: name === 'db' ? (srv.hana ? 'hana' : 'sqlite') : name };
+    };
     const cdsLog = id => { const f = (...a) => srv.log(`[${id || 'cds'}] - ` + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')); return { info: f, log: f, warn: f, error: f, debug: () => {}, trace: () => {} }; };
     const cds = {
       ApplicationService, Service: ApplicationService,
       service: { impl: fn => { const C = class extends ApplicationService { init() { return fn.call(this, this); } }; C._impl = true; return C; } },
       ql: CAP.ql, ...CAP.ql,
       User: CAP.User, context: { user: CAP.User.anonymous }, log: cdsLog, env: { requires: Object.assign({}, (srv.conf || {}).requires, srv.ai ? { aicore: { kind: 'aicore', credentials: srv.ai } } : {}), profiles: CAP.profiles(srv.profile) },
-      run: (q, p) => CAP.runAny(srv, q, p), get db() { return { run: (q, p) => CAP.runAny(srv, q, p), kind: srv.hana ? 'hana' : 'sqlite' }; }, connect: { to: async n => localOf(n) || ({ run: (q, p) => CAP.runAny(srv, q, p), kind: n === 'db' ? (srv.hana ? 'hana' : 'sqlite') : n }) },
-      get entities() { return entMap(Object.values(M.entities).map(e => [e.short, { name: e.name }])); },
+      run: (q, p) => CAP.runAny(srv, q, p), get db() { return { run: (q, p) => CAP.runAny(srv, q, p), kind: srv.hana ? 'hana' : 'sqlite' }; }, connect: { to: connect }, on: (ev, fn) => { events.push({ ev, fn }); return cds; }, once: (ev, fn) => { events.push({ ev, fn, once: true }); return cds; }, emit, app: srv.express, server: async () => ({ close() {} }),
+      get services() { const l = Object.values(M.services).concat(srv.mocks); return Object.fromEntries(l.flatMap(x => { const o = localOf(x.name) || CAP.remote(srv, x.name); return [[x.name, o], [x.short, o]]; })); },
+      // cds.entities.Books, cds.entities('my.shop').Books, cds.entities('CatalogService').Books
+      get entities() { const l = Object.values(M.entities).map(e => [e.short, { name: e.name }]).concat(Object.values(M.views).map(e => [e.short, { name: e.full }])); const at = ns => { const s = M.services[ns] || M.ext[ns] || Object.values(M.services).find(x => x.short === ns); return s ? Object.fromEntries(Object.keys(s.entities).map(n => [n, { name: n, _svc: s.name }])) : Object.fromEntries(l.filter(([, e]) => !ns || e.name.startsWith(ns + '.'))); }; return Object.assign(at, Object.fromEntries(l)); },
       utils: { uuid: guid }, version: '9.4.1',
     };
     srv.cds = cds;
-    srv.exec = q => (srv.hana || q._raw || (q._cols || []).some(c => /[()]/.test(c)) ? sqlExec(srv, q) : execOn(srv.D, M, q, srv.user));
+    srv.exec = q => (q._exp && Object.keys(q._exp).length && q.kind === 'SELECT' ? withExpand(srv, q) : srv.hana || q._raw || (q._cols || []).some(c => /[()]/.test(c)) ? sqlExec(srv, q) : execOn(srv.D, M, q, srv.user));
     Query.exec = srv.exec;
     const sdkMods = sdk(srv);
     const env = Object.assign({}, srv.env || {});
@@ -451,7 +504,7 @@
     const req = (from, name) => {
       if (name === '@sap/cds') return cds;
       if (name === 'dotenv') return { config: () => ({ parsed: {} }) };
-      if (name === 'express') throw new Error('express is started by cds for you; custom express servers are not part of this practice runtime');
+      if (name === 'express') return CAP.expressModule;
       if (/^\.\.?\//.test(name)) { let p = (from.replace(/\/[^/]*$/, '') + '/' + name).split('/'); const st = []; p.forEach(x => { if (x === '..') st.pop(); else if (x !== '.') st.push(x); }); let f = st.join('/'); if (!at(f)) f = [f + '.js', f + '.json', f + '/index.js'].find(at) || f; if (!at(f)) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${place(from)}`), { code: 'MODULE_NOT_FOUND' }); return load(f); }
       if (/^(node:)?fs(\/promises)?$/.test(name)) { const abs = p => { p = String(p); if (!p.startsWith('/')) p = root + '/' + p; const st = []; p.split('/').forEach(x => { if (x === '..') st.pop(); else if (x && x !== '.') st.push(x); }); return '/' + st.join('/'); }; const enoent = p => Object.assign(new Error(`ENOENT: no such file or directory, open '${p}'`), { code: 'ENOENT' });
         const readFileSync = p => { const a = abs(p); if (files[a] === undefined || !shipped(a)) throw enoent(place(a)); return files[a]; }; const readdirSync = p => { const a = abs(p).replace(/\/$/, '') + '/'; const names = new Set(Object.keys(files).filter(k => k.startsWith(a) && shipped(k)).map(k => k.slice(a.length).split('/')[0])); if (!names.size) throw enoent(place(a)); return [...names]; };
@@ -486,10 +539,11 @@
     }
     const started = f => { try { return Promise.resolve(f()).catch(e => { throw placed(e); }); } catch (e) { throw placed(e); } };
     srv.load = load;
-    // implementation of each service: srv/<file>.js next to its .cds, or @impl
-    const ready = [];
-    Object.values(M.services).forEach(S2 => {
-      const js = S2.file.replace(/\.cds$/, '.js'); const inst = new ApplicationService(S2.name); services[S2.name] = inst; S2.inst = inst; S2.impl = null;
+    // srv/server.js or server.js: code that runs before the services start. Its export can be a function that calls cds.server
+    const ready = []; const own1 = ['/server.js', '/srv/server.js'].map(f => root + f).find(at); if (own1) { srv.custom = own1.replace(root + '/', ''); const f = load(own1); ready.push(started(async () => { await emit('bootstrap', srv.express); if (typeof f === 'function' && f !== cds.server) await f({}); })); }
+    // implementation of each service: srv/<file>.js next to its .cds, or @impl. The handlers of a mocked service: srv/external/<file>.js
+    Object.values(M.services).concat(srv.mocks).forEach(S2 => {
+      const js = S2.file.replace(/\.(cds|csn)$/, '.js'); const inst = new ApplicationService(S2.name); services[S2.name] = inst; S2.inst = inst; S2.impl = null;
       if (own[js]) {
         const ex = load(js); S2.impl = js.replace(root + '/', '');
         let Impl = ex; if (Impl && typeof Impl === 'object' && Impl.default) Impl = Impl.default;
@@ -497,13 +551,13 @@
         else if (typeof Impl === 'function') ready.push(started(() => Impl.call(inst, inst)));
       }
     });
-    srv.ready = Promise.all(ready).catch(e => { srv.log(`[ERROR] ${e.message}`); throw e; });
+    srv.ready = Promise.all(ready).then(() => emit('served', cds.services)).then(() => emit('listening', { server: srv.express, url: `http://localhost:${srv.port || 4004}` })).catch(e => { srv.log(`[ERROR] ${e.message}`); throw e; });
     return srv;
   };
 
   /* ---------- request handling ---------- */
   const err = (code, msg) => ({ status: code, body: { error: { code: String(code), message: msg } } });
-  const STD = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 500: 'Internal Server Error', 501: 'Not Implemented' };
+  const STD = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout' };
   // the answer for a request that CAP.check refused
   const refused = (srv, c) => { if (c.reason) srv.log(`[cds] - ${c.st} > ${c.reason}`); return c.st === 401 ? { status: 401, type: 'text/plain', headers: { 'www-authenticate': ['mocked', 'basic'].includes(srv.authKind) ? 'Basic realm="Users"' : 'Bearer' }, body: 'Unauthorized' } : c.st === 403 ? { status: 403, body: { error: { message: 'Forbidden', code: '403' } } } : err(c.st, c.reason || STD[c.st]); };
   CAP.refused = refused;
@@ -532,7 +586,7 @@
     } catch (e) {
       if (e.rejected) { if (e.status === 401 || e.status === 403) srv.log(`[cds] - ${e.status} > rejected by a handler: ${e.message}`); return failed(e); }
       // an error that the program did not expect is logged with its place in the source
-      srv.log(`[cds] - ${e.status ? '' : `${e.name || 'Error'}: `}${e.message}`); if (!e.status) BAS.frames(e).slice(0, 4).forEach(x => srv.log(x.text.replace('at <anonymous> (', `at ${S2.short}.<anonymous> (`)));
+      if (!e.logged) srv.log(`[cds] - ${e.status ? '' : `${e.name || 'Error'}: `}${e.message}`); if (!e.status) BAS.frames(e).slice(0, 4).forEach(x => srv.log(x.text.replace('at <anonymous> (', `at ${S2.short}.<anonymous> (`)));
       return failed(e.orig || e);
     }
   }
@@ -580,6 +634,8 @@ ${o.params.map(p => `        <Parameter Name="${p.name}" Type="${edmType(S2, p.t
   };
   const handleDb = async (srv, method, url, body, headers) => {
     await srv.ready; const p0 = decodeURIComponent(url.split('?')[0]); let snap = null;
+    // routes that srv/server.js added to the Express app come first
+    if (srv.express && srv.express.stack.length) { if (srv.exec) Query.exec = srv.exec; let own; try { own = await CAP.routes(srv, srv.express, String(method).toUpperCase(), url, body, headers); } catch (e) { srv.log(`[error] - ${e.message}`); own = err(+e.status || 500, srv.profile === 'production' ? STD[+e.status || 500] || STD[500] : e.message); } if (own) return Object.assign(own, { ms: 2, headers: Object.assign({ 'content-type': own.type || 'application/json', 'x-powered-by': 'Express' }, own.headers) }); }
     const last = (p0.split('/').pop() || '').split('(')[0]; const isOp = !!(srv.M && Object.values(srv.M.services).some(S2 => S2.ops[last]));
     if (srv.hana && !isOp && p0 !== '/' && p0 !== '' && !/\$metadata$/.test(p0) && srv.M && !Object.values(srv.M.services).some(S2 => S2.path === p0.replace(/\/$/, ''))) {
       try { snap = CAP.hanaLoad(srv); } catch (e) { srv.log(`[error] - ${e.message}`); return { status: 500, headers: { 'content-type': 'application/json' }, body: { error: { code: String(e.code || '500'), message: e.message } } }; }
@@ -589,17 +645,17 @@ ${o.params.map(p => `        <Parameter Name="${p.name}" Type="${edmType(S2, p.t
     return r;
   };
   const handle0 = async (srv, method, url, body, headers = {}) => {
-    method = method.toUpperCase(); await srv.ready;
+    method = method.toUpperCase(); const head = method === 'HEAD'; if (head) method = 'GET'; await srv.ready;
     const [pathPart, qs] = url.split('?'); const path = decodeURIComponent(pathPart);
     const q = {}; (qs || '').split('&').filter(Boolean).forEach(p => { const [k, ...v] = p.split('='); q[decodeURIComponent(k)] = decodeURIComponent(v.join('=').replace(/\+/g, ' ')); });
     const M = srv.M; const t0 = performance.now(); if (srv.exec) Query.exec = srv.exec;
-    if (path !== '/' && path !== '' && !/^\/(favicon|\$fiori|mcp\/|a2a\/)/.test(path)) srv.log(`[odata] - ${method} ${url}`);
-    const done = r => { if (r.status >= 400) srv.log(`[error] - ${r.status} > ${method} ${url}`); r.ms = Math.round(performance.now() - t0 + 3); r.headers = Object.assign({ 'content-type': r.type || 'application/json;odata.metadata=minimal', 'x-correlation-id': guid(), 'odata-version': '4.0' }, r.headers || {}); return r; };
+    if (path !== '/' && path !== '' && !/^\/(favicon|\$fiori|mcp\/|a2a\/)/.test(path)) srv.log(`[odata] - ${head ? 'HEAD' : method} ${url}`);
+    const done = r => { if (r.status >= 400) srv.log(`[error] - ${r.status} > ${head ? 'HEAD' : method} ${url}`); if (head) r.body = ''; r.ms = Math.round(performance.now() - t0 + 3); r.headers = Object.assign({ 'content-type': r.type || 'application/json;odata.metadata=minimal', 'x-correlation-id': guid(), 'odata-version': '4.0' }, r.headers || {}); return r; };
     if (path === '/' || path === '') return done(srv.profile === 'production' ? { status: 404, type: 'text/html', body: `Cannot ${method} /` } : { status: 200, type: 'text/html', body: 'index' }); // the index page belongs to the development profile
     const L = CAP.login(srv, headers); srv.user = L.user ? L.user.id : 'anonymous'; if (L.st) return done(refused(srv, { st: 401, reason: ['mocked', 'basic'].includes(srv.authKind) ? 'invalid credentials' : 'invalid or expired token, or a token for another application' }));
     const user = L.user; const run = (S3, ev, t, d, x) => runHandlers(srv, S3, ev, t, d, Object.assign({ user, headers }, x));
     if (BAS.capProto) { const pr = BAS.capProto(srv, method, path, body, headers, q, user); if (pr) return done(await pr); }
-    const S2 = Object.values(M.services).filter(s => path === s.path || path.startsWith(s.path + '/')).sort((a, b) => b.path.length - a.path.length)[0];
+    const S2 = Object.values(M.services).concat(srv.mocks || []).filter(s => path === s.path || path.startsWith(s.path + '/')).sort((a, b) => b.path.length - a.path.length)[0];
     if (!S2) return done({ status: 404, type: 'text/html', body: `Cannot ${method} ${path}` });
     const sc = CAP.checkService(srv, S2, user); if (sc) return done(refused(srv, sc));
     const rest = path.slice(S2.path.length).replace(/^\//, '').replace(/^(\w+)\/(\d+|[\da-f]{8}-[\da-f-]{27})(?=\/|$)/i, (m0, e, k) => S2.entities[e] ? `${e}(${k})` : m0); // the key can be a part of the path: /Tickets/3
@@ -619,54 +675,59 @@ ${o.params.map(p => `        <Parameter Name="${p.name}" Type="${edmType(S2, p.t
       return done(await callOp(op, name, op.kind === 'function' ? parseArgs(args) : Object.assign({}, body), null));
     }
     const pe = S2.entities[name]; if (!pe) return done(err(404, `Invalid resource path "${name}"`));
-    const ent = pe.ent; const key = CAP.keyOf(ent); const vkey = CAP.keyName(pe); const rows = srv.D[ent.name]; const target = name; const full = `${S2.short}.${name}`;
-    let keyVal = null; if (args !== undefined && args !== '') { const a = parseArgs(args.includes('=') ? args : `${vkey}=${args}`); keyVal = a[vkey] !== undefined ? a[vkey] : Object.values(a)[0]; }
+    const ent = pe.ent; const key = CAP.keyOf(ent); const vkey = CAP.keyName(pe); const target = name; const full = `${S2.short}.${name}`; const table = srv.D[ent.name];
+    // entities of a service that lives elsewhere have no table here: a handler has to ask that service
+    const rows = table || new Proxy([], { get: () => { throw new Error(srv.hana ? `invalid table name: Could not find table/view ${full.replace(/\./g, '_').toUpperCase()} in schema ${srv.hana.schema}` : `SQLITE_ERROR: no such table: ${full.replace(/\./g, '_')}`); } });
+    let keyVal = null; let given = {}; if (args !== undefined && args !== '') { given = parseArgs(args.includes('=') ? args : `${vkey}=${args}`); keyVal = given[vkey] !== undefined ? given[vkey] : Object.values(given)[0]; }
+    const els = CAP.elementsOf(pe); const asked = Object.entries(given).map(([k, v]) => [(els.find(e => e.name === k) || { ref: key }).ref, v]); const it = x => asked.every(([k, v]) => String(x[k]) === String(v)); // one key, or several: Items(order='1',pos='10')
     const shown = CAP.elementsOf(pe).map(e => e.name); const show = x => CAP.project(pe, x); const cut = x => { if (!x || typeof x !== 'object') return x; const o = Object.assign({}, x); (pe.excl || []).forEach(k => delete o[k]); return o; };
     // a bound action or function: /Tickets(1)/DeskService.suggestReply
     const bo = sub && pe.actions[sub.split('.').pop()];
     const ev = bo ? bo.name : { GET: 'READ', POST: 'CREATE', PATCH: 'UPDATE', PUT: 'UPDATE', DELETE: 'DELETE' }[method] || method;
     const ec = CAP.checkEntity(pe, ev, user, full); if (ec && ec.st) return done(refused(srv, ec)); const only = ec && ec.where; const mine = x => (!only || CAP.matches(show(x), only, user)) && (!pe.where || CAP.matches(x, pe.where, user));
     if (bo) {
-      const c = CAP.check(bo.a, bo.name, user); if (c && c.st) return done(refused(srv, c)); const row = rows.find(x => String(x[key]) === String(keyVal)); if (!row) return done(err(404, 'Not Found')); if (!mine(row)) return done(refused(srv, { st: 403, reason: `${full}(${keyVal}) does not match the condition of @restrict` }));
+      const c = CAP.check(bo.a, bo.name, user); if (c && c.st) return done(refused(srv, c)); const row = rows.find(it); if (!row) return done(err(404, 'Not Found')); if (!mine(row)) return done(refused(srv, { st: 403, reason: `${full}(${keyVal}) does not match the condition of @restrict` }));
       return done(await callOp(bo, bo.name, bo.kind === 'function' ? parseArgs(subArgs) : Object.assign({}, body), target, { params: [keyVal] }));
     }
     if (sub && sub !== '$count' && !(keyVal !== null && shown.includes(sub))) return done(err(404, `Invalid resource path "${rest}"`));
+    // the associations of ?$expand=, unless the handler has filled them already
+    const deeper = async l => { if (!q.$expand || !table) return l; const ex = Object.fromEntries(Object.entries(expandOf(q.$expand)).filter(([k]) => l.some(x => x && x[k] === undefined))); return Object.keys(ex).length ? expand(srv, ent, l, ex) : l; };
     if (method === 'GET') {
       if (keyVal !== null) {
-        const r = await run(S2, 'READ', target, {}, { params: [keyVal], generic: async () => { const x = rows.find(y => String(y[key]) === String(keyVal)); return x && mine(x) ? show(x) : null; } });
+        const r = await run(S2, 'READ', target, {}, { params: [keyVal], query: CAP.queryOf(`${S2.name}.${name}`, q, given), generic: async () => { const x = rows.find(it); return x && mine(x) ? (await deeper([show(x)]))[0] : null; } });
         if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found'));
         const one = cut(Array.isArray(r.result) ? r.result[0] : r.result);
         return done(sub ? { status: 200, body: { '@odata.context': `$metadata#${name}(${keyVal})/${sub}`, value: one[sub] === undefined ? null : one[sub] } } : { status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, one) });
       }
-      const r = await run(S2, 'READ', target, {}, { query: q, generic: async () => {
+      const r = await run(S2, 'READ', target, {}, { query: CAP.queryOf(`${S2.name}.${name}`, q), generic: async () => {
         let out = rows.filter(mine).map(show);
         if (q.$filter) { const parts = q.$filter.split(/\s+and\s+/i); out = out.filter(row => parts.every(p => { const mm = /^(\w+)\s+(eq|ne|gt|lt|ge|le)\s+(.+)$/.exec(p.trim()); if (!mm) { const c = /^contains\((\w+),\s*'([^']*)'\)$/.exec(p.trim()); return c ? String(row[c[1]] || '').toLowerCase().includes(c[2].toLowerCase()) : true; } let v = mm[3].trim(); v = /^'.*'$/.test(v) ? v.slice(1, -1) : v === 'null' ? null : isNaN(v) ? v : Number(v); const x = row[mm[1]]; return { eq: x == v, ne: x != v, gt: x > v, lt: x < v, ge: x >= v, le: x <= v }[mm[2]]; })); }
         if (q.$orderby) { const [c, d] = q.$orderby.split(/\s+/); out.sort((a, b) => (a[c] > b[c] ? 1 : a[c] < b[c] ? -1 : 0) * (d === 'desc' ? -1 : 1)); }
         q._n = out.length; if (q.$skip) out = out.slice(+q.$skip); if (q.$top) out = out.slice(0, +q.$top);
-        return out;
+        return deeper(out);
       } });
       if (r.body) return done(r);
       let out = Array.isArray(r.result) ? r.result : r.result ? [r.result] : []; if (sub === '$count') return done({ status: 200, type: 'text/plain', body: String(q._n === undefined ? out.length : q._n) });
       if (pe.excl && pe.excl.length) out = out.map(cut);
-      if (q.$select) { const cols = q.$select.split(',').map(s => s.trim()); if (!cols.includes(vkey)) cols.unshift(vkey); out = out.map(x => Object.fromEntries(cols.map(c => [c, x[c] === undefined ? null : x[c]]))); }
+      if (q.$select) { const cols = q.$select.split(',').map(s => s.trim()); if (!cols.includes(vkey)) cols.unshift(vkey); if (q.$expand) cols.push(...Object.keys(expandOf(q.$expand))); out = out.map(x => Object.fromEntries(cols.map(c => [c, x[c] === undefined ? null : x[c]]))); }
       const b = { '@odata.context': `$metadata#${name}` }; if (q.$count === 'true') b['@odata.count'] = q._n === undefined ? out.length : q._n; b.value = out;
       return done({ status: 200, body: b });
     }
     if (method === 'POST') {
       if (keyVal !== null) return done(err(405, 'Method POST is not allowed on a single entity'));
-      const r = await run(S2, 'CREATE', target, Object.assign({}, body), { generic: async rq => { const q1 = new Query('INSERT', ent.name).entries(CAP.unproject(pe, rq.data)); await q1; return show(q1._made[0]); } }); // the new row with its generated values
+      const d = Object.assign({}, body); const r = await run(S2, 'CREATE', target, d, { query: CAP.ql.INSERT.into(`${S2.name}.${name}`).entries(d), generic: async rq => { const q1 = new Query('INSERT', ent.name).entries(CAP.unproject(pe, rq.data)); await q1; return show(q1._made[0]); } }); // the new row with its generated values
       if (r.body) return done(r); return done({ status: 201, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, r.result) });
     }
     // changing a row that exists but is not covered by the condition of @restrict: 403, not 404
-    const row = keyVal === null ? null : rows.find(x => String(x[key]) === String(keyVal)); if (row && !mine(row)) return done(refused(srv, { st: 403, reason: `${full}(${keyVal}) does not match the condition of @restrict` }));
+    const row = keyVal === null || !table ? null : rows.find(it); if (row && !mine(row)) return done(refused(srv, { st: 403, reason: `${full}(${keyVal}) does not match the condition of @restrict` }));
     if (method === 'PATCH' || method === 'PUT') {
       if (keyVal === null) return done(err(405, `Method ${method} is only allowed on a single entity, like ${name}(${vkey}=...)`));
-      const r = await run(S2, 'UPDATE', target, Object.assign({}, body), { params: [keyVal], generic: async rq => { if (!row) return null; Object.assign(row, CAP.unproject(pe, rq.data)); if ('modifiedAt' in row) { row.modifiedAt = new Date().toISOString(); row.modifiedBy = user.id; } return show(row); } });
+      const d = Object.assign({}, body); const r = await run(S2, 'UPDATE', target, d, { params: [keyVal], query: CAP.ql.UPDATE(`${S2.name}.${name}`, given).with(d), generic: async rq => { if (!table) return rows.length; if (!row) return null; Object.assign(row, CAP.unproject(pe, rq.data)); if ('modifiedAt' in row) { row.modifiedAt = new Date().toISOString(); row.modifiedBy = user.id; } return show(row); } });
       if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found')); return done({ status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, r.result) });
     }
     if (method === 'DELETE') {
       if (keyVal === null) return done(err(405, 'Method DELETE is only allowed on a single entity'));
-      const r = await run(S2, 'DELETE', target, {}, { params: [keyVal], generic: async () => { const i = rows.findIndex(x => String(x[key]) === String(keyVal)); if (i < 0) return null; rows.splice(i, 1); return 1; } });
+      const r = await run(S2, 'DELETE', target, {}, { params: [keyVal], query: CAP.ql.DELETE.from(`${S2.name}.${name}`, given), generic: async () => { const i = rows.findIndex(it); if (i < 0) return null; rows.splice(i, 1); return 1; } });
       if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found')); return done({ status: 204, body: '' });
     }
     return done(err(405, `Method ${method} is not allowed`));
