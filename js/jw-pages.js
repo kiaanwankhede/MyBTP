@@ -11,6 +11,10 @@ window.JWP = (function () {
   const timers = {}; const soon = (k, ms, fn) => { clearTimeout(timers[k]); timers[k] = setTimeout(fn, ms); };
   // the header and the left card are drawn again a moment later. At once, the click that took the focus from a field would be lost
   const fresh = s => soon('fresh', 350, () => { if (AT().part !== 'solution' || AT().rest.length) G.refresh(s); }); const AT = () => G.AT;
+  // a change in the workflow editor can close or open a gap: the marks in the left card follow it
+  JWF.on.push((type, x) => { if (type === 'flow' && JW.ga()) fresh(x.s); });
+  // the agent of a deployed extension cannot be changed: its page follows the end of a deployment
+  JWF.on.push((type, x) => { if (type !== 'deploy' || x.d.status === 'Progressing' || !JW.ga() || g.ied || $('.overlay') || AT().part !== 'solution' || !location.hash.includes(`/develop/${x.s.id}/`)) return; const n = decodeURIComponent(AT().rest[0] || ''); if (x.s.assets.some(a => a.name === n && a.kind === 'Agent Extension')) soon('dep', 60, render); });
   // draws the inside of the card again and keeps the place
   const again = html => { const i = $('#jwgIn'); if (!i) return; const y = i.scrollTop; i.innerHTML = html(); i.scrollTop = y; };
   const foot = (s, p, label) => lnk(esc(label || p.split('/').pop()), () => open(s, fileOf(p)), 'jwp-file', `title="${esc(p)}"`);

@@ -236,8 +236,9 @@
   N.matches = (f, opts) => { const cs = (f && f.conditions) || []; const o = Object.assign({}, (f && f.options) || {}, opts || {}); if (!cs.length) return true; const r = cs.map((c, i) => N.test(c, o, i + 1)); return f.combinator === 'or' ? r.some(Boolean) : r.every(Boolean); };
 
   /* ---------- runner ---------- */
-  let seq = 0;
-  N.nextId = () => { seq = Math.max(seq, ...((window.S && S.js && S.js.nx) || []).map(e => +e.id || 0), 1000) + 1; return seq; };
+  // numbers of executions are never used twice, also not after a reload: approval tasks and runs of extensions refer to them
+  let seq = 1000;
+  N.nextId = () => { const st = (typeof S !== 'undefined' && S && S.js) || {}; seq = Math.max(seq, +st.seq || 0, ...(st.nx || []).map(e => +e.id || 0), ...(st.tasks || []).map(t => +t.ex || 0)) + 1; if (st.nx) st.seq = seq; return seq; };
   const byTop = (wf, a, b) => { const p = N.node(wf, a).position; const q = N.node(wf, b).position; return p[1] - q[1] || p[0] - q[0]; };
   const inputCount = (wf, name) => Math.max(1, ...N.sources(wf, name).map(l => l.i + 1));
   // puts a node on the list of nodes to run; one with several inputs waits until each of them has been served

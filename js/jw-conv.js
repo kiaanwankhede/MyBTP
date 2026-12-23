@@ -28,12 +28,14 @@
   const saveFile = f => { if (f.data) DAI.download(f.name, new Blob([Uint8Array.from(atob(f.data), q => q.charCodeAt(0))]), f.type || 'application/octet-stream'); else toast('Larger files are not kept in the conversation'); };
 
   async function send(c, text, files) {
-    const t = String(text || '').trim(); if (!t && !files.length) return; let cv = c; const cs = st().convs; if (!cv) { cv = { id: uid('cv'), title: '', at: now(), msgs: [] }; cs.unshift(cv); }
-    if (!cv.title || cv.title === NEW || cv.title === 'New conversation') { const w = JWC.find(t); const n = (w ? JWC.rest(w, t) : t.replace(/^@[A-Z]\w*(?: [A-Z]\w*)* Assistant\s+/, '')) || (files[0] || {}).name || t; cv.title = n.length > 40 ? n.slice(0, 40) + '…' : n; }
+    const t = String(text || '').trim(); if (!t && !files.length) return; let cv = c; const cs = st().convs; if (!cv) { cv = { id: uid('cv'), title: '', at: now(), msgs: [] }; cs.unshift(cv); } const was = cv.title;
+    if (!cv.title || cv.title === NEW || cv.title === 'New conversation') { const w = JWC.find(t); const n = (w ? JWC.rest(w, t) : t.replace(/^@[A-Z]\w*(?: [A-Z]\w*)* Assistant\s+/, '')) || (files[0] || {}).name || t; cv.title = cv.auto = n.length > 40 ? n.slice(0, 40) + '…' : n; }
+    // the first file tells conversations with the same request apart, as long as nobody has chosen a title
+    else if (files.length && cv.auto === cv.title) cv.title = `${files[0].name}: ${cv.title}`;
     cv.msgs.push({ r: 'u', t, at: now(), files: files.map(keep) }); cv.at = now(); ui.att[c ? c.id : 'new'] = []; const sheet = files.find(f => SHEET.test(f.name)); const table = sheet ? await JWA.readFile(sheet.name, sheet.bytes) : null; const read = files.filter(f => TEXT.test(f.name) && !(table && f === sheet)).map(f => `[Attached: ${f.name}]\n${new TextDecoder().decode(f.bytes).slice(0, 4000)}`);
     if (/^(create|make|build) (a |me a )?space/i.test(t) || ui.jmode === 'Space') { const sp = JW.makeSpace(t.replace(/^(create|make|build) (a |me a )?space (for|about|on)?\s*/i, ''), cv.id); cv.msgs.push({ r: 'a', t: '', md: `I created the space **${sp.title}** with ${sp.secs.reduce((a, x) => a + x.cards.length, 0)} cards.`, link: `${base}/spaces/${sp.id}`, src: { steps: ['Understand request', 'Space mode', 'Generate cards', 'Save space'] } }); ui.jmode = ''; } else {
       const full = [t || (files.length ? files.map(f => `[Attached: ${f.name}]`).join(' ') : ''), ...read].join('\n\n'); answer(cv, full, table); if (table && last(cv).r === 'u') cv.msgs.push({ r: 'a', t: '', md: table.error || `I read **${table.file}** (${plural(table.rows.length, 'row')}). Tell me which agent should work with it, for example **@Financial Closing Assistant** Create Journal Entry Proposal from File.`, src: { steps: ['Understand request', 'Read file'] } }); }
-    save(); if (cv === c) paint(cv); else go(`${base}/conversations/${cv.id}`);
+    save(); if (cv !== c) go(`${base}/conversations/${cv.id}`); else if (cv.title !== was) render(); else paint(cv);
   }
 
   /* ---------- messages; api: send(text), adjust(), edit(i), retry(i), sources(i), open (index of the message with open sources) ---------- */

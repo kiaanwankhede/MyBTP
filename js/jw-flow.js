@@ -65,7 +65,7 @@ window.JWF = (function () {
   // for the practice checks: what the workflow got, what it answered, and what people decided in between
   const brief = v => (v === undefined || v === null ? '' : typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 900);
   const calledWith = r => { const wf = r.live ? flowOf(r) : flow(sol(r.sol), r.asset); const t = wf && N.triggers(wf).find(n => r.ex.run[n.name]); const it = t && ((r.ex.run[t.name][0].out || [])[0] || [])[0]; return ((it || {}).json || {}).body; };
-  const decided = r => tasks().filter(t => t.ex === r.ex.id && t.decision).map(t => t.decision);
+  const decisions = r => tasks().filter(t => t.ex === r.ex.id && t.decision); const decided = r => decisions(r).map(t => t.decision);
   const seen = r => { const wf = r.wf || {}; const err = r.ex.err; emit('jw-run', { id: r.id, sol: (sol(r.sol) || {}).name || '', asset: r.asset, live: !!r.live, status: r.ex.status, ran: Object.keys(r.ex.run), dest: r.ex.dest || '', by: r.by || '', status2: r.out ? r.out.status : 0, wf: wf.name || '', in: brief(calledWith(r)), out: r.ex.resp ? brief(r.ex.resp.body) : '', err: err ? brief(`${err.node}: ${err.message}`) : '', decided: decided(r) }); };
 
   // the last test run of each workflow stays, so that the editor shows it again
@@ -147,5 +147,5 @@ window.JWF = (function () {
     envOf: wf => own.get(wf) || null, agents, mcpServers: env => (env && env.sol ? servers(sol(env.sol), env.live).map(v => ({ name: v.name, desc: v.desc, tools: v.tools.map(t => ({ name: t.name, desc: t.desc, schema: t.schema })) })) : []),
     callAgent: (name, text, o, x) => JWA.ask(name, text, o, x), callTool: async (name, tool, args, x) => { const env = x.env || {}; const s = env.sol && sol(env.sol); if (s && offOf(s, name, env.live).includes(tool)) return { isError: true, message: `${name} has no tool ${tool}`, description: 'The tool is switched off in this solution.' }; const r = await JWB.call(name, tool, args, x); emit('jw-tool', { server: name, tool, args: JSON.stringify(args).slice(0, 300), ok: !(r && r.isError), live: x.mode === 'production', sol: (sol((x.env || {}).sol) || {}).name || '' }); return r; }, createTask: task, send,
   });
-  return { st, sol, on, fire, list, path, mirror, flow, liveFlow, flowOf, callable, fromFile, servers, addServer, ord, agents, tasks, taskOf, task, decide, cancelTasks, send, runs, rec, testOf, keepTest, start, retry, forget, resume, stop, settle, label, problems, publish, withdraw, drop, edit, tick, watch, wake, clean, rich };
+  return { st, sol, on, fire, list, path, mirror, flow, liveFlow, flowOf, callable, fromFile, servers, addServer, ord, agents, tasks, taskOf, task, decide, decisions, cancelTasks, send, runs, rec, testOf, keepTest, start, retry, forget, resume, stop, settle, label, problems, publish, withdraw, drop, edit, tick, watch, wake, clean, rich };
 })();

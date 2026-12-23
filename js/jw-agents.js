@@ -187,9 +187,11 @@ window.JWA = (function () {
     delete t.hook; x.ms = Date.now() - x.t0; x.st = how; x.why = why; if (x.fail === 'CONTINUE') { t.i++; go(t); return; } const what = how === 'timeout' ? `did not answer within ${secs(x.to)}` : `failed (${why})`;
     t.out = { md: x.k === 'pre' ? `I can't go on: the pre-hook **${x.name}** ${what}. I did not start, so nothing was created or changed.` : `I can't show my answer: the post-hook **${x.name}** ${what}. What I did before stays as it is.`, fail: true, data: {} }; finish(t);
   };
+  // the beginning and the end of a long answer, for the practice checks: instructions often ask for a sentence at the end
+  const ends = md => { const q = String(md || ''); return q.length > 700 ? `${q.slice(0, 400)} … ${q.slice(-280)}` : q; };
   const finish = t => {
     t.stage = 'done'; t.ms = Date.now() - t.t0; const o = t.out || {}; const f = find(t.id); delete t.table; if (f) show(f.m, t);
-    emit('jw-agent', { agent: t.agent, ext: t.extName || '', text: String(t.text || '').slice(0, 200), result: o.fail ? 'failed' : o.stop ? 'stopped' : 'ok', act: o.act || (t.act || {}).k || '', no: o.no || '', total: t.entry ? t.entry.totalAmount : 0, header: t.entry ? t.entry.headerText : '', hooks: t.log.map(x => `${x.k}:${x.wf}:${x.st}`), secs: Math.round(t.ms / 1000), reply: String(o.md || '').slice(0, 400), html: !!o.html, where: (t.where || {}).k || 'flow' });
+    emit('jw-agent', { agent: t.agent, ext: t.extName || '', text: String(t.text || '').slice(0, 200), result: o.fail ? 'failed' : o.stop ? 'stopped' : 'ok', act: o.act || (t.act || {}).k || '', no: o.no || '', total: t.entry ? t.entry.totalAmount : 0, header: t.entry ? t.entry.headerText : '', hooks: t.log.map(x => `${x.k}:${x.wf}:${x.st}`), secs: Math.round(t.ms / 1000), reply: ends(o.md), html: !!o.html, where: (t.where || {}).k || 'flow' });
     const w = mem.get(t.id); if (w) { mem.delete(t.id); w.ok({ text: o.md, data: o.data || {}, stop: !!o.stop, fail: !!o.fail }); } touch(t);
   };
   // the finished answer in the message

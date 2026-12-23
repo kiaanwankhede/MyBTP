@@ -286,9 +286,9 @@
     return nowMs - last >= 3600000;
   };
   IS.tick = () => {
-    if (!window.S || !S.is) return; const t = Date.now(); let any = false;
+    if (typeof S === 'undefined' || !S || !S.is) return; const t = Date.now(); let any = false;
     IS.allArts().forEach(a => { if (a.rt && a.rt.status === 'Started' && a.rt.snap && timerDue(a, t)) { a.rt.lastTimer = new Date(t).toISOString(); run(a, { body: '' }, { trigger: 'Timer' }); any = true; } if (a.rt && a.rt.log === 'Trace' && a.rt.traceUntil && Date.parse(a.rt.traceUntil) < t) { a.rt.log = a.rt.logBefore || 'Info'; a.rt.traceUntil = null; any = true; } });
-    if (any) { save(); if (location.hash.startsWith('#/integration-suite/monitor')) render(); }
+    if (any) { save(); if (location.hash.startsWith('#/integration-suite/monitor') && !$('.overlay')) render(); }
   };
   setInterval(() => { try { IS.tick(); } catch (e) { console.error(e); } }, 15000);
   IS.onDeploy = a => setTimeout(() => { try { IS.tick(); } catch (e) { console.error(e); } }, 3300);

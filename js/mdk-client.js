@@ -128,7 +128,7 @@
     if (st === 'eula') return `${top('Terms and Conditions')}<div class="md-pad"><h4>End User License Agreement</h4><p class="small">This practice client runs the MDK app ${esc(a.name)} from SAP Mobile Services in org ${esc(a.org)} / space ${esc(a.space)}. It stores the app data on this (pretend) device.</p>
       <div class="md-btns"><ui5-button id="mdDisagree" data-cb="${step('welcome', () => { d.app = null; })}">Disagree</ui5-button><ui5-button design="Emphasized" id="mdAgree" data-cb="${step('start')}">Agree</ui5-button></div></div>`;
     if (st === 'start') return `<div class="md-onb"><div class="md-logo">${I('iphone')}</div><h3>${esc(a.name)}</h3><p class="small">${esc(a.appId)}</p><p>Connect to SAP Mobile Services to get the app.</p><ui5-button design="Emphasized" id="mdStart" data-cb="${step('logon')}">Start</ui5-button></div>`;
-    if (st === 'logon') { const u = (window.S && S.user && (S.user.email || S.user.name)) || 'student@example.com';
+    if (st === 'logon') { const u = (S.me || {}).email || 'learner@example.com';
       return `${top('Log On')}<div class="md-pad"><p class="small">Security: ${esc(a.sec)}. Sign in with the account of your SAP BTP subaccount (${esc(a.org)}).</p><div class="md-acc">${I('person-placeholder')} ${esc(u)}</div>
       <ui5-button design="Emphasized" id="mdLogon" data-cb="${step('allow')}">Continue</ui5-button></div>`; }
     if (st === 'allow') return `${top('Data Privacy')}<div class="md-pad"><h4>Allow ${esc(a.name)} to send usage data and notifications?</h4><p class="small">You can change this later in the app settings.</p>
