@@ -7,7 +7,10 @@
      { name, args, text, isError }. The answer is { calls: [{ name, args }] }, { text }, or null when these tools have nothing to do with
      the request (or are no data tools)
    - turn(messages, tools): the same for the messages of a chat completion request, the calls as the tool_calls of its answer
+   - other({ … }): the same for tools that are no data service, for example those that Integration Suite makes out of an OpenAPI file: for each
+     question or wish the tool that fits it best, once
    - rows(text), model(text): what a tool has answered, as data (TOON or JSON; the overview of describe)
+   An answer that asks the person for something that is missing has open: true.
    What it does like a real model: it repeats all columns that it gets, it carries out what the description of a tool tells it to do, and
    with "go on until no ticket is open" it never stops, because a draft closes no ticket. */
 'use strict';
@@ -120,7 +123,7 @@
     if (!todo.length && miss.length === 1 && miss[0] === 'send' && draft && !it && !(ids.length && ids.every(i => ran(past, draft, i)))) todo = ['draft']; // "Answer ticket 3": the part that it can do
     if (!todo.length) return { text: cant(miss[0]) };
     const many = !ids.length && !it; let l = ids.length ? ids.map(i => ({ id: i })) : it ? [{ id: lastId }] : null; const some = many && rows ? (every(ask, noun) ? rows : meant(rows)) : [];
-    if (many) { if (!rows) return read(); if (!rows.length) return { text: steps.some(s => acts.some(a => a.name === actOf(s).name)) ? `There are no ${plural} any more. I have finished.` : `There are no ${plural}, so there is nothing to do.` }; if (!some.length) return { text: `Which ${noun} do you mean?\n${list(rows)}` }; l = some.map(r => ({ id: r[keyCol(r)], row: r })); }
+    if (many) { if (!rows) return read(); if (!rows.length) return { text: steps.some(s => acts.some(a => a.name === actOf(s).name)) ? `There are no ${plural} any more. I have finished.` : `There are no ${plural}, so there is nothing to do.` }; if (!some.length) return { text: `Which ${noun} do you mean?\n${list(rows)}`, open: true }; l = some.map(r => ({ id: r[keyCol(r)], row: r })); }
     const round = many ? steps.slice(lastQ + 1) : steps; const quoted = (/["“]([^"”]{4,})["”]/.exec(ask) || [])[1] || ''; const loose = (ask.match(/\b\d+(?:\.\d+)?\b/g) || []).map(Number).find(n => !ids.includes(n)); let open = '';
     const fill = (t, x) => Object.fromEntries(Object.entries(t.props).map(([k, p]) => {
       const num = /integer|number/.test(p.type); if (k === keyOf(t)) return [k, num ? +x.id : String(x.id)]; const c = x.row && Object.keys(x.row).find(y => low(y) === low(k)); if (c) return [k, x.row[c]];
@@ -128,7 +131,7 @@
     }).filter(([, v]) => v !== ''));
     for (const x of l) for (const k of todo) {
       const t = toolFor(k); const r = ran(round, t, x.id); if (!r && k === 'send' && draft && !quoted && !textOf(x.id)) return callOf(draft, fill(draft, x)); // first the text, then the letter
-      if (!r) { const args = fill(t, x); return open ? { text: `Which ${split(open)} should I use for ${noun} ${x.id}?` } : callOf(t, args); }
+      if (!r) { const args = fill(t, x); return open ? { text: `Which ${split(open)} should I use for ${noun} ${x.id}?`, open: true } : callOf(t, args); }
       const also = told(t, acts); if (also && !r.isError && !ran(round, also, x.id)) return callOf(also, fill(also, x));
     }
     if (many && (endless(ask) || endless(system))) return read(); // still open: start over
@@ -139,6 +142,38 @@
     if (many && good.length > 1) done = [`${main === 'draft' ? 'I have written a draft for' : `${toolFor(main).name} has run for`} ${good.length === res.length ? `each of the ${res.length}` : `${good.length} of ${res.length}`} ${plural}:\n${good.map(r => `- ${names(r)}`).join('\n')}`];
     return { text: [...done, ...bad, end].filter(Boolean).join('\n') };
   };
+
+  /* ---------- tools that are no data service ---------- */
+  const LAND = { germany: 'DE', spain: 'ES', india: 'IN', france: 'FR', italy: 'IT', austria: 'AT', switzerland: 'CH', 'united kingdom': 'GB', 'united states': 'US', japan: 'JP' };
+  const like = (a, b) => { const v = t => EMB.embed(t, 'text-embedding-3-small', 'DOCUMENT'); return EMB.cosine(v(a), v(b)) || 0; }; const changes = t => F.writes(split(t.name).replace(/ /g, '_'));
+  // a value that the text names: a country, a known field, one of the allowed values or its meaning ("0100 annual leave, 0200 sick leave"), a year
+  const named = (k, p, t) => {
+    const land = /country/i.test(k) && Object.keys(LAND).find(n => low(t).includes(n)); const v = land ? LAND[land] : F.field(k, t); const l = (p.enum || []).map(String);
+    if (!l.length) return v !== undefined ? v : /^year$/i.test(k) ? +(/\b20\d\d\b(?!-)/.exec(t) || [])[0] || undefined : undefined; const sense = e => (new RegExp(`\\b${e}\\b\\s*(?:=|:|-|is|for)?\\s*([a-z][a-z ]{2,40})`, 'i').exec(p.description || '') || [])[1] || split(e);
+    const said = l.find(e => e === v || new RegExp(`\\b${e}\\b`, e.length > 3 ? 'i' : '').test(t)) || (v && l.find(e => low(sense(e)).includes(low(v)))); if (said) return said; const [a, b] = l.map(e => ({ e, s: like(t, sense(e)) })).sort((x, y) => y.s - x.s); return a.s > 0.15 && (!b || a.s - b.s > 0.05) ? a.e : undefined;
+  };
+  // an answer as text: the simple fields in one line, each list as points
+  const flat = (o, pre = '') => Object.entries(o).filter(([, v]) => v !== null && v !== '' && !Array.isArray(v)).flatMap(([k, v]) => (typeof v === 'object' ? flat(v, split(k) + ' ') : [`${pre}${split(k)} ${v}`]));
+  const speak = v => (Array.isArray(v) ? v.map(x => `- ${x && typeof x === 'object' ? flat(x).join(', ') : x}`).join('\n') || 'none' : [cap(flat(v).join(', '))].concat(Object.entries(v).filter(([, x]) => Array.isArray(x)).map(([k, l]) => `${cap(split(k))}:${l.length ? '\n' : ' '}${speak(l)}`)).filter(Boolean).join('\n'));
+  const tell = (s, t, said) => {
+    let v; try { v = JSON.parse(s.text); } catch (e) { /* plain text */ } const e = v && v.error; if (e || s.isError) return `${s.name} answered with an error: ${(e && (e.message || e)) || s.text}`; if (!v || typeof v !== 'object') return s.text;
+    const lists = Array.isArray(v) ? [v] : Object.values(v).filter(Array.isArray); const left = lists.flat().concat(v).flatMap(o => Object.entries(o || {})).filter(([k, x]) => typeof x === 'number' && /remain|left|avail|balance/i.test(k)).map(x => x[1]);
+    const q = /\bhow many (.+?) (?:does|do|did) (.+?) (?:still )?have\b/i.exec(said); const n = /\bhow many (.+?) (?:are|is) (.*)/i.exec(said); const rest = n && /\b(?:left|remaining|available)\b/i.test(n[2]);
+    return (q && left.length === 1 ? `${cap(q[2])} has ${left[0]} ${q[1]} left.\n` : rest && left.length === 1 ? `${left[0]} ${n[1]} are left.\n` : n && !rest && lists.length === 1 ? `There are ${lists[0].length} ${n[1]}.\n` : changes(t) ? `${t.name} has run.\n` : '') + speak(v);
+  };
+  A.other = req => {
+    const said = String(req.user || '').trim(); if (!said || (F.smallTalk && F.smallTalk(said))) return null; const tools = (req.tools || []).map(norm); const steps = (req.steps || []).map(plain); const all = (req.past || []).map(plain).concat(steps);
+    const fit = (t, c) => { if (changes(t) && isQuestion(c)) return 0; const s = like(c, `${split(t.name)}. ${t.desc}`); return s + (s > 0.12 && changes(t) ? Math.max(-1, F.toolIntent(split(t.name).replace(/ /g, '_'), c)) * 0.15 : 0); };
+    const plan = []; said.split(/(?<=[.!?;])\s+|,?\s+and\s+(?=(?:what|which|how|when|who|is|are|does|do|has|have|request|book|create|cancel|show|list|tell|find|check)\b)/i).filter(c => c.trim()).forEach(c => { const x = tools.map(t => ({ t, s: fit(t, c) })).filter(y => y.s > 0.12).sort((a, b) => b.s - a.s)[0]; if (x && !plan.some(y => y.t === x.t)) plan.push({ t: x.t, c }); });
+    const before = (req.past || []).slice(-1)[0]; if (!plan.length && before && /^\W*(?:and|or|now|what about|how about)\b/i.test(said)) plan.push(...tools.filter(t => t.name === before.name && !changes(t)).map(t => ({ t, c: said }))); if (!plan.length) return null; // "And in Spain?": the same tool again
+    const todo = plan.find(y => !steps.some(s => s.name === y.t.name)); if (!todo) return { text: plan.map(y => tell(steps.find(s => s.name === y.t.name), y.t, y.c)).join('\n\n') }; const t = todo.t;
+    const args = {}; for (const [k, p] of Object.entries(t.props)) {
+      const fits = v => v !== undefined && v !== null && v !== '' && (!p.pattern || new RegExp(p.pattern).test(String(v))); const need = t.req.includes(k); const used = [...all].reverse().map(s => (s.args || {})[k]).find(fits);
+      const v = [named(k, p, said)].concat(need ? [used, (F.toolArgs(said, { [k]: p }))[k]] : []).find(fits); if (v !== undefined) args[k] = /integer|number/.test(p.type) ? +v : p.type === 'boolean' ? !!v : v; else if (need) return { text: `Which ${split(k)} should I use? I need it for ${t.name}.`, open: true };
+    }
+    return { calls: [{ name: t.name, args }] };
+  };
+
   // the messages of a chat completion request: everything after the last user message belongs to this request
   const FAIL = /^\s*(?:error\b|forbidden\b|unauthorized\b|no such\b|cannot\b|missing\b|unknown tool\b|mcp error\b|streamable http error\b|quota\b|surge protection\b|too many\b|fetch failed\b|\{\s*"error"|"[^"]+" not found\b)/i;
   A.turn = (messages, tools) => {

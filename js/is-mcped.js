@@ -79,10 +79,11 @@
   const srcOf = async d => { if (d.source === 'api') { const api = IS.art(d.api); if (!api) return { err: 'The API artifact was deleted.' }; return { ops: IS.opsOf(api.data.spec), auth: api.data.policies.find(p => p.k === 'auth') }; } const r = await M.discover(d); return r.err ? r : { ops: r.tools, resources: r.resources }; };
   async function syncA(a) {
     const d = U().artW; const src = await srcOf(d); if (src.err) { fail('Synchronize', esc(src.err)); return; } const pl = syncPlan(d, src); const n = pl.gone.length + pl.added.length + pl.changed.length + pl.resGone.length + pl.auth.length;
+    const told = act => emit('is-mcp', { act, name: a.name, gone: pl.gone.map(t => t.name), added: pl.added.map(t => t.name), changed: pl.changed.map(t => t.name) }); told('sync-review');
     if (!n) { infoDlg('Synchronize', '<p id="ismSyncOk">The MCP server is up to date with its source.</p>'); return; }
     const sec = (t, l, none) => `<h4>${t} (${l.length})</h4>${l.length ? `<ul>${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : `<p class="small muted">${none}</p>`}`;
     form({ title: 'Synchronize', size: 'wide', intro: `The source has changed. Review the changes, then choose Confirm. Save or deploy the MCP server afterwards.`, fields: [{ type: 'html', html: `<div id="ismSyncList">${sec('Tools', pl.gone.map(t => `${t.name}: removed, the source does not have it any more`).concat(pl.added.map(o => `${o.name}: new at the source, it is added`), pl.changed.map(t => `${t.name}: the schema changed`)), 'No changes')}${sec('Resources', pl.resGone.map(r => `${r.name}: removed, the source does not have it any more`), 'No changes')}${d.source === 'api' ? sec('Authentication Policy Changes', pl.auth, 'No changes') : ''}${sec('Schema Changes', pl.schema, 'No changes')}${d.source === 'remote' ? '<p class="small muted">Prompts are not synchronized: the MCP server keeps its own copies.</p>' : ''}</div>` }], submit: 'Confirm',
-      onSubmit: () => { applyPlan(d, src, pl); emit('is-mcp', { act: 'sync', name: a.name, gone: pl.gone.map(t => t.name), added: pl.added.map(t => t.name), changed: pl.changed.map(t => t.name) }); U().cfgSel = {}; render(); toast('Synchronized. Save the MCP server to keep the changes.'); } });
+      onSubmit: () => { applyPlan(d, src, pl); told('sync'); U().cfgSel = {}; render(); toast('Synchronized. Save the MCP server to keep the changes.'); } });
   }
 
   /* ---------- header ---------- */

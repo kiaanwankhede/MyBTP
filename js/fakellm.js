@@ -102,7 +102,12 @@ const FakeLLM = {
       if (n && opt.ask && FakeLLM.writes && (opt.done || []).some(d => FakeLLM.writes(d.name)) && !FakeLLM.writes(f.name)) { const seen = (opt.done || []).map(d => `${String(d.name).replace(/[_-]+/g, ' ')} ${d.description || ''}`).join(' ').toLowerCase(); const q = String(opt.ask).toLowerCase(); if (!words.some(w => q.includes(w) && !seen.includes(w))) return { f, hit: 0 }; }
       return { f, hit: n && (tools.length > 1 || opt.ask) && FakeLLM.toolIntent ? Math.max(0, n + FakeLLM.toolIntent(String(f.name || ''), String(opt.ask || p))) : n }; }).filter(x => x.hit).sort((a, b) => b.hit - a.hit)[0];
     if (!best) return null;
-    const props = (best.f.parameters && best.f.parameters.properties) || {}; const nums = String(prompt).match(/\d+(?:\.\d+)?/g) || []; const quoted = (String(prompt).match(/"([^"]+)"|'([^']+)'/g) || []).map(s => s.slice(1, -1));
+    const args = FakeLLM.toolArgs(prompt, (best.f.parameters && best.f.parameters.properties) || {});
+    return [{ id: 'call_' + Math.random().toString(36).slice(2, 14), type: 'function', function: { name: best.f.name, arguments: JSON.stringify(args) } }];
+  },
+  // the arguments of a function, filled with what the prompt says
+  toolArgs(prompt, props) {
+    const p = String(prompt || '').toLowerCase(); const nums = String(prompt).match(/\d+(?:\.\d+)?/g) || []; const quoted = (String(prompt).match(/"([^"]+)"|'([^']+)'/g) || []).map(s => s.slice(1, -1));
     const args = {};
     Object.entries(props).forEach(([k, s]) => {
       const known = !s.enum && FakeLLM.field ? FakeLLM.field(k, prompt) : undefined; // employee IDs, dates, days, names, emails
@@ -115,7 +120,7 @@ const FakeLLM = {
         const cap = (String(prompt).match(/\b[A-Z][a-zA-Z0-9-]{2,}\b/g) || []).find(w => !QW.test(w));
         args[k] = q || id || (/(city|location|place|destination)/i.test(k) && place) || codeLike || cap || ''; }
     });
-    return [{ id: 'call_' + Math.random().toString(36).slice(2, 14), type: 'function', function: { name: best.f.name, arguments: JSON.stringify(args) } }];
+    return args;
   },
   // "What's 'Apple' in German?": the word and the language asked for
   wordAsk(text) {

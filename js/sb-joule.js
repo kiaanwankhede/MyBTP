@@ -261,6 +261,7 @@
     if (!String(a.expertise || '').trim()) add('Expertise is required');
     if (!String(a.instructions || '').trim()) add('Instructions are required');
     if (!a.tools.length && !a.mcp.length) add('The agent has no tools. Add at least one tool so that it can act.', 'warn');
+    a.mcp.filter(x => !SB.mcp.dests().includes(x.dest)).forEach(x => add(`MCP server "${x.name}": the destination ${x.dest} is not available for MCP servers`, 'warn'));
     a.tools.filter(t => t.kind === 'Joule Skill' && !p.artifacts.some(x => x.id === t.ref)).forEach(t => add(`Tool "${t.name}": the skill was deleted`));
     if (a.output.format === 'Data Type' && !a.output.dt) add('Agent Output: select a data type');
     return out;
@@ -594,7 +595,7 @@
         + `<h4>Agent Execution Steps</h4><div class="pe-hint">More steps allow for deeper problem-solving but increase cost and processing time. (Total Steps per Execution = Thinking Steps + Setup Steps + Review Steps).</div><ui5-label show-colon>Maximum Number of Thinking Steps</ui5-label><div class="ac-row"><ui5-slider id="jaSteps" class="grow" min="5" max="100" value="${m.steps}" show-tooltip ${ro ? 'disabled' : ''} data-chg="${cb(el => { m.steps = Math.round(el.value); dirty(true); })}"></ui5-slider><b>${m.steps}</b></div><div class="pe-hint">Select the limit for your agent's thinking steps, with a minimum value of 5 and a maximum of 100.</div>
         <ui5-checkbox id="jaPre" text="Pre-processing steps" ${m.pre ? 'checked' : ''} ${ro ? 'disabled' : ''} data-chg="${cb(el => { m.pre = el.checked; dirty(); })}"></ui5-checkbox><div class="pe-hint">Disable pre-processing steps (direct instructions, decomposition, planning) if you are an expert in prompting and can provide good tasks and plans.</div>
         <ui5-checkbox id="jaPost" text="Post-processing steps" ${m.post ? 'checked' : ''} ${ro ? 'disabled' : ''} data-chg="${cb(el => { m.post = el.checked; dirty(); })}"></ui5-checkbox><div class="pe-hint">Refinement bundles the intermediate and final answers. Use it for problems that need multiple steps or elaborate answers.</div>`)
-      + sec('MCP Servers', `<div class="ac-row"><span class="grow pe-hint">Connect the agent with external applications through MCP servers. Destinations must be streamable HTTPS, have the additional property sap-joule-studio-mcp-server = true, and exist with the same name in the Joule subaccount.</span>${ro ? '' : `<ui5-button id="jaAddMcp" data-cb="${cb(() => mcpDlg(p, a, () => dirty(true)))}">Add MCP Server</ui5-button>`}</div>${a.mcp.map((x, i) => `<div class="ja-tr">${ico('chain-link', 'grey', 'md')}<b>${esc(x.name)}</b><span>${esc(x.dest)}</span><span class="small">${(x.tools || []).length} tools</span><span>${ro ? '' : `<ui5-button design="Transparent" icon="delete" data-cb="${cb(() => { a.mcp.splice(i, 1); dirty(true); })}"></ui5-button>`}</span></div>`).join('') || '<p class="muted small">No MCP servers yet.</p>'}<ui5-message-strip design="Critical" hide-close-button>Only connect to trusted, verified and explicitly authorized MCP servers.</ui5-message-strip>`)
+      + sec('MCP Servers', `<div class="ac-row"><span class="grow pe-hint">Connect the agent with external applications through MCP servers. Destinations must be streamable HTTPS, have the additional property sap-joule-studio-mcp-server = true, and exist with the same name in the Joule subaccount.</span>${ro ? '' : `<ui5-button id="jaAddMcp" data-cb="${cb(() => SB.mcp.dlg(a, null, () => dirty(true)))}">Add MCP Server</ui5-button>`}</div>${SB.mcp.rows(a, ro, () => dirty(true))}<ui5-message-strip design="Critical" hide-close-button>Only connect to trusted, verified and explicitly authorized MCP servers.</ui5-message-strip>`)
       + sec('Tools', `<div class="ac-row"><span class="grow pe-hint">Add tools to provide the Agent with additional context or access to system data, and to perform actions for you.</span>${ro ? '' : `<ui5-button id="jaAddTool" end-icon="slim-arrow-down" data-cb="${cb(el => showMenu(el, [{ label: 'Calculator', icon: 'simulate', fn: () => toolDlg(p, a, 'Calculator', () => dirty(true)) }, { label: 'Documents', icon: 'documents', fn: () => toolDlg(p, a, 'Documents', () => dirty(true)) }, { label: 'Joule Skill', icon: 'da', fn: () => toolDlg(p, a, 'Joule Skill', () => dirty(true)) }, { label: 'Joule Agent', icon: 'person-placeholder', fn: () => toolDlg(p, a, 'Joule Agent', () => dirty(true)) }]))}">Add Tool</ui5-button>`}</div>${a.tools.length ? `<div class="ja-tr head"><span></span><span>Name</span><span>Description</span><span>Resource</span><span></span></div>${tools}` : '<p class="muted small">No tools yet.</p>'}`)
       + sec('Agent Output', `<h4>Output Format</h4>${sel('jaFmt', 'Format', a.output.format, ['Text', 'Markdown', 'JSON', 'Data Type'], v => { a.output.format = v; if (!['Text', 'Markdown'].includes(v)) a.output.interpret = false; dirty(true); }, { Text: 'Plain text with no formatting or marking.', Markdown: 'Formatted using markdown, such as headings, lists, or bold.', JSON: 'Structured data that is intended for use by other systems.', 'Data Type': 'Structured data that is intended for use by other systems.' }[a.output.format])}
         ${a.output.format === 'Data Type' ? sel('jaDt', 'Data Type', a.output.dt || '', ['', ...p.artifacts.filter(x => x.kind === 'Data Type').map(x => x.name)], v => { a.output.dt = v; dirty(true); }) : ''}
@@ -623,17 +624,13 @@
       live: (x, n) => n === 'ref' && kind !== 'Documents' ? { desc: (p.artifacts.find(y => y.id === x.ref) || {}).desc || '' } : null,
       onSubmit: x => { const ref = p.artifacts.find(y => y.id === x.ref); a.tools.push({ id: uid('t'), kind, name: ref ? ref.name : kind === 'Documents' ? (x.name || x.da) : 'Calculator', desc: x.desc, ref: x.ref || '', da: x.da || '' }); then(); } });
   }
-  function mcpDlg(p, a, then) {
-    const dests = (B().dests || []).map(d => d.name);
-    form({ title: 'Add MCP Server', size: 'sm', fields: [{ name: 'name', label: 'Name', req: true }, { name: 'desc', label: 'Description for Agent', type: 'textarea' }, { name: 'dest', label: 'Destination', type: 'select', req: true, options: dests, hint: 'Destinations registered in Control Tower. They need the additional property sap-joule-studio-mcp-server = true and must not end in /mcp.' }],
-      live: (x, n) => n === 'dest' && !x.name ? { name: x.dest } : null, submit: 'Add',
-      onSubmit: x => { const tl = ((window.SB && SB.MCP && SB.MCP[x.dest]) || [{ name: 'list_records' }, { name: 'get_record' }, { name: 'search' }]).map(t => t.name); a.mcp.push({ name: x.name, dest: x.dest, desc: x.desc || '', tools: tl }); then(); toast(`MCP server added. ${tl.length} tool${tl.length === 1 ? ' was' : 's were'} discovered: ${tl.join(', ')}.`); } });
-  }
 
   /* ===================================================== runtime ===================================================== */
   const words = t => String(t || '').toLowerCase().split(/[^a-z0-9äöüß]+/).filter(w => w.length > 2 && !['the', 'and', 'for', 'with', 'get', 'give', 'show', 'please', 'from', 'what', 'this', 'that', 'can', 'you', 'are', 'how', 'when', 'your', 'given'].includes(w));
   const stm = w => w.length > 4 ? w.replace(/(ies|es|s|ing|ed)$/, '') : w;
   const score = (text, name, desc) => { const w = words(text).map(stm); const n = String(name || '').toLowerCase(); const dsc = String(desc || '').toLowerCase(); return (n && text.toLowerCase().includes(n) ? 6 : 0) + w.filter(x => n.includes(x)).length * 2 + w.filter(x => dsc.includes(x)).length; };
+  // how well an MCP server fits a request: its own texts, or those of the tool that fits best
+  const mcpFit = (x, text) => Math.max(score(text, x.name, x.desc), ...(x.defs || []).map(t => score(text, t.name, t.desc)));
   /* fill skill inputs from the user's words */
   const pad2 = n => String(n).padStart(2, '0');
   // a tag with title-text / subtitle-text (an illustrated message) is replaced by those texts, so the reply keeps them
@@ -761,7 +758,8 @@
     const stx = String(text).replace(/\bPRs?\b/g, 'purchase requisition').replace(/\bPOs?\b/g, 'purchase order');
     const sc0 = c => { const d = c.a.desc + ' ' + (c.a.ins || []).map(i => i.desc).join(' '); return score(stx, c.a.name, d) + (J.mind.family(text, d) ? 3 : 0); };
     // An agent that has a skill as a tool wraps it: the agent competes with the skill's score and wins a tie, so its instructions (confirmation, reasoning) apply.
-    const capScore = (c, d) => { let s = sc0(c); if (c.a.kind === 'Joule Agent' && d < 3) (c.a.tools || []).forEach(t => { const k = caps.find(x => x.a.id === t.ref); if (k && (t.kind === 'Joule Skill' || t.kind === 'Joule Agent')) s = Math.max(s, capScore(k, d + 1) + 0.5); else if (t.kind !== 'Calculator') s = Math.max(s, score(stx, t.name, t.desc || '') + (t.kind === 'Documents' && docAnswer(t, text).hits.length ? 2 : 0)); }); return s; };
+    const capScore = (c, d) => { let s = sc0(c); if (c.a.kind === 'Joule Agent' && d < 3) (c.a.tools || []).forEach(t => { const k = caps.find(x => x.a.id === t.ref); if (k && (t.kind === 'Joule Skill' || t.kind === 'Joule Agent')) s = Math.max(s, capScore(k, d + 1) + 0.5); else if (t.kind !== 'Calculator') s = Math.max(s, score(stx, t.name, t.desc || '') + (t.kind === 'Documents' && docAnswer(t, text).hits.length ? 2 : 0)); });
+      if (c.a.kind === 'Joule Agent') (c.a.mcp || []).forEach(x => { s = Math.max(s, mcpFit(x, stx)); }); return s; };
     // Words of the request that fit only one candidate (its texts, or those of its tools) decide between candidates that share the common
     // words, as an LLM reading the descriptions would: "policy" picks the agent about maintenance policies, not the one that checks orders.
     // They only order candidates that fit anyway (s >= 2), so they never turn an unrelated request into a match.
@@ -773,11 +771,12 @@
     const ranked = pool.map((c, i) => ({ c, s: capScore(c, 0), b: pool.length > 1 ? 2 * own(i) : 0 })).sort((x, y) => key(y) - key(x));
     // nothing fits: a question goes to an agent grounded in documents, which can say that the documents do not cover it. An agent that looks
     // answers up with a skill gets it too, when its description names one thing that the question is about
-    const looksUp = c => c.a.kind === 'Joule Agent' && ((c.a.tools || []).some(t => { const k = caps.find(x => x.a.id === t.ref); return k && J.mind.asks(k.a); }) || !!lister(c.a, id => (caps.find(x => x.a.id === id) || {}).a));
+    const served = c => c.a.kind === 'Joule Agent' && (c.a.mcp || []).some(SB.mcp.live);
+    const looksUp = c => c.a.kind === 'Joule Agent' && (served(c) || (c.a.tools || []).some(t => { const k = caps.find(x => x.a.id === t.ref); return k && J.mind.asks(k.a); }) || !!lister(c.a, id => (caps.find(x => x.a.id === id) || {}).a));
     if ((!ranked.length || ranked[0].s < 2) && /\?\s*$|^(what|how|when|where|who|which|is|are|can|do|does)\b/i.test(text.trim())) { const g = ranked.find(x => x.c.a.kind === 'Joule Agent' && (x.c.a.tools || []).some(t => t.kind === 'Documents')) || ranked.find(x => x.s >= 1 && looksUp(x.c)); if (g) g.s = 2; ranked.sort((x, y) => key(y) - key(x)); }
     // a follow-up that fits nothing else ("Thanks, I meant John") stays with the skill of the previous turn when it fills that skill's inputs
     if (conv.lastCap && (!ranked.length || ranked[0].s < 2)) { const r = ranked.find(x => x.c.a.id === conv.lastCap);
-      if (r && (r.c.a.kind === 'Joule Agent' ? J.mind.isQuestion(text) && looksUp(r.c) : (r.c.a.ins || []).some(i => extract(text, i, {})))) { r.s = 2; r.follow = true; ranked.sort((x, y) => key(y) - key(x)); } }
+      if (r && (r.c.a.kind === 'Joule Agent' ? served(r.c) || (J.mind.isQuestion(text) && looksUp(r.c)) : (r.c.a.ins || []).some(i => extract(text, i, {})))) { r.s = 2; r.follow = true; ranked.sort((x, y) => key(y) - key(x)); } }
     sel.outputs = { candidates: ranked.slice(0, 3).map(x => `${x.c.a.name} (${key(x)}${x.follow ? ', follow-up' : ''})`) };
     if (!ranked.length || ranked[0].s < 2) { sel.outputs.selected = 'none'; reply('', '<div class="js-bub">Sorry, I cannot help you with that.</div>'); return { out, root, none: true }; }
     const cap = ranked[0].c; sel.outputs.selected = cap.a.name; conv.lastCap = cap.a.id;
@@ -884,14 +883,14 @@
     const gate = gateOf(a);
     if (m.pre !== false) { ev(ag.kids, 'Direct prompt', 'document-text'); ev(ag.kids, 'Decomposition', 'split'); }
     const plan = ev(ag.kids, 'Agent planning', 'process', { outputs: { model: m.adv } }); const results = []; const steps = Math.max(5, m.steps || 20); let ask = null;
-    const mcpTools = (a.mcp || []).flatMap(x => ((window.SB && SB.MCP && SB.MCP[x.dest]) || (x.tools || []).map(n => ({ name: n, desc: `${n.replace(/_/g, ' ')} on ${x.name}` }))).map(t => ({ id: `mcp:${x.name}:${t.name}`, kind: 'MCP', name: t.name, desc: t.desc, dest: x.dest, server: x.name })));
+    const mcpTools = (a.mcp || []).filter(x => !SB.mcp.live(x)).flatMap(x => SB.MCP[x.dest].map(t => ({ id: `mcp:${x.name}:${t.name}`, kind: 'MCP', name: t.name, desc: t.desc, dest: x.dest, server: x.name })));
     const tx = String(text).replace(/\bPRs?\b/g, 'purchase requisition').replace(/\b(creat|updat|track|chang|delet|cancel|list|search)(ing|ed|es|e|s)?\b/gi, (m, st) => ({ creat: 'create', updat: 'update', chang: 'change', delet: 'delete' })[st.toLowerCase()] || st);
     const inInstr = t => { const n = String(t.name).toLowerCase(); if (!instr.includes(n)) return 0; const i = instr.indexOf(n); const near = instr.slice(Math.max(0, i - 120), i + n.length + 120); return [...new Set(words(tx).filter(w => w.length > 3).map(stm))].filter(w => near.includes(w)).length >= 2 ? 2 : 0; };
     const toolWrites = (t, d = 0) => { const r = env.arts.find(x => x.id === t.ref); if (!r || d > 3) return false; if (t.kind === 'Joule Skill') return skillWrites(r); if (t.kind === 'Joule Agent') return (r.tools || []).some(u => toolWrites(u, d + 1)); return false; };
     const mind = J.mind; const skillOf = t => (t.kind === 'Joule Skill' ? env.arts.find(x => x.id === t.ref) : null); const looksUp = t => { const r = skillOf(t); return !!r && mind.asks(r) && !skillWrites(r); };
     const R = mind.rules(a, ...[true, false].map(w => (a.tools || []).filter(t => toolWrites(t) === w).map(t => t.name))); const about = t => `${t.name} ${t.desc || ''} ${((skillOf(t) || {}).ins || []).map(i => i.desc || '').join(' ')}`;
     const mine = t => given && given.tool === t.id; let look = null; let offer = false; const only = lister(a, id => env.arts.find(x => x.id === id)); const lone = t => !!only && t.ref === only.id; const heard = [];
-    const docsOnly = (a.tools || []).every(t => t.kind === 'Documents') && !mcpTools.length;
+    const docsOnly = (a.tools || []).every(t => t.kind === 'Documents') && !(a.mcp || []).length;
     const fxAsk = window.SB && SB.fxCur && SB.fxCur(text); const fxTool = t => { if (/currenc|exchange rate/i.test(`${t.name} ${t.desc || ''}`)) return true; const r = t.kind === 'Joule Agent' && env.arts.find(x => x.id === t.ref); return !!r && /currenc|exchange rate/i.test(`${r.name} ${r.desc || ''} ${r.expertise || ''}`); };
     const sk = [...(a.tools || []), ...mcpTools].map(t => ({ t, s: score(tx, t.name, t.desc) + inInstr(t) + (mine(t) ? 9 : 0) + ((looksUp(t) || lone(t)) && mind.isQuestion(text) ? 2 : 0) + (skillOf(t) && mind.family(text, about(t)) ? 3 : 0) + (fxAsk && fxTool(t) ? 3 : 0) + (t.kind === 'Documents' && (docsOnly || docAnswer(t, text).hits.length) ? 2 : 0), w: toolWrites(t) ? 1 : 0 })).filter(x => x.s >= 2 || (x.t.kind === 'Calculator' && calc(text))).sort((x, y) => x.w - y.w || y.s - x.s).slice(0, Math.min(4, steps - 2));
     /* which tools fit the message: a write tool runs only when the message asks for that change (or the agent proposes it);
@@ -907,7 +906,13 @@
     const strict = writeIntent && !/\b(if|when|unless|whether)\b/i.test(tx);
     const noIns = x => { if (x.t.kind !== 'Joule Skill') return false; const r2 = env.arts.find(y => y.id === x.t.ref); return !!r2 && !(r2.ins || []).some(i => i.req); };
     { const keep = sk.filter(x => x.w ? writeIntent || x.t.kind !== 'Joule Skill' : (x.t.kind === 'Documents' ? !strict && (hit(x) || !sk.some(y => y !== x && hit(y)) || ((docAnswer(x.t, text).hits[0] || {}).score || 0) >= 3) : (noIns(x) || strict) && x.t.kind !== 'Calculator' ? hit(x) || (lone(x.t) && !writeIntent && mind.isQuestion(text)) : true)); sk.length = 0; keep.forEach(x => sk.push(x)); }
-    plan.outputs.plan = sk.map(x => x.t.name);
+    /* MCP servers that answer requests: the model plans with their tools, call by call, unless another tool fits the request better */
+    const servers = given ? [] : (a.mcp || []).filter(SB.mcp.live);
+    if (servers.length && Math.max(...servers.map(x => mcpFit(x, tx))) >= Math.max(0, ...sk.map(x => x.s))) {
+      const r = yield* SB.mcp.run({ p: cap.p, a, text, conv, limit: steps, fit: x => mcpFit(x, tx), system: [a.expertise, a.instructions, a.context].filter(Boolean).join('\n'), kids: ag.kids, ev });
+      if (r) { results.push(r.text); sk.length = 0; plan.outputs.plan = r.tools; }
+    }
+    plan.outputs.plan = plan.outputs.plan || sk.map(x => x.t.name);
     const runOne = function* (t, s, ins, te) { const ctx = startSkill(env, s, ins, te.kids); yield* runFrames(env, ctx); const o = finish(env, ctx); te.outputs = o; const f = factsOf(ctx, o); f._tool = t.name; f._ins = ins; share.facts.push(f); const txt = ctx.out.map(x => htmlText(x.html)).filter(Boolean).join(' '); if (skillWrites(s)) (conv.toolMem = conv.toolMem || {})[s.id] = Object.assign({}, ins);
       const sd = looksUp(t) || !txt ? mind.said(o) : null; if (sd) return { txt: sd.text + (R.sources && !sd.none && sd.sources.length ? `\nSource${sd.sources.length > 1 ? 's' : ''}: ${sd.sources.join(', ')}` : ''), f, none: sd.none, failed: ctx.failed };
       // SAP Help: the messages of a skill do not run when the skill is a tool of an agent. A look-up needs an output for its answer
@@ -921,7 +926,7 @@
       const te = ev(ag.kids, `Tool call: ${t.name}`, { Calculator: 'simulate', Documents: 'documents', 'Joule Skill': 'da', 'Joule Agent': 'person-placeholder', MCP: 'chain-link' }[t.kind] || 'action', { tkind: t.kind, ref: t.name });
       if (t.kind === 'Calculator') { const c = calc(text); te.outputs = c || { error: 'No expression found' }; if (c) results.push(`${c.expr} = ${c.v}`); }
       if (t.kind === 'Documents') { const r = docAnswer(t, text); te.outputs = { documents: [t.da], chunks: r.hits.length }; results.push(r.text); }
-      if (t.kind === 'MCP') { const r = SB.mcpCall ? SB.mcpCall(t.dest, t.name, text) : { error: 'MCP server not reachable' }; te.outputs = r; te.ref = `${t.server}/${t.name}`;
+      if (t.kind === 'MCP') { const r = SB.mcpCall(t.dest, t.name, text); te.outputs = r; te.ref = `${t.server}/${t.name}`;
         if (r.rates) { share.fx = r; results.push(r.conversions ? `| ${r.base} | ${r.target} |\n|---|---|\n${r.conversions.map(c => `| ${fmtN(c[r.base])} | ${c[r.target].toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} |`).join('\n')}\nRate: 1 ${r.base} = ${r.rate} ${r.target} (${r.date}, MCP server ${t.server})` : `Exchange rates for 1 ${r.base} (${r.date}, MCP server ${t.server}): ${Object.entries(r.rates).map(([k, v]) => `${k} ${v}`).join(', ')}`); } else
         results.push(r.error ? `${t.server}: ${r.error}` : r.suppliers ? `From outside SAP (MCP server ${t.server}): ${r.suppliers.map(x => `${x.supplier} ${x.leadTimeDays} days`).join(', ')} for ${r.material}.` : `From outside SAP (MCP server ${t.server}): ${r.material} comes from ${r.supplier} in ${r.leadTimeDays} days at ${r.unitPrice} ${r.currency} per unit.`); }
       if (t.kind === 'Joule Skill') {
@@ -996,7 +1001,7 @@
         const keep = results.filter((x, i) => i !== di && !(fx && /^\| USD \||^Agent .*: \| USD|^[^:]+: \| USD/.test(x || '')) && !(fx && x && x.includes('| USD |')));
         results.length = 0; results.push(`Carrier options from ${src || 'the document'}:`, tbl); if (fx) results.push(`Converted with 1 ${fx.base} = ${fx.rate} ${fx.target} (rate of ${fx.date} from the currency MCP server).`); keep.forEach(x => results.push(x)); } }
     let ans = results.filter(Boolean).join('\n');
-    if (!ans && R.closed) ans = 'None of my tools fits this request, and I answer only with them.';
+    if (!ans && R.closed && !FakeLLM.smallTalk(text)) ans = 'None of my tools fits this request, and I answer only with them.';
     if (!ans) ans = typeof FakeLLM !== 'undefined' ? FakeLLM.reply(text, { model: m.base }).text : 'I could not find a tool for this request.';
     const fin = ev(ag.kids, 'Final answer', 'accept', { outputs: { model: m.base } }); if (m.post !== false) ev(ag.kids, 'Refinement', 'edit');
     const fmt = (a.output || {}).format || 'Text'; let html;

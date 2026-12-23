@@ -2425,15 +2425,16 @@ ui5-input.js-fx{--sapField_TextColor:#5d36ff;font-family:monospace}
 .jt-barw{width:8rem;height:.5rem;background:#eaecee;border-radius:.25rem;overflow:hidden}.jt-barf{display:block;height:100%;background:#7858ff}
 .jt-det{width:24rem;flex:none;background:#fff;border-radius:.75rem;overflow:auto;padding-bottom:1rem}
 .jt-det h4{margin:.75rem 1rem .25rem}
-.jt-det ui5-message-strip{margin:0 1rem}
+.jt-det ui5-message-strip{margin:0 1rem;width:calc(100% - 2rem)}
 .jt-meta{display:flex;gap:2rem;padding:0 1rem .5rem;font-size:.875rem}
-.jt-kv{display:flex;gap:.5rem;align-items:center;margin:.25rem 1rem;font-size:.8125rem}
+.jt-kv{display:flex;gap:.5rem;align-items:flex-start;margin:.25rem 1rem;font-size:.8125rem}
 .jt-k{display:inline-flex;align-items:center;gap:.25rem;border:1px solid #d9d9d9;border-radius:.375rem;padding:.0625rem .375rem;white-space:nowrap}
 .jt-k ui5-icon{width:.75rem;height:.75rem}
-.jt-v{color:#1d2d3e;overflow-wrap:anywhere}
+.jt-v{color:#1d2d3e;overflow-wrap:anywhere;white-space:pre-wrap;padding-top:.0625rem}
 .msg.js-raw{background:none!important;padding:0!important;border:0!important;box-shadow:none!important}
 @media (max-width:700px){.jt{flex-direction:column;flex:none}.jt-chat,.jt-det{width:auto}.jt-chat{height:26rem}.jt-tl{flex:none}.jt-tlb{max-height:18rem}.jt-tlh{flex-wrap:wrap}
 .pa-tabs{overflow-x:auto;scrollbar-width:none;padding:.375rem .5rem 0}.pa-tabs>*{flex:none}
+.ja-card .ac-row{flex-wrap:wrap}.ja-card .ac-row>.grow.pe-hint{flex-basis:100%}
 .ja-tr{grid-template-columns:2.5rem 1fr auto}.ja-tr.head{display:none}.ja-tr>:nth-child(3),.ja-tr>:nth-child(4){grid-column:2/-1}.ja-tr>:nth-child(5){grid-column:3;grid-row:1}}
 .pe-node .pe-more{display:inline-block;margin-left:auto}
 
@@ -3077,6 +3078,25 @@ body.pr-open .jwg-side{width:12.5rem}body.pr-open .jwg-chat{width:19rem}@media (
 .apm-a{display:inline-flex;gap:.375rem;align-items:center;border:1px solid #c5cdd6;border-radius:.5rem;padding:.375rem .75rem;cursor:pointer}.apm-a:hover{background:#f2f4f7}.apm-b{display:inline-flex;gap:.25rem;align-items:center;cursor:pointer;margin:0 1rem .5rem 0}.apm-p{overflow:auto;max-height:60vh;border:1px solid #e5e7ea}.apm-n{padding:1rem;color:#556b82}
 @media(max-width:600px){.apm-g{grid-template-columns:1fr}.apm-l{border-right:0;border-bottom:1px solid #e5e7ea;max-height:13rem;padding:.25rem 0}.apm-m{padding:.75rem 0 0}}
 
+/* Joule Studio, classic edition: the MCP servers of an agent and their dialog */
+.jmcp .jmcp-hd{margin-bottom:.25rem}
+.jmcp-hd h4{margin:.5rem 0 .25rem;font-size:1rem}
+.jmcp-hd h4 span{font-weight:400;color:#556b82}
+.jmcp:not(.jmcp-open) .jmcp-a{display:none}
+.jmcp .jmcp-a{margin-left:.875rem;padding-left:1rem;border-left:2px solid #d5dadd;margin-bottom:0;padding-bottom:.75rem}
+.jmcp #jmcpAdv{align-self:flex-start;margin-left:-.5rem}
+.jmcp .jmcp-d{margin-top:.75rem}
+.ja-tr+ui5-message-strip{margin-top:.75rem}
+.jmcp-q{display:grid;grid-template-columns:1fr 1fr auto;gap:.5rem;align-items:center;margin:.25rem 0}
+.jmcp-q ui5-input{width:100%;min-width:0}
+#jmcpTools{border:1px solid #d5dadd;border-radius:.5rem;max-height:17rem;overflow:auto}
+.jmcp-none{display:flex;align-items:center;gap:.75rem;padding:1rem;color:#556b82;font-size:.875rem}
+.jmcp-t{padding:.5rem .75rem;border-bottom:1px solid #e5e8ea}
+.jmcp-t:last-child{border-bottom:0}
+.jmcp-t p{margin:.125rem 0;font-size:.875rem;white-space:pre-line}
+.jmcp-t span{font-size:.75rem;color:#556b82}
+.jmcp-tags{display:flex;flex-wrap:wrap;gap:.25rem;margin-top:.25rem}
+.jmcp-tags span{font-size:.75rem;line-height:1.25rem;padding:0 .375rem;border-radius:.25rem;background:#eff1f2;color:#354a5f}
 /* ================= SAP Build Apps: App Editor (ba-*) ================= */
 body[data-shell=ba] #shell{display:none}
 body[data-shell=ba] .main{background:#eff1f2;padding:0}
