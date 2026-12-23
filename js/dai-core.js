@@ -329,10 +329,10 @@
   // a printed text as a value of its data type; order: day and month of 05/11/2026 as a template learned them, otherwise the month comes first. A text that is no date gives no value.
   const readAs = (text, type, order) => { if (type !== 'date') return DAI.norm(text, type); const r = DAI.gen.readings(text); const v = r ? (order === 'dmy' ? r.dmy || r.mdy : r.mdy || r.dmy) : DAI.norm(text, 'date'); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; };
   /* ---------- what a template learns from a sample document: the place of each value that has a box, and the order of day and
-     month if a printed date shows it (one of its numbers is greater than 12) ---------- */
+     month if a printed date shows it (one of its numbers is greater than 12). all: every text under the box, for an address ---------- */
   DAI.knows = d => {
-    const k = { form: d.form || '', an: {}, bx: {}, dm: '' };
-    const take = (x, line) => { if (!x.box || x.value === '') return; const idx = DAI.blocksIn(d, x.box); const slot = idx.length && d.blocks[idx[0]].k; const key = x.name + (line ? '#l' : ''); if (!slot) return; k.an[key] = slot; if (!line) k.bx[key] = x.box;
+    const k = { form: d.form || '', an: {}, all: {}, bx: {}, dm: '' };
+    const take = (x, line) => { if (!x.box || x.value === '') return; const idx = DAI.blocksIn(d, x.box); const slot = idx.length && d.blocks[idx[0]].k; const key = x.name + (line ? '#l' : ''); if (!slot) return; k.an[key] = slot; const all = [...new Set(idx.map(i => d.blocks[i].k).filter(Boolean))]; if (all.length > 1) k.all[key] = all; if (!line) k.bx[key] = x.box;
       const m = x.type === 'date' && textAt(d, idx).match(/\b(\d{1,2})\/(\d{1,2})\/\d{2,4}\b/); if (m && +m[1] > 12) k.dm = 'dmy'; else if (m && +m[2] > 12) k.dm = 'mdy'; };
     (d.res ? d.res.header : []).forEach(x => take(x)); (d.res ? d.res.lines : []).forEach(l => l.forEach(x => take(x, true))); return k;
   };
@@ -351,13 +351,13 @@
       const r = rng([d.name, f.name, li == null ? '' : li].join('|')); const t = tpl && tpl.fields[f.id] || {}; const method = t.method || 'Template with AI';
       if (t.fixed) return { value: t.fixed, conf: 1, box: null, m: 'fix' };
       const viaTpl = () => {
-        const key = f.name + (li != null ? '#l' : ''); let idx = []; let sure = true;
+        const key = f.name + (li != null ? '#l' : ''); let idx = []; let sure = true; const slots = (k, n) => (k.all && k.all[n] ? k.all[n].flatMap(s => bySlot(d, s, li)) : bySlot(d, k.an[n], li));
         if (d.form && known.some(k => k.form)) {
           const same = known.filter(k => k.form === d.form && k.an[key]).pop(); const old = known.filter(k => k.bx[key]).pop();
-          if (same) idx = bySlot(d, same.an[key], li);
+          if (same) idx = slots(same, key);
           // a form that no sample shows: the template looks where the value used to be
           else if (old && li == null) { const [x, y, w, h] = old.bx[key]; idx = DAI.blocksIn(d, [x + 1, y + h * 0.3, Math.max(w - 2, 2), h * 0.4]).filter(i => d.blocks[i].li == null); sure = false; }
-        } else { const k = tpl && tpl.anchors && tpl.anchors[key]; if (k) idx = bySlot(d, k, li); }
+        } else { const k = known.filter(x => x.an[key]).pop(); if (k) idx = slots(k, key); else if (tpl && tpl.anchors && tpl.anchors[key]) idx = bySlot(d, tpl.anchors[key], li); }
         return idx.length ? { value: readAs(textOf(idx), f.type, dm), raw: textOf(idx), conf: sure ? 0.9 + r() * 0.09 : 0.54 + r() * 0.2, box: boxOf(idx), m: 'tpl' } : null;
       };
       const viaAI = () => {

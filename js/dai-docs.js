@@ -233,13 +233,21 @@
     const f = fieldDef(d, x.fid, li !== '') || {}; const raw = x.raw != null ? x.raw : x.value;
     hideTip(); tipAt = cell; TIP = document.createElement('div'); TIP.className = 'dai-tip'; TIP.setAttribute('role', 'tooltip');
     TIP.innerHTML = [['Name', x.name], ['Description', f.desc], ['Confidence', x.value === '' ? '' : Math.round(x.conf * 100) + '%'], ['Raw Value', raw]].map(([k, v]) => `<div><b>${k}:</b> ${esc(v || '-')}</div>`).join('');
-    document.body.appendChild(TIP); const r = cell.getBoundingClientRect(); const w = TIP.offsetWidth; const h = TIP.offsetHeight;
+    document.body.appendChild(TIP); placeTip();
+  }
+  function placeTip() {
+    const r = tipAt.getBoundingClientRect(); const w = TIP.offsetWidth; const h = TIP.offsetHeight;
     TIP.style.left = Math.max(8, Math.min(r.left + 12, innerWidth - w - 8)) + 'px'; TIP.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
   }
   const lblOf = e => e.target && e.target.closest ? e.target.closest('.dai-rr .dai-lbl') : null;
   document.addEventListener('mouseover', e => { const c = lblOf(e); if (c && c === tipAt) return; hideTip(); if (c) { tipAt = c; tipT = setTimeout(() => showTip(c), 350); } });
   document.addEventListener('click', e => { const c = lblOf(e); if (c) showTip(c); else hideTip(); });
-  document.addEventListener('scroll', hideTip, true); window.addEventListener('hashchange', hideTip);
+  // the text goes along with its label while the results scroll, until the label leaves the pane
+  document.addEventListener('scroll', e => {
+    if (!TIP || !e.target.contains || !e.target.contains(tipAt)) return; const r = tipAt.getBoundingClientRect(); const box = e.target.getBoundingClientRect ? e.target.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+    if (r.bottom <= box.top || r.top >= box.bottom) hideTip(); else placeTip();
+  }, true);
+  window.addEventListener('hashchange', hideTip);
 
   function fieldDef(d, fid, line) { const v = DAI.ver(DAI.schema(d.schema), d.ver); return v && (line ? v.line : v.header).find(f => f.id === fid); }
   function addLine(d, st) { const v = DAI.ver(DAI.schema(d.schema), d.ver); st.draft.lines.push(v.line.filter(f => !d.fields || d.fields.includes(f.id)).map(f => ({ fid: f.id, name: f.name, label: f.label, type: f.type, value: '', conf: 0, box: null, cat: f.cat || '' }))); autosave(d); render(); }
