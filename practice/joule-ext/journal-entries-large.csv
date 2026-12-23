@@ -1,0 +1,4 @@
+Company Code,Posting Date,Header Text,G/L Account Debit,G/L Account Credit,Cost Center,Amount,Currency,Item Text
+1010,2027-01-29,Consulting January,65300000,21120000,10101201,"12,400.00",EUR,Cloud migration
+1010,2027-01-29,Consulting January,65300000,21120000,10101301,"5,000.00",EUR,Closing support
+1010,2027-01-29,Consulting January,61060000,21120000,10101601,"1,200.00",EUR,Freight trade fair

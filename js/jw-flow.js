@@ -62,7 +62,11 @@ window.JWF = (function () {
   const slim = ex => { Object.values(ex.run || {}).forEach(rs => rs.forEach(r => (r.out || []).forEach(l => (l || []).forEach(it => Object.values(it.binary || {}).forEach(b => { if (b && String(b.data || '').length > 60000) { b.data = ''; b.gone = true; } }))))); return ex; };
   const trim = () => { const l = st().nx; let n = 0; st().nx = l.filter(r => (r.ex && r.ex.status === 'waiting') || !r.live || ++n <= KEEP); };
   const label = { success: 'Success', error: 'Error', waiting: 'Waiting', running: 'Running', canceled: 'Stopped' };
-  const seen = r => { const wf = r.wf || {}; emit('jw-run', { id: r.id, sol: (sol(r.sol) || {}).name || '', asset: r.asset, live: !!r.live, status: r.ex.status, ran: Object.keys(r.ex.run), dest: r.ex.dest || '', by: r.by || '', status2: r.out ? r.out.status : 0, wf: wf.name || '' }); };
+  // for the practice checks: what the workflow got, what it answered, and what people decided in between
+  const brief = v => (v === undefined || v === null ? '' : typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 900);
+  const calledWith = r => { const wf = r.live ? flowOf(r) : flow(sol(r.sol), r.asset); const t = wf && N.triggers(wf).find(n => r.ex.run[n.name]); const it = t && ((r.ex.run[t.name][0].out || [])[0] || [])[0]; return ((it || {}).json || {}).body; };
+  const decided = r => tasks().filter(t => t.ex === r.ex.id && t.decision).map(t => t.decision);
+  const seen = r => { const wf = r.wf || {}; const err = r.ex.err; emit('jw-run', { id: r.id, sol: (sol(r.sol) || {}).name || '', asset: r.asset, live: !!r.live, status: r.ex.status, ran: Object.keys(r.ex.run), dest: r.ex.dest || '', by: r.by || '', status2: r.out ? r.out.status : 0, wf: wf.name || '', in: brief(calledWith(r)), out: r.ex.resp ? brief(r.ex.resp.body) : '', err: err ? brief(`${err.node}: ${err.message}`) : '', decided: decided(r) }); };
 
   // the last test run of each workflow stays, so that the editor shows it again
   const testOf = (s, name) => st().nx.find(r => !r.live && r.sol === s.id && r.asset === name);

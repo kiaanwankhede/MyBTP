@@ -8,7 +8,9 @@ window.JWX = (function () {
   const prof = s => D.P[s.prof] || D.P.gen; const lower = t => (/^[A-Z][A-Z\d/]/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1)); const upper = t => t.charAt(0).toUpperCase() + t.slice(1); const end = t => t.trim().replace(/[.\s]+$/, '') + '.';
   const answers = s => (s.qa || []).filter(q => q.a); const textOf = JWW.textOf;
   const agentOf = s => D.AGENTS.find(a => a.name === s.base) || null; const ordOf = a => (a ? a.ord : 'sap.agt:agent:not-selected:v1');
-  const said = t => t.split(/(?<=[.!?])\s+|\n+/).map(q => q.trim()).filter(Boolean); const cell = v => String(v || '—').replace(/\|/g, '/').replace(/\n+/g, ' ');
+  // the sentences of a text. A full stop between quotation marks ends no sentence
+  const said = t => String(t).replace(/"[^"\n]*"|“[^”\n]*”|„[^“”\n]*[“”]/g, q => q.replace(/([.!?])[ \t]+/g, '$1\u0001')).split(/(?<=[.!?])\s+|(?<=[.!?]["”“])\s+(?=[A-Z\d])|\n+/).map(q => q.replace(/\u0001/g, ' ').trim()).filter(Boolean);
+  const cell = v => String(v || '—').replace(/\|/g, '/').replace(/\n+/g, ' ');
   const table = (head, rows) => `| ${head.join(' | ')} |\n|${head.map(() => '---').join('|')}|\n${rows.map(r => `| ${r.map(cell).join(' | ')} |`).join('\n')}`; const list = l => l.map(q => `- ${q}`).join('\n');
 
   /* ---------- what an extension needs ---------- */

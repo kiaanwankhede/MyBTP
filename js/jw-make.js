@@ -3,7 +3,7 @@
    that can be used in the preview. The words of the intent decide, so other words give another result. */
 'use strict';
 window.JWY = (function () {
-  const upper = t => t.charAt(0).toUpperCase() + t.slice(1); const said = t => String(t).split(/(?<=[.!?])\s+|\n+/).map(q => q.trim()).filter(Boolean); const day = n => { const d = new Date(Date.now() + n * 864e5); return d.toISOString().slice(0, 10); };
+  const upper = t => t.charAt(0).toUpperCase() + t.slice(1); const said = JWX.said; const day = n => { const d = new Date(Date.now() + n * 864e5); return d.toISOString().slice(0, 10); };
   const pascal = t => t.replace(/[^A-Za-z0-9]+/g, ' ').trim().split(/\s+/).map(upper).join(''); const emit = (t, d) => { if (window.PR) PR.emit(t, d); };
   const and = l => l.join(', ').replace(/, ([^,]+)$/, ' and $1'); const spaced = t => t.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 
