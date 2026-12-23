@@ -286,6 +286,8 @@
       getToolCalls: i => msg(i).tool_calls, getRefusal: i => msg(i).refusal, getIntermediateResults: () => data.intermediate_results, getIntermediateFailures: () => data.intermediate_failures };
   }
   const ent = e => typeof e === 'string' ? { type: e } : e;
+  // the template or the orchestration configuration of the Prompt Registry that a request names: scenario/name:version, or its ID
+  const refIn = body => { const r = body.config_ref || ([].concat((body.config || {}).modules || []).map(x => ((x.prompt_templating || {}).prompt || {}).template_ref).find(Boolean)); return r ? r.id || `${r.scenario}/${r.name}:${r.version}` : ''; };
   // one module set of the API from the camelCase configuration of the client; messages of the request follow the template
   function modulesOf(c, messages) {
     const pt = c.promptTemplating || (c.llm ? { model: { name: c.llm.model_name || c.llm.name, params: c.llm.model_params }, prompt: c.templating } : null);
@@ -326,7 +328,7 @@
         if (st !== 200) { const e = [].concat(data.error || data).pop(); throw Object.assign(new Error(`Request failed with status code ${st}.\nError message: ${/^\d+ - /.test(e.message) ? e.message : `${e.code || st} - ${e.location || 'Request'}: ${e.message}`}`), { status: st, cause: { response: { status: st, data } } }); }
         const inter = data.intermediate_results || {}; const g = AIC.lastGround;
         if (inter.grounding && g) srv.log(`[ai-sdk] grounding: ${g.n} chunk(s) retrieved for "${g.q.slice(0, 60)}" from ${g.docs.join(', ') || 'no document'} (resource group ${rg})`);
-        (srv.trace || { ai: [] }).ai.push({ k: 'orch', model: data.final_result.model, rg, on: Object.keys((sets[0] || {})).filter(x => x !== 'prompt_templating'), gr: inter.grounding && g ? { n: g.n, docs: g.docs } : null, user: (((inter.templating || []).filter(x => x.role === 'user').pop() || {}).content || '').slice(0, 500), sys: (((inter.templating || []).find(x => x.role === 'system') || {}).content || '').slice(0, 500), masked: String(((inter.input_masking || {}).data || {}).masked_template || '').slice(0, 700) });
+        (srv.trace || { ai: [] }).ai.push({ k: 'orch', model: data.final_result.model, rg, on: Object.keys((sets[0] || {})).filter(x => x !== 'prompt_templating'), gr: inter.grounding && g ? { n: g.n, docs: g.docs } : null, user: (((inter.templating || []).filter(x => x.role === 'user').pop() || {}).content || '').slice(0, 500), sys: (((inter.templating || []).find(x => x.role === 'system') || {}).content || '').slice(0, 500), masked: String(((inter.input_masking || {}).data || {}).masked_template || '').slice(0, 700), ref: refIn(body), use: (data.final_result || {}).usage });
         return respObj(data);
       }
       async stream(request) { const r = await this.chatCompletion(request); const text = r.getContent() || ''; const words = () => (async function* () { for (const w of text.split(/(?<=\s)/)) yield w; })();
@@ -355,12 +357,14 @@
         const inp = Array.isArray(request.input) ? request.input : [request.input]; if (!inp.length || inp.some(x => x === undefined || x === null || x === '')) throw Object.assign(new Error('Request failed with status code 400.\nError message: 400 - Embeddings: input must be a non-empty string or array of strings.'), { status: 400 });
         const ty = String(request.type || 'text').toLowerCase() === 'query' ? 'QUERY' : 'DOCUMENT';
         const dims = this.config.embeddings.model.params && this.config.embeddings.model.params.dimensions;
-        const vecs = inp.map(t => { let v = Array.from(EMB.embed(String(t), name, ty)); if (dims && dims < v.length) v = v.slice(0, dims); return v; });
-        const tokens = inp.reduce((n, t) => n + Math.ceil(String(t).length / 4), 0);
+        // the masking module replaces personal data before the embedding model sees the texts
+        const mk = this.config.masking && (this.config.masking.masking_providers || this.config.masking.providers || [])[0]; const mask = mk ? AIC.maskTexts(inp, mk) : null; const sent = mask ? mask.texts : inp.map(String);
+        const vecs = sent.map(t => { let v = Array.from(EMB.embed(t, name, ty)); if (dims && dims < v.length) v = v.slice(0, dims); return v; });
+        const tokens = sent.reduce((n, t) => n + Math.ceil(t.length / 4), 0);
         srv.log(`[ai-sdk] POST ${dep.url || 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2/inference/deployments/' + dep.id}/v2/embeddings (resource group ${rg}, model ${name}, ${inp.length} input(s), ${vecs[0].length} dimensions)`);
-        (srv.trace || { ai: [] }).ai.push({ k: 'embed', model: name, n: inp.length, type: ty });
-        const data = { request_id: guid(), final_result: { object: 'list', data: vecs.map((e, i) => ({ object: 'embedding', index: i, embedding: e })), model: name, usage: { prompt_tokens: tokens, total_tokens: tokens } } };
-        return { response: { status: 200, data }, getEmbeddings: () => data.final_result.data, getTokenUsage: () => data.final_result.usage, getIntermediateResults: () => undefined };
+        (srv.trace || { ai: [] }).ai.push({ k: 'embed', model: name, n: inp.length, type: ty, on: mask ? ['masking'] : [], text: sent[0].slice(0, 500) });
+        const data = { request_id: guid(), ...(mask ? { intermediate_results: { input_masking: { message: 'Embedding input is masked successfully.', data: { masked_input: JSON.stringify(sent), entities_masked: mask.hits } } } } : {}), final_result: { object: 'list', data: vecs.map((e, i) => ({ object: 'embedding', index: i, embedding: e })), model: name, usage: { prompt_tokens: tokens, total_tokens: tokens } } };
+        return { response: { status: 200, data }, getEmbeddings: () => data.final_result.data, getTokenUsage: () => data.final_result.usage, getIntermediateResults: () => data.intermediate_results };
       }
     }
     const LV = { ALLOW_SAFE: 0, ALLOW_SAFE_LOW: 2, ALLOW_SAFE_LOW_MEDIUM: 4, ALLOW_ALL: 6 };
@@ -383,6 +387,9 @@
   CAP.start = srv => {
     const files = srv.files; const root = srv.root;
     const own = Object.fromEntries(Object.entries(files).filter(([k]) => k.startsWith(root + '/')));
+    // a deployed app (srv.built) finds only what the build copied into gen/srv: the folder srv and a few files of the project folder
+    const shipped = f => !srv.built || (f.startsWith(root + '/') && /^(?:(?:srv|node_modules|db\/data)\/|(?:package(?:-lock)?|\.cdsrc)\.json$|\.npmrc$)/.test(f.slice(root.length + 1)));
+    const at = f => (shipped(f) ? own[f] : undefined); const place = f => (srv.built ? f.replace(root, '/home/vcap/app') : f);
     const M = CAP.model(own); srv.M = M;
     if (M.errors.length) { M.errors.forEach(e => srv.log(`[ERROR] ${e.message.replace(root + '/', '')}`)); throw new Error('CDS compilation failed'); }
     const D = CAP.db(M, own, root); srv.D = D;
@@ -435,13 +442,13 @@
       if (name === '@sap/cds') return cds;
       if (name === 'dotenv') return { config: () => ({ parsed: {} }) };
       if (name === 'express') throw new Error('express is started by cds for you; custom express servers are not part of this practice runtime');
-      if (/^\.\.?\//.test(name)) { let p = (from.replace(/\/[^/]*$/, '') + '/' + name).split('/'); const st = []; p.forEach(x => { if (x === '..') st.pop(); else if (x !== '.') st.push(x); }); let f = st.join('/'); if (!own[f]) f = [f + '.js', f + '.json', f + '/index.js'].find(x => own[x]) || f; if (!own[f]) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${from}`), { code: 'MODULE_NOT_FOUND' }); return load(f); }
+      if (/^\.\.?\//.test(name)) { let p = (from.replace(/\/[^/]*$/, '') + '/' + name).split('/'); const st = []; p.forEach(x => { if (x === '..') st.pop(); else if (x !== '.') st.push(x); }); let f = st.join('/'); if (!at(f)) f = [f + '.js', f + '.json', f + '/index.js'].find(at) || f; if (!at(f)) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${place(from)}`), { code: 'MODULE_NOT_FOUND' }); return load(f); }
       if (/^(node:)?fs(\/promises)?$/.test(name)) { const abs = p => { p = String(p); if (!p.startsWith('/')) p = root + '/' + p; const st = []; p.split('/').forEach(x => { if (x === '..') st.pop(); else if (x && x !== '.') st.push(x); }); return '/' + st.join('/'); }; const enoent = p => Object.assign(new Error(`ENOENT: no such file or directory, open '${p}'`), { code: 'ENOENT' });
-        const readFileSync = p => { const a = abs(p); if (files[a] === undefined) throw enoent(a); return files[a]; }; const readdirSync = p => { const a = abs(p).replace(/\/$/, '') + '/'; const names = new Set(Object.keys(files).filter(k => k.startsWith(a)).map(k => k.slice(a.length).split('/')[0])); if (!names.size) throw enoent(a); return [...names]; };
-        const api = { readFileSync, readdirSync, existsSync: p => { const a = abs(p); return files[a] !== undefined || Object.keys(files).some(k => k.startsWith(a + '/')); } };
+        const readFileSync = p => { const a = abs(p); if (files[a] === undefined || !shipped(a)) throw enoent(place(a)); return files[a]; }; const readdirSync = p => { const a = abs(p).replace(/\/$/, '') + '/'; const names = new Set(Object.keys(files).filter(k => k.startsWith(a) && shipped(k)).map(k => k.slice(a.length).split('/')[0])); if (!names.size) throw enoent(place(a)); return [...names]; };
+        const api = { readFileSync, readdirSync, existsSync: p => { const a = abs(p); return (files[a] !== undefined && shipped(a)) || Object.keys(files).some(k => k.startsWith(a + '/') && shipped(k)); } };
         return /promises/.test(name) ? { readFile: async p => readFileSync(p), readdir: async p => readdirSync(p) } : Object.assign(api, { promises: { readFile: async p => readFileSync(p), readdir: async p => readdirSync(p) } }); }
       if (/^node:|^(path|util|crypto)$/.test(name)) return name.includes('crypto') ? { randomUUID: guid } : name.includes('path') ? { join: (...a) => a.join('/').replace(/\/+/g, '/'), resolve: (...a) => a.join('/').replace(/\/+/g, '/'), basename: p => String(p).split('/').pop(), extname: p => (/\.[^./]+$/.exec(p) || [''])[0] } : {};
-      if (!installed[name]) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${from}`), { code: 'MODULE_NOT_FOUND', hint: name });
+      if (!installed[name]) throw Object.assign(new Error(`Cannot find module '${name}'\nRequire stack:\n- ${place(from)}`), { code: 'MODULE_NOT_FOUND', hint: name });
       if (sdkMods[name]) return sdkMods[name];
       throw new Error(`The package ${name} is installed, but this practice runtime cannot load it. Supported: ${CAP.SUPPORTED.join(', ')}`);
     };
@@ -457,7 +464,7 @@
         .replace(/^\s*export\s+default\s+/m, 'module.exports = ').replace(/^\s*export\s+(class|function|const|async)/gm, '$1');
       const consoleObj = { log: (...a) => srv.log(a.map(x => typeof x === 'string' ? x : JSON.stringify(x, null, 2)).join(' ')), error: (...a) => srv.log(a.map(x => x && x.message ? x.message : typeof x === 'string' ? x : JSON.stringify(x)).join(' ')), warn: (...a) => srv.log(a.join(' ')), info: (...a) => srv.log(a.join(' ')) };
       const proc = { env, cwd: () => root, argv: [] };
-      try { new Function('require', 'module', 'exports', 'console', 'process', 'cds', 'SELECT', 'INSERT', 'UPSERT', 'UPDATE', 'DELETE', '__filename', '__dirname', '{\n' + code + '\n}')(n => req(f, n), module, module.exports, consoleObj, proc, cds, CAP.ql.SELECT, CAP.ql.INSERT, CAP.ql.UPSERT, CAP.ql.UPDATE, CAP.ql.DELETE, f, f.replace(/\/[^/]*$/, '')); }
+      try { new Function('require', 'module', 'exports', 'console', 'process', 'cds', 'SELECT', 'INSERT', 'UPSERT', 'UPDATE', 'DELETE', '__filename', '__dirname', 'fetch', '{\n' + code + '\n}')(n => req(f, n), module, module.exports, consoleObj, proc, cds, CAP.ql.SELECT, CAP.ql.INSERT, CAP.ql.UPSERT, CAP.ql.UPDATE, CAP.ql.DELETE, f, f.replace(/\/[^/]*$/, ''), BAS.fetcher(srv.sp ? BAS.spOf(srv.sp) : { id: '', fs: {} })); }
       catch (e) { const where = /<anonymous>:(\d+):(\d+)/.exec(e.stack || ''); throw Object.assign(new Error(`${f.replace(root + '/', '')}${where ? ':' + (where[1] - 2) : ''}\n${e.name}: ${e.message}`), { orig: e }); }
       return module.exports;
     }

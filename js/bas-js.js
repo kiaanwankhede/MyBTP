@@ -5,7 +5,8 @@
    The SAP Cloud SDK for AI packages (@sap-ai-sdk/ai-api, orchestration, document-grounding, foundation-models) are MyBTP
    stand-ins: they read AICORE_SERVICE_KEY (from .env in the working directory, as the real SDK does with dotenv), get an
    OAuth token and call MyBTP's SAP AI Core through AIC.request, so the same deployments, resource groups and modules
-   (masking, filtering, translation, grounding) apply as in AI Launchpad, the API Client and the Python notebooks. */
+   (masking, filtering, translation, grounding) apply as in AI Launchpad, the API Client and the Python notebooks.
+   fetch goes where curl in the terminal goes: the simulated APIs, local servers and apps deployed to Cloud Foundry. */
 'use strict';
 (function () {
   const BAS = window.BAS; if (!BAS) return; const FS = BAS.fs; const HOME = BAS.HOME;
@@ -241,6 +242,28 @@
     return { '@sap-ai-sdk/ai-api': ai, '@sap-ai-sdk/document-grounding': dg, '@sap-ai-sdk/orchestration': orch, '@sap-ai-sdk/foundation-models': fm, '@sap-ai-sdk/rpt': rpt };
   }
 
+  /* ---------- fetch ---------- */
+  const STATUS = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 302: 'Found', 304: 'Not Modified', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 413: 'Payload Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Entity', 429: 'Too Many Requests', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout' };
+  const b64Of = u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+  // busy() tells the program that a request is on its way and returns the function for its end
+  BAS.fetcher = (sp, busy) => async (input, init) => {
+    const rq = input && typeof input === 'object' && !(input instanceof URL) && input.url ? input : null; const o = init || {}; const url = String(rq ? rq.url : input);
+    let host; try { host = new URL(url); } catch (e) { throw Object.assign(new TypeError(`Failed to parse URL from ${url}`), { cause: Object.assign(new TypeError('Invalid URL'), { code: 'ERR_INVALID_URL', input: url }) }); }
+    const method = String(o.method || (rq && rq.method) || 'GET').toUpperCase(); const h = new Headers(o.headers || (rq && rq.headers) || {}); const type = t => { if (!h.has('content-type')) h.set('content-type', t); };
+    let body = o.body === undefined && rq && !/^(?:GET|HEAD)$/.test(method) ? await rq.text() : o.body; if (body == null) body = null; else if (/^(?:GET|HEAD)$/.test(method)) throw new TypeError('Request with GET/HEAD method cannot have body.');
+    if (body instanceof URLSearchParams) { type('application/x-www-form-urlencoded;charset=UTF-8'); body = body.toString(); }
+    else if (body instanceof FormData) { const l = []; for (const [name, v] of body.entries()) l.push(typeof v === 'string' ? { name, value: v } : { name, file: { name: v.name || 'blob', type: v.type || 'application/octet-stream', b64: b64Of(new Uint8Array(await v.arrayBuffer())) } }); h.set('content-type', 'multipart/form-data; boundary=----formdata-undici-0' + Math.random().toString().slice(2, 13)); body = { __multipart: l }; }
+    else if (body instanceof Blob) body = await body.text(); else if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) body = new TextDecoder().decode(body); else if (body !== null) { body = String(body); type('text/plain;charset=UTF-8'); }
+    const end = busy ? busy() : () => {}; let r;
+    try { r = await BAS.http(sp, method, url, body, Object.fromEntries(h.entries())); } catch (e) {
+      const why = String(e.message).replace(/^curl: \(\d+\) /, ''); if (/^400 Bad Request/.test(why)) r = { status: 400, headers: {}, body: 'Bad Request' };
+      else throw Object.assign(new TypeError('fetch failed'), { cause: /resolve host/.test(why) ? Object.assign(new Error(`getaddrinfo ENOTFOUND ${host.hostname}`), { code: 'ENOTFOUND' }) : Object.assign(new Error(`connect ECONNREFUSED ${host.host}`), { code: 'ECONNREFUSED' }) });
+    } finally { end(); }
+    const bin = r.body instanceof Uint8Array; const text = r.body == null ? '' : bin || typeof r.body === 'string' ? r.body : JSON.stringify(r.body); const rh = new Headers();
+    Object.entries(r.headers || {}).forEach(([k, v]) => { try { rh.set(k, String(v)); } catch (e) { /* a value that a header cannot hold */ } }); if (!rh.has('content-type')) rh.set('content-type', bin ? 'application/octet-stream' : typeof r.body === 'string' ? 'text/plain' : 'application/json');
+    const res = new Response(method === 'HEAD' || [204, 205, 304].includes(r.status) ? null : text, { status: r.status, statusText: STATUS[r.status] || '', headers: rh }); Object.defineProperty(res, 'url', { value: url }); return res;
+  };
+
   /* ---------- the runtime: one per program run or notebook ---------- */
   // cx = { sp, cwd, env, out(text), err(text), deno: bool, timers: Set }
   function builtins(cx) {
@@ -257,7 +280,7 @@
     const util = { inspect: (v, o) => inspect(v, o), format: (...a) => fmt(a), promisify: f => (...a) => new Promise((res, rej) => f(...a, (e, r) => e ? rej(e) : res(r))) };
     // http: createServer(handler).listen(port): the server answers previews and curl on localhost:<port> (BAS.RT), or a
     // Cloud Foundry route when the app runs after cf push (cx.onListen)
-    const http = { STATUS_CODES: { 200: 'OK', 201: 'Created', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error' },
+    const http = { STATUS_CODES: STATUS,
       createServer: (o, h) => { const handler = typeof o === 'function' ? o : h; const srv = { listening: false, on: () => srv, address: () => ({ port: srv.port }),
         listen: (...args) => { const port = Number(typeof args[0] === 'object' && args[0] ? args[0].port : args[0]) || 0; const done = args.find(x => typeof x === 'function'); srv.port = port || 3000; srv.listening = true;
           const handle = (method, url, data, headers) => new Promise(resolve => { const rh = {}; let body = ''; let ended = false;
@@ -288,6 +311,8 @@
     cx.setInterval = (f, ms, ...a) => { const id = setInterval(() => { try { f(...a); } catch (e) { cx.fail(e); } }, Math.max(ms || 0, 10)); cx.timers.set(id, 'i'); return id; };
     cx.clearInterval = id => { clearInterval(id); cx.timers.delete(id); };
     cx.fail = e => { cx.uncaught = cx.uncaught || e; };
+    // a request on its way keeps the program alive too, and so does the moment in which it reads the answer
+    let reqs = 0; cx.fetch = BAS.fetcher(sp, () => { const id = 'req:' + ++reqs; cx.timers.set(id, 'r'); return () => setTimeout(() => cx.timers.delete(id), 250); });
     cx.builtins = builtins(cx); cx.sdk = null;
     if (deno) cx.Deno = { version: { deno: DENOV, v8: '14.0.365.4', typescript: '5.9.2' }, cwd: () => cx.cwd, env: { get: k => cx.env[k], set: (k, v) => { cx.env[k] = v; }, toObject: () => Object.assign({}, cx.env) },
       readTextFile: async p => cx.builtins.fs.readFileSync(p), readTextFileSync: p => cx.builtins.fs.readFileSync(p), writeTextFile: async (p, d, o) => { const f = FS.resolve(cx.cwd, p); FS.write(sp, f, (o && o.append ? sp.fs[f] || '' : '') + d); }, writeTextFileSync: (p, d) => cx.builtins.fs.writeFileSync(p, d),
@@ -346,8 +371,8 @@
     if (/\.json$/.test(f)) return JSON.parse(cx.sp.fs[f]);
     const module = { exports: {} }; cx.cache[f] = module;
     const code = compile(cx.sp.fs[f], f);
-    const G = cx.globals || {}; const fn = new AsyncFunctionCtor('require', 'module', 'exports', '__filename', '__dirname', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', ...Object.keys(G), `{${code}\n}`); // in a block, so that a file may declare names such as process or expect itself
-    module.p = fn(requireFrom(cx, f), module, module.exports, f, f.replace(/\/[^/]*$/, ''), cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, ...Object.values(G));
+    const G = cx.globals || {}; const fn = new AsyncFunctionCtor('require', 'module', 'exports', '__filename', '__dirname', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', 'fetch', ...Object.keys(G), `{${code}\n}`); // in a block, so that a file may declare names such as process or expect itself
+    module.p = fn(requireFrom(cx, f), module, module.exports, f, f.replace(/\/[^/]*$/, ''), cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, cx.fetch, ...Object.values(G));
     return module.exports;
   }
   const AsyncFunctionCtor = Object.getPrototypeOf(async function () {}).constructor;
@@ -377,7 +402,8 @@
       if (kind === 'node' && /\.(ts|mts|cts)$/.test(f) && !a.includes('--experimental-strip-types')) { io.errOut(`node:internal/modules/esm/get_format:218\n  throw new ERR_UNKNOWN_FILE_EXTENSION(ext, filepath);\n        ^\n\nTypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension ".ts" for ${f}\n\nNode.js ${NODEV}\n\nRun TypeScript with npx tsx ${file}`); return io.fin(false); }
       if (kind !== 'node') { const root = FS.projectOf(sp, f); if (!(root && BAS.installedOf(sp, root)[kind])) io.out(`Need to install the following packages:\n${kind}@${kind === 'tsx' ? '4.20.6' : '10.9.2'}\nOk to proceed? (y) y\n`); }
       const lines = []; let ok = true;
-      const cx = makeCx(sp, t.cwd, { out: s => { lines.push(s); io.out(s); }, err: s => { lines.push(s); io.errOut(s); } }, false);
+      const cx = makeCx(sp, t.cwd, { out: s => { lines.push(s); io.out(s); }, err: s => { lines.push(s); io.errOut(s); } }, kind === 'deno');
+      const rest = a.slice(a.indexOf(file) + 1); cx.process.argv = [kind === 'deno' ? '/usr/bin/deno' : '/usr/local/bin/node', f, ...rest]; if (cx.Deno) cx.Deno.args = rest; Object.assign(cx.env, t.env || {}, t.cmdEnv || {}); // node file.js <arguments>; exported variables win over .env
       let stopped = false; t.busy = { name: kind, stop: () => { stopped = true; (cx.servers || []).forEach(k => { delete BAS.RT[k]; }); cx.timers.forEach((k, id) => { clearTimeout(id); clearInterval(id); }); cx.timers.clear(); t.busy = null; io.out('^C'); io.fin(false); } };
       const finish = () => { if (stopped) return; t.busy = null; if (cx.wrote && BAS.refreshTree) BAS.refreshTree(sp); save(); emit(); io.fin(ok); };
       const emit = () => { if (window.PR) PR.emit('js-run', { file: f, how: kind, code: (sp.fs[f] || '').slice(0, 3000), ok, out: lines.join('\n').slice(0, 1500) }); };
@@ -436,8 +462,8 @@
     const body = `let {${inNames.join(', ')}} = __G;\ntry {\n${code}\n;${outNames.map(x => `try { __G[${J(x)}] = ${x}; } catch (__e) {}`).join(' ')}\n} finally { ${inNames.map(x => `__G[${J(x)}] = ${x};`).join(' ')} }`;
     const cx = k.cx;
     try {
-      const fn = new AsyncFunctionCtor('__G', 'require', 'module', 'exports', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', '__filename', '__dirname', body);
-      await fn(k.G, requireFrom(cx, path), { exports: {} }, {}, cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, path, dir);
+      const fn = new AsyncFunctionCtor('__G', 'require', 'module', 'exports', 'console', 'process', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Deno', 'fetch', '__filename', '__dirname', body);
+      await fn(k.G, requireFrom(cx, path), { exports: {} }, {}, cx.console, cx.process, cx.setTimeout, cx.clearTimeout, cx.setInterval, cx.clearInterval, cx.Deno, cx.fetch, path, dir);
       // let timers of the cell finish (polling loops), at most two minutes
       const t0 = performance.now(); while (cx.timers.size && performance.now() - t0 < 120000) await new Promise(r => setTimeout(r, 100));
       if (cx.uncaught) { const e = cx.uncaught; cx.uncaught = null; throw e; }

@@ -4336,7 +4336,7 @@ a.is-mtile:hover,a.is-mtile:hover *{text-decoration:none}
 .bx-tree{flex:1;overflow:auto;padding-bottom:1rem}
 .bx-tn{display:flex;align-items:center;gap:.3rem;height:22px;cursor:pointer;white-space:nowrap;padding-right:.5rem}
 .bx-tn:hover{background:#e8e8e8}.bx-tn.sel{background:#e4e6f1;outline:1px solid #005fb8;outline-offset:-1px}
-.bx-tn .tw{width:.7rem;height:.7rem}.bx-tn .fi{width:.85rem;height:.85rem;color:#6c6c6c}.bx-tn .fi.ok,.bx-rc .ok{color:#388a34}
+.bx-tn .tw{width:.7rem;height:.7rem}.bx-tn .fi{width:.85rem;height:.85rem;color:#6c6c6c}.bx-tn .fi.ok,.bx-rc .ok{color:#388a34}.bx-tn .fi.bad{color:#bb0000}
 .bx-tn span{overflow:hidden;text-overflow:ellipsis}.bx-tn .muted{margin-left:.3rem}
 .bx-tn.gU span:first-of-type,.bx-tn.gU .bx-gm{color:#388a34}.bx-tn.gM span:first-of-type,.bx-tn.gM .bx-gm{color:#895503}.bx-tn.gD span:first-of-type,.bx-tn.gD .bx-gm{color:#ad0707}
 .bx-gm{margin-left:auto;font-style:normal;font-size:11px}

@@ -204,19 +204,25 @@
     return Object.assign({}, d, pr.config || {});
   }
   BAS.mtaDeploy = (sp, t, a, fin) => {
-    const out = s => T.print(sp, t, s); const err = s => T.print(sp, t, s, 'err');
+    const out = s => T.print(sp, t, s); const err = s => T.print(sp, t, s, 'err'); const ops = sp.mtaOps = sp.mtaOps || {}; const val = n => (a.includes(n) ? a[a.indexOf(n) + 1] || '' : ''); let id = guid();
+    // cf deploy -i <operation ID> -a abort | retry: what to do with a deployment that failed
+    if (a.includes('-i')) {
+      id = val('-i'); const act = val('-a'); if (!ops[id]) { err(`Error: there is no failed operation with the ID ${id}\nFAILED`); return fin(false); } if (!['abort', 'retry'].includes(act)) { err('Error: say what to do with the operation: -a abort or -a retry\nFAILED'); return fin(false); }
+      out(`Executing action "${act}" on operation ${id}...\nOK`); a = [ops[id]]; delete ops[id]; if (act === 'abort') { save(); return fin(); }
+    }
     const file = a.find(x => !x.startsWith('-')); if (!file) { err('Error: missing MTA archive argument. Usage: cf deploy MTA_ARCHIVE'); return fin(false); }
     const p = FS.resolve(t.cwd, file); const meta = (sp.mtar || {})[p];
     if (!FS.isFile(sp, p)) { err(`Error: Could not find file ${file}: no such file or directory\nFAILED`); return fin(false); }
     if (!meta) { err(`Error: ${file} is not a valid MTA archive. Build it with mbt build.\nFAILED`); return fin(false); }
     const { c, sa, space } = BAS.cfTarget(sp); t.busy = { name: 'cf deploy' };
-    T.stream(sp, t, BAS.mtaSteps({ meta, file, path: p, c, sa, space }), () => { save(); fin(); }, 260, () => fin(false));
+    T.stream(sp, t, BAS.mtaSteps({ meta, file, path: p, c, sa, space, id }), () => { save(); fin(); }, 260, () => { ops[id] = p; save(); fin(false); });
   };
-  // the steps of a deployment: texts, or functions that do something and return their output (or throw)
-  BAS.mtaSteps = ({ meta, file, path: p, c, sa, space }) => {
+  // the steps of a deployment: texts, or functions that do something and return their output (or throw). With idle (blue-green) the
+  // version that is live keeps running when the new one crashes
+  BAS.mtaSteps = ({ meta, file, path: p, c, sa, space, id, idle }) => {
     C.cfEnsure && C.cfEnsure(sa); const old = BAS.store().mtas.find(x => x.id === meta.id && x.org === c.org && x.space === c.space);
     const y = meta.mta; const mods = yamlBlocks(y, 'modules'); const res = yamlBlocks(y, 'resources');
-    const procId = guid(); const dom = `cfapps.${sa.region}.hana.ondemand.com`; const slug = s => s.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+    const procId = id || guid(); const dom = `cfapps.${sa.region}.hana.ondemand.com`; const slug = s => s.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
     const steps = [`Deploying multi-target app archive ${file.replace(/^.*\/(mta_archives\/)/, '$1')} in org ${c.org} / space ${c.space} as ${c.user}...`, '', 'Uploading 1 files...', `  ${p}`, 'OK', `Operation ID: ${procId}`, `Deploying in org "${c.org}" and space "${c.space}"`, 'Detected MTA schema version: "3"', old ? `Detected deployed MTA version: "${old.version}"` : 'No deployed MTA detected - this is initial deployment', `Detected new MTA version: "${meta.ver}"`];
     const created = {};
     const vcapOf = names => { const v = {}; names.forEach(n => { const r = res.find(x => x.name === n); if (!r) return; const inst = created[n]; if (!inst) return; if (!inst.keys || !inst.keys.length) { inst.keys = inst.keys || []; } const cred = inst.svc === 'hana' ? { schema: inst.schema, host: (HC.inst(inst.hana) ? HC.host(HC.inst(inst.hana)) : ''), port: '443' } : C.keyJson(inst.svc, sa, inst); (v[inst.svc] = v[inst.svc] || []).push({ name: inst.name, label: inst.svc, plan: inst.plan, credentials: inst.svc === 'aicore' ? ((inst.keys[0] && inst.keys[0].json) || cred) : cred }); }); return v; };
@@ -246,30 +252,46 @@
         const ap = space.apps.find(x => x.name === cfName); const used = space.apps.filter(x => x.state === 'Started' && x !== ap).reduce((n, x) => n + x.mem * x.n, 0); const limit = (sa.ents.find(e => e.svc === 'cloudfoundry' && e.plan === 'MEMORY') || { qty: 0 }).qty * 1024;
         if (used + ap.mem > limit) throw new Error(`Error staging application "${cfName}": memory quota exceeded. The org has ${limit} MB, ${used} MB are in use. Add Cloud Foundry Runtime (MEMORY) entitlement in the cockpit.\nProcess failed.`);
         if (!(space.routes || []).some(r => r.host === host)) space.routes.push({ id: guid(), host, domain: dom, path: '', apps: [cfName] });
-        ap.state = 'Started'; ap.started = now(); ap.logs.push({ t: ts(), type: 'STDOUT', src: '[APP/PROC/WEB/0]', msg: `[cds] - server listening on { url: 'http://localhost:8080' }` });
+        const all = BAS.store().cfApps; const live = idle && ap.state === 'Started' && !ap.crash ? all[ap.id] : null; ap.state = 'Started'; ap.started = now();
         const reqNames = m.requires; const vcap = vcapOf(reqNames);
-        BAS.store().cfApps[ap.id] = { id: ap.id, name: cfName, sa: sa.id, org: c.org, space: c.space, host, url: `https://${host}.${dom}`, root: meta.root, files: meta.snapshot, vcap, auth: !!vcap.xsuaa, commit: meta.commit || '', ai: vcap.aicore ? vcap.aicore[0].credentials : null, hana: vcap.hana ? { inst: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].hana, schema: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].schema } : null, deployed: now() };
-        delete RT['cf:' + ap.id];
+        all[ap.id] = { id: ap.id, name: cfName, sa: sa.id, org: c.org, space: c.space, host, url: `https://${host}.${dom}`, root: meta.root, files: meta.snapshot, vcap, auth: !!vcap.xsuaa, commit: meta.commit || '', ai: vcap.aicore ? vcap.aicore[0].credentials : null, hana: vcap.hana ? { inst: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].hana, schema: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].schema } : null, deployed: now() };
+        BAS.cfBoot(ap);
+        if (ap.crash) {
+          if (live) { all[ap.id] = live; BAS.cfBoot(ap); }
+          throw new Error(`Starting application "${cfName}"...\nError starting application "${cfName}": it crashed right after its start. The reason is in its log: cf logs ${cfName} --recent${live ? '\nThe version that was live before keeps running.' : ''}\nProcess failed.\nUse "cf deploy -i ${procId} -a abort" to abort the process.\nUse "cf deploy -i ${procId} -a retry" to retry the process.`);
+        }
         return `Starting application "${cfName}"...\nApplication "${cfName}" started and available at "${host}.${dom}"`;
       });
     });
     steps.push(() => { const st = BAS.store(); st.mtas = st.mtas.filter(x => !(x.id === meta.id && x.org === c.org && x.space === c.space)); st.mtas.push({ id: meta.id, version: meta.ver, org: c.org, space: c.space, at: now() }); return `Process finished.\nUse "cf dmol -i ${procId}" to download the logs of the process.`; });
     return steps;
   };
-  // a request to a deployed app: starts its runtime from the archive on first use
+  // what the router answers for an app without a running instance: a stopped app has no route any more, a crashed one has no endpoint
+  BAS.cfOff = (rec, sa, ap) => {
+    const at = `Requested route ('${rec.host}.cfapps.${sa.region}.hana.ondemand.com')`; const no = (st, why, text) => ({ status: st, headers: { 'content-type': 'text/plain; charset=utf-8', 'x-cf-routererror': why }, body: text });
+    return ap.state !== 'Started' ? no(404, 'unknown_route', `404 Not Found: ${at} does not exist.`) : ap.crash ? no(503, 'no_endpoints', `503 Service Unavailable: ${at} has no available endpoints.`) : null;
+  };
+  // starts a deployed CAP app from its archive, with the files that the build ships (srv.built). A missing module, an error in a handler file or in init()
+  // ends the process: the app has crashed until it is started or deployed again. The part up to srv.ready runs at once, so a deployment sees the crash
+  BAS.cfBoot = async ap => {
+    const rec = BAS.store().cfApps[ap.id]; const id = 'cf:' + ap.id; delete RT[id]; delete ap.crash; if (!rec) return;
+    const log = (msg, type = 'STDOUT') => { ap.logs.push({ t: ts(), type, src: '[APP/PROC/WEB/0]', msg }); if (ap.logs.length > 200) ap.logs.shift(); };
+    const pkg = (() => { try { return JSON.parse(rec.files[rec.root + '/package.json']); } catch (e) { return {}; } })();
+    const installed = Object.fromEntries(Object.keys({ ...(pkg.dependencies || {}) }).map(k => [k, '1'])); const xs = rec.auth && rec.vcap.xsuaa ? rec.vcap.xsuaa[0].name : '';
+    const srv = { id, root: rec.root, built: true, profile: 'production', files: rec.files, installed, ai: rec.ai, hana: rec.hana ? Object.assign({ name: 'db' }, rec.hana) : null, app: rec.name, authKind: rec.auth ? 'xsuaa' : 'none', xsuaa: xs, env: Object.assign({}, ap.env, { VCAP_SERVICES: JSON.stringify(rec.vcap || {}) }), logs: [], log };
+    const crash = (e, known) => { if (RT[id] === srv) delete RT[id]; ap.crash = String(e.message || e); if (!known) ap.crash.split('\n').forEach(l => log(l, 'STDERR')); log('Exit status 1'); };
+    if (rec.hana) log(`[cds] - connect to db > hana { schema: '${rec.hana.schema}' }`); log(`[cds] - using auth strategy { kind: '${rec.auth ? 'xsuaa' : 'mocked'}' }`);
+    try { CAP.start(srv); } catch (e) { return crash(e); }
+    RT[id] = srv; Object.values(srv.M.services).forEach(s => log(`[cds] - serving ${s.short} { ${s.impl ? `impl: '${s.impl}', ` : ''}path: '${s.path}' }`));
+    try { await srv.ready; log("[cds] - server listening on { url: 'http://localhost:8080' }"); } catch (e) { crash(e, true); }
+  };
+  // a request to a deployed app: after a reload of the page its runtime starts again on the first request
   BAS.cfRequest = async (rec, method, path, data, headers) => {
     const sa = S.subaccounts.find(x => x.id === rec.sa); const space = sa && sa.cf.spaces.find(s => s.name === rec.space); const ap = space && space.apps.find(a => a.id === rec.id);
     if (!ap) return { status: 404, headers: { 'content-type': 'text/plain' }, body: `404 Not Found: Requested route ('${rec.host}') does not exist.` };
-    if (ap.state !== 'Started') return { status: 404, headers: { 'content-type': 'text/plain' }, body: `404 Not Found: Requested route ('${rec.host}.cfapps.${sa.region}.hana.ondemand.com') has no available endpoints.` };
-    let srv = RT['cf:' + rec.id];
-    const log = s => { ap.logs.push({ t: ts(), type: 'STDOUT', src: '[APP/PROC/WEB/0]', msg: s }); if (ap.logs.length > 200) ap.logs.shift(); };
-    if (!srv) {
-      const pkg = (() => { try { return JSON.parse(rec.files[rec.root + '/package.json']); } catch (e) { return {}; } })();
-      const installed = Object.fromEntries(Object.keys({ ...(pkg.dependencies || {}) }).map(k => [k, '1']));
-      srv = { id: 'cf:' + rec.id, root: rec.root, profile: 'production', files: rec.files, installed, ai: rec.ai, hana: rec.hana ? Object.assign({ name: 'db' }, rec.hana) : null, app: rec.name, authKind: rec.auth ? 'xsuaa' : 'none', xsuaa: rec.auth && rec.vcap.xsuaa ? rec.vcap.xsuaa[0].name : '', env: { VCAP_SERVICES: JSON.stringify(rec.vcap || {}) }, logs: [], log };
-      try { log(`[cds] - using auth strategy { kind: '${rec.auth ? 'xsuaa' : 'mocked'}' }`); CAP.start(srv); await srv.ready; } catch (e) { log(e.message); return { status: 502, headers: { 'content-type': 'text/plain' }, body: `502 Bad Gateway: Registered endpoint failed to handle the request.\n${e.message}` }; }
-      RT[srv.id] = srv;
-    }
-    const r = await CAP.handle(srv, method, path, data, headers); save(); return r;
+    const off = BAS.cfOff(rec, sa, ap); if (off) return off; const id = 'cf:' + rec.id;
+    if (!RT[id]) await BAS.cfBoot(ap); else await RT[id].ready.catch(() => {});
+    if (ap.crash) { save(); return BAS.cfOff(rec, sa, ap); }
+    const r = await CAP.handle(RT[id], method, path, data, headers); save(); return r;
   };
 })();

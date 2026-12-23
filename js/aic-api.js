@@ -698,7 +698,8 @@
   const DONT = "I don't know. The documents I was given don't contain information about this."; const honestIn = t => /don.?t know|do not know|cannot answer|can.?t answer|not (?:in|part of) the/i.test(t);
   // a question about a price can only be answered from a text that has one
   const noPrice = (q, ctx) => /\b(?:costs?|prices?|expensive)\b/i.test(q) && !/\b(?:costs?|prices?|EUR|USD|INR|GBP|euros?|dollars?)\b|[€$₹£]/i.test(ctx);
-  AIC.rag = (user, sys) => {
+  AIC.rag = (user, sys) => FakeLLM.closed(ragText(user, sys), sys);
+  const ragText = (user, sys) => {
     if (typeof HSQL_ragAnswer === 'undefined' || !HSQL_ragAnswer) return null;
     const pt = AIC.ragParts(user, sys); if (!pt || !pt.q) return null; const honest = honestIn(`${sys || ''}\n${user || ''}`);
     let ctx = pt.ctx.trim(); if (!ctx || noPrice(pt.q, ctx)) return honest ? DONT : ctx ? 'The given context does not contain information about this question, so I cannot answer it.' : null;
@@ -708,6 +709,11 @@
     const n = (/(\w+)\s+sentences?/i.exec(sys) || [])[0] || 'two sentences';
     const text = HSQL_ragAnswer(`Answer in ${n}. context: ${ctx} question: ${pt.q.trim().split('\n')[0]}`) || '';
     return (/does not contain information|context is empty/.test(text) && honest ? DONT : text) || null;
+  };
+  // texts for an embedding model, masked like a prompt; with pseudonymization a name has the same placeholder in all of them
+  AIC.maskTexts = (texts, mp) => {
+    const cfg = { types: (mp.entities || []).map(e => (typeof e === 'string' ? e : e.type)), method: mp.method || 'anonymization', allow: mp.allowlist || [] }; const st = { n: {}, map: [] }; const hits = {};
+    return { texts: texts.map(t => { const r = O().mask(String(t), cfg, st); Object.entries(r.hits).forEach(([k, n]) => { hits[k] = (hits[k] || 0) + n; }); return r.text; }), hits };
   };
   const content = c => typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join('\n') : String(c || '');
   // a template or a configuration from the prompt registry: by ID, or by scenario, name and version. scope is tenant

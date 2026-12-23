@@ -176,4 +176,16 @@
     if (ok && (ok.request_id || ok.id) && WRITE.test(done[0].n)) return `Done: ${done[0].n.replace(/^[a-z]+[_-]/i, '').replace(/[_-]+/g, ' ')} ${ok.request_id || ok.id} is created${ok.status ? ` with status ${ok.status}` : ''}.`;
     return '';
   };
+
+  /* ---------- the last words ---------- */
+  // "End every answer with: Questions? Call 0800 …" in the instructions: the words after the colon or in quotes close each answer.
+  // Without quotes they reach to the end of the line, or to the next sentence that tells the model what to do
+  F.closing = sys => {
+    const m = /\b(?:end|close|finish|conclude) (?:(?:every|each|all|the|your|any) (?:answers?|reply|replies|responses?|messages?|texts?) )?with(?: (?:the|this|these) (?:sentences?|lines?|words?|text|phrase))?\s*(?::\s*(["'\u201c]?)|(["\u201c]))([^\n]+)/i.exec(String(sys || '')); if (!m) return '';
+    if (m[1] || m[2]) return m[3].split(m[1] === "'" ? /'(?=[\s.,;]|$)/ : /["\u201d]/)[0].trim();
+    const out = []; for (const x of m[3].split(/(?<=[.!?])\s+/)) { if (out.length && /^(?:answer|use|do|don't|if|when|never|always|keep|write|reply|be|say|return|only|give|start|end|the (?:answer|context))\b/i.test(x)) break; out.push(x); } return out.join(' ').trim();
+  };
+  F.closed = (text, sys) => { const e = F.closing(sys); return !e || !text || /^\s*[{[]/.test(text) || String(text).includes(e) ? text : `${String(text).trim()} ${e}`; };
+  const reply1 = F.reply.bind(F);
+  F.reply = function (prompt, opt = {}) { const r = reply1(prompt, opt); return r && r.text ? Object.assign(r, { text: F.closed(r.text, opt.system) }) : r; };
 })();
