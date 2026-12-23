@@ -40,6 +40,7 @@ window.JWL = (function () {
     const a = s.assets.find(q => q.kind === 'Agent Extension'); const ext = a ? s.ext || {} : null; const flows = JWF.list(s);
     if (ext && a) {
       const ag = agentOf(s); const hooks = [...(ext.pre || []).map(h => [h, 'Pre-Hook']), ...(ext.post || []).map(h => [h, 'Post-Hook'])]; const other = JWF.st().solutions.find(q => q.id !== s.id && q.assets.some(x => x.kind === 'Agent Extension') && q.base === s.base && q.status === 'Deployed');
+      if (!IAS.isAdmin()) add(a.name, '', 'Only members of the group JouleStudioAdministrator can deploy an agent extension');
       if (!s.base) add(a.name, '', 'No agent is selected. An extension needs the agent that it extends');
       else if (other) add(a.name, '', `The ${s.base} already has the extension “${other.name}”. An agent can have one extension: undeploy that solution first`);
       else if (ag && ag.extended) add(a.name, '', `The ${s.base} already has an extension of another team. An agent can have one extension`);

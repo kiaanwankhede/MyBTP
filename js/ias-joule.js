@@ -14,7 +14,8 @@
     const D = plain(host); if (isJ(host) && !D.joule) { D.joule = 1; TC.PEOPLE.forEach(([n, e]) => { if (!D.users.some(u => u.email === e)) D.users.push({ id: `P${String(D.users.length + 1).padStart(6, '0')}`, first: n.split(' ')[0], last: n.split(' ').slice(1).join(' '), email: e, login: '', type: 'Employee', status: 'Active', pw: null, created: now() }); }); }
     if (isJ(host)) D.groups = D.groups || { [DEV]: host === J.dev ? [S.me.email, 'priya.sharma@example.com'] : [], [ADM]: [S.me.email] }; D.apps = D.apps || []; D.access = D.access || {}; return D;
   };
-  IAS.isAdmin = () => IAS.T(J.dev).groups[ADM].includes(S.me.email); const nameOf = (D, e) => { const u = D.users.find(x => x.email === e); return u ? `${u.first} ${u.last}`.trim() : e; };
+  // the roles of the learner. A tenant that nobody opened yet has the first members, and the learner is one of them
+  const inGroup = n => { const D = (S.ias || {})[J.dev]; return !D || !D.groups || (D.groups[n] || []).includes(S.me.email); }; IAS.isAdmin = () => inGroup(ADM); IAS.isDev = () => inGroup(DEV); const nameOf = (D, e) => { const u = D.users.find(x => x.email === e); return u ? `${u.first} ${u.last}`.trim() : e; };
 
   /* ---------- applications ---------- */
   const EXP = [['365', '1 year'], ['730', '2 years'], ['0', 'Never']]; const rand = n => Array.from({ length: n }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'[Math.random() * 57 | 0]).join('');
@@ -41,7 +42,7 @@
 
   /* ---------- agents: who may talk to a deployed agent ---------- */
   // the deployed agents of an environment: {id, name, sol, s, a}
-  const agents = host => { const out = []; ((S.js || {}).solutions || []).forEach(s => { const l = host === J.prod ? (s.prod || {}).assets || [] : JWL.current(s) ? (s.live && s.live.assets) || s.assets : []; l.filter(a => a.kind === 'AI Agent').forEach(a => out.push({ id: JWM.assetId(s, a.name), name: a.name, sol: s.name, s })); }); return out; };
+  const agents = host => { const out = []; ((S.js || {}).solutions || []).forEach(s => { const l = host === J.prod ? (s.prod || {}).assets || [] : JWL.current(s) ? (s.live && s.live.assets) || s.assets : []; l.filter(a => a.kind === 'AI Agent').forEach(a => out.push({ id: JWM.assetId(s, a.name), name: a.name, sol: s.name, s })); }); return host === J.dev ? out.concat(JWV.agents()) : out; };
   IAS.agents = agents; const auto = () => (S.js || {}).noAuto !== true;
   // may the learner use this agent of the development environment?
   IAS.mayUse = (s, name) => auto() || (IAS.T(J.dev).access[JWM.assetId(s, name)] || []).includes(S.me.email);

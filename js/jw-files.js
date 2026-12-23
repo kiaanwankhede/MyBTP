@@ -279,5 +279,5 @@ window.JWX = (function () {
     } catch (e) { bad = upper(String(e.message || e)); }
     s.bad = s.bad || {}; if (bad) s.bad[p] = bad; else delete s.bad[p]; return bad;
   };
-  return { PRD, CATEGORY, KINDS, GUIDE, prof, plan, assets, wire, gaps, reqs, agentOf, ordOf, titleOf, summary, solution, said, part, partOf, extOf, code, fitOf, taskOf, steps, kind, intentMd, prdMd, intentSummary, prdSummary, specSummary, quickMd, doneMd, spec, specMd, specFiles, solutionYaml, files, serverFiles, extensionYaml, rewrite, read, isDoc, keep, mark, fromSpec, textOf, answers };
+  return { PRD, CATEGORY, KINDS, GUIDE, prof, plan, assets, wire, gaps, reqs, agentOf, ordOf, titleOf, summary, solution, said, part, partOf, extOf, code, fitOf, taskOf, steps, kind, intentMd, prdMd, intentSummary, prdSummary, specSummary, quickMd, doneMd, spec, specMd, specFiles, solutionYaml, files, serverFiles, extensionYaml, rewrite, read, isDoc, keep, mark, fromSpec, textOf, answers, procOf };
 })();

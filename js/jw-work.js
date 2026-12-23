@@ -59,7 +59,7 @@
     const item = (key, label, icon, href) => `<a class="jw-ri ${area === key ? 'on' : ''} jw-ri-${key}" href="${href}" title="${label}">${icon}<span>${label}</span></a>`;
     const act = (label, icon, fn, more = '', text = label) => `<a class="jw-ri" role="button" tabindex="0" title="${esc(label)}" data-cb="${cb(fn)}">${icon}${more}<span>${esc(text)}</span></a>`; const n = TC.open().length;
     return `<nav class="jw-rail ${ui.wide ? 'wide' : ''}"><a class="jw-logo" role="button" tabindex="0" title="Products" data-cb="${cb(el => openSwitcher(el))}">${GEM}<b>Joule Work</b></a><span class="jw-dummy" title="Nothing here is real. Data lives only in this browser.">DUMMY</span><span class="jw-rg"></span>
-      ${item('conversations', 'Conversations', I('discussion-2'), `${base}/conversations`)}${item('spaces', 'Spaces', SPACES_SVG, `${base}/spaces`)}${item('develop', 'Develop', I('source-code'), `${base}/develop`)}<span class="jw-rg"></span>
+      ${item('conversations', 'Conversations', I('discussion-2'), `${base}/conversations`)}${item('spaces', 'Spaces', SPACES_SVG, `${base}/spaces`)}${item('develop', 'Develop', I('source-code'), `${base}/develop`)}${IAS.isAdmin() ? item('admin', 'Administration', I('action-settings'), `${base}/admin`) : ''}<span class="jw-rg"></span>
       ${act('Notifications', I('bell'), news, n ? `<i class="jw-bdg">${n > 9 ? '9+' : n}</i>` : '')}
       ${act('Learning notes', I('lightbulb'), () => { document.body.classList.toggle('nolearn'); localStorage.setItem('btp-dummy-nolearn', document.body.classList.contains('nolearn') ? '1' : ''); toast(document.body.classList.contains('nolearn') ? 'Learning notes hidden' : 'Learning notes shown'); })}
       <a class="jw-me" role="button" tabindex="0" title="${esc(S.me.name)}" data-cb="${cb(el => openProfile(el))}"><i class="jw-av">${esc(S.me.initials)}</i><span>${esc(S.me.name)}</span></a>
@@ -72,6 +72,7 @@
     if (area === 'conversations') r = JW.conversations(ctx);
     else if (area === 'spaces') r = spaces(ctx);
     else if (area === 'agent') r = agentPage(ctx);
+    else if (area === 'admin') r = JWN.page(ctx);
     else r = JW.develop(ctx);
     return { full: true, cls: 'jw-page', html: `<div class="jw">${rail(area === 'agent' ? 'develop' : area)}${r.html}</div>`, after: r.after };
   }

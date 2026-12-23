@@ -38,6 +38,7 @@
     return sa.connectors;
   }
   C.ccList = list;
+  C.ccMap = (sa, host) => { const l = list(sa); if (!l.some(c => c.status === 'Connected')) l.push({ loc: '', status: 'Connected', ha: false, master: inst({ since: Date.now() }), shadow: null, maps: [] }); l.find(c => c.status === 'Connected').maps.push({ vhost: host, vport: 443, protocol: 'HTTPS', type: 'Non-SAP System', reachable: true, res: [{ path: '/', sub: true }] }); };
 
   function download(sa) {
     const data = { subaccount: sa.saId || sa.id, subaccountDisplayName: sa.name, subdomain: sa.subdomain, region: `cf.${sa.region}.hana.ondemand.com`,

@@ -195,12 +195,14 @@ window.JWR = (function () {
   const runsOf = s => (s.aruns = s.aruns || []);
   // the newest 120 runs stay. The newest 24 keep their steps, and so do the 12 failed ones before them: a failure is worth a look later
   const trim = l => { l.splice(120); let bad = 0; l.forEach((r, i) => { if (i < 24 || (!r.ok && bad++ < 12)) return; delete r.spans; delete r.log; }); };
+  // the answer of the Agent Gateway to a user without access: the agent does not even start, so there is no trace
+  const refused = c => ({ md: `You are not allowed to use the agent **${c.name}** (403 Forbidden). An administrator can assign you to it in SAP Cloud Identity Services.`, tools: [], th: 1, ok: false, run: { id: '', spans: [], ms: 0 } });
   /* o: {live, mem {hist, pend, at}, where, fast}. mem belongs to one conversation.
      into: a list for the record of the run instead of the runs of the solution, when: time of the run (ISO), quiet: no events for the practice checks,
      fault(tool, args): an answer of the backend instead of the real one, for example a time-out, pace: factor for the time of every step,
      raw: a list that gets every tool call {t (name), a (parameters), r (result), write, sim} */
   async function ask(s, text, o = {}) {
-    const a = agentOf(s); const live = !!(o.live && s.live); const c = conf(s, live); const T = tools(s, live); const mem = o.mem || {}; mem.hist = mem.hist || []; mem.id = mem.id || hex(16); const spans = []; const log = []; let at = 0; let tin = 0; let tout = 0; let down = false; const pause = ms => (o.fast ? null : nap(Math.min(500, ms * 0.35))); const t0 = o.when ? new Date(o.when).getTime() : 0;
+    const a = agentOf(s); const live = !!(o.live && s.live); const c = conf(s, live); if (live && !/^(?:practice|eval)$/.test(o.where || '') && !IAS.mayUse(s, a ? a.name : s.name)) return refused(c); const T = tools(s, live); const mem = o.mem || {}; mem.hist = mem.hist || []; mem.id = mem.id || hex(16); const spans = []; const log = []; let at = 0; let tin = 0; let tout = 0; let down = false; const pause = ms => (o.fast ? null : nap(Math.min(500, ms * 0.35))); const t0 = o.when ? new Date(o.when).getTime() : 0;
     const note = (level, t) => log.push([new Date(t0 ? t0 + at : Date.now()).toISOString(), level, t]); const span = (n, op, ms, x) => { if (!x || x.ok !== false) ms = Math.round(ms * (o.pace || 1)); const q = Object.assign({ id: hex(16), p: spans.length ? 1 : 0, n, op, at, ms, ok: true }, x); spans.push(q); at += ms; return q; };
     span(c.name, 'invoke_agent', 0, { in: text, attrs: { 'gen_ai.agent.name': c.name, 'gen_ai.operation.name': 'invoke_agent' } }); note('INFO', 'M1 request received');
     if (mem.at && c.ttl > 0 && mem.hist.length && Date.now() - mem.at > c.ttl * 1000) { mem.hist = []; mem.pend = null; note('INFO', `Thread expired after ${c.ttl} seconds: a new conversation starts`); }

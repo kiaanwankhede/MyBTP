@@ -4,7 +4,9 @@
    know are listed in the log and count as done. Pipelines of GitLab (.gitlab-ci.yml) and Bitbucket (bitbucket-pipelines.yml) run
    in the same way. r.runs = [{ id, no, file, name, ref, tag, sha, msg, by, at, t1, st, steps [{ n, k, st, ms, log }] }],
    r.sec = { NAME: { at, h (hash of the value) } }: like in the real product, nobody can read a value again.
-   Sources: docs.github.com (Workflow syntax, Manually running a workflow, Using secrets in GitHub Actions). */
+   S.ghAcc.apps are the apps that the learner allowed to use the account, S.ghAcc.dev the OAuth apps that the learner registered:
+   [{ id, host, name, url, back (callback address), flow (device flow), cid, secs [{ h, end, at }], at }].
+   Sources: docs.github.com (Workflow syntax, Manually running a workflow, Using secrets in GitHub Actions, Creating an OAuth app). */
 'use strict';
 (function () {
   const GH = window.GH; const { H, I, ib, lnk, ago, s7 } = GH.parts; const s8 = ms => (ms < 1000 ? '0s' : `${Math.round(ms / 1000)}s`); const hub = r => GH.provider(r)[0].startsWith('GitHub'); const KEEP = 12; const LOGS = 4;
@@ -106,5 +108,25 @@
   GH.pages.apps = () => {
     const l = GH.apps(); return `${crumbs([{ label: 'Repositories', href: '#/github' }, { label: 'Authorized Apps' }])}${head('Authorized OAuth Apps')}<p class="muted">Apps that you allowed to use your account. Revoke an app that you do not use any more: disconnecting it in the other product does not remove the permission here.</p>
       ${table([{ h: 'App', f: a => `<b>${esc(a.name)}</b><div class="small muted">${esc(a.host)}</div>` }, { h: 'Permissions', f: a => esc(a.scopes.join(', ')) }, { h: 'Authorized', w: '9rem', f: a => ago(a.at) }, { h: 'Last Used', w: '9rem', f: a => (a.used ? ago(a.used) : 'Never') }, { h: '', w: '7rem', f: a => btn('Revoke', () => confirmDlg('Revoke Access', `${esc(a.name)} can no longer use your account at ${esc(a.host)}. Every solution and tool that uses this permission stops working until you authorize the app again.`, () => { S.ghAcc.apps = l.filter(x => x !== a); save(); if (window.PR) PR.emit('gh-revoke', { name: a.name, host: a.host }); commit(`${a.name} has no access any more`); }, 'Revoke', true), 'danger') }], l, { empty: 'No app is authorized.' })}`;
+  };
+
+  /* ---------- OAuth apps: another product signs in the users of this server with them ---------- */
+  const emit = (n, d) => { if (window.PR) PR.emit(n, d); }; const rand = (n, set) => Array.from({ length: n }, () => set[Math.random() * set.length | 0]).join('');
+  GH.oauth = () => { GH.apps(); return (S.ghAcc.dev = S.ghAcc.dev || []); }; GH.oauthApp = (host, cid) => ((S.ghAcc || {}).dev || []).find(a => a.host === host && a.cid === String(cid || '').trim());
+  function oauthDlg(a, host) {
+    const web = v => (/^https:\/\/[^\s/]+\S*$/.test((v || '').trim()) ? '' : 'Enter an address that starts with https://');
+    form({ title: a ? 'Edit OAuth App' : 'Register a New OAuth App', submit: a ? 'Update Application' : 'Register Application', fields: [{ name: 'h', label: 'Server', type: a ? 'readonly' : 'text', req: true, value: a ? a.host : host || 'github.acme.example', hint: 'The practice GitHub stands for all servers. Choose the one that the app belongs to.', validate: v => (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test((v || '').trim()) ? '' : 'Enter a host name such as github.acme.example') }, { name: 'n', label: 'Application name', req: true, value: a ? a.name : '', placeholder: 'Joule Studio', hint: 'Users see this name when they authorize the app.' }, { name: 'u', label: 'Homepage URL', req: true, value: a ? a.url : 'https://joule-studio.practice.example', validate: web }, { name: 'c', label: 'Authorization callback URL', req: true, value: a ? a.back : 'https://joule-studio.practice.example/oauth/callback', validate: web }, { name: 'f', label: 'Enable Device Flow', type: 'checkbox', value: a ? a.flow : false, hint: 'Users can sign in with a code that they enter on this server.' }],
+      onSubmit: v => { const d = { name: v.n.trim(), url: v.u.trim(), back: v.c.trim(), flow: !!v.f }; if (a) Object.assign(a, d); else { a = Object.assign({ id: uid('oa'), host: v.h.trim().toLowerCase(), cid: `Ov23${rand(16, 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789')}`, secs: [], at: now() }, d); GH.oauth().unshift(a); emit('gh-oauth', { act: 'register', host: a.host, name: a.name, flow: a.flow }); save(); go(`#/github/oauth/${a.id}`); return; } emit('gh-oauth', { act: 'update', host: a.host, name: a.name, flow: a.flow }); commit('The app is updated'); } });
+  }
+  let shown = null; // the new secret, until the page is left
+  GH.pages.oauth = (id, q) => {
+    const l = GH.oauth(); const a = l.find(x => x.id === id); if (!shown || shown.id !== id) shown = null; const top = [{ label: 'Repositories', href: '#/github' }, { label: 'OAuth Apps', href: a ? '#/github/oauth' : '' }];
+    if (!a) return `${crumbs(top)}${head('OAuth Apps', btn('New OAuth App', () => oauthDlg(null, (q || {}).host), 'primary', 'id="ghNewOa" icon="add"'))}<p class="muted">Another product that signs in the users of a GitHub server needs an app there. The client ID is public. The client secret is not.</p>
+      ${table([{ h: 'App', f: x => `<a href="#/github/oauth/${x.id}"><b>${esc(x.name)}</b></a><div class="small muted">${esc(x.host)}</div>` }, { h: 'Client ID', f: x => `<span class="mono">${esc(x.cid)}</span>` }, { h: 'Device Flow', w: '8rem', f: x => (x.flow ? 'Enabled' : 'Disabled') }, { h: 'Created', w: '9rem', f: x => ago(x.at) }], l, { empty: 'No OAuth app is registered.' })}`;
+    const secret = () => { const v = rand(40, '0123456789abcdef'); a.secs.push({ h: GIT.hash(v), end: v.slice(-8), at: now() }); shown = { id, v }; emit('gh-oauth', { act: 'secret', host: a.host, name: a.name }); save(); render(); };
+    return `${crumbs([...top, { label: a.name }])}${head(esc(a.name), `${btn('Edit', () => oauthDlg(a), '', 'id="ghOaEdit" icon="edit"')} ${btn('Delete', () => confirmDlg('Delete OAuth App', `Delete <b>${esc(a.name)}</b>? Everybody who signed in with it loses the access, in every product that uses it.`, () => { S.ghAcc.dev = l.filter(x => x !== a); emit('gh-oauth', { act: 'delete', host: a.host, name: a.name }); save(); go('#/github/oauth'); }, 'Delete', true), 'danger')}`)}
+      <div class="card">${kv([['Server', esc(a.host)], ['Homepage URL', esc(a.url)], ['Authorization callback URL', esc(a.back)], ['Device Flow', a.flow ? 'Enabled' : 'Disabled']])}</div><h3 class="ghp-h">Client ID</h3><div class="card" id="ghCid">${GH.parts.copyLine(a.cid)}</div>
+      <div class="ghp-h row"><h3 style="margin:0">Client Secrets</h3><span class="grow"></span>${btn('Generate a New Client Secret', secret, '', 'id="ghNewSec2"')}</div>${shown ? `<ui5-message-strip design="Information" hide-close-button>Copy the secret now. It is not shown again. Joule Studio does not need it.</ui5-message-strip><div class="card" id="ghCsec">${GH.parts.copyLine(shown.v)}</div>` : ''}
+      ${table([{ h: 'Secret', f: x => `<span class="mono">*****${esc(x.end)}</span>` }, { h: 'Created', w: '9rem', f: x => ago(x.at) }, { h: '', w: '4rem', f: x => ib('delete', 'Delete the secret', () => { a.secs = a.secs.filter(y => y !== x); shown = null; commit('Secret deleted'); }) }], a.secs, { empty: 'This app has no secret.' })}`;
   };
 })();
