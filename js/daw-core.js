@@ -74,7 +74,7 @@
   DAW.reId = ents => { const m = {}; DAW.walk(ents, e => { const n = uid('e'); m[e.id] = n; e.id = n; }); return m; };
 
   /* ---------- per instance and client data ---------- */
-  const LLMS = [['Default', 'Default (best overall performance)', ''], ['gemini-2.5-flash', 'Gemini 2.5 Flash', 'Available until 2027-06-17'], ['gpt-5', 'GPT-5', 'Available until 2027-08-07'], ['gpt-4.1', 'GPT-4.1', 'Available until 2026-12-31'], ['anthropic--claude-4-sonnet', 'Claude 4 Sonnet', 'Available until 2027-05-22']];
+  const LLMS = [['Default', 'Default (best overall performance)', ''], ['gemini-3.5-flash', 'Gemini 3.5 Flash', 'Available until 2027-11-30'], ['gpt-5.4', 'GPT-5.4', 'Available until 2027-09-02'], ['anthropic--claude-4.6-sonnet', 'Claude 4.6 Sonnet', 'Available until 2027-08-31'], ['gpt-5', 'GPT-5', 'Available until 2027-02-09'], ['gemini-2.5-flash', 'Gemini 2.5 Flash', 'Available until 2027-03-31'], ['gpt-4.1', 'GPT-4.1', 'Available until 2027-04-14']];
   DAW.LLMS = LLMS;
   DAW.newVersion = (ents, v = 1) => ({ v, status: 'INACTIVE', created: now(), changed: now(), by: DAW.me(), entities: ents || [], display: { header: [], list: [] }, proc: { llm: 'Default', mode: 'Text', instr: '', finstr: {} }, conf: { inst: true, retention: '', range: [50, 80] }, auto: { retention: '', on: false, score: 'High', custom: 80, per: {} }, out: { notifs: [], exts: [], results: false }, protected: false });
   DAW.enable = (cs, name, activate) => {

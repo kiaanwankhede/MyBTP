@@ -247,6 +247,7 @@
     [/^(?:manager|approver|supervisor|manager_?name)$/i, t => (t.match(/\b(?:manager|supervisor|approver)\b[^A-Z\n]{0,20}([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){0,2})/) || [])[1]],
     [/^(?:start_?date|from_?date|date_?from|begin_?date|first_?day)$/i, t => F.dates(t)[0]],
     [/^(?:end_?date|to_?date|date_?to|last_?day|return_?date|until_?date)$/i, t => { const d = F.dates(t); return d.length > 1 ? d[1] : d[0]; }],
+    [/^(?:(?:order|invoice|due|delivery|birth|hire|event|meeting|travel|departure|purchase|request|issue|document|posting)_?)?date$/i, t => F.dates(t)[0]],
     [/^(?:days|number_?of_?days|day_?count|duration_?days|working_?days|total_?days|days_?requested)$/i, t => { const m = t.match(/(\d+(?:\.\d+)?)\s*(?:working |business |calendar |work )?days?\b/i); return m ? +m[1] : undefined; }],
     [/^(?:leave_?type|type_?of_?leave|absence_?type|leave_?category)$/i, leaveType],
     [/^(?:e_?mail|email_?address)$/i, t => (t.match(/\bMASKED_EMAIL(?:_\d+)?\b/) || t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || [])[0]],

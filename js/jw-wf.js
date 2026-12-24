@@ -18,7 +18,7 @@ window.JWW = (function () {
   const mcp = (mcpServer, tool, parameters) => ({ mcpServer, tool, parameters });
   const task = (subject, description, users, more) => Object.assign({ subject, description, priority: 'High', recipients: { recipientValues: users.map(userId => ({ userId })) } }, more);
   // the model for new AI nodes: the first of these that the generative AI hub of the subaccount offers
-  const model = () => { const l = N.models().map(m => m[0]); return ['anthropic--claude-4.5-sonnet', 'anthropic--claude-4-sonnet', 'gpt-4.1', 'gpt-4o'].find(m => l.includes(m)) || l[0]; };
+  const model = () => { const l = N.models().map(m => m[0]); return ['anthropic--claude-4.6-sonnet', 'anthropic--claude-4.5-sonnet', 'gpt-5.4'].find(m => l.includes(m)) || l[0]; };
   const ai = (systemPrompt, userMessage, more) => Object.assign({ modelName: model(), userMessage, systemPrompt, modelParameters: { temperature: 0 }, responseFormat: 'json_object' }, more);
   /* nodes: [name, type, parameters, settings]; links: [from, to, output, input]; note: text of the sticky note */
   const make = (title, nodes, links, note) => {

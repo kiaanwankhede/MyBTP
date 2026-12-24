@@ -74,7 +74,7 @@ class _Obj(dict):
 def completion(model, messages, tools=None, temperature=None, max_tokens=None, tool_choice=None, **kw):
     provider, _, name = model.partition("/")
     if provider != "sap" or not name:
-        raise BadRequestError(f"litellm.BadRequestError: LLM Provider NOT provided. You passed model={model}. In MyBTP use the provider sap, e.g. sap/gpt-4o", 400)
+        raise BadRequestError(f"litellm.BadRequestError: LLM Provider NOT provided. You passed model={model}. In MyBTP use the provider sap, e.g. sap/gpt-5.4", 400)
     url, h = _orchestration(_cfg())
     params = {}
     if temperature is not None:

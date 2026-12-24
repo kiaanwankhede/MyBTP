@@ -83,7 +83,7 @@
     const c0 = provCheck(pv); if (c0.err) return { err: c0.err, list: [] };
     const run = (S.ai.deployments || []).filter(d => (d.rg || 'default') === c0.rg && d.status === 'RUNNING').map(d => cfgOf(d.config)).filter(Boolean);
     if (pv.orch) { if (!run.some(c => c.scenario === 'orchestration')) return { err: `No RUNNING orchestration deployment in resource group ${c0.rg}.`, list: [] };
-      return { list: ['anthropic--claude-4.5-sonnet', 'gpt-5', 'gpt-4.1', 'gemini-2.5-pro', 'mistralai--mistral-large-instruct'] }; }
+      return { list: ['anthropic--claude-4.6-sonnet', 'anthropic--claude-4.8-opus', 'anthropic--claude-4.5-sonnet', 'gpt-5.5', 'gpt-5.4', 'gemini-3.5-flash', 'mistralai--mistral-medium'] }; }
     const fm = run.filter(c => c.scenario === 'foundation-models').map(c => (c.params || {}).modelName).filter(n => n && !/embedding/.test(n));
     return { list: [...new Set(fm)], deployed: true };
   }

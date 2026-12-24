@@ -40,7 +40,7 @@
     const p = String(prompt || ''); const sp = !opts.json && !(opts.images || []).length && SPECIAL.find(([re]) => re.test(p)); if (sp) return { text: sp[1] }; const imgs = opts.images || [];
     if (imgs.length && FL() && FakeLLM.media) {
       if (!(LIB[tagOf(model)] || {}).vision) return { text: '', err: `model "${model}" does not support images` };
-      const t = FakeLLM.media(imgs.map(b => ({ kind: 'image', b64: String(b).replace(/^data:[^,]*,/, '') })), p, 'gpt-4o'); if (t) return { text: t };
+      const t = FakeLLM.media(imgs.map(b => ({ kind: 'image', b64: String(b).replace(/^data:[^,]*,/, '') })), p, 'gpt-5.4'); if (t) return { text: t };
     }
     if (opts.json) {
       if (/sky/i.test(p) && /time|day/i.test(p)) return { text: JSON.stringify(SKY, null, 2) };

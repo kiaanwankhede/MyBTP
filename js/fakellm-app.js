@@ -116,15 +116,36 @@
 
   /* ---------- structured output: topic labels, order numbers, empty fields and short summaries ---------- */
   const NULLABLE = s => (Array.isArray(s && s.type) && s.type.includes('null')) || !!(s && (s.anyOf || []).some(x => x.type === 'null'));
+  /* pydantic, zod and other libraries write a class inside a class as a reference ($ref to $defs). Here every reference is replaced by the class,
+     and "one of these or null" becomes a type that may be null. A class that contains itself ends after two rounds */
+  F.flatSchema = (s, defs, seen = []) => {
+    if (Array.isArray(s)) return s.map(x => F.flatSchema(x, defs, seen)); if (!s || typeof s !== 'object') return s; const d = defs || Object.assign({}, s.definitions, s.$defs); const { $defs, definitions, ...own } = s;
+    if (typeof own.$ref === 'string') { const { $ref, ...rest } = own; const name = $ref.split('/').pop(); if (!d[name] || seen.filter(x => x === name).length > 1) return { type: 'null' }; return Object.assign(F.flatSchema(d[name], d, seen.concat(name)), rest); }
+    if (Array.isArray(own.allOf) && own.allOf.length === 1) { const { allOf, ...rest } = own; return Object.assign({}, F.flatSchema(allOf[0], d, seen), rest); }
+    if (Array.isArray(own.anyOf)) { const { anyOf, ...rest } = own; const one = F.flatSchema(anyOf.find(x => x.type !== 'null') || anyOf[0], d, seen); return Object.assign({}, one, rest, anyOf.some(x => x.type === 'null') && one.type && !one.enum ? { type: [].concat(one.type, 'null') } : {}); }
+    if (own.properties) own.properties = Object.fromEntries(Object.entries(own.properties).map(([k, v]) => [k, F.flatSchema(v, d, seen)])); if (own.items) { own.items = F.flatSchema(own.items, d, seen); if (own.items.type === 'null') own.maxItems = 0; } return own;
+  };
+  // the things and people that a text lists, for a list of objects: "2 laptops at 900 EUR and 3 monitors", "Anna Weber (34) and Ben Fischer, 28"
+  const ROWS = [
+    [/\b(\d{1,5})\s*(?:x|×|pcs\.?|pieces? of|units? of|boxes of)?\s*((?!(?:EUR|USD|GBP|INR|days?|hours?|weeks?|months?|years?|percent|and|or|of|at|to|am|pm|(?:jan|febr)(?:uary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|(?:sept?|octo?|nov|dec)(?:(?:em)?ber)?)\b)[A-Za-z][\w-]+(?:\s(?!(?:at|for|and|or|to|by|with|from|on|in|per|each|costs?)\b)[A-Za-z][\w-]+){0,2})(?:\s*(?:at|for|costs?|@|:|,)?\s*(?:EUR|USD|GBP|INR|[€$£₹])?\s*(\d+(?:[.,]\d+)?)\s*(?:EUR|USD|GBP|INR|[€$£₹]|each)?(?=\s*(?:each|[,;.\n]|and\b|$)))?/gi,
+      { 'name|product|item|article|title|material|product_?name|item_?name': 2, 'quantity|qty|count|number|pieces|units|amount': 1, '(?:unit_?)?price|cost': 3 }],
+    [/\b([A-Z][a-zà-ÿ]+(?:\s[A-Z][a-zà-ÿ]+){1,2})(?:\s*\(|\s*,?\s*(?:is|aged|age)?\s*)(\d{1,3})\b/g, { 'name|full_?name|person|employee': 1, age: 2 }]];
+  F.rowsFor = (item, text) => {
+    const keys = Object.keys((item || {}).properties || {}); let best = null; if (!keys.length) return null;
+    ROWS.forEach(([re, map]) => { const at = keys.map(k => [k, (Object.entries(map).find(([q]) => new RegExp(`^(?:${q})$`, 'i').test(k)) || [])[1]]).filter(x => x[1]); if (at.length < 2) return; const rows = [...String(text).matchAll(re)].map(m => Object.fromEntries(at.map(([k, g]) => { const num = /number|integer/.test([].concat(item.properties[k].type)); const v = m[g] === undefined ? null : m[g].trim(); return [k, v === null ? null : num ? +v.replace(',', '.') : v]; }))); if (rows.length && (!best || at.length * rows.length > best.n)) best = { n: at.length * rows.length, rows }; });
+    return best && best.rows;
+  };
   const baseSchema = F.fromSchema.bind(F);
   // sys is separate, so label names listed in the instructions don't count as words of the message
   F.fromSchema = function (schema, prompt, sys) {
-    const all = sys ? `${prompt}\n${sys}` : String(prompt || ''); if (typeof BFCL !== 'undefined' && schema && BFCL.fromSchema(schema, all)) return baseSchema(schema, all);
+    if (schema && /"\$ref"/.test(JSON.stringify(schema))) schema = F.flatSchema(schema); const all = sys ? `${prompt}\n${sys}` : String(prompt || ''); if (typeof BFCL !== 'undefined' && schema && BFCL.fromSchema(schema, all)) return baseSchema(schema, all);
     const text = String(prompt || '').trim() ? String(prompt) : all; const out = baseSchema(schema, text);
     const fix = (s, v) => {
       if (!s || !s.properties || !v || typeof v !== 'object' || Array.isArray(v)) return v;
       Object.entries(s.properties).forEach(([k, ps]) => {
         if (ps && ps.properties) { v[k] = fix(ps, v[k]); return; }
+        if (ps && ps.maxItems === 0) { v[k] = []; return; }
+        if (ps && ps.items && ps.items.properties) { const rows = F.rowsFor(ps.items, text); const one = (Array.isArray(v[k]) && v[k][0]) || {}; v[k] = rows ? rows.map(r => Object.assign({}, one, r)) : Array.isArray(v[k]) ? v[k].map(x => fix(ps.items, x)) : v[k]; return; }
         const en = ps && (ps.enum || ((ps.anyOf || []).find(x => x.enum) || {}).enum);
         if (en) { if (/category|type|topic|label|queue|department|team|reason|issue/i.test(k)) { const e = F.enumFor(en, text); if (e !== undefined) v[k] = e; } return; }
         if (/^(?:order_?(?:number|no|nr|id)?|sales_?order(?:_?(?:number|id))?)$/i.test(k)) { const o = F.orderNo(text) || (sys && F.orderNo(sys)); const ty = [].concat(ps.type || 'string').find(y => y !== 'null'); v[k] = o ? (/number|integer/.test(ty) ? +o.replace(/\D/g, '') : o) : NULLABLE(ps) ? null : /number|integer/.test(ty) ? 0 : 'N/A'; return; }

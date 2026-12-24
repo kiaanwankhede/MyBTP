@@ -79,7 +79,7 @@
         const a = { id: uid('a'), kind, name: v.name, ident: v.ident, desc: v.desc };
         if (kind === 'Joule Skill') Object.assign(a, { genResp: true, direct: true, inputs: [], outputs: [], steps: [] });
         if (kind === 'Process') Object.assign(a, { trigger: null, steps: [] });
-        if (isAgent) Object.assign(a, { expertise: '', instructions: '', context: '', model: { provider: 'OpenAI', base: 'gpt-4.1-mini', adv: 'gpt-4.1', backup: false, backupProvider: 'Anthropic', steps: 25, pre: true, post: true }, tools: [], mcp: [], output: { format: 'Text', interpret: true } });
+        if (isAgent) Object.assign(a, { expertise: '', instructions: '', context: '', model: { provider: 'OpenAI', base: 'gpt-5-mini', adv: 'gpt-5.4', backup: false, backupProvider: 'Anthropic', steps: 25, pre: true, post: true }, tools: [], mcp: [], output: { format: 'Text', interpret: true } });
         p.artifacts.push(a); p.modified = now(); commit(`${kind} created`); if (['Process', 'Joule Skill', 'Joule Agent'].includes(kind)) go(H(`project/${p.id}/${a.id}`));
       } });
   }
@@ -193,7 +193,7 @@
   function agentEditor(p, a) {
     const T = ['Expertise and Instructions', 'Model Settings', 'MCP Servers', 'Tools', 'Agent Output'];
     const t = UI.agentTab; const m = a.model;
-    const PROV = { OpenAI: ['gpt-4.1', 'gpt-4.1-mini', 'gpt-5', 'gpt-5-mini', 'gpt-4o'], Anthropic: ['anthropic--claude-4.5-sonnet', 'anthropic--claude-4.5-haiku'], Google: ['gemini-2.5-pro', 'gemini-2.5-flash'] };
+    const PROV = { OpenAI: ['gpt-5.4', 'gpt-5-mini', 'gpt-5.5', 'gpt-5'], Anthropic: ['anthropic--claude-4.6-sonnet', 'anthropic--claude-4.5-haiku', 'anthropic--claude-4.8-opus'], Google: ['gemini-3.8-flash', 'gemini-3.5-flash'] };
     const ta = (k, label, hint) => `<div class="field"><label class="l">${label}</label><textarea style="min-height:110px" data-inp="${cb(el => { a[k] = el.value; save(); })}">${esc(a[k])}</textarea>${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
     const body = {
       'Expertise and Instructions': () => ta('expertise', 'Expertise', 'One or two sentences of role, e.g. "You are an agent that gets order details from Northwind and greets users".') + ta('instructions', 'Instructions', 'What it must always do. Name tools in double quotes: When asked for orders, use "Get Order Details".') + ta('context', 'Additional Context', 'Tone, company policies, abbreviations. Start each block with ##, e.g. ## Recommended tools.'),

@@ -86,6 +86,14 @@
       <div class="s4-tabs">${[['models', 'Models'], ['docs', `Documents (${s.docs.length})`], ['general', 'General Information']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" id="intsTab-${k}" data-cb="${cb(() => { U.tab[n] = k; render(); })}">${l}</a>`).join('')}</div>${body}`, [['Intelligent Scenarios', H], [s.name, '']]);
   }
   const models0 = id => models().find(m => m.id === id);
+  // a completion in the format of the provider: path and body of the request, and the parts of the answer
+  const WIRE = {
+    'azure-openai': (id, msgs, p) => ({ path: '/chat/completions?api-version=2024-10-21', body: Object.assign({ messages: msgs }, p, p.max_tokens != null && ModelParams.reasons(model(id)) ? { max_tokens: undefined, max_completion_tokens: p.max_tokens } : {}), read: b => ({ text: b.choices[0].message.content || '', usage: b.usage || {}, finish: b.choices[0].finish_reason }) }),
+    'aws-bedrock': (id, msgs, p) => ({ path: '/converse', body: { messages: msgs.filter(m => m.role !== 'system').map(m => ({ role: m.role, content: [{ text: String(m.content) }] })), system: msgs.filter(m => m.role === 'system').map(m => ({ text: String(m.content) })), inferenceConfig: { maxTokens: p.max_tokens, temperature: p.temperature } },
+      read: b => ({ text: b.output.message.content.map(c => c.text || '').join(''), usage: { prompt_tokens: b.usage.inputTokens, completion_tokens: b.usage.outputTokens, total_tokens: b.usage.totalTokens }, finish: b.stopReason === 'max_tokens' ? 'length' : 'stop' }) }),
+    'gcp-vertexai': (id, msgs, p) => { const sys = msgs.filter(m => m.role === 'system').map(m => ({ text: String(m.content) })); return { path: `/models/${id}:generateContent`, body: Object.assign({ contents: msgs.filter(m => m.role !== 'system').map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(m.content) }] })), generationConfig: { maxOutputTokens: p.max_tokens, temperature: p.temperature } }, sys.length ? { systemInstruction: { parts: sys } } : {}),
+      read: b => ({ text: ((b.candidates[0].content || {}).parts || []).filter(x => !x.thought).map(x => x.text || '').join(''), usage: { prompt_tokens: b.usageMetadata.promptTokenCount, completion_tokens: (b.usageMetadata.candidatesTokenCount || 0) + (b.usageMetadata.thoughtsTokenCount || 0), total_tokens: b.usageMetadata.totalTokenCount }, finish: b.candidates[0].finishReason === 'MAX_TOKENS' ? 'length' : 'stop' }) }; },
+  };
   function intmPage(sn, mn) {
     const s = ints(sn); if (!s) return shell('Intelligent Scenario Model', '<p>Unknown intelligent scenario</p>');
     let m = s.models.find(z => z.name === mn);
@@ -217,10 +225,11 @@
     conn(inst, exc) { const c = S4.usageConn(inst.s.usage); if (!c.ok) fail(exc, `Connection to SAP AI Core failed: ${c.err}`); return c; },
     complete(inst, msgs, params) {
       const exc = 'CX_AIC_COMPLETION_API'; const c = this.conn(inst, exc);
-      const r = AIC.request({ method: 'POST', url: `${AIC.apiUrl()}/v2/inference/deployments/${inst.d.aiDep}/chat/completions?api-version=2024-10-21`, headers: { Authorization: 'Bearer ' + c.token, 'AI-Resource-Group': inst.d.rg || c.rg, 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ messages: msgs }, params || {})), via: 'abap' });
+      const wire = (WIRE[(model(inst.m.model) || {}).exec] || WIRE['azure-openai'])(inst.m.model, msgs, params || {});
+      const r = AIC.request({ method: 'POST', url: `${AIC.apiUrl()}/v2/inference/deployments/${inst.d.aiDep}${wire.path}`, headers: { Authorization: 'Bearer ' + c.token, 'AI-Resource-Group': inst.d.rg || c.rg, 'Content-Type': 'application/json' }, body: JSON.stringify(wire.body), via: 'abap' });
       if (r.status !== 200) fail(exc, `SAP AI Core returned HTTP ${r.status}: ${(r.body && r.body.error && (r.body.error.message || r.body.error)) || ''}`);
-      const ch = r.body.choices[0]; emit('abap-ai', { kind: 'completion', ints: inst.s.name, ok: true, text: String(ch.message.content || '').slice(0, 400) });
-      return { text: ch.message.content || '', usage: r.body.usage || {}, finish: ch.finish_reason };
+      const a = wire.read(r.body); emit('abap-ai', { kind: 'completion', ints: inst.s.name, ok: true, text: String(a.text).slice(0, 400) });
+      return a;
     },
     orchestrate(inst, o) {
       const exc = 'CX_AIC_ORCHESTRATION_API'; const c = this.conn(inst, exc); const m = inst.m; const s = inst.s;

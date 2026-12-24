@@ -21,7 +21,7 @@ module.exports = class ${svc} extends cds.ApplicationService {
     // locally after "cds bind -2 aicore" and "cds watch --profile hybrid".
     const client = new OrchestrationClient({
       promptTemplating: {
-        model: { name: 'gpt-4o-mini', params: { max_tokens: 500, temperature: 0.2 } },
+        model: { name: 'gpt-5.4', params: { max_tokens: 500, temperature: 0.2 } },
         prompt: {
           template: [
             { role: 'system', content: 'You are a helpful assistant for SAP BTP developers. Answer in at most three sentences.' },
@@ -173,7 +173,7 @@ const embedder = new OrchestrationEmbeddingClient(
 // RAG with our own vectors: the chunks found in SAP HANA Cloud go into {{?context}}
 const chat = new OrchestrationClient({
   promptTemplating: {
-    model: { name: 'gpt-4o-mini', params: { temperature: 0 } },
+    model: { name: 'gpt-5.4', params: { temperature: 0 } },
     prompt: {
       template: [
         { role: 'system', content: 'You answer questions about company documents in two sentences. Use only the context. If the context does not contain the answer, say that you do not know.' },
@@ -187,7 +187,7 @@ const chat = new OrchestrationClient({
 // resource group "grounding" (SAP AI Launchpad > Grounding Management) and fills {{?groundingOutput}}
 const groundedChat = new OrchestrationClient({
   promptTemplating: {
-    model: { name: 'gpt-4o-mini' },
+    model: { name: 'gpt-5-mini' },
     prompt: {
       template: [
         { role: 'system', content: 'Answer in two sentences using only the context. If you are not sure, say that you do not know.' },

@@ -140,6 +140,11 @@ class OpenAI:
         self.embeddings = _Embeddings(proxy_client)
         self.completions = _Completions()
 
+    @property
+    def beta(self):
+        """The older way to structured answers: client.beta.chat.completions.parse(...)"""
+        return self
+
 
 class AsyncOpenAI(Async):
     def __init__(self, proxy_client=None, **kw):

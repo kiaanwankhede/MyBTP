@@ -66,7 +66,7 @@
 
   /* SAP AI Core usage in detail (SAP Help "Metering and Pricing for SAP AI Core"): the export splits it by application (the model of the
      generative AI hub) and by instance (the resource group). The shares are made up; together they give the line of that month. */
-  const APPS = [['gpt-4o', .3], ['gpt-4o-mini', .22], ['gemini-2.5-flash', .2], ['anthropic--claude-4-sonnet', .17], ['text-embedding-3-small', .11]];
+  const APPS = [['gpt-5.4', .3], ['gpt-5-mini', .22], ['gemini-3.5-flash', .2], ['anthropic--claude-4.6-sonnet', .17], ['text-embedding-3-small', .11]];
   function split(l, i) {
     if (l.t !== 'aicore' || l.p !== 'extended' || !(l.q[i] > 0)) return [];
     const rgs = (((S.ai || {}).rgs) || [{ id: 'default' }]).filter(r => !r.created || String(r.created).slice(0, 7) <= MONTHS[i].key).map(r => r.id);

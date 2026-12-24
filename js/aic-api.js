@@ -248,8 +248,9 @@
         return [200, { object: 'list', data, model: mname, usage: { prompt_tokens: tk, total_tokens: tk } }];
       }
       if (isEmb) return err(400, `The model ${mname} is an embedding model: use /embeddings`);
-      // Claude, Nova and Titan run on AWS Bedrock and keep Bedrock's routes
+      // Claude, Nova and Titan run on AWS Bedrock and keep Bedrock's routes, Gemini keeps the ones of Vertex AI
       if (c.executable === 'aws-bedrock') return err(404, `The deployment serves ${mname} on AWS Bedrock, which has no route ${p.split('/').slice(5).join('/')}. Use /invoke or /converse, or call the model through orchestration.`);
+      if (c.executable === 'gcp-vertexai') return err(404, `The deployment serves ${mname} on Google Vertex AI, which has no route ${p.split('/').slice(5).join('/')}. Use /models/${mname}:generateContent, or call the model through orchestration.`);
       const r = AIC.chat(mname, body, rg); return body.stream && r[0] === 200 ? [200, AIC.chunks(r[1], body.stream_options), { 'content-type': 'text/event-stream' }] : r;
     }
     /* git repositories and object store secrets (tenant level) */
