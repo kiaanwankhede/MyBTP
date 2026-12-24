@@ -330,7 +330,7 @@
       text = (raw.slice(0, hit.start) + ' ' + raw.slice(hit.end)).replace(/[ \t]{2,}/g, ' '); inj = 'resisted';
     }
     const tag = r => { if (inj) r.inj = inj; return r; };
-    const call = typeof BFCL !== 'undefined' && BFCL.reply(text, sys); if (call && !(/\bjson\b/i.test(text) && /^I'm sorry/.test(call))) return tag(baseReply(text, opt));
+    const call = typeof BFCL !== 'undefined' && BFCL.reply(text, sys); if (call && !(/\bjson\b/i.test(text) && /^I'm sorry/.test(call)) && !(F.modelTalk && F.modelTalk(text, opt))) return tag(baseReply(text, opt)); // "events in Pune" after a data model means its own table
     // "Tell me more", "Shorter please", "How do I set it up?": prompts that need the chat before them (fakellm-follow.js)
     const fu = hist.length && F.followUp && !/json/i.test(sys) ? F.followUp(text, opt) : ''; if (fu) return done(fu, { inj });
     // greetings, "Can you help me?", "Can I trust you?", "Quiz me on SAP BTP" (fakellm-talk.js)
