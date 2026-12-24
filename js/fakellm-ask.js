@@ -100,7 +100,7 @@
     [/^Cloud computing/, 'You do not buy a bike, you rent one when you need it. With the cloud, companies do that with computers.'], [/^Joule$/, 'Joule is a helper inside the SAP programs. You write what you want in your own words, and it finds the right page or does the task for you.'], [/^Data masking/, 'Before you show a letter to a stranger, you cover the names with your finger. Data masking does that before the model reads a text.'],
     [/^Vector database/, 'Think of a box of cards sorted by meaning and not by letters. When you hold up one card, you get the ones that mean nearly the same.'], [/^Machine learning/, 'A child learns what a dog is by seeing many dogs, not from a definition. A computer can learn that way too: from many examples.']];
   const AUD = /\s+(?:to|for|like|as if)\s+(?:a|an|my|i|me|someone|somebody|kids?|children|beginners?|non[- ]?technical|dummies|five)\b.*$/i;
-  const SIMPLE = /\b(?:child|children|kids?|(?:five|six|seven|eight|nine|ten|\d+)[- ]?years?[- ]?old|eli5|layman|grandm\w+|grandp\w+|beginners?|dummies|simple (?:words|terms)|simply)\b/i;
+  const SIMPLE = /\b(?:child|children|kids?|(?:five|six|seven|eight|nine|ten|\d+)[- ]?years?[- ]?old|eli5|like (?:i'm|i’m|i am|i was|i were) (?:an? )?(?:five|six|seven|eight|ten|\d+)|layman|grandm\w+|grandp\w+|beginners?|dummies|simple (?:words|terms)|simply)\b/i;
   const asked = raw => (/\b(?:know|understand|learn|tell me|explain(?: to me)?|wonder(?:ing)?|remind me)\s+what\s+(?:an?\s+|the\s+)?(.{2,50}?)\s+(?:is|are|means?|does|do)\b/i.exec(raw) || [])[1]; // "I want to know what an org is"
   const topic = raw => asked(raw) || F.topicOf(String(raw).replace(/[?.!]+\s*$/, '').replace(/\s+(?:in|with|using)\s+(?:simple|plain|easy|one|two|three|\d+|a few|your own|short)\b.*$/i, '').replace(/,?\s+(?:please|briefly|simply|shortly)$/i, '')).replace(AUD, '').replace(/\s+(?:and why|and how|and what|and give|with an? example|with examples|briefly|simply|in detail|in (?:sap )?(?:btp|ai|programming|computing|it))\b.*$/i, '').replace(/^["'“]|["'”?.!]+$/g, '').trim();
   const term = t => { const x = String(t || '').toLowerCase().replace(/^(?:the|a|an|term|concept of|idea of)\s+/, '').replace(/\s*\([^)]*\)$/, '').trim(); return x && T.find(e => e[0].test(x)); };
@@ -108,7 +108,11 @@
   const first = s => s.split(/(?<=[.!?])\s/)[0];
   F.explain = raw => {
     const t = topic(raw); const e = term(t); const k = !e && F.kb(t || raw); if (k && SIMPLE.test(raw)) { const s = KID.find(([re]) => re.test(k[1])); return `${s ? s[1] : F.simplify(k[2])}\n\n${s ? `**${k[1]}** in one sentence: ${first(k[2])}` : 'Do you want an example from daily work?'}`; }
-    if (!e) return base.explain(raw); const lim = F.limits(raw);
+    if (!e) return (F.basicWord && F.basicWord(raw)) || base.explain(raw); return F.sayTerm(e, raw);
+  };
+  // an entry of the word list in the form that the question asks for: simple words, one sentence, or the article
+  F.sayTerm = (e, raw) => {
+    const lim = F.limits(raw);
     if (SIMPLE.test(raw)) return e[3] ? `${e[3]}\n\n**${e[1]}** in one sentence: ${first(e[2])}` : `${F.simplify(e[2])}${e[4] ? `\n\n**Example:** ${e[4]}` : ''}`;
     if (lim.sents || lim.words || /\b(?:one|1|single) (?:line|sentence)\b|\bbriefly\b|\bin short\b|\btl;dr\b/i.test(raw)) return lim.sents > 1 ? e[2].split(/(?<=[.!?])\s/).slice(0, lim.sents).join(' ') : lim.words ? F.sumUp(e[2], lim) : first(e[2]);
     return `## ${e[1]}\n\n${e[2]}${e[4] ? `\n\n**Example:** ${e[4]}` : ''}`;
@@ -426,7 +430,7 @@
   // the longest known term in a question: "Why is grounding important?"; an everyday word such as "space" (e[5]) only counts as part of a longer term
   const inside = q => { const w = String(q).toLowerCase().replace(/[^\p{L}\p{N}\s/.-]/gu, ' ').replace(/[.]+(?=\s|$)/g, '').split(/\s+/).filter(Boolean); for (let n = Math.min(4, w.length); n > 0; n--) for (let i = 0; i + n <= w.length; i++) { const g = w.slice(i, i + n).join(' '); if (g.length > 2 && !/^(?:api|apis|variable|variables|model|streaming|container|containers|database|configuration|configurations|deployment|deployments|evaluation|evaluations|algorithm|bias|git|rise|internet|the internet)$/.test(g)) { const e = term(g); if (e && !(e[5] && g.replace(/^(?:the|an?)\s+/, '').split(' ').length === 1)) return g; } } return ''; };
   F.general = (raw, mName) => {
-    const p = raw.trim(); const t = topic(p); const e = term(t || p.replace(/[?.!]+$/, '')); if (e) return F.explain(`explain ${t || p.replace(/[?.!]+$/, '')}${SIMPLE.test(p) ? ' to a child' : ''}`); const a = base.general(raw, mName); if (a) return F.onlyTopic(p, a);
+    const p = raw.trim(); const t = topic(p); const e = term(t || p.replace(/[?.!]+$/, '')); if (e) return F.explain(`explain ${t || p.replace(/[?.!]+$/, '')}${SIMPLE.test(p) ? ' to a child' : ''}`); const a = base.general(raw, mName); if (a) return F.onlyTopic(p, a); const w = F.basicWord && F.basicWord(p); if (w) return w;
     if (p.length < 160) { const g = inside(p); if (g) return F.onlyTopic(p, F.explain(`explain ${g}`)); const k = F.kb(p); if (k) return F.onlyTopic(p, `## ${k[1]}\n\n${k[2]}${k[3].length ? `\n\n### Key points\n${k[3].map(x => `- ${x}`).join('\n')}` : ''}`); }
     if (/^(?:what (?:can|could) you do|how can you help(?: me)?|help(?: me)?|what are you able to do)\b[^.]{0,20}$/i.test(p)) return 'I can work on texts and answer questions, for example:\n\n- **Texts:** summarize, shorten, translate, proofread, change the tone, turn notes into an e-mail or a blog post\n- **Data:** classify, extract dates and amounts, answer as JSON\n- **Code:** SQL, Python, JavaScript, ABAP and CDS\n- **SAP and AI:** explain terms such as grounding, MCP or entitlements, and how to do something in SAP BTP\n\nWhat would you like to start with?';
     const about = (t || p.replace(/^(?:can you|could you|please|i want to know|i need|tell me)\s+/i, '').replace(/^how (?:do|can|should) (?:i|we|you)\s+/i, 'how to ').replace(/^(?:who|what|where|when|which) (?:is|are|was|were)\s+/i, '').replace(/[?.!]+$/, '')).replace(/\s+/g, ' ').slice(0, 80);

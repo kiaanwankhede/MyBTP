@@ -274,7 +274,7 @@
 
   /* ---------- the entrance ---------- */
   const textTask = F.textTask; F.textTask = (raw, sys, hist, opt) => voice(String(raw || '')) || textTask(raw, sys, hist, opt);
-  const MEANS = /^(?:please\s+|can you\s+|could you\s+)*(?:(?:tell me\s+|explain\s+)?what\s+(?:does|do)\s+(?:the\s+)?(?:(?:word|term|abbreviation)\s+)?["'“”]?(.{2,50}?)["'“”]?\s+(?:mean|stand for|do)|what(?:'s|\s+is|\s+are)\s+(?:the\s+)?(?:purpose|point|use|idea|goal|job|meaning|definition)\s+(?:of|behind)\s+(?:using\s+|having\s+)?(.{2,50}?)|what(?:'s|\s+is|\s+are)\s+(.{2,50}?)\s+(?:used|good|needed|there)\s+for|why\s+(?:do|should|would|does)\s+(?:i|we|you|people|developers|one)\s+(?:need|use|want|have)\s+(?:to use\s+)?(.{2,50}?))(?:\s+in\s+(?:programming|coding|general|python|java ?script|software))?\s*[?.!]*$/i;
+  const MEANS = /^(?:please\s+|can you\s+|could you\s+)*(?:(?:tell me\s+|explain\s+)?what\s+(?:does|do)\s+(?:the\s+)?(?:(?:word|term|abbreviation)\s+)?["'“”]?(.{2,50}?)["'“”]?\s+(?:mean|stand for|do)|what(?:'s|\s+is|\s+are)\s+(?:the\s+)?(?:purpose|point|use|idea|goal|job|meaning|definition)\s+(?:of|behind)\s+(?:using\s+|having\s+)?(.{2,50}?)|what(?:'s|\s+is|\s+are)\s+(.{2,50}?)\s+(?:used|good|needed|there)\s+for|why\s+(?:do|should|would|does)\s+(?:i|we|you|people|developers|one)\s+(?:need|use|want|have)\s+(?:to use\s+)?(.{2,50}?))(?:\s+in\s+(?:programming|coding|general|python|java ?script|software|sap(?: btp| hana| s\/?4 ?hana| erp)?|btp|s\/?4 ?hana|accounting|finance|business|purchasing|sales|hr|ai|sql|it))?\s*[?.!]*$/i;
   const meansTask = p => { const m = MEANS.exec(p); const g = m && m.slice(1).find(Boolean); return g && F.termOf(g) ? F.explain(`explain ${g}`) : ''; };
   F.errorHelp = errorTask;
   // "Improve my prompt: Write a text about dogs": the same task with a role, readers, length, form and a rule for missing facts
@@ -295,7 +295,7 @@
     const v = p.length < 400 && (wordTask(p) || (F.snipTask && F.snipTask(p))); if (v) return v;
     if (p.length > 260 || /\n/.test(p)) return ''; const plan = planTask(p); if (plan) return plan; if (F.taskParts(p).text) return '';
     // "What can the Cloud Connector do for us?", "What can Joule not do?"
-    const can = /^\s*what\s+(?:can|could)\s+(?:the\s+|an?\s+)?(?!(?:i|we|you|one|people|it|they|this|that)\b)(.{2,40}?)\s+(not\s+)?do(?:\s+(?:for\s+(?:me|us|you|our \w+|an? \w+)|all|exactly|at all))?\s*\?*\s*$/i.exec(p); if (can) { const r = can[2] ? F.side && F.side(can[1], 'bad') : F.termOf(can[1]) || F.kb(can[1]) ? F.explain(`explain ${can[1]}`) : ''; if (r) return r; }
+    const can = /^\s*(?:what|which)(?:\s+(?:kinds?|sorts?|types?)\s+of)?(?:\s+(?:tasks?|things?|jobs?|work))?\s+(?:can|could)\s+(?:the\s+|an?\s+)?(?!(?:i|we|you|one|people|it|they|this|that)\b)(.{2,40}?)\s+(not\s+)?(?:do|take over|handle|solve)(?:\s+(?:for\s+(?:me|us|you|our \w+|an? \w+)|all|exactly|at all))?\s*\?*\s*$/i.exec(p); if (can) { const r = can[2] ? F.side && F.side(can[1], 'bad') : F.termOf(can[1]) || F.kb(can[1]) ? F.explain(`explain ${can[1]}`) : ''; if (r) return r; }
     const er = errorTask(p); if (er) return er; const fq = faqTask(p) || meansTask(p) || (F.whereIs && F.whereIs(p)); if (fq) return fq;
     const t = tailOf(p); const e = t && HOW.find(([re, , , , no]) => re.test(t) && !(no && no.test(p))); if (/^\s*(?:write|create|generate|draft|translate)\b/i.test(p) || !t) return ''; return e || !/^\s*can\b/i.test(p) ? F.howTo(p) : '';
   };
