@@ -19,15 +19,21 @@
     const h = (hist || []).filter(m => m && /^(?:user|assistant)$/.test(m.role) && content(m)); const ai = h.map(m => m.role).lastIndexOf('assistant'); if (ai < 0) return null;
     const q = h.slice(0, ai).reverse().find(m => m.role === 'user'); return { h, ai, a: content(h[ai]), q: content(q), asked: h.filter(m => m.role === 'user').map(content) };
   };
+  // the name under which the practice model knows a topic, or ''
+  const nameOf = t => { if (!t || words(t) > 6 || /^(?:it|this|that|they|these|those)\b/i.test(t)) return ''; if ((F.sideTopic && F.sideTopic(t)) || F.termOf(t) || (F.modelsIn && F.modelsIn(t).length)) return t; const k = F.kb(t); return k ? k[1].replace(/\s*\([^)]*\)\s*$/, '') : ''; };
   const known = t => { const e = t && F.termOf(t); if (e) return e.title; const k = t && words(t) < 7 && F.kb(t); return k ? k[1] : ''; };
-  // what the chat is about: the words of a question such as "What is grounding?", else the title of an answer
+  const titleOf = a => ((/^##\s+(.+)$/m.exec(a) || /^(?:More about|Here is an example for) \*\*(.+?)\*\*/.exec(a) || [])[1] || '').replace(/:.*$/, '').replace(/\s*\([^)]*\)\s*$/, '').replace(/^pros and cons of\s+/i, '');
+  const QUESTION = /^\s*(?:(?:please|can you|could you|and|ok|so|now)\b[\s,]*)*(?:what|how|why|when|where|which|who|is|are|can|do|does|should|explain|describe|define|tell me|give me an? (?:example|overview|short overview)|compare)\b/i;
+  // what the chat is about: the thing in the last question ("What is grounding?"), else the title of the last answer
   const topicOf = c => {
-    for (let i = c.ai; i >= 0; i--) {
-      const s = content(c.h[i]); const t = c.h[i].role === 'user' ? F.topicOf(s).replace(/^(?:an?|the)\s+/i, '') : ((/^##\s+(.+)$/m.exec(s) || [])[1] || '').replace(/\s*\([^)]*\)\s*$/, '');
-      if (t && words(t) < 7 && !/^(?:it|this|that|they|these|those)\b/i.test(t) && (known(t) || (F.modelsIn && F.modelsIn(t).length))) return t; if (c.ai - i > 5) break;
+    for (let i = c.ai; i >= 0 && c.ai - i < 6; i--) {
+      const s = content(c.h[i]); const side = c.h[i].role === 'user' && F.sideAsked && F.sideAsked(s); const t = c.h[i].role === 'user' ? (side ? side.t : QUESTION.test(s) || words(s) < 4 ? F.topicOf(s) : '') : titleOf(s);
+      const n = nameOf(String(t).replace(/^(?:an?|the)\s+/i, '').trim()); if (n) return n;
     }
     return '';
   };
+  // the two things of a comparison
+  const pairOf = a => { const m = /^##\s+(.{2,50}?) and (.{2,50}?)$/m.exec(a); return m && /^\|/m.test(a) ? [m[1], m[2]] : null; };
   const taskOf = c => ((/^\s*(?:please\s+)?how\s+(?:do|can|would|should|could|to)\s+(?:i|we|you)?\s*(.{3,90}?)[?.!]*$/i.exec(c.q) || [])[1] || '').trim();
   const itemsOf = a => { const l = [...a.matchAll(/^\s*(?:\d+[.)]|[-*•])\s+(.+)$/gm)].map(m => m[1].trim()); return l.length > 1 ? l : []; };
   const plain = s => s.replace(/^#{1,6}\s.*$/gm, '').replace(/^\*\*[^*\n]+\*\*\s*$/gm, '').replace(/\*\*/g, '').replace(/^\s*[-*•]\s+/gm, '').replace(/\n{2,}/g, '\n').trim();
@@ -35,21 +41,26 @@
   // questions about the topic that have a real answer here
   const nextFor = (t, opt, not = '') => {
     const T = low(t); const l = [`How do I use ${T}?`, `How do I set up ${T}?`, `How does ${T} work?`, `What are the benefits of ${T}?`].filter(q => q !== not && !WEAK.test(ask(q, opt)) && !/^## /.test(ask(q, opt).slice(0, 3) === '## ' && /^How does|^What are/.test(q) ? ask(q, opt) : ''));
-    const row = (F.VS || []).filter(r => [r[0], r[1]].some(x => new RegExp(`^(?:${x})$`, 'i').test(T))).slice(0, 2).map(r => `${cap(r[2].replace(/^(?:an?|the)\s+/i, ''))} or ${r[3].replace(/^(?:an?|the)\s+/i, '')}?`); return [...l.slice(0, 2), ...row].slice(0, 3);
+    const row = (F.VS || []).filter(r => r[0].test(T) || r[1].test(T)).slice(0, 2).map(r => `${cap(r[2].replace(/^(?:an?|the)\s+/i, ''))} or ${r[3].replace(/^(?:an?|the)\s+/i, '')}?`); return [...l.slice(0, 2), ...row].slice(0, 3);
   };
+  // the sides of a topic (js/fakellm-facts.js) as questions; what the chat has shown already is left out
+  const ASKS = { how: (T, s) => `How ${s ? 'do' : 'does'} ${T} work?`, when: T => `When should I use ${T}?`, bad: T => `What are the limits of ${T}?`, good: T => `What are the benefits of ${T}?`, ex: T => `Give me an example of ${T}`, cost: (T, s) => `What ${s ? 'do' : 'does'} ${T} cost?` };
+  const sidesLeft = (t, c) => { const s = F.sideTopic && F.sideTopic(t); if (!s) return []; const said = c.h.map(content).join('\n'); return Object.keys(ASKS).filter(k => s.sides.includes(k) && !said.includes(F.side(t, k).split('\n').slice(2).join('\n').slice(0, 50))); };
   const offer = (t, opt, not) => { const l = nextFor(t, opt, not); return l.length ? `I can say more to these questions:\n${l.map(q => `- "${q}"`).join('\n')}` : 'Ask for the steps ("How do I ...?"), for a comparison ("X or Y?"), or paste a text about it, and I can say more.'; };
 
   /* ---------- the kinds of second questions ---------- */
   const more = (c, opt) => {
+    const two = pairOf(c.a); if (two) return `About which of the two? Say "${two[0]}" or "${two[1]}", or ask one of these:\n${two.map(x => `- "When should I use ${low(x)}?"`).join('\n')}\n- "Give me an example of ${low(two[0])}"`;
     const t = topicOf(c); if (!t) { const l = itemsOf(c.a); return l.length ? `Which one do you mean? Say the number, for example "Tell me more about number 2".` : 'What should I add? Name the part that you want to know more about, and I will go into it.'; }
+    const left = sidesLeft(t, c); if (left.length) { const s = F.sideTopic(t); const steps = F.howTo ? nextFor(t, opt).filter(q => /^How do I/.test(q)).slice(0, 1) : []; const l = [...left.slice(1).map(k => ASKS[k](low(t), s.many)), ...steps].slice(0, 4); return `${F.side(t, left[0])}${l.length ? `\n\nYou can go on with:\n${l.map(q => `- "${q}"`).join('\n')}` : ''}`; }
     const e = F.TERMS.find(x => x[0].test(t.toLowerCase())); const k = !e && F.kb(t); const said = c.a.toLowerCase(); const out = [];
     const points = (k ? k[3] : []).filter(x => !said.includes(x.replace(/\*\*/g, '').toLowerCase().slice(0, 40)) && !c.a.includes(x)); if (points.length) out.push(points.map(x => `- ${x}`).join('\n'));
     const first = e ? e[2] : k ? k[2] : ''; if (first && !c.a.includes(first.slice(0, 60))) out.unshift(first); if (e && e[4] && !c.a.includes(e[4].slice(0, 30))) out.push(`**Example:** ${e[4]}`);
     return `${out.length ? `More about **${cap(t)}**:\n\n${out.join('\n\n')}` : `That was what I know about **${cap(t)}** in general.`}\n\n${offer(t, opt)}`;
   };
-  const simple = (c, opt) => { const t = topicOf(c); const s = t ? F.explain(`explain ${t} in simple words`) : ''; const now = s && !c.a.includes(s.slice(0, 80)) ? s : F.simplify(plain(c.a)); return now && now !== c.a ? now : ''; };
+  const simple = (c, opt) => { const t = topicOf(c); const s = t ? F.explain(`explain ${t} in simple words`) : ''; if (s && !c.a.includes(s.slice(0, 80))) return s; const ex = t && F.side && c.a.includes(s.slice(0, 80)) ? F.side(t, 'ex') : ''; if (ex) return `Then let us look at a real case.\n\n${ex.split('\n').slice(2).join('\n')}`; const now = F.simplify(plain(c.a)); return now && now !== c.a ? now : ''; };
   const example = (c, opt) => {
-    const t = topicOf(c); const e = t && F.TERMS.find(x => x[0].test(t.toLowerCase())); if (e && e[4] && !c.a.includes(e[4].slice(0, 30))) return `Here is an example for **${e[1]}**:\n\n${e[4]}`;
+    const t = topicOf(c); const sd = t && F.side ? F.side(t, 'ex') : ''; if (sd && !c.a.includes(sd.split('\n')[2].slice(0, 40))) return sd; const e = t && F.TERMS.find(x => x[0].test(t.toLowerCase())); if (e && e[4] && !c.a.includes(e[4].slice(0, 30))) return `Here is an example for **${e[1]}**:\n\n${e[4]}`;
     const s = t ? F.explain(`explain ${t} in simple words`).split('\n')[0] : ''; if (s && !c.a.includes(s.slice(0, 60)) && /^(?:Imagine|Think|In a test|Somebody|You do not|A child|The model reads|It is like|It is a knob|Before you show|An agent is a helper|Joule is a helper)/.test(s)) return `A picture from daily life: ${s}`;
     return t ? `I have no ready example for **${cap(t)}**. ${offer(t, opt)}` : 'An example of what? Say it in one sentence, for example "Give me an example of a system message".';
   };
@@ -74,7 +85,7 @@
       const from = m[1].replace(/^(?:the (?:word|name|day|date|time)|the)\s+/i, ''); const re = new RegExp(`(?<![\\p{L}\\p{N}])${esc(from)}(?![\\p{L}\\p{N}])`, 'giu'); if (/^(?:it|this|that|language|tone|the (?:tone|language))$/i.test(m[1])) return ''; if (!re.test(a)) return `"${from}" does not stand in my last answer. Which word do you mean?`; return done(a.replace(re, m[2]));
     }
     if ((m = /^(?:add|include|mention|write|say)\s+(?:also\s+)?that\s+(.{3,160})$/i.exec(p))) {
-      let s = m[1].trim(); const they = /^(?:they|everybody|everyone|all|people|he|she)\s+(?:should|must|need to|have to|needs to|has to|shall)\s+(.+)$/i.exec(s); s = they ? `Please ${they[1]}` : cap(s); s = s.replace(/[.!]*$/, '.');
+      let s = m[1].trim(); const they = /^(?:they|everybody|everyone|all|people|he|she)\s+(?:should|must|need to|have to|needs to|has to|shall)\s+(.+)$/i.exec(s); s = they ? `Please ${new RegExp(`\\bplease ${they[1].split(' ')[0]}\\b`, 'i').test(a) ? 'also ' : ''}${they[1]}` : cap(s); s = s.replace(/[.!]*$/, '.');
       const end = /\n\s*\n?\s*((?:best|kind|warm|many)? ?(?:regards|wishes|greetings)|sincerely|yours|cheers|thank you|thanks|see you)\b/i.exec(a); return end ? `${a.slice(0, end.index).trimEnd()} ${s}${a.slice(end.index)}` : `${a.trimEnd()} ${s}`;
     }
     if ((m = /^(?:(?:remove|delete|drop|leave out|skip)|without|no)\s+(?:the\s+|any\s+)?(subject(?: line)?|greeting|salutation|signature|closing|heading|title|emojis?|last (?:sentence|paragraph|line|point)|first (?:sentence|paragraph|line|point))$/i.exec(p))) {
@@ -83,7 +94,7 @@
       if (/^(?:heading|title)/.test(w)) return done(at(/^#{1,6}\s/)); if (/^emoji/.test(w)) return done(a.replace(/\p{Extended_Pictographic}\uFE0F?\s?/gu, '')) || 'There are no emojis in it.'; const first = /^first/.test(w);
       if (/paragraph$/.test(w)) { const P = a.split(/\n{2,}/); if (first) P.shift(); else P.pop(); return P.join('\n\n'); } if (/(?:line|point)$/.test(w)) return done(at(/\S/, !first)); const S = a.split(/(?<=[.!?])\s+/); if (first) S.shift(); else S.pop(); return S.join(' ');
     }
-    if ((m = /^(?:sign (?:it )?(?:with|as)|(?:the )?sender is|my name is|put my name(?: under it)?:?|from)\s+([\p{Lu}][\p{L}.' -]{1,40})$/u.exec(p))) { const name = m[1].trim(); if (/\[(?:your|my)? ?name\]/i.test(a)) return a.replace(/\[(?:your|my)? ?name\]/gi, name); const e = /\n\s*((?:best|kind|warm|many)? ?(?:regards|wishes|greetings)|sincerely|cheers)\b[,!]?[^\n]*/i.exec(a); return e ? `${a.slice(0, e.index + e[0].length).replace(/,?\s*$/, ',')}\n${name}` : ''; }
+    if ((m = /^(?:[Ss]ign (?:it )?(?:with|as)|(?:[Tt]he )?[Ss]ender is|[Mm]y name is|[Pp]ut my name(?: under it)?:?|[Ff]rom|[Tt]he name is)\s+([\p{Lu}][\p{L}.' -]{1,40})$/u.exec(p))) { const name = m[1].trim(); if (/\[(?:your|my)? ?name\]/i.test(a)) return a.replace(/\[(?:your|my)? ?name\]/gi, name); const e = /\n\s*((?:best|kind|warm|many)? ?(?:regards|wishes|greetings)|sincerely|cheers)\b[,!]?[^\n]*/i.exec(a); return e ? `${a.slice(0, e.index + e[0].length).replace(/,?\s*$/, ',')}\n${name}` : ''; }
     return '';
   };
 

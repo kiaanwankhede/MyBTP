@@ -50,6 +50,7 @@
     if (g) { if (/^(?:month|quarter|year|day)$/.test(g) && D) group = g; else { const c = t.c.find(x => sing(x.replace(/_ID$|LEAVE_/, '').toLowerCase()) === sing(g)); if (c) group = c; } } return { where, group };
   };
   const LIST = l => (l.length ? `\nWHERE  ${l.join('\n  AND  ')}` : '');
+  F.SQLT = T; F.sqlParts = partsOf; F.sqlNum = num;
 
   F.sqlWords = raw => {
     const p = String(raw).toLowerCase().replace(/\s+/g, ' '); let m; const end = (q, tabs, note = '') => `Here is ${/^(?:CREATE|INSERT|UPDATE|DELETE|DROP|ALTER|RENAME|TRUNCATE)/.test(q) ? 'the statement' : 'the query'}:\n\n${block('sql', q)}\n\n${note ? `${note}\n\n` : ''}${/^(?:DROP|RENAME)/.test(q) ? `\`${tabs[0].t}\` is an example, put in your own names.` : `I assumed ${tabs.map(t => `\`${t.t} (${t.c.join(', ')})\``).join(' and ')}. Put in your own names;`} ${/^(?:DROP|RENAME)/.test(q) ? 'The' : 'the'} syntax is that of SAP HANA.`;

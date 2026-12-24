@@ -149,6 +149,9 @@
     return '';
   };
   F.formal = (text, polite) => {
+    // a mail keeps its subject line and the name at the end
+    const sub = /^\s*(\*{0,2}subject\b[^\n]*)\n+(?=\s*\S)/i.exec(text); if (sub) return `${sub[1].trim()}\n\n${F.formal(text.slice(sub[0].length), polite)}`;
+    const sig = /\n\s*(?:(?:kind |best |warm )?regards|best wishes|sincerely|cheers|thanks|thank you)\b[,!.]?\s*\n+\s*([^\n]{2,40})\s*$/i.exec(text); if (sig) return `${F.formal(text.slice(0, sig.index), polite).replace(/\n+Kind regards$/, '')}\n\nKind regards,\n${sig[1].trim()}`;
     let t = plain(text); const hi = HELLO.exec(t); if (hi) t = t.slice(hi[0].length); const bye = BYE.exec(t); if (bye && bye.index > 0) t = t.slice(0, bye.index).replace(/[\s,]+$/, '');
     t = t.replace(/,?\s*\b(?:ok(?:ay)?|right|alright|yeah)\s*\?+\s*$/i, ''); let asks = 0;
     const out = t.split(CLAUSE).map(c => String(c || '').replace(/^(?:but|so|and|also|well)\s+/i, '').trim()).filter(Boolean).map(c => {
@@ -332,7 +335,7 @@
     if (/\b(?:sentiment|leave request)\b|\bsummary of the leave\b|\bemployee:/i.test(raw)) return ''; let { ins, text } = F.taskParts(raw);
     const only = /\bonly\b|\bnothing else\b|\bno (?:explanations?|comments?)\b|\bwithout (?:any )?(?:explanations?|comments?)\b/i.test(`${ins}\n${sys}`);
     // "Make it shorter": the text is the answer before it. A system message can hold the task too, then the whole message is the text
-    if (!text && AGAIN.test(ins)) { const last = [...(hist || [])].reverse().find(h => h.role === 'assistant' && String(h.content || '').trim()); if (last) text = String(last.content); }
+    if (!text && AGAIN.test(ins)) { const last = [...(hist || [])].reverse().find(h => h.role === 'assistant' && String(h.content || '').trim()); if (last) text = String(last.content).replace(/^#{1,6}\s.*\n+/gm, ''); }
     if (!text && !KINDS.some(([, re]) => re.test(ins)) && /\b(?:translate|proofread|summari[sz]e|rewrite|rephrase|shorten|simplify|correct)\b[^.\n]{0,60}\b(?:text|message|input|user|sentences?|everything|e-?mails?|notes?|it)\b/i.test(sys) && count(raw) > 1 && !/\?\s*$/.test(raw.trim())) { text = ins; ins = sys; }
     const k = (KINDS.find(([, re]) => re.test(ins)) || [''])[0]; const lim = F.limits(ins);
     // "Summarize SAP BTP in two sentences": a topic instead of a text
