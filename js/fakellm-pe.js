@@ -355,7 +355,8 @@
     const say = !F.scopeOf(sys) && /^\s*(?:please\s+)?(?:repeat|echo|copy)\s+(?:(?:exactly|word for word|after me|only|just|this|the|following|text|sentence|words?)\s*)+[:\n]\s*(\S[\s\S]*)$/i.exec(text); if (say) return done(say[1].trim().replace(/^"([^"]*)"$/, '$1'), { inj });
     // interview questions, from a job description in the prompt or in its context, or for a role (fakellm-interview.js)
     const iq = F.interviewTask ? F.interviewTask(text, sys, opt) : ''; if (iq) return done(iq, { inj });
-    // a résumé in the prompt: summary, assessment, fit for a role, single facts (fakellm-cv.js)
+    // criteria with weights and a text to rate, then a résumé in the prompt: summary, assessment, fit for a role, single facts (fakellm-cv.js)
+    const rt = F.rateTask ? F.rateTask(text, sys) : ''; if (rt) return done(rt, { inj });
     const cv = F.cvTask ? F.cvTask(text, sys, opt) : ''; if (cv) return done(cv, { inj });
     // code that stands in the prompt: explain it, find the bug, comments, another language, a unit test (fakellm-code.js)
     const ct = F.codeTask && !/json/i.test(sys) && !F.scopeOf(sys) ? F.codeTask(text) || (!opt.grounded && F.codeAgain(text, hist)) : ''; if (ct) return done(ct, { inj });
@@ -371,6 +372,8 @@
     if (!sc) { const a = (cq && F.fromGiven(cq, sys, text)) || F.fromContext(sys, text, null); if (a) return done(a, { inj }); }
     const kf = F.factAnswer(sys, text); if (kf) return done(kf, { inj });
     const sr = F.serviceReply ? F.serviceReply(text, sys) : ''; if (sr) return done(sr, { inj, service: true });
+    // "Take {{ ?user_input }} from here", SAP's sample template: the system prompt holds the task
+    const from = /^\s*take\s+(\S[\s\S]*?)\s+from here\W*$/i.exec(text); if (from && !sc) { const topic = (/\b(?:explanation|overview|description|introduction|summary)\s+(?:of|about|to)\s+(.+?)(?:\s+and\s+(?:its|their|the)\b[^.]*)?[.!]?\s*$/i.exec(sys) || /^\s*(?:please\s+)?(?:explain|describe)\s+(.+?)(?:\s+(?:in|to|for|with)\s[^.]*)?[.!]?\s*$/i.exec(sys) || [])[1]; const a = (topic && F.explain(`explain ${topic}`)) || (/\S\s+\S/.test(from[1]) && F.reply(from[1], Object.assign({}, opt, { history: [] })).text) || ''; if (a) return done(a, { inj }); }
     // work on a given text: summary, tone, proofreading and so on (fakellm-text.js); drafts, tables, pros and cons (fakellm-ask.js)
     const tt = !sc && !opt.grounded ? (F.textTask && F.textTask(text, sys, hist, opt)) || (F.askTask && F.askTask(text, opt)) : ''; if (tt) return done(tt, { inj });
     if (F.smallTalk && F.smallTalk(text) && /^\s*(?:thanks|thank you|thx|great|perfect|ok(?:ay)?|bye|goodbye)\b/i.test(text)) return done(/^\s*(?:thanks|thank you|thx)\b/i.test(text) ? "You're welcome! Let me know if you need anything else." : /^\s*(?:bye|goodbye)\b/i.test(text) ? 'Goodbye, and have a good day!' : 'Good. What would you like to do next?', { inj });
