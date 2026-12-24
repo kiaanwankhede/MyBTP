@@ -146,7 +146,7 @@
     if (out.length < 2) { const m = t.match(/(?:labels?|categor(?:y|ies)|classes|one of (?:these|the following)[^\n:]*)\s*:?\s*\n((?:\s*(?:[-*•]|\d+[.)])\s*[^\n]+\n?){2,10})/i); if (m) out = labelList(m[1].replace(/^\s*(?:[-*•]|\d+[.)])\s*/gm, '')); }
     if (out.length < 2 && PICK.test(t)) inlinePairs(t).pairs.forEach(({ a }) => { if (!NOT_LABEL.test(a) && !out.includes(a)) out.push(a); });
     if (out.length < 2 && (/\b(?:classif\w*|categori[sz]\w*|assign|label|category)\b/i.test(t) || /\bwhich team\b[^.?!\n]*\b(?:ticket|request|message|issue|e-?mail|handles?|responsible)\b/i.test(t))) { const x = parts(sys).concat(parts(raw)).map(y => labelList((y.match(LIST) || [''])[0])).find(y => y.length > 2); if (x) out = x; }
-    const ex = (hist || []).filter(h => h.role === 'assistant').map(h => cleanLabel(String(h.content || ''))).filter(x => x && x.split(/\s+/).length <= 3 && x.length <= 30);
+    const ex = (hist || []).filter(h => h.role === 'assistant').map(h => cleanLabel(String(h.content || ''))).filter(x => x && x.split(/\s+/).length <= 3 && x.length <= 30 && !/[:*]/.test(x));
     ex.forEach(x => { if (!out.some(o => o.toLowerCase() === x.toLowerCase())) out.push(x); });
     return out;
   };
@@ -154,11 +154,13 @@
   // the text to classify: the input behind "Ticket:", or a quoted text at the end
   const itemOf = x => { const t = x.replace(/\s*(?:->|=>|→)?\s*$/, '').replace(/\n\s*(?:label|category|class|team|answer|output|result)\s*:\s*$/i, ''); const m = t.match(/(?:^|[\n.!?:]\s*)(?:ticket|text|input|message|request|e-?mail|review|comment|feedback)\s*:\s*([\s\S]+)$/i) || t.match(/["“]([^"”\n]{6,})["”]\s*$/); return m ? m[1] : t; };
   const GENERIC = new Set(content('few minutes minute hours hour days morning today yesterday week month since every time work working home again several something nothing start stopped stop keeps open opened first new old team office meeting room floor says does'));
+  // "Translate ..." and "What is ..." in a chat ask for something; they are no texts with a label
+  const ORDER = /^\s*(?:(?:and|now|then|please|can you|could you)\s+)*(?:translate|say|spell|repeat|write|count|calculate|what(?:'s| is| are| does)|who (?:is|was)|how (?:much|many|do|to))\b/i;
   F.classify = (raw, sys, hist, opt = {}) => {
     const all = `${sys}\n${raw}\n${(hist || []).map(h => h.content).join('\n')}`;
     if (/json/i.test(sys)) return null;
     const labels = F.labelsOf(sys, raw, hist); const own = pairsOf(hist);
-    const asked = /\blabel\w*\b/i.test(all) || PICK.test(all) || (own.length >= 2 && own.every(p => p.a.split(/\s+/).length <= 3));
+    const asked = /\blabel\w*\b/i.test(all) || PICK.test(all) || (own.length >= 2 && own.every(p => p.a.split(/\s+/).length <= 3 && !/[:*]/.test(p.a) && !ORDER.test(p.u)));
     if (!asked || labels.length < 2 || labels.every(l => SENT.test(l))) return null;
     const inR = inlinePairs(raw, labels), inS = inlinePairs(sys, labels); const pairs = own.concat(inR.pairs, inS.pairs); const defs = F.labelDefs(`${inS.rest}\n${inR.rest}`);
     const inner = spans(inR.rest).map(([a, b]) => inR.rest.slice(a, b)).join(' ') || inR.rest;

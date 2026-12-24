@@ -105,7 +105,7 @@
   // a heading out of a sentence: "The release is moved to Friday because of a test." gives "Release moved to Friday"
   F.headline = (s, max = 9) => {
     let t = tight(String(s).split(/\n/)[0], 2).replace(/[.!?:;]+$/, '').replace(/^(?:the|a|an)\s+/i, '').replace(/^((?:[\p{L}\p{N}'-]+\s+){1,4}?)(?:is|are|was|were|has been|have been|will be)\s+(?=\p{L}+(?:ed|en|pt|ut|ld)\b)/u, '$1');
-    let w = t.split(/\s+/); if (w.length > max) { const cut = t.split(/,\s+|\s+(?:and|but|so|while)\s+/)[0]; w = cut.split(/\s+/).slice(0, max); t = w.join(' '); while (LOOSE.test(t)) t = t.replace(LOOSE, ''); }
+    let w = t.split(/\s+/); if (w.length > max) { const cut = t.split(/,\s+|\s+(?:and|but|so|while)\s+/)[0]; const cw = cut.split(/\s+/); w = cw.slice(0, /^\d[\d.,:]*$/.test(cw[max - 1] || '') && /^(?:[ap]\.?m\b|uhr\b|o'clock|%|percent|eur|usd|euros?|dollars?|hours?|days?|weeks?|months?|minutes?|users?|people)/i.test(cw[max] || '') ? max + 1 : max); t = w.join(' '); while (LOOSE.test(t)) t = t.replace(LOOSE, ''); }
     return cap(t);
   };
 
@@ -329,21 +329,32 @@
     const L = body(text).map(s => { const m = /^((?:[A-Z][\p{L}'-]+)(?: [A-Z][\p{L}'-]+)?|We|I|You|The \w+(?: team)?)\s+(?:will|should|must|has to|have to|needs? to|is going to|takes? care of|to)\s+(.{4,}?)[.!]*$/u.exec(s) || /^((?:[A-Z][\p{L}'-]+)(?: [A-Z][\p{L}'-]+)?)\s*:\s*(.{4,}?)[.!]*$/u.exec(s); if (m) return `- **${m[1]}:** ${m[2].replace(/^be\b/, 'to be')}`; const d = DOES.exec(s); if (d) return `- **${d[1]}:** ${d[2]} ${d[3]}`; const need = /^(?:we|i)\s+(?:still\s+|also\s+)?need\s+(?!to\b)(.{3,}?)[.!]*$/i.exec(s); if (need) return `- Get ${need[1]}`; return new RegExp(`^(?:please\\s+)?(?:${VERB})\\s`, 'i').test(s) && !/\?$/.test(s) ? `- ${cap(s.replace(/^please\s+/i, '').replace(/[.!]+$/, ''))}` : ''; }).filter(Boolean);
     return L.length ? L.join('\n') : 'The text names no action items. A useful action item has an owner, a task and a date, for example: "Anna sends the report by Friday."';
   };
+  const CALENDAR = /^(?:january|february|march|april|may|june|july|august|september|october|november|december|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)$/i;
   F.keywordsOf = (text, n, hash) => {
     // names of several words count most, then the words that come back
     const t = plain(text); const seen = {}; const put = (w, k, v, i) => { const e = seen[k] || (seen[k] = { w, n: 0, i }); e.n += v; }; const DULL = /^(?:access|available|runs?|running|gives?|makes?|takes?|moved?|gets?|asks?|says?|works?|several|various|different|easy|easily|simple|generative|without|start\w*|make\w*|give\w*|good|great|better|best|need\w*|want\w*|used?|using|should|every|each|many|much|other|first|last|next|well|still|even|again|around|between|within|below|above|part|kind|thing\w*|people|clear|small|large|hard|result|bring\w*|together|lives?|living|must|may|cost|grew|book|months?|years?|weeks?|days?|today)$/i; let rest = t;
     // "generative AI hub", "AI workloads": an abbreviation with the words around it that belong to it
     (rest.match(/\b(?:generative |digital |external |internal |open )?(?<!\p{Lu}[\p{L}\p{N}]* )\p{Lu}{2,}(?: (?!(?:and|or|is|are|was|were|has|have|had|can|will|may|must|should|does|do|did|not|the|a|an|in|on|of|to|for|from|with|by|at|as|that|which|who|runs?|needs?|gives?|uses?|makes?|helps?|wants?|offers?|shows?|takes?|gets?|works?|goes|comes?|brings?|lets?|keeps?|also|only)\b)\p{Ll}{3,}\b)(?! \p{Lu})/gu) || []).forEach(w => { put(w, w.toLowerCase(), 2.5, t.indexOf(w)); rest = rest.replace(w, ' '); });
-    (rest.match(/\b\p{Lu}[\p{L}\p{N}]+(?: \p{Lu}[\p{L}\p{N}]+)+\b|\b\p{Lu}{2,}\b/gu) || []).forEach(w => { put(w, w.toLowerCase(), 3, t.indexOf(w)); rest = rest.replace(w, ' '); });
-    (rest.match(/[\p{L}][\p{L}\p{N}'-]{3,}/gu) || []).forEach(w => { const k = keyw(w)[0]; const name = /^\p{Lu}/u.test(w) && !/(?:^|[.!?:]\s+|\n\s*)$/.test(t.slice(0, t.indexOf(w))); if (k && !DULL.test(w)) put(name ? w : w.toLowerCase(), k, 1 + Math.min(w.length, 12) / 20, t.indexOf(w)); });
+    (rest.match(/\b\p{Lu}[\p{L}\p{N}]+(?: \p{Lu}[\p{L}\p{N}]+)+\b|\b\p{Lu}{2,}\b/gu) || []).forEach(x => { const w = x.replace(/^(?:In|On|At|By|The|An?|For|From|With|To|Our|We|This|These|Since|Until|After|Before|Dear|Hi|Hello|If|When|As|And|But|Two|Three)\s+/, ''); rest = rest.replace(x, ' '); if (!CALENDAR.test(w)) put(w, w.toLowerCase(), / /.test(w) || w === x ? 3 : 1.5, t.indexOf(w)); });
+    (rest.match(/[\p{L}][\p{L}\p{N}'-]{3,}/gu) || []).forEach(w => { const k = keyw(w)[0]; if (CALENDAR.test(w)) return; const name = /^\p{Lu}/u.test(w) && !/(?:^|[.!?:]\s+|\n\s*)$/.test(t.slice(0, t.indexOf(w))); if (k && !DULL.test(w)) put(name ? w : w.toLowerCase(), k, 1 + Math.min(w.length, 12) / 20, t.indexOf(w)); });
     const top = Object.values(seen).sort((a, b) => b.n - a.n).slice(0, n || 6).sort((a, b) => a.i - b.i).map(x => x.w); return hash ? top.map(w => `#${cap(w).replace(/[^\p{L}\p{N}]/gu, '')}`).join(' ') : top.map(w => `- ${w}`).join('\n');
   };
 
   /* ---------- which task? ---------- */
+  // a short post from the facts of a text: LinkedIn, X, or a message for a channel of the team
+  F.post = (text, ins) => {
+    // a job advertisement: the title, some tasks and what the company offers
+    const job = /^\W*(.{3,60}?\([fmdwx](?:\/[fmdwx])+\))/m.exec(text); if (job) { const part = re => { const L = text.split('\n'); const i = L.findIndex(l => /^\*\*.+\*\*\s*$/.test(l) && re.test(l)); const out = []; for (let j = i + 1; i >= 0 && /^\s*[-*•]\s/.test(L[j] || ''); j++) out.push(L[j].trim()); return out.filter(x => !/\[/.test(x)).slice(0, 3).join('\n'); }; const t = part(/task|responsib/i), o = part(/offer|benefit/i); return `**We are hiring: ${job[1]}**${t ? `\n\nWhat you will do:\n${t}` : ''}${o ? `\n\nWhat we offer:\n${o}` : ''}\n\nIs this you, or do you know somebody? Write to [e-mail address].\n\n#hiring #jobs #${cap(job[1].replace(/\s*\(.*$/, '')).replace(/[^\p{L}\p{N}]/gu, '')}`; }
+    const facts = F.pointsOf(text, 0).map(x => cap(x.replace(/\*\*/g, ''))); if (!facts.length) return ''; const tags = F.keywordsOf(text, 3, true); const last = facts[facts.length - 1];
+    if (/\btweet\b|\btwitter\b/i.test(ins)) { let t = ''; for (const f of facts) { if (`${t}${f}. `.length > 200) break; t += `${f}. `; } return `${t || `${facts[0].slice(0, 200)} … `}\n\n${tags}`; }
+    if (/\b(?:teams|slack)\b/i.test(ins)) return `Hi everybody, a short update:\n\n${facts.slice(0, 5).map(x => `- ${x}`).join('\n')}\n\nQuestions? Just write here.`;
+    return `**${F.headline([...facts].reverse().find(x => /\d/.test(x)) || facts[0], 12)}**\n\n${facts[0]}.${facts.length > 2 ? ` What came after that:\n\n${facts.slice(1, 5).map(x => `- ${x}`).join('\n')}` : facts.length > 1 ? ` ${last}.` : ''}\n\nThank you to everybody who works on this with us. What is your experience?\n\n${tags}`;
+  };
   const KINDS = [
     ['count', /\bcount\b[^.]{0,20}\b(?:words?|characters?|letters?|sentences?)\b|\bhow many (?:words|characters|letters|sentences)\b/i], ['sort', /\bsort\b|\balphabetical\w*\b/i], ['case', /\b(?:upper|lower) ?case\b|\bcapital letters\b/i], ['reverse', /\breverse\b/i],
     ['translate', /\btranslat/i],
     ['proof', /\b(?:proofread|spell[- ]?check)\b|\b(?:find|mark|show|spot|list)\b[^.]{0,30}\bmistakes?\b|\bis (?:this|the)(?: following)? (?:sentence|text|paragraph|english)\b[^.?]{0,30}\b(?:correct|right|ok)\b|\b(?:correct|fix|check|improve)\b[^.]{0,40}\b(?:grammar|spelling|typos?|mistakes?|errors?|punctuation|english)\b|\bcorrect (?:this|the following|the|my)(?: \w+)? (?:text|sentence|paragraph|message|e-?mail)\b|\bgrammar\b/i],
+    ['post', /\b(?:write|turn|create|draft|convert|make|compose|generate|give me|suggest)\b[^.:]{0,60}\b(?:linkedin|facebook|instagram|twitter|social[- ]media|teams|slack)\b[^.:]{0,12}\b(?:post|message|update)s?\b|\b(?:post|message|update)\b[^.:]{0,15}\b(?:for|on|in|to)\s+(?:our\s+|the\s+|my\s+)?(?:linkedin|facebook|instagram|twitter|teams|slack)\b|\btweet\b/i],
     ['blog', /\b(?:write|expand|turn|create|draft|convert|make|compose|generate)\b[^.]{0,60}\b(?:blog(?: post| article| entry)?|article)\b/i],
     ['keywords', /\bkey ?words?\b|\bhash ?tags?\b|\btags\b/i], ['todo', /\baction items?\b|\bto-?dos?\b|\bto-do list\b|\bopen tasks\b/i], ['title', /\b(?:titles?|headlines?|subject lines?|headings?)\b/i],
     ['extract', /\bextract\b|\b(?:list|find|get|pull out|name|give me)\b[^.]{0,30}\b(?:dates?|amounts?|prices?|e-?mail addresses|phone numbers?|names|people|persons|companies|organi[sz]ations|cities|places|locations|order numbers?|ids|urls?|links|percentages?)\b/i],
@@ -378,6 +389,7 @@
       case 'translate': return F.translateText ? F.translateText(ins, text) : '';
       case 'proof': { const r = F.proof(plain(text)); if (only) return r.text; if (!r.changes.length) return `I found no mistakes. The text can stay as it is:\n\n${r.text}`; return `${r.text}\n\n**What I changed**\n${r.changes.slice(0, 12).map(([a, b]) => `- ${a} → ${b}`).join('\n')}`; }
       case 'blog': return F.blog(text, ins);
+      case 'post': return F.post(text, ins);
       case 'extract': return F.extract(ins.replace(/^[\s\S]*?\b(?:extract|list|find|get|pull out|name|give me)\b/i, ''), text);
       case 'keywords': return F.keywordsOf(text, lim.words || toN((new RegExp(`\\b${NW}\\s+(?:\\w+\\s+)?(?:key ?words?|hash ?tags?|tags)`, 'i').exec(ins) || [])[1]), /\bhash ?tags?\b/i.test(ins));
       case 'todo': return F.todos(text);
