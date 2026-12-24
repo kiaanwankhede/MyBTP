@@ -46,7 +46,7 @@
     goal: 'A space, a running Node.js app, and an XSUAA instance bound to it, all from the command line. The page reads "Bound services: xsuaa".',
     about: `The app is two files in ${code('~/projects/hello-btp')}: ${code('package.json')} and ${code('server.js')} (it prints only the names of the bound services, never their credentials). Cloud Foundry org ${code('acme-learning_ai-dev')} of ${SA}, new space ${code('lab-dev')}.`,
     use: [['Folder', m('~/projects/hello-btp')], ['Files', '<a href="practice/btp-labs/hello-btp/package.json" download>package.json</a>, <a href="practice/btp-labs/hello-btp/server.js" download>server.js</a> (or type them from the book)'], ['Cloud Foundry', `API ${m('https://api.cf.eu10-004.hana.ondemand.com')}, org ${m('acme-learning_ai-dev')}, space ${m('lab-dev')}`], ['App and instance', `${m('hello-btp')}, XSUAA instance ${m('lab-xsuaa')} (plan application)`]],
-    hints: ['An app sees a new binding only after cf restage.', 'cf env hello-btp prints the XSUAA client secret: never paste it anywhere.'],
+    hints: ['An app reads its bindings only when it starts: after cf bind-service comes cf restage. (cf env shows the new binding at once, the running app does not know it yet.)', 'cf env hello-btp prints the XSUAA client secret: never paste it anywhere.'],
     steps: [
       { t: 'Write the app', d: `In ${m('MyDevSpace')}: ${code('mkdir -p ~/projects/hello-btp')}, then create ${code('package.json')} (start script ${code('node server.js')}) and ${code('server.js')} from the files above.`, go: BAS,
         ok: () => file(/\/projects\/hello-btp\/server\.js$/, c => /createServer/.test(c) && /VCAP_SERVICES/.test(c)) && file(/\/projects\/hello-btp\/package\.json$/, c => /"start"\s*:\s*"node server\.js"/.test(c)) },

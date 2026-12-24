@@ -2,8 +2,8 @@
    others are in cf-routes.js): create-space, delete-space, push (Node.js apps with a start script; manifest-free flags -m, -p, -c, --random-route),
    create-service, delete-service, bind-service, unbind-service, app, start, stop, restart, restage, set-env, unset-env,
    delete. A pushed Node.js app runs its start file (http.createServer) with PORT, VCAP_APPLICATION and VCAP_SERVICES, so
-   its route answers in previews and curl; an app that ends at its start has crashed. VCAP_SERVICES changes only after
-   cf restage, as on Cloud Foundry. Output wording from the cf CLI v8 reference. */
+   its route answers in previews and curl; an app that ends at its start has crashed. VCAP_SERVICES of a running
+   app changes with its next start (restage, restart), as on Cloud Foundry; cf env shows the bindings of now. Output wording from the cf CLI v8 reference. */
 'use strict';
 (function () {
   if (typeof BAS === 'undefined') return;
@@ -19,8 +19,13 @@
   const NOUN = ['otter', 'panda', 'lynx', 'heron', 'koala', 'bison', 'wombat', 'gecko', 'puffin', 'okapi'];
   const pick = l => l[Math.floor(Math.random() * l.length)];
   const memMb = s => { const m = /^(\d+)\s*(M|MB|G|GB)?$/i.exec(String(s || '')); if (!m) return null; return /^G/i.test(m[2] || '') ? +m[1] * 1024 : +m[1]; };
-  const vcapOf = (sa, app) => { const v = {}; sa.insts.filter(i => (i.bindings || []).some(b => b.app === app)).forEach(i => { const cred = C().keyJson ? C().keyJson(i.svc, sa, i) : {}; (v[i.svc] = v[i.svc] || []).push({ label: i.svc, name: i.name, plan: i.plan, tags: (i.svc === 'xsuaa' ? ['xsuaa'] : []).concat(i.tags || []), instance_guid: i.id, binding_guid: guid(), credentials: cred }); }); return v; };
   const recOf = ap => BAS.store().cfApps[ap.id];
+  // an app gets its variables when it starts, so a new binding counts after a restart, too (a restage also builds the app again)
+  BAS.cfRebind = ap => {
+    const rec = recOf(ap); const sa = rec && S.subaccounts.find(s => s.id === rec.sa); const space = sa && sa.cf.spaces.find(s => s.apps.includes(ap)); if (!space) return;
+    ap.ver = guid(); rec.vcap = C().cfVcap(sa, space, ap).services; if (rec.kind === 'node') return;
+    const h = sa.insts.find(i => i.svc === 'hana' && (i.bindings || []).some(b => b.app === ap.name)); Object.assign(rec, { auth: !!rec.vcap.xsuaa, ai: rec.vcap.aicore ? rec.vcap.aicore[0].credentials : null, hana: h ? { inst: h.hana, schema: h.schema } : null });
+  };
   const stage = (name, extra) => [`Staging app and tracing logs...`, `   Downloading nodejs_buildpack...`, `   Cell ${uid().slice(0, 8)} creating container for instance ${guid()}`, `   -----> Nodejs Buildpack version 1.8.38`, `   -----> Installing binaries`, `          engines.node (package.json): ${extra.engine || 'unspecified'}`, `          Resolving node version ${extra.engine || '20.x'}...`, `          Installing node 20.19.5 (linux, x64)`, `   -----> Installing dependencies`, `          Installing node modules (package.json)`, `   -----> Build succeeded!`, `   Exit status 0`, `   Uploading droplet, build artifacts cache...`, `   Uploaded droplet (${(18 + Math.random() * 4).toFixed(1)}M)`, ``, `Waiting for app ${name} to start...`, ``];
   const routesOf = (space, ap) => (space.routes || []).filter(r => r.apps.includes(ap.name)).map(r => `${r.host}.${r.domain}${r.path || ''}`).join(', ');
   const size = mb => (mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024}G` : `${mb}M`);
@@ -32,7 +37,7 @@
   };
   // starts an app and ends the command: with the table, or with FAILED when the app crashed
   const boot = async (sp, t, space, ap, fin, head) => {
-    t.busy = t.busy || { name: 'cf' }; ev(space, 'audit.app.start', ap.name, ap); await BAS.cfBoot(ap); t.busy = null; if (ap.crash) ev(space, 'app.crash', ap.name, ap, 'index: 0, reason: CRASHED, exit_description: APP/PROC/WEB: Exited with status 1'); save();
+    t.busy = t.busy || { name: 'cf' }; ev(space, 'audit.app.start', ap.name, ap); BAS.cfRebind(ap); await BAS.cfBoot(ap); t.busy = null; if (ap.crash) ev(space, 'app.crash', ap.name, ap, 'index: 0, reason: CRASHED, exit_description: APP/PROC/WEB: Exited with status 1'); save();
     if (ap.crash) { BAS.term.print(sp, t, `Start unsuccessful\n\nTIP: use 'cf logs ${ap.name} --recent' for more information\nFAILED`, 'err'); return fin(false); }
     BAS.term.print(sp, t, (head || '') + appTable(space, ap)); return fin();
   };
@@ -85,7 +90,7 @@
       const routes = space.routes.length + 1; if (!there && routes > 10 && /trial/i.test(sa.name)) { x.err('You have exceeded the total routes for your organization\'s quota.\nFAILED'); return x.fin(false); }
       if (there) { route = there.r; route.apps.push(appName); } else { route = { id: guid(), host, domain: dom, path: '', apps: [appName] }; space.routes.push(route); x.out(`Creating route ${host}.${dom}...`); ev(space, 'audit.route.create', `${host}.${dom}`, null, '', 'route'); }
       ev(space, 'audit.app.map-route', appName, ap, `${host}.${dom}`); }
-    const rec = { id: ap.id, kind: 'node', name: appName, sa: sa.id, org: c.org, space: c.space, host: route.host, url: `https://${route.host}.${dom}`, root, files, main: mainFile, vcap: vcapOf(sa, appName), auth: false, deployed: new Date().toISOString() };
+    const rec = { id: ap.id, kind: 'node', name: appName, sa: sa.id, org: c.org, space: c.space, host: route.host, url: `https://${route.host}.${dom}`, root, files, main: mainFile, vcap: C().cfVcap(sa, space, ap).services, auth: false, deployed: new Date().toISOString() };
     BAS.store().cfApps[ap.id] = rec; ap.state = 'Started'; const lines = stage(appName, { engine: (pkg.engines || {}).node }).concat(['Instances starting...', '']);
     ap.started = new Date().toISOString(); ap.logs.push({ t: new Date().toISOString(), type: 'STDOUT', src: '[APP/PROC/WEB/0]', msg: `> ${pkg.name}@${pkg.version} start` });
     t.busy = { name: 'cf push' }; emit('cf', { op: 'push', app: appName, space: c.space, sa: sa.name, mem, random: a.includes('--random-route'), isNew });
@@ -153,8 +158,7 @@
   M.restage = M.rg = (sp, t, a, x) => { if (x.needTarget()) return; const { c, sa, space } = BAS.cfTarget(sp); const app = pos(a, [])[0]; const ap = space.apps.find(y => y.name === app);
     if (!ap) { x.err(`App '${app}' not found.\nFAILED`); return x.fin(false); } const rec = recOf(ap);
     x.out(`Restaging app ${app} in org ${c.org} / space ${c.space} as ${c.user}...\n\nThis action will cause app downtime.\n`);
-    if (rec) rec.vcap = vcapOf(sa, app);
-    if (rec && rec.kind !== 'node') { const h = sa.insts.find(i => i.svc === 'hana' && (i.bindings || []).some(b => b.app === app)); Object.assign(rec, { auth: !!rec.vcap.xsuaa, ai: rec.vcap.aicore ? rec.vcap.aicore[0].credentials : null, hana: h ? { inst: h.hana, schema: h.schema } : null }); } // a CAP app connects to what is bound now
+    BAS.cfRebind(ap);
     ap.state = 'Started'; ap.started = new Date().toISOString(); ev(space, 'audit.app.restage', app, ap); emit('cf', { op: 'restage', app, services: Object.keys(rec ? rec.vcap : {}) }); t.busy = { name: 'cf restage' };
     streamOut(sp, t, stage(app, {}).concat(['Instances starting...', '']), () => boot(sp, t, space, ap, x.fin)); };
   M.delete = M.d = (sp, t, a, x) => { if (x.needTarget()) return; const { c, sa, space } = BAS.cfTarget(sp); const app = pos(a, [])[0]; const ap = space.apps.find(y => y.name === app);
@@ -172,7 +176,7 @@
   BAS.cfKit = { pos, flag, emit, ev, sure, recOf, appTable, appCmd, boot, noRoom, streamOut, routesOf, memMb, size };
 
   // the start of a pushed Node.js app: runs its start file; an error in it, or a file that listens to no port, crashes the app
-  const nodeEnv = (rec, ap) => Object.assign({}, ap.env, { PORT: '8080', VCAP_SERVICES: JSON.stringify(rec.vcap || {}), VCAP_APPLICATION: JSON.stringify({ application_name: rec.name, space_name: rec.space, organization_name: rec.org, uris: [rec.url.replace(/^https:\/\//, '')] }), NODE_ENV: 'production' });
+  const nodeEnv = (rec, ap) => Object.assign({}, ap.env, { PORT: '8080', VCAP_SERVICES: JSON.stringify(rec.vcap || {}), VCAP_APPLICATION: JSON.stringify(BAS.cfVcapApp(rec, ap)), CF_INSTANCE_INDEX: '0', MEMORY_LIMIT: `${ap.mem}m`, NODE_ENV: 'production' });
   const nodeLog = ap => (s, type) => { ap.logs.push({ t: new Date().toISOString(), type: type || 'STDOUT', src: '[APP/PROC/WEB/0]', msg: String(s) }); if (ap.logs.length > 200) ap.logs.shift(); };
   const capBoot = BAS.cfBoot;
   BAS.cfBoot = async ap => {
@@ -189,6 +193,6 @@
     const off = BAS.cfOff(rec, sa, ap, host); if (off) return off; if (!BAS.RT['cf:' + rec.id]) await BAS.cfBoot(ap); if (ap.crash) { save(); return BAS.cfOff(rec, sa, ap, host); }
     nodeLog(ap)(`${method} ${path}`); const r = await BAS.RT['cf:' + rec.id].handle(method, path, data, headers || {}); emit('cf-app', { app: rec.name, path, status: r.status, body: typeof r.body === 'string' ? r.body.slice(0, 300) : '' }); return r;
   };
-  // a link to an app that runs in MyBTP opens in its web browser (nobody outside knows this host)
-  document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[href^="https://"]'); if (!a || !/\.cfapps\./.test(a.host) || !BAS.findCfApp(a.host)) return; e.preventDefault(); go('#/web?u=' + encodeURIComponent(a.href)); });
+  // the address of an app opens in the web browser of MyBTP, also when no app answers there: outside, the same address could belong to a stranger
+  document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[href^="https://"]'); if (!a || !BAS.cfNoApp(a.host)) return; e.preventDefault(); go('#/web?u=' + encodeURIComponent(a.href)); });
 })();

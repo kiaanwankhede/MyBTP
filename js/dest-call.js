@@ -55,7 +55,7 @@
     const h = { accept: 'application/json' }; if (body !== undefined) h['content-type'] = 'application/json';
     (d.props || []).forEach(p => { const m = /^URL\.(headers|queries)\.(.+)$/.exec(p.k); if (!m) return; if (m[1] === 'headers') h[m[2].toLowerCase()] = p.v; else u.searchParams.set(m[2], p.v); }); Object.assign(h, headers || {}, a.headers);
     const app = /\.cfapps\./.test(u.host) && BAS.findCfApp(u.host, u.pathname); if (app) return BAS.cfRequest(app, method, u.pathname + u.search, body, h, u.host).then(r => Object.assign({ url }, r));
-    return D.then(AIC.request({ method, url: u.href, headers: h, body: body === undefined ? undefined : JSON.stringify(body), via: 'destination' }), r => Object.assign({ url }, r.status ? r : BAS.cfNoApp(u.host) || r));
+    return D.then(AIC.request({ method, url: u.href, headers: h, body: body === undefined ? undefined : JSON.stringify(body), via: 'destination' }), r => Object.assign({ url }, r.status ? r : BAS.cfNoApp(u.host, u.pathname) || r));
   };
   // is there an app in Cloud Foundry behind this destination?
   D.app = d => { try { const h = new URL(d.url).host; return (/\.cfapps\./.test(h) && BAS.findCfApp(h)) || null; } catch (e) { return null; } };

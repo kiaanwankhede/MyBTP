@@ -3640,6 +3640,8 @@ body[data-shell=wzs] #shell{display:none}body[data-shell=wzs] .main{padding:0;ba
 @container (max-width:40rem){.ds-cols{grid-template-columns:minmax(0,1fr)}.ds-mh{padding-left:1rem;padding-right:1rem}.ds-foot{margin-left:1rem;margin-right:1rem}.ds-mhrow{flex-wrap:wrap}.ds-mhrow>h2{flex:1 1 calc(100% - 7rem)}.ds-mhrow>.grow,.ds-mhrow>.ds-sep{display:none}.ds-mhrow>ui5-button:not([icon]){order:2}.ds-mhrow>ui5-button[icon]{order:1}}
 /* on a phone one column at a time, as in SAP's flexible column layout: the detail, and its Close button leads back to the list */
 @media (max-width:700px){.mk-fcl:has(>.mk-mid)>:is(.is-begin,.mk-begin){display:none}.mk-mh{padding-left:1rem;padding-right:1rem}.mk-mb{padding:1rem 1rem 3rem}.mk-mhrow{flex-wrap:wrap}.mk-tabs{gap:1.25rem;overflow-x:auto;white-space:nowrap}.mk-kv{grid-template-columns:minmax(0,1fr);gap:0}.mk-kv>b{margin-bottom:.5rem;overflow-wrap:anywhere}.mk-mb .mk-card,div:has(>.ds-tbl){overflow-x:auto}.mk-mb .dt-pair{grid-template-columns:minmax(0,1fr)}.ds-tb{flex-wrap:wrap}.ds-tb ui5-input{flex:1 1 100%}.ro-card{overflow-x:auto}.ro-tbl{min-width:56rem}}
+/* tables of the cockpit on a phone: the card scrolls sideways, addresses keep a readable width */
+@media (max-width:700px){.mk-card:has(>.is-tbl){overflow-x:auto}.mk-card>.is-tbl td.mono{min-width:11rem}}
 @container (max-width:30rem){.ds-prow{grid-template-columns:minmax(0,1fr) auto;gap:0 .5rem}.ds-prow>.ds-fld:first-child{grid-column:1/-1;margin-bottom:.35rem}}
 /* Destination Certificates and Trust (cockpit-dcert.js) */
 .dc-begin{width:26rem}.dt-begin{width:24rem}.dc-ent{cursor:pointer}.dc-ent:hover td{background:#f5f6f7}

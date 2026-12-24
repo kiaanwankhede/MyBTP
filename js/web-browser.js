@@ -26,7 +26,7 @@
       if (!r.status) return { kind: 'err', msg: 'This site can’t be reached', det: r.error };
       return { kind: 'json', status: r.status, body: r.body }; }
     const r = AIC.request({ method: 'GET', url: u.href, headers: {}, via: 'browser' });
-    const none = !r.status && window.BAS && BAS.cfNoApp && BAS.cfNoApp(u.host); if (none) return shown(none.status, none.body);
+    const none = !r.status && window.BAS && BAS.cfNoApp && BAS.cfNoApp(u.host, u.pathname); if (none) return shown(none.status, none.body);
     if (!r.status) return { kind: 'err', msg: 'This site can’t be reached', det: (r.error || '').replace(/^getaddrinfo /, '') || 'DNS_PROBE_FINISHED_NXDOMAIN' };
     return shown(r.status, r.body);
   }

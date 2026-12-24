@@ -161,7 +161,7 @@
     }
     // deployed apps
     const app = !/\.apps\.internal$/i.test(u.host) && BAS.findCfApp(u.host, u.path); /* internal routes are for apps in Cloud Foundry only */ if (app) return BAS.cfRequest(app, verb, u.path, data, headers, u.host);
-    const none = BAS.cfNoApp(u.host); if (none) return none;
+    const none = BAS.cfNoApp(u.host, u.path); if (none) return none;
     throw new Error(`curl: (6) Could not resolve host: ${u.host}`);
   };
 
@@ -206,21 +206,25 @@
   // the app behind an address: the routes of the spaces decide, not the name of the app. The longest path wins. With several apps on one route
   // the requests (they come with a path) take turns between the running ones, as the router of Cloud Foundry does it
   const TURN = {};
-  BAS.findCfApp = (host, path) => {
-    const [h, ...d] = String(host || '').toLowerCase().split('.'); const dom = d.join('.'); const p = String(path || '').split('?')[0]; const st = BAS.store(); let hit = null;
+  const routeFor = (host, path) => {
+    const [h, ...d] = String(host || '').toLowerCase().split('.'); const dom = d.join('.'); const p = String(path || '').split('?')[0]; let hit = null;
     S.subaccounts.forEach(sa => ((sa.cf || {}).spaces || []).forEach(sp => (sp.routes || []).forEach(r => {
       const rp = r.path || ''; if (r.host !== h || (dom && r.domain !== dom) || (rp && p && p !== rp && !p.startsWith(rp + '/'))) return;
       if (!hit || (p ? rp.length > (hit.r.path || '').length : rp.length < (hit.r.path || '').length)) hit = { r, sp };
     })));
+    return hit;
+  };
+  BAS.findCfApp = (host, path) => {
+    const hit = routeFor(host, path); const st = BAS.store();
     const apps = hit ? hit.r.apps.map(n => hit.sp.apps.find(a => a.name === n)).filter(a => a && st.cfApps[a.id]) : []; if (!apps.length) return undefined;
-    const on = apps.filter(a => a.state === 'Started' && !a.crash && a.n !== 0); const n = p && on.length > 1 ? (TURN[hit.r.id] = (TURN[hit.r.id] || 0) + 1) - 1 : 0;
+    const on = apps.filter(a => a.state === 'Started' && !a.crash && a.n !== 0); const n = path && on.length > 1 ? (TURN[hit.r.id] = (TURN[hit.r.id] || 0) + 1) - 1 : 0;
     return st.cfApps[(on.length ? on[n % on.length] : apps[0]).id];
   };
   // the address that is kept for an app is one of its routes, also after somebody unmapped or deleted the first one
   BAS.cfRouteSync = sp => sp.apps.forEach(a => { const rec = BAS.store().cfApps[a.id]; const mine = rec ? (sp.routes || []).filter(r => r.apps.includes(a.name)) : []; if (!mine.length || mine.some(r => r.host === rec.host)) return; const r = mine[0]; rec.host = r.host; rec.url = `https://${r.host}.${r.domain}${r.path || ''}`; });
   // the router knows every address of its domain: without a route 404, with an app that MyBTP cannot run (uploaded in the cockpit) 502
   const CF_HOST = /^[\w-]+\.(cert\.)?cfapps\.[\w-]+\.hana\.ondemand\.com$/i; const plain = (status, why, body) => ({ status, headers: { 'content-type': 'text/plain; charset=utf-8', 'x-cf-routererror': why }, body });
-  BAS.cfNoApp = host => { if (!CF_HOST.test(host)) return null; const [h, ...d] = host.toLowerCase().split('.'); const at = C.cfRouteAt && C.cfRouteAt(h, d.join('.')); const up = at && at.sp.apps.some(a => at.r.apps.includes(a.name) && a.state === 'Started');
+  BAS.cfNoApp = (host, path) => { if (!CF_HOST.test(host)) return null; const hit = routeFor(host, path); const up = hit && hit.sp.apps.some(a => hit.r.apps.includes(a.name) && a.state === 'Started');
     return up ? plain(502, 'endpoint_failure', '502 Bad Gateway: Registered endpoint failed to handle the request.') : plain(404, 'unknown_route', `404 Not Found: Requested route ('${host}') does not exist.`); };
   // the security descriptor of an xsuaa resource: the file of parameters.path merged with parameters.config (config wins)
   function xsDescriptor(meta, name) {
@@ -243,7 +247,7 @@
     const { c, sa, space } = BAS.cfTarget(sp); t.busy = { name: 'cf deploy' };
     // cf dmol gets the log of the last deployments
     const log = []; sp.mtaLogs = Object.fromEntries(Object.entries(sp.mtaLogs || {}).slice(-3)); const keep = state => { sp.mtaLogs[id] = { mta: meta.id, type: 'DEPLOY', state, at: now(), space: c.space, org: c.org, log }; save(); };
-    const logged = BAS.mtaSteps({ meta, file, path: p, c, sa, space, id }).map(s => () => { try { const r = typeof s === 'function' ? s() : s; if (r) log.push(r); return r || (s === '' ? ' ' : r); } catch (e) { log.push(e.message); throw e; } });
+    const logged = BAS.mtaSteps({ meta, file, path: p, c, sa, space, id }).map(s => () => { try { const r = typeof s === 'function' ? s() : s; if (r) log.push([now(), r]); return r || (s === '' ? ' ' : r); } catch (e) { log.push([now(), e.message]); throw e; } });
     T.stream(sp, t, logged, () => { keep('FINISHED'); fin(); }, 260, () => { ops[id] = p; keep('ERROR'); fin(false); });
   };
   // the steps of a deployment: texts, or functions that do something and return their output (or throw). With idle (blue-green) the
@@ -302,12 +306,14 @@
   };
   // starts a deployed CAP app from its archive, with the files that the build ships (srv.built). A missing module, an error in a handler file or in init()
   // ends the process: the app has crashed until it is started or deployed again. The part up to srv.ready runs at once, so a deployment sees the crash
+  // what a running app reads in VCAP_APPLICATION
+  BAS.cfVcapApp = (rec, ap) => { const sa = S.subaccounts.find(x => x.id === rec.sa); const sp = sa && sa.cf.spaces.find(s => s.name === rec.space); return sp ? C.cfVcap(sa, sp, ap).application : {}; };
   BAS.cfBoot = async ap => {
     const rec = BAS.store().cfApps[ap.id]; const id = 'cf:' + ap.id; delete RT[id]; delete ap.crash; if (!rec) return;
     const log = (msg, type = 'STDOUT') => { String(msg).split('\n').forEach(l => ap.logs.push({ t: ts(), type, src: '[APP/PROC/WEB/0]', msg: l })); if (ap.logs.length > 200) ap.logs.splice(0, ap.logs.length - 200); };
     const pkg = (() => { try { return JSON.parse(rec.files[rec.root + '/package.json']); } catch (e) { return {}; } })();
     const installed = Object.fromEntries(Object.keys({ ...(pkg.dependencies || {}) }).map(k => [k, '1'])); const xs = rec.auth && rec.vcap.xsuaa ? rec.vcap.xsuaa[0].name : '';
-    const srv = { id, root: rec.root, built: true, profile: 'production', files: rec.files, installed, ai: rec.ai, hana: rec.hana ? Object.assign({ name: 'db' }, rec.hana) : null, dest: (rec.vcap || {}).destination ? { sa: S.subaccounts.find(x => x.id === rec.sa), name: rec.vcap.destination[0].name } : null, app: rec.name, authKind: rec.auth ? 'xsuaa' : 'none', xsuaa: xs, env: Object.assign({}, ap.env, { VCAP_SERVICES: JSON.stringify(rec.vcap || {}) }), logs: [], log };
+    const srv = { id, root: rec.root, built: true, profile: 'production', files: rec.files, installed, ai: rec.ai, hana: rec.hana ? Object.assign({ name: 'db' }, rec.hana) : null, dest: (rec.vcap || {}).destination ? { sa: S.subaccounts.find(x => x.id === rec.sa), name: rec.vcap.destination[0].name } : null, app: rec.name, authKind: rec.auth ? 'xsuaa' : 'none', xsuaa: xs, env: Object.assign({}, ap.env, { VCAP_SERVICES: JSON.stringify(rec.vcap || {}), VCAP_APPLICATION: JSON.stringify(BAS.cfVcapApp(rec, ap)) }), logs: [], log };
     const crash = (e, known) => { if (RT[id] === srv) delete RT[id]; ap.crash = String(e.message || e); if (!known) ap.crash.split('\n').forEach(l => log(l, 'STDERR')); log('Exit status 1'); };
     if (rec.hana) log(`[cds] - connect to db > hana { schema: '${rec.hana.schema}' }`); log(`[cds] - using auth strategy { kind: '${rec.auth ? 'xsuaa' : 'mocked'}' }`);
     try { CAP.start(srv); } catch (e) { return crash(e); }
