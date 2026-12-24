@@ -2,7 +2,8 @@
    an online shop in SQL", "ER diagram for a hospital". AREAS holds the entities of the usual areas once; from there the same model is
    written as CDS for CAP, as CREATE TABLE for SAP HANA Cloud or as a diagram in Mermaid, with rows of sample data and a service if
    somebody asks for them. Entities that stand in the request are read too: "Machines (name, place), Repairs (date, cost). One machine
-   has many repairs." Loads after fakellm-models.js. */
+   has many repairs." The second messages ("Add a field …", "Explain it", "Which books are overdue?") are in
+   fakellm-datamodel-chat.js. Loads after fakellm-models.js. */
 'use strict';
 (function () {
   if (typeof FakeLLM === 'undefined' || !FakeLLM.coreAsk || !FakeLLM.cdsType) return;
@@ -12,7 +13,7 @@
      A field is "name", with ! when it must be filled, ">Entity" for an association to one, "*Entity" for a composition of many,
      "=a|b|c" for a fixed list of values, or ":type" when the name does not say enough. */
   const AREAS = [
-    { on: /\blibrar(?:y|ies)\b|\blending\b/, name: 'library', has: { Authors: 'name! country', Books: 'title!:200 isbn:13 copies:int author>Authors', Members: 'name! email! joinedOn:date', Loans: 'book>Books member>Members lentOn:date! dueOn:date! returnedOn:date' },
+    { on: /\blibrar(?:y|ies)\b|\blending\b/, name: 'library', has: { Authors: 'name! country', Books: 'title!:200 isbn:13 copies:int author>Authors', Members: 'name! email! joinedOn:date', Loans: 'book>Books! member>Members! lentOn:date! dueOn:date! returnedOn:date' },
       why: 'A loan is an entity of its own, because it has dates of its own. When the book comes back, only `returnedOn` is filled, so you still know who had it before.' },
     { on: /\bbook ?(?:shops?|stores?)\b|\bbooks?\b.*\b(?:authors?|genres?)\b|\b(?:authors?|genres?)\b.*\bbooks?\b/, name: 'bookshop', has: { Authors: 'name! dateOfBirth:date country', Genres: 'name!', Books: 'title!:200 description stock:int price currency:3 author>Authors genre>Genres' },
       why: 'The genre is an entity and no text, so that nobody writes "Sci-Fi" once and "Science Fiction" the next time.' },
@@ -79,7 +80,7 @@
   /* ---------- from the short form to a model: [{ e, log, f: [{ n, t, must, to, kids, list }] }] ---------- */
   const TYPES = { int: 'Integer', dec: 'Decimal(15, 2)', dec1: 'Decimal(5, 2)', float: 'Double', date: 'Date', ts: 'Timestamp', bool: 'Boolean', long: 'LargeString', vec: 'Vector(1536)' };
   const words = e => e.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
-  const one = w => w.replace(/ies$/, 'y').replace(/(ch|sh|x|ss)es$/, '$1').replace(/([^s])s$/, '$1');
+  const one = w => w.replace(/\bpeople$/, 'person').replace(/\bchildren$/, 'child').replace(/\bshelves$/, 'shelf').replace(/\bseries$/, 'serie').replace(/ies$/, 'y').replace(/(ch|sh|x|ss)es$/, '$1').replace(/([^s])s$/, '$1');
   const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
   const and = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
   const COUNT = ['No entity', 'One entity', 'Two entities', 'Three entities', 'Four entities', 'Five entities', 'Six entities'];
@@ -93,7 +94,8 @@
   const parentsFirst = model => { const out = []; const put = (x, way) => { if (!x || out.includes(x) || way.includes(x)) return; x.f.forEach(f => f.to && f.to !== x.e && put(model.find(y => y.e === f.to), [...way, x])); out.push(x); }; model.forEach(x => put(x, [])); return out; };
 
   /* ---------- the ways to write it down ---------- */
-  const listed = f => `${f.t} enum { ${f.list.join('; ')} } default '${f.list[0]}'`;
+  const start = f => (f.n === 'priority' && f.list.includes('medium') ? 'medium' : f.list[0]);
+  const listed = f => `${f.t} enum { ${f.list.join('; ')} } default '${start(f)}'`;
   const cds = (model, ns) => {
     const uses = ['cuid', ...(model.some(x => x.log) ? ['managed'] : [])];
     const body = model.map(x => {
@@ -107,18 +109,20 @@
   const sqlType = t => t.replace(/^String\((\d+)\)$/, 'NVARCHAR($1)').replace(/^Integer$/, 'INTEGER').replace(/^Decimal/, 'DECIMAL').replace(/^Double$/, 'DOUBLE').replace(/^Date$/, 'DATE').replace(/^Timestamp$/, 'TIMESTAMP').replace(/^Boolean$/, 'BOOLEAN').replace(/^LargeString$/, 'NCLOB').replace(/^Vector/, 'REAL_VECTOR');
   const columns = x => x.f.filter(f => !f.kids).map(f => ({ ...f, c: f.to ? `${upper(f.n)}_ID` : upper(f.n) }));
   const sql = model => parentsFirst(model).map(x => { const cols = columns(x); const w = Math.max(2, ...cols.map(c => c.c.length));
-    return `CREATE TABLE ${upper(x.e)} (\n${[`${'ID'.padEnd(w)} INTEGER PRIMARY KEY`, ...cols.map(c => `${c.c.padEnd(w)} ${c.to ? `INTEGER${c.must ? ' NOT NULL' : ''} REFERENCES ${upper(c.to)} (ID)` : `${sqlType(c.t)}${c.list ? ` DEFAULT '${c.list[0]}'` : c.must ? ' NOT NULL' : ''}`}`)].map(l => `  ${l}`).join(',\n')}\n);`; }).join('\n\n');
+    return `CREATE TABLE ${upper(x.e)} (\n${[`${'ID'.padEnd(w)} INTEGER PRIMARY KEY`, ...cols.map(c => `${c.c.padEnd(w)} ${c.to ? `INTEGER${c.must ? ' NOT NULL' : ''} REFERENCES ${upper(c.to)} (ID)` : `${sqlType(c.t)}${c.list ? ` DEFAULT '${start(c)}'` : c.must ? ' NOT NULL' : ''}`}`)].map(l => `  ${l}`).join(',\n')}\n);`; }).join('\n\n');
   const plain = t => (/^String|^Large/.test(t) ? 'string' : /^Integer/.test(t) ? 'int' : /^Dec/.test(t) ? 'decimal' : /^Double/.test(t) ? 'double' : t.replace(/\(.*$/, '').toLowerCase());
   const er = model => `erDiagram\n${model.flatMap(x => x.f.filter(f => f.to).map(f => `  ${upper(f.to)} ||--o{ ${upper(x.e)} : "${words(f.n)}"`)).join('\n')}\n${model.map(x => `  ${upper(x.e)} {\n    int ID PK\n${columns(x).map(c => `    ${c.to ? 'int' : plain(c.t)} ${c.c}${c.to ? ' FK' : ''}`).join('\n')}\n  }`).join('\n')}`;
   // tables of the ABAP dictionary, and a view on the entity that has the most associations
   const abapType = t => t.replace(/^String\((\d+)\)$/, 'abap.char($1)').replace(/^Integer$/, 'abap.int4').replace(/^Decimal\((\d+), (\d+)\)$/, 'abap.dec($1,$2)').replace(/^Double$/, 'abap.fltp').replace(/^Date$/, 'abap.dats').replace(/^Timestamp$/, 'abap.utclong').replace(/^Boolean$/, 'abap_boolean').replace(/^LargeString$/, 'abap.string(0)');
-  const abap = (model, ns) => {
+  const abap = (model, ns, alone) => {
     const snake = n => upper(n).toLowerCase(), key = e => `${snake(one(words(e)).replace(/ (\w)/g, (m, c) => c.toUpperCase()))}_id`, tab = e => { const w = one(words(e)).split(' '); return `z${ns.slice(0, 3)}_${(w.length > 2 ? w.map(x => x.slice(0, 3)) : w.length > 1 ? w.map(x => x.slice(0, 5)) : w.map(x => x.slice(0, 11))).join('_')}`; }; const view = e => `ZI_${cap(F.camel(one(words(e))))}`, pas = c => c.split('_').map(cap).join('');
     const cols = x => x.f.filter(f => !f.kids).map(f => (f.to ? [`${snake(f.n)}_id`, 'sysuuid_x16', f] : [snake(f.n), abapType(f.t), f]));
     const table = x => { const l = [['key client', 'abap.clnt not null'], [`key ${key(x.e)}`, 'sysuuid_x16 not null'], ...cols(x)]; const w = Math.max(...l.map(c => c[0].length)); return `@EndUserText.label : '${cap(words(x.e))}'\n@AbapCatalog.enhancement.category : #NOT_EXTENSIBLE\n@AbapCatalog.tableCategory : #TRANSPARENT\n@AbapCatalog.deliveryClass : #A\n@AbapCatalog.dataMaintenance : #RESTRICTED\ndefine table ${tab(x.e)} {\n${l.map(c => `  ${c[0].padEnd(w)} : ${c[1]};`).join('\n')}\n}`; };
     const top = model.slice().sort((x, y) => y.f.filter(f => f.to).length - x.f.filter(f => f.to).length)[0]; const c = cols(top), w = Math.max(key(top.e).length, ...c.map(l => l[0].length)); const links = c.filter(l => l[2].to);
+    if (alone) return model.map(table).join('\n\n');
     return [model.map(table).join('\n\n'), `@AccessControl.authorizationCheck: #CHECK\n@EndUserText.label: '${cap(words(top.e))}'\ndefine view entity ${view(top.e)}\n  as select from ${tab(top.e)}\n${links.map(l => `  association [${l[2].must ? '1' : '0..1'}] to ${view(l[2].to)} as _${cap(l[2].n)} on $projection.${pas(l[0])} = _${cap(l[2].n)}.${pas(key(l[2].to))}\n`).join('')}{\n${[`  key ${key(top.e).padEnd(w)} as ${pas(key(top.e))}`, ...c.map(l => `      ${l[0].padEnd(w)} as ${pas(l[0])}`), ...links.map(l => `      _${cap(l[2].n)}`)].join(',\n')}\n}`, view(top.e)];
   };
+  const abapTables = (model, ns) => abap(model.map(x => ({ ...x, f: x.f.filter(f => !/^Vector/.test(f.t || '')) })), ns, true);
   const service = (model, ns) => { const top = model.filter(x => !model.some(y => y.f.some(f => f.kids === x.e))); const w = Math.max(...top.map(x => x.e.length)); const name = cap(ns); return `// srv/${ns}-service.cds\nusing { my.${ns} as my } from '../db/schema';\n\n@requires: 'authenticated-user'\nservice ${name}Service {\n${top.map(x => `  entity ${x.e.padEnd(w)} as projection on my.${x.e};`).join('\n')}\n}`; };
 
   /* ---------- rows that look real ---------- */
@@ -192,14 +196,17 @@
   };
   const HOME = { Customers: 'online shop', Products: 'online shop', Employees: 'employees', Suppliers: 'purchasing', Bookings: 'hotel', Questions: 'survey' };
   const fresh = (noun, w = F.camel(noun)) => { const e = cap(F.camel(F.plural(noun))); const home = AREAS.find(a => a.name === HOME[e]) || AREAS.find(a => a.has[e]); if (home) { const x = build(home.has).find(y => y.e === e); return { e, log: x.log, f: x.f.filter(f => !f.to && !f.kids) }; } return plainOne(noun, w); };
-  const plainOne = (noun, w) => ({ e: cap(F.camel(F.plural(noun))), f: F.fieldsFor(noun, noun).map(([n, t]) => ({ n, t: /enum/.test(t) ? 'String(20)' : t === 'String' ? 'String(100)' : t, ...(/enum/.test(t) ? { list: t.match(/\{([^}]*)\}/)[1].split(';').map(x => x.trim()).filter(Boolean) } : {}) })).filter(f => f.n !== w), log: true });
-  F.dataModel = raw => {
-    let asked = false; const t = String(raw || '').trim(); if (t.length < 12 || t.length > 700 || /```|\bCREATE TABLE \w+ ?\(/.test(t) || NOT.test(t) || !((asked = ASKED.test(t)) || WANT.test(t) || MAKES.test(t) || (TABLES.test(t) && /\b(?:sql|hana|database|ddl)\b/i.test(t)))) return '';
-    const form = formOf(t); const rows = /\b(?:sample|test|example|demo|dummy) (?:data|rows|records)\b|\binsert statements?\b/i.test(t) ? 3 : 0; const mine = own(t); if (mine) return answer({ name: 'your application', ns: 'app' }, mine, form, rows); if (t.length > 260 || /\n/.test(t)) return '';
-    const m = FOR.exec(t.replace(/\s+look(?:\s+like)?[\s.?!]*$/i, '')) || (asked && SUBJECT.exec(t)); if (!m) return ''; const about = m[1].replace(APP, '').replace(/(?:^|\s+)(?:app|application|system|solution|tool|platform|portal|software|database|scenario|use case)s?$/i, '').trim(); const low = about.toLowerCase(); if (about.length < 3 || /[:"“]/.test(about) || PRODUCT.test(low)) return '';
+  const typed = (n, t = F.cdsType(n)) => ({ n, t: /enum/.test(t) ? 'String(20)' : t === 'String' ? 'String(100)' : t, ...(/enum/.test(t) ? { list: t.match(/\{([^}]*)\}/)[1].split(';').map(x => x.trim()).filter(Boolean) } : {}) });
+  const plainOne = (noun, w) => ({ e: cap(F.camel(F.plural(noun))), f: F.fieldsFor(noun, noun).map(([n, t]) => typed(n, t)).filter(f => f.n !== w), log: true });
+  // the request as { a, model, form, rows }, or as a text when questions are left; null when it is no such request
+  const request = raw => {
+    const answer = (a, model, form, rows) => ({ a, model, form, rows });
+    let asked = false; const t = String(raw || '').trim(); if (t.length < 12 || t.length > 700 || /```|\bCREATE TABLE \w+ ?\(/.test(t) || NOT.test(t) || !((asked = ASKED.test(t)) || WANT.test(t) || MAKES.test(t) || (TABLES.test(t) && /\b(?:sql|hana|database|ddl)\b/i.test(t)))) return null;
+    const form = formOf(t); const rows = /\b(?:sample|test|example|demo|dummy) (?:data|rows|records)\b|\binsert statements?\b/i.test(t) ? 3 : 0; const mine = own(t); if (mine) return answer({ name: 'your application', ns: 'app' }, mine, form, rows); if (t.length > 260 || /\n/.test(t)) return null;
+    const m = FOR.exec(t.replace(/\s+look(?:\s+like)?[\s.?!]*$/i, '')) || (asked && SUBJECT.exec(t)); if (!m) return null; const about = m[1].replace(APP, '').replace(/(?:^|\s+)(?:app|application|system|solution|tool|platform|portal|software|database|scenario|use case)s?$/i, '').trim(); const low = about.toLowerCase(); if (about.length < 3 || /[:"“]/.test(about) || PRODUCT.test(low)) return null;
     const a = AREAS.find(x => x.on.test(low)); const two = /^([a-z]+(?: [a-z]+)?)\s+and\s+(?:their\s+|its\s+|the\s+)?([a-z]+(?: [a-z]+)?)$/i.exec(about); const all = a ? build(a.has) : [];
     const has = (list, w) => list.find(x => words(x.e) === w || one(words(x.e)) === one(w)); const single = /\btable\b/i.test(t) && !/\btables\b/i.test(t);
-    if (single) { const e = all.find(x => new RegExp(`\\b(?:${words(x.e)}|${one(words(x.e))})\\b`).test(low)); return e ? answer(a, only(all, [e.e]), form, rows) : ''; }
+    if (single) { const e = all.find(x => new RegExp(`\\b(?:${words(x.e)}|${one(words(x.e))})\\b`).test(low)); return e ? answer(a, only(all, [e.e]), form, rows) : null; }
     // two things of which the area does not know both: "cars and owners"
     if (two && !(asked && !a) && !(a && [two[1], two[2]].every(w => has(all, w.toLowerCase()) || COVERED.test(w)))) {
       const [x, y] = [one(two[1].toLowerCase()), one(two[2].toLowerCase())]; const p = PARENTS.test(y) && !PARENTS.test(x) ? y : x, k = p === x ? y : x; const P = fresh(p), K = fresh(k); K.f = [{ n: F.camel(p), to: P.e, must: true }, ...K.f.filter(f => f.n !== F.camel(p))];
@@ -210,9 +217,10 @@
       // "students and courses" needs the entity that joins the two
       const keep = named.length > 1 && !whole ? [...named, ...all.filter(x => !named.includes(x.e) && new Set(x.f.filter(f => named.includes(f.to)).map(f => f.to)).size > 1).map(x => x.e)] : null; return answer(a, keep ? only(all, keep) : all, form, rows);
     }
-    if (!/\b(?:data ?models?|domain models?|schemas?|database|erd|er[- ]diagrams?)\b/i.test(t) || /^how\b/i.test(t) || about.split(/\s+/).length > 6) return '';
+    if (!/\b(?:data ?models?|domain models?|schemas?|database|erd|er[- ]diagrams?)\b/i.test(t) || /^how\b/i.test(t) || about.split(/\s+/).length > 6) return null;
     return `I have no ready model for **${about}**, but three questions lead to it:\n\n1. **Which things does the application know?** Each one becomes an entity, for example machines and repairs.\n2. **Which details does each thing have?** These are the fields: name, date, amount, status.\n3. **How do they belong together?** One machine has many repairs. If both sides are "many", a third entity stands between them.\n\nGive me the answers in one line, and I write the model in CDS, in SQL or as a diagram:\n\n> Data model: Machines (name, location), Repairs (date, cost). One machine has many repairs.`;
   };
+  F.dataModel = raw => { const r = request(raw); return !r ? '' : typeof r === 'string' ? r : answer(r.a, r.model, r.form, r.rows); };
 
   /* ---------- "How do I model …?" ---------- */
   F.HOWS.unshift(
@@ -222,24 +230,11 @@
     [/\b(?:create|build|write|design|make|develop|define|start|plan|do|get|set up)\b[^?]*\bdata ?model(?:s|l?ing)?\b|^data model\b/i, 'Build a data model with CAP', ['Write down the things that the application knows, as nouns: employees, leave requests. Each one becomes an **entity**.', 'Add the details as fields, and let CAP bring the usual ones: `cuid` for the key, `managed` for who changed it and when.', 'Connect them: `Association to` for things that live on their own, `Composition of many` for parts such as the items of an order.', 'Save it as `db/schema.cds`. `cds watch` creates the tables in memory at once, `cds compile db --to sql` shows them.', 'Put a few rows as CSV into `db/data/` and look at them in the browser.', 'Only then write the service in `srv/`: it shows the part of the model that one group of users needs.'], 'I can write the first version: "Create a data model for leave requests".', /\b(?:abap|sql|hana|datasphere|joule|grounding)\b/i],
   );
 
-  /* ---------- second messages: another form, rows, the service ---------- */
+  // the first line of every answer: js/fakellm-datamodel-chat.js finds the model of a chat with it
   const HEAD = /^(?:(?:One entity|(?:Two|Three|Four|Five|Six|\d+) entities) for|The tables for|The diagram for|The service for|Sample data for)(?: an?)? \*\*(.+?)\*\*/;
-  // the entities of the last CDS code in the chat, so that a field that was added later is there too
-  const parse = src => [...src.matchAll(/\bentity (\w+)\s*:?([^{]*)\{\n([\s\S]*?)\n\}/g)].map(m => ({ e: m[1], log: /managed/.test(m[2]), f: m[3].split('\n').map(l => { const x = /^\s*(\w+)\s*:\s*(.+?);?\s*$/.exec(l); if (!x) return null; const [, n, s] = x; const must = / not null/.test(s); let y; return (y = /^Composition of many (\w+)/.exec(s)) ? { n, kids: y[1] } : /^Association to many/.test(s) ? null : (y = /^Association to (?:one )?(\w+)/.exec(s)) ? { n, to: y[1], must } : (y = /^(\S+(?: ?\d+\))?) enum \{([^}]*)\}/.exec(s)) ? { n, t: y[1], list: y[2].split(';').map(z => z.trim()).filter(Boolean) } : { n, must, t: s.replace(/ (?:not null|default .*|@.*)$/, '').replace(/ not null.*$/, '') }; }).filter(Boolean) }));
-  F.modelAgain = (raw, msgs) => {
-    const p = String(raw || '').trim().toLowerCase().replace(/[\s.?!]+$/, ''); if (!p || p.length > 90 || /\n|```/.test(p)) return ''; let head = '', src = '';
-    for (let i = msgs.length - 1; i >= 0 && !(head && src); i--) { if (msgs[i].role !== 'assistant') continue; const c = String(msgs[i].content || ''); const h = HEAD.exec(c); if (!src) src = (/```cds\n([\s\S]*?\bentity [\s\S]*?)```/.exec(c) || [])[1] || ''; if (!head) head = h ? h[1] : ''; if (!head && !src && i < msgs.length - 6) return ''; } if (!head) return '';
-    const a = AREAS.find(x => x.name === head) || { name: head, ns: 'app' }; const model = (src && !/projection on/.test(src) && parse(src)) || (a.has ? build(a.has) : null); if (!model || !model.length) return ''; const L = "^(?:(?:and|now|ok|okay|please|also|then|can you|could you|i need|i want|show|give|write|make|create|convert|turn|put|draw|translate|generate|add|get|same|what about|how about)(?: (?:me|it|this|that|the|them|us|model|same|an?|some))*[ ,]+)*(?:the |an? |some |it |this )*"; const is = s => new RegExp(`${L}${s}(?: (?:please|for it|for this|for them|for the model|for the entities|for all entities|instead|too|as well))*$`).test(p);
-    if (is('(?:(?:in|as|to|into|for) )?(?:the )?(?:sap )?(?:hana )?(?:cloud )?(?:sql|ddl|tables|create table(?: statements?)?|sql (?:tables|statements|script|ddl))(?: (?:with|and) (?:sample|test) data)?')) return answer(a, model, 'sql', /data/.test(p) ? 3 : 0);
-    if (is('(?:(?:in|as|to|into) )?(?:an? |the )?(?:er[- ]?|erd|mermaid |class |uml )?(?:diagram|picture|drawing|erd|mermaid)(?: in mermaid)?')) return answer(a, model, 'er'); if (is('(?:(?:in|as|to|into) )?(?:the )?(?:cds|cap|cds model|cap model)')) return answer(a, model, 'cds'); if (is('(?:(?:in|as|to|into|for) )?(?:the )?(?:abap|rap)(?: (?:cloud|tables|dictionary|syntax))?')) return answer(a, model, 'abap');
-    if (is('(?:with )?(?:\\w+ rows of )?(?:sample|test|example|demo|dummy) (?:data|rows|records)(?: (?:in|as) (?:csv|sql))?|(?:the )?(?:csv files?|insert statements?)')) { const last = [...msgs].reverse().find(m => m.role === 'assistant' && HEAD.test(String(m.content))); const asSql = /\bsql\b|insert/.test(p) || (!/csv/.test(p) && /^The tables/.test(last.content)); return asSql ? `Sample data for ${called(a)}, in the order in which the tables need it:\n\n${code('sql', inserts(model, 3))}\n\nThe values are made up. Run a \`COMMIT\` at the end if your tool does not do it by itself.` : `Sample data for ${called(a)}: one CSV file for each entity in the folder \`db/data/\`. \`cds watch\` loads them by itself.\n\n${csv(model, nsOf(a), 3).map(([n, t]) => `**${n}**\n${code('csv', t)}`).join('\n\n')}\n\nThe name of a file is the namespace and the entity, joined by a hyphen. ${(l => (l ? `An association stands in it as \`${l.n}_ID\`. ` : ''))(model.flatMap(x => x.f).find(f => f.to))}\`cds add data --records 10\` makes such files too, but with names that mean nothing.`; }
-    if (is('(?:service|api|odata service|cds service|service definition|service for it)(?: to it)?')) return `The service for ${called(a)}:\n\n${code('cds', service(model, nsOf(a)))}\n\n\`cds watch\` publishes it at \`/odata/v4/${nsOf(a)}/\`. ${model.some(x => x.f.some(f => f.kids)) ? 'The parts of a composition need no line of their own: they come with their parent through `$expand`. ' : ''}Show only what the users need: a projection can leave fields out with \`excluding { … }\`.`;
-    return '';
-  };
 
   const core = F.coreAsk; F.coreAsk = raw => F.dataModel(raw) || core(raw);
-  const follow = F.followUp; const content = m => ({ role: m.role, content: String((m && (m.content || m.text)) || '') });
-  F.followUp = (raw, opt = {}) => { const own = !opt.follow && !opt.grounded && (opt.history || []).length ? F.modelAgain(raw, opt.history.filter(m => m && /^(?:user|assistant)$/.test(m.role)).map(content)) : ''; return own || (follow ? follow(raw, opt) : ''); };
+  F.dm = { AREAS, HEAD, request, answer, build, only, field, fresh, typed, cds, sql, er, abapTables, service, inserts, csv, called, nsOf, words, one, cap, and, upper, columns, sqlType, start, code };
   // for the checks: every area in every form
   F.modelAreas = AREAS.map(a => ({ name: a.name, cds: cds(build(a.has), nsOf(a)), sql: `${sql(build(a.has))}\n\n${inserts(build(a.has), 3)}`, er: er(build(a.has)), csv: Object.fromEntries(csv(build(a.has), nsOf(a), 3)), service: service(build(a.has), nsOf(a)) }));
 })();

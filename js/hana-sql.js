@@ -1,7 +1,7 @@
 /* SAP HANA Cloud, SAP HANA database: a small SQL engine for practice (catalog, DDL, DML, queries, vector engine).
    Supports: CREATE/DROP/SET SCHEMA; CREATE [COLUMN|ROW] TABLE (types, PRIMARY KEY, NOT NULL, UNIQUE, DEFAULT, COMMENT, HIDDEN,
    FOREIGN KEY ... REFERENCES with ON DELETE and ON UPDATE, CONSTRAINT names,
-   GENERATED ALWAYS AS IDENTITY | expression); ALTER TABLE ADD/DROP; DROP TABLE; RENAME TABLE/COLUMN/INDEX; CREATE [OR REPLACE]/DROP VIEW; CREATE [UNIQUE]/DROP INDEX;
+   GENERATED ALWAYS AS IDENTITY | expression); ALTER TABLE ADD/DROP/ALTER columns, ADD/DROP keys and constraints; DROP TABLE; RENAME TABLE/COLUMN/INDEX; CREATE [OR REPLACE]/DROP VIEW; CREATE [UNIQUE]/DROP INDEX;
    INSERT (VALUES, SELECT); UPDATE; DELETE; TRUNCATE; SELECT (TOP, DISTINCT, joins, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT/OFFSET,
    UNION [ALL], EXCEPT, INTERSECT, WITH name AS (...), subqueries, window functions with PARTITION BY, ORDER BY and ROWS); date, number and text functions, CAST, EXTRACT;
    vector types REAL_VECTOR/HALF_VECTOR and functions (TO_REAL_VECTOR, TO_HALF_VECTOR, TO_NVARCHAR, TO_ARRAY, CARDINALITY,
@@ -565,9 +565,15 @@ const HSQL = (() => {
   function checkUnique(t, ix, rows) { const at = ix.cols.map(c => t.cols.findIndex(x => x.name === c)); const seen = new Set(); rows.forEach(r => { if (at.some(i => r[i] === null)) return; const k = at.map(i => show(r[i])).join('\u0001'); if (seen.has(k)) E(301, `unique constraint violated: Table(${t.name}), Index(${ix.name}) with key (${at.map(i => t.cols[i].name + '=' + show(r[i])).join(', ')})`); seen.add(k); }); }
   function checkPk(t, rows) { (t.ix || []).filter(x => x.unique).forEach(x => checkUnique(t, x, rows)); const pk = t.cols.map((c, i) => c.pk ? i : -1).filter(i => i >= 0); if (!pk.length) return; const seen = new Set(); rows.forEach(r => { const k = pk.map(i => show(r[i])).join('\u0001'); if (seen.has(k)) E(301, `unique constraint violated: Table(${t.name}), Index(_SYS_TREE_CS_#${t.oid}_#0_#P0) with key (${pk.map(i => t.cols[i].name + '=' + show(r[i])).join(', ')})`); seen.add(k); }); }
 
-  // foreign keys: t.fk = [{ cols, schema, to, toCols, del }]; a value of the child must stand in the parent, NULL is allowed
+  // foreign keys: t.fk = [{ cols, schema, to, toCols, del, name? }]; a value of the child must stand in the parent, NULL is allowed
+  const nameList = p => { p.need('('); const l = [p.ident()]; while (p.eat(',')) l.push(p.ident()); p.need(')'); return l; };
+  const references = (cx, p, own) => { p.need('REFERENCES'); const to = p.name(); const f = { cols: own, schema: to.schema || cx.db.cur, to: to.name, toCols: p.is('(') ? nameList(p) : null, del: 'RESTRICT' }; while (p.eat('ON')) { const del = p.eat('DELETE'); if (!del) p.need('UPDATE'); const act = p.eat('CASCADE') ? 'CASCADE' : p.eat('RESTRICT') ? 'RESTRICT' : (p.need('SET'), p.eat('NULL') ? 'SET NULL' : (p.need('DEFAULT'), 'RESTRICT')); if (del) f.del = act; } return f; };
+  // the columns of the parent: the ones in the statement, else its primary key
+  const resolveFk = (cx, f, t) => { const to = f.to === t.name && f.schema === t.schema ? t : findTable(cx, { schema: f.schema, name: f.to }); f.toCols = f.toCols || to.cols.filter(c => c.pk).map(c => c.name); f.toCols.forEach(n => { if (!to.cols.some(c => c.name === n)) E(260, `invalid column name: ${n}`); }); if (f.toCols.length !== f.cols.length) E(257, `sql syntax error: the foreign key has ${f.cols.length} column(s), ${f.to} is referenced with ${f.toCols.length}`); };
   const keyOf = (t, names, row) => { const v = names.map(n => row[t.cols.findIndex(c => c.name === n)]); return v.some(x => x === null || x === undefined) ? null : v.map(show).join('\u0001'); };
   function checkFk(cx, t, rows, all) { (t.fk || []).forEach(f => { const own = f.to === t.name && f.schema === t.schema; const to = own ? t : ((cx.db.schemas[f.schema] || {}).tables || {})[f.to]; if (!to) return; const have = new Set((own ? all : to.rows).map(r => keyOf(to, f.toCols, r))); rows.forEach(r => { const k = keyOf(t, f.cols, r); if (k !== null && !have.has(k)) E(461, `foreign key constraint violation: ${t.name}.${f.cols.join(', ')} = ${k.split('\u0001').join(', ')} has no row in ${f.to} (${f.toCols.join(', ')})`); }); }); }
+  // the foreign keys of all tables that point to this one
+  const pointing = (cx, t) => Object.values(cx.db.schemas).flatMap(s => Object.values(s.tables)).flatMap(c => (c.fk || []).filter(f => f.to === t.name && cx.db.schemas[f.schema] && cx.db.schemas[f.schema].tables[f.to] === t));
   // rows of the parent change or go: the children keep them (error), go too (CASCADE) or lose the value (SET NULL)
   function parentRows(cx, t, rows) {
     const kids = Object.values(cx.db.schemas).flatMap(s => Object.values(s.tables)).flatMap(c => (c.fk || []).filter(f => f.to === t.name && cx.db.schemas[f.schema] && cx.db.schemas[f.schema].tables[f.to] === t).map(f => ({ c, f }))); const todo = [];
@@ -594,8 +600,8 @@ const HSQL = (() => {
     if (p.eat('UPSERT')) return insert(cx, p, true);
     if (p.eat('TRUNCATE')) { p.need('TABLE'); const r = p.name(); const tb = findTable(cx, r); if (tb.sys) E(7, `feature not supported: TRUNCATE on a ${tb.view ? 'view' : 'system view'}`); const n = tb.rows.length; tb.rows = []; p.end(); return ok(0, `${n} rows removed`); }
     if (p.eat('SET')) { if (p.eat('SCHEMA')) { const s = p.ident(); p.end(); if (!cx.db.schemas[s]) E(362, `invalid schema name: ${s}`); cx.db.cur = s; return ok(); } p.err(); }
-    if (p.eat('RENAME')) { if (p.eat('TABLE')) { const r = p.name(); p.need('TO'); const nn = p.ident(); p.end(); const tb = findTable(cx, r); const sc = schemaOf(cx, r.schema); if (sc.tables[nn]) E(288, `cannot use duplicate table name: ${nn}`); delete sc.tables[r.name]; tb.name = nn; sc.tables[nn] = tb; cx.db.idx.filter(x => x.table === r.name).forEach(x => { x.table = nn; }); return ok(); }
-      if (p.eat('COLUMN')) { const at = [p.ident()]; while (p.eat('.')) at.push(p.ident()); p.need('TO'); const nn = p.ident(); p.end(); const cn = at.pop(); if (!at.length) E(257, `sql syntax error: write the table in front of the column: RENAME COLUMN <table>.${cn} TO ${nn}`); const tb = findTable(cx, { name: at.pop(), schema: at.pop() || null }); if (tb.sys) E(7, 'feature not supported: RENAME COLUMN on a view'); const c = tb.cols.find(x => x.name === cn); if (!c) E(260, `invalid column name: ${cn}`); if (tb.cols.some(x => x.name === nn)) E(261, `invalid column name: ${nn} already exists`); c.name = nn; (tb.ix || []).forEach(x => { x.cols = x.cols.map(y => (y === cn ? nn : y)); }); cx.db.idx.filter(x => x.table === tb.name && x.col === cn).forEach(x => { x.col = nn; }); return ok(); }
+    if (p.eat('RENAME')) { if (p.eat('TABLE')) { const r = p.name(); p.need('TO'); const nn = p.ident(); p.end(); const tb = findTable(cx, r); const sc = schemaOf(cx, r.schema); if (sc.tables[nn]) E(288, `cannot use duplicate table name: ${nn}`); pointing(cx, tb).forEach(f => { f.to = nn; }); delete sc.tables[r.name]; tb.name = nn; sc.tables[nn] = tb; cx.db.idx.filter(x => x.table === r.name).forEach(x => { x.table = nn; }); return ok(); }
+      if (p.eat('COLUMN')) { const at = [p.ident()]; while (p.eat('.')) at.push(p.ident()); p.need('TO'); const nn = p.ident(); p.end(); const cn = at.pop(); if (!at.length) E(257, `sql syntax error: write the table in front of the column: RENAME COLUMN <table>.${cn} TO ${nn}`); const tb = findTable(cx, { name: at.pop(), schema: at.pop() || null }); if (tb.sys) E(7, 'feature not supported: RENAME COLUMN on a view'); const c = tb.cols.find(x => x.name === cn); if (!c) E(260, `invalid column name: ${cn}`); if (tb.cols.some(x => x.name === nn)) E(261, `invalid column name: ${nn} already exists`); c.name = nn; const renamed = l => l.map(y => (y === cn ? nn : y)); (tb.ix || []).forEach(x => { x.cols = renamed(x.cols); }); (tb.fk || []).forEach(f => { f.cols = renamed(f.cols); }); pointing(cx, tb).forEach(f => { f.toCols = renamed(f.toCols); }); cx.db.idx.filter(x => x.table === tb.name && x.col === cn).forEach(x => { x.col = nn; }); return ok(); }
       if (p.eat('INDEX')) { const o = p.name().name; p.need('TO'); const nn = p.ident(); p.end(); const all = Object.values(cx.db.schemas).flatMap(s => Object.values(s.tables)).flatMap(x => x.ix || []); const ix = all.find(x => x.name === o); if (!ix) E(261, `invalid index name: ${o}`); if (all.some(x => x.name === nn)) E(289, `cannot use duplicate index name: ${nn}`); ix.name = nn; return ok(); }
       if (p.eat('VECTOR')) { p.need('INDEX'); const o = p.name(); p.need('TO'); const nn = p.ident(); p.end(); const ix = cx.db.idx.find(x => x.name === o.name); if (!ix) E(261, `invalid index name: ${o.name}`); ix.name = nn; return ok(); } p.err(); }
     if (p.eat('CALL')) return call(cx, p);
@@ -645,12 +651,11 @@ const HSQL = (() => {
       const r = p.name(); const sc = schemaOf(cx, r.schema);
       if (sc.tables[r.name] || (sc.views || {})[r.name] || SYSV.includes(r.name)) E(288, `cannot use duplicate table name: ${r.name}`);
       if (p.eat('AS')) { p.need('('); const q = p.query(); p.need(')'); const withData = !p.eat('WITH') || !p.eat('NO'); if (p.is('DATA')) p.i++; p.end(); const rs = runQuery(cx, q); const cols = rs.cols.map((c, i) => { const v = rs.rows.find(rr => rr[i] !== null); const vv = v ? v[i] : null; return { name: c, type: isVec(vv) ? (vv.$v === 'H' ? 'HALF_VECTOR' : 'REAL_VECTOR') : typeof vv === 'number' ? (Number.isInteger(vv) ? 'INTEGER' : 'DOUBLE') : 'NVARCHAR', len: typeof vv === 'string' || vv === null ? 5000 : undefined }; }); sc.tables[r.name] = { name: r.name, kind, cols, rows: withData ? rs.rows.map(x => x.slice()) : [], oid: ++cx.db.oid, created: new Date().toISOString() }; return ok(withData ? rs.rows.length : 0); }
-      p.need('('); const cols = []; let tpk = null; const fks = [], uniques = []; const names = () => { p.need('('); const l = [p.ident()]; while (p.eat(',')) l.push(p.ident()); p.need(')'); return l; };
-      const refer = own => { p.need('REFERENCES'); const to = p.name(); const f = { cols: own, schema: to.schema || cx.db.cur, to: to.name, toCols: p.is('(') ? names() : null, del: 'RESTRICT' }; while (p.eat('ON')) { const del = p.eat('DELETE'); if (!del) p.need('UPDATE'); const act = p.eat('CASCADE') ? 'CASCADE' : p.eat('RESTRICT') ? 'RESTRICT' : (p.need('SET'), p.eat('NULL') ? 'SET NULL' : (p.need('DEFAULT'), 'RESTRICT')); if (del) f.del = act; } fks.push(f); };
+      p.need('('); const cols = []; let tpk = null; const fks = [], uniques = []; let cname = null; const refer = own => { fks.push(Object.assign(references(cx, p, own), cname ? { name: cname } : {})); };
       do {
-        if (p.is('CONSTRAINT') && /^(?:PRIMARY|FOREIGN|UNIQUE)$/.test(String((p.k[p.i + 2] || {}).v).toUpperCase())) p.i += 2;
-        if (p.is('FOREIGN') && p.is('KEY', 1)) { p.i += 2; refer(names()); continue; }
-        if (p.is('UNIQUE') && p.is('(', 1)) { p.i++; uniques.push(names()); continue; }
+        cname = null; if (p.is('CONSTRAINT') && /^(?:PRIMARY|FOREIGN|UNIQUE)$/.test(String((p.k[p.i + 2] || {}).v).toUpperCase())) { p.i++; cname = p.ident(); }
+        if (p.is('FOREIGN') && p.is('KEY', 1)) { p.i += 2; refer(nameList(p)); continue; }
+        if (p.is('UNIQUE') && p.is('(', 1)) { p.i++; uniques.push(Object.assign(nameList(p), { cname })); continue; }
         if (p.eat('PRIMARY')) { p.need('KEY'); p.need('('); tpk = [p.ident()]; while (p.eat(',')) tpk.push(p.ident()); p.need(')'); continue; }
         const c = Object.assign({ name: p.ident() }, p.typeDef());
         for (;;) {
@@ -674,8 +679,8 @@ const HSQL = (() => {
       const dup = cols.find((c, i) => cols.findIndex(x => x.name === c.name) !== i); if (dup) E(260, `invalid column name: ${dup.name}: duplicate column name`);
       if (kind === 'ROW' && cols.some(c => /VECTOR$/.test(c.type))) E(7, 'feature not supported: REAL_VECTOR and HALF_VECTOR columns are not supported in row tables; create a column table');
       uniques.concat(fks.map(f => f.cols)).flat().forEach(n => { if (!cols.some(c => c.name === n)) E(260, `invalid column name: ${n}`); });
-      fks.forEach(f => { const own = f.to === r.name && f.schema === (r.schema || cx.db.cur); const to = own ? { cols } : findTable(cx, { schema: f.schema, name: f.to }); f.toCols = f.toCols || to.cols.filter(c => c.pk).map(c => c.name); f.toCols.forEach(n => { if (!to.cols.some(c => c.name === n)) E(260, `invalid column name: ${n}`); }); if (f.toCols.length !== f.cols.length) E(257, `sql syntax error: the foreign key has ${f.cols.length} column(s), ${f.to} is referenced with ${f.toCols.length}`); });
-      const oid = ++cx.db.oid; sc.tables[r.name] = Object.assign({ name: r.name, kind, cols, rows: [], oid, created: new Date().toISOString(), comment }, fks.length ? { fk: fks, schema: r.schema || cx.db.cur } : {}, uniques.length ? { ix: uniques.map((l, i) => ({ name: `_SYS_TREE_CS_#${oid}_#0_#U${i + 1}`, cols: l, unique: true, created: new Date().toISOString() })) } : {});
+      fks.forEach(f => resolveFk(cx, f, { name: r.name, schema: r.schema || cx.db.cur, cols }));
+      const oid = ++cx.db.oid; sc.tables[r.name] = Object.assign({ name: r.name, kind, cols, rows: [], oid, created: new Date().toISOString(), comment }, fks.length ? { fk: fks, schema: r.schema || cx.db.cur } : {}, uniques.length ? { ix: uniques.map((l, i) => ({ name: l.cname || `_SYS_TREE_CS_#${oid}_#0_#U${i + 1}`, cols: l.slice(), unique: true, created: new Date().toISOString() })) } : {});
       return ok();
     }
     p.err();
@@ -709,18 +714,36 @@ const HSQL = (() => {
     if (p.eat('REMOTE')) { p.need('SOURCE'); const n = p.ident(); p.eat('CASCADE'); p.end(); if (!cx.db.rs[n]) E(471, `invalid data source name: ${n}`); delete cx.db.rs[n]; return ok(); }
     p.err();
   }
+  // ALTER TABLE ... ADD [CONSTRAINT name] FOREIGN KEY | UNIQUE | PRIMARY KEY: the rows that are there must fit
+  function addConstraint(cx, p, r, t) {
+    const name = p.eat('CONSTRAINT') ? p.ident() : null; const known = l => l.forEach(n => { if (!t.cols.some(c => c.name === n)) E(260, `invalid column name: ${n}`); });
+    if (p.eat('FOREIGN')) { p.need('KEY'); const f = Object.assign(references(cx, p, nameList(p)), name ? { name } : {}); p.end(); known(f.cols); t.schema = t.schema || r.schema || cx.db.cur; resolveFk(cx, f, t); checkFk(cx, { ...t, fk: [f] }, t.rows, t.rows); t.fk = (t.fk || []).concat(f); return ok(); }
+    if (p.eat('UNIQUE')) { const l = nameList(p); p.end(); known(l); const ix = { name: name || `_SYS_TREE_CS_#${t.oid}_#0_#U${(t.ix || []).length + 1}`, cols: l, unique: true, created: new Date().toISOString() }; checkUnique(t, ix, t.rows); t.ix = (t.ix || []).concat(ix); return ok(); }
+    p.need('PRIMARY'); p.need('KEY'); const l = nameList(p); p.end(); known(l); if (t.cols.some(c => c.pk)) E(285, `primary key already exists: ${t.name}`); const on = v => t.cols.forEach(c => { if (l.includes(c.name)) c.pk = v; });
+    t.cols.forEach((c, i) => { if (l.includes(c.name) && t.rows.some(row => row[i] === null)) E(287, `cannot insert NULL or update to NULL: ${c.name}`); }); on(true); try { checkPk(t, t.rows); } catch (e) { on(false); throw e; } return ok();
+  }
   function alter(cx, p) {
     if (p.eat('PSE')) { const n = p.ident(); if (!cx.db.pse[n]) E(2583, `PSE ${n} not found`); p.need('SET'); p.need('OWN'); p.need('CERTIFICATE'); const c = p.str(); p.end(); if (!/BEGIN (RSA |EC )?PRIVATE KEY/.test(c) || !/BEGIN CERTIFICATE/.test(c)) E(5635, 'the own certificate must contain the private key followed by the certificate (-----BEGIN RSA PRIVATE KEY----- ... -----BEGIN CERTIFICATE----- ...). Copy both from the SAP AI Core service key (X.509) and replace \\n by line breaks'); if (/\\n/.test(c)) E(5635, 'the certificate text contains "\\n" sequences. Unescape it first: replace \\n with real line breaks'); cx.db.pse[n].own = c.slice(0, 60) + '…'; return ok(); }
     if (p.eat('VECTOR')) { p.need('INDEX'); const n = p.ident(); const ix = cx.db.idx.find(x => x.name === n); if (!ix) E(261, `invalid index name: ${n}`); if (p.eat('SEARCH')) { p.need('CONFIGURATION'); const s = p.str(); try { JSON.parse(s); } catch (e) { E(257, 'sql syntax error: search configuration is not JSON'); } ix.search = s; } else if (p.eat('REBUILD')) { p.eat('ONLINE'); } p.end(); return ok(); }
     p.need('TABLE'); const r = p.name(); const t = findTable(cx, r); if (t.sys) E(7, `feature not supported: ALTER TABLE on a ${t.view ? 'view' : 'system view'}`);
     if (p.eat('ADD')) {
+      if (['CONSTRAINT', 'FOREIGN', 'UNIQUE', 'PRIMARY'].some(k => p.is(k))) return addConstraint(cx, p, r, t);
       p.need('('); const added = [];
       do { const c = Object.assign({ name: p.ident() }, p.typeDef()); for (;;) { if (p.eat('COMMENT')) { c.comment = p.str(); continue; } if (p.eat('DEFAULT')) { c.def = ev(cx, p.prim(), { sc: {} }); continue; } if (p.eat('NOT')) { p.need('NULL'); c.nn = true; continue; } if (p.eat('HIDDEN')) { c.hidden = true; continue; } if (p.eat('GENERATED')) { p.need('ALWAYS'); p.need('AS'); c.gen = p.expr(); continue; } break; } if (t.cols.some(x => x.name === c.name)) E(260, `invalid column name: ${c.name}: column already exists`); if (t.kind === 'ROW' && /VECTOR$/.test(c.type)) E(7, 'feature not supported: vector columns are not supported in row tables'); added.push(c); } while (p.eat(','));
       p.need(')'); p.end();
       added.forEach(c => { t.cols.push(c); t.rows.forEach(row => row.push(c.def !== undefined ? c.def : null)); if (c.gen) t.rows.forEach(row => computeGen(cx, t, row)); }); return ok();
     }
-    if (p.eat('DROP')) { p.need('('); const names = [p.ident()]; while (p.eat(',')) names.push(p.ident()); p.need(')'); p.end(); names.forEach(n => { const i = t.cols.findIndex(c => c.name === n); if (i < 0) E(260, `invalid column name: ${n}`); t.cols.splice(i, 1); t.rows.forEach(row => row.splice(i, 1)); if (t.ix) t.ix = t.ix.filter(x => !x.cols.includes(n)); cx.db.idx = cx.db.idx.filter(x => !(x.table === t.name && x.col === n)); }); return ok(); }
-    if (p.eat('ALTER')) { p.need('('); const n = p.ident(); const d = p.typeDef(); p.need(')'); p.end(); const c = t.cols.find(x => x.name === n); if (!c) E(260, `invalid column name: ${n}`); const i = t.cols.indexOf(c); const nc = Object.assign({}, c, d); t.rows.forEach(row => { row[i] = coerce(nc, row[i], t.name); }); Object.assign(c, d); return ok(); }
+    if (p.eat('DROP')) {
+      if (p.eat('CONSTRAINT')) { const n = p.ident(); p.end(); const has = l => (l || []).some(x => x.name === n); if (!has(t.fk) && !has(t.ix)) E(397, `invalid constraint name: ${n}`); if (t.fk) t.fk = t.fk.filter(x => x.name !== n); if (t.ix) t.ix = t.ix.filter(x => x.name !== n); return ok(); }
+      if (p.eat('PRIMARY')) { p.need('KEY'); p.end(); t.cols.forEach(c => { if (c.pk) { c.pk = false; c.nn = true; } }); return ok(); }
+      p.need('('); const names = [p.ident()]; while (p.eat(',')) names.push(p.ident()); p.need(')'); p.end(); names.forEach(n => { const i = t.cols.findIndex(c => c.name === n); if (i < 0) E(260, `invalid column name: ${n}`); t.cols.splice(i, 1); t.rows.forEach(row => row.splice(i, 1)); if (t.ix) t.ix = t.ix.filter(x => !x.cols.includes(n)); if (t.fk) t.fk = t.fk.filter(x => !x.cols.includes(n)); cx.db.idx = cx.db.idx.filter(x => !(x.table === t.name && x.col === n)); }); return ok();
+    }
+    if (p.eat('ALTER')) {
+      p.need('('); const all = [];
+      do { const d = Object.assign({ name: p.ident() }, p.typeDef()); for (;;) { if (p.eat('NOT')) { p.need('NULL'); d.nn = true; continue; } if (p.eat('NULL')) { d.nn = false; continue; } if (p.eat('DEFAULT')) { d.def = ev(cx, p.prim(), { sc: {} }); continue; } if (p.eat('COMMENT')) { d.comment = p.str(); continue; } break; } all.push(d); } while (p.eat(','));
+      p.need(')'); p.end();
+      all.forEach(d => { const c = t.cols.find(x => x.name === d.name); if (!c) E(260, `invalid column name: ${d.name}`); const i = t.cols.indexOf(c); const nc = Object.assign({}, c, d); if (nc.nn && t.rows.some(row => row[i] === null)) E(287, `cannot insert NULL or update to NULL: ${c.name}`); t.rows.forEach(row => { row[i] = coerce(nc, row[i], t.name); }); Object.assign(c, d); }); return ok();
+    }
     p.err();
   }
   function insert(cx, p, upsert) {
