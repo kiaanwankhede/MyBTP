@@ -191,6 +191,7 @@
     [/^your order (\S*\d\S*) (?:has been|was) shipped$/, (m, l) => ({ de: `Ihre Bestellung ${m[1]} wurde versandt.`, fr: `Votre commande ${m[1]} a été expédiée.`, es: `Su pedido ${m[1]} ha sido enviado.`, hi: `आपका ऑर्डर ${m[1]} भेज दिया गया है।`, it: `Il suo ordine ${m[1]} è stato spedito.`, ja: `ご注文${m[1]}の商品を発送しました。` }[l])],
     [/^my name is ([\p{L} .'-]{2,40})$/u, (m, l, i, x) => { const n = x.slice(-m[1].length).replace(/(^|[ -])\p{Ll}/gu, c => c.toUpperCase()); return { de: `Mein Name ist ${n}.`, fr: `Je m'appelle ${n}.`, es: `Me llamo ${n}.`, hi: `मेरा नाम ${n} है।`, it: `Mi chiamo ${n}.`, ja: `私の名前は${n}です。` }[l]; }],
     [/^i (?:am|'m) learning ([\p{L}\p{N} /-]{2,30})$/u, (m, l, i, x) => { const n = x.slice(-m[1].length); return { de: `Ich lerne ${n}.`, fr: `J'apprends ${n}.`, es: `Estoy aprendiendo ${n}.`, hi: `मैं ${n} सीख रहा हूँ।`, it: `Sto imparando ${n}.`, ja: `私は${n}を勉強しています。` }[l]; }]];
+  F.SAYS = SAY; // fakellm-lang.js adds more
   // one sentence, or '' when it is not among the known ones
   const oneOf = (s, l) => {
     const x = s.trim().replace(/[.!?。]+$/, '').replace(/[’]/g, "'"); const key = x.toLowerCase().replace(/,/g, '').replace(/\s+/g, ' '); const i = L6.indexOf(l); const ph = F.PHRASES[key]; if (ph && ph[l]) return ph[l];
