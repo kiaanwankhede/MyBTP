@@ -135,11 +135,11 @@
   PR.tut('abap-islm-simple-genai-scenario', {
     about: 'Your first ABAP AI scenario: an intelligent scenario with one large language model, deployed to SAP AI Core through ISLM, and an ABAP class that sends a prompt with the completion API of the ABAP AI SDK.',
     learn: ['Intelligent scenario (INTS) and intelligent scenario model (INTM)', 'Publishing to a package and deploying in Intelligent Scenario Management', 'cl_aic_islm_compl_api_factory, if_aic_completion_api and the message container', 'Running a console class in ADT'],
-    use: [['Scenario', `${m('ZDEMO_INTS')} with model ${m('ZDEMO_INTM')}: provider Azure OpenAI, model ${m('gpt-4.1-mini')}`], ['Class', `${m('ZDEMO_ISLM_SIMPLE')} in ${m('$TMP')}`], ['Needs', NEEDS]],
+    use: [['Scenario', `${m('ZDEMO_INTS')} with model ${m('ZDEMO_INTM')}: provider Azure OpenAI, model ${m('gpt-5-mini')}`], ['Class', `${m('ZDEMO_ISLM_SIMPLE')} in ${m('$TMP')}`], ['Needs', NEEDS]],
     steps: [
       { t: 'Open Intelligent Scenarios', d: `${code('/n/UI2/FLP')} › space Analytics › <b>Intelligent Scenarios</b> (F4469).`, go: F69, ok: x => x.did('islm-app', e => e.app === 'F4469') },
       sCreate('ZDEMO_INTS', 'Simple ABAP AI demo'),
-      { t: 'Model ZDEMO_INTM', d: `Model name ${code('ZDEMO_INTM')}, provider Azure OpenAI, large language model ${code('gpt-4.1-mini')}. Save.`, go: F69, ok: () => { const q = intm('ZDEMO_INTS', 'ZDEMO_INTM'); return !!q && q.model === 'gpt-4.1-mini'; } },
+      { t: 'Model ZDEMO_INTM', d: `Model name ${code('ZDEMO_INTM')}, provider Azure OpenAI, large language model ${code('gpt-5-mini')}. Save.`, note: `SAP's tutorial takes ${code('gpt-4.1-mini')}, which is deprecated.`, go: F69, ok: () => { const q = intm('ZDEMO_INTS', 'ZDEMO_INTM'); return !!q && ['gpt-5-mini', 'gpt-4.1-mini'].includes(q.model); } },
       sPublish('ZDEMO_INTS'), sDeploy('ZDEMO_INTS', 'ZDEMO_INTM'),
       sClass('ZDEMO_ISLM_SIMPLE', 'ZDEMO_INTS', `completion API: ${code("cl_aic_islm_compl_api_factory=>get( )->create_instance( islm_scenario = 'ZDEMO_INTS' )")}, ${code('execute_for_string( )')} or a message container, then ${code('out->write( )')} of the answer. Catch ${code('cx_aic_api_factory')} and ${code('cx_aic_completion_api')}`),
       sRun('ZDEMO_ISLM_SIMPLE', 'ZDEMO_INTS', 'completion', null, 'The console prints the model\'s answer.'),
@@ -150,12 +150,12 @@
   PR.tut('abap-islm-orchestration-service-consumption', {
     about: 'An intelligent scenario that runs through the SAP AI Core orchestration service: an execution flow template switches on templating, content filtering, data masking and translation, and the prompt templates live in the model.',
     learn: ['Execution flow templates (EFT) for the orchestration service', 'Prompt templates with ISLM parameters', 'Masking personal data before the LLM sees it', 'Translating the output (English to Spanish)', 'cl_aic_islm_orch_api_factory and the template parameters'],
-    use: [['Scenario', `${m('ZDEMO_INTS_ORCH')} with model ${m('ZDEMO_INTM_ORCH')}: ${m('anthropic--claude-4-sonnet')}`], ['Execution flow', dl('execution_flow_template_orchestration.json')], ['Translation', 'source English (en), target Spanish (es)'],
+    use: [['Scenario', `${m('ZDEMO_INTS_ORCH')} with model ${m('ZDEMO_INTM_ORCH')}: ${m('anthropic--claude-4.6-sonnet')}`], ['Execution flow', dl('execution_flow_template_orchestration.json')], ['Translation', 'source English (en), target Spanish (es)'],
       ['Prompt templates', `${m('ISLM_SYSTEMPROMPT')} (system) and ${m('ISLM_USERINPUT')} (user, with a parameter in braces, e.g. {ISLM_Applicant})`], ['Class', `${m('ZDEMO_ISLM_ORCH')} in ${m('$TMP')}`], ['Needs', `${NEEDS}; the resource group ${RG} has the RUNNING orchestration deployment`]],
     steps: [
       sCreate('ZDEMO_INTS_ORCH', 'ABAP AI with orchestration'),
-      { t: 'Model and execution flow template', d: `Model ${code('ZDEMO_INTM_ORCH')}, provider AWS Bedrock, model ${code('anthropic--claude-4-sonnet')}. <b>Upload Execution Flow Template</b> ${dl('execution_flow_template_orchestration.json')} and save.`, go: F69,
-        ok: () => { const q = intm('ZDEMO_INTS_ORCH', 'ZDEMO_INTM_ORCH'); return !!q && q.model === 'anthropic--claude-4-sonnet' && !!q.eft && !!(q.eft.modules || {}).masking; } },
+      { t: 'Model and execution flow template', d: `Model ${code('ZDEMO_INTM_ORCH')}, provider AWS Bedrock, model ${code('anthropic--claude-4.6-sonnet')}. <b>Upload Execution Flow Template</b> ${dl('execution_flow_template_orchestration.json')} and save.`, note: `SAP's tutorial takes ${code('anthropic--claude-4-sonnet')}, which is retired.`, go: F69,
+        ok: () => { const q = intm('ZDEMO_INTS_ORCH', 'ZDEMO_INTM_ORCH'); return !!q && ['anthropic--claude-4.6-sonnet', 'anthropic--claude-4-sonnet'].includes(q.model) && !!q.eft && !!(q.eft.modules || {}).masking; } },
       { t: 'Translate to Spanish', d: 'Section Translation: source language English, target language Spanish. Save.', go: F69, ok: () => { const q = intm('ZDEMO_INTS_ORCH', 'ZDEMO_INTM_ORCH'); return !!q && !!q.tr && q.tr.tgt === 'es'; } },
       { t: 'Prompt templates', d: `<b>Add Prompt Template</b> ${code('ISLM_SYSTEMPROMPT')} (your system instructions, e.g. a recruiter who summarises applications) and ${code('ISLM_USERINPUT')} (the user message with a parameter such as ${code('{ISLM_Applicant}')}). Save.`, go: F69,
         ok: () => !!tpl('ZDEMO_INTS_ORCH', 'ZDEMO_INTM_ORCH', 'ISLM_SYSTEMPROMPT') && !!tpl('ZDEMO_INTS_ORCH', 'ZDEMO_INTM_ORCH', 'ISLM_USERINPUT') && /\{ISLM_\w+\}/.test(tpl('ZDEMO_INTS_ORCH', 'ZDEMO_INTM_ORCH', 'ISLM_USERINPUT').text) },
@@ -176,7 +176,7 @@
       sCreate('ZDEMO_INTS_GROUNDING', 'ABAP AI with grounding'),
       { t: 'Upload the five guideline documents', d: `Tab Documents › <b>Upload</b> each file with the document name equal to the file name without .txt: ${GD.map(code).join(', ')}.`, go: F69,
         ok: () => { const s = ints('ZDEMO_INTS_GROUNDING'); return !!s && GD.every(n => s.docs.some(z => z.name === n)); } },
-      { t: 'Model, execution flow and vector repository', d: `Model ${code('ZDEMO_INTM_GROUNDING')} (provider AWS Bedrock, anthropic--claude-4-sonnet), upload ${dl('execution_flow_template_grounding.json')}. Grounding: <b>Add Repository</b> type Vector, then configure it: count ${code('1')}, mode Max Document Count. Save.`, go: F69,
+      { t: 'Model, execution flow and vector repository', d: `Model ${code('ZDEMO_INTM_GROUNDING')} (provider AWS Bedrock, anthropic--claude-4.6-sonnet), upload ${dl('execution_flow_template_grounding.json')}. Grounding: <b>Add Repository</b> type Vector, then configure it: count ${code('1')}, mode Max Document Count. Save.`, go: F69,
         ok: () => { const q = intm('ZDEMO_INTS_GROUNDING', 'ZDEMO_INTM_GROUNDING'); return !!q && !!q.eft && !!q.repo && String(q.repo.count) === '1'; } },
       { t: 'Prompt and grounding templates', d: `Prompt templates ${code('USERPROMPT')} (contains ${code('{ISLM_UserInput}')}) and ${code('SYSTEMPROMPT')} (tells the model to judge the applicant against ${code('{ISLM_GROUNDING_OUTPUT}')}). Grounding template ${code('GROUNDING_QUERY')} that asks for the hiring guideline of ${code('{ISLM_OrgType}')}. Save.`, go: F69,
         ok: () => { const t = id => tpl('ZDEMO_INTS_GROUNDING', 'ZDEMO_INTM_GROUNDING', id) || {}; return /\{ISLM_UserInput\}/i.test(t('USERPROMPT').text || '') && /\{ISLM_GROUNDING_OUTPUT\}/i.test(t('SYSTEMPROMPT').text || '') && t('GROUNDING_QUERY').kind === 'grounding' && /\{ISLM_OrgType\}/i.test(t('GROUNDING_QUERY').text || ''); } },
