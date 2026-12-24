@@ -84,6 +84,7 @@
   F.orderNo = t => (String(t || '').match(/\b(?:sales order|order|bestellung|purchase order|PO)\s*(?:number|no\.?|nr\.?)?\s*(?:is\s+|ist\s+)?[#:]?\s*([A-Z]{0,4}-?\d{4,10})\b/i) || [])[1];
   // a reply to a colleague: "Hi Omar, … Could you please reset the password …? Thanks, Priya"
   F.mateReply = raw => {
+    const back = F.mailBack ? F.mailBack(raw) : ''; if (back) return back;
     const at = String(raw || '').search(/(?:^|\n|:\s*|["“])\s*(?:hi|hello|hey|good (?:morning|afternoon)|dear)\s+\p{Lu}[\p{Ll}'’-]+\s*,/iu); if (at < 0) return ''; const mail = raw.slice(at).replace(/^[\s:"“]+|[\s"”]+$/g, ''); if (/\b(?:refund|parcel|package|my order|order (?:number|no)|deliver\w*|money back|customer number|invoice|warranty)\b/i.test(mail)) return '';
     const to = /^\S+(?:\s(?:morning|afternoon))?\s+(\p{Lu}[\p{Ll}'’-]+)\s*,\s*/iu.exec(mail); const end = /(?:^|[\n.!?])\s*(?:(?:kind|best|warm|many)(?:est)? (?:regards|wishes|greetings|thanks)|regards|cheers|thanks(?: a lot| in advance)?|thank you(?: in advance)?|best|see you)\s*[,!.]?\s*\n?\s*(\p{Lu}[\p{Ll}'’-]+)(?:\s+\p{Lu}[\p{L}'’-]+)?\s*$/iu.exec(mail); if (!to || !end || /^(?:Team|All|Support|Everybody|Everyone|Sir|Madam|Customer)$/.test(to[1])) return '';
     const body = mail.slice(to[0].length, end.index + 1).trim(); const ss = F.sentencesOf(body); const swap = x => x.replace(/\b(?:me|us|my|our|mine|ours|I|we)\b/g, w => ({ me: 'you', us: 'you', my: 'your', our: 'your', mine: 'yours', ours: 'yours', I: 'you', we: 'you' }[w])); const will = [], open = [];

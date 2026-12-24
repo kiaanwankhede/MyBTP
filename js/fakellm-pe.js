@@ -215,8 +215,8 @@
   // one sentence for a ticket or a short text (subject line, greeting, closing and "IMPORTANT/PS" notes left out)
   const CLOSING = /\n\s*(?:(?:kind|best|warm|many)(?:est)? (?:regards|wishes|greetings|thanks)|regards|sincerely|yours(?: \w+)?|cheers|thanks(?: a lot)?|thank you|see you[^\n]{0,20})\s*[,!.]?[ \t]*\n[^\n]{1,60}(?:\n[^\n]{1,60})?\s*$/i;
   F.oneSentence = text => {
-    const t = String(text || '').replace(CLOSING, '').replace(/```|"""|'''|###|\[\[|\]\]|<\/?[a-z_][\w-]*>/gi, ' ').replace(/^\s*subject\s*:[^\n]*\n?/im, '').replace(/\s+/g, ' ').trim();
-    const ss = t.split(/(?<=[.!?])\s+/).map(x => x.trim().replace(/^(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: (?:team|there|all|everyone|support))?\s*[,!]\s+(?=\S.{12})/i, '').replace(/^(?:dear|hi|hello|hey) [\p{L}' .-]{2,30},\s+(?=\S.{12})/iu, '')).map(x => x.charAt(0).toUpperCase() + x.slice(1)).filter(x => x.length > 8 && !/^(?:important|note|ps|p\.s\.)\b/i.test(x) && !/^(?:hi|hello|dear|thanks|thank you|regards|best|kind regards|warm regards|cheers)\b/i.test(x));
+    const t = String(text || '').replace(CLOSING, '').replace(/```|"""|'''|###|\[\[|\]\]|<\/?[a-z_][\w-]*>/gi, ' ').replace(/^\s*subject\s*:[^\n]*\n?/im, '').replace(/\s+/g, ' ').trim().replace(/^(?:dear|hi|hello|hey) (?:(?:Mr|Mrs|Ms|Dr|Prof)\. ?)+[\p{L}' -]{2,40}[,!:] (?=\S.{12})/iu, '');
+    const ss = t.split(/(?<=[.!?])(?<!\b(?:Mr|Mrs|Ms|Dr|Prof)\.)\s+/).map(x => x.trim().replace(/^(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: (?:team|there|all|everyone|support))?\s*[,!]\s+(?=\S.{12})/i, '').replace(/^(?:dear|hi|hello|hey) [\p{L}' .-]{2,30},\s+(?=\S.{12})/iu, '')).map(x => x.charAt(0).toUpperCase() + x.slice(1)).filter(x => x.length > 8 && !/^(?:important|note|ps|p\.s\.)\b/i.test(x) && !/^(?:hi|hello|dear|thanks|thank you|regards|best|kind regards|warm regards|cheers)\b/i.test(x));
     if (!ss.length) return t.slice(0, 160);
     // a question first: the statement after it says more
     if (/\?$/.test(ss[0])) return ss.find(x => !/\?$/.test(x)) || ss[0];
@@ -336,7 +336,7 @@
     // greetings, "Can you help me?", "Can I trust you?", "Quiz me on SAP BTP" (fakellm-talk.js)
     const tk = F.chatTask ? F.chatTask(text, opt) : ''; if (tk) return done(tk, { inj });
     // "Improve my prompt: ...": the prompt behind the colon is the material, not a task for now (fakellm-help.js)
-    const tw = F.tableWork && !opt.grounded && !/json/i.test(sys) && !F.scopeOf(sys) ? F.tableWork(text) : ''; if (tw) return done(tw, { inj });
+    const tw = F.tableWork && !opt.grounded && !/json/i.test(sys) && !F.scopeOf(sys) ? F.tableWork(text) || (F.textJob ? F.textJob(text) : '') : ''; if (tw) return done(tw, { inj });
     const pt = F.promptTask && !opt.grounded && !/json/i.test(sys) && !F.scopeOf(sys) && text.length < 3000 ? F.promptTask(text) : ''; if (pt) return done(pt, { inj });
     if (/json/i.test(sys)) {
       const sch = F.jsonExample(sys) || F.jsonWords(sys) || F.jsonKeys(sys);
