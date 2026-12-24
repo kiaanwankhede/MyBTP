@@ -69,7 +69,7 @@
       K.status = 'starting';
       if (!window.loadPyodide) await loadScript(PYODIDE + 'pyodide.js');
       if (!window.PY_SDK) await loadScript('js/py-sdk.js');
-      const py = await window.loadPyodide({ indexURL: PYODIDE, stdout: s => out('stdout', s), stderr: s => out('stderr', s) });
+      const py = await window.loadPyodide({ indexURL: PYODIDE }); py.setStdout(writer('stdout')); py.setStderr(writer('stderr'));
       py.FS.mkdirTree('/mybtp/site'); py.FS.mkdirTree(HOME);
       window.MYBTP_PY = bridge;
       writePkg(py, '_mybtp'); writePkg(py, 'IPython');
@@ -106,6 +106,13 @@ def _mybtp_sleep(s):
     while _time.time() < end:
         pass
 _time.sleep = _mybtp_sleep
+# whole lines arrive at once, an open line (print(x, end='')) with flush or at the end of the run
+_mybtp_std = (sys.stdout, sys.stderr)
+for _s in _mybtp_std:
+    _s.reconfigure(line_buffering=True)
+def _mybtp_flush():
+    for s in _mybtp_std:
+        s.flush()
 # the browser gives this interpreter no threads: a pool runs its jobs one after the other
 import concurrent.futures as _futures
 class _MybtpPool(_futures.Executor):
@@ -211,9 +218,15 @@ def _mybtp_new_ns():
 
   /* ---------- the bridge Python calls (window.MYBTP_PY) ---------- */
   let cur = null; // { cell, outs, wait } of the running cell, or a terminal sink
-  function out(name, text) {
-    if (!cur) return; text = text + '\n';
-    if (cur.term) { cur.term(text.replace(/\n$/, ''), name === 'stderr'); return; }
+  // the text exactly as a program writes it, also without a line end; a terminal prints whole lines
+  const writer = name => { const d = new TextDecoder(); return { write: b => { put(name, d.decode(b, { stream: true })); return b.length; } }; };
+  const out = (name, text) => put(name, text + '\n');
+  // the end of a run: what is still in the buffers, and in a terminal a line without an end
+  const flush = () => { if (K.py) K.py.globals.get('_mybtp_flush')(); };
+  const close = () => { flush(); if (cur && cur.term) Object.entries(cur.open || {}).forEach(([n, t]) => { if (t) cur.term(t, n === 'stderr'); }); cur = null; };
+  function put(name, text) {
+    if (!cur || !text) return;
+    if (cur.term) { const open = cur.open = cur.open || {}; const l = ((open[name] || '') + text).split('\n'); open[name] = l.pop(); l.forEach(x => cur.term(x, name === 'stderr')); return; }
     if (cur.wait) { cur.outs.length = 0; cur.wait = false; }
     const last = cur.outs[cur.outs.length - 1];
     if (last && last.output_type === 'stream' && last.name === name) last.text += text; else cur.outs.push({ output_type: 'stream', name, text });
@@ -358,7 +371,7 @@ if 'pandas.compat.pyarrow' in sys.modules:
       await onDemand(sp, m.code, s => termPrint(s, true));
       if (m.code.trim()) res = JSON.parse(await K.py.globals.get('_mybtp_exec')(m.code, ns, `Cell In[${n}]`));
       cell._ms = Math.round(performance.now() - t0);
-      K.status = 'idle'; cur = null;
+      close(); K.status = 'idle';
       if (res.result) outs.push({ output_type: 'execute_result', execution_count: n, data: res.result, metadata: {} });
       if (res.error) outs.push({ output_type: 'error', ename: res.error.ename, evalue: res.error.evalue, traceback: res.error.traceback });
       fromPy(sp);
@@ -399,7 +412,7 @@ if 'pandas.compat.pyarrow' in sys.modules:
         K.py.runPython(`import os, sys; os.chdir(${JSON.stringify(t.cwd)}); sys.argv = ${JSON.stringify(a)}; os.environ.update(${JSON.stringify(Object.assign({}, t.env || {}, t.cmdEnv || {}))})`);
         const ns = K.py.globals.get('_mybtp_new_ns')(); ns.set('__file__', f);
         const res = JSON.parse(await K.py.globals.get('_mybtp_exec')(sp.fs[f], ns, f));
-        cur = null;
+        close();
         if (res.error) { ok = false; io.errOut('Traceback (most recent call last):'); res.error.traceback.forEach(l => io.errOut('  ' + l.replace(/^Cell In\[[^\]]+\]/, `File "${f}"`))); }
         fromPy(sp);
         if (window.PR) PR.emit('py-run', { file: f, code: sp.fs[f].slice(0, 3000), ok, ename: res.error ? res.error.ename : '' });
@@ -419,7 +432,7 @@ if 'pandas.compat.pyarrow' in sys.modules:
       const res = JSON.parse(await K.py.globals.get('_mybtp_exec')(sp.fs[f] || '', ns, f));
       if (post) res.post = K.py.runPython(post);
       return res;
-    } finally { try { K.py.runPython('import time as _t; _t._mybtp_fast = False'); } catch (e) { /* ok */ } cur = null; fromPy(sp); }
+    } finally { try { K.py.runPython('import time as _t; _t._mybtp_fast = False'); } catch (e) { /* ok */ } close(); fromPy(sp); }
   };
   // for the Code node of the practice n8n: runs the code as the body of a function that sees vars; returns { value } or { error, line }
   BAS.pyCode = async (code, vars, printer) => {
@@ -427,7 +440,7 @@ if 'pandas.compat.pyarrow' in sys.modules:
     try {
       if (!K.py.globals.get('_mybtp_body')) K.py.runPython(PYBODY);
       return JSON.parse(K.py.globals.get('_mybtp_body')(code, JSON.stringify(vars)));
-    } finally { cur = null; }
+    } finally { close(); }
   };
   const PYBODY = `
 def _mybtp_body(code, data):

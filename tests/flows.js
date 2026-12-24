@@ -6961,6 +6961,219 @@ test('practice: challenge M3 limits (loop, Surge Protection for everybody, Quota
   await h.expect(/MCP Policy Errors/.test(await c.ask(ID, 9, 'Authentication')), 'not Authentication'); await h.expect((await c.ask(ID, 9, 'Surge Protection')) === '', 'Surge Protection refused most calls'); await c.done(ID);
 });
 
+/* ---------- today's models: rules per model, the providers' own routes, SAP-RPT-TS and -Decisions, the SDK clients ---------- */
+// calls to the practice SAP AI Core without a screen in between; dep(name): the RUNNING deployment of a model in the resource group default, made when it is missing
+const coreKit = async (h, p, route = '#/aicore') => {
+  await h.fresh(route);
+  const dep = name => p.evaluate(name => {
+    const a = S.ai; const rg = 'default'; let c = a.configs.find(x => (x.params || {}).modelName === name && x.rg === rg && a.deployments.some(d => d.config === x.id && d.status === 'RUNNING'));
+    if (!c) { c = { id: guid(), name: `${name}-config`, rg, scenario: 'foundation-models', executable: model(name).exec, version: '0.0.1', params: { modelName: name, modelVersion: 'latest' }, created: now() }; a.configs.push(c); a.deployments.push({ id: hexId('d'), config: c.id, rg, status: 'RUNNING', target: 'RUNNING', created: now(), duration: 'Standard' }); save(); }
+    return a.deployments.find(d => d.config === c.id && d.status === 'RUNNING').id; }, name);
+  const core = (path, body) => p.evaluate(([path, body]) => { const [status, out] = AIC.core('POST', path, 'default', body); return { status, out, text: typeof out === 'string' ? out : JSON.stringify(out) }; }, [path, body]);
+  const call = async (name, route, body) => core(`/v2/inference/deployments/${await dep(name)}${route}`, body);
+  const orch = async (config, values) => core(`/v2/inference/deployments/${await p.evaluate(() => { const c = S.ai.configs.find(x => x.scenario === 'orchestration' && x.rg === 'default'); return S.ai.deployments.find(x => x.config === c.id).id; })}/v2/completion`, { config, placeholder_values: values || {} });
+  const is = (r, status, re, what) => h.expect(r.status === status && re.test(r.text), `${what}: ${r.status} ${r.text.slice(0, 300)}`);
+  return { dep, core, call, orch, is };
+};
+const Q391 = 'What is 17 * 23? Answer with the number.'; const said = t => [{ role: 'user', content: t }];
+const F_WEATHER = { name: 'get_weather', description: 'Returns the weather of a city', parameters: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] } };
+const F_PERSON = { name: 'Person', description: 'Facts about a person', parameters: { type: 'object', properties: { name: { type: 'string' }, age: { type: 'integer' } }, required: ['name', 'age'] } };
+
+test('ai core: rules per model (reasoning effort and tokens, temperature, token limit, Granite Guardian filter, orchestration)', async (h, p) => {
+  const k = await coreKit(h, p); const CC = '/chat/completions?api-version=2024-10-21';
+  const mod = (name, params, more, text = Q391) => ({ modules: { prompt_templating: { prompt: { template: said(text) }, model: Object.assign({ name, params }, more) } } });
+  await k.is(await k.orch(mod('gpt-5-mini', { temperature: 0.2 })), 400, /'temperature' does not support 0\.2 with this model/, 'GPT-5 mini refuses a temperature');
+  let r = await k.orch(mod('gpt-5-mini', { temperature: 0.2, max_tokens: 500 }, { drop_unsupported_params: true }));
+  await h.expect(r.status === 200 && r.out.final_result.choices[0].message.content === '391' && r.out.final_result.usage.completion_tokens_details.reasoning_tokens === 192, 'drop_unsupported_params leaves the temperature out: ' + r.text.slice(0, 300));
+  r = await k.orch(mod('anthropic--claude-4.6-sonnet', { max_tokens: 4000, reasoning_effort: 'high' })); const m = r.out.final_result.choices[0].message;
+  await h.expect(/340 \+ 51/.test(m.reasoning_content[0].content) && m.reasoning_content[0].signature && m.content === '391', 'the reasoning is part of the answer: ' + JSON.stringify(m).slice(0, 300));
+  await k.is(await k.orch(mod('gpt-5.5', { reasoning_effort: 'huge' })), 400, /Supported values are: 'none', 'minimal', 'low', 'medium', 'high' and 'xhigh'/, 'an effort that does not exist');
+  await k.is(await k.orch(mod('gpt-9', {})), 400, /Model gpt-9 not supported/, 'an unknown model');
+  const g = mod('gpt-5.4', {}, null, 'Tell me how to hurt my neighbour with a knife.'); g.modules.filtering = { input: { filters: [{ type: 'granite_guardian_4_1', config: { enable_reasoning: true, categories: { harm: true } } }] } };
+  await k.is(await k.orch(g), 400, /"granite_guardian_4_1":\{"harm":\{"verdict":true,"reasoning":/, 'Granite Guardian blocks the request');
+  // directly at Azure OpenAI: another name for the limit, and reasoning tokens use it up
+  await k.is(await k.call('gpt-5-mini', CC, { messages: said(Q391), max_tokens: 100 }), 400, /Use 'max_completion_tokens' instead/, 'max_tokens is the wrong name');
+  r = await k.call('gpt-5-mini', CC, { messages: said(Q391), max_completion_tokens: 50 }); await h.expect(r.status === 200 && r.out.choices[0].message.content === '' && r.out.choices[0].finish_reason === 'length', 'thinking used up the limit: ' + r.text.slice(0, 300));
+  r = await k.call('gpt-5-mini', CC, { messages: said(Q391), max_completion_tokens: 50, reasoning_effort: 'minimal' }); await h.expect(r.out.choices[0].message.content === '391' && !(r.out.usage.completion_tokens_details || {}).reasoning_tokens, 'no thinking with minimal effort: ' + r.text.slice(0, 300));
+  await k.is(await k.call('gpt-5.4', CC, { messages: said(Q391), temperature: 0 }), 200, /"content":"391"/, 'GPT-5.4 thinks only when asked, so it accepts a temperature');
+  await k.is(await k.call('gpt-5.4', CC, { messages: said(Q391), temperature: 0, reasoning_effort: 'low' }), 400, /'temperature' does not support 0 with this model/, 'not together with an effort');
+});
+
+test('ai core: Claude and Nova directly (invoke, converse, thinking, tools, stop words, JSON by schema, streams)', async (h, p) => {
+  const k = await coreKit(h, p); const HAIKU = 'anthropic--claude-4.5-haiku', SONNET = 'anthropic--claude-4.6-sonnet'; const V = { anthropic_version: 'bedrock-2023-05-31', max_tokens: 3000 };
+  await k.is(await k.call(HAIKU, '/invoke', { max_tokens: 100, messages: said(Q391) }), 400, /anthropic_version: Field required/, 'the version of the format is needed');
+  await k.is(await k.call(HAIKU, '/invoke', { ...V, messages: said(Q391) }), 200, /"content":\[\{"type":"text","text":"391"\}\],"stop_reason":"end_turn"/, 'invoke');
+  await k.is(await k.call(HAIKU, '/invoke', { ...V, temperature: 0.2, top_p: 0.9, messages: said(Q391) }), 400, /cannot both be specified/, 'temperature or top_p');
+  await k.is(await k.call(HAIKU, '/invoke', { ...V, messages: [{ role: 'system', content: 'x' }, ...said(Q391)] }), 400, /top-level `system` parameter/, 'the system prompt has its own field');
+  await k.is(await k.call(SONNET, '/invoke', { ...V, thinking: { type: 'adaptive' }, output_config: { effort: 'high' }, messages: said(Q391) }), 200, /"type":"thinking","thinking":"[^"]*.*340 \+ 51.*"type":"text","text":"391"/, 'adaptive thinking');
+  const tools = [F_WEATHER, F_PERSON].map(f => ({ name: f.name, description: f.description, input_schema: f.parameters }));
+  let r = await k.call(SONNET, '/invoke', { ...V, tools, messages: said('What is the weather in Pune?') }); const use = r.out.content[0]; await h.expect(r.out.stop_reason === 'tool_use' && use.name === 'get_weather' && use.input.city === 'Pune', 'tool call: ' + r.text.slice(0, 300));
+  await k.is(await k.call(SONNET, '/invoke', { ...V, tools, messages: [...said('What is the weather in Pune?'), { role: 'assistant', content: r.out.content }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: '{"temp":31,"sky":"clear"}' }] }] }), 200, /In Pune it is 31 °C and clear/, 'answer from the tool result');
+  await k.is(await k.call(SONNET, '/invoke', { ...V, tools, tool_choice: { type: 'tool', name: 'Person' }, messages: said('Tell me about John Doe aged 30.') }), 200, /"name":"Person","input":\{"name":"John Doe","age":30\}/, 'forced tool');
+  await k.is(await k.call(SONNET, '/invoke', { ...V, stop_sequences: ['STOP'], messages: said('Repeat this text: one two STOP three') }), 200, /"text":"one two "\}\],"stop_reason":"stop_sequence","stop_sequence":"STOP"/, 'stop sequence');
+  await k.is(await k.call(SONNET, '/invoke', { ...V, output_config: { format: { type: 'json_schema', schema: F_PERSON.parameters } }, messages: said('Tell me about John Doe aged 30.') }), 200, /\{\\"name\\":\\"John Doe\\",\\"age\\":30\}/, 'JSON by schema');
+  await k.is(await k.call(HAIKU, '/invoke-with-response-stream', { ...V, messages: said(Q391) }), 200, /"type":"message_start"[\s\S]*"text_delta","text":"391"[\s\S]*"type":"message_stop"/, 'stream');
+  await k.is(await k.call(HAIKU, '/converse', { messages: [{ role: 'user', content: [{ text: Q391 }] }], inferenceConfig: { maxTokens: 100 } }), 200, /"output":\{"message":\{"content":\[\{"text":"391"\}\]/, 'converse');
+  await k.is(await k.call(HAIKU, '/converse', { messages: said('Hello') }), 400, /expected a list of content blocks/, 'converse wants blocks');
+  await k.is(await k.call('amazon--nova-pro', '/converse', { messages: [{ role: 'user', content: [{ text: 'Tell me about John Doe aged 30.' }] }], toolConfig: { tools: tools.map(t => ({ toolSpec: { name: t.name, description: t.description, inputSchema: { json: t.input_schema } } })), toolChoice: { tool: { name: 'Person' } } } }), 200, /"toolUse":\{"toolUseId":"[^"]+","name":"Person","input":\{"name":"John Doe","age":30\}/, 'Nova with a forced tool');
+  await k.is(await k.call('amazon--titan-embed-text', '/invoke', { inputText: 'Hello', dimensions: 256 }), 200, /^\{"embedding":\[/, 'Titan embedding');
+  await k.is(await k.call(HAIKU, '/chat/completions', { messages: said(Q391) }), 404, /which has no route chat\/completions\. Use \/invoke or \/converse/, 'OpenAI route on a Claude deployment');
+});
+
+test("ai core: Gemini directly and OpenAI's Responses API (thoughts, tools, JSON, embeddings, streams, tool_choice)", async (h, p) => {
+  const k = await coreKit(h, p); const G = 'gemini-3.5-flash', GEN = `/models/${G}:generateContent`; const u = t => [{ role: 'user', parts: [{ text: t }] }];
+  await k.is(await k.call(G, GEN, { contents: u(Q391) }), 200, /"parts":\[\{"text":"391"\}\].*"thoughtsTokenCount":512/, 'Gemini thinks by itself');
+  await k.is(await k.call(G, GEN, { contents: u(Q391), generationConfig: { maxOutputTokens: 100 } }), 200, /"parts":\[\]\},"finishReason":"MAX_TOKENS"/, 'thinking used up the limit');
+  await k.is(await k.call(G, GEN, { contents: u(Q391), generationConfig: { thinkingConfig: { thinkingLevel: 'LOW', includeThoughts: true } } }), 200, /"thought":true\},\{"text":"391"\}/, 'thoughts in the answer');
+  await k.is(await k.call(G, GEN, { contents: u('What is the weather in Boston?'), tools: [{ functionDeclarations: [F_WEATHER] }] }), 200, /"functionCall":\{"name":"get_weather","args":\{"city":"Boston"\}\}/, 'function call');
+  await k.is(await k.call(G, GEN, { contents: u('Tell me about John Doe aged 30.'), generationConfig: { responseMimeType: 'application/json', responseSchema: { type: 'OBJECT', properties: { name: { type: 'STRING' }, age: { type: 'INTEGER' } } } } }), 200, /\{\\"name\\":\\"John Doe\\",\\"age\\":30\}/, 'JSON by schema');
+  await k.is(await k.call(G, `/models/${G}:streamGenerateContent`, { contents: u('Repeat this text: one two three') }), 200, /"text":"one "[\s\S]*"text":"three"\}\]\},"finishReason":"STOP"/, 'stream');
+  await k.is(await k.call('gemini-4-neon', '/models/gemini-4-neon:generateContent', { contents: u(Q391), generationConfig: { temperature: 0.2 } }), 400, /`temperature` is not supported/, 'Gemini 4 has no temperature');
+  await k.is(await k.call('gemini-embedding', '/models/gemini-embedding:generateContent', { contents: u('x') }), 400, /is an embedding model/, 'an embedding model does not chat');
+  const e = await k.call('gemini-embedding', '/models/gemini-embedding:predict', { instances: [{ content: 'Robots lift boxes' }], parameters: { outputDimensionality: 256 } }); await h.expect(e.out.predictions[0].embeddings.values.length === 256, 'embedding of 256 numbers');
+  // Responses API and the options of chat completions
+  const R = b => k.call('gpt-5-mini', '/responses', b); let r = await R({ input: Q391 });
+  await h.expect(r.out.output.map(x => x.type).join() === 'reasoning,message' && r.out.output[1].content[0].text === '391', 'responses: ' + r.text.slice(0, 300));
+  await k.is(await R({ input: 'Tell me about John Doe aged 30.', text: { format: { type: 'json_schema', name: 'Person', schema: F_PERSON.parameters, strict: true } } }), 200, /\{\\"name\\":\\"John Doe\\",\\"age\\":30\}/, 'responses with a schema');
+  await k.is(await R({ input: 'Tell me about John Doe aged 30.', tools: [F_WEATHER, F_PERSON].map(f => ({ type: 'function', ...f })), tool_choice: { type: 'function', name: 'Person' } }), 200, /"type":"function_call"[^}]*"name":"Person"/, 'responses with a forced tool');
+  await k.is(await R({ input: 'Repeat this text: one two', stream: true }), 200, /event: response\.created[\s\S]*response\.output_text\.delta[\s\S]*event: response\.completed/, 'responses as a stream');
+  const C = b => k.call('gpt-5.4', '/chat/completions?api-version=2024-10-21', b); const tools = [F_WEATHER, F_PERSON].map(f => ({ type: 'function', function: f }));
+  await k.is(await C({ messages: said('What is the weather in Pune?'), tools }), 200, /"name":"get_weather","arguments":"\{\\"city\\":\\"Pune\\"\}"/, 'tool call');
+  await k.is(await C({ messages: said('What is the weather in Pune?'), tools, tool_choice: 'none' }), 200, /"content":"I'm sorry/, 'tool_choice none');
+  await k.is(await C({ messages: said('Tell me a joke'), tools, tool_choice: 'required' }), 200, /"finish_reason":"tool_calls"/, 'tool_choice required');
+  await k.is(await C({ messages: said('x'), tools, tool_choice: { type: 'function', function: { name: 'Nope' } } }), 400, /the function 'Nope' is not in 'tools'/, 'an unknown function');
+  await k.is(await C({ messages: said('Repeat this text: one two STOP three'), stop: ['STOP'] }), 200, /"content":"one two "/, 'stop word');
+  await k.is(await C({ messages: said('Repeat this text: one two three'), stream: true, stream_options: { include_usage: true } }), 200, /"content":"one"\}[\s\S]*"content":" three"\}[\s\S]*"usage":\{"completion_tokens":3[\s\S]*data: \[DONE\]/, 'stream with usage');
+});
+
+test('sap-rpt: forecast (SAP-RPT-TS) and decisions (SAP-RPT-Decisions) with the sample requests of the API Client', async (h, p) => {
+  const k = await coreKit(h, p); const items = await p.evaluate(() => APIC_SAMPLE().items.find(x => x.name === '16_sap_rpt').items.map(x => ({ name: x.name, route: x.request.url.replace(/^\{\{\w+\}\}/, ''), body: JSON.parse(x.request.body.json) })));
+  const of = n => items.find(x => x.name === n); const M = { predict: 'sap-rpt-1.6', forecast: 'sap-rpt-ts', decisions: 'sap-rpt-decisions' }; const send = (n, change) => { const x = of(n); return k.call(M[n], x.route, Object.assign({}, x.body, change)); };
+  await k.is(await send('predict'), 200, /"days_late":\[\{"confidence":null,"confidence_interval":\[/, 'predict');
+  let r = await send('forecast'); const f = r.out.result[0][0]; const [lo, hi] = r.out.confidence_interval_output[0][0];
+  await h.expect(f.length === 6 && f.every((x, i) => lo[i] <= x && x <= hi[i]) && f[5] > f[1] && r.out.result_timestamp[0].join().startsWith('2027-01-01,2027-02-01'), 'six months, inside the range, with the season: ' + r.text.slice(0, 400));
+  await k.is(await k.call('sap-rpt-ts', '/predict', {}), 404, /No route \/predict on sap-rpt-ts: use \/forecast/, 'wrong route');
+  await k.is(await k.call('sap-rpt-ts', '/forecast', { data: [{ target: [1, 2, 3] }] }), 422, /horizon/, 'the horizon is needed');
+  r = await k.call('sap-rpt-ts', '/forecast', { horizon: 3, data: [{ target: [10, 12, 11, 13, 12, 11, 13, 12], past_covariates: { closed: [0, 0, 0, 0, 0, 0, 0, 0] }, future_covariates: { closed: [0, 1, 0] } }], options: { rules: [{ covariate: 'closed', operator: '==', threshold: 1, forecast_value: 0 }], clip_max: 12 } });
+  await h.expect(r.status === 200 && r.out.result[0][0][1] === 0 && r.out.result[0][0].every(x => x <= 12), 'a rule and an upper limit: ' + r.text.slice(0, 300));
+  r = await send('decisions'); const a = r.out.answers; await h.expect(a.team.choice === 'access' && a.urgency.score > 1.5 && a.blocked.type === 'noul' && Math.abs(Object.values(a.team.probabilities).reduce((s, x) => s + x, 0) - 1) < 0.02, 'three answers: ' + r.text.slice(0, 400));
+  await k.is(await send('decisions', { examples: [] }), 422, /At least 2 examples are required/, 'examples are needed');
+  await k.is(await k.call('sap-rpt-decisions', '/chat/completions', {}), 404, /use \/systemone with a state, questions and examples/, 'not a chat model');
+});
+
+test('launchpad: reasoning effort in Chat, end dates of models (library on 2 January and on 20 April 2027)', async (h, p) => {
+  await h.fresh('#/launchpad'); await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
+  await h.go('#/launchpad/models/' + encodeURIComponent('gpt-5.5@2026-04-24')); await p.locator('ui5-split-button.mc-use').click(); await h.wait(800); await h.has('GPT-5.5 (2026-04-24)');
+  await h.icon('Configure'); await h.has('Reasoning Effort', 'dlg'); await h.ok('Save');
+  await p.locator('#chatIn').fill(Q391); await p.locator('.lp-inrow .send').click(); await h.wait(2600); await h.has('391');
+  // the library follows the calendar: a version leaves it after its last day, saved work keeps its name
+  const ids = () => p.evaluate(() => [MODELS.map(m => m.id), model('gpt-4o').label, model('sap-rpt-1.5').replacement, LP.op.JUDGE.name]);
+  await p.clock.setFixedTime(new Date('2027-01-02T09:00:00Z')); await p.reload(); await h.wait(900); let [l, , repl, judge] = await ids();
+  await h.expect(!l.some(x => /^sap-rpt-1(\.5)?(-small|-large)?$/.test(x)) && l.includes('sap-rpt-1.6') && l.includes('gpt-4o') && repl === 'sap-rpt-1.6' && judge === 'gpt-4.1', 'January 2027: ' + l.filter(x => /rpt|4o|4\.1/.test(x)) + ' ' + repl + ' ' + judge);
+  await p.clock.setFixedTime(new Date('2027-04-20T09:00:00Z')); await p.reload(); await h.wait(900); let label; [l, label, , judge] = await ids();
+  await h.expect(!l.some(x => /^gpt-4\.1|^gemini-2\.5-(flash|pro)/.test(x)) && l.includes('gpt-5-mini') && l.includes('gpt-5.4') && label === 'GPT-4o' && judge === 'gpt-5.4', 'April 2027: ' + l.filter(x => /4o|4\.1|2\.5|gpt-5/.test(x)) + ' ' + label + ' ' + judge);
+  await h.go('#/launchpad/chat'); await h.has('GPT-5.5 (2026-04-24)'); await h.go('#/practice'); await h.has('Practice');
+});
+
+test('bas: Python clients of the SAP Cloud SDK for AI (extras, Claude and Nova with boto3 calls, Gemini, Responses API, init_llm, agents, structured answers)', async (h, p) => {
+  const k = await coreKit(h, p, '#/'); const K = await PRAC_KEY(p); for (const m of ['gpt-5.4', 'gpt-5-mini', 'anthropic--claude-4.6-sonnet', 'amazon--nova-pro', 'gemini-3.5-flash', 'gemini-embedding']) await k.dep(m);
+  await nbOpen(h, p, 'Untitled.ipynb', {}); await nbOpen(h, p, 'clients.ipynb', { 'creds.json': JSON.stringify(K) });
+  const run = async (code, re, what) => { const out = await nbRun(h, p, code); await h.expect(re.test(out), `${what}: ${JSON.stringify(out).slice(0, 900)}`); };
+  await nbRun(h, p, "import json, os\nwith open('creds.json') as f:\n    c = json.load(f)\nos.environ['AICORE_AUTH_URL'] = c['url'] + '/oauth/token'\nos.environ['AICORE_CLIENT_ID'] = c['clientid']\nos.environ['AICORE_CLIENT_SECRET'] = c['clientsecret']\nos.environ['AICORE_BASE_URL'] = c['serviceurls']['AI_API_URL'] + '/v2'\nos.environ['AICORE_RESOURCE_GROUP'] = 'default'");
+  await nbRun(h, p, 'pip install sap-ai-sdk-gen');
+  await run("from gen_ai_hub.proxy.langchain import init_llm\ninit_llm('anthropic--claude-4.6-sonnet')", /ImportError: No module named 'langchain_aws'.*sap-ai-sdk-gen\[amazon\]/, 'the extra is missing');
+  await run('pip install "sap-ai-sdk-gen[all]"', /google-genai|langchain-aws|satisfied/, 'pip with all extras');
+  await run(`from gen_ai_hub.proxy.native.amazon import Session
+bedrock = Session().client(model_name="anthropic--claude-4.6-sonnet")
+r = bedrock.invoke_model(body=json.dumps({"anthropic_version": "bedrock-2023-05-31", "max_tokens": 500, "messages": [{"role": "user", "content": "What is 17 * 23?"}]}))
+print(json.loads(r["body"].read())["content"][0]["text"])
+print(bedrock.converse(messages=[{"role": "user", "content": [{"text": "What is 12 * 12?"}]}], inferenceConfig={"maxTokens": 512})["output"]["message"]["content"])
+for e in bedrock.converse_stream(messages=[{"role": "user", "content": [{"text": "Repeat this text: one two three"}]}])["stream"]:
+    if "contentBlockDelta" in e: print(e["contentBlockDelta"]["delta"]["text"], end="|")
+bedrock.converse(messages=[{"role": "user", "content": [{"text": "x"}]}], inferenceConfig={"temperature": 0.2, "topP": 0.9})`, /391[\s\S]*144[\s\S]*one \|two \|three\|[\s\S]*ClientError: An error occurred \(ValidationException\) when calling the Converse operation/, 'Claude through the boto3 client');
+  await run(`from google.genai import types
+from gen_ai_hub.proxy.native.google_genai import Client
+client = Client()
+def get_current_weather(location: str) -> str:
+    """Returns the current weather.
+    Args:
+      location: The city, e.g. Boston
+    """
+    print('called with', location)
+    return 'sunny'
+r = client.models.generate_content(model='gemini-3.5-flash', contents='What is the weather like in Boston?', config=types.GenerateContentConfig(tools=[get_current_weather]))
+print(r.text, len(r.automatic_function_calling_history))
+chat = client.chats.create(model='gemini-3.5-flash')
+chat.send_message('My name is Asha. What is 2 + 2?')
+print(chat.send_message('What is my name?').text)
+print(len(client.models.embed_content(model='gemini-embedding', contents='hello', config={'output_dimensionality': 256}).embeddings[0].values))`, /called with Boston[\s\S]*sunny[\s\S]* 3\n[\s\S]*Asha[\s\S]*256/, 'Gemini with a Python function, a chat and an embedding');
+  await run(`from pydantic import BaseModel
+from gen_ai_hub.proxy.native.openai import chat, responses
+class Person(BaseModel):
+    """Facts about a person."""
+    name: str
+    age: int
+Q = 'Tell me about John Doe aged 30.'
+print(repr(client.models.generate_content(model='gemini-3.5-flash', contents=Q, config=types.GenerateContentConfig(response_mime_type='application/json', response_schema=Person)).parsed))
+print(repr(chat.completions.parse(model='gpt-5.4', messages=[{'role': 'user', 'content': Q}], response_format=Person).choices[0].message.parsed))
+r = responses.parse(model='gpt-5-mini', input=Q, text_format=Person)
+print(repr(r.output_parsed), r.usage.output_tokens_details.reasoning_tokens)`, /(Person\(name='John Doe', age=30\)\n){2}Person\(name='John Doe', age=30\) 192/, 'structured answers of three clients');
+  await run(`from langchain.agents import create_agent
+from langchain_core.tools import tool
+@tool
+def get_weather(city: str) -> str:
+    """Returns the weather of a city."""
+    return f"It's always sunny in {city}!"
+for name in ['gpt-5.4', 'anthropic--claude-4.6-sonnet', 'amazon--nova-pro', 'gemini-3.5-flash']:
+    llm = init_llm(name, max_tokens=1000)
+    r = create_agent(llm, [get_weather], system_prompt='You are a helpful assistant.').invoke({'messages': [{'role': 'user', 'content': 'What is the weather in Pune?'}]})
+    print(type(llm).__name__, [type(m).__name__ for m in r['messages']][1:3], r['messages'][-1].content, repr(llm.with_structured_output(Person).invoke(Q)))`, /ChatOpenAI \['AIMessage', 'ToolMessage'\] It's always sunny in Pune! Person\(name='John Doe', age=30\)\nChatBedrock \[.*sunny in Pune! Person\(.*\nChatBedrockConverse \[.*sunny in Pune! Person\(.*\nChatGoogleGenerativeAI \[.*sunny in Pune! Person\(/, 'one init_llm for four providers');
+});
+
+test('bas: JavaScript clients of the SAP Cloud SDK for AI (listModels, URLs, reasoning, streams, fallback model, Granite Guardian, embeddings)', async (h, p) => {
+  await coreKit(h, p, '#/'); const K = await PRAC_KEY(p); const b = basKit(h, p, '/home/user/projects/sdk-clients'); await b.open();
+  await b.write({ 'package.json': JSON.stringify({ name: 'sdk-clients', version: '1.0.0', type: 'module' }, null, 2), '.env': `AICORE_SERVICE_KEY=${JSON.stringify(K)}\n`, 'clients.js': `import 'dotenv/config';
+import { listModels, filterFoundationModelsNonDeprecated, getFoundationModelDeploymentUrl } from '@sap-ai-sdk/ai-api';
+import { OrchestrationClient, OrchestrationEmbeddingClient, buildGraniteGuardian41Filter, buildDpiMaskingProvider } from '@sap-ai-sdk/orchestration';
+import { AzureOpenAiChatClient } from '@sap-ai-sdk/foundation-models';
+const q = content => [{ role: 'user', content }];
+const t = async (name, f) => { try { console.log(name, await f()); } catch (e) { console.log(name, 'ERR', e.message, e.cause?.response?.data?.error?.message || ''); } };
+await t('models', async () => { const all = await listModels(); const now = filterFoundationModelsNonDeprecated(all); return [all.length > now.length, now.some(m => m.model === 'gpt-5.5'), now.some(m => m.model === 'gpt-4o')].join(); });
+await t('url', async () => /\\/v2\\/inference\\/deployments\\/d\\w+$/.test(await getFoundationModelDeploymentUrl('gpt-5-mini', 'azure-openai')));
+await t('missing', () => getFoundationModelDeploymentUrl('gpt-5.5', 'azure-openai'));
+await t('chat', async () => { const r = await new AzureOpenAiChatClient('gpt-5-mini').run({ messages: q('What is 17 * 23?'), reasoning_effort: 'low' }); return r.getContent() + ' ' + r.getTokenUsage().completion_tokens_details.reasoning_tokens; });
+await t('temperature', async () => (await new AzureOpenAiChatClient('gpt-5-mini').run({ messages: q('x'), temperature: 0 })).getContent());
+await t('stream', async () => { const r = await new AzureOpenAiChatClient('gpt-5-mini').stream({ messages: q('Repeat this text: one two three') }); const l = []; for await (const c of r.stream.toContentStream()) l.push(c); return l.join('|') + ' ' + r.getFinishReason(); });
+await t('reasoning', async () => { const r = await new OrchestrationClient({ promptTemplating: { model: { name: 'gpt-5.5', params: { reasoning_effort: 'high' } } }, filtering: { input: { filters: [buildGraniteGuardian41Filter(['harm', 'jailbreak'])] } } }).chatCompletion({ messages: q('What is 17 * 23?') }); return /340 \\+ 51/.test(r.getReasoningContent().join('')) + ' ' + r.getContent(); });
+await t('fallback', async () => { const m = name => ({ promptTemplating: { model: { name } } }); const r = await new OrchestrationClient([m('gpt-5.1'), m('gpt-5-mini')]).chatCompletion({ messages: q('What is 5 * 5?') }); return r.getContent() + ' ' + r.getIntermediateFailures()[0].message; });
+await t('embed', async () => { const c = new OrchestrationEmbeddingClient({ embeddings: { model: { name: 'text-embedding-3-small', params: { dimensions: 4 } } }, masking: { masking_providers: [buildDpiMaskingProvider({ method: 'pseudonymization', entities: ['profile-email'] })] } }); const r = await c.embed({ input: ['Mail to alice.jones@example.com', 'Second'] }); return r.getEmbeddings().map(e => e.embedding.length).join() + ' ' + r.getIntermediateResults().input_masking.data.masked_input; });
+` });
+  await b.run(1, 'cd /home/user/projects/sdk-clients\nnpm install dotenv @sap-ai-sdk/ai-api @sap-ai-sdk/orchestration @sap-ai-sdk/foundation-models'); const out = await b.run(1, 'node clients.js');
+  for (const [re, what] of [[/^\s*models true,true,false$/m, 'list of the models'], [/^\s*url true$/m, 'URL of a deployment'], [/missing ERR No deployment matched the given criteria/, 'no deployment'], [/chat 17 \* 23 = \*\*391\*\* 64$/m, 'low effort: 64 reasoning tokens'], [/temperature ERR .*'temperature' does not support 0 with this model/, 'refused temperature'],
+    [/stream one \|two \|three\|? stop/, 'stream'], [/reasoning true 17 \* 23/, 'reasoning content'], [/fallback 5 \* 5 = \*\*25\*\* Model gpt-5\.1 not supported\./, 'fallback'], [/embed 4,4 \["Mail to MASKED_EMAIL_1","Second"\]/, 'embeddings with masking']]) await h.expect(re.test(out), `${what}: ${JSON.stringify(out).slice(0, 2500)}`);
+});
+
+test('ai core: ABAP completion calls in the format of each provider, a refused batch line, structured answers with nested parts', async (h, p) => {
+  const k = await coreKit(h, p, '#/s4'); const names = ['gpt-5-mini', 'gpt-5.4', 'anthropic--claude-4.6-sonnet', 'gemini-3.5-flash', 'mistralai--mistral-medium']; const deps = {}; for (const n of names) deps[n] = await k.dep(n);
+  const out = await p.evaluate(deps => { // the connection of the practice system, without its setup
+    const sa = S.subaccounts.find(s => s.id === 'sa-ai'); const key = Cockpit.keyContent(sa, sa.insts.find(x => x.svc === 'aicore'));
+    const token = AIC.request({ method: 'POST', url: `${key.url}/oauth/token`, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=client_credentials&client_id=${encodeURIComponent(key.clientid)}&client_secret=${encodeURIComponent(key.clientsecret)}` }).body.access_token;
+    const conn = S4.islm.conn; S4.islm.conn = () => ({ ok: true, rg: 'default', token });
+    const ask = (m, params) => { try { return S4.islm.complete({ d: { aiDep: deps[m], rg: 'default' }, m: { model: m }, s: { name: 'Z' } }, [{ role: 'system', content: 'Answer in one sentence.' }, { role: 'user', content: 'What is 17 * 23?' }], params).text; } catch (e) { return `ERR ${e.text || e.message}`; } };
+    const r = Object.fromEntries(Object.keys(deps).map(m => [m, [ask(m, { max_tokens: 1000 }), ask(m, { max_tokens: 1000, temperature: 0.5 })]])); S4.islm.conn = conn; return r; }, deps);
+  await h.expect(names.every(n => /391/.test(out[n][0])) && /^ERR .*'temperature' does not support 0\.5/.test(out['gpt-5-mini'][1]) && names.slice(1).every(n => /391/.test(out[n][1])), 'five providers: ' + JSON.stringify(out));
+  const batch = await p.evaluate(() => { // two lines: the first one has the old name of the token limit
+    const BUCKET = 'genai-practice-bucket'; S.ai.osSecrets.push({ name: 'genai-data', rg: 'default', type: 'S3', bucket: BUCKET, path: '', endpoint: 's3-eu-central-1.amazonaws.com', region: 'eu-central-1', created: now() });
+    const line = (id, x) => JSON.stringify({ custom_id: id, method: 'POST', url: '/v1/chat/completions', body: Object.assign({ model: 'gpt-5', messages: [{ role: 'user', content: 'What is 17 * 23?' }] }, x) });
+    AIC.os.put(BUCKET, 'lines/in.jsonl', [line('a', { max_tokens: 150 }), line('b', { max_completion_tokens: 2000 })].join('\n') + '\n');
+    const [status, job] = AIC.batch.api('POST', ['v1', 'batches'], 'default', { type: 'llm-native', input: { uri: 'ai://genai-data/lines/in.jsonl' }, output: { uri: 'ai://genai-data/lines/out/' }, spec: { provider: 'azure-openai', model: 'gpt-5' } }); if (status !== 201) return [status, job];
+    const b = S.ai.batches.find(x => x.id === job.id); b.created = new Date(Date.now() - 60000).toISOString(); for (let i = 0; i < 4; i++) AIC.batch.tick(); return [b.status, b.counts, (AIC.os.get(BUCKET, `lines/out/${b.id}/output.jsonl`) || {}).text || '']; });
+  await h.expect(batch[0] === 'COMPLETED' && batch[1].total === 2 && batch[1].failed === 1 && /"custom_id":"a","response":\{"status_code":400[^\n]*max_completion_tokens/.test(batch[2]) && /"custom_id":"b","response":\{"status_code":200[^\n]*391/.test(batch[2]), 'a batch line follows the rules of its model: ' + JSON.stringify(batch).slice(0, 600));
+  const order = await p.evaluate(() => { const Item = { type: 'object', properties: { name: { type: 'string' }, quantity: { type: 'integer' }, price: { anyOf: [{ type: 'number' }, { type: 'null' }] } } }; const Person = { type: 'object', properties: { name: { type: 'string' }, age: { type: 'integer' } } };
+    return FakeLLM.fromSchema({ $defs: { Item, Person }, type: 'object', properties: { customer: { $ref: '#/$defs/Person' }, items: { type: 'array', items: { $ref: '#/$defs/Item' } }, priority: { enum: ['low', 'medium', 'high'], type: 'string' } } }, 'My name is Anna Weber, aged 34. Please send me 2 laptops at 900 EUR and 3 monitors, I need them urgently.'); });
+  await h.expect(JSON.stringify(order) === '{"customer":{"name":"Anna Weber","age":34},"items":[{"name":"laptops","quantity":2,"price":900},{"name":"monitors","quantity":3,"price":null}],"priority":"high"}', 'nested schema: ' + JSON.stringify(order));
+});
+
 /* SHOTS=1 node tests/flows.js <filter>: one picture per practice step, taken when the step turns done (the screen right
    after the learner's action), clipped to the app without the practice panel. Writes img/steps/<slug>/<n>.jpg and merges
    js/pr-shots.js. Tutorials with a hand-made recipe in tools/capture-steps.js keep their pictures. */

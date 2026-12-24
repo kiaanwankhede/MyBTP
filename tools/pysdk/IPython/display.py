@@ -1,4 +1,5 @@
 import json as _json
+import sys as _sys
 from js import MYBTP_PY
 
 
@@ -32,6 +33,7 @@ class Image(_Rich):
 
 
 def display(*objs, **kw):
+    _sys.stdout.flush()
     for o in objs:
         MYBTP_PY.display(_json.dumps(mime_of(o)))
 
@@ -53,4 +55,5 @@ def mime_of(o):
 
 
 def clear_output(wait=False):
+    _sys.stdout.flush()
     MYBTP_PY.clear_output(bool(wait))
