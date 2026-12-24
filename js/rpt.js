@@ -2,6 +2,7 @@
    POST <deployment>/predict           JSON: prediction_config { target_columns, explanations, context_mode }, index_column,
                                        rows (list of objects) or columns (object of lists), data_schema, parse_data_types
    POST <deployment>/predict_parquet   multipart/form-data: file (parquet), prediction_config (JSON text), index_column, parse_data_types
+   The other two SAP RPT models have files of their own: sap-rpt-ts (rpt-ts.js, /forecast) and sap-rpt-decisions (rpt-dec.js, /systemone).
    Rows with a placeholder in a target column are predicted, rows with known targets are the context; the predictions come from
    the in-context model of tab-model.js. Limits, request fields, answers and the error format follow SAP Help (SAP-RPT-1, 1.5, 1.6,
    their explainability pages, example payloads). Parquet files are read by parquet.js. */
@@ -18,7 +19,9 @@
     'sap-rpt-1.6': { ctx: 2048, cols: 100, query: 512, trees: 60, explain: true }, 'sap-rpt-1.6-large': { ctx: 65536, cols: 256, query: 512, trees: 72, explain: true, deep: true },
   };
   const blank = v => TABM.blank(v);
-
+  // the data types of data_schema and how the model reads such a column
+  const DTYPES = Object.fromEntries(Object.entries({ string: ['string', 'largestring', 'uuid', 'boolean'], numeric: ['numeric', 'integer', 'int16', 'int32', 'int64', 'uint8', 'decimal', 'double', 'time'], date: ['date', 'datetime', 'timestamp'] }).flatMap(([kind, l]) => l.map(x => [x, kind])));
+  const minutes = v => { const m = /^\s*(\d{1,2}):(\d\d)(?::(\d\d))?/.exec(typeof v === 'string' ? v : ''); return m ? +m[1] * 60 + +m[2] + (+m[3] || 0) / 60 : v; };
 
   // JSON.parse turns 476100.0 into 476100, but the service treats a target with such a number as a regression: keep the text of these numbers
   const FLOAT = '\u0002';
@@ -72,7 +75,7 @@
     if (table.names.length > lim.cols) return bad([], `Too many columns provided. Maximum is ${lim.cols}.`, 'value_error', 400);
     const lost = tc.findIndex(t => !table.names.includes(t.name)); if (lost >= 0) return bad(['prediction_config', 'target_columns', lost, 'name'], `The table has no column "${tc[lost].name}".`);
     const idx = b.index_column; if (idx && !table.names.includes(idx)) return bad(['index_column'], `The table has no column "${idx}".`);
-    const types = {}; for (const [k, v] of Object.entries(b.data_schema || {})) { if (!v || !['string', 'numeric', 'date'].includes(v.dtype)) return bad(['data_schema', k, 'dtype'], "Input should be 'string', 'numeric' or 'date'", 'literal_error'); types[k] = v.dtype; }
+    const types = {}; for (const [k, v] of Object.entries(b.data_schema || {})) { const kind = DTYPES[(v || {}).dtype]; if (!kind) return bad(['data_schema', k, 'dtype'], `Input should be one of ${Object.keys(DTYPES).map(x => `'${x}'`).join(', ')}`, 'literal_error'); types[k] = kind; if (v.dtype === 'time' && table.cols[k] && k !== idx && !tc.some(t => t.name === k)) table.cols = Object.assign({}, table.cols, { [k]: table.cols[k].map(minutes) }); }
     const targets = tc.map(t => ({ name: t.name, placeholder: t.prediction_placeholder, task: t.task_type, top: t.top_k || 1 }));
     const r = solve({ table, targets, index: idx, types, parse: b.parse_data_types !== false && b.parse_data_types !== 'false', model, explain: ex, deep: mode === 'deep' });
     if (r.e) return bad([], r.e, 'value_error', 400);
@@ -103,7 +106,7 @@
 
   // the route on the deployment URL; raw is the text of the request body
   function route(d, c, method, sub, body, raw) {
-    const model = (c.params || {}).modelName || 'sap-rpt-1-small';
+    const model = (c.params || {}).modelName || 'sap-rpt-1-small'; if (/^sap-rpt-ts/.test(model)) return RPTTS.route(d, c, method, sub, body); if (/^sap-rpt-decisions/.test(model)) return RPTDEC.route(d, c, method, sub, body);
     if (method !== 'POST') return err(405, 'Method not allowed: use POST');
     if (sub === '/predict') { if (body && body.__multipart) return err(415, 'Send /predict a JSON body; files go to /predict_parquet'); return predict(body, model, { raw }); }
     if (sub === '/predict_parquet' || sub === '/predict-parquet') { const r = fromMultipart(body); if (r.e) return bad([], r.e, 'value_error', 400); return predict(r.body, model); }
@@ -111,5 +114,5 @@
     return err(404, `No route ${sub} on ${model}: use /predict or /predict_parquet`);
   }
 
-  window.RPT = { predict, solve, tableOf, reason, route, fromMultipart, fnv, LIMITS };
+  window.RPT = { predict, bad, solve, tableOf, reason, route, fromMultipart, fnv, LIMITS };
 })();
