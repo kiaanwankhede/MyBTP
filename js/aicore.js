@@ -7,13 +7,13 @@
     { l: 'List scenarios', m: 'GET', p: '/v2/lm/scenarios' },
     { l: 'List executables of foundation-models', m: 'GET', p: '/v2/lm/scenarios/foundation-models/executables' },
     { l: 'List configurations', m: 'GET', p: '/v2/lm/configurations' },
-    { l: 'Create configuration (gpt-4o-mini)', m: 'POST', p: '/v2/lm/configurations', b: { name: 'my-gpt-config', executableId: 'azure-openai', scenarioId: 'foundation-models', parameterBindings: [{ key: 'modelName', value: 'gpt-4o-mini' }, { key: 'modelVersion', value: 'latest' }], inputArtifactBindings: [] } },
+    { l: 'Create configuration (gpt-5-mini)', m: 'POST', p: '/v2/lm/configurations', b: { name: 'my-gpt-config', executableId: 'azure-openai', scenarioId: 'foundation-models', parameterBindings: [{ key: 'modelName', value: 'gpt-5-mini' }, { key: 'modelVersion', value: 'latest' }], inputArtifactBindings: [] } },
     { l: 'List deployments', m: 'GET', p: '/v2/lm/deployments' },
     { l: 'Create deployment (needs a configurationId)', m: 'POST', p: '/v2/lm/deployments', b: { configurationId: '<paste configuration id>' } },
     { l: 'Get one deployment', m: 'GET', p: '/v2/lm/deployments/<id>' },
     { l: 'Stop a deployment', m: 'PATCH', p: '/v2/lm/deployments/<id>', b: { targetStatus: 'STOPPED' } },
     { l: 'Delete a deployment', m: 'DELETE', p: '/v2/lm/deployments/<id>' },
-    { l: 'Chat completion on a foundation-models deployment', m: 'POST', p: '/v2/inference/deployments/<id>/chat/completions?api-version=2024-10-21', b: { messages: [{ role: 'user', content: 'Hello, who are you?' }], max_tokens: 200 } },
+    { l: 'Chat completion on a foundation-models deployment', m: 'POST', p: '/v2/inference/deployments/<id>/chat/completions?api-version=2024-10-21', b: { messages: [{ role: 'user', content: 'Hello, who are you?' }], max_completion_tokens: 2000 } },
     { l: 'Orchestration v2 completion', m: 'POST', p: '/v2/inference/deployments/<orchestration id>/v2/completion', b: { config: { modules: { prompt_templating: { prompt: { template: [{ role: 'system', content: 'You are a tour guide.' }, { role: 'user', content: 'Plan {{?days}} days in {{?dest}}' }] }, model: { name: 'anthropic--claude-4.5-haiku', params: { max_tokens: 500 } } } } }, placeholder_values: { days: '3', dest: 'Kyoto' } } },
     { l: 'House price prediction (server-pipeline deployment)', m: 'POST', p: '/v2/inference/deployments/<id>/v2/predict', b: { MedInc: 8.3252, HouseAge: 41, AveRooms: 6.984126984, AveBedrms: 1.023809524, Population: 322, AveOccup: 2.555555556, Latitude: 37.88, Longitude: -122.23 } },
     { l: 'List resource groups', m: 'GET', p: '/v2/admin/resourceGroups' },
@@ -65,7 +65,7 @@
         const missing = (JSON.stringify(tmpl).match(/\{\{\?([\w-]+)\}\}/g) || []).map(x => x.slice(3, -2)).filter(k => !(k in vals));
         if (missing.length) return [400, { request_id: uid(), code: 400, message: `Missing values for template variables: ${missing.join(', ')}`, location: 'Prompt Templating' }];
         const sys = tmpl.filter(m => m.role === 'system').map(m => f(m.content)).join('\n'); const user = tmpl.filter(m => m.role === 'user').map(m => f(m.content)).join('\n');
-        const mname = mods.prompt_templating?.model?.name || 'gpt-4o-mini'; const r = FakeLLM.reply(user, { model: mname, system: sys });
+        const mname = mods.prompt_templating?.model?.name || 'gpt-5-mini'; const r = FakeLLM.reply(user, { model: mname, system: sys });
         return [200, { request_id: guid(), intermediate_results: { templating: tmpl.map(m => ({ role: m.role, content: f(m.content) })), llm: { model: mname, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: 'stop' }] } }, final_result: { id: 'chatcmpl-' + uid(), object: 'chat.completion', model: mname, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: 'stop' }], usage: { prompt_tokens: r.promptTokens, completion_tokens: r.responseTokens, total_tokens: r.promptTokens + r.responseTokens } } }];
       }
       // a serving deployment of the house price tutorials (server-pipeline): the routes of its Flask serving code
@@ -101,7 +101,7 @@
     const c = S.ai.connections[0];
     const pre = PRESETS[C.preset];
     const curl = `curl -X ${C.method} "${c.url}${C.path}" \\\n  -H "Authorization: Bearer $TOKEN" \\\n  -H "AI-Resource-Group: ${C.rg}"${C.body.trim() ? ` \\\n  -H "Content-Type: application/json" \\\n  -d '${C.body.replace(/\s+/g, ' ')}'` : ''}`;
-    const py = `# pip install sap-ai-sdk-gen   (reads AICORE_* env vars or ~/.aicore/config.json)\nfrom gen_ai_hub.proxy.native.openai import chat\nresp = chat.completions.create(model_name="gpt-4o-mini",\n    messages=[{"role": "user", "content": "Hello"}])\nprint(resp.choices[0].message.content)`;
+    const py = `# pip install sap-ai-sdk-gen   (reads AICORE_* env vars or ~/.aicore/config.json)\nfrom gen_ai_hub.proxy.native.openai import chat\nresp = chat.completions.create(model_name="gpt-5-mini",\n    messages=[{"role": "user", "content": "Hello"}])\nprint(resp.choices[0].message.content)`;
     return learn('SAP AI Core has <b>no UI of its own</b>: tools such as AI Launchpad, the Python SDK or Postman call its REST API. This console fakes that API from the same dummy data, so a configuration or deployment you create here also shows up in <a href="#/launchpad">AI Launchpad</a> (and the other way round). Placeholders like <span class="mono">&lt;id&gt;</span> must be replaced with real IDs from a list call.') +
       head('AI Core API console') +
       `<div class="card"><h3 style="margin-top:0">1. Get an OAuth token (client credentials)</h3><pre>POST ${esc(c.xsuaa)}/oauth/token?grant_type=client_credentials\nAuthorization: Basic base64(clientid:clientsecret)</pre>

@@ -4,7 +4,7 @@
 
 (function () {
   const base = '#/launchpad';
-  const LP = { mlView: 'Catalog', hideDep: true, prov: 'All', cap: 'All', chat: [], chatModel: 'gpt-4o-mini', chatParams: { max_tokens: 1000, temperature: 0.7, context: 10 },
+  const LP = { mlView: 'Catalog', hideDep: true, prov: 'All', cap: 'All', chat: [], chatModel: 'anthropic--claude-4.5-haiku', chatParams: { max_tokens: 1000, temperature: 0.7, context: 10 },
     pe: null, orch: null, orchMod: 'Prompt Template', orchTest: null, connSel: null };
   const ai = () => S.ai;
   const conn = () => ai().connections.find(c => c.id === ai().conn);
@@ -108,8 +108,8 @@
   }
 
   /* ---------------- Prompt Editor ---------------- */
-  function newPE(t) { return t ? { name: t.name, version: t.version, scenario: t.scenario, created: t.created, model: 'gpt-4o-mini', params: { max_tokens: 1000, temperature: 0.7 }, blocks: t.messages.map(m => ({ role: m.role, content: m.content })), vals: {}, resp: null }
-    : { name: 'Untitled_Prompt', version: '-', scenario: '-', created: '', model: 'gpt-4o-mini', params: { max_tokens: 1000, temperature: 0.7 }, blocks: [{ role: 'user', content: '' }], vals: {}, resp: null }; }
+  function newPE(t) { return t ? { name: t.name, version: t.version, scenario: t.scenario, created: t.created, model: 'gpt-5-mini', params: { max_tokens: 1000, temperature: 0.7 }, blocks: t.messages.map(m => ({ role: m.role, content: m.content })), vals: {}, resp: null }
+    : { name: 'Untitled_Prompt', version: '-', scenario: '-', created: '', model: 'gpt-5-mini', params: { max_tokens: 1000, temperature: 0.7 }, blocks: [{ role: 'user', content: '' }], vals: {}, resp: null }; }
   function promptEditor() {
     return needRg(() => {
       const pe = LP.pe = LP.pe || newPE();

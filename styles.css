@@ -537,6 +537,9 @@ ui5-dialog.mb-full .mb-filters{display:none}
 .mc-no ui5-icon{color:#aa0808;width:1rem;height:1rem}
 .mc-dep ui5-icon{color:#e76500;width:1rem;height:1rem}
 .mc-rl td{padding:.125rem 1.5rem .125rem .75rem;font-size:.8125rem}
+.mb-tier{color:#0064d9;cursor:pointer;text-decoration:underline dotted}
+.mb-tiers{border-collapse:collapse}.mb-tiers th{padding:.25rem .75rem;font-size:.75rem;text-align:left;color:#556b82;font-weight:600;max-width:9rem}.mb-tiers td{border-top:1px solid #e5e5e5;padding:.375rem .75rem}
+.mc-old{margin:0 0 1rem}
 /* classic shell (BTP cockpit, SAP Build): 44px shell bar and tight menu rows, as in the real cockpit (compact density) */
 body[data-shell=classic] #shell{--_ui5_shellbar_root_height:2.75rem}
 body[data-shell=classic] #sidenav{--_ui5_side_navigation_item_bottom_margin:0}

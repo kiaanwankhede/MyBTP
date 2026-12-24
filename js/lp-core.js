@@ -54,7 +54,7 @@
   LP.modelFilter = d => {
     const c = d && (ai().configs || []).find(x => x.id === d.config); const p = (c && c.params) || {}; const raw = String(p.modelFilterList || '').trim(); const type = String(p.modelFilterListType || '').trim();
     if (!raw && !type) return null;
-    let list; try { list = JSON.parse(raw); } catch (e) { return { err: 'modelFilterList is not valid JSON. Expected a list such as [{"modelName": "gpt-4o-mini", "modelVersions": ["2024-07-18"]}].' }; }
+    let list; try { list = JSON.parse(raw); } catch (e) { return { err: 'modelFilterList is not valid JSON. Expected a list such as [{"modelName": "gpt-5-mini", "modelVersions": ["2025-08-07"]}].' }; }
     if (!Array.isArray(list) || !list.length || list.some(x => !x || typeof x.modelName !== 'string' || !x.modelName.trim() || (x.modelVersions !== undefined && !Array.isArray(x.modelVersions)))) return { err: 'modelFilterList must be a list of objects with modelName and, if needed, a list modelVersions.' };
     if (type !== 'allow' && type !== 'deny') return { err: `modelFilterListType must be allow or deny${type ? `, not ${type}` : ''}.` };
     return { type, list };
@@ -62,7 +62,7 @@
   // '' when the deployment lets the model through, else the message of the orchestration service
   LP.modelRefused = (d, id, version) => {
     const f = LP.modelFilter(d); if (!f || f.err) return '';
-    const v = !version || version === 'latest' ? (MODELS.find(m => m.id === id) || {}).version : version;
+    const v = !version || version === 'latest' ? model(id).version : version;
     const hit = f.list.some(x => x.modelName === id && (!(x.modelVersions || []).length || x.modelVersions.map(String).includes(String(v))));
     return (f.type === 'allow') === hit ? '' : `Model ${id} not supported.`;
   };

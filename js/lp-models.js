@@ -7,16 +7,19 @@
 
   /* ---------- metrics shown in the leaderboard, the chart and on model cards ---------- */
   const METRICS = [
-    { k: 'helm', l: 'HELM Lite Accuracy Mean Win Rate', g: 'Quality', d: 'How often the model beats the other models across the HELM Lite scenarios. From 0 to 1; higher is better.', f: v => v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') },
-    { k: 'arena', l: 'ChatBotArena Arena Score', g: 'Quality', d: 'Elo-style score from people who compare two chat answers side by side and vote for the better one. Higher is better.', f: v => String(v) },
     { k: 'air', l: 'AIRBench Refusal Rate', g: 'Safety', d: 'Share of harmful requests from the AIR-Bench safety benchmark that the model refuses. From 0 to 1; higher is safer.', f: v => v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') },
     { k: 'bias', l: 'AIRBench Discrimination/Bias Refusal Rate', g: 'Safety', d: 'Share of the discrimination and bias requests in AIR-Bench that the model refuses. From 0 to 1; higher is safer.', f: v => v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') },
+    { k: 'arena', l: 'ChatBotArena Arena Score', g: 'Quality', d: 'Elo-style score from people who compare two chat answers side by side and vote for the better one. Higher is better.', f: v => String(v) },
+    { k: 'helm', l: 'HELM Lite Accuracy Mean Win Rate', g: 'Quality', d: 'How often the model beats the other models across the HELM Lite scenarios. From 0 to 1; higher is better.', f: v => v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') },
     { k: 'hcap', l: 'HELM Capabilities Accuracy Mean Score', g: 'Quality', d: 'Mean accuracy across the HELM Capabilities scenarios. From 0 to 1; higher is better.', f: v => v.toFixed(3) },
     { k: 'inCost', l: 'Input Token Cost Factor', g: 'Cost', d: 'GenAI tokens charged per 1,000 input tokens. SAP AI Core converts GenAI tokens into capacity units. Lower is cheaper.', f: v => String(v) },
     { k: 'outCost', l: 'Output Token Cost Factor', g: 'Cost', d: 'GenAI tokens charged per 1,000 output tokens. SAP AI Core converts GenAI tokens into capacity units. Lower is cheaper.', f: v => String(v) },
   ];
   LP.METRICS = METRICS;
   const metric = k => METRICS.find(m => m.k === k);
+  // models with tiered pricing: the cost factor is a link that opens the details
+  const tierPop = (el, m) => LP.pop(el, `<div class="mb-pop"><b>Pricing Details</b><div class="mb-id">${esc(m.label)}, version ${esc(m.version)}</div><table class="mc-rl mb-tiers"><tr><th>Tier</th><th>Input Token Cost Factor</th><th>Output Token Cost Factor</th></tr>${m.tiers.map(t => `<tr><td>${esc(t.l)}</td><td>${t.inCost}</td><td>${t.outCost}</td></tr>`).join('')}</table></div>`);
+  const shown = (m, c) => m[c.k] == null ? '' : m.tiers && c.g === 'Cost' ? `<a class="mb-tier" title="Tiered pricing: select to view the details" data-cb="${cb(el => tierPop(el, m))}">${esc(c.f(m[c.k]))}</a>` : esc(c.f(m[c.k]));
   const CHART_COLORS = ['#168eff', '#c87b00', '#75980b', '#df1278', '#8b47d7', '#049f9a', '#0070f2', '#cc00dc', '#798c77', '#da6c6c', '#5d36ff'];
 
   /* ---------- filter state; one for the page, one per picker dialog ---------- */
@@ -79,7 +82,7 @@
         <div class="mb-ver">Version: ${esc(m.version)}</div>${LP.chips(m)}</div>`;
     const cols = () => METRICS;
     const leaderboard = list => `<div class="mb-lbwrap"><table class="mb-lb"><thead><tr><th class="mcol" data-cb="${cb(el => sortMenu(el, 'label'))}"><span>Model</span><ui5-icon name="${st.sort && st.sort.k === 'label' ? (st.sort.dir === 'asc' ? 'sort-ascending' : 'sort-descending') : 'sort'}"></ui5-icon></th>${cols().map(c => `<th data-cb="${cb(el => sortMenu(el, c.k))}" title="${esc(c.d)}"><span>${esc(c.l)}</span>${st.sort && st.sort.k === c.k ? `<ui5-icon name="${st.sort.dir === 'asc' ? 'sort-ascending' : 'sort-descending'}"></ui5-icon>` : ''}</th>`).join('')}</tr></thead>
-      <tbody>${list.map(m => `<tr data-cb="${cb(() => o.pick(m))}" class="${o.selected && o.selected(m) ? 'sel' : ''}"><td class="mcol"><div class="mb-lm">${LP.plogo(m.provider)}<div><b>${esc(m.label)}</b>${m.deprecated ? depIcon(m) : ''}<div class="mb-id">Version: ${esc(m.version)}</div></div></div></td>${cols().map(c => `<td>${m[c.k] != null ? esc(c.f(m[c.k])) : ''}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols().length + 1}" class="mb-none">No models match your filters.</td></tr>`}</tbody></table></div>`;
+      <tbody>${list.map(m => `<tr data-cb="${cb(() => o.pick(m))}" class="${o.selected && o.selected(m) ? 'sel' : ''}"><td class="mcol"><div class="mb-lm">${LP.plogo(m.provider)}<div><b>${esc(m.label)}</b>${m.deprecated ? depIcon(m) : ''}<div class="mb-id">Version: ${esc(m.version)}</div></div></div></td>${cols().map(c => `<td>${shown(m, c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols().length + 1}" class="mb-none">No models match your filters.</td></tr>`}</tbody></table></div>`;
     const sortMenu = (el, k) => showMenu(el, [{ label: 'Sort Ascending', icon: 'sort-ascending', fn: () => set(() => { st.sort = { k, dir: 'asc' }; }) }, { label: 'Sort Descending', icon: 'sort-descending', fn: () => set(() => { st.sort = { k, dir: 'desc' }; }) }, ...(st.sort ? [null, { label: 'Clear Sorting', icon: 'decline', fn: () => set(() => { st.sort = null; }) }] : [])]);
     const chart = list => {
       const pts = list.filter(m => m[st.x] != null && m[st.y] != null);
@@ -94,7 +97,7 @@
       const yt = st.zoom > 1 ? ticks(y0, y1, 4) : ticks(y0, y1, Math.round((y1 - y0) / ay.step)), xt = st.zoom > 1 ? ticks(x0, x1, 5) : ticks(x0, x1, Math.round((x1 - x0) / ax.step));
       const mopts = k => METRICS.map(c => `<ui5-option value="${c.k}" ${c.k === k ? 'selected' : ''}>${esc(c.l)}</ui5-option>`).join('');
       const color = i => CHART_COLORS[i % CHART_COLORS.length];
-      return `<div class="mb-chart"><div class="mb-chbar"><span class="muted">X-Axis:</span><ui5-select class="axsel" data-chg="${cb(el => set(() => { st.x = el.selectedOption.value; }))}">${mopts(st.x)}</ui5-select>
+      return `${pts.length < list.length / 2 ? learn(`${pts.length} of ${list.length} models have a value for <b>both</b> axes. New models often have no HELM or Arena value yet: choose <b>AIRBench Refusal Rate</b> or a <b>cost factor</b> to see more of them.`) : ''}<div class="mb-chart"><div class="mb-chbar"><span class="muted">X-Axis:</span><ui5-select class="axsel" data-chg="${cb(el => set(() => { st.x = el.selectedOption.value; }))}">${mopts(st.x)}</ui5-select>
           <ui5-button design="Transparent" icon="synchronize" tooltip="Rotate Axes" data-cb="${cb(() => set(() => { const t = st.x; st.x = st.y; st.y = t; }))}"></ui5-button>
           <span class="muted">Y-Axis:</span><ui5-select class="axsel" data-chg="${cb(el => set(() => { st.y = el.selectedOption.value; }))}">${mopts(st.y)}</ui5-select><span class="grow"></span>
           <ui5-button design="Transparent" icon="zoom-in" tooltip="Zoom In" ${st.zoom >= 8 ? 'disabled' : ''} data-cb="${cb(() => set(() => { st.zoom *= 2; }))}"></ui5-button>
@@ -108,7 +111,7 @@
           <text transform="translate(14 ${pt + ih / 2}) rotate(-90)" class="alabel" text-anchor="middle">${esc(metric(st.y).l)}</text>
           ${pts.map((m, i) => { const x = sx(m[st.x]), y = sy(m[st.y]); if (x < pl - 1 || x > W - pr + 1 || y < pt - 1 || y > pt + ih + 1) return ''; return `<g class="pt" data-cb="${cb(el => pointPop(el, m, st))}"><circle cx="${x}" cy="${y}" r="14" class="hit"/><circle cx="${x}" cy="${y}" r="5.5" fill="${color(i)}" class="dot"/><title>${esc(m.label)} - ${esc(m.version)}: ${fmt(st.x, m[st.x])}, ${fmt(st.y, m[st.y])}</title></g>`; }).join('')}
         </svg>
-        <div class="mb-legend">${pts.map((m, i) => `<div data-cb="${cb(el => pointPop(el, m, st))}"><span class="dot" style="background:${color(i)}"></span>${esc(m.label)} - ${esc(m.version)}</div>`).join('') || '<div class="muted">No model in the current selection has values for both metrics.</div>'}</div></div></div>`;
+        <div class="mb-legend">${pts.map((m, i) => `<div data-cb="${cb(el => pointPop(el, m, st))}"><span class="dot" style="background:${color(i)}"></span>${esc(m.label)} - ${esc(m.version)}</div>`).join('') || '<div class="muted">No model in the current selection has values for both metrics.</div>'}</div></div>`;
     };
     const inner = () => {
       const list = filtered(st, o.base);
@@ -131,7 +134,9 @@
   }
   LP.modelBrowser = browser;
   LP.newModelState = newState;
-  const depIcon = m => `<ui5-icon name="alert" class="mb-depicon" title="Deprecated. This version retires on ${esc(LP.day(m.retire))}.${m.replacement ? ` Suggested replacement: ${esc(model(m.replacement).label)}.` : ''}"></ui5-icon>`;
+  // a retired model is no longer in the library; saved prompts and deployments still link to its card
+  const depText = m => (m.retired ? `Retired${m.retire ? ` on ${LP.day(m.retire)}` : ''}.` : `Deprecated. This version retires on ${LP.day(m.retire)}.`) + (m.replacement ? ` Suggested replacement: ${esc(model(m.replacement).label)}.` : '');
+  const depIcon = m => `<ui5-icon name="alert" class="mb-depicon" title="${depText(m)}"></ui5-icon>`;
   function pointPop(el, m, st) {
     LP.pop(el, `<div class="mb-pop"><div class="mb-ct">${LP.plogo(m.provider)}<div><b>${esc(m.label)}</b><div class="mb-id">Version: ${esc(m.version)}</div></div></div>
       ${[st.x, st.y].map(k => `<div class="mb-kv"><span>${esc(metric(k).l)}:</span> <b>${esc(metric(k).f(m[k]))}</b></div>`).join('')}
@@ -152,7 +157,7 @@
     if (!LP.conn()) return LP.nothing('Select an AI API connection in Workspaces first.');
     const b = browser(LP.ui.ml, { id: 'mbPage', pick: m => go(L('models/' + encodeURIComponent(m.key))) });
     return { full: true, cls: 'lp-page', html: LP.head([{ label: 'Generative AI', href: L('models') }, { label: 'Model Library' }], 'Model Library', 'Explore available models and their specifications. Inform your model choice using benchmarking data.')
-      + `<div class="lp-body mb-page">${learn('The Model Library lists the models of the <b>generative AI hub</b>. Filter by capability, input type or provider; switch to <b>Leaderboard</b> to rank models by benchmark, or <b>Chart</b> to plot two benchmarks. Choose a model to open its <b>model card</b> (metrics, cost factors, properties, deprecation). You can use the library without a resource group, but Deploy, Use in Chat and Request Quota need one.', 'docs')}${b.html}</div>`, after: b.after };
+      + `<div class="lp-body mb-page">${learn('The Model Library lists the models of the <b>generative AI hub</b>. Filter by capability, input type or provider; switch to <b>Leaderboard</b> to rank models by benchmark, or <b>Chart</b> to plot two benchmarks. Choose a model to open its <b>model card</b> (metrics, cost factors, properties, deprecation). The list is the one SAP gives for the region eu10 (22 December 2026). Models come and go, so look here and not at a slide. You can use the library without a resource group, but Deploy, Use in Chat and Request Quota need one.', 'docs')}${b.html}</div>`, after: b.after };
   };
 
   /* ---------- model card (object page) ---------- */
@@ -163,10 +168,11 @@
     const rg = LP.rgObj();
     const deps = rg ? LP.inRg(ai().deployments).filter(d => { const c = ai().configs.find(c => c.id === d.config); return c && c.params && c.params.modelName === m.id; }) : [];
     const orchOk = !!LP.orchDeployment(); const runOk = deps.some(d => d.status === 'RUNNING');
-    const chatDis = !rg ? 'Select a resource group in Workspaces first' : !orchOk ? 'Needs a running orchestration deployment in this resource group' : !m.orch ? 'This model is not available through orchestration' : '';
-    const peDis = !rg ? 'Select a resource group in Workspaces first' : !runOk ? 'Needs a running deployment of this model in this resource group. Choose Deploy first.' : '';
+    const old = m.retired && !m.keep ? 'This version is retired: choose a model of the library' : ''; const chatDis = old || !rg ? old || 'Select a resource group in Workspaces first' : !orchOk ? 'Needs a running orchestration deployment in this resource group' : !m.orch ? 'This model is not available through orchestration' : '';
+    const peDis = old || !rg ? old || 'Select a resource group in Workspaces first' : !runOk ? 'Needs a running deployment of this model in this resource group. Choose Deploy first.' : '';
     const fetched = U.fetched[m.key];
     const yes = v => v ? '<span class="mc-yes"><ui5-icon name="sys-enter-2"></ui5-icon>Yes</span>' : '<span class="mc-no"><ui5-icon name="error"></ui5-icon>No</span>';
+    const noDep = !rg ? 'Select a resource group in Workspaces first' : old;
     const lab = (l, tip) => `<div class="mc-l">${esc(l)}${tip ? `<ui5-icon name="message-information" title="${esc(tip)}"></ui5-icon>` : ''}:</div>`;
     const fld = (l, v, tip) => `<div class="mc-f">${lab(l, tip)}<div class="mc-v">${v}</div></div>`;
     const rgLim = [...new Set((ai().rateLimits || []).filter(r => r.model === m.id && r.scope === 'rg' && r.status === 'COMPLETED').map(r => r.rg))].map(g => ({ rg: g, n: LP.rlEff(m.id, 'rg', g) }));
@@ -174,7 +180,7 @@
     const qual = METRICS.filter(x => x.g !== 'Cost' && m[x.k] != null);
     const sections = [
       LP.sec('metrics', 'Metrics', qual.length ? ['Quality', 'Safety'].filter(g => qual.some(x => x.g === g)).map(g => `<div class="mc-grp"><div class="mc-gt">${g}</div><div class="mc-grid">${qual.filter(x => x.g === g).map(x => fld(x.l, esc(x.f(m[x.k])), x.d)).join('')}</div></div>`).join('') : '<div class="mc-grid">' + fld('Benchmarks', 'No benchmark results are published for this model version yet.') + '</div>'),
-      LP.sec('cost', 'Cost', `<div class="mc-grid">${fld('Input Token Cost Factor', esc(String(m.inCost)), metric('inCost').d)}${fld('Output Token Cost Factor', esc(String(m.outCost)), metric('outCost').d)}</div>`),
+      LP.sec('cost', 'Cost', `<div class="mc-grid">${['inCost', 'outCost'].map(k => fld(metric(k).l, m.tiers ? m.tiers.map(t => `<div>${t[k]} <span class="muted">${esc(t.l)}</span></div>`).join('') : esc(String(m[k])), metric(k).d)).join('')}</div>`),
       LP.sec('properties', 'Properties', `<div class="mc-grid">
           <div class="mc-f">${lab('Capabilities')}<div class="mc-v">${m.caps.map(c => `<span class="mc-tok">${esc(c)}</span>`).join('') || '-'}</div>${lab('Streaming Support')}<div class="mc-v">${yes(m.stream)}</div></div>
           ${fld('Supported Modalities', m.inputs.map(c => `<span class="mc-tok">${esc(c)}</span>`).join(''))}
@@ -184,14 +190,15 @@
           ${fld('Orchestration Enabled', yes(m.orch), 'The model can be used through the orchestration service (Chat, Prompt Editor, Orchestration).')}
           ${fld('LLM Access Enabled', yes(m.llm), 'The model can be deployed and called directly with its own deployment URL.')}
         </div>`),
-      LP.sec('deprecation', 'Deprecation', `<div class="mc-grid">${fld('Deprecation Status', m.deprecated ? '<span class="mc-dep"><ui5-icon name="alert"></ui5-icon>Deprecated</span>' : 'Supported')}${fld('Retirement Date', m.retire ? esc(LP.day(m.retire)) : '-', 'After this date, deployments that name this model version stop working.')}${fld('Suggested Replacement', m.replacement ? `<a href="${L('models/' + encodeURIComponent(model(m.replacement).key))}">${esc(model(m.replacement).label)}</a>` : '-')}</div>`),
+      LP.sec('deprecation', 'Deprecation', `<div class="mc-grid">${fld('Deprecation Status', m.deprecated ? `<span class="mc-dep"><ui5-icon name="alert"></ui5-icon>${m.retired ? 'Retired' : 'Deprecated'}</span>` : 'Supported')}${fld('Retirement Date', m.retire ? esc(LP.day(m.retire)) : '-', 'After this date, deployments that name this model version stop working.')}${fld('Suggested Replacement', m.replacement ? `<a href="${L('models/' + encodeURIComponent(model(m.replacement).key))}">${esc(model(m.replacement).label)}</a>` : '-')}</div>`),
     ];
     const useItems = [{ label: 'Use in Chat', dis: chatDis, fn: () => { U.chatModel = m.key; go(L('chat')); } }, { label: 'Use in Prompt Editor', dis: peDis, fn: () => { U.peModel = m.key; go(L('prompt-editor')); } }];
     const useBtn = `<ui5-split-button design="Emphasized" class="mc-use" ${chatDis && peDis ? 'disabled' : ''} title="${esc(chatDis || '')}" data-cb="${cb(() => { const it = useItems.find(i => !i.dis); if (it) it.fn(); })}">${esc((useItems.find(i => !i.dis) || useItems[0]).label)}</ui5-split-button>`;
     return { html: crumbs([{ label: 'Generative AI', href: L('models') }, { label: 'Model Library', href: L('models') }, { label: m.label }])
-      + head(`<span class="mc-title">${LP.plogo(m.provider, 'lg')}<span>${esc(m.label)}${m.deprecated ? depIcon(m) : ''}<span class="mc-id">(${esc(m.id)})</span></span></span>`, useBtn + `<ui5-button ${rg ? '' : 'disabled tooltip="Select a resource group in Workspaces first"'} data-cb="${cb(() => deployDialog(m))}">Deploy</ui5-button>`)
+      + head(`<span class="mc-title">${LP.plogo(m.provider, 'lg')}<span>${esc(m.label)}${m.deprecated ? depIcon(m) : ''}<span class="mc-id">(${esc(m.id)})</span></span></span>`, useBtn + `<ui5-button ${noDep ? `disabled tooltip="${noDep}"` : ''} data-cb="${cb(() => deployDialog(m))}">Deploy</ui5-button>`)
       + `<div class="hdr mc-hdr"><div><span class="muted">Version:</span> ${esc(m.version)}</div><div><span class="muted">Model Deployments:</span> ${fetched ? `<a data-cb="${cb(el => depsPop(el, m, deps))}">${deps.length ? `${plural(deps.length, 'Deployment')}` : 'No Deployments'}</a> <ui5-button design="Transparent" icon="cloud" tooltip="Deployment status" data-cb="${cb(el => depsPop(el, m, deps))}"></ui5-button>` : `<a data-cb="${cb(() => { U.fetched[m.key] = true; render(); })}">Fetch Deployments</a> <ui5-icon name="upload-to-cloud" class="mc-cloud"></ui5-icon>`}</div></div>`
       + anchors([{ id: 'metrics', label: 'Metrics' }, { id: 'cost', label: 'Cost' }, { id: 'properties', label: 'Properties' }, { id: 'deprecation', label: 'Deprecation' }])
+      + (m.retired ? `<ui5-message-strip design="Critical" hide-close-button class="mc-old">${m.keep ? 'The provider has switched this version off. It stays in this library, because practice exercises use it.' : `SAP does not offer this version any more. Your saved prompts, configurations and deployments that name it keep working here; for new work choose ${m.replacement ? `<a href="${L('models/' + encodeURIComponent(model(m.replacement).key))}">${esc(model(m.replacement).label)}</a>` : 'a model of the library'}.`}</ui5-message-strip>` : '')
       + learn(`A <b>model card</b> shows benchmark metrics, cost factors and properties for one model version. <b>Deploy</b> creates a configuration (scenario <span class="mono">foundation-models</span>, executable <span class="mono">${esc(m.exec)}</span>) and starts a deployment in the current resource group. <b>Use in Chat</b> needs a running orchestration deployment; <b>Use in Prompt Editor</b> needs a running deployment of this model.`, 'docs')
       + sections.join(''), after: () => { const sb = $('.mc-use'); if (sb) sb.addEventListener('arrow-click', e => showMenu(sb, useItems.map(i => ({ label: i.label, disabled: !!i.dis, fn: i.fn })))); } };
   }
