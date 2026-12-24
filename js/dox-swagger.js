@@ -158,7 +158,7 @@
   function html(origin) {
     focus = place(document.activeElement); SW.origin = origin;
     const h = origin.replace(/^https?:\/\//, ''); const json = `${origin}${BASE}/swagger.json`;
-    return `<div class="sw"><div class="sw-info"><h2>Document Information Extraction API <span class="sw-ver">1.0</span></h2><div class="sw-bu">[ Base URL: ${esc(h + BASE)} ]</div><a class="sw-js" href="#/web?u=${encodeURIComponent(json)}">${BASE}/swagger.json</a><p>REST API of SAP Document AI, practice version. It works on the same clients, documents, schemas and templates as the basic UI.</p></div>
+    return `<div class="sw-root"><div class="sw-info"><h2>Document Information Extraction API <span class="sw-ver">1.0</span></h2><div class="sw-bu">[ Base URL: ${esc(h + BASE)} ]</div><a class="sw-js" href="#/web?u=${encodeURIComponent(json)}">${BASE}/swagger.json</a><p>REST API of SAP Document AI, practice version. It works on the same clients, documents, schemas and templates as the basic UI.</p></div>
       <div class="sw-sch"><button type="button" class="sw-auth" id="swAuthorize" data-cb="${cb(() => { SW.dlg = true; render(); })}">Authorize ${lock(!!SW.auth)}</button></div>
       <div class="sw-tags">${G.map(([t, d]) => { const open = !!SW.tags[t]; return `<section class="sw-tag" data-tag="${t}"><a role="button" tabindex="0" class="sw-th" aria-expanded="${open}" data-cb="${cb(() => { SW.tags[t] = !open; render(); })}"><h3>${t}</h3><small>${d}</small>${more(open)}</a>${open ? OPS.filter(o => o.tag === t).map(o => opHtml(o, origin)).join('') : ''}</section>`; }).join('')}</div></div>`;
   }
