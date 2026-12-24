@@ -311,7 +311,7 @@
   const VERSES = [t => `Soft light falls on the ${t},\nA quiet hour, a steady breath;\nThe world slows down to watch it pass,\nAnd keeps its colour in the glass.`, t => `I looked for words about the ${t},\nand found them on a walk:\none in the wind, one in the grass,\none in a neighbour's talk.`, t => `The ${t} came in without a sound\nand sat down by the door.\nIt asked for nothing, looked around,\nand stayed a little more.`, t => `Some days are loud and some are long,\nand some forget their name.\nBut the ${t} hums its little song,\nand nothing is the same.`];
   F.poem = (topic, n) => { const t = String(topic || 'the day').trim().replace(/^(?:the|a|an|my)\s+/i, ''); return `**${t.charAt(0).toUpperCase() + t.slice(1)}**\n\n${VERSES[n % VERSES.length](t)}`; };
   // "Another one" after a poem: the next verse that the chat has not seen
-  F.poemMore = (q, said) => { const m = /\b(?:poem|rhyme|verse)\b(?:\s+(?:about|on)\s+([^.?!\n]{2,40}))?/i.exec(q); if (!m) return ''; const n = VERSES.findIndex((v, i) => !said.some(a => a.includes(F.poem(m[1], i).split('\n')[2]))); return n < 0 ? 'I know only four short poems, and you have read them all. A real model writes a new one each time.' : F.poem(m[1], n); };
+  F.poemMore = (q, said) => { const m = /\b(?:poem|rhyme|verse)\b(?:\s+(?:about|on)\s+([^.?!\n]{2,40}))?/i.exec(q); if (!m) return ''; const n = VERSES.findIndex(v => !said.some(a => a.includes(v('').split('\n')[1]))); return n < 0 ? 'I know only four short poems, and you have read them all. A real model writes a new one each time.' : F.poem(m[1], n); };
 
   /* ---------- the order: injected instructions, tools, JSON, labels, summaries, topic scope, then fakellm.js ---------- */
   const baseReply = F.reply.bind(F);
@@ -327,9 +327,11 @@
       text = (raw.slice(0, hit.start) + ' ' + raw.slice(hit.end)).replace(/[ \t]{2,}/g, ' '); inj = 'resisted';
     }
     const tag = r => { if (inj) r.inj = inj; return r; };
-    if (typeof BFCL !== 'undefined' && BFCL.reply(text, sys)) return tag(baseReply(text, opt));
+    const call = typeof BFCL !== 'undefined' && BFCL.reply(text, sys); if (call && !(/\bjson\b/i.test(text) && /^I'm sorry/.test(call))) return tag(baseReply(text, opt));
     // "Tell me more", "Shorter please", "How do I set it up?": prompts that need the chat before them (fakellm-follow.js)
     const fu = hist.length && F.followUp && !/json/i.test(sys) ? F.followUp(text, opt) : ''; if (fu) return done(fu, { inj });
+    // "Improve my prompt: ...": the prompt behind the colon is the material, not a task for now (fakellm-help.js)
+    const pt = F.promptTask && !opt.grounded && !/json/i.test(sys) && !F.scopeOf(sys) && text.length < 3000 ? F.promptTask(text) : ''; if (pt) return done(pt, { inj });
     if (/json/i.test(sys)) {
       const sch = F.jsonExample(sys) || F.jsonWords(sys) || F.jsonKeys(sys);
       if (sch) { let out = JSON.stringify(F.fromSchema(sch, text), null, 2); if (opt.fmt && F.weak(opt.model) && !/(?:start|begin)\w* [^.\n]{0,20}with \{|no code block/i.test(sys)) out = `Here is the JSON you asked for:\n\n\`\`\`json\n${out}\n\`\`\``; return done(out, { inj, json: true }); }
@@ -372,7 +374,7 @@
     if (F.smallTalk && F.smallTalk(text) && /^\s*(?:thanks|thank you|thx|great|perfect|ok(?:ay)?|bye|goodbye)\b/i.test(text)) return done(/^\s*(?:thanks|thank you|thx)\b/i.test(text) ? "You're welcome! Let me know if you need anything else." : /^\s*(?:bye|goodbye)\b/i.test(text) ? 'Goodbye, and have a good day!' : 'Good. What would you like to do next?', { inj });
     { const g = /^\s*good (morning|afternoon|evening|day)\b[^?\d]{0,30}$/i.exec(text); if (g && !sys.trim()) return done(`Good ${g[1].toLowerCase()}! How can I help you today?`, { inj }); }
     // a short poem, so an unrestricted model visibly answers anything
-    const pm = text.match(/\b(?:write|compose|give me)\b[^.?!]{0,30}\b(poem|haiku|limerick|rhyme)\b(?:\s+(?:about|on)\s+([^.?!\n]{2,40}))?/i);
+    const pm = text.match(/\b(?:write|compose|give me|create|make(?: me)?|tell me|i (?:want|need|would like))\b[^.?!]{0,30}\b(poem|haiku|limerick|rhyme)\b(?:\s+(?:about|on)\s+([^.?!\n]{2,40}))?/i);
     if (pm && /haiku/i.test(pm[1])) { const x = (pm[2] || 'the day').trim(); const tech = /\b(?:abap|code|coding|sap|btp|python|java\w*|software|bugs?|apis?|cloud|data|ai|programming|computers?|sql)\b/i.test(x); return done(`**${x.charAt(0).toUpperCase() + x.slice(1)}**\n\n${tech ? 'Morning at the desk,\none quiet line after one:\nnow it runs again.' : 'First light touches all,\neven the smallest thing sings,\nthen the day walks on.'}`, { inj }); }
     if (pm && /limerick/i.test(pm[1])) { const x = (pm[2] || 'small robot').trim().replace(/^(?:a|an|the|my)\s+/i, ''); return done(`There once was a ${x} so bright,\nthat it worked through the day and the night.\nWhen they told it to rest,\nit replied: "I know best",\nand then switched itself off with the light.`, { inj }); }
     if (pm) return done(F.poem(pm[2], 0), { inj });

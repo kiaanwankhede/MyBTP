@@ -66,7 +66,7 @@
     if (/^(?:just |only |now )?(?:count (?:them|it|the rows)|how many(?: (?:are|is|were))?(?: (?:there|it|that|they|these))?|(?:give me |show me )?(?:only |just )?the (?:number|count))$/.test(p)) { q.cols = ['COUNT(*) AS HOW_MANY']; q.group = []; q.having = ''; q.order = []; q.limit = ''; q.distinct = false; return '`COUNT(*)` counts the rows that fit the conditions.'; }
     if ((m = /^(?:(?:and|now|then) )?(?:(?:show |give me |the )*(count|number|how many|total|sum|average|highest|lowest)?(?: (?:of |(?:the )?(?:them|it|amount|salary|value|price)))*\s*)?(?:per|by|for each|for every|group(?:ed)?(?: (?:them|it))? by) (?:the )?(\w+)$/.exec(p)) && !/^(?:sort|order)/.test(p)) {
       const k = m[2]; const time = /^(?:month|year|quarter|day)$/.test(k) && T.date ? full(main, T.date) : ''; const c = !time && colFor(tabs, k); if (!time && !c) return ''; const g = time ? (k === 'month' ? [`YEAR(${time})`, `MONTH(${time})`] : k === 'day' ? [time] : [`${k.toUpperCase()}(${time})`]) : [full(c.tab, c.c)]; const S = T.sum && full(main, T.sum); const f = m[1] || (agg[0] && !/^COUNT/.test(agg[0]) ? 'old' : '');
-      const a = f === 'old' ? agg[0] : /total|sum/.test(f) && S ? `SUM(${S}) AS TOTAL_${T.sum}` : f === 'average' && S ? `ROUND(AVG(${S}), 2) AS AVERAGE_${T.sum}` : f === 'highest' && S ? `MAX(${S}) AS HIGHEST_${T.sum}` : f === 'lowest' && S ? `MIN(${S}) AS LOWEST_${T.sum}` : 'COUNT(*) AS HOW_MANY'; q.cols = [...g.map(x => (/\(/.test(x) ? `${x} AS ${x.split('(')[0]}` : x)), a]; q.wide = true; q.group = g; q.having = ''; q.order = time ? g : [`${nameOf(a)} DESC`]; q.limit = ''; q.distinct = false; return 'Every column behind `SELECT` that is no sum, count or average must stand behind `GROUP BY`.'; }
+      const a = f === 'old' ? agg[0] : /total|sum/.test(f) && S ? `SUM(${S}) AS TOTAL_${T.sum}` : f === 'average' && S ? `ROUND(AVG(${S}), 2) AS AVERAGE_${T.sum}` : f === 'highest' && S ? `MAX(${S}) AS HIGHEST_${T.sum}` : f === 'lowest' && S ? `MIN(${S}) AS LOWEST_${T.sum}` : 'COUNT(*) AS HOW_MANY'; q.cols = [...g.map(x => (/\(/.test(x) ? `${x} AS ${x.split('(')[0]}` : x)), a]; q.wide = true; q.group = g; q.having = ''; q.order = time ? g : [`${nameOf(a)} DESC`]; q.limit = ''; q.distinct = false; const old = q.where.length; if (!time) q.where = q.where.filter(w => !w.startsWith(`${g[0]} = `)); return `Every column behind \`SELECT\` that is no sum, count or average must stand behind \`GROUP BY\`.${q.where.length < old ? ` I took out the condition on \`${nameOf(g[0]).replace(/^\w\./, '')}\`, because with it there would be only one row.` : ''}`; }
     if (q.group.length && (m = /^(?:(?:and|also|add|include|show|with)(?: also)?(?: show)?(?: me)? )?(?:the )?(number|count|average|total|sum|highest|maximum|lowest|minimum)(?: (?:of )?(?:the )?(\w+))?$/.exec(p))) { const S = T.sum && full(main, T.sum); const f = m[1]; const a = /number|count/.test(f) || !S ? 'COUNT(*) AS HOW_MANY' : /average/.test(f) ? `ROUND(AVG(${S}), 2) AS AVERAGE_${T.sum}` : /total|sum/.test(f) ? `SUM(${S}) AS TOTAL_${T.sum}` : /highest|max/.test(f) ? `MAX(${S}) AS HIGHEST_${T.sum}` : `MIN(${S}) AS LOWEST_${T.sum}`; if (q.cols.some(c => nameOf(c) === nameOf(a))) return ''; q.cols.push(a); q.wide = true; return 'Several numbers for each group fit into one query.'; }
     // columns
     const LIST = /\s*,\s*(?:and\s+)?|\s+and\s+/; const neg = /^(?:but )?(?:not|no|without|except(?: for)?|exclude|excluding|ignore|leave out|skip|remove|drop|hide|all but|everything (?:but|except)|other than)\s+(?:the\s+)?(.+)$/.exec(p);
@@ -87,6 +87,20 @@
         return `${has ? '' : `My example table \`${T.t}\` has no column \`${key}\`, so this works only if yours has one. `}${key === 'MANAGER_ID' ? 'The table is joined with itself: `' + main.a + '` is the employee, `' + a + '` the manager. `LEFT JOIN` keeps the ones without a manager.' : '`JOIN` brings the columns of a second table. Rows without a partner disappear; `LEFT JOIN` would keep them.'}`; }
     }
     return '';
+  };
+  // a joined table that no column needs any more goes; a single table needs no short name
+  const tidy = q => {
+    const all = () => [...q.cols, ...q.where, ...q.group, q.having, ...q.order].join(' '); const keep = q.from.split('\n').filter((l, i) => { const a = i && (/\bAS (\w+) ON /.exec(l) || [])[1]; return !a || new RegExp(`\\b${a}\\.`).test(all()); }); q.from = keep.join('\n');
+    const one = keep.length === 1 && /^(\w+) AS (\w+)$/.exec(q.from.trim()); if (one) { const cut = x => x.replace(new RegExp(`\\b${one[2]}\\.`, 'g'), ''); q.from = one[1]; ['cols', 'where', 'group', 'order'].forEach(k => { q[k] = q[k].map(cut); }); q.having = cut(q.having); }
+    return q;
+  };
+  // several wishes in one sentence: "all tickets, only the open ones, newest first, without the ID". The first part gives the query, the others change it
+  const CUT = /\s*[,;]\s*(?:(?:and|but|then|also)\s+)*|\s+(?:and|but)\s+(?=(?:only|exclude|without|sort(?:ed)? by|order(?:ed)? by|group(?:ed)? by|limit|newest|latest|oldest|highest|lowest|biggest|largest|smallest)\b)|\s+(?=(?:sort(?:ed)? by|order(?:ed)? by|without (?:the|their|its)|excluding|except(?: for)?|limited to|(?:newest|latest|oldest|highest|biggest|largest|lowest|smallest) first)\b)/i;
+  const oneGo = F.sqlWords;
+  F.sqlWords = raw => {
+    const whole = oneGo(raw); const parts = String(raw).trim().replace(/[\s.?!]+$/, '').split(CUT).filter(Boolean); if (!whole || parts.length < 2) return whole; const first = oneGo(parts[0]) || ''; const b = lastBlock(first); const q = b && take(b.code); if (!q) return whole;
+    const notes = []; for (const x of parts.slice(1)) { const n = change(q, x.trim(), ''); if (!n) return whole; notes.push(n); } const out = put(tidy(q)); if (whole.includes(out)) return whole;
+    const say = [...new Set(notes)].filter(n => q.where.length || !/^`WHERE`/.test(n)).slice(-2).join(' '); return `Here is the query:\n\n${fence('sql', out)}\n\n${say}${(/\n\nI assumed[\s\S]*$/.exec(first) || [''])[0]}`;
   };
   const words = s => (String(s).match(/\S+/g) || []).length;
 
@@ -112,7 +126,7 @@
       const js = l !== 'python'; return `Here is a ${js ? 'Node.js' : 'Python'} program that runs the query:\n\n${fence(js ? 'javascript' : 'python', inPython(code, js))}\n\nThe address and the password come from environment variables, never from the code. For values from outside use parameters (\`WHERE STATUS = ?\`).`;
     }
     if (/^(?:how|where) (?:do|can|should|to)?\s*(?:i |we )?(?:run|execute|start|use|test|try|enter|paste) (?:it|this|that|the query|this query|them)(?: .{0,30})?$/.test(p)) return 'In the **SAP HANA Database Explorer**:\n\n1. SAP HANA Cloud Central, menu of the instance, **Open in SAP HANA Database Explorer**.\n2. Open the **SQL Console** with a right click on the database.\n3. Paste the query, change the names of the tables, and press **Run** (F8).\n\nIf you get "invalid table name", the table lies in another schema: write `SCHEMA.TABLE`, or choose the schema with `SET SCHEMA <name>;`.';
-    if (!q) return ''; const note = change(q, raw, chat); if (!note) return ''; const out = put(q); if (out === code.trim()) return 'The query does this already. It can stay as it is.'; return `Here is the changed query:\n\n${fence('sql', out)}\n\n${note}`;
+    if (!q) return ''; const note = change(q, raw, chat); if (!note) return ''; const out = put(tidy(q)); if (out === code.trim()) return 'The query does this already. It can stay as it is.'; return `Here is the changed query:\n\n${fence('sql', out)}\n\n${note}`;
   };
 
   /* ---------- code ---------- */
@@ -149,11 +163,11 @@
     return '';
   };
 
-  // p: the prompt without polite words; a: the last answer; chat: the whole chat as text
-  F.followCode = (p, a, chat) => {
+  // p: the prompt without polite words; a: the last answer with code; chat: the whole chat as text; alone(): has p an answer without the chat?
+  F.followCode = (p, a, chat, alone) => {
     const b = lastBlock(a); if (!b || words(p) > 16) return ''; const sql = b.lang === 'sql' || /^\s*(?:SELECT|WITH)\b[\s\S]*\bFROM\b/.test(b.code); if (sql) { const r = forSql(p, b.code, chat); if (r) return r; } else { const r = forCode(p, b); if (r) return r; }
     // a change that the rules do not know: better say what works than print a general help
-    if (/^(?:please )?(?:make|add|change|use|remove|replace|rewrite|turn|convert|show|only|without|with|sort|order|filter|limit|group|count|include|and|also|just|not|in|as)\b/i.test(p) && !/\b(?:e-?mail|table|bullets?|list|summary|german|french|spanish|hindi|italian|japanese|poem|joke)\b/i.test(p)) return sql ? `I do not see how to put "${p}" into this query. What works: conditions ("only the open ones", "from 2026"), the order ("newest first"), a limit ("the first 10"), other columns ("add the priority", "without the ID"), groups ("count them per status"), and the same query in ABAP, CAP or Python.` : `I see the code, but "${p}" is more than the practice model can do with it. What works: explain it or one line, add comments, make it shorter, rename something, add error handling, write a unit test, and translate it between Python and JavaScript.`;
+    if (/^(?:please )?(?:make|add|change|use|remove|replace|rewrite|turn|convert|show|only|without|with|sort|order|filter|limit|group|count|include|and|also|just|not|in|as)\b/i.test(p) && !/\b(?:e-?mail|table|bullets?|list|summary|german|french|spanish|hindi|italian|japanese|poem|joke)\b/i.test(p) && !(alone && alone())) return sql ? `I do not see how to put "${p}" into this query. What works: conditions ("only the open ones", "from 2026"), the order ("newest first"), a limit ("the first 10"), other columns ("add the priority", "without the ID"), groups ("count them per status"), and the same query in ABAP, CAP or Python.` : `I see the code, but "${p}" is more than the practice model can do with it. What works: explain it or one line, add comments, make it shorter, rename something, add error handling, write a unit test, and translate it between Python and JavaScript.`;
     return '';
   };
 })();
