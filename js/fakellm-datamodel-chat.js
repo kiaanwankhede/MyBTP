@@ -196,12 +196,18 @@
     [re('(?:the\\s+)?(.+?)\\s+(?:must|has to|have to)\\s+(?:always\\s+)?be\\s+(?:filled|entered|given|there)'), (model, m) => obliged(model, m[1], true)],
   ];
   const drawn = (st, r) => {
-    const ns = nsOf(st.a), form = st.form; if (form === 'abap' && r.oblige && r.oblige.must) return F.dm.mustRap(st, r.oblige.hits); if (r.same) return typeof r.say === 'function' ? r.say(form) : r.say; const some = r.model.filter(x => r.touched.includes(x.e) && !(form === 'sql' && (r.news || []).includes(x.e)));
+    const ns = nsOf(st.a), form = st.form; if (r.same) return typeof r.say === 'function' ? r.say(form) : r.say; const some = r.model.filter(x => r.touched.includes(x.e) && !(form === 'sql' && (r.news || []).includes(x.e)));
     if (form === 'sql' && r.news && r.ddl.length === 1) return `${r.say} The other tables stay as they are:\n\n${code('sql', r.ddl[0])}`;
     if (form === 'sql') return `${r.say}${r.ddl.length ? ` If the tables exist already, this is enough:\n\n${code('sql', r.ddl.join('\n'))}\n\n${some.length ? `For a new database, ${some.length > 1 ? 'these statements change' : 'this statement changes'}, the others stay as they are:\n\n${code('sql', sql(some))}` : 'The other statements stay as they are.'}` : `\n\n${code('sql', sql(some))}`}`;
     if (form === 'er') return `${r.say}\n\n${code('mermaid', er(r.model))}`;
     if (form === 'abap') return `${r.say}${some.length ? `\n\n${code('abap', abapTables(some, ns))}\n\nThe other tables stay as they are. Add the new fields to the view entity too, otherwise no app sees them.` : ''}`;
     return `${r.say}\n\n${code('cds', cds(r.model, ns))}\n\n${r.tail}`;
+  };
+
+  // a mandatory field belongs into the service too, an optional one loses its check there
+  const settled = (st, c) => {
+    if (c.oblige && c.oblige.must && F.dm.mustCds) { if (st.form === 'cds') return F.dm.mustCds(st, c, drawn(st, c)); if (st.form === 'abap') return F.dm.mustRap({ ...st, model: c.model, last: { k: 'check', l: c.oblige.hits.map(h => [h.x.e, h.f.n, { k: 'must' }]) } }, c.oblige.hits); } const now = { ...st, model: c.model }; if (c.oblige && c.oblige.must) now.last = { k: 'check', l: c.oblige.hits.map(h => [h.x.e, h.f.n, { k: 'must' }]) };
+    if (c.oblige && !c.oblige.must && st.chk) { const of = { ...st.chk.of }; c.oblige.hits.forEach(h => { if (of[h.x.e] && of[h.x.e][h.f.n]) of[h.x.e] = { ...of[h.x.e], [h.f.n]: of[h.x.e][h.f.n].filter(o => o.k !== 'must') }; }); now.chk = { ...st.chk, of }; } return { text: drawn(st, c), state: now };
   };
 
   /* ---------- another form ---------- */
@@ -476,12 +482,12 @@
   /* ---------- the chat, played again ---------- */
   const simpler = st => { const { model } = st, m = middle(model); const names = [m.e, ...m.f.filter(f => f.to).map(f => f.to)].filter((e, i, l) => l.indexOf(e) === i).slice(0, 3); if (names.length >= model.length) { const free = m.f.filter(f => !f.must && !f.to && !f.kids && !f.list).map(f => f.n); return { model, same: true, say: `The model has only ${model.length === 1 ? 'one entity' : `${['two', 'three', 'four', 'five', 'six'][model.length - 2] || model.length} entities`}, and ${model.length === 1 ? 'it is' : model.length === 2 ? 'both are' : 'all of them are'} needed.${free.length ? ` What can go are optional fields such as ${list(free.slice(0, 3))} in **${m.e}**. Say for example "Remove the ${words(free[free.length - 1])}".` : ''}` }; } const next = F.dm.only(model, names); return { model: next, touched: next.map(x => x.e), ddl: [], say: `The smallest version that still works: ${bold(next.map(x => x.e))}. ${bold(model.filter(x => !names.includes(x.e)).map(x => x.e))} can come later.`, tail: 'Start with this, show it to the users, and add an entity only when somebody misses it.' }; };
   const step = (st, raw, msgs) => {
-    const p = clean(raw); if (!p || p.length > 260 || /```/.test(p)) return null; const f = forms(st, raw, msgs) || (F.dm.checks && F.dm.checks(st, raw)) || (F.dm.rules && F.dm.rules(st, raw)); if (f) return f;
+    const p = clean(raw); if (!p || p.length > 260 || /```/.test(p)) return null; const f = forms(st, raw, msgs) || (F.dm.tests && F.dm.tests(st, raw)) || (F.dm.checks && F.dm.checks(st, raw)) || (F.dm.rules && F.dm.rules(st, raw)); if (f) return f;
     if (/^(?:make (?:it|the model|this) (?:much )?(?:simpler|smaller|shorter|easier)|simplify (?:it|this|the model)|(?:simpler|smaller|shorter)(?: please)?|(?:it|that|this) is too (?:big|complex|much|complicated|long))$/i.test(p)) { const r = simpler(st); if (r) return { text: drawn(st, r), state: { ...st, model: r.model } }; }
-    if (!/\?\s*$/.test(String(raw)) || /^(?:can|could|would) you\b/i.test(String(raw).trim())) { const p1 = p.replace(/ in (?=(?:percent|%|euros?|eur|usd|dollars?|rupees|inr|days|hours|minutes|weeks|months|years|kg|kilos|km|cm|mm|meters|liters)(?: (?:to|for|into) |$))/i, ' measuredin '); for (const [r, make] of CHANGES) { const m = r.exec(p1); const c = m && make(st.model, m); if (c) return { text: drawn(st, c), state: { ...st, model: c.model } }; } }
+    if (!/\?\s*$/.test(String(raw)) || /^(?:can|could|would) you\b/i.test(String(raw).trim())) { const p1 = p.replace(/ in (?=(?:percent|%|euros?|eur|usd|dollars?|rupees|inr|days|hours|minutes|weeks|months|years|kg|kilos|km|cm|mm|meters|liters)(?: (?:to|for|into) |$))/i, ' measuredin '); for (const [r, make] of CHANGES) { const m = r.exec(p1); const c = m && make(st.model, m); if (c) return settled(st, c); } }
     return tell(st, raw) || ask(st, raw);
   };
-  Object.assign(F.dm, { people, nameOf, END, a, special, middle, isKid, ent, find, clean, plain, home, needed: (st, hits) => { const r = needed(st.model, hits, true); return { text: drawn(st, r), state: { ...st, model: r.model } }; } });
+  Object.assign(F.dm, { people, nameOf, END, a, special, middle, isKid, ent, find, clean, plain, home, needed: (st, hits) => settled(st, needed(st.model, hits, true)) });
   // the model at the end of the chat, or null when the chat went on to something else
   const stateOf = msgs => {
     let st = null, idle = 0;

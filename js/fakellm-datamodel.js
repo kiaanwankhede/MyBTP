@@ -165,6 +165,8 @@
   const inserts = (model, n) => rowsOf(model, n).map(({ x, cols, rows }) => rows.map(r => `INSERT INTO ${upper(x.e)} (ID, ${cols.map(c => c.c).join(', ')}) VALUES (${r.map(quoted).join(', ')});`).join('\n')).join('\n\n');
   const uuid = (e, i) => `${[...e].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16).padStart(8, '0').slice(0, 8)}-0000-4000-8000-${String(i).padStart(12, '0')}`;
   const cell = v => (/[",\n]|^\s|\s$/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  // the same rows as records with their keys: { Orders: [{ ID, customer_ID, status, … }] }; from = the first row
+  const records = (model, n, from = 0) => Object.fromEntries(rowsOf(model, n + from).map(({ x, cols, rows }) => [x.e, rows.slice(from).map(([i, ...l]) => Object.fromEntries([['ID', uuid(x.e, i)], ...cols.map((c, j) => [c.to ? `${c.n}_ID` : c.n, l[j] === null ? null : c.to ? uuid(c.to, from ? (l[j] - 1) % from + 1 : l[j]) : /^Timestamp/.test(c.t) ? `${String(l[j]).replace(' ', 'T')}Z` : l[j]])]))]));
   const csv = (model, ns, n) => rowsOf(model, n).map(({ x, cols, rows }) => [`my.${ns}-${x.e}.csv`, `ID,${cols.map(c => (c.to ? `${c.n}_ID` : c.n)).join(',')}\n${rows.map(r => r.map((v, j) => cell(j === 0 ? uuid(x.e, v) : v === null ? '' : cols[j - 1].to ? uuid(cols[j - 1].to, v) : /^Timestamp/.test(cols[j - 1].t) ? `${String(v).replace(' ', 'T')}Z` : v)).join(',')).join('\n')}`]);
 
   /* ---------- the answer ---------- */
@@ -249,7 +251,7 @@
   const HEAD = /^(?:(?:One entity|(?:Two|Three|Four|Five|Six|\d+) entities) for|The tables for|The diagram for|The service for|Sample data for)(?: an?)? \*\*(.+?)\*\*/;
 
   const core = F.coreAsk; F.coreAsk = raw => F.dataModel(raw) || core(raw);
-  F.dm = { AREAS, HEAD, request, answer, build, only, field, fresh, typed, cds, sql, er, abapTables, service, inserts, csv, called, nsOf, words, one, cap, and, upper, columns, sqlType, start, code, samples: CALLED, known, valueOf: value };
+  F.dm = { AREAS, HEAD, request, answer, build, only, field, fresh, typed, cds, sql, er, abapTables, service, inserts, csv, records, called, nsOf, words, one, cap, and, upper, columns, sqlType, start, code, samples: CALLED, known, valueOf: value };
   // for the checks: every area in every form
   F.modelAreas = AREAS.map(a => ({ name: a.name, cds: cds(build(a.has), nsOf(a)), sql: `${sql(build(a.has))}\n\n${inserts(build(a.has), 3)}`, er: er(build(a.has)), csv: Object.fromEntries(csv(build(a.has), nsOf(a), 3)), service: service(build(a.has), nsOf(a)) }));
 })();
