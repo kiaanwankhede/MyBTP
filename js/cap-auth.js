@@ -137,7 +137,7 @@
   const JSONH = { 'content-type': 'application/json' }; const refuse = (status, error, why) => ({ status, headers: JSONH, body: { error, error_description: why } });
   // the instance and its credentials that belong to a client ID and secret: { sa, i, k }, or null
   const clientOf = (cid, sec) => {
-    let hit = null; S.subaccounts.forEach(sa => (sa.insts || []).forEach(i => (i.keys || []).forEach(k => { if (k.json && k.json.clientid === cid && (k.json.clientsecret === sec || !k.json.clientsecret)) hit = hit || { sa, i, k: k.json }; })));
+    let hit = null; S.subaccounts.forEach(sa => (sa.insts || []).forEach(i => (i.keys || []).map(k => k.json).concat((i.bindings || []).map(b => b.cred)).forEach(k => { if (k && k.clientid === cid && (k.clientsecret === sec || !k.clientsecret)) hit = hit || { sa, i, k }; })));
     if (!hit) { const apps = Object.values(BAS.store().cfApps).filter(a => a.vcap && a.vcap.xsuaa).map(a => ({ a, c: a.vcap.xsuaa[0].credentials })).find(x => x.c.clientid === cid && x.c.clientsecret === sec); if (apps) { const sa = S.subaccounts.find(x => x.id === apps.a.sa); const i = sa && sa.insts.find(x => x.name === apps.a.vcap.xsuaa[0].name); if (i) hit = { sa, i, k: apps.c }; } }
     return hit;
   };

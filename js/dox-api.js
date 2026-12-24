@@ -23,7 +23,7 @@
   /* ---------- service keys and what this site keeps per service instance ---------- */
   const st = () => { S.doxApi = S.doxApi || { tokens: {}, inst: {} }; return S.doxApi; };
   const parse = k => { if (!k || !k.json) return null; if (typeof k.json === 'string') { try { return JSON.parse(k.json); } catch (e) { return null; } } return k.json; };
-  const keys = () => (S.subaccounts || []).flatMap(sa => (sa.insts || []).filter(i => i.svc === TECH).flatMap(i => (i.keys || []).map(k => { if (!k.json && window.Cockpit) { k.json = Cockpit.keyJson(TECH, sa); save(); } return { sa, inst: i, key: k, j: parse(k) }; }))).filter(x => x.j && x.j.uaa);
+  const keys = () => (S.subaccounts || []).flatMap(sa => (sa.insts || []).filter(i => i.svc === TECH).flatMap(i => (i.keys || []).map(k => { if (!k.json && window.Cockpit) { k.json = Cockpit.keyJson(TECH, sa); save(); } return { sa, inst: i, key: k, j: parse(k) }; }).concat((i.bindings || []).filter(b => b.cred).map(b => ({ sa, inst: i, key: b, j: b.cred }))))).filter(x => x.j && x.j.uaa); // service keys, and apps with their bindings
   // keys made before Document AI keys had their own format: move the credentials into a uaa section
   function upgradeKeys() { (S.subaccounts || []).forEach(sa => (sa.insts || []).filter(i => i.svc === TECH).forEach(i => (i.keys || []).forEach(k => { const j = parse(k); if (!j || j.uaa || !window.Cockpit) return;
     const n = Cockpit.keyJson(TECH, sa); if (j.clientid) { n.uaa.clientid = j.clientid; n.uaa.xsappname = j.clientid; } if (j.clientsecret) n.uaa.clientsecret = j.clientsecret; k.json = n; }))); }

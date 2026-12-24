@@ -18,6 +18,8 @@
   /* ---------- service keys and tokens ---------- */
   const parseKey = k => { if (!k) return null; if (typeof k.json === 'string') { try { return JSON.parse(k.json); } catch (e) { return null; } } return k.json || null; };
   AIC.keys = () => (S.subaccounts || []).flatMap(sa => (sa.insts || []).filter(i => i.svc === 'aicore').flatMap(i => (i.keys || []).map(k => ({ sa, inst: i, key: k, j: parseKey(k) })))).filter(x => x.j && x.j.clientid);
+  // who may ask for a token: the service keys, and the apps with their bindings
+  AIC.clients = () => AIC.keys().concat((S.subaccounts || []).flatMap(sa => (sa.insts || []).filter(i => i.svc === 'aicore').flatMap(i => (i.bindings || []).filter(b => b.cred).map(b => ({ sa, inst: i, key: b, j: b.cred })))));
   AIC.apiUrl = () => ((ai().connections || [])[0] || {}).url || 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com';
   const host = u => { try { return new URL(u).host.toLowerCase(); } catch (e) { return ''; } };
   const toks = () => { ai().tokens = (ai().tokens || []).filter(t => t.exp > Date.now()); return ai().tokens; };
@@ -48,7 +50,7 @@
     for (const f of (AIC.ext || [])) { const r = f(Object.assign({}, req, { method, headers }), u); if (r) return typeof r.then === 'function' ? r.then(fin) : fin(r); }
     // token endpoint of a service key
     if (/\/oauth\/token$/.test(path)) {
-      const ks = AIC.keys().filter(k => host(k.j.url) === h);
+      const ks = AIC.clients().filter(k => host(k.j.url) === h);
       if (!ks.length) return { status: 0, error: `getaddrinfo ENOTFOUND ${u.host}`, headers: {}, ms: 30 };
       if (method !== 'POST' && method !== 'GET') return done(405, { error: 'method_not_allowed' });
       const f = Object.assign({}, Object.fromEntries(u.searchParams), typeof req.body === 'string' ? form(req.body) : (req.body || {}));

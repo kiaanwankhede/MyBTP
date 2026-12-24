@@ -258,7 +258,6 @@
     const procId = id || guid(); const dom = `cfapps.${sa.region}.hana.ondemand.com`; const slug = s => s.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
     const steps = [`Deploying multi-target app archive ${file.replace(/^.*\/(mta_archives\/)/, '$1')} in org ${c.org} / space ${c.space} as ${c.user}...`, '', 'Uploading 1 files...', `  ${p}`, 'OK', `Operation ID: ${procId}`, `Deploying in org "${c.org}" and space "${c.space}"`, 'Detected MTA schema version: "3"', old ? `Detected deployed MTA version: "${old.version}"` : 'No deployed MTA detected - this is initial deployment', `Detected new MTA version: "${meta.ver}"`];
     const created = {};
-    const vcapOf = names => { const v = {}; names.forEach(n => { const r = res.find(x => x.name === n); if (!r) return; const inst = created[n]; if (!inst) return; if (!inst.keys || !inst.keys.length) { inst.keys = inst.keys || []; } const cred = inst.svc === 'hana' ? { schema: inst.schema, host: (HC.inst(inst.hana) ? HC.host(HC.inst(inst.hana)) : ''), port: '443' } : C.keyJson(inst.svc, sa, inst); (v[inst.svc] = v[inst.svc] || []).push({ name: inst.name, label: inst.svc, plan: inst.plan, credentials: inst.svc === 'aicore' ? ((inst.keys[0] && inst.keys[0].json) || cred) : cred }); }); return v; };
     res.forEach(r => {
       steps.push(() => {
         if (r.type === 'org.cloudfoundry.existing-service') { const ex = sa.insts.find(x => x.name === (r.serviceName || r.name)); if (!ex) throw new Error(`Error: Service instance "${r.serviceName || r.name}" does not exist in space "${c.space}". The resource ${r.name} is of type org.cloudfoundry.existing-service; create the instance first or change the resource type.\nProcess failed.\nUse "cf deploy -i ${procId} -a abort" to abort the process.`); created[r.name] = ex; return `Service "${ex.name}" is existing; it will be bound`; }
@@ -286,8 +285,7 @@
         if (used + ap.mem * (ap.n || 1) > limit) throw new Error(`Error staging application "${cfName}": memory quota exceeded. The org has ${limit} MB, ${used} MB are in use. Add Cloud Foundry Runtime (MEMORY) entitlement in the cockpit.\nProcess failed.`);
         const rt = (space.routes || []).find(r => r.host === host && !r.path); if (!rt) { space.routes.push({ id: guid(), host, domain: dom, path: '', apps: [cfName] }); C.cfEv(space, 'audit.route.create', `${host}.${dom}`, 'route'); } else if (!rt.apps.includes(cfName)) rt.apps.push(cfName);
         const all = BAS.store().cfApps; const live = idle && ap.state === 'Started' && !ap.crash ? all[ap.id] : null; ap.state = 'Started'; ap.started = now();
-        const reqNames = m.requires; const vcap = vcapOf(reqNames);
-        all[ap.id] = { id: ap.id, name: cfName, sa: sa.id, org: c.org, space: c.space, host, url: `https://${host}.${dom}`, root: meta.root, files: meta.snapshot, vcap, auth: !!vcap.xsuaa, commit: meta.commit || '', ai: vcap.aicore ? vcap.aicore[0].credentials : null, hana: vcap.hana ? { inst: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].hana, schema: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].schema } : null, deployed: now() };
+        all[ap.id] = { id: ap.id, name: cfName, sa: sa.id, org: c.org, space: c.space, host, url: `https://${host}.${dom}`, root: meta.root, files: meta.snapshot, commit: meta.commit || '', deployed: now() }; BAS.cfRebind(ap); // connected to the services that are bound
         C.cfEv(space, 'audit.app.start', cfName, 'app', ap); BAS.cfBoot(ap);
         if (ap.crash) {
           if (live) { all[ap.id] = live; BAS.cfBoot(ap); }

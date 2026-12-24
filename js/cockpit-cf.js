@@ -246,9 +246,14 @@
   };
   C.cfEnsure = ensure; C.cfEv = ev; C.cfDomain = domain;
   // the variables that Cloud Foundry sets for an app: VCAP_SERVICES lists the bindings of today, a running app has the ones of its last start
+  // The credentials of a binding are made once and work like the ones of a service key
+  const credOf = (sa, i, b, a) => {
+    if (!b.cred) { const run = window.BAS && ((BAS.store().cfApps[a.id] || {}).vcap || {})[i.svc]; const old = i.svc !== 'hana' && (run || []).find(x => x.name === i.name); b.cred = old ? old.credentials : C.keyJson(i.svc, sa, i); }
+    return b.cred;
+  };
   C.cfVcap = (sa, sp, a) => {
     const TAGS = { xsuaa: ['xsuaa'], hana: ['hana', 'database', 'relational'], destination: ['destination', 'conn', 'connsvc'], aicore: ['aicore'] }; const services = {};
-    sa.insts.forEach(i => (i.bindings || []).filter(b => b.app === a.name).forEach(b => { b.id = b.id || guid(); (services[i.svc] = services[i.svc] || []).push({ label: i.svc, provider: null, plan: i.plan, name: i.name, tags: [...new Set((TAGS[i.svc] || []).concat(i.tags || []))], instance_guid: i.id, instance_name: i.name, binding_guid: b.id, binding_name: null, credentials: C.keyJson(i.svc, sa, i), syslog_drain_url: null, volume_mounts: [] }); }));
+    sa.insts.forEach(i => (i.bindings || []).filter(b => b.app === a.name).forEach(b => { b.id = b.id || guid(); (services[i.svc] = services[i.svc] || []).push({ label: i.svc, provider: null, plan: i.plan, name: i.name, tags: [...new Set((TAGS[i.svc] || []).concat(i.tags || []))], instance_guid: i.id, instance_name: i.name, binding_guid: b.id, binding_name: null, credentials: credOf(sa, i, b, a), syslog_drain_url: null, volume_mounts: [] }); }));
     const uris = (sp.routes || []).filter(r => r.apps.includes(a.name)).map(r => `${r.host}.${r.domain}${r.path || ''}`); const version = a.ver || a.id;
     return { services, application: { application_id: a.id, application_name: a.name, application_uris: uris, application_version: version, cf_api: sa.cf.api, limits: { disk: a.disk || 1024, fds: 16384, mem: a.mem }, name: a.name, organization_id: sa.cf.orgId, organization_name: sa.cf.org, space_id: sp.id, space_name: sp.name, uris, users: null, version } };
   };

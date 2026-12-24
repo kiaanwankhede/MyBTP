@@ -269,7 +269,7 @@
   function aiCheck(srv) {
     const c = srv.llm || llmCfg(srv);
     if (!srv.ai) return 'Agent error: Could not find service credentials for AI Core. Please check the service binding.';
-    const ok = window.AIC && AIC.keys ? AIC.keys().some(x => x.j.clientid === srv.ai.clientid) : true;
+    const ok = window.AIC && AIC.clients ? AIC.clients().some(x => x.j.clientid === srv.ai.clientid) : true;
     if (!ok) return 'Agent error: Request failed with status code 401: invalid client credentials in AICORE_SERVICE_KEY. Use the JSON of an AI Core service key.';
     const deps = (S.ai && S.ai.deployments || []).filter(d => d.status === 'RUNNING' && (d.rg || 'default') === c.resourceGroup && (S.ai.configs || []).some(x => x.id === d.config && x.scenario === 'orchestration'));
     if (!deps.length) return `Agent error: No deployment matched the given criteria: {"scenarioId":"orchestration"}. Make sure the deployment is successful and it is available in the "${c.resourceGroup}" resource group.`;
