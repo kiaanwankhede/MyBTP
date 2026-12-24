@@ -156,8 +156,33 @@ Object.assign(FakeLLM, {
     const out = txt.replace(/[A-Za-z']+/g, w => { const t = D[w.toLowerCase()]; let r = t || w; if (first) { r = r.charAt(0).toUpperCase() + r.slice(1); first = false; } return r; });
     return `**${L}:** ${out}`;
   },
+  // general knowledge that people like to try out, and the example questions of SAP's SDK documentation
+  CAPITALS: { argentina: 'Buenos Aires', australia: 'Canberra', austria: 'Vienna', bangladesh: 'Dhaka', belgium: 'Brussels', brazil: 'Brasília', canada: 'Ottawa', chile: 'Santiago', china: 'Beijing', colombia: 'Bogotá', croatia: 'Zagreb', czechia: 'Prague', 'czech republic': 'Prague', denmark: 'Copenhagen', egypt: 'Cairo',
+    england: 'London', finland: 'Helsinki', france: 'Paris', germany: 'Berlin', greece: 'Athens', hungary: 'Budapest', iceland: 'Reykjavik', india: 'New Delhi', indonesia: 'Jakarta', ireland: 'Dublin', italy: 'Rome', japan: 'Tokyo', kenya: 'Nairobi', malaysia: 'Kuala Lumpur', mexico: 'Mexico City', morocco: 'Rabat', nepal: 'Kathmandu',
+    netherlands: 'Amsterdam', 'new zealand': 'Wellington', nigeria: 'Abuja', norway: 'Oslo', pakistan: 'Islamabad', peru: 'Lima', philippines: 'Manila', poland: 'Warsaw', portugal: 'Lisbon', romania: 'Bucharest', russia: 'Moscow', 'saudi arabia': 'Riyadh', singapore: 'Singapore', 'south korea': 'Seoul', spain: 'Madrid', sweden: 'Stockholm',
+    switzerland: 'Bern', thailand: 'Bangkok', turkey: 'Ankara', uk: 'London', 'united kingdom': 'London', ukraine: 'Kyiv', 'united arab emirates': 'Abu Dhabi', uae: 'Abu Dhabi', usa: 'Washington, D.C.', us: 'Washington, D.C.', 'united states': 'Washington, D.C.', vietnam: 'Hanoi' },
+  FACTS: [
+    [/\bpaws?\b.*\bdogs?\b|\bdogs?\b.*\bpaws?\b/, 'A dog has **four paws**, one at the end of each leg.'],
+    [/\bsupernova\b/, 'A supernova is the explosion of a star at the end of its life. A massive star runs out of fuel, its core collapses under its own weight, and the outer layers are thrown into space. For a few weeks it can shine as bright as a whole galaxy. A neutron star or a black hole may be left, and the heavy elements of the explosion become part of new stars and planets.'],
+    [/\brelativity\b/, 'Einstein\'s theory of relativity has two parts. The special theory says that light is equally fast for everybody, so time runs slower for things that move very fast. The general theory says that mass bends space and time, and that this bending is what we feel as gravity. GPS satellites have to correct their clocks for both effects.'],
+    [/\bsingularity\b/, 'In physics, a singularity is a point where matter is packed so tightly that density and gravity become infinite in the equations, for example in the centre of a black hole. The known laws of physics stop working there. In technology, the word stands for a future moment when machines improve themselves faster than people can follow.'],
+    [/\bblack holes?\b/, 'A black hole is a place in space where gravity is so strong that nothing can get out, not even light. Many form when a very big star runs out of fuel and collapses. The border of no return is called the event horizon. We cannot see a black hole itself, but we can see how it pulls on stars and heats up the gas around it.'],
+    [/\bhello,? world\b.*\bprogram|\bprogram\b.*\bhello,? world\b/, 'A "hello world" program is the smallest program that shows something on the screen, and proves that the language and its tools are installed and work.'],
+    [/\bcustomer[- ]managed keys?\b/, 'Yes. Azure OpenAI can encrypt the data that it stores (for example fine-tuning files) with your own key from Azure Key Vault. Without it, Microsoft manages the key.'],
+    [/\bother azure (?:cognitive |ai )?services support (?:this|that|it)\b/, 'Many of them do: several Azure AI services can encrypt stored data with a customer-managed key from Azure Key Vault. It depends on the service and its pricing tier, so check the page about data encryption of each service.'],
+    [/\bjustin bieber\b/, 'Justin Bieber was born in 1994. The Super Bowl of January 1994 was won by the **Dallas Cowboys**, who beat the Buffalo Bills.'],
+    [/\bultimate question of life\b|\bmeaning of life\b/, '**42**, at least in Douglas Adams\' novel "The Hitchhiker\'s Guide to the Galaxy".'], [/\b(?:largest|biggest) planet\b/, '**Jupiter** is the largest planet of our solar system. About 11 Earths fit side by side across it.'],
+    [/\bspeed of light\b/, 'Light travels at about **299,792 kilometres per second** in a vacuum.'], [/\bboiling point of water\b|\bwater boils?\b/, 'Water boils at **100 °C** (212 °F) at sea level. Higher up it boils earlier, because the air pressure is lower.'],
+    [/\bhow many continents\b/, 'There are **seven** continents: Africa, Antarctica, Asia, Australia, Europe, North America and South America.'], [/\b(?:tallest|highest) mountain\b/, '**Mount Everest** is the highest mountain above sea level, with 8,849 metres.'], [/\b(?:largest|biggest) ocean\b/, 'The **Pacific Ocean** is the largest ocean. It covers about a third of the Earth.'],
+    [/\bwrote romeo and juliet\b/, '**William Shakespeare** wrote "Romeo and Juliet" in the 1590s.'], [/\bdays (?:are |are there )?in a leap year\b|\bleap year have\b/, 'A leap year has **366** days.'], [/\blegs? (?:does|do) (?:a )?spiders?\b|\bspider\b.*\blegs\b/, 'A spider has **eight** legs.'],
+  ],
+  fact(q) {
+    const p = String(q || '').toLowerCase(); const m = /\bcapital(?: city)? of (?:the )?([a-z ]+?)(?=\s*(?:[?.,!]|$|\band\b))/.exec(p); const c = m && FakeLLM.CAPITALS[m[1]];
+    if (c) return `The capital of ${/^(?:netherlands|philippines|united|u[ks]a?$|uae|czech rep)/.test(m[1]) ? 'the ' : ''}${m[1].length < 4 ? m[1].toUpperCase() : m[1].replace(/\b[a-z]/g, x => x.toUpperCase())} is **${c}**.`; const f = p.length < 200 && FakeLLM.FACTS.find(x => x[0].test(p)); return f ? f[1] : '';
+  },
   // the general answer for anything else: a structured, careful reply built around the question
   general(raw, mName) {
+    const fact = FakeLLM.fact(raw); if (fact) return fact;
     const q = raw.trim().replace(/\s+/g, ' '); const p = q.toLowerCase(); const k = FakeLLM.kb(q);
     const topic = (FakeLLM.topicOf(q) || q.replace(/^(can you|could you|please|i want to know|i need)\s+/i, '').replace(/[?.!]+$/, '')).slice(0, 80);
     if (/^(write|compose) (a |an )?(poem|haiku|short poem)/.test(p)) { const s = (p.match(/(?:about|on)\s+(.{2,40}?)[.?!]*$/) || [])[1] || 'the cloud';

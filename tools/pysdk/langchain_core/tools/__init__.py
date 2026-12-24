@@ -1,10 +1,9 @@
 """@tool and StructuredTool: name, description (docstring) and argument schema from type hints."""
 import inspect
 import json
+import typing
 
 from ..runnables import Runnable
-
-_TYPES = {int: "integer", float: "number", str: "string", bool: "boolean", list: "array", dict: "object"}
 
 
 class BaseTool(Runnable):
@@ -31,12 +30,13 @@ class StructuredTool(BaseTool):
         self.name = name or func.__name__
         self.description = (description or inspect.getdoc(func) or "").strip()
         self.return_direct = return_direct
+        from ..utils.function_calling import _of_hint
         sig = inspect.signature(func)
+        hints = typing.get_type_hints(func)
         self.args = {}
         self.required = []
         for p in sig.parameters.values():
-            t = _TYPES.get(p.annotation, "string")
-            self.args[p.name] = {"type": t, "title": p.name.replace("_", " ").title()}
+            self.args[p.name] = {**_of_hint(hints.get(p.name, str)), "title": p.name.replace("_", " ").title()}
             if p.default is inspect.Parameter.empty:
                 self.required.append(p.name)
 
@@ -71,8 +71,5 @@ def tool(*args, **kw):
 
 
 def to_openai_tool(t):
-    if hasattr(t, "to_openai"):
-        return t.to_openai()
-    if callable(t):
-        return StructuredTool(t).to_openai()
-    return t
+    from ..utils.function_calling import convert_to_openai_tool
+    return convert_to_openai_tool(t)

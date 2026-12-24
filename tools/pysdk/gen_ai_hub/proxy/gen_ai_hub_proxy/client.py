@@ -70,7 +70,7 @@ class GenAIHubProxyClient:
         return self.deployments
 
     def select_deployment(self, model_name=None, deployment_id=None, config_name=None, config_id=None,
-                          scenario_id=None, **kw):
+                          scenario_id=None, model_version=None, **kw):
         cands = self.refresh_deployments()
         conds = []
         if deployment_id:
@@ -86,6 +86,9 @@ class GenAIHubProxyClient:
             base = model_name.split(":")[0]
             cands = [d for d in cands if d.model_name and (d.model_name == base or d.model_name.split(":")[0] == base)]
             conds.append(f"model_name == {model_name}")
+        if model_version and model_version != "latest":
+            cands = [d for d in cands if d.model_version == model_version]
+            conds.append(f"model_version == {model_version}")
         if scenario_id:
             cands = [d for d in cands if d.scenario_id == scenario_id]
         if not cands:
@@ -115,3 +118,8 @@ class GenAIHubProxyClient:
 
     def post(self, url, body, params=None):
         return self.request("POST", url, body, params)
+
+    def stream(self, url, body, params=None):
+        """Like post, for a streamed answer: the status and the list of its events (or the error)."""
+        st, js = self.post(url, body, params)
+        return st, js if st >= 400 else list(_mybtp.sse(js.get("text")))

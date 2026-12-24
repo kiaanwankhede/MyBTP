@@ -28,17 +28,33 @@ def emit(evt, data=None):
     MYBTP_PY.emit(evt, json.dumps(data or {}, default=str))
 
 
+def sse(text):
+    """The JSON objects of a streamed answer (lines that start with "data:")."""
+    for line in str(text or "").splitlines():
+        data = line[5:].strip() if line.startswith("data:") else ""
+        if data and data != "[DONE]":
+            yield json.loads(data)
+
+
 class Obj:
     """A response object: attributes from a dict (camelCase keys also as snake_case)."""
+    _nested = None  # the class of the objects inside (Obj when it is not set)
+    _optional = ()  # fields that are None when an answer comes without them
 
     def __init__(self, d=None, **kw):
         d = dict(d or {}, **kw)
         self._raw = d
         for k, v in d.items():
-            setattr(self, k, wrap(v))
+            x = wrap(v, type(self)._nested or Obj)
+            setattr(self, k, x)
             s = snake(k)
             if s != k:
-                setattr(self, s, wrap(v))
+                setattr(self, s, x)
+
+    def __getattr__(self, k):
+        if k in type(self)._optional:
+            return None
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {k!r}")
 
     def to_dict(self):
         return self._raw
@@ -57,9 +73,38 @@ def snake(k):
     return out.lstrip("_")
 
 
-def wrap(v):
+def wrap(v, cls=Obj):
     if isinstance(v, dict):
-        return Obj(v)
+        return cls(v)
     if isinstance(v, list):
-        return [wrap(x) for x in v]
+        return [wrap(x, cls) for x in v]
     return v
+
+
+class Async:
+    """The same calls for await: methods become coroutines and generators async generators."""
+
+    def __init__(self, target):
+        self._target = target
+
+    def __getattr__(self, name):
+        x = getattr(self._target, name)
+        if not callable(x):
+            return x if x is None or isinstance(x, (str, int, float, list, dict)) else Async(x)
+
+        async def call(*args, **kw):
+            r = x(*args, **kw)
+            return each_async(r) if hasattr(r, "__next__") else r
+        return call
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+async def each_async(items):
+    """An iterator for async for."""
+    for x in items:
+        yield x

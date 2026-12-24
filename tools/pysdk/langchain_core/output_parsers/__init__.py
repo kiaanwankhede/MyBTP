@@ -5,7 +5,7 @@ from ..runnables import Runnable
 
 
 def _text(x):
-    return x.content if hasattr(x, "content") else str(x)
+    return x.text if hasattr(x, "content") else str(x)
 
 
 class StrOutputParser(Runnable):
@@ -34,6 +34,38 @@ class JsonOutputParser(Runnable):
 
     def get_format_instructions(self):
         return "Return a JSON object."
+
+
+class PydanticOutputParser(JsonOutputParser):
+    """The JSON of an answer as an object of a pydantic class."""
+
+    def invoke(self, input, config=None, **kw):
+        return self.pydantic_object(**super().invoke(input, config))
+
+    def get_format_instructions(self):
+        return ("The output should be a JSON object that conforms to this JSON schema:\n```\n" +
+                json.dumps(self.pydantic_object.model_json_schema()) + "\n```")
+
+
+class StructuredOutputParser(Runnable):
+    """The end of model.with_structured_output(schema): the arguments of the tool call, or the JSON of the answer, as an object of
+    the pydantic class (a dictionary for other schemas)."""
+
+    def __init__(self, schema, include_raw=False):
+        self.schema, self.include_raw = schema, include_raw
+
+    def _parse(self, message):
+        calls = getattr(message, "tool_calls", None)
+        data = calls[0]["args"] if calls else JsonOutputParser().invoke(message)
+        return self.schema(**data) if hasattr(self.schema, "model_json_schema") else data
+
+    def invoke(self, input, config=None, **kw):
+        if not self.include_raw:
+            return self._parse(input)
+        try:
+            return {"raw": input, "parsed": self._parse(input), "parsing_error": None}
+        except ValueError as e:
+            return {"raw": input, "parsed": None, "parsing_error": e}
 
 
 class CommaSeparatedListOutputParser(Runnable):

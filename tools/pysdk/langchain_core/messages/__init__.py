@@ -16,7 +16,10 @@ class BaseMessage:
 
     @property
     def text(self):
-        return self.content if isinstance(self.content, str) else " ".join(c.get("text", "") for c in self.content if isinstance(c, dict))
+        """The text of the message, without pictures, thoughts and tool calls."""
+        if isinstance(self.content, str):
+            return self.content
+        return "".join(c if isinstance(c, str) else c.get("text", "") for c in self.content if isinstance(c, str) or c.get("type", "text") == "text")
 
     def pretty_print(self):
         title = {"human": "Human Message", "ai": "Ai Message", "system": "System Message", "tool": "Tool Message"}.get(self.type, self.type)
@@ -38,7 +41,7 @@ class BaseMessage:
 
     def to_openai(self):
         role = {"human": "user", "ai": "assistant", "system": "system", "tool": "tool"}.get(self.type, "user")
-        d = {"role": role, "content": self.content}
+        d = {"role": role, "content": self.text if self.type == "ai" else self.content}  # thoughts stay out of the request
         if self.type == "tool":
             d["tool_call_id"] = self.tool_call_id
         if self.type == "ai" and getattr(self, "tool_calls", None):

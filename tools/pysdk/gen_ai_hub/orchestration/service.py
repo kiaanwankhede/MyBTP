@@ -1,5 +1,6 @@
 """OrchestrationService (v1): POST <orchestration deployment URL>/completion."""
 import json
+import time
 
 from _mybtp import Obj
 from gen_ai_hub.proxy.core.proxy_clients import get_proxy_client
@@ -8,7 +9,11 @@ from .models.base import ser
 
 
 class OrchestrationResponse(Obj):
-    pass
+    _optional = ("tool_calls", "reasoning_content", "refusal", "logprobs", "citations", "system_fingerprint", "completion_tokens_details",
+                 "prompt_tokens_details", "module_results")
+
+
+OrchestrationResponse._nested = OrchestrationResponse
 
 
 class OrchestrationService:
@@ -33,6 +38,17 @@ class OrchestrationService:
         if st >= 400:
             raise OrchestrationError(js.get("request_id"), js.get("message") or json.dumps(js), js.get("code", st), js.get("location"), js.get("module_results"))
         return OrchestrationResponse(js)
+
+    def run_with_retries(self, *args, **kw):
+        """run(), and again after a pause when the service is busy (429) or fails (5xx)."""
+        for pause in (1, 2, 4):
+            try:
+                return self.run(*args, **kw)
+            except OrchestrationError as e:
+                if e.code != 429 and int(e.code or 0) < 500:
+                    raise
+                time.sleep(pause)
+        return self.run(*args, **kw)
 
     def stream(self, config=None, template_values=None, history=None, stream_options=None, timeout=None):
         r = self.run(config, template_values, history)

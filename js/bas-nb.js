@@ -17,8 +17,9 @@
   /* ---------- packages ---------- */
   // pip name -> version, import packages (from tools/pysdk), dependencies, Pyodide packages
   const LC = ['langchain-core', 'langchain', 'langchain-community', 'langchain-text-splitters', 'langgraph', 'langchain-hana'];
+  const AMAZON = ['boto3', 'langchain-aws']; const GOOGLE = ['google-genai', 'langchain-google-genai'];
   const DISTS = {
-    'sap-ai-sdk-gen': { v: '7.6.0', mods: ['gen_ai_hub'], deps: ['ai-core-sdk', 'requests', 'python-dotenv', 'pydantic', 'openai', 'httpx'], extras: { all: LC, langchain: LC } },
+    'sap-ai-sdk-gen': { v: '7.6.0', mods: ['gen_ai_hub'], deps: ['ai-core-sdk', 'requests', 'python-dotenv', 'pydantic', 'openai', 'httpx', 'langchain', 'langchain-classic', 'langchain-openai'], extras: { amazon: AMAZON, google: GOOGLE, all: AMAZON.concat(GOOGLE, LC), langchain: LC } },
     'generative-ai-hub-sdk': { v: '4.12.4', mods: ['gen_ai_hub'], deps: ['ai-core-sdk', 'requests', 'python-dotenv', 'pydantic', 'openai', 'httpx'], extras: { all: LC, langchain: LC } },
     'ai-core-sdk': { v: '2.6.2', mods: ['ai_core_sdk'], deps: ['ai-api-client-sdk'] },
     'ai-api-client-sdk': { v: '2.6.1', mods: ['ai_api_client_sdk'], deps: ['requests'] },
@@ -31,6 +32,8 @@
     'langchain-community': { v: '0.4.2', mods: ['langchain_community'], deps: ['langchain-core', 'langchain-hana'] },
     'langchain-text-splitters': { v: '1.2.0', mods: ['langchain_text_splitters'], deps: ['langchain-core'] },
     'langchain-hana': { v: '1.2.0', mods: ['langchain_hana'], deps: ['langchain-core', 'hdbcli'] },
+    'langchain-classic': { v: '1.1.0', mods: [], deps: ['langchain-core'] }, 'langchain-openai': { v: '1.8.5', mods: [], deps: ['langchain-core', 'openai', 'tiktoken'] },
+    'langchain-aws': { v: '1.10.0', mods: ['langchain_aws'], deps: ['langchain-core', 'boto3'] }, 'google-genai': { v: '2.34.0', mods: ['google'], deps: ['httpx', 'pydantic', 'requests'] }, 'langchain-google-genai': { v: '4.4.0', mods: ['langchain_google_genai'], deps: ['langchain-core', 'google-genai'] },
     langgraph: { v: '1.3.3', mods: ['langgraph'], deps: ['langchain-core'] },
     'langchain-litellm': { v: '0.3.5', mods: ['langchain_litellm'], deps: ['langchain-core', 'litellm'] }, litellm: { v: '1.80.0', mods: ['litellm'], deps: ['requests', 'python-dotenv', 'openai', 'httpx', 'pydantic'] },
     tiktoken: { v: '0.12.0', mods: ['tiktoken'] },

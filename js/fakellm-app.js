@@ -172,7 +172,16 @@
       if ((m = q.match(/^how many (.+?) (?:does|do|did) (.+?) (?:still )?have(?: (left|available|remaining|in stock))?$/i))) return `${Cap(m[2])} has ${num} ${m[1]}${m[3] ? ` ${m[3]}` : ''}.`;
       if ((m = q.match(/^how many (.+?) (?:are|is) (.+)$/i))) return `There ${num === 1 ? 'is' : 'are'} ${num} ${m[1]} ${m[2]}.`;
     }
-    const ok = v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+    const ok = v && typeof v === 'object' && !Array.isArray(v) ? v : null; const only = ok && Object.keys(ok).length === 1 ? Object.values(ok)[0] : v;
+    const place = /\b(?:weather|temperature|forecast)\b/i.test(q) && (/\b(?:in|at|for) ([A-Z][\w .'-]*?)(?: (?:today|now|right now|tomorrow))?$/.exec(q) || [])[1];
+    if (place && ok) {
+      const get = re => (Object.entries(ok).find(([k]) => re.test(k)) || [])[1]; const t = get(/^temp/i); const how = get(/cond|descr|weather|sky|forecast|summary|outlook/i);
+      if (t !== undefined || typeof how === 'string') return `In ${place} it is ${[t === undefined ? '' : typeof t === 'number' ? `${t} °${/^f/i.test(String(ok.unit || ok.units || '')) ? 'F' : 'C'}` : t, typeof how === 'string' ? how.toLowerCase() : ''].filter(Boolean).join(' and ')}.`;
+    }
+    if (typeof only === 'string' && only.trim() && only.length < 60 && !/\n/.test(only)) {
+      const val = only.trim().replace(/\.$/, ''); if (place) return /\s/.test(val) && /\b(?:is|are|it)\b/i.test(val) ? Cap(/[!?]$/.test(val) ? val : `${val}.`) : `The weather in ${place} is ${val}.`;
+      if ((m = q.match(/^what(?:'s| is| are| was| were) (the .+)$/i))) return `${Cap(m[1])} is ${val}.`;
+    }
     if (ok && (ok.request_id || ok.id) && WRITE.test(done[0].n)) return `Done: ${done[0].n.replace(/^[a-z]+[_-]/i, '').replace(/[_-]+/g, ' ')} ${ok.request_id || ok.id} is created${ok.status ? ` with status ${ok.status}` : ''}.`;
     return '';
   };
@@ -189,10 +198,16 @@
   // "Answer in two sentences": an article with a heading and key points is cut to as many sentences as the prompt allows
   const COUNT = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5 };
   F.fit = (text, ask) => {
-    const m = /\b(?:in|with|use|using|at most|no more than|up to|max(?:imum)?(?: of)?|exactly)\s+(one|a single|two|three|four|five|[1-5])\s+(?:(?:short|simple|brief|full|clear)\s+)?sentences?\b/i.exec(String(ask || '')); if (!m || !/^#{1,3} /.test(text) || /```/.test(text)) return text;
+    const m = /\b(?:in|with|use|using|at most|no more than|up to|max(?:imum)?(?: of)?|exactly)\s+(one|a single|two|three|four|five|[1-5])\s+(?:(?:short|simple|brief|full|clear)\s+)?sentences?\b/i.exec(String(ask || '')); if (!m || !(/^#{1,3} /.test(text) || F.FACTS.some(x => x[1] === text)) || /```/.test(text)) return text;
     const n = COUNT[m[1].toLowerCase().split(' ')[0]] || +m[1]; const lines = text.split('\n').filter(x => x.trim() && !/^#/.test(x)).map(x => x.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\*\*/g, '').trim().replace(/([^.!?:])$/, '$1.'));
     const l = lines.join(' ').match(/(?:[^.!?]|[.!?](?=\S))+[.!?]+(?=\s|$)/g); return l ? l.slice(0, n).map(x => x.trim()).join(' ') : text;
   };
+  // "… translates English to pirate": the instruction of SAP's LangChain sample
+  const PIRATE = { hello: 'ahoy', hi: 'ahoy', hey: 'ahoy', yes: 'aye', my: 'me', you: 'ye', your: 'yer', friend: 'matey', friends: 'mateys', is: 'be', are: 'be', am: 'be', the: 'th\'', of: 'o\'', and: 'an\'', to: 't\'', money: 'doubloons', stop: 'avast', food: 'grub', drink: 'grog', boss: 'cap\'n', team: 'crew' };
+  F.pirate = text => {
+    const t = String(text || '').trim(); if (/^(?:hi|hello|hey)[.!]*$/i.test(t)) return 'Ahoy!'; const out = t.replace(/\bI (love|like|need|want)\b/g, (x, v) => `I be ${v.replace(/e$/, '')}in'`).replace(/\b(\w{3,})ing\b/g, "$1in'").replace(/[A-Za-z]+(?!')/g, w => PIRATE[w.toLowerCase()] || w);
+    return `Arr, ${/^I\b/.test(out) ? out : out.charAt(0).toLowerCase() + out.slice(1)}`.replace(/\.$/, '!');
+  };
   const reply1 = F.reply.bind(F);
-  F.reply = function (prompt, opt = {}) { const r = reply1(prompt, opt); return r && r.text ? Object.assign(r, { text: F.closed(F.fit(r.text, `${opt.system || ''}\n${prompt}`), opt.system) }) : r; };
+  F.reply = function (prompt, opt = {}) { const r = reply1(prompt, opt); if (r && /\btranslat\w*\b[^.]*\bpirate\b/i.test(opt.system || '')) return Object.assign(r, { text: F.pirate(prompt) }); return r && r.text ? Object.assign(r, { text: F.closed(F.fit(r.text, `${opt.system || ''}\n${prompt}`), opt.system) }) : r; };
 })();

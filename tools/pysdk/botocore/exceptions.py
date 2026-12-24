@@ -7,6 +7,11 @@ class NoCredentialsError(BotoCoreError):
         super().__init__("Unable to locate credentials")
 
 
+class ParamValidationError(BotoCoreError):
+    def __init__(self, report):
+        super().__init__(f"Parameter validation failed:\n{report}")
+
+
 class ClientError(Exception):
     def __init__(self, error_response, operation_name):
         self.response = error_response
