@@ -5,7 +5,7 @@
 (function () {
   const LP = window.LP; const L = LP.L; const ai = LP.ai; const U = LP.ui;
   const LIMIT = 5 * 1048576, CTX_LIMIT = 2.5 * 1048576;
-  const DEFAULT_MODEL = 'gpt-4o-mini';
+  const DEFAULT_MODEL = 'anthropic--claude-4.5-haiku'; // as in the class screenshots of Chat
   // file contents stay in memory only; the saved chat keeps each file's name, type and size
   const FILES = U.chatFiles = U.chatFiles || {};
   const enc = new TextEncoder(); const byteLen = s => enc.encode(String(s || '')).length;
@@ -25,26 +25,33 @@
 
   /* ---------- model parameters, as each provider's API names them ---------- */
   const P = (k, l, min, max, step, def, dec = 2) => ({ k, l, min, max, step, def, dec });
-  function paramsFor(m) {
-    const mt = Math.max(1, m.maxOut || 4096);
-    const maxT = (k = 'max_tokens', l = 'Max Tokens') => P(k, l, 0, mt, 1, Math.min(1000, mt), 0);
-    if (/^(o1|o3|o4|gpt-5)/.test(m.id)) return [P('max_completion_tokens', 'Max Completion Tokens', 0, mt, 1, Math.min(4000, mt), 0),
-      { k: 'reasoning_effort', l: 'Reasoning Effort', options: /^gpt-5/.test(m.id) ? ['minimal', 'low', 'medium', 'high'] : ['low', 'medium', 'high'], def: 'medium' }];
-    // as in SAP Help (Chat and Prompt Experimentation screenshots): OpenAI models show four sliders, Claude shows Max Tokens 1..64000 and
-    // Temperature 0..1 (class screenshot orch-model-parameters). The sets for the other providers are guessed the same way.
+  // what a model takes depends on its reasoning effort too (params = the values set so far): GPT-5.5 has a temperature only with the effort none
+  function paramsFor(m, params) {
+    const mt = Math.max(1, m.maxOut || 4096); const reasons = m.caps.includes('Reasoning') && ModelParams.reasons(m); const temp = (...l) => (ModelParams.sampling(m, params) ? l : []);
+    const maxT = (k = 'max_tokens', l = 'Max Tokens') => P(k, l, 0, mt, 1, Math.min(reasons ? 4000 : 1000, mt), 0);
+    const effort = !reasons ? [] : [{ k: 'reasoning_effort', l: 'Reasoning Effort', def: ModelParams.effort(m), options: /^(OpenAI|Google)$/.test(m.provider) ? m.efforts : ['none', ...m.efforts.filter(x => /^(low|medium|high)$/.test(x))] }];
+    // as in SAP Help (Chat and Prompt Experimentation screenshots): OpenAI models without reasoning show four sliders, Claude 4.5 shows Max Tokens
+    // 1..64000 and Temperature 0..1 (class screenshot orch-model-parameters). The sets for the other models are guessed the same way.
     switch (m.provider) {
-      case 'OpenAI': return [P('frequency_penalty', 'Frequency Penalty', -2, 2, .01, 0), P('presence_penalty', 'Presence Penalty', -2, 2, .01, 0), maxT(), P('temperature', 'Temperature', 0, 2, .01, 1)];
-      case 'Anthropic': return [P('max_tokens', 'Max Tokens', 1, mt, 1, mt, 0), P('temperature', 'Temperature', 0, 1, .01, 1)];
-      case 'Google': return [maxT('max_output_tokens', 'Max Output Tokens'), P('temperature', 'Temperature', 0, 2, .01, 1), P('top_p', 'Top P', 0, 1, .01, .95)];
-      case 'Amazon': return [maxT(), P('temperature', 'Temperature', 0, 1, .01, .7), P('top_p', 'Top P', 0, 1, .01, .9)];
+      case 'OpenAI': return reasons ? [maxT('max_completion_tokens', 'Max Completion Tokens'), ...effort, ...temp(P('temperature', 'Temperature', 0, 2, .01, 1))]
+        : [P('frequency_penalty', 'Frequency Penalty', -2, 2, .01, 0), P('presence_penalty', 'Presence Penalty', -2, 2, .01, 0), maxT(), P('temperature', 'Temperature', 0, 2, .01, 1)];
+      case 'Anthropic': return [P('max_tokens', 'Max Tokens', 1, mt, 1, mt, 0), ...effort, ...temp(P('temperature', 'Temperature', 0, 1, .01, 1))];
+      case 'Google': return [maxT('max_output_tokens', 'Max Output Tokens'), ...effort, ...temp(P('temperature', 'Temperature', 0, 2, .01, 1), P('top_p', 'Top P', 0, 1, .01, .95))];
+      case 'Amazon': return [maxT(), ...effort, P('temperature', 'Temperature', 0, 1, .01, .7), P('top_p', 'Top P', 0, 1, .01, .9)];
       case 'Cohere': return [maxT(), P('temperature', 'Temperature', 0, 1, .01, .3)];
       case 'Perplexity': return [maxT(), P('temperature', 'Temperature', 0, 2, .01, .2)];
-      default: return [maxT(), P('temperature', 'Temperature', 0, 2, .01, .7)];
+      default: return [maxT(), ...effort, P('temperature', 'Temperature', 0, 2, .01, .7)];
     }
   }
+  // the parameter for the token limit has another name per provider; a configuration can come with any of them
+  const CAPS = ['max_completion_tokens', 'max_tokens', 'max_output_tokens'];
+  LP.capName = (m, k) => (CAPS.includes(k) ? (paramsFor(m).find(p => CAPS.includes(p.k)) || {}).k || k : k);
+  // an answer that stopped at the token limit; reasoning can use up the whole limit
+  const bubHtml = x => md(x.text) + (x.cut ? `<div class="pe-cut">${LP.cutNote(x.text, ((x.usage || {}).completion_tokens_details || {}).reasoning_tokens)}</div>` : '');
+  LP.cutNote = (text, think) => (text ? 'The answer stopped at the token limit set in Parameters.' : `No answer: the model used all ${think ? `${think} ` : ''}tokens of the limit for reasoning. Raise the limit or lower the Reasoning Effort.`);
   LP.paramsFor = paramsFor;
   const fmtP = (p, v) => p.dec ? Number(v).toFixed(p.dec) : String(Math.round(v));
-  const paramVals = (params, m) => { const o = {}; paramsFor(m).forEach(p => { o[p.k] = params && params[p.k] != null ? params[p.k] : p.def; }); return o; };
+  const paramVals = (params, m) => { const o = {}; paramsFor(m, params).forEach(p => { o[p.k] = params && params[p.k] != null ? params[p.k] : p.def; }); return o; };
 
   /* ---------- what goes to the model ---------- */
   const varVal = (c, n) => { const x = (c.vars || {})[n] || {}; return x.cur || x.def || ''; };
@@ -109,7 +116,7 @@
     if (x.t === 'error') return `<div class="lp-msg a err" data-i="${i}"><div class="bub"><ui5-icon name="error"></ui5-icon><span>${esc(x.text)}</span></div></div>`;
     const u = x.t === 'user';
     return `<div class="lp-msg ${u ? 'u' : 'a'}" data-i="${i}"><ui5-button design="Transparent" icon="copy" tooltip="Copy" class="cp" data-cb="${cb(() => copyMsg(x))}"></ui5-button>
-      <div class="bub">${(x.files || []).length ? `<div class="lp-mfiles">${x.files.map(fileHtml).join('')}</div>` : ''}${u ? (x.text ? `<div class="txt">${esc(x.text)}</div>` : '') : md(x.text)}</div></div>`;
+      <div class="bub">${(x.files || []).length ? `<div class="lp-mfiles">${x.files.map(fileHtml).join('')}</div>` : ''}${u ? (x.text ? `<div class="txt">${esc(x.text)}</div>` : '') : bubHtml(x)}</div></div>`;
   }
   const fileHtml = f => FILES[f.id] && /^image\//.test(f.type) ? `<img class="lp-mimg" src="${FILES[f.id]}" alt="${esc(f.name)}" title="${esc(f.name)} (${LP.bytes(f.size)})">`
     : `<span class="lp-fchip"><ui5-icon name="${/pdf/.test(f.type) ? 'pdf-attachment' : 'attachment-photo'}"></ui5-icon><span>${esc(f.name)}</span><span class="muted">${LP.bytes(f.size)}</span></span>`;
@@ -172,14 +179,13 @@
     if (refused) { c.log.push({ t: 'error', text: `400 - Request Body: ${refused} The orchestration deployment of this resource group restricts the models (modelFilterList).`, at: now() }); save(); drawLog(); return; }
     const sys = ctxMsgs(c).filter(x => x.role === 'system').map(x => x.content).join('\n');
     const r = FakeLLM.reply(text, { model: m.key, system: sys, history: hist, files: fl.map(f => Object.assign({ url: FILES[f.id] }, f)), context: ctxMsgs(c) });
-    const a = { t: 'assistant', text: r.text, at: now(), model: m.key, usage: { prompt_tokens: r.promptTokens, completion_tokens: r.responseTokens } };
-    const vals = paramVals(c.params, m); const cap = vals.max_tokens ?? vals.max_output_tokens ?? vals.max_completion_tokens;
-    if (cap != null && cap < r.responseTokens) { const words = r.text.split(/(\s+)/); let out = ''; for (const w of words) { if (Math.round((out + w).length / 4) > Math.max(1, cap)) break; out += w; } a.text = out; a.cut = true; }
+    const l = ModelParams.limit(m, paramVals(c.params, m), r.text, [sys, ...hist.map(x => x.content), text].join('\n'));
+    const a = { t: 'assistant', text: l.text, at: now(), model: m.key, usage: ModelParams.usage(r.promptTokens, l.cut ? Math.round(l.text.length / 4) : r.responseTokens, l.think) }; if (l.cut) a.cut = true;
     busy = true; c.log.push(a); save();
     drawLog();
     const el = $$('#chatLog .lp-msg.a').pop(); const bub = el && $('.bub', el);
     if (!bub) { busy = false; return; }
-    const done = () => { busy = false; if (bub.isConnected) bub.innerHTML = md(a.text); updSize(); };
+    const done = () => { busy = false; if (bub.isConnected) bub.innerHTML = bubHtml(a); updSize(); };
     bub.innerHTML = '<span class="lp-typing"><i></i><i></i><i></i></span>';
     const streamOn = c.stream && m.stream;
     setTimeout(() => {
@@ -222,7 +228,7 @@
     const names = () => LP.vars(v.ctx.map(x => x.content).join('\n'));
     const sizeCtx = () => v.ctx.reduce((s, x) => s + byteLen(x.content), 0);
     const modelTab = () => {
-      const m = model(v.model); const ps = paramsFor(m); const vals = paramVals(v.params, m);
+      const m = model(v.model); const ps = paramsFor(m, v.params); const vals = paramVals(v.params, m);
       return `<div class="cs-pad"><div class="cs-lbl">Selected Model</div>
           <ui5-input class="cs-model" value="${esc(m.id)}" title="${esc(mLabel(m))}" accessible-name="Selected Model"><ui5-icon slot="icon" name="value-help" interactive class="vh" title="Select Model"></ui5-icon></ui5-input>
           <div class="cs-mver">${esc(m.label)} · Version ${esc(m.version)} · ${esc(m.provider)}</div></div>
@@ -281,7 +287,8 @@
       const vh = $('.vh', d); if (vh) vh.addEventListener('click', () => { read(); picking = true; draw(); });
       const cm = $('.cs-model', d); if (cm) { cm.addEventListener('keydown', e => { if (e.key === 'F4' || (e.altKey && e.key === 'ArrowDown')) { read(); picking = true; draw(); } else if (e.key !== 'Tab') e.preventDefault(); }); cm.addEventListener('input', () => { cm.value = model(v.model).id; }); }
       const pr = $('.preset', d); if (pr) pr.addEventListener('click', () => { v.params = {}; draw(); });
-      $$('ui5-slider[data-k]', d).forEach(s => s.addEventListener('input', () => { const p = paramsFor(model(v.model)).find(x => x.k === s.dataset.k); const t = $(`.cs-cur[data-k="${s.dataset.k}"]`, d); if (p && t) t.textContent = fmtP(p, s.value); }));
+      $$('ui5-select[data-k]', d).forEach(s => s.addEventListener('change', () => { read(); draw(); })); // another effort can bring or take away the temperature
+      $$('ui5-slider[data-k]', d).forEach(s => s.addEventListener('input', () => { const p = paramsFor(model(v.model), v.params).find(x => x.k === s.dataset.k); const t = $(`.cs-cur[data-k="${s.dataset.k}"]`, d); if (p && t) t.textContent = fmtP(p, s.value); }));
       const h = $('ui5-slider.hist', d); if (h) h.addEventListener('input', () => { $('.hcur', d).textContent = h.value; });
       $$('.cs-msg', d).forEach(row => {
         const i = +row.dataset.i; const x = v.ctx[i];
@@ -299,7 +306,7 @@
         read();
         if (sizeCtx() > CTX_LIMIT) { toast('The chat context is larger than 2.50 MB.'); return; }
         const to = model(v.model); switchModel(c, to);
-        const ps = paramsFor(to); c.params = {}; ps.forEach(p => { if (v.params[p.k] != null && v.params[p.k] !== p.def) c.params[p.k] = v.params[p.k]; });
+        const ps = paramsFor(to, v.params); c.params = {}; ps.forEach(p => { if (v.params[p.k] != null && v.params[p.k] !== p.def) c.params[p.k] = v.params[p.k]; });
         c.stream = !!(v.stream && to.stream); c.history = v.history; c.ctx = v.ctx.length ? v.ctx : [{ role: 'user', content: '' }];
         const keep = names(); c.vars = {}; keep.forEach(n => { if (v.vars[n]) c.vars[n] = v.vars[n]; });
         close(); commit();

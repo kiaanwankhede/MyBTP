@@ -51,7 +51,7 @@
     const set = fn => { fn(); draw(); };
     const grpHead = (key, label, resetFn, active) => `<div class="mb-gh" data-cb="${cb(() => set(() => { st.open[key] = !st.open[key]; }))}"><ui5-icon name="${st.open[key] ? 'slim-arrow-down' : 'slim-arrow-right'}"></ui5-icon><span>${esc(label)}:</span>${resetFn ? `<ui5-button design="Transparent" icon="reset" class="mb-reset ${active ? 'on' : ''}" tooltip="Reset" ${active ? '' : 'disabled'} data-cb="${cb(() => set(resetFn))}"></ui5-button>` : ''}</div>`;
     const checks = (key, values, arr, iconOf) => values.map(v => `<div class="mb-opt"><ui5-checkbox text="" ${arr.includes(v) ? 'checked' : ''} data-chg="${cb(el => set(() => { const i = arr.indexOf(v); if (el.checked && i < 0) arr.push(v); if (!el.checked && i >= 0) arr.splice(i, 1); }))}" accessible-name="${esc(v)}"></ui5-checkbox>${iconOf ? iconOf(v) : ''}<span>${esc(v)}</span></div>`).join('');
-    const filters = () => `<div class="mb-fhead"><b>Filters</b><span class="grow"></span>
+    const filters = () => `<div class="mb-fhead"><ui5-button class="mb-ftog" design="Transparent" icon="${st.fopen ? 'slim-arrow-down' : 'slim-arrow-right'}" tooltip="${st.fopen ? 'Hide' : 'Show'} Filters" data-cb="${cb(() => set(() => { st.fopen = !st.fopen; }))}"></ui5-button><b>Filters</b><span class="grow"></span>
         <ui5-button design="Transparent" icon="collapse" tooltip="Collapse All" data-cb="${cb(() => set(() => { Object.keys(st.open).forEach(k => { st.open[k] = false; }); }))}"></ui5-button>
         <ui5-button design="Transparent" icon="reset" tooltip="Reset All Filters" data-cb="${cb(() => set(() => { Object.assign(st, newState({ mode: st.mode, open: st.open, x: st.x, y: st.y }), o.fixed || {}); }))}"></ui5-button></div>
       ${o.extraFilters || ''}
@@ -116,7 +116,7 @@
     const inner = () => {
       const list = filtered(st, o.base);
       const sub = st.mode === 'Catalog' ? 'Select a model card to view details.' : 'Rank foundation models using benchmarks. Hover over a metric name for more information.';
-      return `<div class="mb-filters">${filters()}</div><div class="mb-models">
+      return `<div class="mb-filters ${st.fopen ? 'open' : ''}">${filters()}</div><div class="mb-models">
         <div class="mb-mhead"><b class="mb-count">Models (${list.length})</b><span class="muted">Mode:</span>
           <ui5-segmented-button class="mb-mode" items-fit-content>${[['Catalog', 'grid'], ['Leaderboard', 'table-view'], ['Chart', 'scatter-chart']].map(([m, ic]) => `<ui5-segmented-button-item icon="${ic}" ${st.mode === m ? 'selected' : ''} data-m="${m}">${m}</ui5-segmented-button-item>`).join('')}</ui5-segmented-button>
           <span class="grow"></span><ui5-input class="mb-search" placeholder="Search Name" value="${esc(st.q)}" show-clear-icon><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input></div>

@@ -52,7 +52,7 @@
       let pr = pt.prompt || {}; if (pr.template_ref && AIC.templateByRef) { const t = AIC.templateByRef(pr.template_ref, oc.rg || ai().rg); if (t) pr = Object.assign(promptOf(headRev(t) || t), pr.defaults ? { defaults: pr.defaults } : {}); }
       const g = ((mods.grounding || {}).config || {}).placeholders || {};
       const vars = LP.vars(J(pr.template || [])).filter(x => x !== g.output); (g.input || []).forEach(x => { if (!vars.includes(x)) vars.push(x); });
-      return { config: { modules: spec.modules || {} }, rev: r.id, msgs: pr.template || [], vars, defaults: pr.defaults || {}, key: (pt.model || {}).name || 'gpt-4o', grounded: !!mods.grounding }; }
+      return { config: { modules: spec.modules || {} }, rev: r.id, msgs: pr.template || [], vars, defaults: pr.defaults || {}, key: (pt.model || {}).name || 'gpt-5.4', grounded: !!mods.grounding }; }
     const t = tplOf(c.tpl, c.tplVersion); if (!t) return null; const r = (rev && (t.revs || []).find(x => x.id === rev)) || headRev(t) || t; const pr = promptOf(r);
     return { config: pmConfig(pr, s.key, r.params), rev: r.id, msgs: pr.template, vars: LP.vars(J(pr.template)), defaults: pr.defaults, key: s.key };
   };
@@ -70,15 +70,16 @@
     const lead = LEAD[Math.floor(r() * LEAD.length)]; t = lead ? lead + (/:\s$/.test(lead) ? t : t.charAt(0).toLowerCase() + t.slice(1)) : t;
     return r() < .5 ? `${t} Ask a specialist if you are not sure.` : t;
   }
-  // seconds until the answer: a base time per kind of model plus the time to write the tokens
-  const latency = (key, ctok, seed) => { const id = String(key || ''); const [b, v] = /mini|nano|flash|haiku|lite/.test(id) ? [.35, 140] : /gpt-5|^o\d|pro|opus/.test(id) ? [1.9, 70] : [.7, 90]; return (b + ctok / v) * (.85 + rng(seed)() * .3); };
+  // seconds until the answer: a base time per size of model plus the time to write the tokens, reasoning tokens included
+  const SMALL = /mini|nano|micro|flash|haiku|lite|luna|small/, LARGE = /opus|astra|sol\b|gemini-4|gemini-2\.5-pro|sonar-pro|^gpt-5\b(?!\.)/;
+  const latency = (key, ctok, seed) => { const id = String(key || '').split('@')[0]; const [b, v] = SMALL.test(id) ? [.35, 140] : LARGE.test(id) ? [1.9, 70] : [.7, 90]; return (b + ctok / v) * (.85 + rng(seed)() * .3); };
   // one request to the orchestration service; the practice checks don't count it as a request of the user
   function ask(config, vals, rg, dep, ref, seed, key) {
     AIC._quiet = true; F._general = false; let st, js; try { [st, js] = AIC.orchestrate({ config, placeholder_values: vals }, rg, 2, dep); } finally { AIC._quiet = false; }
     if (st !== 200) { const e = [].concat(js.error || js)[0] || {}; return { err: `${e.code || st} - ${e.location || 'Orchestration'}: ${e.message || 'request failed'}`, inBlocked: /Input Filter/.test(e.location || ''), text: '', ptok: 0, ctok: 0, s: 0 }; }
     const f = js.final_result || {}; const ch = (f.choices || [])[0] || {}; const m = ch.message || {}; const im = js.intermediate_results || {}; const calls = (m.tool_calls || []).map(c => ({ name: (c.function || {}).name, arguments: parse((c.function || {}).arguments) || {} }));
     let out = calls.length ? J(calls) : text(m.content); if (F._general && words(ref).length > 5) out = fromReference(ref, P.qual(key), seed);
-    const u = f.usage || {}; const ctok = Math.max(1, Math.round(out.length / 4)); const msgs = im.templating || [];
+    const u = f.usage || {}; const ctok = Math.max(1, Math.round(out.length / 4)) + ((u.completion_tokens_details || {}).reasoning_tokens || 0); const msgs = im.templating || [];
     return { text: out, calls, outBlocked: ch.finish_reason === 'content_filter', ctx: str(((im.grounding || {}).data || {}).grounding_result), msgs, ptok: u.prompt_tokens || 0, ctok, s: latency(key, ctok, seed) };
   }
   // the values of the prompt variables for one record

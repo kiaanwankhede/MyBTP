@@ -9,7 +9,7 @@
 (function () {
   const LP = window.LP; const L = LP.L; const ai = LP.ai; const U = LP.ui;
   const LIMIT = 5 * 1048576;
-  const DEFAULT_MODEL = 'gpt-4o-mini';
+  const DEFAULT_MODEL = 'anthropic--claude-4.5-haiku';
   const HAIKU = 'anthropic--claude-4.5-haiku@1';
   const FILES = U.peFiles = U.peFiles || {}; // images and PDFs stay in memory only
   const enc = new TextEncoder(); const byteLen = s => enc.encode(String(s || '')).length;
@@ -53,6 +53,7 @@
   const S2 = "You are a tour guidance system, you answer users question around tourism and travel. You don't answer anything else, and refuse saying it is outside your scope";
   const S3 = 'You are a tour guide. You answer questions about tourism and travel, including how safe a destination is and its crime rate. For any other topic, say that it is outside your scope.';
   const PARIS = '- The Eiffel Tower and the Louvre are the best-known sights\n- The city is famous for cafés, bakeries and fine dining\n- Spring and early autumn are the best times to visit\n- The metro reaches almost every part of the city\n- Montmartre and the Seine banks are lovely for walks';
+  const V = { get gpt() { return model('gpt-5.4').key; }, get mini() { return model('gpt-5-mini').key; }, get sonnet() { return model('anthropic--claude-4.6-sonnet').key; }, get gemini() { return model('gemini-3.5-flash').key; } };
   function seedTemplates() {
     const r = (days, h, m, s, o) => Object.assign({ id: guid(), created: ago(days, h, m, s), defaults: {}, model: HAIKU, params: {}, stream: true, tools: [], rf: '', tags: [], notes: '' }, o);
     const T = (name, version, scenario, o, revs) => mirror(Object.assign({ tid: uid('t'), name, version, scenario, access: 'Resource Group', rg: 'grounding', managedBy: 'imperative', revs }, o));
@@ -62,13 +63,13 @@
       T('tour', '1.0.2', 'foundation-models', {}, [r(9, 11, 20, 33, { messages: [sys(S3)], notes: 'Wider scope: safety and crime rate questions are travel questions too.' })]),
       T('tour', '2.0.0', 'foundation-models', {}, [r(8, 15, 53, 58, { messages: [sys(S2), user('Plan {{?days}} days in {{?dest}}.')], defaults: { days: '5', dest: 'goa' }, tags: ['class'] })]),
       T('few-shot-paris', '1.0.0', 'foundation-models', {}, [r(7, 9, 5, 12, { messages: [user('Tell me about Paris'), asst(PARIS), user('Tell me about {{?place}}')], defaults: { place: 'India' }, notes: 'One-shot example: the answer copies the shape of the Paris example.' })]),
-      T('inventory-agent', '1.0.0', 'foundation-models', {}, [r(3, 14, 2, 47, { model: 'gpt-4o@2024-11-20', messages: [sys('You are a warehouse assistant. Use the tools to answer questions about stock and orders.'), user('How many units of product {{?product_id}} are in stock?')], defaults: { product_id: '4711' }, tools: [J(TOOL_INV), J(TOOL_ORDER)], tags: ['tools'] })]),
-      T('facility-triage', '1.0.0', 'foundation-models', {}, [r(2, 16, 40, 9, { model: 'gpt-4o-mini@2024-07-18', messages: [sys('You triage requests from the facility management mailbox. Classify each request.'), user('{{?request}}')], defaults: { request: 'The air conditioning in meeting room 3 is leaking water onto the floor.' }, rf: J(RF_FACILITY), tags: ['response-format'] })]),
-      T('message-analyzer', '1.0.0', 'orchestration', { access: 'Tenant', rg: 'default' }, [r(6, 8, 30, 0, { model: 'gpt-4o-mini@2024-07-18', messages: [sys('You are a customer support assistant. Read the customer message and classify it.'), user('Customer message: {{?customer_message}}')], rf: J(RF_MSG), tags: ['support'] })]),
-      T('multi_task', '1.1.1', 'multi-task-processing', { access: 'Tenant', rg: 'default', managedBy: 'declarative' }, [r(20, 13, 27, 52, { model: 'gpt-4o-mini@2024-07-18', messages: [sys('Perform multiple tasks at once: detect the language and translate to English. Respond in the following format:\nLanguage: <detected_language>\nConverted to English: <translated_text>'), user('Text: {{?input_text}}')], defaults: { input_text: 'Hallo, wie geht es dir?' }, notes: 'Synced from Git: LearningScenarios/multi_task.prompttemplate.ai.sap.yaml' })]),
-      T('email-reply', '1.0.0', 'orchestration', {}, [r(15, 10, 1, 18, { model: 'gpt-4o-mini@2024-07-18', messages: [sys('You write short, polite replies to customer emails. Sign as {{?agent_name}}.'), user('Customer email: {{?email}}')], defaults: { agent_name: 'Asha' } })]),
-      T('email-reply', '1.1.0', 'orchestration', {}, [r(12, 17, 44, 2, { model: 'gpt-4o-mini@2024-07-18', messages: [sys('You write short, polite replies to customer emails in the language of the email. Never promise refunds. Sign as {{?agent_name}}.'), user('Customer email: {{?email}}')], defaults: { agent_name: 'Asha' } })]),
-      T('ticket-triage', '2.0.0', 'orchestration', {}, [r(5, 11, 15, 40, { model: 'anthropic--claude-4.5-sonnet@1', messages: [sys('Sort IT tickets into Hardware, Software, Access or Network. Answer with the category only.'), user('{{?ticket}}')], defaults: { ticket: 'I cannot log in to the VPN since this morning.' } })]),
+      T('inventory-agent', '1.0.0', 'foundation-models', {}, [r(3, 14, 2, 47, { model: V.gpt, messages: [sys('You are a warehouse assistant. Use the tools to answer questions about stock and orders.'), user('How many units of product {{?product_id}} are in stock?')], defaults: { product_id: '4711' }, tools: [J(TOOL_INV), J(TOOL_ORDER)], tags: ['tools'] })]),
+      T('facility-triage', '1.0.0', 'foundation-models', {}, [r(2, 16, 40, 9, { model: V.mini, messages: [sys('You triage requests from the facility management mailbox. Classify each request.'), user('{{?request}}')], defaults: { request: 'The air conditioning in meeting room 3 is leaking water onto the floor.' }, rf: J(RF_FACILITY), tags: ['response-format'] })]),
+      T('message-analyzer', '1.0.0', 'orchestration', { access: 'Tenant', rg: 'default' }, [r(6, 8, 30, 0, { model: V.mini, messages: [sys('You are a customer support assistant. Read the customer message and classify it.'), user('Customer message: {{?customer_message}}')], rf: J(RF_MSG), tags: ['support'] })]),
+      T('multi_task', '1.1.1', 'multi-task-processing', { access: 'Tenant', rg: 'default', managedBy: 'declarative' }, [r(20, 13, 27, 52, { model: V.mini, messages: [sys('Perform multiple tasks at once: detect the language and translate to English. Respond in the following format:\nLanguage: <detected_language>\nConverted to English: <translated_text>'), user('Text: {{?input_text}}')], defaults: { input_text: 'Hallo, wie geht es dir?' }, notes: 'Synced from Git: LearningScenarios/multi_task.prompttemplate.ai.sap.yaml' })]),
+      T('email-reply', '1.0.0', 'orchestration', {}, [r(15, 10, 1, 18, { model: V.mini, messages: [sys('You write short, polite replies to customer emails. Sign as {{?agent_name}}.'), user('Customer email: {{?email}}')], defaults: { agent_name: 'Asha' } })]),
+      T('email-reply', '1.1.0', 'orchestration', {}, [r(12, 17, 44, 2, { model: V.mini, messages: [sys('You write short, polite replies to customer emails in the language of the email. Never promise refunds. Sign as {{?agent_name}}.'), user('Customer email: {{?email}}')], defaults: { agent_name: 'Asha' } })]),
+      T('ticket-triage', '2.0.0', 'orchestration', {}, [r(5, 11, 15, 40, { model: V.sonnet, messages: [sys('Sort IT tickets into Hardware, Software, Access or Network. Answer with the category only.'), user('{{?ticket}}')], defaults: { ticket: 'I cannot log in to the VPN since this morning.' } })]),
       T('legacy_summary', '1.0.0', 'foundation-models', {}, [r(30, 9, 12, 0, { model: 'gpt-4-32k@0613', messages: [sys('Summarize the text in three bullet points.'), user('{{?text}}')] })]),
     ];
   }
@@ -77,15 +78,15 @@
     // real auto names look like Prompt_7kaPlUiH-Q7lg-DnWx-cANB-0pbbzZMDRp6Q (8-4-4-4-12 letters and digits)
     const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; const rs = n => Array.from({ length: n }, () => A[Math.floor(Math.random() * A.length)]).join('');
     const rid = () => `Prompt_${[8, 4, 4, 4, 12].map(rs).join('-')}`;
-    const V = (created, modified, model, messages, response, params) => ({ id: guid(), created, modified, model, params: params || {}, messages, response });
+    const ver = (created, modified, model, messages, response, params) => ({ id: guid(), created, modified, model, params: params || {}, messages, response });
     const P = (name, o, versions) => Object.assign({ pid: uid('p'), name, rg: 'grounding', fav: false, collection: '', tags: [], notes: '', versions, created: versions[0].created, modified: versions[versions.length - 1].modified }, o);
     return [
-      P(rid(), {}, [V(at(130), at(129), HAIKU, [{ role: 'user', content: 'Tell me about Paris' }], PARIS)]),
-      P(rid(), {}, [V(at(131), at(130), HAIKU, [{ role: 'system', content: S1 }, { role: 'user', content: 'tell me about indian taxation' }], '## Indian Taxation Overview\n\n- Income tax on earnings above ₹2.5-5 lakhs\n- GST of 5%, 12%, 18% or 28% on most goods and services')]),
+      P(rid(), {}, [ver(at(130), at(129), HAIKU, [{ role: 'user', content: 'Tell me about Paris' }], PARIS)]),
+      P(rid(), {}, [ver(at(131), at(130), HAIKU, [{ role: 'system', content: S1 }, { role: 'user', content: 'tell me about indian taxation' }], '## Indian Taxation Overview\n\n- Income tax on earnings above ₹2.5-5 lakhs\n- GST of 5%, 12%, 18% or 28% on most goods and services')]),
       P('paris-one-shot', { fav: true, collection: 'class-demos', tags: ['one-shot', 'travel'], notes: 'Example answer in an assistant message.' }, [
-        V(ago(3, 10, 2, 11), ago(3, 10, 2, 11), 'gpt-4o-mini@2024-07-18', [{ role: 'user', content: 'Tell me about Paris' }, { role: 'assistant', content: PARIS }, { role: 'user', content: 'Tell me about Rome' }], '- Rome is known for its history and culture\n- Famous sights draw visitors all year round\n- The local food is a highlight of any visit\n- The cooler months are the best time to visit\n- Trains, buses and taxis make it easy to get around', { max_tokens: 500, temperature: .7 }),
-        V(ago(2, 9, 40, 3), ago(2, 9, 41, 27), 'gpt-4o-mini@2024-07-18', [{ role: 'user', content: 'Tell me about Paris' }, { role: 'assistant', content: PARIS }, { role: 'user', content: 'Tell me about India' }], '- India is known for its history and culture\n- Famous sights draw visitors all year round\n- The local food is a highlight of any visit\n- The cooler months are the best time to visit\n- Trains, buses and taxis make it easy to get around', { max_tokens: 500, temperature: .7 })]),
-      P('leave-summary', { collection: 'hr', tags: ['summary'] }, [V(ago(11, 15, 3, 9), ago(11, 15, 9, 40), 'gemini-2.5-flash@001', [{ role: 'system', content: 'Summarize leave requests for the manager.' }, { role: 'user', content: 'Employee: Ravi K. Leave type: sick leave, 10 to 12 December. Reason: viral infection.' }], '# Leave Request Summary\n\n**Employee:** Ravi K.\n\n**Leave Type:** Sick Leave (3 days)')]),
+        ver(ago(3, 10, 2, 11), ago(3, 10, 2, 11), V.gpt, [{ role: 'user', content: 'Tell me about Paris' }, { role: 'assistant', content: PARIS }, { role: 'user', content: 'Tell me about Rome' }], '- Rome is known for its history and culture\n- Famous sights draw visitors all year round\n- The local food is a highlight of any visit\n- The cooler months are the best time to visit\n- Trains, buses and taxis make it easy to get around', { max_completion_tokens: 500, temperature: .7 }),
+        ver(ago(2, 9, 40, 3), ago(2, 9, 41, 27), V.gpt, [{ role: 'user', content: 'Tell me about Paris' }, { role: 'assistant', content: PARIS }, { role: 'user', content: 'Tell me about India' }], '- India is known for its history and culture\n- Famous sights draw visitors all year round\n- The local food is a highlight of any visit\n- The cooler months are the best time to visit\n- Trains, buses and taxis make it easy to get around', { max_completion_tokens: 500, temperature: .7 })]),
+      P('leave-summary', { collection: 'hr', tags: ['summary'] }, [ver(ago(11, 15, 3, 9), ago(11, 15, 9, 40), V.gemini, [{ role: 'system', content: 'Summarize leave requests for the manager.' }, { role: 'user', content: 'Employee: Ravi K. Leave type: sick leave, 10 to 12 December. Reason: viral infection.' }], '# Leave Request Summary\n\n**Employee:** Ravi K.\n\n**Leave Type:** Sick Leave (3 days)')]),
     ];
   }
   function pmEnsure(a) {
@@ -122,7 +123,7 @@
   const varVal = (e, n) => { const x = e.vars[n] || {}; return x.cur || x.def || ''; };
   const fillVars = (e, t) => String(t || '').replace(/\{\{\?([\w.-]+)\}\}/g, (all, n) => varVal(e, n) || all);
   const sizeOf = e => e.blocks.reduce((s, b) => s + byteLen(b.content) + (b.files || []).reduce((n, f) => n + fileBytes(f), 0), 0);
-  const pvals = (e, m) => { const o = {}; LP.paramsFor(m).forEach(p => { o[p.k] = e.params[p.k] != null ? e.params[p.k] : p.def; }); return o; };
+  const pvals = (e, m) => { const o = {}; LP.paramsFor(m, e.params).forEach(p => { o[p.k] = e.params[p.k] != null ? e.params[p.k] : p.def; }); return o; };
   const media = m => !!m && (m.inputs.includes('Image') || m.inputs.includes('PDF'));
   function toolErr(src) {
     let o; try { o = JSON.parse(src); } catch (x) { return 'Enter valid JSON.'; }
@@ -179,7 +180,7 @@
       <ui5-button design="Transparent" icon="reset" tooltip="Reset" class="pe-reset" data-cb="${cb(() => resetMsgs())}"></ui5-button></div>`;
   }
   function modelSec(e, m) {
-    const ps = m ? LP.paramsFor(m) : []; const n = ps.length + (m && m.stream ? 1 : 0); const vals = m ? pvals(e, m) : {};
+    const ps = m ? LP.paramsFor(m, e.params) : []; const n = ps.length + (m && m.stream ? 1 : 0); const vals = m ? pvals(e, m) : {};
     const params = !e.popen || !m ? '' : `<div class="pe-params cs-grid">${ps.map(p => p.options
       ? `<div class="cs-p"><ui5-label show-colon>${esc(p.l)}</ui5-label><ui5-select data-k="${p.k}" accessible-name="${esc(p.l)}">${p.options.map(o => `<ui5-option value="${o}" ${vals[p.k] === o ? 'selected' : ''}>${o}</ui5-option>`).join('')}</ui5-select></div>`
       : `<div class="cs-p"><ui5-label show-colon title="${esc(p.k)}">${esc(p.l)}</ui5-label><ui5-slider data-k="${p.k}" min="${p.min}" max="${p.max}" step="${p.step}" value="${vals[p.k]}" show-tooltip editable-tooltip accessible-name="${esc(p.l)}"></ui5-slider><div class="cs-mm"><span>${LP.fmtP(p, p.min)}</span><span class="cs-cur" data-k="${p.k}">${LP.fmtP(p, vals[p.k])}</span><span>${LP.fmtP(p, p.max)}</span></div></div>`).join('')}
@@ -256,7 +257,8 @@
       return `${bar('Tool Calls')}<div class="pe-rbox code" id="peResp"><pre>${esc(J(r.toolCalls))}</pre></div>
         ${learn(`The model did not answer in text. It asks your application to call <b>${esc(f.name)}</b> with the arguments <span class="mono">${esc(f.arguments)}</span>. The application runs the function and sends its result back to the model, which then writes the answer. The prompt editor stops here.`, 'guess')}`;
     }
-    return `${bar('Text')}<div class="pe-rbox ${r.json ? 'code' : ''}" id="peResp">${r.json ? `<pre>${esc(r.text)}</pre>` : md(r.text)}</div>${r.cut ? '<div class="pe-cut">The answer stopped at the Max Tokens limit set in Parameters.</div>' : ''}`;
+    if (r.cut && !r.text) return `${bar('Text', true)}<div class="pe-rbox empty" id="peResp"><span>${LP.cutNote('', r.think)}</span></div>`;
+    return `${bar('Text')}<div class="pe-rbox ${r.json ? 'code' : ''}" id="peResp">${r.json ? `<pre>${esc(r.text)}</pre>` : md(r.text)}</div>${r.cut ? `<div class="pe-cut">${LP.cutNote(r.text, r.think)}</div>` : ''}`;
   }
   function copyResp() { const r = ed().resp; if (r) copy(r.toolCalls ? J(r.toolCalls) : r.text); }
 
@@ -281,10 +283,10 @@
       mi.addEventListener('input', () => { const m = cur(e); mi.value = m ? mLabel(m) : ''; });
     }
     $$('.pe-params ui5-slider[data-k]').forEach(s => {
-      s.addEventListener('input', () => { const p = LP.paramsFor(cur(e)).find(x => x.k === s.dataset.k); const t = $(`.pe-params .cs-cur[data-k="${s.dataset.k}"]`); if (p && t) t.textContent = LP.fmtP(p, s.value); });
+      s.addEventListener('input', () => { const p = LP.paramsFor(cur(e), e.params).find(x => x.k === s.dataset.k); const t = $(`.pe-params .cs-cur[data-k="${s.dataset.k}"]`); if (p && t) t.textContent = LP.fmtP(p, s.value); });
       s.addEventListener('change', () => { e.params[s.dataset.k] = +s.value; e.dirty = true; persist(); });
     });
-    $$('.pe-params ui5-select[data-k]').forEach(s => s.addEventListener('change', () => { e.params[s.dataset.k] = s.selectedOption.value; e.dirty = true; persist(); }));
+    $$('.pe-params ui5-select[data-k]').forEach(s => s.addEventListener('change', () => { e.params[s.dataset.k] = s.selectedOption.value; e.dirty = true; persist(); redraw(); }));
     const sw = $('.pe-sw'); if (sw) sw.addEventListener('change', () => { e.stream = sw.checked; e.dirty = true; persist(); });
     $$('.pe-blk').forEach(el => {
       const i = +el.dataset.i; const b = e.blocks[i]; const ta = $('.pe-text', el);
@@ -400,8 +402,7 @@
     else if (rf) r = { text: J(FakeLLM.fromSchema(rf.schema, prompt, sys)), json: true };
     else {
       const x = FakeLLM.reply(prompt, { model: m.key, system: sys, history: hist, fmt: true, files: last ? (last.files || []).map(f => Object.assign({ url: FILES[f.id] }, f)) : [] }); r = { text: x.text }; meta = x;
-      const vals = pvals(e, m); const capT = vals.max_tokens ?? vals.max_output_tokens ?? vals.max_completion_tokens;
-      if (capT != null && capT < x.responseTokens) { let out = ''; for (const w of x.text.split(/(\s+)/)) { if (Math.round((out + w).length / 4) > Math.max(1, capT)) break; out += w; } r.text = out; r.cut = true; }
+      const l = ModelParams.limit(m, pvals(e, m), x.text, [sys, ...hist.map(h => h.content), prompt].join('\n')); r.text = l.text; r.think = l.think; if (l.cut) r.cut = true;
     }
     e.resp = Object.assign(r, { at: now(), model: m.key }); save();
     // Practice checks read the run: messages as sent (variables filled), the answer, and what the practice model noticed
@@ -703,7 +704,7 @@
     const r = t.revs.find(x => x.id === revId) || headRev(t); const revs = U.revAsc ? t.revs.slice() : t.revs.slice().reverse();
     const m = r.model ? model(r.model) : null; const mOk = usable(m); const dec = t.managedBy === 'declarative';
     const vars = Object.entries(r.defaults || {}); const used = LP.vars((r.messages || []).map(x => x.content).join('\n'));
-    const ps = mOk ? LP.paramsFor(m) : []; const vals = mOk ? Object.fromEntries(ps.map(p => [p.k, (r.params || {})[p.k] != null ? r.params[p.k] : p.def])) : {};
+    const ps = mOk ? LP.paramsFor(m, r.params) : []; const vals = mOk ? Object.fromEntries(ps.map(p => [p.k, (r.params || {})[p.k] != null ? r.params[p.k] : p.def])) : {};
     const actions = `<ui5-button design="Emphasized" class="pm-open" data-cb="${cb(() => openInEditor(t, r))}">Open In Prompt Editor</ui5-button><ui5-button icon="ai" class="pm-opt" data-cb="${cb(() => { U.optFrom = t.tid; go(L('optimizations')); })}">Optimize Prompt</ui5-button>`;
     const sub = `<div class="pm-attrs">${attr('Version', t.version)}${attr('Scenario', t.scenario)}${attr('Managed By', t.managedBy)}${attr('Access Level', t.access)}</div>`;
     const det = `<div class="pm-idgrid"><div><div class="pm-l">ID:</div><div class="pm-v"><span class="mono-ish">${esc(r.id)}</span><ui5-button design="Transparent" icon="copy" tooltip="Copy ID" class="pm-idcp" data-cb="${cb(() => copy(r.id))}"></ui5-button></div></div><div><div class="pm-l">Created On:</div><div class="pm-v">${esc(LP.ts(r.created))}</div></div></div>

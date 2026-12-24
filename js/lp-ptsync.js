@@ -48,7 +48,7 @@
     const a = ai(); a.templates = a.templates || [];
     const notes = `Synced from Git: ${file} (application ${ap.name})`;
     let t = a.templates.find(x => x.revs && x.name === p.name && x.version === p.version && x.scenario === p.scenario);
-    const rev = { id: guid(), created: now(), defaults: p.defaults, model: 'gpt-4o-mini@2024-07-18', params: {}, stream: true, tools: [], rf: '', tags: [], notes };
+    const rev = { id: guid(), created: now(), defaults: p.defaults, model: model('gpt-5-mini').key, params: {}, stream: true, tools: [], rf: '', tags: [], notes };
     rev.messages = p.messages; if (p.extra) rev.additionalFields = p.extra;
     if (!t) {
       t = { tid: uid('t'), name: p.name, version: p.version, scenario: p.scenario, access: 'Tenant', rg: a.rg || 'default', managedBy: 'declarative', revs: [rev] };

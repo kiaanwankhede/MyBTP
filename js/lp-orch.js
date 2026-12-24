@@ -44,7 +44,8 @@
   const hasContent = e => e.blocks.some(b => b.content.trim() || (b.files || []).length);
   const parse = s => { try { return { v: JSON.parse(s) }; } catch (x) { return { err: x.message }; } };
   const mustP = (m, p) => m.provider === 'Anthropic' && p.k === 'max_tokens';
-  const pEff = (e, m) => { const o = {}; LP.paramsFor(m).forEach(p => { if (mustP(m, p) || !e.poff.includes(p.k)) o[p.k] = e.params[p.k] != null ? e.params[p.k] : p.def; }); return Object.assign(o, e.pextra || {}); };
+  const pOn = e => Object.fromEntries(Object.entries(e.params).filter(([k]) => !e.poff.includes(k))); // the parameters that are ticked
+  const pEff = (e, m) => { const o = {}; LP.paramsFor(m, pOn(e)).forEach(p => { if (mustP(m, p) || !e.poff.includes(p.k)) o[p.k] = e.params[p.k] != null ? e.params[p.k] : p.def; }); return Object.assign(o, e.pextra || {}); };
   const forcedOut = m => /^(DeepSeek|Aleph Alpha)$/.test(m.provider);
   const repoById = id => LP.inRg(ai().repos).find(r => r.id === id);
 
@@ -103,9 +104,10 @@
       if (Array.isArray(content)) { content.filter(p => p.type === 'image_url' || p.type === 'file').forEach(() => { images = true; }); content = content.filter(p => p.type === 'text').map(p => p.text).join('\n'); }
       return { role: ROLES.includes(x.role) ? x.role : 'user', content: String(content || ''), files };
     });
-    const ps = LP.paramsFor(m); const known = ps.map(p => p.k); const params = {}; const ignored = []; const got = md.params || {};
-    Object.entries(got).forEach(([k, v]) => { const p = ps.find(x => x.k === k); if (!p) { if (k === 'n' && Number.isInteger(+v)) return; ignored.push(k); return; } if (p.options ? !p.options.includes(v) : (typeof v !== 'number' || v < p.min || v > p.max)) { ignored.push(k); return; } params[k] = v; });
-    const d = { model: m.key, params, poff: known.filter(k => !(k in params) && !(m.provider === 'Anthropic' && k === 'max_tokens')), pextra: got.n != null && Number.isInteger(+got.n) ? { n: +got.n } : {},
+    // the service calls the token limit max_completion_tokens for every model, the form uses the name of the provider
+    const got = Object.fromEntries(Object.entries(md.params || {}).map(([k, v]) => [LP.capName(m, k), v])); const ps = LP.paramsFor(m, got); const known = ps.map(p => p.k); const params = {}; const ignored = [];
+    Object.entries(got).forEach(([k, v]) => { const p = ps.find(x => x.k === k); if (!p) { if ((k === 'n' && Number.isInteger(+v)) || (k === 'reasoning_effort' && ModelParams.reasons(m))) return; ignored.push(k); return; } if (p.options ? !p.options.includes(v) : (typeof v !== 'number' || v < p.min || v > p.max)) { ignored.push(k); return; } params[k] = v; });
+    const d = { model: m.key, params, poff: known.filter(k => !(k in params) && !(m.provider === 'Anthropic' && k === 'max_tokens')), pextra: Object.assign(got.n != null && Number.isInteger(+got.n) ? { n: +got.n } : {}, got.reasoning_effort && !known.includes('reasoning_effort') && ModelParams.reasons(m) ? { reasoning_effort: got.reasoning_effort } : {}),
       blocks: blocks.length ? blocks : [{ role: 'user', content: '', files: [] }], defaults: Object.assign({}, pr.defaults || {}), on: Object.fromEntries(OPT.map(k => [k, false])) };
     if (Array.isArray(pr.tools) && pr.tools.length) { d.on.tools = true; d.tools = J(pr.tools); }
     if (pr.response_format) { d.on.rf = true; d.rf = J(pr.response_format); }
@@ -150,13 +152,13 @@
       C('trip_planner', 'Tutorial', '0.0.1', [[at(2, 10, 14), trip({ temperature: 1 })]]),
       C('trip_planner', 'Tutorial', '0.0.2', [[at(1, 11, 2), trip({ temperature: 0.54 })], [at(0, 9, 41), trip({ temperature: 0.51, max_tokens: 64000 })]]),
       C('translation_demo', 'foundation-models', '0.0.1', [[at(1, 15, 20), mk({ blocks: [sys('You are a language translator.'), user("Whats 'Apple' in German?")], on: on('rf', 'fin'), fin: az(6) })]]),
-      C('customer_issue_orch_configuration', 'orchestration', '0.0.1', [[at(4, 13, 5), mk({ model: 'gpt-4o-mini@2024-07-18', params: { temperature: 0.2, max_tokens: 800 },
+      C('customer_issue_orch_configuration', 'orchestration', '0.0.1', [[at(4, 13, 5), mk({ model: model('gpt-5.4').key, params: { temperature: 0.2, max_completion_tokens: 800 },
         blocks: [sys('You are a customer service assistant. Analyze the customer message. Return the urgency, the sentiment, the category and a suggested_solution as JSON.'), user('Customer message: {{?customer_message}}')],
         defaults: { customer_message: 'Hi, my name is John Smith. My order 4711 arrived broken and I want a refund. Call me at +1 555 123 4567 or write to john.smith@example.com. I paid with card 4111 1111 1111 1111.' },
         on: on('mask', 'fin', 'fout'), mask: { method: 'pseudonymization', types: ['profile-credit-card-number', 'profile-email', 'profile-person', 'profile-phone'], grounding: false, allow: [] }, fin: az(0, true), fout: az(0) })]]),
       C('hr_policy_assistant', 'orchestration', '0.0.1', [[at(3, 16, 48), mk({ blocks: [sys('Always answer the question based on the retrieved content from the grounding source and if you are not sure based on grounded facts then tell the user you cannot answer it with certainty'), user('user query: {{?grounding_input_variable_1}}\nretrieved context: {{?grounding_output_variable}}')],
         defaults: { grounding_input_variable_1: 'How many sick days do I get?' }, on: on('grounding'), g: { inputs: ['grounding_input_variable_1'], output: 'grounding_output_variable', repos: (a.repos.find(r => (r.tag || r.name) === 'hr-policies') || {}).id ? [a.repos.find(r => (r.tag || r.name) === 'hr-policies').id] : [], help: false } })]]),
-      C('sentiment_translation', 'Tutorial', '0.0.1', [[at(1, 17, 30), mk({ model: 'mistralai--mistral-medium-instruct@2505', blocks: [sys('You are a customer support assistant. Analyze the sentiment of the support request and justify it in one sentence.'), user('Support request: {{?support_text}}')],
+      C('sentiment_translation', 'Tutorial', '0.0.1', [[at(1, 17, 30), mk({ model: model('mistralai--mistral-medium').key, blocks: [sys('You are a customer support assistant. Analyze the sentiment of the support request and justify it in one sentence.'), user('Support request: {{?support_text}}')],
         defaults: { support_text: SUPPORT }, on: on('tin', 'mask', 'fin', 'tout'), tin: { src: '', tgt: 'en-US' }, tout: { src: 'en-US', tgt: 'de-DE' }, mask: { method: 'anonymization', types: ['profile-email', 'profile-person', 'profile-phone'], grounding: false, allow: [] },
         fin: Object.assign(filt(), { tab: 'lg', lg: ['hate', 'privacy', 'self_harm', 'sexual_content', 'violent_crimes'] }) })]]),
       C('leave_request_masking', 'foundation-models', '0.0.1', [[at(0, 8, 12), mk({ blocks: [user('Summarize the following leave request:\n\n{{?leave_request}}')], defaults: { leave_request: LEAVE }, on: on('mask'),
@@ -260,7 +262,7 @@
     return `<section class="oe-sec" id="oe-sec-${k}" data-k="${k}">${body}</section>`;
   }
   function secModel(e) {
-    const m = cur(e); const ps = LP.paramsFor(m); const eff = pEff(e, m);
+    const m = cur(e); const ps = LP.paramsFor(m, pOn(e)); const eff = pEff(e, m);
     const prm = e.pjson ? `<div class="oe-hint">Supported parameters can be added to the model configuration in JSON format For more information, see the documentation from the model provider</div>${codeEd('oeParams', J(eff), 'Model parameters (JSON)')}<div class="oe-jerr" id="oeParamsErr"></div>`
       : `<div class="oe-hint">Hover over each parameter for more details</div><div class="oe-params">${ps.map(p => { const off = !mustP(m, p) && e.poff.includes(p.k); const v = e.params[p.k] != null ? e.params[p.k] : p.def;
         return `<div class="oe-p" title="${esc(PDESC[p.k] || p.l)}"><ui5-checkbox class="oe-pck" data-k="${p.k}" text="${esc(p.l)}:" ${off ? '' : 'checked'} ${mustP(m, p) ? 'disabled' : ''}></ui5-checkbox>
@@ -401,8 +403,10 @@
     if (er) return `<div class="oe-errill">${illus('ErrorScreen', 'Error Occurred', `${er.code} - ${er.loc}: ${er.msg}`, '', 'Spot')}</div>`;
     if (!r) return '<div class="pe-rbox empty"><span>Run a query to display result</span></div>';
     const one = (c, i) => `${r.choices.length > 1 ? `<div class="oe-choice">Choice ${i + 1}</div>` : ''}${c.tool ? `<pre>${esc(J(c.tool))}</pre>` : c.json ? `<pre>${esc(c.text)}</pre>` : md(c.text)}`;
-    return `<div class="oe-rbox ${r.choices.every(c => c.tool || c.json) ? 'code' : ''}">${r.choices.map(one).join('')}</div>${r.cut ? '<div class="pe-cut">The answer stopped at the Max Tokens limit set in Parameters.</div>' : ''}
-      <div class="oe-tokn"><span>Prompt Tokens:&nbsp; ${r.pt}</span><span>Response Tokens:&nbsp; ${r.rt}</span></div>`;
+    // no text at all: the box says why, otherwise a line below the answer does
+    const note = r.filtered ? 'The output filter removed the answer. The Trace shows the category, and finish_reason is content_filter.' : r.cut ? LP.cutNote(r.choices[0].text, r.think) : ''; const none = r.choices.every(c => !c.tool && !c.text);
+    return `${none && note ? `<div class="pe-rbox empty"><span>${note}</span></div>` : `<div class="oe-rbox ${r.choices.every(c => c.tool || c.json) ? 'code' : ''}">${r.choices.map(one).join('')}</div>${note ? `<div class="pe-cut">${note}</div>` : ''}`}
+      <div class="oe-tokn"><span>Prompt Tokens:&nbsp; ${r.pt}</span><span>Response Tokens:&nbsp; ${r.rt}${r.think ? ` (${r.think} for reasoning)` : ''}</span></div>`;
   }
 
   /* ---------- events ---------- */
@@ -461,15 +465,15 @@
     const m = cur(e);
     $$('.oe-pck').forEach(ck => ck.addEventListener('change', () => change(e, () => { const k = ck.dataset.k; e.poff = ck.checked ? e.poff.filter(x => x !== k) : e.poff.concat(k); })));
     $$('.oe-psl').forEach(s => s.addEventListener('change', () => { e.params[s.dataset.k] = +s.value; e.dirty = true; persist(); const h = $('#oeMod'); if (h) h.textContent = 'Current Draft'; }));
-    $$('.oe-psel').forEach(s => s.addEventListener('change', () => { e.params[s.dataset.k] = s.selectedOption.value; e.dirty = true; persist(); }));
+    $$('.oe-psel').forEach(s => s.addEventListener('change', () => change(e, () => { e.params[s.dataset.k] = s.selectedOption.value; })));
     const pm = $('.oe-pmode'); if (pm) pm.addEventListener('selection-change', ev => { e.pjson = ev.detail.selectedItems[0].dataset.v === 'json'; redraw(); });
     const pr = $('.oe-preset'); if (pr) pr.addEventListener('click', () => change(e, () => { e.params = {}; e.poff = []; e.pextra = {}; }));
     wireCode('oeParams', v => {
       const p = parse(v); const box = $('#oeParamsErr');
       if (p.err || !p.v || typeof p.v !== 'object' || Array.isArray(p.v)) { box.innerHTML = jerr(p.err ? `Invalid JSON: ${p.err}` : 'Enter the parameters as one JSON object.'); return; }
-      const ps = LP.paramsFor(m); const bad = [];
+      const got = Object.fromEntries(Object.entries(p.v).map(([k, x]) => [LP.capName(m, k), x])); const ps = LP.paramsFor(m, got); const bad = [];
       const params = {}; const extra = {};
-      Object.entries(p.v).forEach(([k, x]) => { const d = ps.find(q => q.k === k); if (d && (d.options ? d.options.includes(x) : typeof x === 'number' && x >= d.min && x <= d.max)) params[k] = x; else if (k === 'n' && Number.isInteger(x) && x >= 1 && x <= 4) extra.n = x; else bad.push(k); });
+      Object.entries(got).forEach(([k, x]) => { const d = ps.find(q => q.k === k); if (d && (d.options ? d.options.includes(x) : typeof x === 'number' && x >= d.min && x <= d.max)) params[k] = x; else if (k === 'n' && Number.isInteger(x) && x >= 1 && x <= 4) extra.n = x; else if (k === 'reasoning_effort' && !d && ModelParams.reasons(m) && ['none', 'minimal', 'low', 'medium', 'high'].includes(x)) extra[k] = x; else bad.push(k); });
       if (ps.some(d => mustP(m, d) && !(d.k in params))) bad.push('max_tokens (required)');
       box.innerHTML = bad.length ? jerr(`Not valid for ${m.label}, ignored: ${bad.join(', ')}`) : '';
       e.params = params; e.poff = ps.map(d => d.k).filter(k => !(k in params) && !(m.provider === 'Anthropic' && k === 'max_tokens')); e.pextra = extra; e.dirty = true; persist();
@@ -749,16 +753,15 @@
       inter.input_translation = { message: `Input to LLM is translated successfully from ${src} to ${e.tin.tgt}.`, data: { source_language: src, target_language: e.tin.tgt, translated_template: msgs.map(x => ({ role: x.role, content: x.content })) } }; }
     if (mst) { const hits = {}; msgs = msgs.map(x => { const r = O.mask(x.content, e.mask, mst); Object.entries(r.hits).forEach(([k, n]) => { hits[k] = (hits[k] || 0) + n; }); return Object.assign({}, x, { content: r.text }); });
       inter.input_masking = { message: 'Input to LLM is masked successfully.', data: { masked_template: JSON.stringify(msgs.map(x => ({ role: x.role, content: x.content }))), entities_masked: hits } }; }
-    if (e.on.fin) { const f = O.filter(msgs.map(x => x.content).join('\n'), e.fin, 'input');
-      if (f.blocked) { inter.input_filtering = { message: 'Filtering module blocked content: content violated a configured category.', data: { [f.blocked.by]: f.blocked.cats } }; return fail(400, 'Filtering Module - Input Filter', 'Filtering module blocked content: content violated a configured category.'); }
-      inter.input_filtering = { message: 'Input filter passed successfully.', data: e.fin.azSel.length ? { azure_content_safety: f.az } : { llama_guard_3_8b: Object.fromEntries(e.fin.lg.map(k => [k, false])) } }; }
+    const BLOCKED = 'Filtering module blocked content: content violated a configured category.';
+    if (e.on.fin) { const f = O.screen(msgs, filtersOf(e.fin, 'input'), 'input'); inter.input_filtering = { message: f.blocked ? BLOCKED : 'Input filter passed successfully.', data: f.data }; if (f.blocked) return fail(400, 'Filtering Module - Input Filter', BLOCKED); }
     // the model
     const sys = msgs.filter(x => x.role === 'system').map(x => x.content).join('\n'); let li = -1; msgs.forEach((x, i) => { if (x.role === 'user') li = i; });
     const prompt = li >= 0 ? msgs[li].content : ''; const history = msgs.filter((x, i) => i !== li && x.role !== 'system').map(x => ({ role: x.role, content: x.content }));
     const eff = pEff(e, m); const n = Math.max(1, Math.min(4, +eff.n || 1));
     const tools = e.on.tools ? (parse(e.tools).v || []) : []; const rf = e.on.rf ? parse(e.rf).v : null;
     const bad = FakeLLM.strictErrs([].concat(tools), rf && rf.json_schema, m.key); if (bad) return fail(400, 'LLM Module', bad);
-    const choices = []; let cut = false;
+    const choices = []; let cut = false; let think = 0;
     for (let i = 0; i < n; i++) {
       const calls = tools.length && prompt ? FakeLLM.toolCalls(prompt, tools) : null;
       if (calls) { calls.forEach(c => { c.id = m.provider === 'Anthropic' ? `toolu_bdrk_${rnd(24)}` : `call_${rnd(24)}`; }); choices.push({ tool: calls, finish: 'tool_calls' }); continue; }
@@ -768,23 +771,23 @@
       else if (e.on.grounding && O.vars(tplText(e)).includes(e.g.output)) text = grounded(prompt, chunks);
       else text = FakeLLM.reply(prompt, { model: m.key, system: sys, history, grounded: e.on.grounding }).text;
       text = vary(text, i);
-      const cap = eff.max_tokens ?? eff.max_output_tokens ?? eff.max_completion_tokens;
-      if (!json && cap != null && cap < toks(text)) { let o = ''; for (const w of text.split(/(\s+)/)) { if (toks(o + w) > Math.max(1, cap)) break; o += w; } text = o; cut = true; }
-      choices.push({ text, json, finish: cut ? 'length' : 'stop' });
+      const l = ModelParams.limit(m, eff, text, sys + prompt); if (json && l.text) l.text = text; else if (l.cut) cut = true; think += l.think;
+      choices.push({ text: l.text, json: json && !!l.text, finish: cut ? 'length' : 'stop' });
     }
-    const pt = toks(msgs.map(x => x.content).join('\n')) + 8; const rt = choices.reduce((s, c) => s + toks(c.tool ? J(c.tool) : c.text), 0);
+    const pt = toks(msgs.map(x => x.content).join('\n')) + 8; const rt = choices.reduce((s, c) => s + (c.tool ? toks(J(c.tool)) : c.text ? toks(c.text) : 0), 0);
     const msgOf = c => c.tool ? { role: 'assistant', content: '', tool_calls: c.tool } : { role: 'assistant', content: c.text };
-    const llm = { id: `chatcmpl-${rnd(29)}`, object: 'chat.completion', created, model: `${m.id}`, system_fingerprint: '', choices: choices.map((c, i) => ({ index: i, message: msgOf(c), finish_reason: c.finish })), usage: { completion_tokens: rt, prompt_tokens: pt, total_tokens: pt + rt } };
+    const llm = { id: `chatcmpl-${rnd(29)}`, object: 'chat.completion', created, model: `${m.id}`, system_fingerprint: '', choices: choices.map((c, i) => ({ index: i, message: msgOf(c), finish_reason: c.finish })), usage: ModelParams.usage(pt, rt, think) };
     inter.llm = llm;
-    if (e.on.fout) { const res = choices.map(c => c.tool ? { blocked: null } : O.filter(c.text, e.fout, 'output'));
-      inter.output_filtering = { message: res.every(r => r.blocked) ? 'Content filtered due to safety violations.' : 'Output filter passed successfully.', data: { choices: res.map((r, i) => ({ index: i, [e.fout.azSel.length ? 'azure_content_safety' : 'llama_guard_3_8b']: r.blocked ? r.blocked.cats : (r.az || {}) })) } };
-      if (res.every(r => r.blocked)) return fail(400, 'Filtering Module - Output Filter', 'Content filtered due to safety violations. Model returned a result violating the safety threshold. Please modify the prompt and try again.'); }
+    // the output filter answers with status 200: a blocked choice loses its text and ends with content_filter
+    if (e.on.fout) { const res = choices.map(c => (c.tool ? { data: {} } : O.screen([{ role: 'assistant', content: c.text }], filtersOf(e.fout, 'output'), 'output')));
+      inter.output_filtering = { message: res.map((r, i) => `Choice ${i}: ${r.blocked ? BLOCKED : 'Output filter passed successfully.'}`).join(' '), data: { choices: res.map((r, i) => Object.assign({ index: i }, r.data)) } };
+      res.forEach((r, i) => { if (r.blocked) Object.assign(choices[i], { text: '', json: false, finish: 'content_filter' }); }); }
     if (mst && e.mask.method === 'pseudonymization') { choices.forEach(c => { if (!c.tool) c.text = O.unmask(c.text, mst); else c.tool = c.tool.map(t => Object.assign({}, t, { function: Object.assign({}, t.function, { arguments: O.unmask(t.function.arguments, mst) }) })); }); inter.output_unmasking = choices.map((c, i) => ({ index: i, message: msgOf(c), finish_reason: c.finish })); }
     if (e.on.tout) { let ok = true; choices.forEach(c => { if (c.tool) return; const r = O.translateOut(c.text, e.tout.tgt); if (!r.ok) ok = false; c.text = r.text; });
       inter.output_translation = { message: ok ? `Output of LLM is translated successfully to ${e.tout.tgt}.` : `Output kept in its language: this practice tenant has no ${O.langName(e.tout.tgt)} translation for this text.`, data: { source_language: e.tout.src || 'en-US', target_language: e.tout.tgt } }; }
     const final = { id: llm.id, object: 'chat.completion', created, model: llm.model, system_fingerprint: '', choices: choices.map((c, i) => ({ index: i, message: msgOf(c), finish_reason: c.finish })), usage: llm.usage };
     e.t.trace = { request_id: rid, intermediate_results: inter, final_result: final };
-    e.t.resp = { choices: choices.map(c => ({ text: c.text, tool: c.tool, json: c.json })), pt, rt, cut }; e.t.nodes = 'done';
+    e.t.resp = { choices: choices.map(c => ({ text: c.text, tool: c.tool, json: c.json })), pt, rt: rt + think, think, cut, filtered: choices.some(c => c.finish === 'content_filter') }; e.t.nodes = 'done';
     show(e); evt(true);
   }
   // the pipeline icons light up one after the other, then the response appears

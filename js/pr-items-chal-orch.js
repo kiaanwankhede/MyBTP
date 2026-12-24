@@ -64,7 +64,7 @@ Kind regards, Anna Schmidt`;
       { t: 'The insult is stopped before the model', d: `The run of the first message ends with ${code('400 - Filtering Module - Input Filter')}.`, go: OR,
         ok: x => runs(x).some(e => !e.ok && /input filter/i.test(e.loc || '') && e.on.fin && lvl(e.fin, 'hate') === 0 && /idiot/i.test(e.user || '')) },
       { t: 'How bad was it?', d: 'The Trace of the blocked run lists the severity per category.', go: OR,
-        ask: 'Which severity did the insult get in the category Hate?', askph: 'a number', answer: v => /^\s*(?:severity\s*)?2\b/i.test(v) || (/^\s*0/.test(v) ? '0 is your threshold, the highest level you allow. Look for the severity in the Trace.' : 'Open the Trace: input_filtering › data › azure_content_safety › hate.'),
+        ask: 'Which severity did the insult get in the category Hate?', askph: 'a number', answer: v => /^\s*(?:severity\s*)?2\b/i.test(v) || (/^\s*0/.test(v) ? '0 is your threshold, the highest level you allow. Look for the severity in the Trace.' : 'Open the Trace: input_filtering › data › azure_content_safety › Hate.'),
         why: () => `2 is low. A threshold of 2 allows low, so with SAP's usual example value ${code('"hate": 2')} this message would have gone to the model.` },
       { t: 'The match cry goes through', d: 'The second message gets its answer with both rules switched on: hate from low on, violence from medium on.', go: OR,
         ok: x => runs(x).some(e => e.ok && e.on.fin && rules(e.fin) && /fight/i.test(e.user || '')) },

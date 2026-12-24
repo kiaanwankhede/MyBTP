@@ -540,6 +540,8 @@ ui5-dialog.mb-full .mb-filters{display:none}
 .mb-tier{color:#0064d9;cursor:pointer;text-decoration:underline dotted}
 .mb-tiers{border-collapse:collapse}.mb-tiers th{padding:.25rem .75rem;font-size:.75rem;text-align:left;color:#556b82;font-weight:600;max-width:9rem}.mb-tiers td{border-top:1px solid #e5e5e5;padding:.375rem .75rem}
 .mc-old{margin:0 0 1rem}
+.mb-ftog{display:none}
+@media (max-width:700px){.mb{flex-direction:column;gap:1rem}.mb .mb-filters{width:auto;overflow:visible;padding:0}.mb-filters:not(.open)>.mb-g{display:none}.mb-ftog{display:inline-block}.mb-models{flex:none;width:100%;overflow:visible;padding:0}.mb .mb-mhead{flex-wrap:wrap;height:auto;row-gap:.5rem}.mb .mb-grid{grid-template-columns:minmax(0,1fr)}.mb-chbar{flex-wrap:wrap;height:auto}.mb-chbody{flex-direction:column}.mb-legend{width:auto}.mb-lbwrap{overflow-x:auto}}
 /* classic shell (BTP cockpit, SAP Build): 44px shell bar and tight menu rows, as in the real cockpit (compact density) */
 body[data-shell=classic] #shell{--_ui5_shellbar_root_height:2.75rem}
 body[data-shell=classic] #sidenav{--_ui5_side_navigation_item_bottom_margin:0}
@@ -753,7 +755,7 @@ ui5-textarea.pe-json::part(textarea){font-family:"72Mono",Consolas,"Courier New"
 .pe-resp .pe-cb{padding-top:1.5rem}
 .pe-rl{display:flex;align-items:center;gap:.5rem;font-size:.875rem;font-family:var(--sapFontBoldFamily,"72-Bold","72",Arial,sans-serif);font-weight:700;margin-bottom:.5rem;min-height:2rem}
 .pe-rbox{flex:1;min-height:20rem;background:#eaecee;border:1px solid #bcc3ca;border-radius:.25rem;padding:.5rem .75rem;font-size:.875rem;line-height:1.45;overflow:auto;color:var(--ink)}
-.pe-rbox.empty{display:flex;align-items:center;justify-content:center;background:#fff;border:1px dashed #8396a8;color:var(--ink);min-height:6rem;flex:none}
+.pe-rbox.empty{display:flex;align-items:center;justify-content:center;text-align:center;background:#fff;border:1px dashed #8396a8;color:var(--ink);min-height:6rem;flex:none}
 .pe-rbox.code pre{margin:0;font-family:"72Mono",Consolas,"Courier New",monospace;font-size:.8125rem;white-space:pre-wrap;word-break:break-word}
 .pe-rbox .md > :first-child{margin-top:0}
 .pe-resp .learn{margin-top:1rem}

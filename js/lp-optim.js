@@ -9,7 +9,8 @@
   const LP = window.LP; const L = LP.L; const ai = LP.ai; const U = LP.ui;
   const SC_E = 'genai-evaluations', SC_O = 'genai-optimizations';
   const EXEC = { evaluation: ['genai-evaluations', '2.2.2'], optimization: ['genai-optimizations', '1.0.3'] };
-  const JUDGE = { name: 'gpt-4.1', version: '2025-04-14', params: { temperature: 0, max_tokens: 1000 } };
+  // the judge of the system metrics: SAP validated them with GPT-4.1; when that model leaves the library, GPT-5.4 takes over
+  const JUDGE = (m => ({ name: m.id, version: m.version, params: { temperature: 0, max_tokens: 1000 } }))(MODELS.find(x => x.id === 'gpt-4.1') || model('gpt-5.4'));
   const op = () => { const a = ai(); a.op = a.op || { artifacts: [], metrics: [], jobs: [], runs: [] }; return a.op; };
   const inRg = list => list.filter(x => x.rg === ai().rg);
   const runs = () => inRg(op().runs);
@@ -99,16 +100,17 @@
       { files: [{ path: 'hr_questions.json', type: 'json', rows: 30, cols: ['grounding_input_variable_1', 'reference'] }] });
     const facData = A('facility-train', '', 'dataset', SC_O, 'ai://default/datasets', at(30, 14, 37, 1),
       { files: [{ path: 'facility-train.json', type: 'json', rows: 60, cols: ['request', 'reference'] }, { path: 'facility-small.json', type: 'json', rows: 12, cols: ['request', 'reference'] }] });
+    const GPT = model('gpt-5.4').key, MINI = model('gpt-5-mini').key, GEM = model('gemini-3.5-flash').key;
     // evaluation job with three runs (tutorial "Evaluate prompt with several models")
-    const ej = mkJob('evaluation', { mode: 'pm', tpl: 'ticket-triage', tplVersion: '2.0.0', models: ['gpt-5@2025-08-07', 'gpt-4o@2024-08-06', 'gemini-2.5-pro@001'], ds: evalData.id, ftype: 'csv', file: 'testdata/ticket_dataset.csv', samples: 20, reps: 1,
+    const ej = mkJob('evaluation', { mode: 'pm', tpl: 'ticket-triage', tplVersion: '2.0.0', models: [GPT, model('anthropic--claude-4.6-sonnet').key, GEM], ds: evalData.id, ftype: 'csv', file: 'testdata/ticket_dataset.csv', samples: 20, reps: 1,
       metrics: ['BLEU', 'ROUGE', 'Content Filter on Input', 'Content Filter on Output', 'Exact Match', 'Pointwise Instruction Following', 'Pointwise Correctness', 'Pointwise Answer Relevance', 'Pointwise Conciseness'], maps: [], tags: [{ k: 'team', v: 'service-desk' }] }, at(2, 15, 25, 18), 'grounding');
     ej.id = 'e8051fe79746e929'; finishJob(ej, at(2, 15, 28, 17));
     const rj = mkJob('evaluation', { mode: 'oc', ocs: ['hr_policy_assistant@0.0.1'], models: [], ds: ragData.id, ftype: 'json', file: 'hr_questions.json', samples: 30, reps: 1,
       metrics: ['Pointwise RAG Groundedness', 'Pointwise RAG Context Relevance', 'Pointwise Answer Relevance'], maps: [{ tv: 'prompt', tn: 'grounding_input_variable_1', ds: 'data', da: 'grounding_input_variable_1' }], tags: [], runName: 'rag-run' }, at(5, 9, 12, 40), 'grounding');
     finishJob(rj, at(5, 9, 16, 2));
-    const oj = mkJob('optimization', { tpl: 'facility-triage', tplVersion: '1.0.0', origin: 'gpt-4o@2024-08-06', targets: ['gemini-2.5-pro@001'], ds: facData.id, file: 'facility-train.json', metric: 'JSON_Match', maps: [{ target: 'gemini-2.5-pro@001', name: 'facility-triage-gemini-2_5-pro', version: '0.0.1' }], fewshot: false }, at(1, 10, 41, 2), 'grounding');
+    const oj = mkJob('optimization', { tpl: 'facility-triage', tplVersion: '1.0.0', origin: GPT, targets: [GEM], ds: facData.id, file: 'facility-train.json', metric: 'JSON_Match', maps: [{ target: GEM, name: 'facility-triage-gemini-3_5-flash', version: '0.0.1' }], fewshot: false }, at(1, 10, 41, 2), 'grounding');
     finishJob(oj, at(1, 10, 52, 9));
-    const dj = mkJob('evaluation', { mode: 'pm', tpl: 'email-reply', tplVersion: '1.1.0', models: ['gpt-4o-mini@2024-07-18'], ds: evalData.id, ftype: 'json', file: 'testdata/tickets.json', samples: 10, reps: 1, metrics: ['politeness_judge'], maps: [], tags: [] }, at(0, 8, 3, 55), 'grounding');
+    const dj = mkJob('evaluation', { mode: 'pm', tpl: 'email-reply', tplVersion: '1.1.0', models: [MINI], ds: evalData.id, ftype: 'json', file: 'testdata/tickets.json', samples: 10, reps: 1, metrics: ['politeness_judge'], maps: [], tags: [] }, at(0, 8, 3, 55), 'grounding');
     failJob(dj, at(0, 8, 4, 31));
     if (prev) ['artifacts', 'metrics', 'jobs', 'runs'].forEach(k => { (prev[k] || []).forEach(x => { if (!a.op[k].some(y => y.id === x.id)) a.op[k].push(x); }); });
     a._opv = 2;
@@ -176,7 +178,11 @@
     log(j, t, `Uploading output artifacts`); log(j, t, 'Execution completed successfully.');
     j.status = 'COMPLETED'; j.finished = t; j.changed = t; j.msgs.push({ t, status: 'COMPLETED', sev: 'Info', msg: 'Execution completed successfully.' });
   }
-  const QUAL = { 'gpt-5': .9, 'gpt-4.1': .87, 'gpt-4o': .85, 'gpt-4o-mini': .78, 'gemini-2.5-pro': .88, 'gemini-2.5-flash': .8, 'anthropic--claude-4.5-sonnet': .9, 'anthropic--claude-4-sonnet': .87, 'anthropic--claude-4.5-haiku': .8 };
+  // how well a model does an average task in this practice tenant (made-up values, ordered by generation and size)
+  const QUAL = { 'gpt-6-astra': .95, 'gpt-6.1-sol': .95, 'gpt-6.1-terra': .93, 'gpt-6-luna': .88, 'gpt-5.6-sol': .94, 'gpt-5.6-terra': .92, 'gpt-5.6-luna': .86, 'gpt-5.5': .93, 'gpt-5.4': .91, 'gpt-5': .9, 'gpt-5-mini': .83, 'gpt-5-nano': .75, 'gpt-4.1': .87, 'gpt-4.1-mini': .8, 'gpt-4.1-nano': .73, 'gpt-4o': .85, 'gpt-4o-mini': .78,
+    'gemini-4-hydrogen': .94, 'gemini-4-neon': .94, 'gemini-4-carbon': .92, 'gemini-4-argon': .9, 'gemini-3.8-flash': .9, 'gemini-3.5-flash': .87, 'gemini-3.5-flash-lite': .81, 'gemini-3.1-flash-lite': .79, 'gemini-2.5-pro': .88, 'gemini-2.5-flash': .8, 'gemini-2.5-flash-lite': .75,
+    'anthropic--claude-4.8-opus': .95, 'anthropic--claude-4.7-opus': .94, 'anthropic--claude-4.6-opus': .94, 'anthropic--claude-4.5-opus': .92, 'anthropic--claude-4.6-sonnet': .92, 'anthropic--claude-4.5-sonnet': .9, 'anthropic--claude-4-sonnet': .87, 'anthropic--claude-4.5-haiku': .82,
+    'mistralai--mistral-medium': .87, 'mistralai--mistral-small': .8, 'amazon--nova-pro': .8, 'amazon--nova-lite': .74, 'amazon--nova-micro': .7 };
   const qual = key => { const id = String(key).split(/[@:]/)[0]; return QUAL[id] ?? (.7 + (hid(id) % 150) / 1000); };
   const stats = arr => { const s = arr.slice().sort((x, y) => x - y); const n = s.length; const mean = s.reduce((p, c) => p + c, 0) / n; const sd = Math.sqrt(s.reduce((p, c) => p + (c - mean) ** 2, 0) / n);
     return { mean, median: n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2, stddev: sd, min: s[0], max: s[n - 1] }; };
@@ -205,7 +211,7 @@
       const real = LP.ev && LP.ev.run(j, s, j.started); if (real && real.err) { bad = bad || real.err; log(j, t, `ERROR Run ${s.name}: ${real.err}`); return; }
       const sc = real || score(j.id + s.name, s.q, c.metrics, n); const r = rng(j.id + s.name + 'agg'); done++; if (real) { n = real.agg.completion_count; j.real = true; }
       const run = { id: guid(), name: s.name, task: 'evaluation', jobId: j.id, rg: j.rg, created: new Date(new Date(t).getTime() - i * 1000).toISOString(), changed: t, parent: null, model: s.key, oc: s.oc || null, tpl: c.mode === 'oc' ? null : `${c.tpl}:${c.tplVersion || ''}`,
-        num: sc.num, cat: sc.cat, ...(real ? { vals: real.vals, rev: real.rev } : {}), ...(real && Object.keys(real.cats).length ? { cats: real.cats } : {}), agg: real ? real.agg : { average_latency: +(1.1 + r() * 2 + (/gpt-5|pro/.test(s.key || '') ? 1.6 : 0)).toFixed(3), completion_count: n, total_prompt_tokens: Math.round(n * (160 + r() * 140)), total_completion_tokens: Math.round(n * (60 + r() * 120)) },
+        num: sc.num, cat: sc.cat, ...(real ? { vals: real.vals, rev: real.rev } : {}), ...(real && Object.keys(real.cats).length ? { cats: real.cats } : {}), agg: real ? real.agg : { average_latency: +(1.1 + r() * 2 + (s.key && ModelParams.thinks(model(s.key), {}) ? 1.6 : 0)).toFixed(3), completion_count: n, total_prompt_tokens: Math.round(n * (160 + r() * 140)), total_completion_tokens: Math.round(n * (60 + r() * 120)) },
         tags: tagsFor(j, s.key, (c.tags || []).filter(x => x.k)) };
       o.runs.push(run); j.runIds.push(run.id); log(j, t, `Run ${run.name}: ${n} completions evaluated with ${c.metrics.length} metrics`);
       if (real && real.failed) log(j, t, `WARNING Run ${run.name}: ${real.failed} requests without an answer`);
@@ -220,7 +226,7 @@
     const c = j.cfg; const o = op(); const met = metByName(c.metric, null, SC_O) || { name: c.metric, version: '1.0.0' };
     // scores of the real rows, when the dataset file is in the object store and the practice model can do the task
     const real = LP.ev && !toolsOf(c) ? LP.ev.optimize(j) : null; if (real && real.err) return real.err; if (real) log(j, t, `Optimizing on ${real.train} training examples, scoring on ${real.test} test examples`);
-    const base = .6 + qual(c.origin || 'gpt-4o') * .3; const res = { id: guid(), name: 'result-data', desc: '', kind: 'dataset', scenario: SC_O, url: `ai://default/${hex16().slice(0, 12)}-${j.id}`, labels: [], created: t, modified: t, rg: j.rg, files: [{ path: 'optimization_result.json', type: 'json', rows: c.targets.length, cols: ['target_model', 'prompt_template', 'score'] }] };
+    const base = .6 + qual(c.origin || 'gpt-5.4') * .3; const res = { id: guid(), name: 'result-data', desc: '', kind: 'dataset', scenario: SC_O, url: `ai://default/${hex16().slice(0, 12)}-${j.id}`, labels: [], created: t, modified: t, rg: j.rg, files: [{ path: 'optimization_result.json', type: 'json', rows: c.targets.length, cols: ['target_model', 'prompt_template', 'score'] }] };
     o.artifacts.push(res); j.outIds.push(res.id);
     const parent = { id: guid(), name: c.tpl, task: 'optimization', jobId: j.id, rg: j.rg, created: t, changed: t, parent: null, model: c.origin || null, tpl: `${c.tpl}:${c.tplVersion || ''}`, num: {}, cat: {},
       tags: tagsFor(j, c.origin, [{ k: 'evaluation.ai.sap.com/promptTemplateId', v: (tplByName(c.tpl, c.tplVersion) || {}).id || guid() }]),
@@ -350,7 +356,7 @@
     d.innerHTML = `<div class="dlg-content lp-form"><p class="op-dnote">Your input must be an exact match.</p>
       ${LP.field('Run Name', `<ui5-input class="f-n" value="${esc(f.rf.name)}" placeholder="Enter run name" accessible-name="Run Name"></ui5-input>`)}
       ${LP.field('Tag Key', `<ui5-input class="f-k" value="${esc(f.rf.tk)}" placeholder="For example, evaluation.ai.sap.com/model" accessible-name="Tag Key"></ui5-input>`)}
-      ${LP.field('Tag Value', `<ui5-input class="f-v" value="${esc(f.rf.tv)}" placeholder="For example, gpt-4o:2024-08-06" accessible-name="Tag Value"></ui5-input>`)}</div>
+      ${LP.field('Tag Value', `<ui5-input class="f-v" value="${esc(f.rf.tv)}" placeholder="For example, gpt-5.4:2026-03-05" accessible-name="Tag Value"></ui5-input>`)}</div>
       <div slot="footer" class="dlg-foot"><ui5-button design="Emphasized" class="ok">Apply</ui5-button><ui5-button class="no">Cancel</ui5-button></div>`;
     $('.ok', d).addEventListener('click', () => { f.rf = { name: $('.f-n', d).value.trim(), tk: $('.f-k', d).value.trim(), tv: $('.f-v', d).value.trim() }; close(); render(); });
     $('.no', d).addEventListener('click', close);
@@ -545,7 +551,7 @@
   };
   function metricsTab() {
     const f = OF().mf; const list = mFilter(metrics(), f, OF().mq); const scens = [...new Set(metrics().map(m => m.scenario))];
-    return `${learn('A <b>metric evaluator</b> scores each response of a run. <b>Computed</b> metrics (BLEU, ROUGE, BERT Score, Exact Match, JSON Schema Match, content filter flags) are calculated; <b>LLM-as-a-judge</b> metrics ask a judge model (gpt-4.1) to rate the response from 1 to 5 against a rubric. Metrics that need a <b>reference</b> read the expected answer from the dataset. Create your own LLM-as-a-judge metric with <b>Create</b>.', 'docs')}
+    return `${learn('A <b>metric evaluator</b> scores each response of a run. <b>Computed</b> metrics (BLEU, ROUGE, BERT Score, Exact Match, JSON Schema Match, content filter flags) are calculated; <b>LLM-as-a-judge</b> metrics ask a judge model (${JUDGE.name}) to rate the response from 1 to 5 against a rubric. Metrics that need a <b>reference</b> read the expected answer from the dataset. Create your own LLM-as-a-judge metric with <b>Create</b>.', 'docs')}
       <div class="op-mwrap ${f.hide ? 'nof' : ''}">${LP.opFilterPanel(f, scens)}
       <div class="op-mright"><div class="op-mbar"><h2 id="opMcnt">Metric Evaluators (${list.length})</h2><span class="grow"></span><ui5-input class="op-mq" placeholder="Search" value="${esc(OF().mq)}" accessible-name="Search"><ui5-icon slot="icon" name="search"></ui5-icon></ui5-input>
         <ui5-button design="Emphasized" class="op-mcreate" data-cb="${cb(() => { U.ow = null; go(L('optimizations/new/metric')); })}">Create</ui5-button><ui5-button icon="${f.hide ? 'show' : 'hide'}" tooltip="${f.hide ? 'Show Filters' : 'Hide Filters'}" class="mf-hide"></ui5-button></div>

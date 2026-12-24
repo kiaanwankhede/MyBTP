@@ -146,9 +146,9 @@ const IT = ['Image', 'Text'], IPT = ['Image', 'PDF', 'Text'], AIPTV = ['Audio', 
 const GPT5 = { mo: 128000, eff: 'mlMh', eff0: 'M', temp: 'never' }; // GPT-5, GPT-5 mini and GPT-5 nano
 const ALL_MODELS = [
   // Anthropic, through Amazon Bedrock
-  MX('anthropic--claude-4.5-haiku', 'Claude 4.5 Haiku', 'Anthropic', 'aws-bedrock', [TG, IR], IPT, 200000, { p: [1, 5], air: .932, d: 'Fast, low-cost Claude model for high-volume tasks.' }),
-  MX('anthropic--claude-4.5-sonnet', 'Claude 4.5 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR], IPT, 200000, { p: [3, 15], air: .898, ret: '2027-04-08', repl: 'anthropic--claude-4.6-sonnet', d: 'Balanced Claude 4.5 model with strong coding and agent skills.' }),
-  MX('anthropic--claude-4.5-opus', 'Claude 4.5 Opus', 'Anthropic', 'aws-bedrock', [TG, IR], IPT, 200000, { p: [5, 25], ret: '2027-05-23', repl: 'anthropic--claude-4.8-opus', d: 'The large Claude 4.5 model for complex tasks.' }),
+  MX('anthropic--claude-4.5-haiku', 'Claude 4.5 Haiku', 'Anthropic', 'aws-bedrock', [TG, IR], IPT, 200000, { p: [1, 5], air: .932, eff: 'lMh', d: 'Fast, low-cost Claude model for high-volume tasks.' }),
+  MX('anthropic--claude-4.5-sonnet', 'Claude 4.5 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR], IPT, 200000, { p: [3, 15], air: .898, eff: 'lMh', ret: '2027-04-08', repl: 'anthropic--claude-4.6-sonnet', d: 'Balanced Claude 4.5 model with strong coding and agent skills.' }),
+  MX('anthropic--claude-4.5-opus', 'Claude 4.5 Opus', 'Anthropic', 'aws-bedrock', [TG, IR], IPT, 200000, { p: [5, 25], eff: 'lMh', ret: '2027-05-23', repl: 'anthropic--claude-4.8-opus', d: 'The large Claude 4.5 model for complex tasks.' }),
   MX('anthropic--claude-4.6-sonnet', 'Claude 4.6 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR, RS], IPT, 1000000, { p: [3, 15], mo: 128000, eff: 'lMhX', eff0: 'h', d: 'Balanced Claude model for agents, coding and long documents.' }),
   MX('anthropic--claude-4.6-opus', 'Claude 4.6 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], IPT, 1000000, { p: [5, 25], mo: 128000, arena: 1496, eff: 'lMhX', eff0: 'h', d: 'Large Claude model for complex, long-running tasks.' }),
   MX('anthropic--claude-4.7-opus', 'Claude 4.7 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], IPT, 1000000, { p: [5, 25], mo: 128000, arena: 1494, eff: 'lMhxX', eff0: 'h', temp: 'never', d: 'Large Claude model that decides by itself how long it thinks.' }),
@@ -262,8 +262,63 @@ const MODELS = ALL_MODELS.filter(m => !m.retired || m.keep);
 /* one model by id ("latest": the marked version, else the newest one) or by model@version; retired models are found too. An unknown name
    gives an empty entry with the provider '?'. */
 const byVersion = (a, b) => (b.latest ? 1 : 0) - (a.latest ? 1 : 0) || String(b.version).localeCompare(String(a.version), 'en', { numeric: true });
-const model = id => [MODELS, ALL_MODELS].map(l => l.filter(m => m.id === id || m.key === id).sort(byVersion)[0]).find(Boolean) || { id, key: id, label: id, provider: '?', caps: [], inputs: [], version: '', efforts: [], effort: '', temp: '' };
+const model = id => {
+  const find = x => [MODELS, ALL_MODELS].map(l => l.filter(m => m.id === x || m.key === x).sort(byVersion)[0]).find(Boolean);
+  return find(id) || find(String(id).replace(/@[^@]*$/, '')) || { id, key: id, label: id, provider: '?', caps: [], inputs: [], version: '', efforts: [], effort: '', temp: '' };
+};
+/* How a model treats its parameters. A reasoning model has a reasoning effort and uses a part of the answer's tokens to think. Many of
+   them refuse temperature and top_p, some accept both as long as the effort is none. AI Launchpad, the APIs and the SDKs of the
+   practice tenant share these rules. Sources: OpenAI's, Anthropic's and Google's model pages, SAP Cloud SDK for AI "Reasoning Content". */
+const ModelParams = (() => {
+  const BASIC = ['none', 'minimal', 'low', 'medium', 'high']; const OWN = /^(OpenAI|Google)$/; // these providers' models think without being asked
+  const quoted = l => l.map(x => `'${x}'`).join(', ').replace(/, ('[^']*')$/, ' and $1');
+  const reasons = m => (m.efforts || []).length > 0;
+  // the orchestration service takes the five basic values for every reasoning model and maps them to what the model knows
+  const native = (m, e) => {
+    if (m.efforts.includes(e) || !BASIC.includes(e)) return e; if (e === 'none' && !OWN.test(m.provider)) return 'none';
+    const on = m.efforts.filter(x => x !== 'none'); return e === 'none' || e === 'minimal' ? on[0] : on.includes('high') ? 'high' : on[on.length - 1];
+  };
+  const effort = (m, p) => reasons(m) ? native(m, (p || {}).reasoning_effort || (OWN.test(m.provider) && m.effort) || 'none') : '';
+  const thinks = (m, p) => /^(low|medium|high|xhigh|max)$/.test(effort(m, p));
+  const sampling = (m, p) => m.temp === 'never' ? false : m.temp === 'none' ? effort(m, p) === 'none' : !(m.provider === 'Anthropic' && thinks(m, p));
+  // reasoning tokens grow with the effort and with the length of the prompt
+  const tokens = (m, p, prompt) => { const n = thinks(m, p) ? { low: 1, medium: 3, high: 8, xhigh: 16, max: 24 }[effort(m, p)] : 0; return 64 * (n + Math.min(2 * n, n * Math.floor(String(prompt || '').length / 800))); };
+  // the first parameter that the model refuses: { param, message }, or null. direct = a call of the provider's own API, without orchestration
+  const error = (m, p, direct) => {
+    p = p || {}; const openai = m.provider === 'OpenAI'; const e = p.reasoning_effort;
+    if (e != null) {
+      const ok = !reasons(m) ? [] : direct ? m.efforts : [...new Set(BASIC.concat(m.efforts))];
+      if (!ok.length) return { param: 'reasoning_effort', message: openai ? 'Unrecognized request argument supplied: reasoning_effort' : 'reasoning_effort is not supported with this model.' };
+      if (!ok.includes(e)) return { param: 'reasoning_effort', message: `Unsupported value: 'reasoning_effort' does not support '${e}' with this model. Supported values are: ${quoted(ok)}.` };
+    }
+    if (direct && openai && reasons(m) && p.max_tokens != null) return { param: 'max_tokens', message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead." };
+    const s = ['temperature', 'top_p'].find(k => p[k] != null && !sampling(m, p) && !(+p[k] === 1 && !(m.temp && !openai)));
+    if (s) return { param: s, message: openai ? `Unsupported value: '${s}' does not support ${p[s]} with this model. Only the default (1) value is supported.` : m.temp ? `\`${s}\` is not supported with this model.` : `\`${s}\` may only be set to 1 when thinking is enabled.` };
+    const f = openai && reasons(m) && ['frequency_penalty', 'presence_penalty'].find(k => +p[k]); if (f) return { param: f, message: `Unsupported parameter: '${f}' is not supported with this model.` };
+    return null;
+  };
+  // drop_unsupported_params: the request goes on without what the model refuses
+  const drop = (m, p) => { const o = Object.assign({}, p); for (let e = error(m, o); e; e = error(m, o)) delete o[e.param]; return o; };
+  // the answer within the token limit. Reasoning counts too: with a small limit nothing is left for the answer
+  const limit = (m, p, text, prompt) => {
+    const cap = (p || {}).max_completion_tokens ?? (p || {}).max_tokens ?? (p || {}).max_output_tokens; const think = tokens(m, p, prompt); const t = String(text || ''); const n = s => Math.round(s.length / 4);
+    if (cap == null || think + n(t) <= cap) return { text: t, think, cut: false };
+    if (think >= cap && think) return { text: '', think: cap, cut: true };
+    let out = ''; for (const w of t.split(/(\s+)/)) { if (n(out + w) > Math.max(1, cap - think)) break; out += w; }
+    return { text: out, think, cut: true };
+  };
+  const usage = (pt, ct, think) => Object.assign({ completion_tokens: ct + (think || 0), prompt_tokens: pt, total_tokens: pt + ct + (think || 0) }, think ? { completion_tokens_details: { reasoning_tokens: think } } : {});
+  return { reasons, effort, thinks, sampling, tokens, error, drop, limit, usage };
+})();
 const chatModels = () => MODELS.filter(m => m.caps.includes('Text Generation') && !m.deprecated && m.orch).filter((m, i, all) => all.findIndex(x => x.id === m.id) === i);
+
+/* a running deployment of the small OpenAI model in the resource group default: every state has one. States that were saved
+   before December 2026 get it once, next to their deployment of GPT-4o mini (see AFTER_LOAD in aicore.js). */
+const MODELS_STATE = 1;
+function seedModelDeployment(ai, at) {
+  const c = { id: guid(), name: 'gpt-5-mini-config', rg: 'default', scenario: 'foundation-models', executable: 'azure-openai', version: '0.0.1', params: { modelName: 'gpt-5-mini', modelVersion: 'latest' }, created: at };
+  ai.configs.push(c); ai.deployments.push({ id: hexId('d'), config: c.id, rg: 'default', status: 'RUNNING', target: 'RUNNING', created: at, duration: 'Standard' }); ai._models = MODELS_STATE;
+}
 
 /* AI Core scenarios that exist in every tenant with the extended plan */
 const AI_SCENARIOS = [
@@ -383,8 +438,7 @@ function seedState() {
     ai.configs.push(oc);
     ai.deployments.push({ id: hexId('d'), config: oc.id, rg, status: 'RUNNING', target: 'RUNNING', created: t0, duration: 'Standard' });
   });
-  const mc = { id: guid(), name: 'gpt-4o-mini-config', rg: 'default', scenario: 'foundation-models', executable: 'azure-openai', version: '0.0.1', params: { modelName: 'gpt-4o-mini', modelVersion: 'latest' }, created: t0 };
-  ai.configs.push(mc); ai.deployments.push({ id: hexId('d'), config: mc.id, rg: 'default', status: 'RUNNING', target: 'RUNNING', created: t0, duration: 'Standard' });
+  seedModelDeployment(ai, t0);
   // prompt templates and saved prompts are seeded by lp-prompts.js (they need the revision history)
   ai.repos.push({ id: guid(), name: 'hr-policies', store: 'S3', embed: 'text-embedding-3-large', status: 'Completed', docs: ['leave-policy.pdf', 'travel-policy.pdf', 'code-of-conduct.pdf'], rg: 'grounding', created: t0 });
   ai.osSecrets.push({ name: 'default', type: 'S3', bucket: 'hcp-1a2b3c', region: 'eu-central-1', path: 'ai-data', rg: 'default', created: t0 });

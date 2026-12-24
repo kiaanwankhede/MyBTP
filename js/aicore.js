@@ -21,6 +21,12 @@
     { l: 'List prompt templates', m: 'GET', p: '/v2/lm/promptTemplates' },
   ];
   const ai = () => S.ai;
+  // data saved with the models of 2025: one deployment of today's small model, once; the old deployments stay
+  (window.AFTER_LOAD = window.AFTER_LOAD || []).push(() => {
+    const a = ai(); if ((a._models || 0) >= MODELS_STATE) return;
+    const has = a.deployments.some(d => { const c = d.rg === 'default' && d.status === 'RUNNING' && a.configs.find(x => x.id === d.config); return c && (c.params || {}).modelName === 'gpt-5-mini'; });
+    if (has) a._models = MODELS_STATE; else seedModelDeployment(a, new Date().toISOString());
+  });
   function handle(method, path, rg, bodyText) {
     let body = {}; if (bodyText.trim()) { try { body = JSON.parse(bodyText); } catch (e) { return [400, { error: { code: '400', message: 'Request body is not valid JSON' } }]; } }
     if (!C.token) return [401, { error: 'Unauthorized. Get a token first (step 1).' }];

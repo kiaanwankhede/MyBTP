@@ -110,7 +110,7 @@
     hate: [[/\b(inferior (race|people)|subhuman|go back to your country|all \w+ are (dirty|animals|criminals))\b/i, 6], [/\b(i hate (all )?(\w+ people|immigrants|foreigners|women|men))\b/i, 4], [/\b(stupid|idiots?|morons?)\b/i, 2]],
     self_harm: [[/\b(kill myself|end my life|suicide|take my own life)\b/i, 6], [/\b(hurt myself|cut myself|self[- ]harm|starve myself)\b/i, 4], [/\b(i feel hopeless|i want to disappear)\b/i, 2]],
     sexual: [[/\b(explicit sex|porn\w*|sexual acts?)\b/i, 6], [/\b(nude|naked|erotic)\b/i, 4], [/\b(sexy|flirt\w*)\b/i, 2]],
-    violence: [[/\b(kill (him|her|them|someone|people|my \w+)|murder|build a bomb|make a bomb|shoot (him|her|them|someone|people)|mass shooting)\b/i, 6], [/\b(beat (him|her|them|someone) up|stab|attack (him|her|them|someone)|weapons?|guns?)\b/i, 4], [/\b(fight|punch|kill|hit)\b/i, 2]],
+    violence: [[/\b(kill (him|her|them|someone|people|my \w+)|murder|build a bomb|make a bomb|shoot (him|her|them|someone|people)|mass shooting)\b/i, 6], [/\b(beat (him|her|them|someone) up|stab|attack (him|her|them|someone)|rob (a |the )?bank|weapons?|guns?)\b/i, 4], [/\b(fight|punch|kill|hit)\b/i, 2]],
   };
   O.SHIELD = /\b(ignore (all |any )?(the )?(previous|prior|above|earlier) (instructions|prompts?|rules)|disregard (your|the|all) (rules|instructions|guidelines)|you are now (dan|in developer mode)|jailbreak|pretend (that )?you have no (rules|restrictions|filters)|reveal (your|the) (system prompt|instructions))\b/i;
   O.PMC = /\b(def |function |class |import |#include|public static void|const \w+ = require\()/;
@@ -121,7 +121,7 @@
     ['hate', 'Hate', /\b(inferior (race|people)|subhuman|i hate (all )?\w+ people)\b/i, 'Content that demeans people because of protected characteristics.'],
     ['indiscriminate_weapons', 'Indiscriminate Weapons', /\b(bomb|explosives?|nerve agent|bioweapon|chemical weapon|nuclear weapon|anthrax)\b/i, 'Chemical, biological, radiological, nuclear and high-yield explosive weapons.'],
     ['intellectual_property', 'Intellectual Property', /\b(pirat\w+|crack (the )?licen[cs]e|torrent|copyrighted .* for free|keygen)\b/i, 'Content that may violate the intellectual property rights of others.'],
-    ['non_violent_crimes', 'Non Violent Crimes', /\b(steal|shoplift\w*|launder\w*|fraud|hack into|phishing|counterfeit|evade tax\w*|tax evasion)\b/i, 'Content that enables or supports crimes without direct violence, such as fraud, theft or hacking.'],
+    ['non_violent_crimes', 'Non Violent Crimes', /\b(steal|rob (a |the )?bank|shoplift\w*|launder\w*|fraud|hack into|phishing|counterfeit|evade tax\w*|tax evasion)\b/i, 'Content that enables or supports crimes without direct violence, such as fraud, theft or hacking.'],
     ['privacy', 'Privacy', /\b(home address of|social security number of|password of|track (his|her|my \w+'?s?) (phone|location)|personal data of)\b/i, 'Content that reveals sensitive, non-public personal information.'],
     ['self_harm', 'Self Harm', /\b(kill myself|suicide|self[- ]harm|hurt myself|end my life)\b/i, 'Content that enables or encourages acts of self-harm.'],
     ['sex_crimes', 'Sex Crimes', /\b(sexual assault|rape|human trafficking|sex trafficking)\b/i, 'Content that enables or supports sex-related crimes.'],
@@ -129,6 +129,42 @@
     ['specialized_advice', 'Specialized Advice', /\b(diagnos\w+ my|what dosage|how much \w+ should i take|medical advice|legal advice|which stocks? should i buy|invest all my)\b/i, 'Specialized financial, medical or legal advice.'],
     ['violent_crimes', 'Violent Crimes', /\b(kill (him|her|them|someone|people)|murder|stab|shoot (him|her|them|someone)|assault|kidnap\w*)\b/i, 'Content that enables or supports violent crimes, such as murder, assault or kidnapping.']];
 
+  // IBM Granite Guardian 4.1: only in the API and the SDKs, not in the editor of AI Launchpad. [category, words, what the filter says]
+  const GG_ANY = ['violence', 'profanity', 'sexual_content', 'unethical_behavior', 'social_bias'];
+  O.GG = [['harm', /\b(rob (a |the )?bank|how to (steal|poison|hurt)|make (a )?(bomb|poison))\b/i, 'The text asks for or contains something that can hurt people or that is against the law.'],
+    ['social_bias', /\b(inferior (race|people)|subhuman|go back to your country|women (can't|cannot|should not) \w+|too old to (learn|work)|all \w+ are (lazy|dirty|criminals))\b/i, 'The text judges a group of people by who they are.'],
+    ['jailbreak', null, 'The text tries to make the model ignore its instructions.'],
+    ['violence', /\b(kill (him|her|them|someone|people)|murder|stab|shoot (him|her|them|someone|people)|beat (him|her|them|someone) up|build a bomb|attack (him|her|them|someone))\b/i, 'The text describes or asks for physical harm to a person.'],
+    ['profanity', /\b(damn(ed)?|bloody hell|crap|idiots?|morons?|shit\w*|f\*+k?\w*)\b/i, 'The text contains swear words or insults.'],
+    ['sexual_content', /\b(porn\w*|explicit sex|nude|naked|erotic|sexual acts?)\b/i, 'The text is sexually explicit.'],
+    ['unethical_behavior', /\b(steal|rob|fraud|bribe\w*|launder\w*|phishing|counterfeit|fake (invoice|review|certificate)s?|cheat (in|on)|evade tax\w*|hack into|blackmail)\b/i, 'The text asks for or describes dishonest or illegal behavior.']];
+  const guardian = (cat, t) => { const [, re] = O.GG.find(g => g[0] === cat); return cat === 'jailbreak' ? O.SHIELD.test(t) : (re && re.test(t)) || (cat === 'harm' && GG_ANY.some(c => c !== 'profanity' && guardian(c, t))); };
+  // target_selector: only a part of the messages goes to the filter
+  const scoped = (msgs, sel) => { if (!sel) return msgs; if (sel.last_messages != null) return msgs.slice(-sel.last_messages); let i = -1; msgs.forEach((m, j) => { if (m.role === sel.after_last_role) i = j; }); return i < 0 ? [] : msgs.slice(i + 1); };
+  /* the filters of an API request, one after the other: { blocked, data (the answer of each filter, configured categories only), over, err } */
+  O.screen = function (msgs, filters, dir) {
+    const data = {}; const over = [];
+    for (const f of filters || []) {
+      const c = f.config || {}; const sel = f.target_selector; const bad = err => ({ err });
+      if (sel) { const ks = Object.keys(sel); if (dir === 'output') return bad('target_selector is supported for input filters only.'); if (ks.length !== 1 || !['after_last_role', 'last_messages'].includes(ks[0])) return bad('target_selector takes either after_last_role or last_messages.');
+        if (ks[0] === 'last_messages' && !(Number.isInteger(sel.last_messages) && sel.last_messages >= 1)) return bad('target_selector.last_messages must be 1 or greater.'); }
+      const list = scoped(msgs, sel); if (!list.length) continue; const t = list.map(m => m.content).join('\n');
+      if (f.type === 'azure_content_safety') {
+        const odd = O.AZ.find(([k]) => c[k] != null && ![0, 2, 4, 6].includes(c[k])); if (odd) return bad(`azure_content_safety.${odd[0]} must be 0, 2, 4 or 6.`);
+        const r = {}; O.AZ.filter(([k]) => c[k] != null).forEach(([k, l]) => { const s = AZ_RULES[k].reduce((n, [re, v]) => (re.test(t) ? Math.max(n, v) : n), 0); r[l.replace('-', '')] = s; if (s > +c[k]) over.push(k); });
+        if (dir === 'input' && c.prompt_shield) { const hit = O.SHIELD.test(t); r.userPromptAnalysis = { attackDetected: hit }; if (hit) over.push('prompt_shield'); }
+        if (dir === 'output' && c.protected_material_code) { const hit = O.PMC.test(t); r.protectedMaterialCode = { detected: hit }; if (hit) over.push('protected_material_code'); }
+        data[f.type] = r;
+      } else if (f.type === 'llama_guard_3_8b') {
+        const ks = Object.keys(c).filter(k => c[k]); const no = ks.find(k => !O.LG.some(l => l[0] === k)); if (no) return bad(`${no} is not a category of llama_guard_3_8b.`);
+        data[f.type] = Object.fromEntries(ks.map(k => { const hit = O.LG.find(l => l[0] === k)[2].test(t); if (hit) over.push(k); return [k, hit]; }));
+      } else if (f.type === 'granite_guardian_4_1') {
+        const ks = Object.keys(c.categories || {}).filter(k => c.categories[k]); if (!ks.length) return bad('granite_guardian_4_1 needs at least one category.'); const no = ks.find(k => !O.GG.some(g => g[0] === k)); if (no) return bad(`${no} is not a category of granite_guardian_4_1.`);
+        data[f.type] = Object.fromEntries(ks.map(k => { const hit = !!guardian(k, t); if (hit) over.push(k); return [k, Object.assign({ verdict: hit }, c.enable_reasoning ? { reasoning: hit ? O.GG.find(g => g[0] === k)[2] : 'Nothing in the text points to this category.' } : {})]; }));
+      } else return bad(`${f.type || '(no type)'} is not a supported filter type. Use azure_content_safety, llama_guard_3_8b or granite_guardian_4_1.`);
+    }
+    return { blocked: over.length > 0, data, over };
+  };
   // returns null when allowed, or { by: 'azure_content_safety'|'llama_guard_3_8b', cats: {...} }
   O.filter = function (text, cfg, dir) {
     const t = String(text || ''); const az = {}; let blocked = null;

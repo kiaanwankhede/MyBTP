@@ -334,17 +334,11 @@
     return deps[0];
   }
   function modelOk(name, kind) {
-    const m = (typeof MODELS !== 'undefined' ? MODELS : []).find(x => x.id === name);
+    const m = [...MODELS, ...ALL_MODELS].find(x => x.id === name);
     if (!m) throw sdkErr(400, `400 - LLM Module: Model ${name} in version latest not found.`);
     if (kind === 'chat' && !m.caps.includes('Text Generation')) throw sdkErr(400, `400 - LLM Module: Model ${name} does not support chat completion.`);
     if (kind === 'embed' && !m.caps.includes('Embedding')) throw sdkErr(400, `400 - Model ${name} does not support embeddings.`);
     return m;
-  }
-  // the response object of the orchestration client over the answer of the API
-  function respObj(data) {
-    const fr = data.final_result || {}; const ch = i => (fr.choices || [])[i || 0] || {}; const msg = i => ch(i).message || {};
-    return { data, rawResponse: { status: 200, data }, getContent: i => msg(i).content, getFinishReason: i => ch(i).finish_reason, getTokenUsage: () => fr.usage, getAssistantMessage: i => msg(i), getAllMessages: i => [...((data.intermediate_results || {}).templating || []), msg(i)],
-      getToolCalls: i => msg(i).tool_calls, getRefusal: i => msg(i).refusal, getIntermediateResults: () => data.intermediate_results, getIntermediateFailures: () => data.intermediate_failures };
   }
   const ent = e => typeof e === 'string' ? { type: e } : e;
   // the template or the orchestration configuration of the Prompt Registry that a request names: scenario/name:version, or its ID
@@ -355,7 +349,7 @@
     if (!pt || !pt.model || !pt.model.name) throw sdkErr(400, '400 - The promptTemplating module needs a model: promptTemplating: { model: { name: "..." } }');
     const pr = typeof pt.prompt === 'string' ? { template: [{ role: 'user', content: pt.prompt }] } : Array.isArray(pt.prompt) ? { template: pt.prompt } : Object.assign({}, pt.prompt || {});
     if (!pr.template_ref) pr.template = [...(pr.template || []), ...messages];
-    const mods = { prompt_templating: { prompt: pr, model: { name: pt.model.name, version: pt.model.version || 'latest', params: pt.model.params || {} } } };
+    const mods = { prompt_templating: { prompt: pr, model: Object.assign({ name: pt.model.name, version: pt.model.version || 'latest', params: pt.model.params || {} }, pt.model.drop_unsupported_params != null ? { drop_unsupported_params: pt.model.drop_unsupported_params } : {}) } };
     if (c.masking) mods.masking = { providers: (c.masking.masking_providers || c.masking.providers || []).map(x => Object.assign({}, x, { entities: (x.entities || []).map(ent) })) };
     ['filtering', 'grounding', 'translation'].forEach(k => { if (c[k]) mods[k] = c[k]; });
     return mods;
@@ -390,18 +384,17 @@
         const inter = data.intermediate_results || {}; const g = AIC.lastGround;
         if (inter.grounding && g) srv.log(`[ai-sdk] grounding: ${g.n} chunk(s) retrieved for "${g.q.slice(0, 60)}" from ${g.docs.join(', ') || 'no document'} (resource group ${rg})`);
         (srv.trace || { ai: [] }).ai.push({ k: 'orch', model: data.final_result.model, rg, on: Object.keys((sets[0] || {})).filter(x => x !== 'prompt_templating'), gr: inter.grounding && g ? { n: g.n, docs: g.docs } : null, user: (((inter.templating || []).filter(x => x.role === 'user').pop() || {}).content || '').slice(0, 500), sys: (((inter.templating || []).find(x => x.role === 'system') || {}).content || '').slice(0, 500), masked: String(((inter.input_masking || {}).data || {}).masked_template || '').slice(0, 1400), ref: refIn(body), use: (data.final_result || {}).usage });
-        return respObj(data);
+        return AIC.sdkResponse(data);
       }
-      async stream(request) { const r = await this.chatCompletion(request); const text = r.getContent() || ''; const words = () => (async function* () { for (const w of text.split(/(?<=\s)/)) yield w; })();
-        return { stream: { toContentStream: words, [Symbol.asyncIterator]: async function* () { for await (const w of words()) yield { getDeltaContent: () => w }; } }, getFinishReason: () => r.getFinishReason(), getTokenUsage: () => r.getTokenUsage() }; }
+      async stream(request) { return AIC.sdkStream(await this.chatCompletion(request)); }
     }
     class AzureOpenAiChatClient {
       constructor(model, destination) { this.model = typeof model === 'string' ? model : model && (model.modelName || model.name); }
-      async run(req = {}) { aiCtx(srv); modelOk(this.model, 'chat'); const msgs = req.messages || []; const r = llm(this.model, msgs);
-        const data = { id: 'chatcmpl-' + uid(), object: 'chat.completion', model: this.model, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: 'stop' }], usage: { prompt_tokens: r.pt, completion_tokens: r.rt, total_tokens: r.pt + r.rt } };
+      async run(req = {}) { aiCtx(srv); const m = modelOk(this.model, 'chat'); const no = ModelParams.error(m, req, true); if (no) throw sdkErr(400, no.message); const msgs = req.messages || []; const a = llm(this.model, msgs); const r = ModelParams.limit(m, req, a.text, JSON.stringify(msgs));
+        const data = { id: 'chatcmpl-' + uid(), object: 'chat.completion', model: this.model, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: r.cut ? 'length' : 'stop' }], usage: ModelParams.usage(a.pt, r.cut ? Math.round(r.text.length / 4) : a.rt, r.think) };
         srv.log(`[ai-sdk] POST /v2/inference/deployments/<${this.model} deployment>/chat/completions`);
         (srv.trace || { ai: [] }).ai.push({ k: 'chat', model: this.model, user: String((msgs.filter(m => m.role === 'user').pop() || {}).content || '').slice(0, 500) });
-        return { data, getContent: () => r.text, getFinishReason: () => 'stop', getTokenUsage: () => data.usage }; }
+        return { data, getContent: () => r.text, getFinishReason: () => data.choices[0].finish_reason, getTokenUsage: () => data.usage }; }
     }
     class AzureOpenAiEmbeddingClient {
       constructor(model) { this.model = typeof model === 'string' ? model : model && (model.modelName || model.name); }
@@ -428,15 +421,12 @@
         return { response: { status: 200, data }, getEmbeddings: () => data.final_result.data, getTokenUsage: () => data.final_result.usage, getIntermediateResults: () => data.intermediate_results };
       }
     }
-    const LV = { ALLOW_SAFE: 0, ALLOW_SAFE_LOW: 2, ALLOW_SAFE_LOW_MEDIUM: 4, ALLOW_ALL: 6 };
     const cfgOf = (a, b) => (typeof a === 'string' ? b : a) || {}; // the first argument can be the direction 'input' or 'output'
-    const buildAzureContentSafetyFilter = (a, b) => ({ type: 'azure_content_safety', config: Object.fromEntries(Object.entries(cfgOf(a, b)).map(([k, v]) => [k.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase(), typeof v === 'string' && v in LV ? LV[v] : v])) });
-    const buildLlamaGuard38BFilter = (a, b) => ({ type: 'llama_guard_3_8b', config: Object.fromEntries([].concat(cfgOf(a, b)).flatMap(x => typeof x === 'string' ? [x] : Object.keys(x)).map(k => [k, true])) });
     const buildDpiMaskingProvider = (x = {}) => Object.assign({}, x, { type: 'sap_data_privacy_integration', method: x.method || 'anonymization', entities: (x.entities || []).map(ent) });
     const buildTranslationConfig = (a, b) => { const x = cfgOf(a, b); return { type: 'sap_document_translation', config: Object.assign(x.sourceLanguage ? { source_language: x.sourceLanguage } : {}, { target_language: x.targetLanguage }) }; };
     const buildDocumentGroundingConfig = (x = {}) => ({ type: 'document_grounding_service', config: Object.assign({ placeholders: x.placeholders, filters: (x.filters || [{}]).map(f => Object.assign({ data_repository_type: 'vector' }, f)) }, x.metadata_params ? { metadata_params: x.metadata_params } : {}) });
     return {
-      '@sap-ai-sdk/orchestration': { OrchestrationClient, OrchestrationEmbeddingClient, buildAzureContentSafetyFilter, buildLlamaGuard38BFilter, buildDpiMaskingProvider, buildTranslationConfig, buildDocumentGroundingConfig },
+      '@sap-ai-sdk/orchestration': { OrchestrationClient, OrchestrationEmbeddingClient, ...AIC.sdkFilters, buildDpiMaskingProvider, buildTranslationConfig, buildDocumentGroundingConfig },
       '@sap-ai-sdk/foundation-models': { AzureOpenAiChatClient, AzureOpenAiEmbeddingClient },
     };
   }

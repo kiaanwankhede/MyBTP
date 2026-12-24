@@ -239,21 +239,16 @@
       if (!ds.length) throw new Error(id ? `No deployment found with ID ${id} in resource group ${rg}.` : `No deployment matched the given criteria: {"scenarioId":"${scenario}"${model ? `,"executableIds":["azure-openai"],"model":{"name":"${model}"}` : ''}}. Make sure the deployment is successful and it is the only deployment with the given criteria.`);
       return ds[0];
     };
-    const respObj = data => { const fr = data.final_result || data.orchestration_result || {}; const ch = (fr.choices || [])[0] || {};
-      return { data, rawResponse: { status: 200, data }, getContent: (i = 0) => (((fr.choices || [])[i] || {}).message || {}).content, getFinishReason: (i = 0) => ((fr.choices || [])[i] || {}).finish_reason, getTokenUsage: () => fr.usage,
-        getAllMessages: () => [...(data.intermediate_results && data.intermediate_results.templating || []), ch.message].filter(Boolean), getAssistantMessage: () => ch.message, getToolCalls: () => (ch.message || {}).tool_calls, getRefusal: () => (ch.message || {}).refusal,
-        getIntermediateResults: () => data.intermediate_results || data.module_results, getResponse: () => data }; };
     const ent = e => typeof e === 'string' ? { type: e } : e;
-    const az = (cfg = {}) => { const o = {}; Object.entries(cfg).forEach(([k, v]) => { const n = k.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase(); const lv = { ALLOW_SAFE: 0, ALLOW_SAFE_LOW: 2, ALLOW_SAFE_LOW_MEDIUM: 4, ALLOW_ALL: 6 }; o[n] = typeof v === 'string' && v in lv ? lv[v] : v; }); return { type: 'azure_content_safety', config: o }; };
     const orch = {
       OrchestrationClient: class OrchestrationClient {
         constructor(config, deploymentConfig, destination) { if (!config) throw new Error('The orchestration module configuration is required.'); this.config = config; this.dep = deploymentConfig || {}; this.dest = destination; }
         body(req = {}) {
           const c = typeof this.config === 'string' ? JSON.parse(this.config) : this.config; const pt = c.promptTemplating || {};
-          if (!pt.model || !pt.model.name) throw new Error("The 'promptTemplating.model.name' property is required, for example { promptTemplating: { model: { name: 'gpt-4o' } } }.");
+          if (!pt.model || !pt.model.name) throw new Error("The 'promptTemplating.model.name' property is required, for example { promptTemplating: { model: { name: 'gpt-5-mini' } } }.");
           const prompt = Object.assign({}, pt.prompt || {}); if (Array.isArray(pt.prompt)) prompt.template = pt.prompt; if (typeof pt.prompt === 'string') { prompt.template = [{ role: 'user', content: pt.prompt }]; }
           prompt.template = prompt.template || [];
-          const mods = { prompt_templating: { prompt, model: { name: pt.model.name, params: pt.model.params || {}, version: pt.model.version || 'latest' } } };
+          const mods = { prompt_templating: { prompt, model: Object.assign({ name: pt.model.name, params: pt.model.params || {}, version: pt.model.version || 'latest' }, pt.model.drop_unsupported_params != null ? { drop_unsupported_params: pt.model.drop_unsupported_params } : {}) } };
           if (c.masking) mods.masking = { masking_providers: (c.masking.masking_providers || c.masking.providers || []).map(p => Object.assign({}, p, { entities: (p.entities || []).map(ent) })) };
           if (c.filtering) mods.filtering = c.filtering;
           if (c.grounding) mods.grounding = c.grounding;
@@ -264,16 +259,15 @@
           const b = this.body(req); if (b.messages) { b.config.modules.prompt_templating.prompt.template = [...b.config.modules.prompt_templating.prompt.template, ...b.messages]; delete b.messages; }
           await moment(b.config.modules.prompt_templating.prompt.tools); const rg = this.dep.resourceGroup || 'default'; const d = findDep(rg, 'orchestration', null, this.dep.deploymentId);
           const k = keyOf(); const data = call('POST', '/completion', b, { 'AI-Resource-Group': rg }, `${k.serviceurls.AI_API_URL.replace(/\/$/, '')}/v2/inference/deployments/${d.id}/v2`);
-          return respObj(data);
+          return AIC.sdkResponse(data);
         }
-        async stream(req = {}) { const r = await this.chatCompletion(req); const text = r.getContent() || ''; return { stream: { async *toContentStream() { for (const w of text.split(/(?<=\s)/)) yield w; }, [Symbol.asyncIterator]: async function* () { yield { getDeltaContent: () => text }; } }, getFinishReason: () => 'stop', getTokenUsage: () => r.getTokenUsage() }; }
+        async stream(req = {}) { return AIC.sdkStream(await this.chatCompletion(req)); }
       },
       buildDpiMaskingProvider: (o = {}) => ({ type: 'sap_data_privacy_integration', method: o.method || 'anonymization', entities: (o.entities || []).map(ent), ...(o.allowlist ? { allowlist: o.allowlist } : {}), ...(o.mask_grounding_input ? { mask_grounding_input: o.mask_grounding_input } : {}) }),
-      buildAzureContentSafetyFilter: (a, b) => az(typeof a === 'string' ? b : a),
-      buildLlamaGuard38BFilter: (a, b) => { const cats = typeof a === 'string' ? b : a; const o = {}; (Array.isArray(cats) ? cats : Object.keys(cats || {})).forEach(c => { o[c] = true; }); return { type: 'llama_guard_3_8b', config: o }; },
+      ...AIC.sdkFilters,
       buildTranslationConfig: (a, b) => { const o = typeof a === 'string' ? b : a; return { type: 'sap_document_translation', config: { ...(o.sourceLanguage ? { source_language: o.sourceLanguage } : {}), target_language: o.targetLanguage } }; },
       buildDocumentGroundingConfig: (o = {}) => ({ type: 'document_grounding_service', config: { placeholders: o.placeholders || (o.input_params ? { input: o.input_params, output: o.output_param } : undefined), filters: (o.filters || [{ data_repository_type: 'vector' }]).map(f => Object.assign({ data_repository_type: 'vector' }, f)), ...(o.metadata_params ? { metadata_params: o.metadata_params } : {}) } }),
-      buildAzureContentFilter: (o) => az(o),
+      buildAzureContentFilter: o => AIC.sdkFilters.buildAzureContentSafetyFilter(o),
     };
     const fm = {
       AzureOpenAiChatClient: class AzureOpenAiChatClient {

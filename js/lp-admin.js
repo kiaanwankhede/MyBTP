@@ -27,10 +27,10 @@
     a.rateLimits.push(
       R('nvidia--llama-3.2-nv-embedqa', 'tenant', '', 138, 'Test the rate limit functionality', 'COMPLETED', ago(4, 6, 0, 34), OKC),
       R('nvidia--llama-3.2-nv-embedqa', 'tenant', '', 138, 'Testing rate limit functionality', 'COMPLETED', ago(7, 10, 0, 18), OKC),
-      R('gpt-4o', 'tenant', '', 200, 'Testing rate limit functionality', 'COMPLETED', ago(25, 9, 30, 15), OKC),
-      R('gpt-4o', 'tenant', '', 200, 'Testing rate limit functionality', 'COMPLETED', ago(28, 20, 45, 14), OKC),
-      R('gpt-4o-mini', 'rg', 'grounding', 600, 'Class of 40 learners runs the grounding exercises at the same time', 'COMPLETED', ago(3, 11, 12, 5), OKC),
-      R('anthropic--claude-4.5-sonnet', 'rg', 'grounding', 20000, 'Load test of the ticket triage flow', 'REJECTED', ago(2, 15, 20, 41), `Rejected via AI CORE Ops: the maximum is ${MAXRL} requests per minute per model. Contact support with your use case.`));
+      R('gpt-5.4', 'tenant', '', 200, 'Testing rate limit functionality', 'COMPLETED', ago(25, 9, 30, 15), OKC),
+      R('gpt-5.4', 'tenant', '', 200, 'Testing rate limit functionality', 'COMPLETED', ago(28, 20, 45, 14), OKC),
+      R('gpt-5-mini', 'rg', 'grounding', 600, 'Class of 40 learners runs the grounding exercises at the same time', 'COMPLETED', ago(3, 11, 12, 5), OKC),
+      R('anthropic--claude-4.6-sonnet', 'rg', 'grounding', 20000, 'Load test of the ticket triage flow', 'REJECTED', ago(2, 15, 20, 41), `Rejected via AI CORE Ops: the maximum is ${MAXRL} requests per minute per model. Contact support with your use case.`));
     a.userData = a.userData || [
       { email: 'anna.schmidt@example.com', prompts: 6, bytes: 5310 },
       { email: 'ravi.kumar@example.com', prompts: 2, bytes: 1874 }];

@@ -146,7 +146,7 @@
       if (!seg[3] && method === 'POST') {
         const { name, version, scenario, spec } = body; if (!name || !version || !scenario || !spec || !Array.isArray(spec.template)) return err(400, 'name, version, scenario and spec.template are required');
         let t = (ai().templates || []).find(x => x.name === name && x.version === version && x.scenario === scenario && x.rg === rg);
-        const rev = { id: guid(), created: nowIso(), messages: spec.template, defaults: spec.defaults || {}, model: (spec.additionalFields || {}).model || 'gpt-4o-mini@2024-07-18', params: {}, stream: false, tools: [], rf: spec.response_format ? J(spec.response_format) : '', tags: [], notes: 'Created with the prompt registry API' };
+        const rev = { id: guid(), created: nowIso(), messages: spec.template, defaults: spec.defaults || {}, model: (spec.additionalFields || {}).model || model('anthropic--claude-4.5-haiku').key, params: {}, stream: false, tools: [], rf: spec.response_format ? J(spec.response_format) : '', tags: [], notes: 'Created with the prompt registry API' };
         if (t) t.revs.push(rev); else { t = { tid: uid('t'), name, version, scenario, access: 'Resource Group', rg, managedBy: 'imperative', revs: [rev] }; ai().templates.push(t); }
         LP.mirrorTemplate(t); save(); return [200, { message: 'Prompt updated successfully.', id: t.id, scenario, name, version }];
       }
@@ -181,10 +181,13 @@
       const media = cont.filter(m => (m.role || 'user') === 'user').flatMap(m => FakeLLM.mediaParts(parts(m)));
       const sys = body.system_instruction || body.systemInstruction; const sysT = sys ? parts(sys).map(x => x.text || '').join(' ') : '';
       const hist = cont.slice(0, -1).map(m => ({ role: m.role === 'model' ? 'assistant' : 'user', content: parts(m).map(x => x.text || '').join(' ') })).filter(m => m.content);
-      const text = (media.length && FakeLLM.media(media, q, mname)) || FakeLLM.reply(q, { model: mname, system: sysT, history: hist }).text;
-      const pt = Math.max(1, Math.round(J(cont).length / 4)); const ct = Math.max(1, Math.round(text.length / 4));
+      const gc = body.generationConfig || body.generation_config || {}; const lv = (gc.thinkingConfig || gc.thinking_config || {}); const level = lv.thinkingLevel || lv.thinking_level;
+      const gp = { temperature: gc.temperature, top_p: gc.topP ?? gc.top_p, max_output_tokens: gc.maxOutputTokens ?? gc.max_output_tokens, reasoning_effort: level ? String(level).toLowerCase() : undefined };
+      const no = ModelParams.error(model(mname), gp, true); if (no) return [400, { error: { code: 400, message: no.message, status: 'INVALID_ARGUMENT' } }];
+      const res = ModelParams.limit(model(mname), gp, (media.length && FakeLLM.media(media, q, mname)) || FakeLLM.reply(q, { model: mname, system: sysT, history: hist }).text, q); const text = res.text;
+      const pt = Math.max(1, Math.round(J(cont).length / 4)); const ct = Math.max(res.think ? 0 : 1, Math.round(text.length / 4));
       if (window.PR) PR.emit('fm-chat', { rg, model: mname, tools: 0, toolCalls: false, media: media.map(x => FakeLLM.mediaOf(x)).map(x => (x.known ? x.known.id : x.kind)), q: q.slice(0, 200), route: 'gemini', via: AIC._via || 'api' });
-      return [200, { candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP', avgLogprobs: -0.21 }], usageMetadata: { promptTokenCount: pt, candidatesTokenCount: ct, totalTokenCount: pt + ct }, modelVersion: mname }];
+      return [200, { candidates: [{ content: { role: 'model', parts: text ? [{ text }] : [] }, finishReason: res.cut ? 'MAX_TOKENS' : 'STOP', avgLogprobs: -0.21 }], usageMetadata: Object.assign({ promptTokenCount: pt, candidatesTokenCount: ct }, res.think ? { thoughtsTokenCount: res.think } : {}, { totalTokenCount: pt + ct + res.think }), modelVersion: mname }];
     }
     /* foundation-model deployments: chat completions (with tool calling) and embeddings */
     /* your own Ollama server (serving template ollama): SAP's nginx routes in front of Ollama */
@@ -212,6 +215,7 @@
       }
       if (isEmb) return err(400, `The model ${mname} is an embedding model: use /embeddings`);
       const msgs = body.messages || []; if (!msgs.length) return err(400, "'messages' is a required property");
+      const mdl = model(mname); const no = ModelParams.error(mdl, body, true); if (no) return [400, { error: { message: no.message, type: 'invalid_request_error', param: no.param, code: /^Unsupported value/.test(no.message) ? 'unsupported_value' : /^Unsupported parameter/.test(no.message) ? 'unsupported_parameter' : null } }];
       const ctext = m => typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map(x => x.text || '').join(' ') : '';
       const sys = msgs.filter(m => m.role === 'system').map(ctext).join('\n'); const last = msgs[msgs.length - 1]; const userQ = msgs.filter(m => m.role === 'user').map(ctext).pop() || '';
       let message; let finish = 'stop';
@@ -231,9 +235,10 @@
       if (!message && media.length) { const seen = FakeLLM.media(media, userQ, mname); if (seen) message = { role: 'assistant', content: seen }; }
       if (!message) { const rg0 = AIC.rag(userQ, sys); if (rg0) message = { role: 'assistant', content: rg0 }; }
       if (!message) message = { role: 'assistant', content: FakeLLM.reply(userQ, { model: mname, system: sys, history: msgs.slice(0, -1).filter(m => m.role !== 'system') }).text };
-      const pt = Math.max(1, Math.round((J(msgs).length + (tools.length ? J(tools).length : 0)) / 4)); const ct = Math.max(1, Math.round(String(message.content || '').length / 4));
+      const asked = msgs.map(ctext).join('\n'); let think = ModelParams.tokens(mdl, body, asked); if (message.content) { const r = ModelParams.limit(mdl, body, message.content, asked); message.content = r.text; think = r.think; if (r.cut) finish = 'length'; }
+      const pt = Math.max(1, Math.round((J(msgs).length + (tools.length ? J(tools).length : 0)) / 4)); const ct = Math.max(think ? 0 : 1, Math.round(String(message.content || '').length / 4));
       if (window.PR) PR.emit('fm-chat', { rg, model: mname, tools: tools.length, toolCalls: !!message.tool_calls, media: media.map(x => FakeLLM.mediaOf(x)).map(x => (x.known ? x.known.id : x.kind)), q: userQ.slice(0, 200), via: AIC._via || 'api' });
-      return [200, { id: 'chatcmpl-' + uid() + uid(), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mname, choices: [{ index: 0, message, finish_reason: finish }], usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: pt + ct } }];
+      return [200, { id: 'chatcmpl-' + uid() + uid(), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mname, choices: [{ index: 0, message, finish_reason: finish }], usage: ModelParams.usage(pt, ct, think) }];
     }
     /* git repositories and object store secrets (tenant level) */
     if (p === '/v2/admin/repositories') {
@@ -328,7 +333,7 @@
       let rows = f ? OS.rows(c.file, f.text) : []; const n = Math.max(1, Math.min(+c.samples || rows.length || 5, 25)); rows = rows.length ? rows.slice(0, n) : Array.from({ length: n }, (_, i) => ({ question: `Test question ${i + 1}` }));
       const T = { run: [], configuration: [], submission: [], submission_result: [], evaluation_result: [] }; let sid = 0;
       OS.runsOf(j).forEach((r, ri) => {
-        const mname = r.model ? String(r.model).split('@')[0] : 'gpt-4o'; let tpl = [];
+        const mname = r.model ? String(r.model).split('@')[0] : 'gpt-5.4'; let tpl = [];
         if (r.tpl) { const [tn, tv] = r.tpl.split(':'); const t = (ai().templates || []).find(x => x.name === tn && (!tv || x.version === tv)); tpl = (t && t.messages) || []; }
         if (r.oc) { const [on, ov] = r.oc.split('@'); const oc = (ai().orchCfgs || []).find(x => x.name === on && x.version === ov); const sp = oc && oc.revs[oc.revs.length - 1].spec; tpl = (((((sp || {}).spec || {}).modules || {}).prompt_templating || {}).prompt || {}).template || []; }
         const config = { modules: { prompt_templating: { model: { name: mname, version: r.model ? String(r.model).split('@')[1] : 'latest' }, prompt: { template: tpl } } } };
@@ -423,7 +428,7 @@
       const ms = LP.op.metrics(); const metrics = String(P.metrics || '').split(',').map(x => x.trim()).filter(Boolean).map(x => { const m = ms.find(y => y.id === x); return m ? LP.op.metKey(m) : x; });
       if (!metrics.length) return { e: 'Set the parameter metrics: a comma-separated list such as "BLEU,Pointwise Correctness"' };
       const models = String(P.models || '').split(',').map(mAt).filter(Boolean);
-      if (t && !models.length) return { e: 'Set the parameter models, for example "gpt-4o:2024-08-06"' };
+      if (t && !models.length) return { e: 'Set the parameter models, for example "gpt-5.4:2026-03-05"' };
       const vm = varMap(P.variableMapping); if (vm.e) return vm; if (vm.list.some(m => !m.pre || !/^data\//.test(m.src))) return { e: 'variableMapping needs prefixes, for example {"prompt/question": "data/topic", "all_metrics/reference": "data/answer"}' };
       return { cfg: { mode: ocs.length ? 'oc' : 'pm', tpl: t ? t.name : '', tplVersion: t ? t.version : '', models: ocs.length ? [] : models, ocs, ds: art, ftype: td.type || 'csv', file: td.path || '', samples: +P.testRowCount > 0 ? P.testRowCount : '', reps: +P.repetitions || 1, metrics,
         maps: vm.list.map(m => ({ tv: m.pre, tn: m.name, ds: 'data', da: m.src.replace(/^data\//, '') })), tags: [] } };
@@ -677,11 +682,11 @@
   function norm(body, v) {
     if (v === 1) {
       const mc = ((body.orchestration_config || {}).module_configurations) || {}; const t = mc.templating_module_config || {}; const l = mc.llm_module_config || {}; const g = mc.grounding_module_config; const mk = mc.masking_module_config; const f = mc.filtering_module_config;
-      return { tmpl: t.template || [], defaults: t.defaults || {}, rf: t.response_format, tools: t.tools || [], model: l.model_name, params: l.model_params || {}, version: l.model_version,
+      return { tmpl: t.template || [], defaults: t.defaults || {}, rf: t.response_format, tools: t.tools || [], model: l.model_name, params: l.model_params || {}, drop: l.drop_unsupported_params, version: l.model_version,
         g: g && { filters: (g.config || {}).filters || [], input: (g.config || {}).input_params || [], output: (g.config || {}).output_param, meta: (g.config || {}).metadata_params || [] }, mask: mk, filt: f, vals: body.input_params || {}, hist: body.messages_history || [], tr: { in: (mc.input_translation_module_config || {}).config, out: (mc.output_translation_module_config || {}).config } };
     }
     const m = ((body.config || {}).modules) || {}; const pt = m.prompt_templating || {}; const pr = pt.prompt || {}; const g = m.grounding;
-    return { ref: pr.template_ref || null, tmpl: pr.template || [], defaults: pr.defaults || {}, rf: pr.response_format, tools: pr.tools || [], model: (pt.model || {}).name, params: (pt.model || {}).params || {}, version: (pt.model || {}).version,
+    return { ref: pr.template_ref || null, tmpl: pr.template || [], defaults: pr.defaults || {}, rf: pr.response_format, tools: pr.tools || [], model: (pt.model || {}).name, params: (pt.model || {}).params || {}, drop: (pt.model || {}).drop_unsupported_params, version: (pt.model || {}).version,
       g: g && { filters: (g.config || {}).filters || [], input: ((g.config || {}).placeholders || {}).input || [], output: ((g.config || {}).placeholders || {}).output, meta: (g.config || {}).metadata_params || [] }, mask: m.masking, filt: m.filtering, vals: body.placeholder_values || {}, hist: body.messages_history || [], tr: { in: ((m.translation || {}).input || {}).config, out: ((m.translation || {}).output || {}).config } };
   }
   /* prompts that carry retrieved context (RAG): the context and the question, labelled ("Context: … Question: …", in any order) or in
@@ -747,6 +752,28 @@
     }
     return [last, { error: failures.map(f => Object.assign({ request_id: f.rid }, f.out, { message: `${f.out.code} - ${f.out.location}: ${f.out.message}` })) }];
   };
+  /* the response objects of SAP Cloud SDK for AI (JavaScript) over an answer of the API: for programs in the terminal and for CAP */
+  const thoughtsOf = m => { const l = ((m || {}).reasoning_content || []).map(b => b.content).filter(Boolean); return l.length ? l : undefined; };
+  AIC.sdkResponse = data => {
+    const fr = data.final_result || data.orchestration_result || {}; const inter = data.intermediate_results || data.module_results; const ch = (i = 0) => (fr.choices || [])[i] || {}; const msg = i => ch(i).message || {};
+    return { data, _data: data, rawResponse: { status: 200, data }, findChoiceByIndex: i => (fr.choices || []).find(c => c.index === i), getFinishReason: i => ch(i).finish_reason, getTokenUsage: () => fr.usage,
+      getContent: i => { if (ch(i).finish_reason === 'content_filter') throw new Error('Content generated by the LLM was filtered by the output filter. Please try again with a different prompt or filter configuration.'); return msg(i).content; },
+      getAssistantMessage: i => ch(i).message, getAllMessages: i => [...((inter || {}).templating || []), ch(i).message].filter(Boolean), getToolCalls: i => msg(i).tool_calls, getRefusal: i => msg(i).refusal, getReasoningContent: i => thoughtsOf(msg(i)),
+      getIntermediateResults: () => inter, getIntermediateFailures: () => data.intermediate_failures, getRequestId: () => data.request_id, getResponse: () => data };
+  };
+  AIC.sdkStream = r => {
+    const words = String(r.getContent() || '').split(/(?<=\s)/).filter(Boolean); const last = words.length - 1;
+    const chunk = (text, end, thoughts) => ({ getDeltaContent: () => text, getDeltaReasoningContent: () => thoughts, getDeltaToolCalls: () => (end ? r.getToolCalls() : undefined), getFinishReason: () => (end ? r.getFinishReason() : undefined), getTokenUsage: () => (end ? r.getTokenUsage() : undefined), getIntermediateResults: () => (end ? r.getIntermediateResults() : undefined) });
+    return { stream: { async *toContentStream() { yield* words; }, async *[Symbol.asyncIterator]() { for (const t of r.getReasoningContent() || []) yield chunk(undefined, false, [t]); for (let i = 0; i <= last; i++) yield chunk(words[i], i === last); if (last < 0) yield chunk(undefined, true); } },
+      getFinishReason: r.getFinishReason, getTokenUsage: r.getTokenUsage, getToolCalls: r.getToolCalls, getReasoningContent: r.getReasoningContent, getIntermediateResults: r.getIntermediateResults };
+  };
+  // the content filters as the build functions of the SDK return them. The first argument can be the direction, 'input' or 'output'
+  AIC.sdkFilters = (() => {
+    const LEVELS = { ALLOW_SAFE: 0, ALLOW_SAFE_LOW: 2, ALLOW_SAFE_LOW_MEDIUM: 4, ALLOW_ALL: 6 }; const arg = (a, b) => (typeof a === 'string' ? b : a) || {}; const on = l => Object.fromEntries([].concat(l).flatMap(x => (typeof x === 'string' ? [x] : Object.keys(x))).map(k => [k, true]));
+    return { buildAzureContentSafetyFilter: (a, b) => ({ type: 'azure_content_safety', config: Object.fromEntries(Object.entries(arg(a, b)).map(([k, v]) => [k.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase(), v in LEVELS ? LEVELS[v] : v])) }),
+      buildLlamaGuard38BFilter: (a, b) => ({ type: 'llama_guard_3_8b', config: on(arg(a, b)) }),
+      buildGraniteGuardian41Filter: (cats, o) => { if (!Array.isArray(cats) || !cats.length) throw new Error('Cannot create a Granite Guardian filter without categories: pass at least one, for example ["harm"].'); return { type: 'granite_guardian_4_1', config: Object.assign({}, o && o.enable_reasoning != null ? { enable_reasoning: !!o.enable_reasoning } : {}, { categories: on(cats) }) }; } };
+  })();
   function one(body, rg, v, dep, extra) {
     const o = O(); const n = norm(body, v); const rid = guid(); const inter = {};
     const fail = (code, loc, msg) => [code, v === 1 ? { request_id: rid, code, message: `${loc}: ${msg}`, location: loc, module_results: inter } : { error: { request_id: rid, code, message: msg, location: loc, intermediate_results: inter } }];
@@ -756,10 +783,10 @@
       const parse = x => { try { return typeof x === 'string' ? JSON.parse(x) : x; } catch (e) { return null; } }; const rf = parse(rv.rf); if (!n.rf && rf) n.rf = rf.type ? rf : { type: 'json_schema', json_schema: rf }; if (!n.tools.length && (rv.tools || []).length) n.tools = rv.tools.map(parse).filter(Boolean);
     }
     if (!n.tmpl.length) return fail(400, 'Prompt Templating', 'The template is empty: add at least one message.');
-    const mod = MODELS.find(x => x.id === n.model || x.key === n.model || (x.key || '').startsWith(n.model + '@'));
+    const mod = [...MODELS, ...ALL_MODELS].find(x => x.id === n.model || x.key === n.model);
     if (!n.model) return fail(400, 'LLM Module', 'The model name is missing.');
     // a model that this region does not offer, or that the deployment's model restriction excludes
-    if (!mod && !/^gpt-35-turbo|^gpt-4/.test(n.model)) return fail(400, 'Request Body', `Model ${n.model} not supported.`);
+    if (!mod) return fail(400, 'Request Body', `Model ${n.model} not supported.`);
     const refused = window.LP && LP.modelRefused && dep ? LP.modelRefused(dep, (mod || {}).id || n.model, n.version || (mod || {}).version) : ''; if (refused) return fail(400, 'Request Body', refused);
     const vals = Object.assign({}, n.defaults, n.vals);
     // grounding
@@ -777,7 +804,7 @@
     if (miss.length) return fail(400, 'Prompt Templating', `Missing value for the template variable(s): ${miss.join(', ')}`);
     let msgs = n.hist.map(m => ({ role: m.role, content: content(m.content) })).concat(n.tmpl.map(m => ({ role: m.role, content: o.fill(content(m.content), vals) })));
     const omedia = FakeLLM.mediaParts ? [...n.tmpl].reverse().filter(m => m.role === 'user').slice(0, 1).flatMap(m => FakeLLM.mediaParts(m.content)).map(x => x.url ? Object.assign(x, { url: o.fill(x.url, vals) }) : x) : [];
-    const rawAll = n.hist.concat(n.tmpl); inter.templating = msgs.map((m, i) => { const { tool_calls, tool_call_id } = rawAll[i]; return Object.assign({ role: m.role, content: m.content }, tool_calls && { tool_calls }, tool_call_id && { tool_call_id }); });
+    const rawAll = n.hist.concat(n.tmpl); inter.templating = msgs.map((m, i) => { const { tool_calls, tool_call_id, reasoning_content } = rawAll[i]; return Object.assign({ role: m.role, content: m.content }, reasoning_content && { reasoning_content }, tool_calls && { tool_calls }, tool_call_id && { tool_call_id }); });
     // input translation (SAP Document Translation): to English before the model
     const tin = n.tr && n.tr.in; const tout = n.tr && n.tr.out;
     if (tin && tin.target_language) { const src = tin.source_language || (o.detect ? o.detect(msgs.filter(m => m.role === 'user').map(m => m.content).join(' ')) : 'auto');
@@ -790,17 +817,16 @@
       msgs = msgs.map(m => { const r = o.mask(m.content, cfg, mst); Object.entries(r.hits).forEach(([k, x]) => { hits[k] = (hits[k] || 0) + x; }); return { role: m.role, content: r.text }; });
       inter.input_masking = { message: 'Input to LLM is masked successfully.', data: { masked_template: J(msgs), entities_masked: hits } }; mst.method = cfg.method; }
     // input filtering
-    const fcfg = dir => { const fl = ((n.filt || {})[dir] || {}).filters || []; const az = fl.find(x => x.type === 'azure_content_safety'); const lg = fl.find(x => x.type === 'llama_guard_3_8b');
-      return fl.length ? { azSel: az ? Object.keys(az.config || {}).filter(k => ['hate', 'self_harm', 'sexual', 'violence'].includes(k)) : [], az: az ? az.config || {} : {}, extra: !!(az && (az.config || {}).prompt_shield), lg: lg ? Object.keys(lg.config || {}).filter(k => (lg.config || {})[k]) : [] } : null; };
-    const fi = fcfg('input');
-    if (fi) { const r = o.filter(msgs.map(m => m.content).join('\n'), fi, 'input'); if (r.blocked) { inter.input_filtering = { message: 'Prompt filtered due to safety violations. Please modify the prompt and try again.', data: { [r.blocked.by]: r.blocked.cats } }; return fail(400, 'Filtering Module - Input Filter', 'Prompt filtered due to safety violations. Please modify the prompt and try again.'); }
-      inter.input_filtering = { message: 'Input filter passed successfully.', data: { azure_content_safety: r.az } }; }
+    const BLOCKED = 'Filtering module blocked content: content violated a configured category.'; const flist = dir => ((n.filt || {})[dir] || {}).filters || [];
+    const fi = flist('input').length > 0; const fo = flist('output').length > 0;
+    if (fi) { const r = o.screen(msgs, flist('input'), 'input'); if (r.err) return fail(400, 'Request Body', r.err); inter.input_filtering = { message: r.blocked ? BLOCKED : 'Input filter passed successfully.', data: r.data }; if (r.blocked) return fail(400, 'Filtering Module - Input Filter', BLOCKED); }
     // the model
     // a prompt without a user message: the model answers its last message
     let li = -1; msgs.forEach((m, i) => { if (m.role === 'user') li = i; }); if (li < 0 && msgs.length && msgs[msgs.length - 1].role === 'system') li = msgs.length - 1;
     const sys = msgs.filter((m, i) => m.role === 'system' && i !== li).map(m => m.content).join('\n');
     const prompt = li >= 0 ? msgs[li].content : ''; const history = msgs.filter((m, i) => i !== li && m.role !== 'system');
     const bad = FakeLLM.strictErrs(n.tools, n.rf && n.rf.json_schema, n.model); if (bad) return fail(400, 'LLM Module', bad);
+    const mdl = mod; const refusedP = ModelParams.error(mdl, n.params); if (refusedP && !n.drop) return fail(400, 'LLM Module', refusedP.message); if (refusedP) n.params = ModelParams.drop(mdl, n.params);
     let text; let calls = null; const lastRaw = rawAll[rawAll.length - 1] || {};
     const plan = n.tools.length && prompt ? FakeLLM.agent.turn(msgs.map((m, i) => Object.assign({}, rawAll[i], { content: m.content })), n.tools) : null; // tools of a data service: planned over several turns
     if (plan) { calls = plan.calls || null; if (!calls) text = n.rf && n.rf.type === 'json_schema' && FakeLLM.fromSchema ? J(FakeLLM.fromSchema(n.rf.json_schema.schema, plan.text, sys)) : plan.text; }
@@ -819,19 +845,21 @@
       else if (omedia.length && FakeLLM.media(omedia, prompt, n.model)) text = FakeLLM.media(omedia, prompt, n.model);
       else text = AIC.rag(prompt, sys) || FakeLLM.reply(prompt, { model: (mod || {}).key || n.model, system: sys, history, fmt: !!AIC._quiet }).text;
     }
-    const cap = n.params.max_tokens ?? n.params.max_completion_tokens; let finish = calls ? 'tool_calls' : 'stop';
-    if (text && cap != null && cap < Math.round(text.length / 4)) { text = text.slice(0, Math.max(4, cap * 4)); finish = 'length'; }
-    const fo = fcfg('output');
-    if (fo && text) { const r = o.filter(text, fo, 'output'); if (r.blocked) { text = ''; finish = 'content_filter'; inter.output_filtering = { message: 'Content filtered due to safety violations.', data: { choices: [{ index: 0, [r.blocked.by]: r.blocked.cats }] } }; } else inter.output_filtering = { message: 'Output filter passed successfully.', data: { choices: [{ index: 0, azure_content_safety: r.az }] } }; }
+    const asked = msgs.map(m => m.content).join('\n'); let finish = calls ? 'tool_calls' : 'stop'; let think = calls ? ModelParams.tokens(mdl, n.params, asked) : 0;
+    if (!calls) { const r = ModelParams.limit(mdl, n.params, text, asked); text = r.text; think = r.think; if (r.cut) finish = 'length'; }
+    // reasoning_effort in the request brings the thoughts back; Anthropic and Google sign them, so that nobody can change them on the way
+    const thoughts = n.params.reasoning_effort && ModelParams.thinks(mdl, n.params) ? [Object.assign({ content: FakeLLM.think(prompt, text, sys) }, mdl.provider === 'OpenAI' ? {} : { signature: btoa(`${mdl.id}:${uid()}${uid()}${uid()}`).replace(/=+$/, '') })] : null;
+    const full = text;
+    if (fo && text) { const r = o.screen([{ role: 'assistant', content: text }], flist('output'), 'output'); if (r.err) return fail(400, 'Request Body', r.err); if (r.blocked) { text = ''; finish = 'content_filter'; } inter.output_filtering = { message: r.blocked ? `Choice 0: ${BLOCKED}` : 'Choice 0: Output filter passed successfully.', data: { choices: [Object.assign({ index: 0 }, r.data)] } }; }
     if (mst && mst.method === 'pseudonymization' && text) text = o.unmask(text, mst);
     if (mst && mst.method === 'pseudonymization' && calls) calls = calls.map(c => Object.assign({}, c, { function: Object.assign({}, c.function, { arguments: o.unmask((c.function || {}).arguments, mst) }) }));
     if (tout && tout.target_language && text && o.translateOut) { const r = o.translateOut(text, tout.target_language); text = r.text; inter.output_translation = { message: r.ok ? `Output of LLM is translated successfully to ${tout.target_language}.` : `Output kept in its language: no ${tout.target_language} translation for this text in the practice tenant.` }; }
-    const msg = calls ? { role: 'assistant', content: '', tool_calls: calls.map(c => Object.assign({ id: `call_${uid()}${uid()}`.slice(0, 29), type: 'function' }, c)) } : { role: 'assistant', content: text };
+    const msg = Object.assign(thoughts && finish !== 'content_filter' ? { reasoning_content: thoughts } : {}, calls ? { role: 'assistant', content: '', tool_calls: calls.map(c => Object.assign({ id: `call_${uid()}${uid()}`.slice(0, 29), type: 'function' }, c)) } : { role: 'assistant', content: text });
     // tokens: the definitions of the tools and the earlier calls count too
-    const ptoks = Math.max(1, Math.round((J(msgs).length + (n.tools.length ? J(n.tools).length + rawAll.reduce((s, m) => s + (m.tool_calls ? J(m.tool_calls).length : 0), 0) : 0)) / 4)); const ctoks = Math.max(1, Math.round((text || '').length / 4));
-    const llm = { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mod ? mod.id : n.model, system_fingerprint: 'fp_' + uid(), choices: [{ index: 0, message: msg, finish_reason: finish }], usage: { completion_tokens: ctoks, prompt_tokens: ptoks, total_tokens: ptoks + ctoks } };
+    const ptoks = Math.max(1, Math.round((J(msgs).length + (n.tools.length ? J(n.tools).length + rawAll.reduce((s, m) => s + (m.tool_calls ? J(m.tool_calls).length : 0), 0) : 0)) / 4)); const ctoks = Math.max(think ? 0 : 1, Math.round((full || '').length / 4));
+    const llm = { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mod ? mod.id : n.model, system_fingerprint: 'fp_' + uid(), choices: [{ index: 0, message: msg, finish_reason: finish }], usage: ModelParams.usage(ptoks, ctoks, think) };
     inter.llm = llm;
-    if (window.PR && !AIC._quiet) PR.emit('orch-api', { ...(extra || {}), tpl: n.ref ? refName(n.ref) : '', answer: String(text || '').slice(0, 600), calls: (calls || []).map(c => (c.function || {}).name), via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, gr: n.g ? AIC.groundEvt(n.g.filters, n.g.meta, chunks) : null, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });
+    if (window.PR && !AIC._quiet) PR.emit('orch-api', { ...(extra || {}), tpl: n.ref ? refName(n.ref) : '', answer: String(text || '').slice(0, 600), calls: (calls || []).map(c => (c.function || {}).name), via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, gr: n.g ? AIC.groundEvt(n.g.filters, n.g.meta, chunks) : null, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', effort: n.params.reasoning_effort || '', drop: !!n.drop, filters: flist('input').concat(flist('output')).map(f => f.type), toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });
     return v === 1 ? [200, { request_id: rid, module_results: inter, orchestration_result: llm }] : [200, { request_id: rid, intermediate_results: inter, final_result: llm }];
   };
 })();

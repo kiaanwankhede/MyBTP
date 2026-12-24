@@ -286,7 +286,18 @@
   };
 
   /* ---------- weaker models ---------- */
-  F.weak = key => { const m = typeof model === 'function' && key ? model(key) : null; return !!m && ((m.arena != null && m.arena < 1250) || (m.arena == null && m.helm != null && m.helm < 0.5)); };
+  F.weak = key => !!(key && model(key).weak);
+
+  /* ---------- reasoning: the thoughts that a model returns next to its answer ---------- */
+  F.think = (prompt, answer, system) => {
+    const one = t => String(t || '').replace(/\s+/g, ' ').trim(); const cut = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t); const q = one(prompt);
+    const out = [`The request: "${cut(q, 180)}"`]; const first = one(system).split(/(?<=[.!?])\s/)[0];
+    if (first) out.push(`The system message sets the frame: "${cut(first, 160)}"`);
+    const m = /(\d{1,6})\s*[*x×]\s*(\d{2,6})\b/.exec(q);
+    if (m) { const a = +m[1], b = +m[2]; const tens = b - b % 10, ones = b % 10; out.push(ones ? `I split the second number: ${a} × ${tens} = ${a * tens} and ${a} × ${ones} = ${a * ones}. Together that is ${a * tens} + ${a * ones} = ${a * b}.` : `${a} × ${b} = ${a * b}.`); }
+    else { const say = one(String(answer || '').replace(/[#*`>|]/g, ' ')).split(/(?<=[.!?])\s/)[0]; out.push('I look for what the text really says and leave out what I would have to guess.'); if (say) out.push(`That leads to: "${cut(say, 160)}"`); }
+    return out.join('\n');
+  };
 
   /* ---------- the order: injected instructions, tools, JSON, labels, summaries, topic scope, then fakellm.js ---------- */
   const baseReply = F.reply.bind(F);
