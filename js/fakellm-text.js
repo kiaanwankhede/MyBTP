@@ -290,6 +290,8 @@
     ['Companies', /\bcompan(?:y|ies)\b|\borgani[sz]ations?\b|\bfirms?\b|\bbrands?\b/i, t => all(new RegExp(`\\b[A-Z][\\w&]*(?: [A-Z][\\w&]*){0,2} (?:Inc|GmbH|AG|Ltd|LLC|Corp|SE|KG|Hospital|University|Bank)\\b\\.?|\\b(?:${KNOWN_ORG})\\b`, 'g'), t)],
     ['Places', /\bplaces?\b|\blocations?\b|\bcit(?:y|ies)\b|\bcountr(?:y|ies)\b|\btowns?\b/i, t => all(new RegExp(`\\b(?:${TOWN}|${Object.keys(F.CAPITALS).filter(c => c.length > 3).map(c => c.replace(/\b[a-z]/g, x => x.toUpperCase())).join('|')})\\b`, 'g'), t)],
     ['People', /\bnames?\b|\bpeople\b|\bpersons?\b|\bparticipants?\b/i, t => all(/\bMASKED_PERSON(?:_\d+)?\b|\b(?:(?:Dr|Mr|Mrs|Ms|Prof)\.? )?[A-Z][a-zäöüß'-]+ (?:[A-Z]\. )?[A-Z][a-zäöüß'-]+\b|\b(?:Dr|Mr|Mrs|Ms|Prof)\.? [A-Z][a-z]+\b/g, t).filter(x => !new RegExp(`\\b(?:${TOWN}|${KNOWN_ORG}|GmbH|AG|Inc|University|Hospital|${DAY}|${MM}|The|A|On|In|At|Our|We|Dear|Hello|Hi|Thank|Kind|Best|Please|New|Order|Invoice|Customer)\\b`, 'i').test(x.v))]];
+  // the values of one kind in a text, for example F.found('Places', text)
+  F.found = (kind, text) => { const x = PICKS.find(([n]) => n === kind); return x ? x[2](String(text || '')).map(y => y.v) : []; };
   F.extract = (ins, text) => {
     const want = PICKS.filter(([, re]) => re.test(ins)); if (!want.length) return '';
     const got = want.map(([n, , fn]) => [n, fn(text)]);
@@ -305,11 +307,11 @@
   };
   F.keywordsOf = (text, n, hash) => {
     // names of several words count most, then the words that come back
-    const t = plain(text); const seen = {}; const put = (w, k, v, i) => { const e = seen[k] || (seen[k] = { w, n: 0, i }); e.n += v; }; const DULL = /^(?:access|available|runs?|running|gives?|makes?|takes?|moved?|gets?|asks?|says?|works?|several|various|different|easy|easily|simple|generative|without|start\w*|make\w*|give\w*|good|great|better|best|need\w*|want\w*|used?|using|should|every|each|many|much|other|first|last|next|well|still|even|again|around|between|within|below|above|part|kind|thing\w*|people|clear|small|large|hard|result|bring\w*|together|must|may|cost|grew|book|months?|years?|weeks?|days?|today)$/i; let rest = t;
+    const t = plain(text); const seen = {}; const put = (w, k, v, i) => { const e = seen[k] || (seen[k] = { w, n: 0, i }); e.n += v; }; const DULL = /^(?:access|available|runs?|running|gives?|makes?|takes?|moved?|gets?|asks?|says?|works?|several|various|different|easy|easily|simple|generative|without|start\w*|make\w*|give\w*|good|great|better|best|need\w*|want\w*|used?|using|should|every|each|many|much|other|first|last|next|well|still|even|again|around|between|within|below|above|part|kind|thing\w*|people|clear|small|large|hard|result|bring\w*|together|lives?|living|must|may|cost|grew|book|months?|years?|weeks?|days?|today)$/i; let rest = t;
     // "generative AI hub", "AI workloads": an abbreviation with the words around it that belong to it
     (rest.match(/\b(?:generative |digital |external |internal |open )?(?<!\p{Lu}[\p{L}\p{N}]* )\p{Lu}{2,}(?: (?!(?:and|or|is|are|was|were|has|have|had|can|will|may|must|should|does|do|did|not|the|a|an|in|on|of|to|for|from|with|by|at|as|that|which|who|runs?|needs?|gives?|uses?|makes?|helps?|wants?|offers?|shows?|takes?|gets?|works?|goes|comes?|brings?|lets?|keeps?|also|only)\b)\p{Ll}{3,}\b)(?! \p{Lu})/gu) || []).forEach(w => { put(w, w.toLowerCase(), 2.5, t.indexOf(w)); rest = rest.replace(w, ' '); });
     (rest.match(/\b\p{Lu}[\p{L}\p{N}]+(?: \p{Lu}[\p{L}\p{N}]+)+\b|\b\p{Lu}{2,}\b/gu) || []).forEach(w => { put(w, w.toLowerCase(), 3, t.indexOf(w)); rest = rest.replace(w, ' '); });
-    (rest.match(/[\p{L}][\p{L}\p{N}'-]{3,}/gu) || []).forEach(w => { const k = keyw(w)[0]; if (k && !DULL.test(w)) put(w.toLowerCase(), k, 1 + Math.min(w.length, 12) / 20, t.indexOf(w)); });
+    (rest.match(/[\p{L}][\p{L}\p{N}'-]{3,}/gu) || []).forEach(w => { const k = keyw(w)[0]; const name = /^\p{Lu}/u.test(w) && !/(?:^|[.!?:]\s+|\n\s*)$/.test(t.slice(0, t.indexOf(w))); if (k && !DULL.test(w)) put(name ? w : w.toLowerCase(), k, 1 + Math.min(w.length, 12) / 20, t.indexOf(w)); });
     const top = Object.values(seen).sort((a, b) => b.n - a.n).slice(0, n || 6).sort((a, b) => a.i - b.i).map(x => x.w); return hash ? top.map(w => `#${cap(w).replace(/[^\p{L}\p{N}]/gu, '')}`).join(' ') : top.map(w => `- ${w}`).join('\n');
   };
 

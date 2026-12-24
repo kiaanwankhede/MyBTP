@@ -161,7 +161,8 @@ const FakeLLM = {
   schemaOf(v) {
     if (Array.isArray(v)) return { type: 'array', items: FakeLLM.schemaOf(v[0]) };
     if (v && typeof v === 'object') return { type: 'object', properties: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, FakeLLM.schemaOf(x)])) };
-    return { type: typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'boolean' : 'string' };
+    // an example such as "49.90" also says how the value has to look
+    return typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v) ? { type: 'string', examples: [v] } : { type: typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'boolean' : 'string' };
   },
   // "Return the urgency and the sentiment as JSON": the keys the instructions name
   jsonWords(sys) {
