@@ -287,11 +287,12 @@ function badge(text, kind) {
   const k = kind ?? STATE[text] ?? '';
   return `<span class="ostatus ${k}">${STATE_ICON[k] ? `<ui5-icon name="${STATE_ICON[k]}"></ui5-icon>` : ''}${esc(text)}</span>`;
 }
+// opt.popin: columns that don't fit move below the row as "label: value" (lowest c.imp first), as in SAP's responsive tables
 function table(cols, rows, opt = {}) {
-  const headRow = `<ui5-table-header-row slot="headerRow">${cols.map(c => `<ui5-table-header-cell ${c.w ? `width="${esc(c.w)}"` : ''}>${esc(c.h)}</ui5-table-header-cell>`).join('')}</ui5-table-header-row>`;
+  const headRow = `<ui5-table-header-row slot="headerRow">${cols.map(c => `<ui5-table-header-cell ${c.w ? `width="${esc(c.w)}"` : ''}${c.min ? ` min-width="${esc(c.min)}"` : ''}${c.imp != null ? ` importance="${+c.imp}"` : ''}${c.pop ? ` popin-text="${esc(c.pop)}"` : ''}>${esc(c.h)}</ui5-table-header-cell>`).join('')}</ui5-table-header-row>`;
   const body = rows.map((r, i) => `<ui5-table-row ${opt.onRow ? `interactive data-cb="${cb(() => opt.onRow(r, i))}"` : ''} ${opt.sel && opt.sel(r) ? 'navigated class="sel"' : ''}>${cols.map(c => `<ui5-table-cell><div class="cellc">${c.f(r, i)}</div></ui5-table-cell>`).join('')}</ui5-table-row>`).join('');
   const need = cols.reduce((n, c) => n + (/rem$/.test(c.w || '') ? parseFloat(c.w) : 9), 0); // on a phone the table keeps this width and scrolls
-  return `<div class="tablewrap"><ui5-table class="t" overflow-mode="Scroll" style="--need:${need}rem">${headRow}${body}<div slot="noData" class="nodata">${opt.empty || 'No data'}</div></ui5-table></div>`;
+  return `<div class="tablewrap"><ui5-table class="t" ${opt.popin ? 'overflow-mode="Popin"' : `overflow-mode="Scroll" style="--need:${need}rem"`}>${headRow}${body}<div slot="noData" class="nodata">${opt.empty || 'No data'}</div></ui5-table></div>`;
 }
 function tabs(list, current, hrefFn) {
   return `<ui5-tabcontainer class="tabs" collapsed fixed>${list.map(t => { const id = t.id || t; const l = t.label || t; return `<ui5-tab text="${esc(l)}" data-href="${esc(hrefFn(id))}" ${id === current ? 'selected' : ''}></ui5-tab>`; }).join('')}</ui5-tabcontainer>`;
