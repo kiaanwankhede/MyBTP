@@ -32,7 +32,7 @@
   const isMany = t => /^(many|array\s+of)\s/.test(String(t || '').trim()); const bareType = t => String(t || 'String').trim().replace(/^(many|array\s+of)\s+/, '').trim();
   // body: the elements between the braces, without annotations; els: the same elements with their annotations (CAP.scan)
   function fields(body, file, src, off, types, els) {
-    const out = []; const re = /(?:(?:virtual|localized)\s+)?(key\s+)?(\w+)\s*:\s*([^;]+);/g; let m; body = body.replace(/\benum\s*\{[^}]*\}/g, x => x.replace(/[^\n]/g, ' '));
+    const out = []; const re = /(?:(?:virtual|localized)\s+)?(key\s+)?(\w+)\s*:\s*([^;]+);/g; let m; const enums = []; body = body.replace(/\benum\s*\{([^}]*)\}/g, (x, l, i) => { enums.push([i, l]); return x.replace(/[^\n]/g, ' '); });
     while ((m = re.exec(body))) {
       let [, key, name, rest] = m; rest = rest.trim(); const el = (els || []).find(x => x.name === name);
       const def = /\s+default\s+(.+)$/i.exec(rest); if (def) rest = rest.slice(0, def.index).trim();
@@ -42,6 +42,7 @@
       if (!KNOWN.test(rest) && !types[typeName] && !/^[A-Z]/.test(typeName)) { const [l, c] = lineOf(src, off + m.index + m[0].indexOf(rest)); throw new CdsErr(file, l, c, `No artifact has been found with name “${typeName}”`); }
       const cm = /^(?:sap\.common\.)?(Currency|Country|Language)$/.exec(rest); if (cm) { name = name + '_code'; rest = cm[1] === 'Currency' ? 'String(3)' : cm[1] === 'Country' ? 'String(3)' : 'String(14)'; }
       const f = { name, type: rest, key: !!key, nn }; if (loc) f.localized = true; if (el) { f.a = Object.assign({}, el.a); f.doc = el.doc; }
+      const en = enums.find(([i]) => i > m.index && i < re.lastIndex); if (en) f.vals = en[1].split(/[;,]/).map(x => /([A-Za-z_]\w*)\s*(?:=\s*(.+?))?\s*$/.exec(x)).filter(Boolean).map(x => (x[2] === undefined ? x[1] : /^-?\d+(\.\d+)?$/.test(x[2]) ? Number(x[2]) : x[2].replace(/^'(.*)'$/, '$1')));
       if (def) f.def = def[1].trim().replace(/^#/, '').replace(/^'(.*)'$/, '$1'); // an enum symbol (#open) or a literal
       const as = /^(Association|Composition)\s+(?:to|of)\s+(?:many\s+|one\s+)?([\w.]+)/.exec(rest); if (as) { f.assoc = as[1]; f.target = as[2]; f.many = /\bmany\b/.test(rest); if (nokeys) f.nokeys = true; }
       const vec = /^(?:cds\.)?Vector\s*\(\s*(\d+)\s*\)/.exec(rest); if (vec) f.vec = +vec[1];
@@ -167,14 +168,14 @@
     then(res, rej) { return Promise.resolve().then(() => (this._exec || Query.exec || (() => { throw new Error('No database connection'); }))(this)).then(res, rej); }
   }
   const tgt = t => typeof t === 'string' ? t : t && t.name ? (t._svc ? `${t._svc}.${t.name}` : t.name) : String(t); // an entity of a service keeps its service: DeskService.Tickets
-  const byKey = (q, k) => k === undefined ? q : q.where(typeof k === 'object' && k !== null ? k : { ID: k }); const isEnt = t => !!t && typeof t === 'object' && !!t.name && !Array.isArray(t);
-  const selFrom = (t, k, f) => { if (typeof k === 'function') { f = k; k = undefined; } const q = byKey(new Query('SELECT', tgt(t)), k); if (k !== undefined) q._one = true; return f === undefined ? q : q.columns(f); }; const oneFrom = (t, k, f) => { const q = selFrom(t, k, f); q._one = true; return q; };
+  const byKey = (q, k, t) => (k === undefined ? (t && t.key && t.ref ? q.where(t.key) : q) : q.where(typeof k === 'object' && k !== null ? k : { ID: k })); // t: req.subject const isEnt = t => !!t && typeof t === 'object' && !!t.name && !Array.isArray(t);
+  const selFrom = (t, k, f) => { if (typeof k === 'function') { f = k; k = undefined; } const q = byKey(new Query('SELECT', tgt(t)), k, t); if (k !== undefined) q._one = true; return f === undefined ? q : q.columns(f); }; const oneFrom = (t, k, f) => { const q = selFrom(t, k, f); q._one = true; return q; };
   CAP.ql = {
     SELECT: Object.assign((...c) => isEnt(c[0]) ? selFrom(...c) : ({ from: (t, k) => selFrom(t, k).columns(...c) }), { from: selFrom, one: Object.assign((...c) => isEnt(c[0]) ? oneFrom(...c) : ({ from: (t, k) => oneFrom(t, k).columns(...c) }), { from: oneFrom }) }),
     INSERT: { into: t => new Query('INSERT', tgt(t)) },
     UPSERT: { into: t => new Query('UPSERT', tgt(t)) },
-    UPDATE: Object.assign((t, k) => byKey(new Query('UPDATE', tgt(t)), k), { entity: (t, k) => byKey(new Query('UPDATE', tgt(t)), k) }),
-    DELETE: Object.assign((t, k) => byKey(new Query('DELETE', tgt(t)), k), { from: (t, k) => byKey(new Query('DELETE', tgt(t)), k) }),
+    UPDATE: Object.assign((t, k) => byKey(new Query('UPDATE', tgt(t)), k, t), { entity: (t, k) => byKey(new Query('UPDATE', tgt(t)), k, t) }),
+    DELETE: Object.assign((t, k) => byKey(new Query('DELETE', tgt(t)), k, t), { from: (t, k) => byKey(new Query('DELETE', tgt(t)), k, t) }),
   };
   CAP.Query = Query;
   // one condition of where({ … }): a value, a list (in), or operators: { stock: { '>': 5 } }
@@ -195,7 +196,7 @@
     if (no) throw Object.assign(new Error(`no such column: ${no}`), { code: 'SQLITE_ERROR' });
   };
   function execOn(D, M, q, user) {
-    const { ent: base, pe } = resolve(M, q.target); const name = base ? base.name : q.target; const rows = D[name]; const view = r => pe ? CAP.project(pe, r) : r; const who = { id: user || 'anonymous', attr: {} }; const seen = r => !pe || !pe.where || CAP.matches(r, pe.where, who); const hit = r => match(r, q._where) && (!q._raw || CAP.matches(r, q._raw, who));
+    const { ent: base, pe } = resolve(M, q.target); const name = base ? base.name : q.target; const rows = D[name]; const view = r => pe ? CAP.project(pe, r) : r; const who = { id: user || 'anonymous', attr: {} }; const by = r => CAP.follow({ D, M }, base, r); const seen = r => !pe || !pe.where || CAP.matches(r, pe.where, who, by(r)); const hit = r => match(r, q._where) && (!q._raw || CAP.matches(r, q._raw, who, by(r)));
     if (!rows) throw Object.assign(new Error(`no such table: ${q.target.replace(/\./g, '_')}`), { code: 'SQLITE_ERROR' });
     const ent = base; if (q._where) q = Object.assign(Object.create(q), { _where: keyed(q._where, base, pe) }); checkNames(q, base, pe);
     if (q.kind === 'SELECT') {
@@ -206,24 +207,47 @@
       return q._one ? (out[0] || null) : out;
     }
     if (q.kind === 'INSERT' || q.kind === 'UPSERT') {
-      (q._entries || []).forEach(e => { const o = {}; ent.fields.forEach(f => { if (!f.assoc) o[f.name] = e[f.name] !== undefined ? e[f.name] : dflt(f); }); if (ent.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); if (ent.fields.some(f => f.name === 'createdAt')) { o.createdAt = o.modifiedAt = new Date().toISOString(); o.createdBy = o.modifiedBy = user || 'anonymous'; }
+      (q._entries || []).forEach(e => { const o = {}; CAP.columns(ent).forEach(f => { const to = f.fk && e[f.fk.name]; o[f.name] = e[f.name] !== undefined ? e[f.name] : to && typeof to === 'object' ? Object.values(to)[0] : f.fk ? null : dflt(f); }); if (ent.fields.some(f => f.name === 'ID' && f.type === 'UUID') && !o.ID) o.ID = guid(); if (ent.fields.some(f => f.name === 'createdAt')) { o.createdAt = o.modifiedAt = new Date().toISOString(); o.createdBy = o.modifiedBy = user || 'anonymous'; }
         const ks = CAP.keysOf(ent); const ex = rows.findIndex(r => ks.every(k => String(r[k]) === String(o[k])));
         if (ex >= 0) { if (q.kind === 'INSERT') throw Object.assign(new Error('Entity already exists'), { code: 400 }); rows[ex] = Object.assign(rows[ex], e); } else rows.push(o); (q._made = q._made || []).push(ex >= 0 ? rows[ex] : o); });
       return { affectedRows: (q._entries || []).length };
     }
     if (q.kind === 'UPDATE') { let n = 0; rows.forEach(r => { if (seen(r) && hit(view(r))) { Object.entries((pe ? CAP.unproject(pe, q._data) : q._data) || {}).forEach(([k, v]) => { if (!(k in r) && !CAP.columns(ent).some(f => f.name === k)) return; const c = change(v); r[k] = c ? Number(r[k] || 0) + (c === '+=' ? 1 : -1) * Number(v[c]) : v; }); n++; } }); return n; }
-    if (q.kind === 'DELETE') { const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) if (seen(rows[i]) && hit(view(rows[i]))) rows.splice(i, 1); return before - rows.length; }
+    if (q.kind === 'DELETE') { const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) if (seen(rows[i]) && hit(view(rows[i]))) { CAP.dropParts({ D, M }, ent, rows[i]); rows.splice(i, 1); } return before - rows.length; }
     throw new Error('Unsupported query');
+  }
+
+  // the condition for the records behind the association f of the row r: managed (author_ID) or with "on" (items.parent = $self)
+  const behind = (ent, f, to, r) => {
+    const on = /\son\s+(.+)$/i.exec(f.type.replace(/\s+/g, ' ')); const w = {}; if (!on) return { [CAP.keyOf(to)]: r[`${f.name}_ID`] };
+    on[1].split(/\s+and\s+/i).forEach(p => { const [a, b] = p.split('=').map(x => x.trim()); const [far, near] = a.startsWith(f.name + '.') ? [a, b] : [b, a]; const k = far.slice(f.name.length + 1); if (near === '$self') w[`${k}_ID`] = r[CAP.keyOf(ent)]; else w[k] = near[0] === "'" ? near.slice(1, -1) : r[near]; });
+    return w;
+  };
+  const targetOf = (M, ent, f) => resolve(M, ent.remote ? `${ent.remote}.${f.target.split('.').pop()}` : f.target).ent;
+  // what a condition can say about a record beyond its own elements: at('author'), at('employee.manager.email') along associations, at.all('items') = the records behind one
+  CAP.follow = (srv, ent, row) => {
+    const next = name => { const f = ent && ent.fields.find(x => x.name === name && x.assoc); const to = f && targetOf(srv.M, ent, f); if (!to) return null; const w = behind(ent, f, to, row); const none = Object.values(w).some(x => x === undefined || x === null); return { f, to, rows: none ? [] : (srv.D[to.name] || []).filter(r => match(r, w)) }; };
+    const at = path => { const [a, ...more] = path.split('.'); const n = next(a); if (!n) return undefined; if (!more.length) return n.f.many ? undefined : row[`${a}_ID`]; const r = n.rows[0]; if (!r) return null; return more.length > 1 ? CAP.follow(srv, n.to, r)(more.join('.')) : r[more[0]] !== undefined ? r[more[0]] : CAP.follow(srv, n.to, r)(more[0]); };
+    at.all = name => { const n = next(name); return n ? n.rows.map(r => ({ row: r, at: CAP.follow(srv, n.to, r) })) : []; }; return at;
+  };
+  // the parts of a document (compositions) are created and deleted together with it
+  const partsOf = (M, ent) => ent.fields.filter(f => f.assoc === 'Composition' && !f.nokeys).map(f => ({ f, to: targetOf(M, ent, f) })).filter(p => p.to);
+  CAP.dropParts = (srv, ent, row) => partsOf(srv.M, ent).forEach(({ f, to }) => { const w = behind(ent, f, to, row); const rows = srv.D[to.name]; if (!rows || !Object.keys(w).length || Object.values(w).some(x => x === undefined || x === null)) return; for (let i = rows.length - 1; i >= 0; i--) if (match(rows[i], w)) { CAP.dropParts(srv, to, rows[i]); rows.splice(i, 1); } });
+  // POST with its items: { customer_ID: 1, items: [{ product_ID: 2, quantity: 1 }] }
+  async function addParts(srv, ent, row, data) {
+    const made = {}; for (const { f, to } of partsOf(srv.M, ent)) { const given = data && data[f.name]; if (!given || typeof given !== 'object') continue; const w = behind(ent, f, to, row); if (!f.many || !Object.keys(w).length) continue; made[f.name] = [];
+      for (const x of [].concat(given)) { const q = new Query('INSERT', to.name).entries(Object.assign({}, x, w)); await q; const kid = Object.assign({}, q._made ? q._made[0] : x); made[f.name].push(Object.assign(kid, await addParts(srv, to, kid, x))); } }
+    return made;
   }
 
   // the records behind the associations of some rows, read with further queries: exp = { items: { cols, exp } }
   async function expand(srv, ent, rows, exp) {
     for (const [name, s] of Object.entries(exp)) {
       const f = ent.fields.find(x => x.name === name && x.assoc); if (!f) throw new Error(`“${name}” is not an association of ${ent.name}`);
-      const to = resolve(srv.M, ent.remote ? `${ent.remote}.${f.target.split('.').pop()}` : f.target).ent; const on = /\son\s+(.+)$/i.exec(f.type.replace(/\s+/g, ' '));
-      if (!on && f.nokeys) throw new Error(`The association ${name} of ${ent.name} does not say how its records are found: cds import writes an empty list of keys. The real system knows it. For the mock, change the imported file: on ${name}.<element> = <element>`);
+      const to = targetOf(srv.M, ent, f);
+      if (f.nokeys && !/\son\s/i.test(f.type.replace(/\s+/g, ' '))) throw new Error(`The association ${name} of ${ent.name} does not say how its records are found: cds import writes an empty list of keys. The real system knows it. For the mock, change the imported file: on ${name}.<element> = <element>`);
       for (const r of rows) {
-        const w = {}; if (on) on[1].split(/\s+and\s+/i).forEach(p => { const [a, b] = p.split('=').map(x => x.trim()); const [far, near] = a.startsWith(name + '.') ? [a, b] : [b, a]; const k = far.slice(name.length + 1); if (near === '$self') w[`${k}_ID`] = r[CAP.keyOf(ent)]; else w[k] = near[0] === "'" ? near.slice(1, -1) : r[near]; }); else w[CAP.keyOf(to)] = r[`${name}_ID`];
+        const w = behind(ent, f, to, r);
         const none = Object.values(w).some(x => x === undefined || x === null); r[name] = none ? (f.many ? [] : null) : await srv.exec(Object.assign(new Query('SELECT', to.name), { _where: w, _cols: s.cols, _exp: s.exp, _one: !f.many }));
       }
     }
@@ -554,7 +578,7 @@
     const failed = e => { const st = e.status || e.statusCode || (e.code >= 300 && e.code < 600 ? +e.code : 500); return err(st, srv.profile === 'production' && st >= 500 && e.$sanitize !== false ? STD[st] || STD[500] : e.message); };
     // req.reject(403), req.reject(403, 'text'), req.reject('text'), req.reject({ code, message })
     const why = (c, m, std) => { if (c && typeof c === 'object') { m = c.message; c = +(c.status || c.code) || std; } else if (typeof c !== 'number') { m = c; c = std; } return { status: c, message: m === undefined ? STD[c] || 'Error' : m }; };
-    const req = { event: ev, data: data || {}, params: extra.params || [], target: entName ? { name: entName } : null, query: extra.query || null, user, tenant: user.tenant, headers: extra.headers || {}, http: { req: { headers: extra.headers || {} }, res: {} },
+    const at = (extra.params || [])[0]; const req = { event: ev, data: data || {}, params: extra.params || [], subject: entName ? { name: `${S2.name}.${entName}`, ref: [at ? { id: `${S2.name}.${entName}`, where: Object.entries(at).flatMap(([k, v], i) => [...(i ? ['and'] : []), { ref: [k] }, '=', { val: v }]) } : `${S2.name}.${entName}`], key: at } : undefined, target: entName ? { name: entName } : null, query: extra.query || null, user, tenant: user.tenant, headers: extra.headers || {}, http: { req: { headers: extra.headers || {} }, res: {} },
       error(c, m) { const x = why(c, m, 500); rejected = x; return this; }, reject(c, m) { const x = why(c, m, 400); throw Object.assign(new Error(x.message), { status: x.status, rejected: true }); },
       reply(x) { replied = x; return x; }, notify() {}, warn() {}, info() {} };
     try {
@@ -569,6 +593,7 @@
       for (const h of hs.filter(h => h.phase === 'after')) await h.fn(result, req);
       return { status: 200, result };
     } catch (e) {
+      if (e.input) return CAP.badInput(srv, e.input);
       if (e.rejected) { if (e.status === 401 || e.status === 403) srv.log(`[cds] - ${e.status} > rejected by a handler: ${e.message}`); return failed(e); }
       // an error that the program did not expect is logged with its place in the source
       if (!e.logged) srv.log(`[cds] - ${e.status ? '' : `${e.name || 'Error'}: `}${e.message}`); if (!e.status) BAS.frames(e).slice(0, 4).forEach(x => srv.log(x.text.replace('at <anonymous> (', `at ${S2.short}.<anonymous> (`)));
@@ -669,17 +694,18 @@ ${o.params.map(p => `        <Parameter Name="${p.name}" Type="${edmType(S2, p.t
     // a bound action or function: /Tickets(1)/DeskService.suggestReply
     const bo = sub && pe.actions[sub.split('.').pop()];
     const ev = bo ? bo.name : { GET: 'READ', POST: 'CREATE', PATCH: 'UPDATE', PUT: 'UPDATE', DELETE: 'DELETE' }[method] || method;
-    const ec = CAP.checkEntity(pe, ev, user, full); if (ec && ec.st) return done(refused(srv, ec)); const only = ec && ec.where; const mine = x => (!only || CAP.matches(show(x), only, user)) && (!pe.where || CAP.matches(x, pe.where, user));
+    const ec = CAP.checkEntity(pe, ev, user, full); if (ec && ec.st) return done(refused(srv, ec)); const only = ec && ec.where; const mine = x => (!only || CAP.matches(show(x), only, user, CAP.follow(srv, ent, x))) && (!pe.where || CAP.matches(x, pe.where, user, CAP.follow(srv, ent, x)));
+    const params = keyVal === null ? [] : [Object.keys(given).length > 1 ? given : { [vkey]: keyVal }]; // req.params: [{ ID: 1 }]
     if (bo) {
       const c = CAP.check(bo.a, bo.name, user); if (c && c.st) return done(refused(srv, c)); const row = rows.find(it); if (!row) return done(err(404, 'Not Found')); if (!mine(row)) return done(refused(srv, { st: 403, reason: `${full}(${keyVal}) does not match the condition of @restrict` }));
-      return done(await callOp(bo, bo.name, bo.kind === 'function' ? parseArgs(subArgs) : Object.assign({}, body), target, { params: [keyVal] }));
+      return done(await callOp(bo, bo.name, bo.kind === 'function' ? parseArgs(subArgs) : Object.assign({}, body), target, { params }));
     }
     if (sub && sub !== '$count' && !(keyVal !== null && shown.includes(sub))) return done(err(404, `Invalid resource path "${rest}"`));
     // the associations of ?$expand=, unless the handler has filled them already
     const deeper = async l => { if (!q.$expand || !table) return l; const ex = Object.fromEntries(Object.entries(expandOf(q.$expand)).filter(([k]) => l.some(x => x && x[k] === undefined))); return Object.keys(ex).length ? expand(srv, ent, l, ex) : l; };
     if (method === 'GET') {
       if (keyVal !== null) {
-        const r = await run(S2, 'READ', target, {}, { params: [keyVal], query: CAP.queryOf(`${S2.name}.${name}`, q, given), generic: async () => { const x = rows.find(it); return x && mine(x) ? (await deeper([show(x)]))[0] : null; } });
+        const r = await run(S2, 'READ', target, {}, { params, query: CAP.queryOf(`${S2.name}.${name}`, q, given), generic: async () => { const x = rows.find(it); return x && mine(x) ? (await deeper([show(x)]))[0] : null; } });
         if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found'));
         const one = cut(Array.isArray(r.result) ? r.result[0] : r.result);
         return done(sub ? { status: 200, body: { '@odata.context': `$metadata#${name}(${keyVal})/${sub}`, value: one[sub] === undefined ? null : one[sub] } } : { status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, one) });
@@ -700,19 +726,19 @@ ${o.params.map(p => `        <Parameter Name="${p.name}" Type="${edmType(S2, p.t
     }
     if (method === 'POST') {
       if (keyVal !== null) return done(err(405, 'Method POST is not allowed on a single entity'));
-      const d = Object.assign({}, body); const r = await run(S2, 'CREATE', target, d, { query: CAP.ql.INSERT.into(`${S2.name}.${name}`).entries(d), generic: async rq => { const q1 = new Query('INSERT', ent.name).entries(CAP.unproject(pe, rq.data)); await q1; return show(q1._made[0]); } }); // the new row with its generated values
+      const d = Object.assign({}, body); const no = CAP.checkInput(srv, S2, pe, 'CREATE', d, null, user); if (no) return done(CAP.badInput(srv, no)); const r = await run(S2, 'CREATE', target, d, { query: CAP.ql.INSERT.into(`${S2.name}.${name}`).entries(d), generic: async rq => { const q1 = new Query('INSERT', ent.name).entries(CAP.unproject(pe, rq.data)); await q1; const made = q1._made[0]; const parts = await addParts(srv, ent, made, rq.data); const bad = table && CAP.checkRecord(srv, S2, pe, made, user); if (bad) { const i = rows.indexOf(made); if (i >= 0) { CAP.dropParts(srv, ent, made); rows.splice(i, 1); } throw Object.assign(new Error(bad[0].message), { input: bad }); } return Object.assign(show(made), parts); } }); // the new row with its generated values
       if (r.body) return done(r); return done({ status: 201, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, r.result) });
     }
     // changing a row that exists but is not covered by the condition of @restrict: 403, not 404
     const row = keyVal === null || !table ? null : rows.find(it); if (row && !mine(row)) return done(refused(srv, { st: 403, reason: `${full}(${keyVal}) does not match the condition of @restrict` }));
     if (method === 'PATCH' || method === 'PUT') {
       if (keyVal === null) return done(err(405, `Method ${method} is only allowed on a single entity, like ${name}(${vkey}=...)`));
-      const d = Object.assign({}, body); const r = await run(S2, 'UPDATE', target, d, { params: [keyVal], query: CAP.ql.UPDATE(`${S2.name}.${name}`, given).with(d), generic: async rq => { if (!table) return rows.length; if (!row) return null; Object.assign(row, CAP.unproject(pe, rq.data)); if ('modifiedAt' in row) { row.modifiedAt = new Date().toISOString(); row.modifiedBy = user.id; } return show(row); } });
+      const d = Object.assign({}, body); const no = row && CAP.checkInput(srv, S2, pe, 'UPDATE', d, show(row), user); if (no) return done(CAP.badInput(srv, no)); const r = await run(S2, 'UPDATE', target, d, { params, query: CAP.ql.UPDATE(`${S2.name}.${name}`, given).with(d), generic: async rq => { if (!table) return rows.length; if (!row) return null; const old = Object.assign({}, row); Object.assign(row, CAP.unproject(pe, rq.data)); const bad = CAP.checkRecord(srv, S2, pe, row, user); if (bad) { Object.assign(row, old); throw Object.assign(new Error(bad[0].message), { input: bad }); } if ('modifiedAt' in row) { row.modifiedAt = new Date().toISOString(); row.modifiedBy = user.id; } return show(row); } });
       if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found')); return done({ status: 200, body: Object.assign({ '@odata.context': `$metadata#${name}/$entity` }, r.result) });
     }
     if (method === 'DELETE') {
       if (keyVal === null) return done(err(405, 'Method DELETE is only allowed on a single entity'));
-      const r = await run(S2, 'DELETE', target, {}, { params: [keyVal], query: CAP.ql.DELETE.from(`${S2.name}.${name}`, given), generic: async () => { const i = rows.findIndex(it); if (i < 0) return null; rows.splice(i, 1); return 1; } });
+      const r = await run(S2, 'DELETE', target, {}, { params, query: CAP.ql.DELETE.from(`${S2.name}.${name}`, given), generic: async () => { const i = rows.findIndex(it); if (i < 0) return null; CAP.dropParts(srv, ent, rows[i]); rows.splice(i, 1); return 1; } });
       if (r.body) return done(r); if (!r.result) return done(err(404, 'Not Found')); return done({ status: 204, body: '' });
     }
     return done(err(405, `Method ${method} is not allowed`));

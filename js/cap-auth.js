@@ -48,20 +48,25 @@
   };
 
   /* ---------- conditions of @restrict.where ---------- */
-  // CDS conditions on one row: = <> != < > <= >= like in, is null, and / or / not, brackets, $user, $user.<attribute>
-  CAP.matches = (row, where, user) => {
-    const T = (String(where || '').match(/'(?:[^']|'')*'|<=|>=|<>|!=|[=<>(),]|-?\d+(?:\.\d+)?|[\w$.]+/g) || []); let i = 0; const NONE = {};
+  // CDS conditions on one row: = <> != < > <= >= like in, is null, and / or / not, brackets, $user, $user.<attribute>, length(x) and other functions,
+  // with "at" (CAP.follow) also paths along associations (employee.manager.email) and exists items[quantity > 5]
+  const FUN = { length: v => (v === null ? null : String(v).length), trim: v => (v === null ? null : String(v).trim()), lower: v => (v === null ? null : String(v).toLowerCase()), tolower: v => (v === null ? null : String(v).toLowerCase()), upper: v => (v === null ? null : String(v).toUpperCase()), toupper: v => (v === null ? null : String(v).toUpperCase()), abs: v => (v === null ? null : Math.abs(v)), coalesce: (...l) => l.find(x => x !== null) ?? null };
+  CAP.matches = (row, where, user, at) => {
+    const T = (String(where || '').match(/'(?:[^']|'')*'|<=|>=|<>|!=|[=<>(),[\]]|-?\d+(?:\.\d+)?|[\w$.]+/g) || []); let i = 0; const NONE = {};
     const next = w => T[i] && T[i].toLowerCase() === w ? (i++, true) : false;
     const val = () => { const t = T[i++]; if (t === undefined) return null; if (t[0] === "'") return t.slice(1, -1).replace(/''/g, "'"); if (/^-?\d/.test(t)) return Number(t); if (/^(true|false|null)$/i.test(t)) return JSON.parse(t.toLowerCase());
-      if (t === '$user' || t === '$user.id') return user.id; if (t.startsWith('$user.')) { const a = (user.attr || {})[t.slice(6)]; return a === undefined || a === null ? NONE : a; } if (t === '$now') return new Date().toISOString(); return row[t] === undefined ? null : row[t]; };
+      if (t === '$user' || t === '$user.id') return user.id; if (t.startsWith('$user.')) { const a = (user.attr || {})[t.slice(6)]; return a === undefined || a === null ? NONE : a; } if (t === '$now') return new Date().toISOString();
+      if (T[i] === '(' && FUN[t.toLowerCase()]) { i++; const l = []; while (i < T.length && T[i] !== ')') { l.push(val()); next(','); } next(')'); return FUN[t.toLowerCase()](...l); }
+      const v = row[t] !== undefined ? row[t] : at ? at(t) : null; return v === undefined ? null : v; };
     const eq = (a, b) => [].concat(b).some(x => String(x) === String(a)) || (a === null && b === null);
     const atom = () => {
       if (next('not')) return !atom(); if (next('(')) { const r = or(); next(')'); return r; }
+      if (next('exists')) { const l = at ? at.all(T[i]) : []; i++; if (!next('[')) return l.length > 0; const from = i; let end = i, d = 1; for (; end < T.length && d; end++) d += T[end] === '[' ? 1 : T[end] === ']' ? -1 : 0; const [row0, at0] = [row, at]; const yes = l.some(x => { row = x.row; at = x.at; i = from; return or(); }); row = row0; at = at0; i = end; return yes; }
       const l = val(); if (next('is')) { const n = next('not'); next('null'); return n ? l !== null : l === null; }
       const not = next('not'); if (next('in')) { const s = []; if (next('(')) { while (i < T.length && T[i] !== ')') { s.push(val()); next(','); } next(')'); } else s.push(val()); if (s.includes(NONE)) return true; const r = s.some(x => eq(l, x)); return not ? !r : r; }
       if (next('like')) { const p = String(val()); const r = new RegExp('^' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.') + '$', 'i').test(String(l)); return not ? !r : r; }
       const op = T[i++]; const r = val(); if (l === NONE || r === NONE) return true; // an attribute without a value means: not restricted
-      return op === '=' ? (Array.isArray(l) ? eq(r, l) : eq(l, r)) : op === '<>' || op === '!=' ? !eq(l, r) : op === '<' ? l < r : op === '>' ? l > r : op === '<=' ? l <= r : op === '>=' ? l >= r : false; };
+      return op === '=' ? (Array.isArray(l) ? eq(r, l) : eq(l, r)) : op === '<>' || op === '!=' ? !eq(l, r) : l === null || r === null ? false : op === '<' ? l < r : op === '>' ? l > r : op === '<=' ? l <= r : op === '>=' ? l >= r : false; };
     const and = () => { let r = atom(); while (next('and')) { const x = atom(); r = r && x; } return r; };
     const or = () => { let r = and(); while (next('or')) { const x = and(); r = r || x; } return r; };
     return T.length ? or() : true;

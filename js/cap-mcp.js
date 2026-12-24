@@ -81,7 +81,7 @@
   function entityOf(srv, svc, n, user = CAP.User.privileged) {
     const short = String(n).split('.').pop(); const E = svc.entities[short]; if (!E || !E.ent) throw new Error(`No such entity "${n}" in ${svc.short}. Use the describe tool to see the entities.`);
     const c = CAP.checkEntity(E, 'READ', user, `${svc.short}.${short}`); if (c && c.st) throw denied(c);
-    const rows = (srv.D[E.ent.name] || []).filter(r => !E.where || CAP.matches(r, E.where, user)).map(r => CAP.project(E, r)).filter(r => !c || !c.where || CAP.matches(r, c.where, user));
+    const by = r => CAP.follow(srv, E.ent, r); const rows = (srv.D[E.ent.name] || []).filter(r => (!E.where || CAP.matches(r, E.where, user, by(r))) && (!c || !c.where || CAP.matches(CAP.project(E, r), c.where, user, by(r)))).map(r => CAP.project(E, r));
     return { E, els: CAP.elementsOf(E), rows };
   }
   function evalExpr(x, r) { x = String(x).trim(); const f = /^(\w+)\s*\((.*)\)$/.exec(x); if (f) { const fn = FN[f[1].toLowerCase()]; if (!fn) throw new Error(`Function ${f[1]} is not supported`); return fn(evalExpr(f[2], r)); } if (/^'.*'$/.test(x)) return x.slice(1, -1).replace(/''/g, "'"); if (/^-?\d+(\.\d+)?$/.test(x)) return +x; if (/^(null|true|false)$/i.test(x)) return JSON.parse(x.toLowerCase()); if (!(x in r)) throw new Error(`"${x}" not found in the elements of the entity`); return r[x]; }
