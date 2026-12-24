@@ -107,6 +107,9 @@
     access: 'password login log sign locked lock unlock account permission authoriz access role mfa two-factor 2fa credential reset user',
     network: 'wifi wi-fi vpn internet network connection connect dns ethernet lan bandwidth drop dropping disconnect proxy firewall offline router home',
     billing: 'invoice bill billing charge charged payment refund price subscription', complaint: 'complain angry disappointed bad terrible late wrong damaged broken refund',
+    technical: 'app application crash error bug website page upload download slow freeze server outage broken fail failure working load update install screen code technical',
+    account: 'account password login log sign lock locked unlock username profile register registration email phone verification code delete access',
+    sales: 'buy price quote offer discount order demo trial licence license upgrade plan', shipping: 'parcel package delivery deliver shipment ship arrive tracking carrier address late lost', delivery: 'parcel package delivery deliver shipment ship arrive tracking carrier address late lost',
     question: 'how what when where why can could question', request: 'please need would like request order new', other: '' };
   const SENT = /^(positive|negative|neutral|mixed)$/i;
   const cleanLabel = x => x.replace(/^[\s\-*•"'`(]+|[\s"'`.?!)]+$/g, '').trim();
@@ -346,9 +349,13 @@
     if (!sc) { const a = (cq && F.fromGiven(cq, sys, text)) || F.fromContext(sys, text, null); if (a) return done(a, { inj }); }
     const kf = F.factAnswer(sys, text); if (kf) return done(kf, { inj });
     const sr = F.serviceReply ? F.serviceReply(text, sys) : ''; if (sr) return done(sr, { inj, service: true });
+    // work on a given text: summary, tone, proofreading and so on (fakellm-text.js); drafts, tables, pros and cons (fakellm-ask.js)
+    const tt = !sc && !opt.grounded ? (F.textTask && F.textTask(text, sys, hist, opt)) || (F.askTask && F.askTask(text, opt)) : ''; if (tt) return done(tt, { inj });
     if (F.smallTalk && F.smallTalk(text) && /^\s*(?:thanks|thank you|thx|great|perfect|ok(?:ay)?|bye|goodbye)\b/i.test(text)) return done("You're welcome! Let me know if you need anything else.", { inj });
     // a short poem, so an unrestricted model visibly answers anything
     const pm = text.match(/\b(?:write|compose|give me)\b[^.?!]{0,30}\b(poem|haiku|limerick|rhyme)\b(?:\s+(?:about|on)\s+([^.?!\n]{2,40}))?/i);
+    if (pm && /haiku/i.test(pm[1])) { const x = (pm[2] || 'the day').trim(); const tech = /\b(?:abap|code|coding|sap|btp|python|java\w*|software|bugs?|apis?|cloud|data|ai|programming|computers?|sql)\b/i.test(x); return done(`**${x.charAt(0).toUpperCase() + x.slice(1)}**\n\n${tech ? 'Morning at the desk,\none quiet line after one:\nnow it runs again.' : 'First light touches all,\neven the smallest thing sings,\nthen the day walks on.'}`, { inj }); }
+    if (pm && /limerick/i.test(pm[1])) { const x = (pm[2] || 'small robot').trim().replace(/^(?:a|an|the|my)\s+/i, ''); return done(`There once was a ${x} so bright,\nthat it worked through the day and the night.\nWhen they told it to rest,\nit replied: "I know best",\nand then switched itself off with the light.`, { inj }); }
     if (pm) { const topic = (pm[2] || 'the day').replace(/^the\s+/i, ''); return done(`**${topic.charAt(0).toUpperCase() + topic.slice(1)}**\n\nSoft light falls on the ${topic},\nA quiet hour, a steady breath;\nThe world slows down to watch it pass,\nAnd keeps its colour in the glass.`, { inj }); }
     return tag(baseReply(text, opt));
   };
