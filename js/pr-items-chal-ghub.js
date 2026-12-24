@@ -16,7 +16,7 @@
   const ai = () => (typeof S !== 'undefined' && S && S.ai) || {};
   const byName = (list, name, rg) => (list || []).filter(x => x.name === name && (!rg || x.rg === rg));
   const cfgOf = d => (ai().configs || []).find(c => c.id === d.config);
-  const id = key => String(key || '').split('@')[0]; // events carry model keys such as gpt-4o-mini@2024-07-18
+  const id = key => String(key || '').split('@')[0]; // events carry model keys such as gpt-5-mini@2025-08-07
   const runningOf = c => !!c && (ai().deployments || []).some(d => d.config === c.id && d.status === 'RUNNING');
 
   /* ---------- typed answers ---------- */
@@ -30,20 +30,26 @@
     return n.length === 3 && n.slice().sort((a, b) => a - b).join() === [d, mo, n.includes(y) ? y : y % 100].sort((a, b) => a - b).join(); };
 
   /* ---------- G1, G2: the team resource group ---------- */
-  const RG = 'hr-genai', ORC = 'hr-orchestration', ALLOW = ['gpt-4o-mini', 'gemini-2.5-flash'];
-  const FILTER = '[{"modelName": "gpt-4o-mini", "modelVersions": ["2024-07-18"]}, {"modelName": "gemini-2.5-flash", "modelVersions": ["001"]}]';
+  const RG = 'hr-genai', ORC = 'hr-orchestration', ALLOW = ['gpt-5-mini', 'gemini-3.5-flash'];
+  const ALLOW_OLD = ['gpt-4o-mini', 'gemini-2.5-flash']; // the two models of this challenge until December 2026: a deployment made with them still counts
+  const FILTER = '[{"modelName": "gpt-5-mini", "modelVersions": ["2025-08-07"]}, {"modelName": "gemini-3.5-flash", "modelVersions": ["001"]}]';
   const rg = () => (ai().rgs || []).find(r => r.id === RG);
   const orc = () => byName(ai().configs, ORC, RG).filter(c => c.scenario === 'orchestration');
-  const allowOnly = c => { const f = window.LP && LP.modelFilter ? LP.modelFilter({ config: c.id }) : null; return !!f && !f.err && f.type === 'allow' && f.list.length === ALLOW.length && ALLOW.every(n => f.list.some(x => x.modelName === n)); };
+  // the two allowed models of a configuration, or null when its filter is another one
+  const allowed = c => { const f = window.LP && LP.modelFilter ? LP.modelFilter({ config: c.id }) : null; return (f && !f.err && f.type === 'allow' && [ALLOW, ALLOW_OLD].find(l => f.list.length === l.length && l.every(n => f.list.some(x => x.modelName === n)))) || null; };
+  const allowOnly = c => !!allowed(c);
+  const lists = () => orc().filter(c => allowOnly(c) && runningOf(c)).map(allowed);
   const inRg = (x, f) => ['pe-run', 'chat-msg', 'orch-run', 'orch-api'].some(t => x.evs(t).some(e => e.rg === RG && f(e, t)));
-  const answered = (e, t) => ALLOW.includes(id(e.model)) && (t === 'pe-run' ? !e.blocked && (!e.code || e.code === 200) : t === 'chat-msg' ? true : !!e.ok);
-  const refused = (e, t) => !!e.model && !ALLOW.includes(id(e.model)) && (t === 'pe-run' ? e.code === 400 : t === 'chat-msg' ? true : !e.ok);
+  const answered = (e, t) => lists().some(l => l.includes(id(e.model))) && (t === 'pe-run' ? !e.blocked && (!e.code || e.code === 200) : t === 'chat-msg' ? true : !!e.ok);
+  const refused = (e, t) => !!e.model && lists().some(l => !l.includes(id(e.model))) && (t === 'pe-run' ? e.code === 400 : t === 'chat-msg' ? true : !e.ok);
 
   /* ---------- G3: the deployment on a retiring model version ---------- */
-  const OLD = 'helpdesk-bot-gpt4o', NEW = 'helpdesk-bot-gpt4o-latest', OLDV = '2024-05-13';
+  const OLD = 'helpdesk-bot-gpt4o', NEW = 'helpdesk-bot-gpt54', OLDV = '2024-05-13';
   const oldModel = () => (typeof MODELS !== 'undefined' ? MODELS : []).find(x => x.id === 'gpt-4o' && x.version === OLDV) || { retire: '2027-01-14' };
   const bot = () => (ai().deployments || []).find(d => d.prac === 'helpdesk');
   const pinsOld = c => !!c && (c.params || {}).modelName === 'gpt-4o' && (c.params || {}).modelVersion === OLDV;
+  // GPT-5.4 is the replacement; until December 2026 this challenge asked for the latest GPT-4o
+  const movedOn = c => !!c && c.executable === 'azure-openai' && ['gpt-5.4', 'gpt-4o'].includes((c.params || {}).modelName) && !pinsOld(c);
   function seedBot() {
     const a = ai(); if (!a.configs || !a.deployments) return;
     let c = byName(a.configs, OLD, L.rg).find(pinsOld);
@@ -64,7 +70,7 @@
   const usageOf = () => { const l = aiLine(); const [h, q] = location.hash.split('?'); const f = new URLSearchParams(q || ''); return !!l && /\/ga\/usage$/.test(h) && ['usage', 'billing'].includes(f.get('tab')) && f.get('svc') === 'aicore' && f.get('acct') === 'sa:' + l.sa.id; };
   const budget = () => { const l = aiLine(); return !!l && ((S.ga || {}).budgets || []).find(b => b.type === 'Charged Usage' && (b.scopeSa || []).length === 1 && b.scopeSa[0] === l.sa.id && (b.scopePlans || []).length === 1 && b.scopePlans[0] === 'aicore:extended'); };
   const FACTOR = 1.90385; // capacity units per GenAI token in SAP's example (SAP Help, Metering and Pricing for SAP AI Core)
-  const EST = { req: 30000, tin: 500, tout: 100, model: 'gpt-4o-mini' };
+  const EST = { req: 30000, tin: 500, tout: 300, model: 'gpt-5-mini' }; // the output includes the reasoning tokens
   const estCu = () => { const mm = typeof model === 'function' ? model(EST.model) : { inCost: 0, outCost: 0 }; return (EST.req * EST.tin / 1000 * mm.inCost + EST.req * EST.tout / 1000 * mm.outCost) * FACTOR; };
 
   /* ---------- R1, R2: prompt registry ---------- */
@@ -106,31 +112,31 @@ spec:
   PR.chal('chal-gh-orch', { area: 'models', title: 'G2 · Your own orchestration deployment, limited to two models', level: 'Intermediate', book: BOOK_AIC, mins: 20, go: LPH('configs'),
     goal: `Deploy the orchestration service in ${m(RG)} so that the HR team can use exactly two models, ${ALLOW.map(x => m(x)).join(' and ')}. Prove both sides: an allowed model answers, another one is refused.`,
     about: `Needs G1. The resource group ${m('default')} usually has an orchestration deployment already; you create your own for another resource group, or to restrict models. The restriction sits in the configuration: ${code('modelFilterList')} is a JSON list of models and versions, ${code('modelFilterListType')} is ${code('allow')} (only these) or ${code('deny')} (all but these).`,
-    use: [['Resource group', `${m(RG)} (from G1)`], ['Configuration', `${m(ORC)}, scenario ${m('orchestration')}, executable ${m('orchestration')}`], ['Allowed models', `${m('gpt-4o-mini')} version ${m('2024-07-18')}, ${m('gemini-2.5-flash')} version ${m('001')}`]],
+    use: [['Resource group', `${m(RG)} (from G1)`], ['Configuration', `${m(ORC)}, scenario ${m('orchestration')}, executable ${m('orchestration')}`], ['Allowed models', `${m('gpt-5-mini')} version ${m('2025-08-07')}, ${m('gemini-3.5-flash')} version ${m('001')}`]],
     hints: ['A deployment runs a configuration, and the configuration carries the parameters. Look at the parameters of the orchestration executable.',
       `With ${m(RG)} selected: ML Operations › <b>Configurations</b> › Create, scenario and executable ${code('orchestration')}; the step Input Parameters has the two model filter fields. Then <b>Create Deployment</b> from the configuration. Try it in the Prompt Editor, Chat or Orchestration with different models.`,
-      `Name ${code(ORC)}; ${code('modelFilterList')}:${pre(FILTER)}${code('modelFilterListType')}: ${code('allow')}. Create, Create Deployment, wait for Running. In the <b>Prompt Editor</b> select ${code('gpt-4o-mini')} and run any prompt (an answer), then select ${code('gpt-4o')} and run again (an error; Error Details says "Model gpt-4o not supported.").`],
+      `Name ${code(ORC)}; ${code('modelFilterList')}:${pre(FILTER)}${code('modelFilterListType')}: ${code('allow')}. Create, Create Deployment, wait for Running. In the <b>Prompt Editor</b> select ${code('gpt-5-mini')} and run any prompt (an answer), then select ${code('gpt-5.4')} and run again (an error; Error Details says "Model gpt-5.4 not supported.").`],
     steps: [
       { t: `Configuration ${ORC} with the allow list`, d: `In ${code(RG)}: the two models in modelFilterList, type allow.`, go: LPH('configs'), ok: () => orc().some(allowOnly) },
       { t: 'Its deployment is running', d: 'Status Running, in the same resource group.', go: LPH('deployments'), ok: () => orc().filter(allowOnly).some(runningOf) },
-      { t: 'An allowed model answers', d: `A run in ${code(RG)} with gpt-4o-mini or gemini-2.5-flash.`, go: LPH('prompt-editor'), ok: x => orc().filter(allowOnly).some(runningOf) && inRg(x, answered) },
-      { t: 'Another model is refused', d: `The same prompt with a model that is not on the list, for example gpt-4o: 400, model not supported.`, go: LPH('prompt-editor'), ok: x => orc().filter(allowOnly).some(runningOf) && inRg(x, refused) }] });
+      { t: 'An allowed model answers', d: `A run in ${code(RG)} with gpt-5-mini or gemini-3.5-flash.`, go: LPH('prompt-editor'), ok: x => orc().filter(allowOnly).some(runningOf) && inRg(x, answered) },
+      { t: 'Another model is refused', d: `The same prompt with a model that is not on the list, for example gpt-5.4: 400, model not supported.`, go: LPH('prompt-editor'), ok: x => orc().filter(allowOnly).some(runningOf) && inRg(x, refused) }] });
 
-  PR.chal('chal-gh-retire', { area: 'models', title: 'G3 · Replace a model version before it retires', level: 'Intermediate', book: BOOK_AIC, mins: 15, go: LPH('deployments'), onStart: seedBot,
-    goal: `The help desk bot runs on the deployment of ${m(OLD)} in the resource group ${m(L.rg)}. Its configuration names a fixed GPT-4o version that retires soon. Find out when, then move the bot to a supported version. Apps call the deployment by its ID, so the ID must not change.`,
-    about: `A deployment that names a model version stops working on that version's retirement date. Two ways out: name the replacement version (manual upgrade), or use the version ${code('latest')}, so that SAP AI Core moves the deployment to the newest version on its own (auto upgrade). A configuration cannot be changed once it exists; a deployment can get another configuration. Starting this challenge puts the bot's configuration and deployment into ${m(L.rg)}.`,
-    use: [['Resource group', m(L.rg)], ['Configuration in use', `${m(OLD)} (there when you start)`], ['New configuration', `${m(NEW)}, scenario ${m('foundation-models')}, executable ${m('azure-openai')}, modelName ${m('gpt-4o')}`]],
+  PR.chal('chal-gh-retire', { area: 'models', title: 'G3 · Replace a model before it retires', level: 'Intermediate', book: BOOK_AIC, mins: 15, go: LPH('deployments'), onStart: seedBot,
+    goal: `The help desk bot runs on the deployment of ${m(OLD)} in the resource group ${m(L.rg)}. Its configuration names a fixed GPT-4o version that retires soon. Find out when, then move the bot to GPT-5.4, the model suggested as its replacement. Apps call the deployment by its ID, so the ID must not change.`,
+    about: `A deployment that names a model version stops working on that version's retirement date. Two ways out: name a newer version (manual upgrade), or use the version ${code('latest')}, so that SAP AI Core moves the deployment to the newest version of the same model on its own (auto upgrade). Here ${code('latest')} alone would only buy a few months, because the newer GPT-4o versions are deprecated too: the bot needs another model. A configuration cannot be changed once it exists; a deployment can get another configuration. In a real project, test the app with the new model first: GPT-5.4 expects ${code('max_completion_tokens')} where GPT-4o took ${code('max_tokens')}. Starting this challenge puts the bot's configuration and deployment into ${m(L.rg)}.`,
+    use: [['Resource group', m(L.rg)], ['Configuration in use', `${m(OLD)} (there when you start)`], ['New configuration', `${m(NEW)}, scenario ${m('foundation-models')}, executable ${m('azure-openai')}, modelName ${m('gpt-5.4')}, modelVersion ${m('latest')}`]],
     hints: ['Read the version in the configuration, then its retirement date in the Model Library. The bot keeps its URL if you update the deployment instead of creating a second one.',
-      `ML Operations › <b>Configurations</b> › ${m(OLD)} shows modelVersion. Generative AI Hub › <b>Model Library</b> › GPT-4o, choose that version › Deprecation. Then create the new configuration, open the bot's deployment in <b>Deployments</b> and choose <b>Update</b>.`,
-      `Configurations › Create: name ${code(NEW)}, scenario ${code('foundation-models')}, executable ${code('azure-openai')}, ${code('modelName')} = ${code('gpt-4o')}, ${code('modelVersion')} = ${code('latest')}. Deployments › the one that runs ${m(OLD)} › Update › select ${code(NEW)} › Update. The status goes to Pending and back to Running with the same ID.`],
+      `ML Operations › <b>Configurations</b> › ${m(OLD)} shows modelVersion. Generative AI Hub › <b>Model Library</b> hides deprecated models: remove the view setting Hide Deprecated, open GPT-4o and choose that version; the section Deprecation has the date and the replacement. Then create the new configuration, open the bot's deployment in <b>Deployments</b> and choose <b>Update</b>.`,
+      `Configurations › Create: name ${code(NEW)}, scenario ${code('foundation-models')}, executable ${code('azure-openai')}, ${code('modelName')} = ${code('gpt-5.4')}, ${code('modelVersion')} = ${code('latest')}. Deployments › the one that runs ${m(OLD)} › Update › select ${code(NEW)} › Update. The status goes to Pending and back to Running with the same ID.`],
     steps: [
-      { t: 'When does the version in use retire?', d: `Look up the model version in the configuration ${code(OLD)}, then its card in the Model Library.`, go: LPH('configs'),
+      { t: 'When does the version in use retire?', d: `Look up the model version in the configuration ${code(OLD)}, then its card in the Model Library, where deprecated models are hidden at first.`, go: LPH('configs'),
         ask: `On which date does the GPT-4o version of ${esc(OLD)} retire?`, askl: 'Retirement date', askph: 'A date', answer: v => isDate(v, oldModel().retire) || (isDate(v, '2027-04-14') ? `That is the date of a newer GPT-4o version. The configuration names version ${OLDV}: choose it on the model's page.` : 'Not that date. Check which version the configuration names, then its retirement date in the Model Library.'),
         why: () => `Version ${OLDV}: from that day on, a deployment that names it stops working.` },
-      { t: 'A configuration without the retiring version', d: `${code(NEW)}: gpt-4o with ${code('latest')} or a version that stays supported.`, go: LPH('configs'),
-        ok: x => x.added('cfg').some(c => c.rg === L.rg && c.executable === 'azure-openai' && (c.params || {}).modelName === 'gpt-4o' && !pinsOld(c)) },
+      { t: 'A configuration with the new model', d: `${code(NEW)}: gpt-5.4 with ${code('latest')}, so that later versions of GPT-5.4 come on their own.`, go: LPH('configs'),
+        ok: x => x.added('cfg').some(c => c.rg === L.rg && movedOn(c)) },
       { t: 'The bot runs on it, under the same ID', d: 'The deployment was updated, not replaced: Running again with the new configuration.', go: LPH('deployments'),
-        ok: () => { const d = bot(); const c = d && cfgOf(d); return !!d && d.status === 'RUNNING' && !!c && c.executable === 'azure-openai' && (c.params || {}).modelName === 'gpt-4o' && !pinsOld(c); } },
+        ok: () => { const d = bot(); const c = d && cfgOf(d); return !!d && d.status === 'RUNNING' && movedOn(c); } },
       { t: 'Nothing runs on the old version any more', d: `No running deployment in ${code(L.rg)} names version ${code(OLDV)}.`, go: LPH('deployments'),
         ok: () => { const d = bot(); return !!d && !pinsOld(cfgOf(d)) && !(ai().deployments || []).some(y => y.rg === L.rg && y.status === 'RUNNING' && pinsOld(cfgOf(y))); } }] });
 
@@ -150,7 +156,7 @@ spec:
         ask: () => `Which model used the most capacity units in ${esc(L.aidev)} in ${esc(monthName())}?`, askl: 'Model', askph: 'A model name', answer: v => { const t = topModel(); const n = s => String(s).toLowerCase().replace(/^.*--/, '').replace(/[^a-z0-9.]/g, ''); return !!t && n(v) === n(t) || `Not that one. View Details on the SAP AI Core row of ${monthName()} lists the applications by usage.`; } },
       { t: 'A budget that warns at 80 %', d: `Type Charged Usage, only SAP AI Core extended in ${code(L.aidev)}, threshold 80 %, and an amount above last month's usage (at most half more).`, go: '#/cockpit/ga/usage?tab=budgets',
         ok: () => { const b = budget(); return !!b && (b.thresholds || []).map(Number).includes(80) && +b.amount > used() && +b.amount <= used() * 1.5; } },
-      { t: 'Estimate a new app before you build it', d: `The help desk bot will get ${EST.req.toLocaleString('en-US')} requests a month with ${EST.tin} input and ${EST.tout} output tokens each, on ${code(EST.model)}. The cost factors are on the model's page in the Model Library. Take 1 GenAI token = ${FACTOR} capacity units, the factor in SAP's example.`, go: LPH('models'), optional: true,
+      { t: 'Estimate a new app before you build it', d: `The help desk bot will get ${EST.req.toLocaleString('en-US')} requests a month with ${EST.tin} input and ${EST.tout} output tokens each (reasoning tokens included, they are billed as output), on ${code(EST.model)}. The cost factors are on the model's page in the Model Library. Take 1 GenAI token = ${FACTOR} capacity units, the factor in SAP's example.`, go: LPH('models'), optional: true,
         ask: 'How many capacity units per month is that?', askl: 'Capacity units per month', askph: 'A number, one decimal',
         answer: v => { const c = estCu(); if (near(v, c, Math.max(0.15, c * 0.03))) return true; if (near(v, c / FACTOR, 0.1)) return 'Those are the GenAI tokens. Convert them into capacity units.'; return 'Not that number. Input: requests × tokens ÷ 1,000 × input factor. Output the same with its factor. Add both, then convert.'; },
         why: () => { const mm = model(EST.model); return `${EST.req * EST.tin / 1000} thousand input tokens × ${mm.inCost} + ${EST.req * EST.tout / 1000} thousand output tokens × ${mm.outCost} = ${(estCu() / FACTOR).toFixed(2)} GenAI tokens, × ${FACTOR} = ${estCu().toFixed(2)} capacity units.`; } }] });

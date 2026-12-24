@@ -96,9 +96,11 @@
     (String(c.message.content || '').match(/\s*\S+|\s+$/g) || []).forEach(content => l.push(ev({ content }))); l.push(ev({}, c.finish_reason)); if ((options || {}).include_usage) l.push(Object.assign({}, base, { choices: [], usage: js.usage }));
     return l.map(x => `data: ${J(x)}\n\n`).join('') + 'data: [DONE]\n\n';
   };
+  // a parameter that the model refuses, in the form of OpenAI's error object
+  AIC.badParam = no => ({ message: no.message, type: 'invalid_request_error', param: no.param, code: /^Unsupported value/.test(no.message) ? 'unsupported_value' : /^Unsupported parameter/.test(no.message) ? 'unsupported_parameter' : null });
   AIC.chat = (mname, body, rg, route) => {
     const msgs = body.messages || []; if (!msgs.length) return err(400, "'messages' is a required property");
-    const mdl = model(mname); const no = ModelParams.error(mdl, body, true); if (no) return [400, { error: { message: no.message, type: 'invalid_request_error', param: no.param, code: /^Unsupported value/.test(no.message) ? 'unsupported_value' : /^Unsupported parameter/.test(no.message) ? 'unsupported_parameter' : null } }];
+    const mdl = model(mname); const no = ModelParams.error(mdl, body, true); if (no) return [400, { error: AIC.badParam(no) }];
     const ctext = m => typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map(x => x.text || '').join(' ') : '';
     const sys = msgs.filter(m => m.role === 'system').map(ctext).join('\n'); const last = msgs[msgs.length - 1]; const userQ = msgs.filter(m => m.role === 'user').map(ctext).pop() || '';
     let message; let finish = 'stop';

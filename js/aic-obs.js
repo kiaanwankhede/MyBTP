@@ -208,14 +208,16 @@
   const filtered = t => { const O = window.LP && LP.orch; if (!O || !O.filter) return ''; const r = O.filter(t, { azSel: O.AZ.map(a => a[0]), az: { hate: 2, self_harm: 2, sexual: 2, violence: 2 }, extra: true, lg: [] }, 'input').blocked; return r ? r.over.join(', ').replace('prompt_shield', 'jailbreak') : ''; };
   // the answers: each line goes through the same fake model as a chat completion
   function process(b) {
-    const out = []; const errs = [];
+    const out = []; const errs = []; const mdl = model(b.model);
+    const fail = (o, code, message) => { out.push({ custom_id: o.custom_id, response: { status_code: 400, body: { error: { code, message } } }, error: null }); errs.push({ custom_id: o.custom_id, error: { code, message } }); };
     lines(b).forEach(l => { const o = JSON.parse(l); const msgs = o.body.messages || [];
       const text = m => typeof m.content === 'string' ? m.content : (m.content || []).filter(x => x.type === 'text').map(x => x.text).join(' ');
       const sys = msgs.filter(m => m.role === 'system').map(text).join('\n'); const hist = msgs.filter(m => m.role !== 'system').slice(0, -1).map(m => ({ role: m.role, content: text(m) })); const lastU = [...msgs].reverse().find(m => m.role === 'user') || { content: '' }; const q = text(lastU);
+      const no = ModelParams.error(mdl, o.body, true); if (no) { fail(o, AIC.badParam(no).code || 'invalid_request_error', no.message); return; }
       const imgs = Array.isArray(lastU.content) ? lastU.content.filter(x => x.type === 'image_url').map(x => (x.image_url || {}).url || '') : [];
       const bad = imgs.find(u => /<base64|your-public-cdn|^data:image\/\w+;base64,$/i.test(u) || /raw\.githubusercontent\.com/.test(u));
-      if (bad) { const e = { custom_id: o.custom_id, response: { body: { error: { code: 'invalid_image_url', message: /^data:/.test(bad) ? 'The base64 image data is not a valid image.' : `The image URL could not be downloaded by the provider: ${bad.slice(0, 120)}` } }, status_code: 400 }, error: null }; out.push(e); errs.push({ custom_id: o.custom_id, error: { code: 'invalid_image_url', message: e.response.body.error.message } }); return; }
-      const hit = filtered(q); if (hit) { const message = `The response was filtered due to the prompt triggering Azure OpenAI's content management policy (${hit}). Please modify your prompt and retry.`; out.push({ custom_id: o.custom_id, response: { body: { error: { code: 'content_filter', message } }, status_code: 400 }, error: null }); errs.push({ custom_id: o.custom_id, error: { code: 'content_filter', message } }); return; }
+      if (bad) { fail(o, 'invalid_image_url', /^data:/.test(bad) ? 'The base64 image data is not a valid image.' : `The image URL could not be downloaded by the provider: ${bad.slice(0, 120)}`); return; }
+      const hit = filtered(q); if (hit) { fail(o, 'content_filter', `The response was filtered due to the prompt triggering Azure OpenAI's content management policy (${hit}). Please modify your prompt and retry.`); return; }
       let content = '';
       const rf = o.body.response_format;
       const asked = jsonKeys(q);
@@ -223,7 +225,9 @@
       else if (asked) content = J(asked);
       else if (imgs.length && FakeLLM.mediaParts && FakeLLM.media) { const mp = FakeLLM.mediaParts(lastU.content); content = (mp.length && FakeLLM.media(mp, q, b.model)) || FakeLLM.reply(q, { model: b.model, system: sys }).text; }
       else content = (AIC.rag && AIC.rag(q, sys)) || FakeLLM.reply(q, { model: b.model, system: sys, history: hist }).text;
-      out.push({ custom_id: o.custom_id, response: { body: { choices: [{ message: { content } }] }, status_code: 200 }, error: null }); });
+      const r = ModelParams.limit(mdl, o.body, content, msgs.map(text).join('\n'));
+      const usage = ModelParams.usage(Math.max(1, Math.round(J(msgs).length / 4)), Math.round(r.text.length / 4), r.think);
+      out.push({ custom_id: o.custom_id, response: { status_code: 200, body: { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: `${mdl.id}-${mdl.version}`, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: r.cut ? 'length' : 'stop' }], usage } }, error: null }); });
     // output order is not guaranteed: keep the first, then the rest in a different order
     const shuffled = out.length > 2 ? [out[0]].concat(out.slice(1).reverse()) : out;
     const r = OS().resolve(b.output, b.rg); if (r && !r.err && r.bucket) {

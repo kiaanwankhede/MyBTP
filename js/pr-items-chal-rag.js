@@ -125,7 +125,7 @@ Emergency stop: Say "stop" or press the red button. A technician has to release 
   /* ===================== K3: grounding with a metadata filter ===================== */
   const Q3 = 'How long does the RX-500 run on one battery charge?', Q3B = 'What must I do before I open the battery cover?';
   const ASK = (extra, params, sys) => ({ config: { modules: {
-    prompt_templating: { model: { name: 'gpt-4o-mini' }, prompt: { template: [{ role: 'system', content: sys || 'Answer only from the context. If the context does not hold the answer, say that you do not know.' }, { role: 'user', content: 'Context: {{?context}}\nQuestion: {{?question}}' }] } },
+    prompt_templating: { model: { name: 'gpt-5-mini' }, prompt: { template: [{ role: 'system', content: sys || 'Answer only from the context. If the context does not hold the answer, say that you do not know.' }, { role: 'user', content: 'Context: {{?context}}\nQuestion: {{?question}}' }] } },
     grounding: { type: 'document_grounding_service', config: Object.assign({ filters: [Object.assign({ id: 'robots', data_repository_type: 'vector', data_repositories: ['<COLLECTION_ID>'], search_config: { max_chunk_count: 3 } }, extra ? { document_metadata: [extra] } : {})], placeholders: { input: ['question'], output: 'context' } }, params ? { metadata_params: params } : {}) } } },
     placeholder_values: { question: Q3 } });
   const ONLY = { key: 'product', value: ['RX-500'] }; const LOOSE = Object.assign({}, ONLY, { select_mode: ['ignoreIfKeyAbsent'] });
@@ -221,7 +221,7 @@ const template = [
   { role: 'user', content: 'Context: {{?context}}\\nQuestion: {{?question}}' }
 ];
 const chat = new OrchestrationClient(
-  { promptTemplating: { model: { name: 'gpt-4o-mini' }, prompt: { template } } },
+  { promptTemplating: { model: { name: 'gpt-5-mini' }, prompt: { template } } },
   { resourceGroup: 'default' }
 );
 
@@ -265,7 +265,7 @@ module.exports = class HelpService extends cds.ApplicationService {
   const reqs = (x, op, f) => x.did('cap-req', e => e.root === ROOT && e.op === op && e.st === 200 && f(e)); const forP = p => e => new RegExp(`"${p}"`).test(e.body); const unknown = e => /do(?:n't| not) know|cannot answer|does not contain information|no information/i.test(e.res);
   const vectorsIn = () => { const inst = S.subaccounts.flatMap(sa => sa.insts || []).find(i => i.name === `${PRJ}-db` && i.schema); if (!inst || typeof HC === 'undefined') return 0; const hi = HC.inst(inst.hana); const sc = hi && HC.db(hi).schemas[inst.schema];
     return sc ? Math.max(0, ...Object.values(sc.tables).map(t => { const c = vecCol(t); return c < 0 ? 0 : t.rows.filter(r => HSQL.isVec(r[c])).length; })) : 0; };
-  const CAPROWS = [['Project', m(ROOT)], ['Service', `${m('HelpService')} (${m('/odata/v4/help')}) with the actions ${m('loadParts')} and ${m('ask')}`], ['Bindings', `SAP AI Core ${m('aicore')} and the HDI container ${m(`${PRJ}-db`)} in the space ${m('dev')} of ${esc(L.aidev)}`], ['Models', `${m('text-embedding-3-small')} and ${m('gpt-4o-mini')}, resource group ${m('default')}`]];
+  const CAPROWS = [['Project', m(ROOT)], ['Service', `${m('HelpService')} (${m('/odata/v4/help')}) with the actions ${m('loadParts')} and ${m('ask')}`], ['Bindings', `SAP AI Core ${m('aicore')} and the HDI container ${m(`${PRJ}-db`)} in the space ${m('dev')} of ${esc(L.aidev)}`], ['Models', `${m('text-embedding-3-small')} and ${m('gpt-5-mini')}, resource group ${m('default')}`]];
   PR.chal('chal-cap-rag', { area: 'capagents', title: 'K5 · Build your own RAG service in CAP', level: 'Advanced', book: BOOK_HANA, mins: 60, go: BASD,
     goal: `Build the CAP project ${m(PRJ)}. Its ${m('HelpService')} has two actions. ${m('loadParts')} stores the robot data with vectors in SAP HANA Cloud. ${m('ask')} takes a product and a question, finds the matching texts of that product in SQL, and lets a model answer from them. Without facts it says that it doesn't know.`,
     about: `The data, for example as ${code('db/parts.json')}:${pre(PJSON)}The two questions:${pre(Q5)}${pre(Q5B)}Vectors need SAP HANA Cloud. In the local SQLite database ${code('cosine_similarity')} doesn't exist, so run the project with the profile ${code('hybrid')}.`,
@@ -290,7 +290,7 @@ module.exports = class HelpService extends cds.ApplicationService {
     this.on('askGrounded', async req => {
       const { product, question } = req.data;
       const client = new OrchestrationClient({
-        promptTemplating: { model: { name: 'gpt-4o-mini' }, prompt: { template } },
+        promptTemplating: { model: { name: 'gpt-5-mini' }, prompt: { template } },
         grounding: buildDocumentGroundingConfig({
           placeholders: { input: ['question'], output: 'context' },
           filters: [{

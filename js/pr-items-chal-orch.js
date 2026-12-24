@@ -102,7 +102,7 @@ Kind regards, Anna Schmidt`;
   const Q = ['How many annual leave days does employee ACM-20417 have left?', 'Please book annual leave for employee ACM-20417 from 15 to 19 March 2027.', 'Thanks, that is all for today!'];
   const bothTools = e => e.on.tools && NAMES.every(n => (e.tools || []).includes(n));
   const called = (e, n) => { const c = (e.calls || []).find(y => y.n === n); return c ? json(c.a) : null; };
-  const LOOP = { config: { modules: { prompt_templating: { model: { name: 'gpt-4o-mini' }, prompt: { tools: [TOOLS[0]], template: [{ role: 'user', content: Q[0] },
+  const LOOP = { config: { modules: { prompt_templating: { model: { name: 'gpt-5-mini' }, prompt: { tools: [TOOLS[0]], template: [{ role: 'user', content: Q[0] },
     { role: 'assistant', content: '', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_leave_balance', arguments: '{"employee_id":"ACM-20417","leave_type":"annual"}' } }] }, { role: 'tool', tool_call_id: 'call_1', content: '{"days_left": 12}' }] } } } } };
   PR.chal('chal-or-tools', { area: 'orch', title: 'O4 · Let the model choose between two functions', level: 'Intermediate', book: BOOK, mins: 25, go: OR,
     goal: `Give a leave assistant two functions, ${m('get_leave_balance')} and ${m('create_leave_request')}. The model must pick the right one for each request, fill in the arguments from the text, and simply answer when no function is needed. Save the workflow as ${m('leave-assistant-tools')}.`,
@@ -138,7 +138,7 @@ Kind regards, Anna Schmidt`;
   PR.chal('chal-or-schema', { area: 'orch', title: 'O5 · Answers that always fit your JSON schema', level: 'Intermediate', book: BOOK, mins: 20, go: OR,
     goal: `A program will read the model's answer, so every ticket must come back as JSON with exactly four fields: ${KEYS.map(code).join(', ')}. Make the service guarantee the shape with a strict schema. A ticket without an order number must give ${code('null')}, never an invented number. Save the workflow as ${m('ticket-to-json')}.`,
     about: `The two tickets:${TK.map(pre).join('')}The fields: ${code('category')} is one of ${CAT.map(code).join(', ')}; ${code('priority')} is one of ${PRIO.map(code).join(', ')}; ${code('summary')} is a text; ${code('order_number')} is a text or null. In a strict schema every field has to be listed in ${code('required')}, and unknown fields are forbidden. An optional value is a field that may be null.`,
-    use: USE('ticket-to-json', [['Variable', code('{{?ticket}}')], ['Schema name', m('ticket')], ['Model', `an OpenAI model such as ${m('gpt-4o-mini')} also checks the schema itself and names the mistake`]]),
+    use: USE('ticket-to-json', [['Variable', code('{{?ticket}}')], ['Schema name', m('ticket')], ['Model', `an OpenAI model such as ${m('gpt-5-mini')} also checks the schema itself and names the mistake`]]),
     hints: ['A rule in the prompt asks for JSON, a schema enforces it. Both the list of allowed values and "may be empty" belong into the schema.',
       `${EDIT}, Advanced on, <b>Response Format</b> on. The editor starts with an example (${code('translation_response')}): replace its properties. ${code('enum')} holds the allowed values, ${code('"type": ["string", "null"]')} allows an empty value.`,
       `System: ${code('Read the customer ticket and fill in the fields.')} User: ${code('{{?ticket}}')}. Response Format:${pre(J(FORMAT))}Run both tickets, then Save as ${code('ticket-to-json')}, scenario ${code(SC)}.`],
@@ -151,8 +151,8 @@ Kind regards, Anna Schmidt`;
       { t: 'Saved as ticket-to-json', d: 'With the strict schema in the response format.', go: OR, ok: x => saved(x, 'ticket-to-json').some(q => strictOk(((q.prompt_templating || {}).prompt || {}).response_format)) }] });
 
   /* ===================== O6: fallback ===================== */
-  const FIRST = 'gpt-5.1', SECOND = 'gpt-4o-mini';
-  const setOf = name => ({ prompt_templating: { model: { name, params: { max_tokens: 300 } }, prompt: { template: [{ role: 'user', content: 'Write one friendly sentence that welcomes {{?name}} to the team.' }] } } });
+  const FIRST = 'gpt-5.1', SECOND = 'gpt-5-mini';
+  const setOf = name => ({ prompt_templating: { model: { name, params: { max_tokens: 500 } }, prompt: { template: [{ role: 'user', content: 'Write one friendly sentence that welcomes {{?name}} to the team.' }] } } });
   const BODY = { config: { modules: [setOf(FIRST), setOf(SECOND)] }, placeholder_values: { name: 'Priya' } };
   PR.chal('chal-or-fallback', { area: 'orch', title: 'O6 · A second model steps in when the first one is missing', level: 'Advanced', book: BOOK_API, mins: 20, go: API,
     goal: `Your team wants to use ${m(FIRST)}, but SAP does not offer it in the region EU10, where your SAP AI Core runs. Show what happens when an app asks for it. Then send one request that names ${m(FIRST)} first and ${m(SECOND)} as the fallback, so that the app gets its answer without a second call.`,
