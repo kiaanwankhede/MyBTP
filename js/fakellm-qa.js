@@ -386,6 +386,8 @@
   // the question brings its own text; loose: say that the answer is missing
   F.textAsk = (raw, sys = '', loose) => {
     const x = F.splitAsk(raw); if (!x || x.asks.some(a => ORDER.test(a))) return ''; if (x.asks.length === 1 && MOODQ.test(x.asks[0]) && F.sentiment) return F.sentiment(raw, sys) || ''; const rows = rowsIn(x.text); if (rows) { const l = x.asks.map(a => F.askTable(rows, a)); if (l.every(Boolean)) return l.length > 1 ? l.map((a, i) => `${i + 1}. ${a}`).join('\n') : l[0]; return loose ? missing(x.text, x.asks[0]) : ''; }
+    // "Tables AUTHORS (ID, NAME) and BOOKS (ID, AUTHOR_ID). Which author has the most books?" asks for a query, not for a sentence
+    if (F.sqlTables && F.sqlTables(x.text) && !/\d|\b(?:has|have|contains?|belongs?|holds?|stores?|comes?|is|are|was|were)\b/i.test(x.text.replace(/[\w.]+\s*\([^()]*,[^()]*\)/g, ' ').replace(/\b(?:there|these|here|this|i|we|you) (?:is|are|have|has)\b/gi, ' '))) return '';
     if (/\b(?:create table|select\s.*\sfrom)\b/i.test(x.text) || (/^(?:i|we)(?:'m| am| are|'ve| have)?\s+(?:want|need|would like|build|building|try|trying|plan|planning|get|getting|use|using|run|running)\b/i.test(x.text) && !x.named && !loose)) return '';
     const l = answerAll(x.text, x.asks, x.named ? 0.3 : 0.45); const brief = BRIEF.test(`${sys}\n${raw}`);
     if (!l) return loose && (x.named || count(x.text) > 5) && x.asks.every(a => kindOf(a) && (x.named || (count(x.text) > 12 && /^(?:who|whose|where|when|often|long|money|count|percent)$/.test(kindOf(a))) || rankAll(factsOf(x.text), clean(a)).some(r => r.cover >= 0.3 || r.none))) ? (NONE.test(`${sys}\n${raw}`) ? "I don't know. The text does not say it." : missing(x.text, x.asks[0])) : '';
