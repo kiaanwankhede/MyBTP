@@ -151,7 +151,7 @@
   const adtRun = n => [{ at: '#adtRun', n: 'Run As › <b>ABAP Application (Console)</b> (F9).' }, { js: async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true })); await w8(1500); } },
     { until: () => ((document.getElementById('adtConsole') || {}).textContent || '').length > 40 }, { at: '#adtConsole', n }];
 
-  const SIMPLE = { ints: 'ZDEMO_INTS', desc: 'Simple ABAP AI demo', intm: 'ZDEMO_INTM', prov: 'Azure OpenAI', model: 'gpt-4.1-mini' };
+  const SIMPLE = { ints: 'ZDEMO_INTS', desc: 'Simple ABAP AI demo', intm: 'ZDEMO_INTM', prov: 'Azure OpenAI', model: 'gpt-5-mini' };
   PR.SHOW['abap-islm-simple-genai-scenario'] = {
     pre: ISLM_PRE,
     intro: ['The ISLM app for scenarios.', 'An intelligent scenario groups the models that ABAP code may call.', 'The model is the LLM in SAP AI Core.', 'Publishing puts the scenario into a package.', 'ISLM deploys the model in SAP AI Core.', 'ABAP calls the scenario through the ABAP AI SDK.', ''],
@@ -173,7 +173,7 @@
     6: adtRun('The model\'s answer in the console.') };
 
   const APPL = 'Name: Jordan Smith, e-mail jordan.smith@example.com. Five years of Python, built two machine learning models for demand forecasting, fine-tuned an LLM for support tickets, led a team of three.';
-  const ORCH = { ints: 'ZDEMO_INTS_ORCH', desc: 'ABAP AI with orchestration', intm: 'ZDEMO_INTM_ORCH', prov: 'AWS Bedrock', model: 'anthropic--claude-4-sonnet' };
+  const ORCH = { ints: 'ZDEMO_INTS_ORCH', desc: 'ABAP AI with orchestration', intm: 'ZDEMO_INTM_ORCH', prov: 'AWS Bedrock', model: 'anthropic--claude-4.6-sonnet' };
   PR.SHOW['abap-islm-orchestration-service-consumption'] = {
     pre: ISLM_PRE,
     intro: ['This scenario uses the orchestration service.', 'The execution flow template switches on masking and translation.', '', 'Templates are kept in the model, the ABAP code only names them.', '', '', '', ''],
@@ -198,7 +198,7 @@
     7: adtRun('The answer is in Spanish, and the name and e-mail were masked before the model saw them.') };
 
   const GD = ['SW_DEV_CONSULTING', 'CONTROLLING', 'HR', 'SW_DEV_AI', 'SW_DEV'];
-  const GRD = { ints: 'ZDEMO_INTS_GROUNDING', desc: 'ABAP AI with grounding', intm: 'ZDEMO_INTM_GROUNDING', prov: 'AWS Bedrock', model: 'anthropic--claude-4-sonnet' };
+  const GRD = { ints: 'ZDEMO_INTS_GROUNDING', desc: 'ABAP AI with grounding', intm: 'ZDEMO_INTM_GROUNDING', prov: 'AWS Bedrock', model: 'anthropic--claude-4.6-sonnet' };
   PR.SHOW['abap-islm-orchestration-grounding-consumption'] = {
     pre: ISLM_PRE,
     intro: ['Grounding: the scenario brings its own documents.', 'Five hiring guidelines, one per organization type.', 'The vector repository finds the guideline that fits.', 'The grounding output goes into the system prompt.', '', '', '', ''],

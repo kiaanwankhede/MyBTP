@@ -10,6 +10,9 @@
     { click: { text: conn, sel: '#connTiles > *' }, n: `Select the connection <b>${conn}</b>. The middle column lists its resource groups.`, after: 1000 },
     { click: { text: rg, sel: '#rgTiles > *' }, n: `Select the resource group <b>${rg}</b>. Everything you create next lives in it.`, after: 1000 },
   ];
+  // search a model in the open value help and select the row with exactly this name (Gemini 3.5 Flash, not 3.5 Flash-Lite)
+  const pickModel = (name, n) => [{ type: 'ui5-dialog[open] .lp-search', v: name },
+    { click: () => [...document.querySelectorAll('ui5-dialog[open] tr[data-id]')].find(r => { const b = r.querySelector('b'); return b && b.textContent.trim() === name; }), n, after: 300 }];
   // a sample photo of a supermarket shelf, drawn on a canvas and handed to a file input
   const shelf = () => new Promise(res => {
     const c = document.createElement('canvas'); c.width = 640; c.height = 420; const g = c.getContext('2d');
@@ -61,22 +64,22 @@
       { at: { text: 'foundation-models', sel: 'tr' }, n: 'Its executables are one per provider, for example <b>azure-openai</b>, <b>aws-bedrock</b> or <b>gcp-vertexai</b>.' }],
     3: [{ go: LPH('configs'), n: '<b>ML Operations › Configurations</b>: a configuration binds an executable to concrete parameter values.' },
       { click: { btn: 'Create' }, n: '<b>Create</b> opens the wizard.', after: 900 },
-      { type: '.ml-cname', v: 'gpt-4o-practice', n: 'Name: <b>gpt-4o-practice</b>.' },
+      { type: '.ml-cname', v: 'gpt-5.4-practice', n: 'Name: <b>gpt-5.4-practice</b>.' },
       { pick: '.ml-csc', v: 'foundation-models', n: 'Scenario <b>foundation-models</b>.' },
       { pick: '.ml-cver', v: () => { const o = [...document.querySelectorAll('.ml-cver ui5-option')].find(x => x.getAttribute('value')); return o ? o.getAttribute('value') : ''; }, n: 'Its version.' },
       { pick: '.ml-cex', v: 'azure-openai', n: 'Executable <b>azure-openai</b>: the models of OpenAI hosted on Azure.' },
       { click: '.op-wnext', n: 'Next: input parameters.', after: 900 },
-      { type: '[data-p="modelName"]', v: 'gpt-4o', n: '<b>modelName</b> gpt-4o.' },
+      { type: '[data-p="modelName"]', v: 'gpt-5.4', n: '<b>modelName</b> gpt-5.4.' },
       { type: '[data-p="modelVersion"]', v: 'latest', n: '<b>modelVersion</b> latest: the deployment moves to new versions of the model by itself.' },
       { click: '.op-wnext', n: 'Next: input artifacts. A model deployment needs none.', after: 900 },
       { click: '.op-wnext', n: 'Review.', after: 900 },
       { click: '.op-wnext', n: '<b>Create</b> saves the configuration.', after: 1200 }],
     4: [{ click: '.ml-cdep', n: '<b>Create Deployment</b> from the configuration.', after: 1000 },
-      { click: '.op-wnext', n: 'The wizard starts with <b>gpt-4o-practice</b> already selected. Next: the duration.', after: 900 },
+      { click: '.op-wnext', n: 'The wizard starts with <b>gpt-5.4-practice</b> already selected. Next: the duration.', after: 900 },
       { click: '.op-wnext', n: 'Duration <b>Standard</b>: the deployment runs until you stop it. Next: review.', after: 900 },
       { click: '.op-wnext', n: '<b>Create</b> starts it: Unknown, then Pending, then Running.', after: 1200 },
-      { until: () => (S.ai.deployments || []).some(d => d.status === 'RUNNING' && (S.ai.configs || []).some(c => c.id === d.config && c.name === 'gpt-4o-practice')) },
-      { go: LPH('deployments'), n: 'The deployment is <b>RUNNING</b>. Its URL is what the API calls to reach gpt-4o.' }],
+      { until: () => (S.ai.deployments || []).some(d => d.status === 'RUNNING' && (S.ai.configs || []).some(c => c.id === d.config && c.name === 'gpt-5.4-practice')) },
+      { go: LPH('deployments'), n: 'The deployment is <b>RUNNING</b>. Its URL is what the API calls to reach gpt-5.4.' }],
     5: [{ go: LPH('prompt-editor'), n: '<b>Generative AI Hub › Prompt Editor</b>.' },
       { at: '.pe-model', n: 'The <b>model</b> of the prompt. The value help lists every model your instance can use; the parameters (temperature, max tokens) belong to it.' },
       { type: '.pe-blk .pe-text', v: 'Explain in three sentences what the generative AI hub in SAP AI Core is for.', n: 'Write the prompt into the <b>User</b> message block.' },
@@ -94,7 +97,7 @@
       { click: { btn: 'Delete', dlg: true }, n: 'Confirm. This can\'t be undone.', after: 800 }],
     ...Object.fromEntries(TASKS.map(([t, why], i) => [8 + i, pe(t, why, i === 0)])),
     17: [{ go: LPH('chat'), n: '<b>Generative AI Hub › Chat</b>: a conversation with one model.' },
-      { at: '.lp-inrow .att', n: '<b>Add Images or PDFs</b> works only with a model that accepts images, such as GPT-4o.' },
+      { at: '.lp-inrow .att', n: '<b>Add Images or PDFs</b> works only with a model that accepts images, such as GPT-5 mini.' },
       { js: () => putFile('#chatFile', shelf) },
       { at: '#chatFiles', n: 'MyBTP attached a sample photo of a cereal shelf.' },
       { type: '#chatIn', v: 'What products do you see on this shelf?', n: 'Ask about the picture.' },
@@ -111,7 +114,7 @@
     2: pip('sap-ai-sdk-gen[langchain] langgraph'),
     3: cfgStep,
     4: [{ cell: 'from langchain_core.tools import tool\n\n@tool\ndef get_stock(material: str) -> int:\n    """Get the stock quantity of a material."""\n    return {"TG11": 1240, "TG12": 300}.get(material, 0)\n\n@tool\ndef to_pallets(quantity: int) -> int:\n    """Convert a quantity of pieces to pallets (40 pieces each)."""\n    return -(-quantity // 40)', n: 'Two tools with <b>@tool</b>. The docstring is the description the model reads to decide which tool fits.' }],
-    5: [{ cell: 'from gen_ai_hub.proxy.langchain.openai import ChatOpenAI\nfrom langgraph.prebuilt import create_react_agent\n\nagent = create_react_agent(ChatOpenAI(proxy_model_name="gpt-4o-mini"), [get_stock, to_pallets])\nres = agent.invoke({"messages": [{"role": "user", "content": "How many pallets do I need for the stock of material TG11?"}]})', n: '<b>create_react_agent</b> joins the model (gpt-4o-mini through the generative AI hub) and the tools. <b>invoke</b> runs the loop: model, tool, model again.', n2: 'The first answer of the model was a <b>tool call</b> (get_stock), not text.' }],
+    5: [{ cell: 'from gen_ai_hub.proxy.langchain.openai import ChatOpenAI\nfrom langgraph.prebuilt import create_react_agent\n\nagent = create_react_agent(ChatOpenAI(proxy_model_name="gpt-5-mini"), [get_stock, to_pallets])\nres = agent.invoke({"messages": [{"role": "user", "content": "How many pallets do I need for the stock of material TG11?"}]})', n: '<b>create_react_agent</b> joins the model (gpt-5-mini through the generative AI hub) and the tools. <b>invoke</b> runs the loop: model, tool, model again.', n2: 'The first answer of the model was a <b>tool call</b> (get_stock), not text.' }],
     6: [{ cell: 'for m in res["messages"]:\n    print(type(m).__name__, getattr(m, "tool_calls", "") or m.content)', n: 'Print every message of the run.', n2: 'You see the user question, the tool calls, the <b>ToolMessages</b> with 1240 and 31, and the final answer that uses both.' }],
   };
 
@@ -141,16 +144,16 @@
   const termText = () => { const sp = sp0(); const t = sp && (sp.terms || []).find(x => x.id === sp.curTerm); return t ? t.lines.map(l => l.t).join('\n') : ''; };
   const TOKEN = () => (/"access_token"\s*:\s*"([^"]+)"/.exec(termText()) || [])[1] || '<token>';
   const IMG = f => `https://raw.githubusercontent.com/SAP-samples/ai-core-samples/main/09_BusinessAIWeek/images/${f}`;
-  const curl = (q, f) => () => `curl -L '${KEY().serviceurls.AI_API_URL}/v2/inference/deployments/${(depOf('gpt-4o') || {}).id}/chat/completions?api-version=2023-05-15' --header 'AI-Resource-Group: default' --header 'Content-Type: application/json' --header 'Authorization: Bearer ${TOKEN()}' --data '{ "messages": [ { "role": "user", "content": [ { "type": "text", "text": "${q}" }, { "type": "image_url", "image_url": { "url": "${IMG(f)}" } } ] } ], "max_tokens": 4096 }'`;
-  const G4 = [['describe the scene', 'sceneDetection.jpg', 'An office desk: the model names what it sees in the photo.'], ['give me the bottle color and its count', 'objectDetection.jpg', 'Object detection: one blue bottle.'], ['what is this graph about', 'graph.jpg', 'A chart: the model reads the trend of a stock index.'], ['find x', 'math.jpg', 'A formula on a picture: the model solves it step by step (x = -1).'], ['extract text', 'handwrittenText.png', 'Handwriting to text (OCR).']];
+  const curl = (q, f) => () => `curl -L '${KEY().serviceurls.AI_API_URL}/v2/inference/deployments/${(depOf('gpt-5.4') || {}).id}/chat/completions?api-version=2024-10-21' --header 'AI-Resource-Group: default' --header 'Content-Type: application/json' --header 'Authorization: Bearer ${TOKEN()}' --data '{ "messages": [ { "role": "user", "content": [ { "type": "text", "text": "${q}" }, { "type": "image_url", "image_url": { "url": "${IMG(f)}" } } ] } ], "max_completion_tokens": 4096 }'`;
+  const PICS = [['describe the scene', 'sceneDetection.jpg', 'An office desk: the model names what it sees in the photo.'], ['give me the bottle color and its count', 'objectDetection.jpg', 'Object detection: one blue bottle.'], ['what is this graph about', 'graph.jpg', 'A chart: the model reads the trend of a stock index.'], ['find x', 'math.jpg', 'A formula on a picture: the model solves it step by step (x = -1).'], ['extract text', 'handwrittenText.png', 'Handwriting to text (OCR).']];
   PR.SHOW['ai-core-gpt4o-consumption'] = {
     pre: PREP,
     intro: ['Every call needs the values of the service key.', 'The model must run as a deployment.', 'The calls go from the terminal of the dev space.', 'A call needs an OAuth token first.', 'An image is one more content part of the message.', '', '', '', ''],
     0: viewKey,
-    1: deploy('gpt-4o', 'GPT-4o'),
+    1: deploy('gpt-5.4', 'GPT-5.4'),
     2: space(),
     3: [{ term: () => { const k = KEY(); return `curl -X POST '${String(k.url).replace(/\/oauth\/token$/, '')}/oauth/token?grant_type=client_credentials' -u '${k.clientid}:${k.clientsecret}'`; }, cwd: DIR, n: 'Ask the token server of the key for a token: <b>client credentials</b> grant, with client ID and secret as user and password.', n2: 'The answer holds <b>access_token</b>, valid for 12 hours. The next commands send it as <b>Authorization: Bearer</b>.' }],
-    ...Object.fromEntries(G4.map(([q, f, what], i) => [4 + i, [{ term: curl(q, f), cwd: DIR, n: i ? `Same call, other picture (<b>${f}</b>) and question "<b>${q}</b>".` : 'A chat completion to the deployment URL. The message has two <b>content parts</b>: the text, and an <b>image_url</b> with the picture. <b>AI-Resource-Group</b> says where the deployment runs.', n2: what }]])),
+    ...Object.fromEntries(PICS.map(([q, f, what], i) => [4 + i, [{ term: curl(q, f), cwd: DIR, n: i ? `Same call, other picture (<b>${f}</b>) and question "<b>${q}</b>".` : 'A chat completion to the deployment URL. The message has two <b>content parts</b>: the text, and an <b>image_url</b> with the picture. <b>AI-Resource-Group</b> says where the deployment runs.', n2: what }]])),
   };
 
   /* ---------- SAP's Streamlit app "Multimodal Intelligent Response Assistant" ---------- */
@@ -159,7 +162,7 @@
   const stIdle = () => { const sp = sp0(); const a = sp && BAS.stApp(sp); return !!a && !a.busy; };
   // load a sample file of MyBTP (img/practice) into a file input of the app
   const upload = (sel, f, mime) => ({ js: async () => { const r = await fetch('img/practice/' + f); const b = await r.blob(); const inp = document.querySelector(sel); if (!inp) return; const dt = new DataTransfer(); dt.items.add(new File([b], f, { type: mime })); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(x => setTimeout(x, 800)); for (let i = 0; i < 160 && !stIdle(); i++) await new Promise(x => setTimeout(x, 250)); } });
-  const ask = (q, n) => [{ type: '.stl-chatin input', v: q, submit: true, n: n || 'Ask in the chat input. <b>Send</b> runs main.py again with the question, as Streamlit does on every input.', after: 600 }, { until: stIdle }, { at: () => [...document.querySelectorAll('.stl-chat.a')].pop(), n: 'The answer of gemini-2.5-flash.' }];
+  const ask = (q, n) => [{ type: '.stl-chatin input', v: q, submit: true, n: n || 'Ask in the chat input. <b>Send</b> runs main.py again with the question, as Streamlit does on every input.', after: 600 }, { until: stIdle }, { at: () => [...document.querySelectorAll('.stl-chat.a')].pop(), n: 'The answer of gemini-3.5-flash.' }];
   const clearConv = { click: { text: 'Clear Conversation', sel: '.stl-btn' }, n: '<b>Clear Conversation</b> empties the history, so the next file starts a new context.', after: 900 };
   PR.SHOW['ai-core-genaihub-multimodal-usage'] = {
     pre: PREP,
@@ -168,10 +171,10 @@
     1: space(),
     2: [{ term: `mkdir -p ${DIR}` }, { term: `cd ${DIR}`, n: `The practice folder <b>${L.pyDir}</b>.` }, { term: 'git clone https://github.com/SAP-samples/aicore-genai-samples.git', n: `In <b>${L.pyDir}</b>, clone SAP's sample repository.`, n2: 'The repository is copied into the dev space; the app is in <b>genai-sample-apps</b>.' }],
     3: [{ term: `cd "${APPDIR}"`, n: 'Go into the app folder.' }, { term: 'pip install -r requirements.txt', n: '<b>requirements.txt</b>: streamlit, python-dotenv, Pillow, streamlit-mic-recorder and generative-ai-hub-sdk.', n2: 'Installed.' }],
-    4: deploy('gemini-2.5-flash', 'Gemini 2.5 Flash'),
+    4: deploy('gemini-3.5-flash', 'Gemini 3.5 Flash'),
     5: [{ go: () => '#/bas/' + DEVID() }, { pause: 1000 },
-      { file: APP + '/main.py', replace: 'Enter Your Model Deployement ID', v: () => (depOf('gemini-2.5-flash') || {}).id, n: 'In <b>main.py</b>, <b>load_model()</b> takes the deployment ID: MyBTP puts in the ID of your gemini-2.5-flash deployment.' },
-      { file: APP + '/main.py', replace: 'gemini-2.0-flash', v: 'gemini-2.5-flash', n: 'And the model name <b>gemini-2.5-flash</b> (2.0 is retired). <b>Ctrl+S</b> saves.' }],
+      { file: APP + '/main.py', replace: 'Enter Your Model Deployement ID', v: () => (depOf('gemini-3.5-flash') || {}).id, n: 'In <b>main.py</b>, <b>load_model()</b> takes the deployment ID: MyBTP puts in the ID of your gemini-3.5-flash deployment.' },
+      { file: APP + '/main.py', replace: 'gemini-2.0-flash', v: 'gemini-3.5-flash', n: 'And the model name <b>gemini-3.5-flash</b> (2.0 is retired). <b>Ctrl+S</b> saves.' }],
     6: [{ file: APP + '/.env', v: () => { const k = KEY(); return `AICORE_AUTH_URL="${String(k.url).replace(/\/oauth\/token$/, '')}"\nAICORE_CLIENT_ID="${k.clientid}"\nAICORE_CLIENT_SECRET="${k.clientsecret}"\nAICORE_BASE_URL="${k.serviceurls.AI_API_URL}/v2"\nAICORE_RESOURCE_GROUP="default"\n`; }, n: '<b>.env</b>: python-dotenv loads these five values as environment variables; the generative AI hub SDK reads them from there.' }],
     7: [{ term: 'streamlit run main.py', cwd: APP, n: '<b>streamlit run main.py</b> starts the app.', n2: 'Streamlit prints its Local URL, and BAS shows <b>A service is listening to port 8501</b>.' },
       { click: () => [...document.querySelectorAll('.bx-notif ui5-button')].find(b => /New Tab/.test(b.textContent)), opt: true, n: '<b>Open in a New Tab</b>.', after: 1500 },
@@ -292,7 +295,7 @@
     5: [advOn, modOn('fin', '<b>Input Filtering</b> ON: checks the prompt before the model sees it.'),
       { click: '#oe-sec-fin .oe-fall[data-t="az"]', n: '<b>Azure Content Safety</b>: select all four categories (Hate, Self-Harm, Sexual, Violence).', after: 500 },
       sliders('#oe-sec-fin', 0), { at: '#oe-sec-fin', n: 'Each slider to the left: <b>Allow Safe, Block Low, Medium and High</b>, the strictest setting.' }],
-    6: [{ at: '#oe-sec-model', n: '<b>Model Configuration</b>: the model and its parameters. Any model that the orchestration deployment offers works, for example GPT-4o mini.' }],
+    6: [{ at: '#oe-sec-model', n: '<b>Model Configuration</b>: the model and its parameters. Any model that the orchestration deployment offers works, for example GPT-5 mini.' }],
     7: [modOn('fout', '<b>Output Filtering</b> ON: checks the answer before you get it.'),
       { click: '#oe-sec-fout .oe-fall[data-t="az"]', opt: true, after: 500 },
       sliders('#oe-sec-fout', 0), { at: '#oe-sec-fout', n: 'The same four categories, also at the strictest level.' }],
@@ -564,8 +567,8 @@
       { click: '.ev-tpl', n: '1. Select Test Input. Runs <b>Prompt and Model</b>. <b>Select Prompt Template</b>.', after: 600 },
       { click: { text: 'prompt-registry-eval-acc-test', sel: 'ui5-dialog[open] tr[data-tid]' }, n: 'Your template.', after: 500 },
       { click: '.ev-models', n: '<b>Select Models</b>: one run per model, so pick two to compare.', after: 600 },
-      { type: 'ui5-dialog[open] .lp-search', v: 'GPT-4o mini' }, { click: () => document.querySelector('ui5-dialog[open] tr[data-id]'), n: '<b>GPT-4o mini</b>...', after: 300 },
-      { type: 'ui5-dialog[open] .lp-search', v: 'Gemini 2.5 Flash' }, { click: () => document.querySelector('ui5-dialog[open] tr[data-id]'), n: '...and <b>Gemini 2.5 Flash</b>.', after: 300 },
+      ...pickModel('GPT-5 mini', '<b>GPT-5 mini</b>...'),
+      ...pickModel('Gemini 3.5 Flash', '...and <b>Gemini 3.5 Flash</b>.'),
       { click: 'ui5-dialog[open] .ok', after: 500 },
       ...evDs('testdata/medicalqna_dataset.csv', '20'),
       ...evMets(['BERT Score', 'Pointwise Answer Relevance', 'Pointwise Correctness', 'Pointwise Instruction Following'], 'A computed metric that compares with the reference answer, and LLM-as-a-judge metrics:'),
@@ -655,7 +658,7 @@
   const poJob = () => ((S.ai.op || {}).jobs || []).filter(x => x.kind === 'optimization' && x.cfg.tpl === 'facility-json-template').pop();
   const FJ = 'Read this facility service e-mail:\n{{?input}}\nReply only with JSON: "urgency" (high, medium or low), "sentiment" (positive, neutral or negative) and "categories" (true or false for each of the ten categories). Nothing else.';
   PR.SHOW['ai-core-genaihub-prompt-optimization'] = {
-    intro: ['The optimizer calls the models through orchestration.', 'It writes its results through the default secret.', 'The dataset: e-mails with the expected JSON.', 'The prompt to improve.', '', 'From GPT-4o to Gemini 2.5 Pro.', '', 'The optimizer saved a new template.', ''],
+    intro: ['The optimizer calls the models through orchestration.', 'It writes its results through the default secret.', 'The dataset: e-mails with the expected JSON.', 'The prompt to improve.', '', 'From GPT-5.4 to Gemini 3.8 Flash.', '', 'The optimizer saved a new template.', ''],
     0: [...ws('aicore-conn', 'default'), ...orchCheck],
     1: [...osAdd('default', '', 'The optimizer writes its results through <b>default</b>.'), ...osShow('default')],
     2: [{ go: LPH('optimizations?tab=artifacts'), n: '<b>Optimizations</b>, tab <b>Artifacts</b>.' },
@@ -686,10 +689,10 @@
       { click: '.op-tpl', n: '1. Select Test Input. <b>Baseline Prompt</b>.', after: 600 },
       { click: () => [...document.querySelectorAll('ui5-dialog[open] tr[data-tid]')].find(r => { const n = r.querySelector('.pm-nm'); return n && n.textContent.trim() === 'facility-json-template'; }), n: '<b>facility-json-template</b> 1.0.0.', after: 500 },
       { click: '.op-origin', n: '<b>Origin Model</b>: the model the prompt was written for. It gives the baseline score.', after: 700 },
-      { click: () => [...document.querySelectorAll('ui5-dialog[open] .mb-card')].find(c => /GPT-4o/.test(c.textContent) && !/mini/i.test(c.textContent)), n: '<b>GPT-4o</b>.', after: 500 },
+      { click: () => [...document.querySelectorAll('ui5-dialog[open] .mb-card')].find(c => c.textContent.includes('(gpt-5.4)')), n: '<b>GPT-5.4</b>.', after: 500 },
       { at: '.op-targets', n: '<b>Selected Models</b>: the models to adapt the prompt for.' },
       { js: async () => { const el = document.querySelector('.op-targets'); if (el) el.dispatchEvent(new CustomEvent('value-help-trigger')); await new Promise(r => setTimeout(r, 600)); } },
-      { type: 'ui5-dialog[open] .lp-search', v: 'Gemini 2.5 Pro' }, { click: () => document.querySelector('ui5-dialog[open] tr[data-id]'), n: '<b>Gemini 2.5 Pro</b>.', after: 300 },
+      ...pickModel('Gemini 3.8 Flash', '<b>Gemini 3.8 Flash</b>.'),
       { click: 'ui5-dialog[open] .ok', after: 500 },
       { click: '.op-ds', n: '<b>Select Dataset</b>.', after: 600 },
       { click: { text: 'facility-train', sel: 'ui5-dialog[open] tr[data-id]' }, n: '<b>facility-train</b>.', after: 500 },
@@ -697,7 +700,7 @@
       { click: { btn: 'Next' }, n: '<b>Next</b>: 2. Select Metric.', after: 700 },
       { click: { text: 'JSON_Match', sel: '.op-mcards.pick .op-mcard' }, n: '<b>JSON_Match</b>: a computed metric, does the JSON answer match the expected JSON?', after: 400 },
       { click: { btn: 'Next' }, n: '<b>Next</b>: 3. Additional Configurations.', after: 700 },
-      { at: '.op-tom', n: 'The adapted template gets its own name, <b>facility-json-template-gemini-2_5-pro</b>, version 0.0.1. Few-shot prompting stays off.' },
+      { at: '.op-tom', n: 'The adapted template gets its own name, <b>facility-json-template-gemini-3_8-flash</b>, version 0.0.1. Few-shot prompting stays off.' },
       { click: { btn: 'Review' }, n: '<b>Review</b>.', after: 700 },
       { click: { btn: 'Create' }, n: '<b>Create</b>: the job starts at once.', after: 1000 }],
     6: [{ go: LPH('executions'), n: '<b>ML Operations › Executions</b>: the job runs with <b>genai-optimizations_autogenerated</b>.' },
@@ -706,11 +709,11 @@
       { click: () => { const j = poJob(); return j && [...document.querySelectorAll('.ml-tab tbody tr')].find(r => r.textContent.includes(j.id)); }, n: '<b>Completed</b>. Open it.', after: 900 },
       tabTo('logs'), { at: '.ml-tabs', n: '<b>Logs</b>: model mapping, prompt upload, the metric scores and the completed message.' }],
     7: [{ go: LPH('prompts'), n: 'The optimizer saved the improved prompt as a template.' }, { click: { btn: 'Dismiss', dlg: true }, opt: true, after: 500 },
-      { click: { text: 'facility-json-template-gemini-2_5-pro', sel: '.pm-tab tbody tr' }, n: 'Open <b>facility-json-template-gemini-2_5-pro</b> 0.0.1 and compare it with your own prompt.', after: 900 },
-      { at: '.lp-head, h1', n: 'The adapted prompt: worded for Gemini 2.5 Pro, same variable <b>{{?input}}</b>.' }],
+      { click: { text: 'facility-json-template-gemini-3_8-flash', sel: '.pm-tab tbody tr' }, n: 'Open <b>facility-json-template-gemini-3_8-flash</b> 0.0.1 and compare it with your own prompt.', after: 900 },
+      { at: '.lp-head, h1', n: 'The adapted prompt: worded for Gemini 3.8 Flash, same variable <b>{{?input}}</b>.' }],
     8: [{ go: LPH('optimizations'), n: '<b>Optimizations</b>, tab <b>Runs</b>.' },
       { click: () => { const j = poJob(); const r = j && ((S.ai.op || {}).runs || []).find(x => x.jobId === j.id && !x.parent); return r && [...document.querySelectorAll('.op-rtab tbody tr')].find(t => t.textContent.includes(r.name)); }, n: 'The run of your job.', after: 900 },
-      { at: { text: 'Baseline Scores' }, n: '<b>Baseline Scores</b>: your template with GPT-4o. <b>Optimization Scores</b>: Gemini 2.5 Pro before and after, with a link to the adapted template.' }] };
+      { at: { text: 'Baseline Scores' }, n: '<b>Baseline Scores</b>: your template with GPT-5.4. <b>Optimization Scores</b>: Gemini 3.8 Flash before and after, with a link to the adapted template.' }] };
 
   /* ---------- prompt optimization for tool calling (BFCL), API Client path ---------- */
   const F13 = '13_prompt_optimization_tools';
@@ -740,7 +743,7 @@
   const bfWait = [...sendIn(F13, 'get_execution', 'Ask for the status: <b>PENDING</b> or <b>RUNNING</b> at first.'),
     { until: () => { const id = bfExecId(); const ex = id && ((S.ai.executions || []).find(x => x.id === id) || (window.ML && ML.jobsIn ? ML.jobsIn('*').find(x => x.id === id) : null)); return !ex || /COMPLETED|DEAD/.test(ex.status || ''); } },
     { click: '#apSend', n: 'About twenty seconds later, send again: <b>COMPLETED</b>.', after: 1000 }];
-  const optName = custom => custom ? 'bfcl-tool-optimized-custom' : 'bfcl-tool-optimized-gemini25';
+  const optName = custom => custom ? 'bfcl-tool-optimized-custom' : 'bfcl-tool-optimized-gemini38';
   const optTpl = custom => (S.ai.templates || []).filter(t => t.name === optName(custom)).pop();
   const bfRead = custom => [...sendIn(F13, 'list_prompt_templates', `List the templates of genai-optimizations: the optimizer added <b>${optName(custom)}</b>.`),
     ...sendIn(F13, 'get_prompt_template', '', '', 400).slice(0, 2),
@@ -749,7 +752,7 @@
     { at: '.ap-rb', n: 'spec.template: the new <b>system prompt</b> explains the JSON tool-call format, lists the ten tools and gives an example.' }];
   const pasteSys = (req, custom) => ({ js: async () => { const ta = document.querySelector('#apBodyJson'); const t = optTpl(custom); const sys = t && (t.messages || []).find(m => m.role === 'system'); if (!ta || !sys) return; ta.value = ta.value.replace('<paste optimized system prompt here>', JSON.stringify(sys.content).slice(1, -1)); ta.dispatchEvent(new Event('input', { bubbles: true })); ta.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 400)); } });
   const rbEnd = { js: async () => { const rb = document.querySelector('.ap-rb'); if (!rb) return; const t = rb.textContent; const i = t.indexOf('"choices"'); let el = rb; while (el && el.scrollHeight <= el.clientHeight + 4) el = el.parentElement; if (el && i > 0) el.scrollTop = el.scrollHeight * (i / t.length) - 40; await new Promise(r => setTimeout(r, 300)); } };
-  const bfCmp = custom => [...sendIn(F13, 'completion_base', 'The base prompt with gemini-2.5-pro through your orchestration deployment...', '', 1500), rbEnd, { at: '.ap-rb', n: '...answers in prose: no JSON a program could call.' },
+  const bfCmp = custom => [...sendIn(F13, 'completion_base', 'The base prompt with gemini-3.8-flash through your orchestration deployment...', '', 1500), rbEnd, { at: '.ap-rb', n: '...answers in prose: no JSON a program could call.' },
     ...sendIn(F13, 'completion_optimized', '', '', 400).slice(0, 2),
     pasteSys('completion_optimized', custom), { at: '#apBodyJson', n: 'MyBTP pasted the optimized system prompt into the body (templating_module_config).' },
     { click: '#apSend', n: 'Send.', after: 1500 }, rbEnd, { at: '.ap-rb', n: 'Now the answer is a JSON object keyed by tool name, for example <b>weather_forecast</b> with location, days and units.' }];
@@ -770,7 +773,7 @@
   PR.SHOW['prompt-optimization-custom-metric'] = Object.assign(bfBase(true), {
     intro: ['The API calls need the key.', 'The comparison runs through orchestration.', 'The dataset API needs the default secret.', 'SAP uses Bruno; MyBTP has the same requests in its API Client.', '', '', '', 'Your own LLM-as-a-judge metric.', '', '', '', ''],
     7: [...sendIn(F13, 'get_metrics', 'The metrics there are: system ones like JSON_Match.'),
-      ...sendIn(F13, 'create_custom_metric', 'Your own metric <b>tool-call-accuracy</b>: gemini-2.5-pro judges each answer with a 5/3/1 rubric, evaluation steps and one example.', 'Created; its id goes into <b>custom_metric_id</b>.')],
+      ...sendIn(F13, 'create_custom_metric', 'Your own metric <b>tool-call-accuracy</b>: gemini-3.8-flash judges each answer with a 5/3/1 rubric, evaluation steps and one example.', 'Created; its id goes into <b>custom_metric_id</b>.')],
     8: bfExec('create_configuration_custom'), 9: bfWait, 10: bfRead(true), 11: bfCmp(true) });
 
   /* ---------- inference observability and batch consumption: SAP's own collections in the API Client ---------- */
@@ -780,7 +783,7 @@
   const body = (from, to) => ({ js: async () => { const ta = document.querySelector('#apBodyJson'); if (!ta) return; ta.value = ta.value.split(from).join(typeof to === 'function' ? to() : to); ta.dispatchEvent(new Event('input', { bubbles: true })); ta.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 400)); } });
   const sapCol = label => [{ go: '#/api-client', n: 'The <b>API Client</b> of MyBTP plays the role of Bruno.' },
     { click: '#apColMenu', n: 'Collections <b>⋯</b>.', after: 500 },
-    { click: { menu: label }, n: `<b>${label}</b>: SAP's collection files, as they are in SAP's GitHub repository.`, after: 900 }];
+    { click: { menu: label }, n: `<b>${label}</b>: SAP's collection files from SAP's GitHub repository, with today's names for models that are retired.`, after: 900 }];
   const envFill = n => [{ click: '#apEnvCfg', n: 'Open the <b>environments</b>.', after: 600 },
     { click: '#apEnvKey', n: n || '<b>Fill from a service key</b> with aicore-practice-key: URLs, client ID and secret.', after: 600 },
     { click: { btn: 'Fill', dlg: true }, n: 'Fill.', after: 500 },
@@ -839,14 +842,14 @@
     2: [selR('Create Object Store Secret'), body('"default"', '"batch-consumption"'), body('<bucket-name>', 'genai-practice-bucket'), body('<s3-endpoint-url>', 's3.eu-central-1.amazonaws.com'), body('<region>', 'eu-central-1'),
       { at: '#apBodyJson', n: 'MyBTP filled the placeholders: name <b>batch-consumption</b>, bucket <b>genai-practice-bucket</b>, endpoint and region.' },
       { click: '#apSend', n: 'Send.', after: 1000 }, { at: '.ap-rb', n: '"secret has been created".' }],
-    3: [{ at: '.ap-side', n: 'SAP\'s two example files: <b>input-batch-text.jsonl</b> (three text requests) and <b>input-batch-mixed.jsonl</b> (text, images, structured output). Each line: custom_id, method, url /v1/chat/completions and a body for gpt-4.1.' }],
+    3: [{ at: '.ap-side', n: 'SAP\'s two example files: <b>input-batch-text.jsonl</b> (three text requests) and <b>input-batch-mixed.jsonl</b> (text, images, structured output). Each line: custom_id, method, url /v1/chat/completions and a body for gpt-5.' }],
     4: [...onlyIf(() => !(S.apic && S.apic.cols || []).some(c => c.name === 'sap-ai-core-mybtp'), [{ click: '#apColMenu', n: 'For the upload MyBTP uses its own sample collection: Collections <b>⋯</b>...', after: 500 }, { click: { menu: 'Add the MyBTP sample: SAP AI Core' }, n: '...<b>Add the MyBTP sample: SAP AI Core</b>.', after: 900 }]),
       selR('get_token'), ...envFill(), { click: '#apSend', n: 'Send <b>get_token</b>.', after: 900 },
       { click: () => { const f = [...document.querySelectorAll('.ap-f')].find(x => x.textContent.includes('14_batch_consumption')); return document.querySelector('.ap-r[data-req="upload_input_text"]') ? document.querySelector('.ap-side') : f; }, n: 'Folder <b>14_batch_consumption</b>.', after: 400 },
       ...upB('upload_input_text', 'input-batch-text.jsonl'), ...upB('upload_input_mixed', 'input-batch-mixed.jsonl'),
       { at: '.ap-rb', n: 'Both files are in the bucket under <b>batch_input/</b> of the secret batch-consumption.' }],
     5: [selR('Create Batch Job', '<b>Create Batch Job</b>.'), body(IN, 'ai://batch-consumption/batch_input/input-batch-text.jsonl'), body(OUT, 'ai://batch-consumption/batch_output/'),
-      { at: '#apBodyJson', n: 'input.uri <b>ai://batch-consumption/batch_input/input-batch-text.jsonl</b>, output.uri <b>ai://batch-consumption/batch_output/</b>; type llm-native, azure-openai gpt-4.1.' },
+      { at: '#apBodyJson', n: 'input.uri <b>ai://batch-consumption/batch_input/input-batch-text.jsonl</b>, output.uri <b>ai://batch-consumption/batch_output/</b>; type llm-native, azure-openai gpt-5.' },
       { click: '#apSend', n: 'Send.', after: 1000 }, { at: '.ap-rb', n: '201, status <b>PENDING</b>; the script stores BATCH_ID.' }],
     6: [...sendR('Check Batch Status', '<b>Check Batch Status</b>.', 'PENDING, PREPARING_INPUT, INPUT_PREPARED, IN_PROGRESS, PREPARING_OUTPUT...'),
       { until: batchDone }, { click: '#apSend', n: 'Send again.', after: 1000 }, { at: '.ap-rb', n: '<b>COMPLETED</b>.' }],
@@ -860,17 +863,17 @@
       ...sendR('Get Batch Details', '<b>Get Batch Details</b>.'), ...sendR('List Batch Jobs', '<b>List Batch Jobs</b>: all your jobs.'),
       ...sendR('Delete Batch Job', '<b>Delete Batch Job</b>.', 'Deleted.')] };
 
-  /* ---------- SAP RPT-1 (SAP's collection with a parquet file) ---------- */
-  const rptCfg = () => ((S.ai.configs || []).filter(c => /sap-rpt-1-small/.test(JSON.stringify(c))).pop() || {}).id;
+  /* ---------- SAP-RPT-1.6 (SAP's collection with a parquet file) ---------- */
+  const rptCfg = () => ((S.ai.configs || []).filter(c => (c.params || {}).modelName === 'sap-rpt-1.6').pop() || {}).id;
   const rptDep = () => (S.ai.deployments || []).filter(d => d.config === rptCfg()).pop();
   PR.SHOW['ai-core-genaihub-sap-rpt-model-usage'] = {
     path: 'bruno', pre: PREP,
-    intro: ['The API calls need the key.', 'SAP\'s Bruno collection, with its data folder.', 'RPT-1 runs as your own deployment of a foundation model.', 'One table in, predictions out: no training.'],
+    intro: ['The API calls need the key.', 'SAP\'s Bruno collection, with its data folder.', 'SAP-RPT-1.6 runs as your own deployment of a foundation model.', 'One table in, predictions out: no training.'],
     0: viewKey,
     1: [...sapCol("Open SAP's sample: SAP RPT-1"), selR('get_token', 'Request <b>get_token</b>.'),
       ...envFill('<b>Fill from a service key</b> into environment sap-rpt-1-payment-transactions: baseUrl (without /v2), authUrl, clientId, clientSecret, resourceGroup default.'),
       { click: '#apSend', n: 'Send: the script stores <b>bearerToken</b>.', after: 1000 }],
-    2: [...sendR('create_configuration', '<b>create_configuration</b>: model <b>sap-rpt-1-small</b>, executable aicore-sap, scenario foundation-models.'),
+    2: [...sendR('create_configuration', '<b>create_configuration</b>: model <b>sap-rpt-1.6</b> (SAP\'s own file still names sap-rpt-1-small), executable aicore-sap, scenario foundation-models.'),
       setVar(null, 'configurationId', rptCfg), selR('create_deployment', 'MyBTP put its id into <b>configurationId</b>. Now <b>create_deployment</b>.'),
       { click: '#apSend', n: 'Send.', after: 1000 }, setVar(null, 'deploymentId', () => (rptDep() || {}).id),
       { until: () => { const d = rptDep(); return !!d && d.status === 'RUNNING'; } },
@@ -900,7 +903,7 @@
       ...envFill('<b>Fill from a service key</b> into environment test-env1: clientid, clientsecret, auth_url, ai_api_url.'),
       setVar(null, 'test_prefix', L.tabPrefix), { at: '#apEnvCfg', n: 'MyBTP also set <b>test_prefix</b> = genai-practice: your objects start with this name.' },
       { click: () => { const f = TAB3(); return f && f.querySelector('.ap-more'); }, n: 'The folder <b>3. Tabular Orchestration</b> has a variable of its own: ⋯ › Settings.' }, { click: { menu: 'Settings' }, after: 500 },
-      { at: '.fv-v', n: '<b>modelName</b> = sap-rpt-1.5-large. All prediction requests of this folder use it.' }, { click: '#apFolderNo' },
+      { at: '.fv-v', n: '<b>modelName</b> = sap-rpt-1.6-large (SAP\'s own file says 1.5-large). All prediction requests of this folder use it.' }, { click: '#apFolderNo' },
       selR('GET Bearer Token'), { click: '#apSend', n: 'Send: the script stores <b>bearer_token</b>.', after: 1000 }],
     2: [...sendR('1. GET Scenario - tabular-orchestration', 'The scenario <b>tabular-orchestration</b>.'), ...sendR('2. GET Executables*', 'Its executables.'),
       ...sendR('3. POST Create Configuration', '<b>Create Configuration</b>.'),
