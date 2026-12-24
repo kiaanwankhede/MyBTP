@@ -406,6 +406,7 @@
     if (!asked && !/^(?:which|what|who|whose|how many|how much|how often|show|list|give|get|find|count|select|all|the|top|total|average|sum|number|open|overdue|is|are)\b/.test(q) && !new RegExp(`^(?:${entity}) (?:of|from|by|with|without|including|in|on|at|due|per|that|which|who|lent|ordered|created|for|to|sorted|longer|shorter|older|newer|younger|over|above|below|under|more|less|between|starting|ending|after|before|since|until|this|last|next|where|having|not|never|overdue|joined|hired|paid|closed|sold|bought|returned|shipped|delivered)\\b`).test(q)) return null; if (/\b(?:entit(?:y|ies)|tables?|fields?|columns?|models?|associations?|compositions?|service|annotations?|cds|cap|abap|keys?|namespace|enum|schema|diagram|code|index(?:es)?|data types?|difference|mean(?:s|ing)?|example|sample|test data|btp|hana|sap|llm|prompt)\b/.test(q)) return null;
     const counted = model.some(x => x.f.some(f => /^(?:Integer|Decimal|Double)/.test(f.t || '') && new RegExp(`^(?:how (?:many|much)|(?:the )?total|(?:the )?sum of|(?:the )?average) (?:the |all |number of )*${words(f.n)}\\b`).test(q))); if (!new RegExp(`\\b(?:${entity})\\b`).test(q) && !/^who\b/.test(q) && !counted) return null; if (/^(?:what|who) (?:is|are) (?:an? )?[\w ]+$/.test(q) && !/\b(?:total|average|sum|number|newest|oldest|latest|highest|lowest|most|cheapest)\b|^who (?:is|are) (?:currently |still )?(?:on|in|absent|away|out|off|sick|ill|here|checked|staying|travell?ing|late|overdue)\b/.test(q)) return null;
     const s = special(st, q, big); const inCap = name => (st.form === 'cds' ? `\n\nThat is plain SQL on the tables from this model. In a CAP project the names carry the namespace: \`${upper(`my_${nsOf(st.a)}`)}_${name.replace(/_/g, '')}\`.` : ''), cap1 = s ? inCap(upper(s.x.e)) : ''; if (s) return { text: `${s.lead}\n\n${code('sql', s.sql)}${s.note ? `\n\n${s.note}` : ''}${st.form === 'cds' ? odata(st, s) || cap1 : ''}` };
+    const p = F.dm.query && F.dm.query(st, big); if (p && p.sql) return { text: `${p.lead}\n\n${code('sql', p.sql)}${p.notes.length ? `\n\n${p.notes.join(' ')}` : ''}${inCap(upper(p.base.e))}` };
     const g = general(st, big); return g ? { text: `${g}${inCap((/\bFROM\s+(\w+)/.exec(g) || ['', upper(model[0].e)])[1])}` } : null;
   };
 
@@ -417,6 +418,7 @@
     if (!/\?\s*$/.test(String(raw)) || /^(?:can|could|would) you\b/i.test(String(raw).trim())) { for (const [r, make] of CHANGES) { const m = r.exec(p); const c = m && make(st.model, m); if (c) return { text: drawn(st, c), state: { ...st, model: c.model } }; } }
     return tell(st, raw) || ask(st, raw);
   };
+  Object.assign(F.dm, { people, nameOf, END, a });
   F.modelAgain = (raw, msgs) => {
     let st = null, idle = 0;
     msgs.forEach((m, i) => {

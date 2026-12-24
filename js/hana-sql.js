@@ -258,6 +258,7 @@ const HSQL = (() => {
   const hasAgg = e => !!e && typeof e === 'object' && !isQuery(e) && ((e.k === 'fn' && AGG.includes(e.n) && !e.over) || Object.values(e).some(v => Array.isArray(v) ? v.some(hasAgg) : v && typeof v === 'object' && v.k && hasAgg(v)));
   function cmpVals(a, b) { if (a === null || b === null) return null; if (isVec(a) || isVec(b)) E(7, 'feature not supported: comparison of REAL_VECTOR values. There is no order defined on vector data types'); if (typeof a === 'number' && typeof b === 'string' && b.trim() !== '' && !isNaN(b)) b = Number(b); if (typeof b === 'number' && typeof a === 'string' && a.trim() !== '' && !isNaN(a)) a = Number(a); return a < b ? -1 : a > b ? 1 : 0; }
   const truthy = v => v === true || (typeof v === 'number' && v !== 0);
+  const tidy = n => (Number.isInteger(n) || !Number.isFinite(n) ? n : +n.toPrecision(15)); // 3 * 39.90 is 119.70 for a DECIMAL, not 119.69999999999999
   function ev(cx, e, env) {
     switch (e.k) {
       case 'lit': return e.v;
@@ -283,7 +284,7 @@ const HSQL = (() => {
         if (a === null || b === null) return null;
         if (isVec(a) || isVec(b)) return vecArith(e.op, a, b);
         const x = Number(a), y = Number(b); if (isNaN(x) || isNaN(y)) E(339, `invalid number: not a valid number string '${isNaN(x) ? a : b}'`);
-        return e.op === '+' ? x + y : e.op === '-' ? x - y : e.op === '*' ? x * y : (y === 0 ? E(307, 'numeric value out of range: division by zero') : x / y);
+        return tidy(e.op === '+' ? x + y : e.op === '-' ? x - y : e.op === '*' ? x * y : (y === 0 ? E(307, 'numeric value out of range: division by zero') : x / y));
       }
       case 'fn': return fn(cx, e, env);
       case 'cast': { const v = ev(cx, e.e, env); if (v === null || v === undefined) return null; const t = e.ty; if (/^(?:TINYINT|SMALLINT|INTEGER|INT|BIGINT)$/.test(t)) { const n = Number(v); if (isNaN(n)) E(339, `invalid number: not a valid number string '${v}'`); return Math.trunc(n); } if (/^(?:DECIMAL|SMALLDECIMAL|DOUBLE|REAL|FLOAT)$/.test(t)) { const n = Number(v); if (isNaN(n)) E(339, `invalid number: not a valid number string '${v}'`); return e.dec === undefined ? n : Math.round(n * 10 ** e.dec) / 10 ** e.dec; } if (t === 'DATE') return dayText(when(v).d); if (/^(?:TIMESTAMP|SECONDDATE)$/.test(t)) return stamp(when(v).d); if (/^N?(?:VARCHAR|CLOB)$|^STRING$/.test(t)) { const s = show(v); return e.len ? s.slice(0, e.len) : s; } return E(264, `invalid datatype: ${t}`); }
@@ -445,8 +446,8 @@ const HSQL = (() => {
     const uniq = e.distinct ? [...new Set(vals.map(show))].map(s => vals.find(v => show(v) === s)) : vals;
     switch (e.n) {
       case 'COUNT': return uniq.length;
-      case 'SUM': return uniq.length ? uniq.reduce((a, b) => a + Number(b), 0) : null;
-      case 'AVG': return uniq.length ? uniq.reduce((a, b) => a + Number(b), 0) / uniq.length : null;
+      case 'SUM': return uniq.length ? tidy(uniq.reduce((a, b) => a + Number(b), 0)) : null;
+      case 'AVG': return uniq.length ? tidy(uniq.reduce((a, b) => a + Number(b), 0) / uniq.length) : null;
       case 'MIN': return uniq.length ? uniq.reduce((a, b) => cmpVals(a, b) <= 0 ? a : b) : null;
       case 'MAX': return uniq.length ? uniq.reduce((a, b) => cmpVals(a, b) >= 0 ? a : b) : null;
       case 'STRING_AGG': { const sep = e.args[1] ? ev(cx, e.args[1], rows[0] || env) : ','; return uniq.map(show).join(sep); }
