@@ -4,12 +4,14 @@
    This file is the outermost part of the practice model. It looks at such prompts first, lets all the rules before it answer otherwise,
    and asks general knowledge (fakellm-world.js) and the writer of poems and stories (fakellm-verse.js) when they have no answer.
    - F.planSums(text): the calculations that a text asks for, as steps that build on each other
+   - F.stepwise(text): such a calculation line by line ("Think step by step."), F.worth(text): its result
    - F.mathTurn(messages, tools): one turn of an agent whose tools calculate
    - F.byExample(pairs, text): goes on with examples ("happy: sad, tall: short, big: ?")
+   - F.rowsIn(text), F.sayRows(question, rows): the result of a query ("[(8,)]") and what it says in words
    - F.formOf(text): the form that a program wants, and the question without that instruction
    - F.styleOf(sys), F.inStyle(text, style, question): role, name, accent, language and length from the system message
    - F.reactTurn(text): an agent that writes "Thought, Action, Action Input" as plain text
-   Loads after fakellm-standalone.js and before bfcl.js. */
+   Loads after fakellm-recall.js and before bfcl.js. */
 'use strict';
 (function () {
   if (typeof FakeLLM === 'undefined' || !FakeLLM.world || !FakeLLM.verse || !FakeLLM.standalone) return;
@@ -63,6 +65,14 @@
     return { steps, spans };
   };
   const DO = { add: (a, b) => a + b, subtract: (a, b) => a - b, multiply: (a, b) => a * b, divide: (a, b) => a / b, power: (a, b) => a ** b, square: a => a * a, root: a => Math.sqrt(a) };
+  const valuesOf = steps => { const v = []; const get = x => (x && x.ref !== undefined ? v[x.ref] : x); steps.forEach((s, k) => { v[k] = DO[s.op](get(s.a), get(s.b)); }); return v; };
+  F.worth = text => { const { steps } = F.planSums(text); return steps.length ? valuesOf(steps).pop() : undefined; };
+  // "12 * 12 + 6", step by step: only when the text has no other numbers, a story with numbers needs other rules
+  F.stepwise = text => {
+    const { steps, spans } = F.planSums(text); if (steps.length < 2) return ''; const rest = spans.slice().reverse().reduce((t, [a, b]) => `${t.slice(0, a)} ${t.slice(b)}`, String(text)); if (/\d/.test(rest)) return '';
+    const v = valuesOf(steps); if (v.some(x => !Number.isFinite(x))) return ''; const get = x => show(x && x.ref !== undefined ? v[x.ref] : x); const line = (s, k) => (s.op === 'root' ? `√${get(s.a)} = ${show(v[k])}` : s.op === 'square' ? `${get(s.a)}² = ${show(v[k])}` : `${get(s.a)} ${{ add: '+', subtract: '-', multiply: '×', divide: '÷', power: '^' }[s.op]} ${get(s.b)} = ${show(v[k])}`);
+    return `${steps.map((s, k) => `${k + 1}. ${line(s, k)}`).join('\n')}\n\nThe answer is **${show(v[v.length - 1])}**.`;
+  };
 
   /* ---------- tools that calculate ---------- */
   const OPNAME = [['root', /\b(?:square root|sqrt|root)\b/], ['square', /\bsquared?\b/], ['power', /\b(?:exponent\w*|power|pow|raise)\b/], ['add', /\b(?:add|adds|addition|adder|sum|plus)\b/], ['multiply', /\b(?:multipl\w*|product|times|mul)\b/], ['subtract', /\b(?:subtract\w*|minus|difference|sub)\b/], ['divide', /\b(?:divi\w*|quotient|div)\b/]];
@@ -71,6 +81,7 @@
     const f = defOf(t), name = split(f.name), desc = split(f.description), props = Object.entries(((f.parameters || f.inputSchema || {}).properties) || {}); const hit = (OPNAME.find(([, re]) => re.test(name)) || OPNAME.find(([, re]) => re.test(desc.split(/[.\n]/)[0])) || [''])[0]; const nums = props.filter(([, p]) => /^(?:number|integer)$/.test(typeOf(p) || '')), list = props.find(([, p]) => typeOf(p) === 'array' && /^(?:number|integer)$/.test(typeOf(p.items) || '')), text = props.filter(([, p]) => typeOf(p) === 'string' || !typeOf(p));
     if (hit && (nums.length >= (hit === 'square' || hit === 'root' ? 1 : 2) || list)) return { f, op: hit, nums, list }; return props.length && text.length === props.length && /\b(?:calculat\w*|math\w*|expression|evaluat\w*|comput\w*|arithmetic|llm math)\b/.test(`${name} ${desc}`) && (props.length === 1 || /expression|query|input|problem|question/.test(split(text[0][0]))) ? { f, op: 'any', text: text[0][0] } : null;
   };
+  const BINDS = { add: 1, subtract: 1, multiply: 2, divide: 2, power: 3, square: 3 };
   const SIGN = { add: '+', subtract: '-', multiply: '*', divide: '/', power: '**', square: '**' }, SAY = { add: 'plus', subtract: 'minus', multiply: 'times', divide: 'divided by', power: 'to the power of' };
   const show = v => { const r = +(+v).toFixed(6); return Math.abs(r) >= 1e4 && Number.isInteger(r) ? r.toLocaleString('en-US') : String(r); };
   const numIn = t => { const s = String(t === undefined || t === null ? '' : t).trim(); try { const j = JSON.parse(s); const v = typeof j === 'number' ? j : j && typeof j === 'object' ? Object.values(j).flat().find(x => typeof x === 'number') : typeof j === 'string' ? +j : undefined; if (Number.isFinite(v)) return v; } catch (e) { /* no JSON */ } const m = /-?\d[\d,]*(?:\.\d+)?(?:e[+-]?\d+)?(?!.*-?\d)/is.exec(s); return m ? +m[0].replace(/,/g, '') : undefined; };
@@ -81,8 +92,9 @@
     const toolFor = s => M.find(m => m.op === s.op) || (s.op === 'square' ? M.find(m => m.op === 'power') || M.find(m => m.op === 'multiply') : s.op === 'root' ? M.find(m => m.op === 'power') : null);
     // one after the other when the tools do single operations, as one expression for a calculator
     const uses = steps.map(() => 0); steps.forEach(s => [s.a, s.b].forEach(x => { if (x && x.ref !== undefined) uses[x.ref]++; })); const val = [], calls = []; let bad = '';
-    const text = (x, outer) => { if (!x || x.ref === undefined) return show(x).replace(/,/g, ''); const s = steps[x.ref]; const t = s.op === 'root' ? `sqrt(${text(s.a)})` : `${text(s.a, s.op)} ${SIGN[s.op]} ${s.op === 'square' ? 2 : text(s.b, s.op)}`; return outer && s.op !== 'root' && !(outer === 'add' && s.op === 'add') ? `(${t})` : t; };
-    const put = (m, args, k) => { const i = done.findIndex((d, j) => !used.has(j) && d.name === m.f.name && JSON.stringify(d.args) === JSON.stringify(args)); if (i >= 0) { used.add(i); const v = numIn(done[i].text); if (v === undefined) bad = bad || `${m.f.name}: ${done[i].text}`; else val[k] = v; } else calls.push({ name: m.f.name, args, k }); };
+    const text = (x, outer, right) => { if (!x || x.ref === undefined) return show(x).replace(/,/g, ''); const s = steps[x.ref]; const t = s.op === 'root' ? `sqrt(${text(s.a)})` : `${text(s.a, s.op)} ${SIGN[s.op]} ${s.op === 'square' ? 2 : text(s.b, s.op, true)}`; const p = BINDS[s.op], o = BINDS[outer]; return outer && s.op !== 'root' && (p < o || (p === o && (o > 2 || (right && /^(?:subtract|divide)$/.test(outer))))) ? `(${t})` : t; };
+    const same = (a, b, m) => JSON.stringify(a) === JSON.stringify(b) || (m.text && (x => x !== undefined && Math.abs(x - F.worth(String(b[m.text]))) < 1e-9)(F.worth(String(a[m.text] || ''))));
+    const put = (m, args, k) => { const i = done.findIndex((d, j) => !used.has(j) && d.name === m.f.name && same(d.args, args, m)); if (i >= 0) { used.add(i); const v = numIn(done[i].text); if (v === undefined) bad = bad || `${m.f.name}: ${done[i].text}`; else val[k] = v; } else calls.push({ name: m.f.name, args, k }); };
     if (any && !steps.every(s => toolFor(s))) steps.forEach((s, k) => { if (!uses[k]) put(any, { [any.text]: text({ ref: k }) }, k); });
     else {
       if (!steps.every(s => toolFor(s))) return null; let fits = true;
@@ -120,7 +132,38 @@
   // the examples in a text: two labels that take turns, or arrows. The last one is open
   F.examplesIn = text => {
     const t = String(text || '').replace(/\r/g, ''); const arrow = t.split('\n').map(l => /^\s*(?:[-*]\s+)?["“]?(.+?)["”]?\s*(?:=>|->|→|⇒)\s*(.*)$/.exec(l)).filter(Boolean); if (arrow.length > 1 && !arrow[arrow.length - 1][2].trim() && arrow.slice(0, -1).every(m => m[2].trim())) return { head: t.slice(0, t.indexOf(arrow[0][0])).trim(), pairs: arrow.slice(0, -1).map(m => [m[1], m[2].trim()]), q: arrow[arrow.length - 1][1] };
+    // "France: Paris", "Germany: Berlin", "Italy:": the lines at the end of the text
+    const kv = []; for (const l of t.trim().split('\n').reverse()) { const x = /^\s*(?:[-*]\s+)?["“]?([^:=\n]{1,60}?)["”]?\s*(?::|=)\s*(.*)$/.exec(l); if (!x || (kv.length > 0) !== !!x[2].trim() || x[2].trim().split(/\s+/).length > 4) break; kv.unshift(x); }
+    if (kv.length > 2 && new Set(kv.map(x => x[1].toLowerCase())).size === kv.length && !kv.some(x => /^(?:question|answer|q|a|input|output|context|text|summary|subject|from|to|name|date|title|note|task|human|ai|user|assistant|thought|action|observation)$/i.test(x[1].trim()))) return { head: t.slice(0, t.lastIndexOf(kv[0][0])).trim(), pairs: kv.slice(0, -1).map(x => [x[1].trim(), x[2].trim()]), q: kv[kv.length - 1][1].trim() };
     const m = [...t.matchAll(/(?:^|\n)[ \t]*([A-Za-z][\w ]{0,24}?)[ \t]*:[ \t]*([^\n]*)/g)].map(x => ({ k: x[1].toLowerCase(), v: x[2].trim(), i: x.index })); if (m.length < 4) return null; const z = m[m.length - 1], y = m[m.length - 2]; if (z.v || !y.v || z.k === y.k || t.slice(z.i).trim().replace(/^[^:]*:/, '').trim()) return null; const pairs = []; for (let i = m.length - 4; i >= 0; i -= 2) { if (m[i].k !== y.k || m[i + 1].k !== z.k || !m[i].v || !m[i + 1].v) break; pairs.unshift([m[i].v, m[i + 1].v]); } return pairs.length ? { head: t.slice(0, m[m.length - 2 - 2 * pairs.length].i).trim(), pairs, q: y.v, a: y.k, b: z.k } : null;
+  };
+
+  // examples whose answers are classes: "Text: I love this phone", "Sentiment: positive"
+  F.classLike = ex => {
+    const L = [...new Set(ex.pairs.map(p => p[1]))]; const about = `${ex.b || ''} ${ex.head || ''}`; if (L.some(x => x.split(/\s+/).length > 3) || !/\b(?:sentiment|categor\w*|labels?|class\w*|intent|topic|type|priority|department|team|language|emotion|mood|spam|tone|genre|route|queue|urgen\w*)\b/i.test(about)) return '';
+    if (/^language$/i.test(ex.b || '')) { const v = F.fromSchema({ type: 'object', properties: { language: { type: 'string' } } }, ex.q, ''); return v && v.language ? likeForm(String(v.language), L[0]) : ''; }
+    const words = s => (String(s).toLowerCase().match(/\p{L}{4,}/gu) || []).map(w => w.slice(0, 6)); const mood = x => String((F.moodOf(x) || {}).s || '').toLowerCase(); const q = words(ex.q), m = mood(ex.q);
+    if (L.some(x => /^(?:positive|negative|neutral|mixed|pos|neg)$/i.test(x))) return likeForm(L.find(x => x.toLowerCase().startsWith(m.slice(0, 3))) || m, L[0]);
+    // 1 and 0, good and bad: the class of the example with the same mood
+    if (/\bsentiment|mood|emotion|review\b/i.test(about) || L.every(x => /^(?:0|1|-1|good|bad|happy|sad|like|dislike)$/i.test(x))) { const p = ex.pairs.find(x => mood(x[0]) === m); if (p) return p[1]; }
+    const near = ex.pairs.map(p => [words(p[0]).filter(w => q.includes(w)).length, p[1]]).sort((a, b) => b[0] - a[0])[0]; const v = F.fromSchema({ type: 'object', properties: { [split(ex.b || 'category').replace(/\s+/g, '_')]: { type: 'string', enum: L } } }, ex.q, ''); const own = v && Object.values(v)[0]; return near[0] > 0 ? near[1] : own || '';
+  };
+
+  /* ---------- the result of a query in words ---------- */
+  // "[('Iron Maiden', 21), ('Led Zeppelin', 14)]" as Python prints it, JSON, or a plain value
+  F.rowsIn = text => {
+    const t = String(text || '').trim().replace(/^```\w*\n?|\n?```$/g, '').replace(/Decimal\(\s*['"]([^'"]+)['"]\s*\)/g, (x, n) => String(+n)).replace(/datetime\.(?:date|datetime)\(([^)]*)\)/g, (x, a) => `"${a.split(/,\s*/).slice(0, 3).map((n, i) => (i ? n.padStart(2, '0') : n)).join('-')}"`).trim(); if (!t) return null; let out = '';
+    for (let i = 0; i < t.length; i++) { const c = t[i]; if (c === "'" || c === '"') { let s = '', j = i + 1; while (j < t.length && t[j] !== c) { if (t[j] === '\\') j++; s += t[j++]; } out += JSON.stringify(s); i = j; } else out += c === '(' ? '[' : c === ')' ? ']' : c; }
+    try { const v = JSON.parse(out.replace(/,\s*\]/g, ']').replace(/\bNone\b/g, 'null').replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false')); return Array.isArray(v) ? (v.length && !v.some(x => x && typeof x === 'object') ? [v] : v) : [[v]]; } catch (e) { return t.length < 80 && !/\n/.test(t) ? [[t]] : null; }
+  };
+  F.sayRows = (question, rows) => {
+    const q = String(question || '').trim(); const R = (rows || []).map(r => (Array.isArray(r) ? r : r && typeof r === 'object' ? Object.values(r) : [r])); const v = x => (x === null || x === undefined ? 'no value' : typeof x === 'number' ? show(x) : String(x)); if (!R.length || (R.length === 1 && R[0].every(x => x === null))) return 'The query found nothing that matches the question.'; let m;
+    if (R.length === 1 && R[0].length === 1) {
+      const n = R[0][0]; if ((m = /^how many (.+?) (?:are|is) there(?: (.+?))?[?.\s]*$/i.exec(q))) return `There ${n === 1 ? 'is' : 'are'} ${v(n)} ${m[1]}${m[2] ? ` ${m[2]}` : ''}.`; if ((m = /^how many (.+?) do we have(?: (.+?))?[?.\s]*$/i.exec(q))) return `We have ${v(n)} ${m[1]}${m[2] ? ` ${m[2]}` : ''}.`; if ((m = /^how many (.+?) (?:are|is) (.+?)[?.\s]*$/i.exec(q))) return `${v(n)} ${m[1]} ${n === 1 ? 'is' : 'are'} ${m[2]}.`;
+      const a = F.toolAnswer && F.toolAnswer(q, [{ n: 'sql', r: String(n) }]); if (a) return a; if ((m = /^(?:what|which)(?:['’]s| is| are| was| were) (the .+?)[?.\s]*$/i.exec(q))) return `${cap(m[1])} is ${v(n)}.`; return typeof n === 'number' ? `The answer is ${v(n)}.` : `It is ${v(n)}.`;
+    }
+    if (R.every(r => r.length === 1) && R.length < 8) return `${(m = /^(?:which|what) ([\w -]{2,30}?) (?:are|is|do|does|did|have|has|can|live|work)\b/i.exec(q)) ? `The ${m[1].trim()} are` : 'The results are'} ${and(R.map(r => v(r[0])))}.`;
+    return `${R.length === 1 ? 'This is the result:' : 'These are the results:'}\n\n${R.slice(0, 20).map(r => `- ${v(r[0])}${r.length > 1 ? `: ${r.slice(1).map(v).join(', ')}` : ''}`).join('\n')}${R.length > 20 ? `\n\nThere are ${R.length - 20} more.` : ''}`;
   };
 
   /* ---------- the form that a program wants ---------- */
@@ -138,6 +181,8 @@
     if ((m = new RegExp(`(?:^|\\n|\\s)(?:your (?:response|answer|output) should be |answer as |return |respond with |give me |as )?(?:only )?(?:a )?(?:list of )?comma[- ]separated (?:values|list|items)\\b[^\\n]*(?:\\n(?=\\s*\`)[^\\n]*)?`, 'i').exec(t)) && t.length < 1200) return { kind: 'csv', q: tidy(t.replace(m[0], '\n')) };
     if ((m = new RegExp(`your (?:response|answer|output) should be a numbered list[\\s\\S]*?(?:3\\. baz|(?=\\n\\n(?!\\d))|$)`, 'i').exec(t))) return { kind: 'numbered', q: tidy(t.replace(m[0], ' ')) }; if ((m = /your (?:response|answer|output) should be a markdown list[^\n]*(?:\n- bar\n- baz`?)?/i.exec(t))) return { kind: 'bullets', q: tidy(t.replace(m[0], ' ')) };
     if ((m = /The output should be formatted as a XML file\.?[\s\S]*?(?:output tags\s*:?\s*(?:```)?\s*(\[[^\]]*\]|None)\s*(?:```)?|$)/i.exec(t))) return { kind: 'xml', tags: (String(m[1] || '').match(/['"]([\w-]+)['"]/g) || []).map(x => x.slice(1, -1)), q: tidy(t.replace(m[0], ' ')) };
+    // "Please enclose the movies in <movie></movie> tags"
+    if ((m = /(?:^|[.!?\n]\s*)(?:please\s+)?(?:enclose|wrap|put|write|return|give|surround)\b[^\n.<]{0,60}\b(?:in|inside|within|with|by|between)\s+<(\w[\w-]*)>(?:\s*(?:and\s+)?<\/\1>)?(?:\s*(?:xml\s+)?tags?)?[.!]?/i.exec(t)) && !/<(\w[\w-]*)>[^<]/.test(t.replace(m[0], ' '))) return { kind: 'xml', tags: [m[1]], q: tidy(t.replace(m[0], ' ')) };
     // { "answer": string  // the answer }: a snippet in place of a schema
     if ((m = /(?:The output should be a (?:markdown|json)[^\n]*\n+)?(?:```json)?\s*\{\s*\n((?:\s*"[\w ]+"\s*:\s*[\w[\]]+[^\n]*\n)+)\s*\}\s*(?:```)?/i.exec(t)) && /"[\w ]+"\s*:\s*(?:string|str|int|integer|number|float|bool|boolean|list|array)\b/i.test(m[1])) { const props = {}; m[1].split('\n').forEach(l => { const p = /"([\w ]+)"\s*:\s*([\w[\]]+)\s*,?\s*(?:\/\/\s*(.*))?$/.exec(l.trim()); if (p) { const ty = TYPES[p[2].toLowerCase()] || 'string'; props[p[1]] = Object.assign({ type: ty }, ty === 'array' ? { items: { type: 'string' } } : {}, p[3] ? { description: p[3].trim() } : {}); } }); if (Object.keys(props).length) return { kind: 'schema', schema: { type: 'object', properties: props, required: Object.keys(props) }, fence: /markdown code snippet|```json|code block/i.test(t), q: tidy(t.replace(m[0], '\n')) }; }
     // a JSON schema in the text; the one with "foo" is only the example of the instruction
@@ -161,6 +206,8 @@
   const xmlOf = (q, tags, sys, opt) => {
     const e = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); const own = [...q.matchAll(/<(\w[\w-]*)>\s*<\/\1>/g)].map(m => m[1]); const T = tags.length ? tags : own; const a = W.actor(q), has = re => T.find(x => re.test(x));
     if (a) { const outer = has(/^(?:movies|filmography|films)$/i) || (own[0] ? `${own[0]}s` : 'filmography'), one = has(/^(?:movie|film)$/i) || 'movie', act = has(/^actor$/i), name = has(/^(?:name|title)$/i), genre = has(/^genre$/i); const rows = a.films.map(x => { const f = W.film(x, true) || {}; return name || genre ? `<${one}><${name || 'name'}>${e(x)}</${name || 'name'}>${genre ? `<${genre}>${e(cap(f.genre || 'drama'))}</${genre}>` : ''}</${one}>` : `<${one}>${e(x)}</${one}>`; }); const body = act ? `<${act}>\n${name ? `<${name}>${e(a.name)}</${name}>\n` : ''}${rows.join('\n')}\n</${act}>` : rows.join('\n'); return `<${outer}>\n${body}\n</${outer}>`; }
+    // one tag around the normal answer
+    if (T.length === 1 && !/s$/i.test(T[0])) { const a = plain(F.reply(q, Object.assign({}, opt, { system: sys })).text); return a && !F.weakAnswer(a) ? `<${T[0]}>${/\n/.test(a) ? `\n${a}\n` : a}</${T[0]}>` : ''; }
     const s = F.fromSchema({ type: 'object', properties: Object.fromEntries((T.length ? T : ['answer']).map(k => [k, { type: 'string' }])) }, q.replace(/<\/?\w[\w-]*>/g, ' '), sys); const l = Object.entries(s).map(([k, v]) => `<${k}>${e(v)}</${k}>`); return l.length > 1 ? `<output>\n${l.join('\n')}\n</output>` : l[0];
   };
   const inForm = (f, sys, opt) => {
@@ -185,8 +232,9 @@
   /* ---------- a role and its way of speaking ---------- */
   const LANGS = 'German|French|Spanish|Hindi|Italian|Japanese|English|Portuguese|Dutch|Polish|Turkish|Russian|Chinese|Korean|Arabic|Marathi|Tamil|Telugu|Bengali|Swedish|Danish|Czech|Latin';
   const SPEAK = '(?:answers?|respond(?:s|ing)?|repl(?:y|ies|ying)|speaks?|speaking|writes?|talks?|talking|communicates?|says?|do(?:es)?|sounds?)';
+  const ONTEXT = /(?:^|[.!?:\n]\s*|\b(?:you|and|then|will|to)\s+)(?:please\s+)?(?:summari[sz]e|shorten|draft|classify|categori[sz]e|extract|rewrite|rephrase|correct|proofread|improve|evaluate|grade|score|rate|label|convert|write|create|generate|compose|prepare)s?\b[^.\n]{0,60}\b(?:repl(?:y|ies)|texts?|tickets?|mails?|e-?mails?|messages?|reviews?|summar(?:y|ies)|articles?|documents?|reports?|letters?|notes|response to|answer to)\b/i;
   F.styleOf = sys => {
-    const s = String(sys || ''); if (!s.trim() || s.length > 3000 || /\bjson\b|\btranslat\w*\b/i.test(s)) return null; const st = { any: false }; const keep = []; let m;
+    const s = String(sys || ''); if (!s.trim() || s.length > 3000 || /\bjson\b|\btranslat\w*\b/i.test(s) || ONTEXT.test(s)) return null; const st = { any: false }; const keep = []; let m;
     s.split(/(?<=[.!?])\s+|\n+/).map(x => x.trim()).filter(Boolean).forEach(x => {
       let hit = false; const set = (k, v) => { if (st[k] === undefined) { st[k] = v; st.any = true; } hit = true; }; const only = /\b(?:context|documents?|sources?|facts|policy)\b|\bonly (?:about|questions)\b/i.test(x);
       if ((m = /\b(?:[Yy]our name is|[Yy]ou are called|[Cc]all yourself|[Yy]ou go by(?: the name)?|(?:assistant|bot|chatbot|agent|robot|model|helper|cat|dog|wizard|pirate|teacher|tutor|guide)(?:,)? (?:named|called))\s+["“']?([A-Z][\w-]*(?:\s+[A-Z][\w-]*)?)/.exec(x))) set('name', m[1]); else if ((m = /^You(?: are|['’]re)\s+(?!SAP\b|GPT\b|German\b|French\b|English\b|Spanish\b|Indian\b|Italian\b|Now\b)([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)(?=\s*(?:,|\.|!|$|and\b|-|–))/.exec(x))) set('name', m[1]); else if ((m = /\byou are (?:the |a )?(?:large )?(?:language |ai )?(?:model|llm)\s+([A-Z][\w .-]{2,30}?)(?=[.,!]|\s+(?:and|who|that)\b|$)/i.exec(x))) { set('name', m[1]); st.model = true; }
@@ -233,7 +281,7 @@
   // an article cut down to its first sentences, without its title
   const brief = (t, n) => { if (/```/.test(t) || n === undefined) return t; const l = sentences(t).filter(x => !/:$/.test(x)); return l.slice(0, n).join(' ') || t; };
   const opening = t => (String(t).split(/\n{2,}/).find(p => p.trim() && !/^\s*(?:#|\||```|[-*•]\s|\d+[.)]\s)/.test(p)) || t); const core = s => (s.split(/\s+/).length < 17 ? s : s.replace(/(?:,)?\s+(?:that|which|so that|so|where|because|while|and it|as it)\s.*$/i, '').replace(/[,;:\s]+$/, '').replace(/([^.!?])$/, '$1.'));
-  const toWords = (t, n) => { const l = sentences(t); let out = ''; for (const s of l) { const x = out ? `${out} ${s}` : s; if (x.split(/\s+/).length <= n) out = x; else break; } if (out) return out; const s = (l[0] || plain(t)).replace(/\s*\([^)]*\)/g, ''); if (s.split(/\s+/).length <= n) return s; const parts = s.split(/(?:,|;|:)\s+|\s+(?=(?:that|which|so that|because|where|while|and it)\b)/); let y = ''; for (const p of parts) { const x = y ? `${y} ${p}` : p; if (x.split(/\s+/).length <= n) y = x; else break; } const w = (y || s).split(/\s+/); let cut = w.slice(0, n); while (cut.length > 3 && /^(?:the|a|an|of|in|to|and|or|with|for|that|from|by|on|at|as|is|are|its?|SAP['’]s)$/i.test(cut[cut.length - 1])) cut = cut.slice(0, -1); return `${cut.join(' ').replace(/[,;:.]+$/, '')}.`; };
+  const toWords = (t, n) => { const l = sentences(t); let out = ''; for (const s of l) { const x = out ? `${out} ${s}` : s; if (x.split(/\s+/).length <= n) out = x; else break; } if (out) return out; const s = (l[0] || plain(t)).replace(/\s*\([^)]*\)/g, ''); if (s.split(/\s+/).length <= n) return s; const parts = s.split(/(?<=[,;:])\s+|\s+(?=(?:that|which|so that|because|where|while|and it)\b)/); let y = ''; for (const p of parts) { const x = y ? `${y} ${p}` : p; if (x.split(/\s+/).length <= n) y = x; else break; } const w = (y || s).split(/\s+/); let cut = w.slice(0, n); while (cut.length > 3 && /^(?:the|a|an|of|in|to|and|or|with|for|that|from|by|on|at|as|is|are|its?|SAP['’]s)$/i.test(cut[cut.length - 1])) cut = cut.slice(0, -1); return `${cut.join(' ').replace(/[,;:.]+$/, '')}.`; };
   const topicOf = q => (/\b(?:about|on|of)\s+(?:the\s+|an?\s+|your\s+|my\s+)?([^.?!\n]{2,50})/i.exec(q) || /^(?:what|who) (?:is|are)\s+(?:the\s+|an?\s+)?([^.?!\n]{2,50})/i.exec(q) || [])[1] || '';
   F.inStyle = (text, st, q) => {
     let t = String(text || ''); const talk = SMALLASK.test(q) || HOWARE.test(q) || HI.test(q); if (st.verse === 'haiku' && !talk) { const v = F.verse(`Write a haiku about ${topicOf(q) || F.searchWords(q)}`); if (v) t = v.replace(/^\*\*.*\*\*\n+/, ''); } if (st.child && !talk && !st.one) { const x = topicOf(q), s = x ? String(reply0(`Explain ${x} like I am five`, {}).text || '') : ''; t = s && !F.weakAnswer(s) && !/^#/.test(s) ? s.split('\n\n')[0] : brief(t, 2); }
@@ -255,16 +303,35 @@
   const ENDLABEL = /\n\s*(?:concise summary|summary|final summary|helpful answer|answer|response|output|result|translation|your answer|rewritten text|the answer)\s*:\s*$/i;
   // CORRECT or INCORRECT, yes or no: a judge without a schema
   const judged = (raw, sys) => { const all = `${sys}\n${raw}`; const two = /\b(correct|yes|true|pass|relevant|grounded|supported)['"”]?\s*(?:or|\/)\s*['"“]?(incorrect|no|false|fail|irrelevant|not relevant|not grounded|unsupported|not supported)\b/i.exec(all); if (!two || !/\b(?:grad(?:e|er|ing)|assess\w*|judg\w*|evaluat\w*|relevan\w*|scor(?:e|ing))\b/i.test(all)) return ''; const at = raw.search(/\bBegin!/i); const v = F.verdict(at >= 0 ? raw.slice(at + 6) : raw, sys); return v ? (v.ok ? two[1] : two[2]) : ''; };
+  // "Let's think step by step" and its relatives at the end of a prompt
+  const COT = /^([\s\S]{8,}?)\s*(?:\n\s*(?:answer|a|solution)\s*:\s*)?(?:let(?:['’]?s| us) (?:think|work|solve|reason|go)[^.\n]{0,40}step[- ]by[- ]step|(?:please )?(?:think|reason|go|work|solve it|do it|explain it) (?:\w+ ){0,3}?step[- ]by[- ]step|(?:please )?show (?:me )?(?:your|the|all) (?:steps|work(?:ing)?|reasoning|calculations?))\b[^.\n]{0,60}[.!:]?\s*$/i;
+  // prompts of the known chains: summaries of summaries, a passage for a search by meaning, a query and its result
+  const chain = (raw, again) => {
+    let m; const lines = t => t.split('\n').map(x => x.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()).filter(Boolean); const whole = l => l.map(x => (/[.!?]$/.test(x) ? x : `${x}.`)).join(' ');
+    const run = raw.slice(Math.max(0, raw.toLowerCase().lastIndexOf('question:'))); if (/\bsql/i.test(raw) && (m = /^question\s*:\s*([^\n]+)[\s\S]*?\n\s*(?:sql ?)?(?:query ?)?(?:result|response)s?\s*:\s*([\s\S]*?)(?:\n\s*(?:final )?answer\s*:?\s*)?$/i.exec(run))) { const rows = F.rowsIn(m[2]); if (rows) return F.sayRows(m[1].trim(), rows); }
+    // the first step of the same chain wants the query and nothing else
+    if (/\bSQLQuery\s*:\s*$/.test(raw) && /\bCREATE TABLE\b/i.test(raw)) { const at = raw.search(/\b(?:only use the following tables|use the following tables|tables?\s*:|CREATE TABLE)/i); const t = reply0(`${raw.slice(at).replace(/\n\s*SQLQuery\s*:\s*$/, '')}\n\nWrite the SQL query.`, {}); const c = /```(?:sql)?\n([\s\S]*?)```/.exec(String((t && t.text) || '')); if (c) return c[1].trim(); }
+    if ((m = /\bexisting summary\b[^:\n]*:\s*([\s\S]+?)\n[\s\S]*?-{3,}\s*\n([\s\S]+?)\n\s*-{3,}/i.exec(raw))) { const l = [...new Set(F.sentencesOf(whole(lines(m[1]))).concat(F.sentencesOf(whole(lines(m[2])))).map(x => x.trim()))]; return l.length < 5 ? l.join(' ') : F.sumUp(l.join(' '), { sents: 4 }); }
+    if ((m = /^\s*(?:the following|here|these|below) (?:is|are) (?:an? |the )?(?:(?:set|list|collection|number|couple) of )?(?:\w+ )?(summaries|documents|docs|texts|reviews|notes|messages|comments|excerpts)\b[^\n:]{0,40}:?\s*\n([\s\S]+?)\n\s*((?:take|based on|using|write|create|combine|distill|merge|consolidate|from|identify|find)\b[^\n]+(?:\n[\s\S]{0,160})?)$/i.exec(raw))) {
+      const l = [...new Set(F.sentencesOf(whole(lines(m[2]))).map(x => x.trim()))]; if (/\bthemes?\b|\btopics?\b/i.test(m[3]) && !/\bsummar/i.test(m[3])) return `The main themes are:\n\n${F.keywordsOf(l.join(' '), 5).split('\n').map(x => `- ${cap(x.replace(/^- /, ''))}`).join('\n')}`; if (/\b(?:summar|distill|combine|consolidat|merge)/i.test(m[3])) return l.length < 5 ? l.join(' ') : F.sumUp(l.join(' '), { sents: 4 }); }
+    // a passage that would answer the question, to search with it (HyDE)
+    if ((m = /\bwrite (?:an? )?(?:[\w-]+ ){0,4}?(?:passage|paragraph|document|answer)\b[^\n:.]{0,60}\b(?:to answer|that (?:would )?answers?|answering)\b[^\n:]{0,40}[.:]?\s*(?:\n\s*)?(?:question\s*:\s*)?([^\n]+?\??)\s*(?:\n\s*(?:passage|paragraph|answer|document)\s*:\s*)?$/i.exec(raw)) && m[1].split(/\s+/).length > 2) { const a = again(m[1].trim(), { system: '', history: [] }); const v = F.weakAnswer(a) ? F.verse(`Write a paragraph about ${F.topicIn(m[1].trim())}`) : a; if (v) return sentences(v).filter(x => !/:$/.test(x)).slice(0, 5).join(' '); }
+    // <thinking> and <answer>: the way first, then the result
+    const T = [...raw.matchAll(/<(\w[\w-]*)>/g)].map(x => x[1]), think = T.find(x => /^(?:think(?:ing)?|scratch_?pad|reasoning|analysis|thoughts?|steps)$/i.test(x)), end = T.find(x => /^(?:final_?)?(?:answer|result|output|response|solution)$/i.test(x));
+    if (think && end && raw.length < 1500) { const q = raw.split(/(?<=[.!?])\s+|\n+/).filter(x => !/<\/?\w[\w-]*>/.test(x)).join(' ').trim(); if (q) { const a = again(q, { system: '' }); if (!F.weakAnswer(a)) { const steps = F.stepwise(q); const way = steps ? steps.split('\n\n')[0] : a.split('\n').length > 1 || plain(a).split(/\s+/).length > 12 ? plain(a) : `The question is: ${q}\nWhat I know about it: ${plain(a)}`; const b = (/\*\*([^*]{1,60})\*\*/.exec(steps ? steps.split('\n\n')[1] : a) || [])[1]; return `<${think}>\n${way}\n</${think}>\n<${end}>${(b || sentences(a)[0] || plain(a)).replace(/[.]$/, '')}</${end}>`; } } }
+    return '';
+  };
   let depth = 0;
   const own = (raw, sys, hist, opt) => {
     const free = !F.scopeOf(sys), said = hist.filter(m => role(m) === 'assistant').map(textOf); let m, x; const again = (q, o) => String(F.reply(q, Object.assign({}, opt, o)).text || ''); if (!free || opt.grounded) return '';
-    if ((x = F.reactTurn(raw, opt))) return x; if (raw.length < 6000 && (x = F.askStandalone(raw, sys, hist))) return x; if ((x = judged(raw, sys))) return x;
+    if ((x = F.reactTurn(raw, opt)) || (x = F.oddSum(raw))) return x; if (raw.length < 6000 && (x = F.askStandalone(raw, sys, hist))) return x; if ((x = judged(raw, sys))) return x; if (raw.length < 12000 && (x = chain(raw, again))) return x;
+    if (raw.length < 2000 && (m = COT.exec(raw))) { const q = m[1].replace(/^\s*(?:question|q|problem|task)\s*:\s*/i, '').trim(); if (/\?|^(?:calculate|compute|solve|what|how|add|multiply|find)\b/i.test(q) && !/(?:^|\n)\s*(?:question|q)\s*:/i.test(q)) return F.stepwise(q) || F.oddSum(q) || F.solveWords(q, true) || again(q, {}); }
     // a whole conversation in one text, "Question: … Answer:" too
     if (/(?:^|\n)[ \t]*\**(?:ai|assistant|bot|chatbot|answer|a|response|helpful answer)\**[ \t]*:\**[ \t]*(?:let['’]?s think step by step\.?)?\s*$/i.test(raw)) {
-      const ex = F.examplesIn(raw); if (ex && ex.pairs.length && (x = F.byExample(ex.pairs, ex.q))) return x; const few = ex && ex.pairs.length > 1 && ex.pairs.every(p => p[1].split(/\s+/).length < 4); const c = few ? null : F.talkOf(raw);
+      const ex = F.examplesIn(raw); if (ex && ex.q && (x = F.solveLike(ex.q, ex.pairs.map(p => p[1])))) return x; if (ex && ex.pairs.length && (x = F.byExample(ex.pairs, ex.q) || (ex.pairs.length > 1 && F.classLike(ex)))) return x; const few = ex && ex.pairs.length > 1 && ex.pairs.every(p => p[1].split(/\s+/).length < 4); const c = few ? null : F.talkOf(raw);
       if (c && c.turns.length > 1 && !AICparts(raw, sys)) { const l = c.turns.slice(); while (l.length && l[l.length - 1].role === 'assistant') l.pop(); const last = l.pop(); if (last && last.content) { const head = c.head.replace(/(?:^|(?<=[.!?\n])\s*)(?:the following is (?:a|an)\b[^.\n]*conversation[^.\n]*[.\n]?|current conversation\s*:?|previous conversation\s*:?|chat history\s*:?|begin!?|the ai is talkative[^.]*\.|if the ai does not know[^.]*\.|you do not need to use these pieces[^)]*\)?)/gi, ' ').replace(/\s+/g, ' ').trim(); return again(last.content, { system: [sys, head].filter(Boolean).join('\n'), history: hist.concat(l.map(y => ({ role: y.role, content: y.content }))) }); } }
     }
-    const ex = F.examplesIn(raw); if (ex && (x = F.byExample(ex.pairs, ex.q))) return x; if (ex && (m = new RegExp(`\\b(?:to|into)\\s+(${LANGS})\\b`, 'i').exec(ex.head)) && (x = word(ex.q, cap(m[1].toLowerCase())))) return likeForm(x, ex.pairs[0] ? ex.pairs[0][1] : x);
+    const ex = F.examplesIn(raw); if (ex && (x = F.byExample(ex.pairs, ex.q) || (ex.pairs.length > 1 && F.classLike(ex)))) return x; if (ex && (m = new RegExp(`\\b(?:to|into)\\s+(${LANGS})\\b`, 'i').exec(ex.head)) && (x = word(ex.q, cap(m[1].toLowerCase())))) return likeForm(x, ex.pairs[0] ? ex.pairs[0][1] : x);
     // examples as messages before the question
     const pairs = []; for (let i = 0; i + 1 < hist.length; i++) if (role(hist[i]) === 'user' && role(hist[i + 1]) === 'assistant') pairs.push([textOf(hist[i]), textOf(hist[i + 1])]); if (pairs.length > 1 && pairs.every(p => p[1].split(/\s+/).length < 5 && p[0].length < 80) && raw.length < 120 && (x = F.byExample(pairs, twoIn(raw) ? raw : raw.replace(/^what is (?:the \w+ of )?/i, '')))) return x;
     if (!/\bjson\b/i.test(sys)) { const f = F.formOf(raw); if (f && (x = inForm(f, sys, opt))) return x; const k = raw.length < 1500 && !objects(raw).length ? keysIn(raw) : null; if (k && k.q && !/\b(?:employees|rows|records|items|examples|entries|list of)\b/i.test(k.q)) { const o = F.fromSchema({ type: 'object', properties: Object.fromEntries(k.keys.map(y => [y, { type: NUMKEY.test(y.replace(/_/g, ' ')) ? 'number' : 'string' }])) }, k.q, sys); if (Object.values(o).every(v => v !== 'not specified' && v !== '' && v !== null && !(v === 0))) return JSON.stringify(o, null, 2); } }
@@ -277,23 +344,34 @@
   const AICparts = (raw, sys) => typeof AIC !== 'undefined' && AIC.ragParts && !!AIC.ragParts(raw, sys);
   // what general knowledge and the writer of verses say; '' when the prompt is no case for them
   const known = (raw, sys, hist, fresh) => {
+    // "Show me all books" asks for the data of an app, not for famous books
+    if (/^\s*(?:please\s+)?(?:show|list|get|give|find|read|display|fetch)(?:\s+me)?\s+(?:all|every)\b/i.test(raw) && !/\b(?:countries|continents|planets|months|days|seasons|oceans|colou?rs|states|numbers|letters|vowels|tenses|capitals)\b/i.test(raw)) return '';
     if (F.scopeOf(sys) || CLOSED.test(`${sys}\n${raw}`) || AICparts(raw, sys)) return ''; const said = hist.filter(m => role(m) === 'assistant').map(textOf); const pointsBack = /\b(?:it|this|that|these|those|them)\b/i.test(raw.replace(/\b(?:this is|that is)\b/gi, ' ')) && hist.length; if (!fresh) return W.ask(raw, { said }) || (pointsBack ? '' : F.verse(raw)); if (pointsBack) return '';
     const v = F.verse(raw); if (v) return v; const joke = /\bjokes?\b/i.test(raw) && !/^(?:tell me|give me|say|do you know|got)?\s*(?:me\s+)?(?:a|another|one more|any)?\s*(?:good\s+|funny\s+|short\s+)?jokes?(?: please)?[.!?\s]*$/i.test(raw.trim()); if (joke || /\brecipes?\b|\bhow (?:do i|to|can i) (?:cook|make|bake)\b/i.test(raw) || (/\bcapital\b/i.test(raw) && /\bpopulation|people live|inhabitants\b/i.test(raw))) return W.ask(raw, { said }); return '';
   };
   F.reply = function (prompt, opt = {}) {
-    const raw = String(prompt || ''), sys = String(opt.system || ''), hist = opt.history || []; if (!raw.trim() || depth > 4 || opt.follow === false && depth > 1 || (opt.files || []).length || opt.seen || opt.lost || F.injection(raw)) return reply0(prompt, opt); depth++;
+    const raw = String(prompt || ''), sys = String(opt.system || ''), hist = opt.history || [];
+    // a chain may put everything into the system message
+    if (!raw.trim() && sys.trim().length > 20 && depth < 3 && !(opt.files || []).length && !hist.length) { depth++; try { return F.reply(sys, Object.assign({}, opt, { system: '' })); } finally { depth--; } }
+    if (!raw.trim() || depth > 4 || opt.follow === false && depth > 1 || (opt.files || []).length || opt.seen || opt.lost || F.injection(raw)) return reply0(prompt, opt); depth++;
     const done = (text, extra) => Object.assign({ text, promptTokens: Math.max(8, Math.round((raw.length + sys.length) / 4)), responseTokens: Math.max(1, Math.round(String(text).length / 4)) }, extra || {}); const close = t => (F.closed ? F.closed(t, sys) : t);
     try {
       const o = own(raw, sys, hist, opt); if (o) return done(close(o)); const st = F.styleOf(sys); const scoped = F.scopeOf(sys);
       if (st && !scoped && !opt.grounded && (st.any || SMALLASK.test(raw))) {
         let t = ''; if (SMALLASK.test(raw)) t = introduce(st, raw, opt); if (!t && HOWARE.test(raw)) t = 'I am fine, thank you! What can I do for you?'; if (!t && HI.test(raw)) t = st.name ? `Hello! I am ${st.name}. How can I help you?` : 'Hello! How can I help you today?'; if (!t && (st.accent || st.creature || st.ask || st.name || st.mood)) t = personal(raw);
-        if (!t && st.mood === 'joke' && /^tell me (?:something|a joke|about)\b/i.test(raw.trim())) { const j = W.joke(topicOf(raw)) || W.joke(''); if (j) return done(F.inStyle(`${j[1]} ${j[2]}`, Object.assign({}, st, { mood: '' }), raw)); } if (!t) { const r = F.reply(raw, Object.assign({}, opt, { system: st.rest })); t = String(r.text || ''); if (F.weakAnswer(t) && (st.accent || st.creature || st.emoji === 'only' || st.verse || st.one)) t = 'That is a good question, but I have no reliable facts about it.'; }
+        if (!t && st.mood === 'joke' && /^tell me (?:something|a joke|about)\b/i.test(raw.trim())) { const j = W.joke(topicOf(raw)) || W.joke(''); if (j) return done(F.inStyle(`${j[1]} ${j[2]}`, Object.assign({}, st, { mood: '' }), raw)); } if (!t) { const abroad = st.lang && F.foreign ? F.foreign(raw) : null; const r = F.reply(abroad ? abroad.ask : raw, Object.assign({}, opt, { system: st.rest })); t = String(r.text || ''); if (F.weakAnswer(t) && (st.accent || st.creature || st.emoji === 'only' || st.verse || st.one)) t = 'That is a good question, but I have no reliable facts about it.'; }
         return done(close(F.inStyle(t, st, raw)));
       }
-      const fresh = !opt.grounded && !/\bjson\b/i.test(sys) ? known(raw, sys, hist, true) : ''; if (fresh) return done(close(fresh)); const r = reply0(prompt, opt); let t = String((r && r.text) || ''); const put = x => Object.assign({}, r, { text: x, responseTokens: Math.max(1, Math.round(x.length / 4)) }); if (scoped && st && st.lang && !r.refused && t && !F.weakAnswer(t)) return put(F.inLang(t, st.lang, raw));
+      // what the person said about themselves, a question in another language, "Answer in German." behind a question
+      if (!opt.grounded && !scoped && !/\bjson\b/i.test(sys)) {
+        const told = F.recall ? F.recall(raw, hist) : ''; if (told) return done(close(told)); const ab = F.foreign ? F.foreign(raw) : null; const li = ab ? null : new RegExp(`^([\\s\\S]{3,300}?[.?!])\\s*(?:please\\s+)?(?:answer|respond|reply)(?:\\s+\\w+){0,2}?\\s+in\\s+(${LANGS})\\b[^.\\n]{0,15}[.!]?\\s*$`, 'i').exec(raw);
+        if (ab || li) { const q = ab ? ab.ask : li[1]; const a = String(F.reply(q, opt).text || ''); if (a && !F.weakAnswer(a)) return done(close(F.inLang(a, ab ? ab.lang : cap(li[2].toLowerCase()), q))); }
+      }
+      const fresh = !opt.grounded && !/\b(?:json|yaml|xml|csv)\b/i.test(`${sys}\n${raw}`) ? known(raw, sys, hist, true) : ''; if (fresh) return done(close(fresh)); const r = reply0(prompt, opt); let t = String((r && r.text) || ''); const put = x => Object.assign({}, r, { text: x, responseTokens: Math.max(1, Math.round(x.length / 4)) }); if (/^Hello! How can I help you today\?$/.test(t.trim()) && F.noted) { const n = F.noted(raw); if (n) return put(close(n)); } if (scoped && st && st.lang && !r.refused && t && !F.weakAnswer(t)) return put(F.inLang(t, st.lang, raw));
       if (!opt.grounded && !scoped && F.weakAnswer(t)) {
-        const k = known(raw, sys, hist, false); if (k) return put(close(k)); // a question that points back: complete it and ask again
-        if (hist.some(m => role(m) === 'user')) { const q = F.standalone(raw, hist); if (q && q.replace(/\W/g, '').toLowerCase() !== raw.replace(/\W/g, '').toLowerCase()) { const a = String(F.reply(q, Object.assign({}, opt, { history: [] })).text || ''); if (a && !F.weakAnswer(a)) return put(a); } }
+        const k = known(raw, sys, hist, false) || (F.noted ? F.noted(raw) : ''); if (k) return put(close(k)); // a question that points back: complete it and ask again
+        const bare = raw.replace(/\b(?:is|was|does|would|makes?|can|be) it (?=(?:an?|the|possible|allowed|ok|okay|true|good|bad|better|normal|safe|make|take|mean|necessary|legal|worth|be)\b)/gi, ' '); const points = /^\s*(?:and|or|but|so|also|then|what about|how about|what if|why|how)\b[^.?!]{0,40}[.?!]*\s*$/i.test(bare) || /\b(?:its?|this|that|these|those|they|them|theirs?|he|she|his|hers?|him|there|ones?)\b/i.test(bare);
+        if (points && hist.some(m => role(m) === 'user')) { const q = F.standalone(raw, hist); if (q && q.replace(/\W/g, '').toLowerCase() !== raw.replace(/\W/g, '').toLowerCase()) { const a = String(F.reply(q, Object.assign({}, opt, { history: [] })).text || ''); if (a && !F.weakAnswer(a)) return put(a); } }
       }
       // "Answer in 10 words" behind a question
       const w = /\b(?:in|with|using|at most|max(?:imum)?(?: of)?|no more than|up to|under|less than)\s+(\d{1,2}|ten|fifteen|twenty|thirty|fifty) words\b/i.exec(raw); if (w && !scoped && raw.length < 200 && /^(?:what|who|why|how|when|where|explain|describe|define|tell me)\b/i.test(raw.trim())) { const n = +w[1] || NUMS[w[1].toLowerCase()]; if (plain(t).split(/\s+/).length > n && !F.weakAnswer(t)) return put(toWords(t, n)); } return r;

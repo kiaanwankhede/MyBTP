@@ -78,8 +78,14 @@
     const tf = {}; ss.forEach(s => new Set(keyw(s)).forEach(w => { tf[w] = (tf[w] || 0) + 1; }));
     return ss.map((s, i) => { const k = [...new Set(keyw(s))]; return { s, i, v: k.reduce((a, w) => a + tf[w], 0) / Math.sqrt(k.length || 1) + (i ? 0 : 1.5) + (/\d/.test(s) ? 0.6 : 0) - (/\?$/.test(s) ? 1.5 : 0) }; });
   };
-  const first = (list, n) => list.slice(0, n).sort((a, b) => a.i - b.i).map(x => x.s); const byRank = ss => rank(ss).sort((a, b) => b.v - a.v || a.i - b.i);
-  const best = (ss, n) => first(byRank(ss), n);
+  // a sentence with "It" at its start needs the one before it: when that one is left out, its subject takes the place of the word
+  const named = (list, ss) => list.map((x, k) => {
+    const m = /^(It|They|He|She)\s+(?=\S)/.exec(x.s); if (!m || !x.i || (k && list[k - 1].i === x.i - 1) || !F.subjectOf) return x.s;
+    let j = x.i - 1; while (j > 0 && /^(?:It|They|He|She)\b/.test(ss[j])) j--;
+    const who = F.subjectOf(ss[j]); return who && (m[1] === 'They') === who.many ? `${who.text} ${x.s.slice(m[0].length)}` : x.s;
+  });
+  const first = (list, n, ss) => named(list.slice(0, n).sort((a, b) => a.i - b.i), ss); const byRank = ss => rank(ss).sort((a, b) => b.v - a.v || a.i - b.i);
+  const best = (ss, n) => first(byRank(ss), n, ss);
   const body = t => { const all = sentences(plain(t)); const ss = all.filter(s => !POLITE.test(s) && !/^subject:/i.test(s)); return ss.length ? ss : all; };
   F.bodyOf = body; F.tight = tight;
   const LOOSE = /\s+(?:and|or|but|of|to|in|into|on|for|with|by|at|the|a|an|from|as|that|which|is|are|was|were|will|be|been|has|have|had|its|their|our|this|these|since|because|after|before|when|while|until|about|per|than|not|very|so|if|we|they|it|he|she|i)$/i;
@@ -87,7 +93,7 @@
     const ss = body(text); if (!ss.length) return tidy(String(text));
     if (lim.words) {
       const list = byRank(ss); // a sentence has at least two words, so more than half of the limit never fits
-      for (let n = Math.min(ss.length, Math.max(1, Math.floor(lim.words / 2))); n > 0; n--) for (const lv of [1, 2]) { const out = first(list, n).map(s => end(tight(s, lv))).join(' '); if (count(out) <= lim.words) return out; }
+      for (let n = Math.min(ss.length, Math.max(1, Math.floor(lim.words / 2))); n > 0; n--) for (const lv of [1, 2]) { const out = first(list, n, ss).map(s => end(tight(s, lv))).join(' '); if (count(out) <= lim.words) return out; }
       const all = tight(best(ss, 1)[0], 2).split(/\s+/); let w = all.slice(0, lim.words).join(' ');
       // cut in front of a half clause ("… blank pages since"), then drop small words at the end
       const half = all.length > lim.words && /^((?:\S+\s+){3,}\S+?),?\s+(?:since|after|before|when|while|until|although|unless|because)(?:\s.*)?$/i.exec(w); if (half) w = half[1];

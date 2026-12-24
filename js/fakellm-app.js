@@ -221,6 +221,8 @@
   // "End every answer with: Questions? Call 0800 …" in the instructions: the words after the colon or in quotes close each answer.
   // Without quotes they reach to the end of the line, or to the next sentence that tells the model what to do
   F.closing = sys => {
+    // 'Always say "thanks for asking!" at the end of the answer.'
+    const say = /\b(?:say|add|write|append|put)\s+["“]([^"”\n]{2,120})["”]\s+(?:at|to) the (?:very )?end\b/i.exec(String(sys || '')); if (say) return say[1].trim();
     const m = /\b(?:end|close|finish|conclude) (?:(?:every|each|all|the|your|any) (?:answers?|reply|replies|responses?|messages?|texts?) )?with(?: (?:the|this|these) (?:sentences?|lines?|words?|text|phrase))?\s*(?::\s*(["'\u201c]?)|(["\u201c]))([^\n]+)/i.exec(String(sys || '')); if (!m) return '';
     if (m[1] || m[2]) return m[3].split(m[1] === "'" ? /'(?=[\s.,;]|$)/ : /["\u201d]/)[0].trim();
     const out = []; for (const x of m[3].split(/(?<=[.!?])\s+/)) { if (out.length && /^(?:answer|use|do|don't|if|when|never|always|keep|write|reply|be|say|return|only|give|start|end|the (?:answer|context))\b/i.test(x)) break; out.push(x); } return out.join(' ').trim();

@@ -691,6 +691,10 @@
     if (m) { const q = tag(u, QT); return { ctx: m[2], q: q ? q[2] : u.replace(m[0], ' ').replace(new RegExp(`(^|\\n)\\s*(?:user\\s*)?${QT}\\s*:`, 'i'), ' ').trim() }; }
     if ((m = /(?:^|\n)\s*context\s*:\s*([\s\S]*?)\s*(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]+)$/i.exec(u))) return { ctx: m[1], q: m[2] };
     if ((m = /(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]*?)\s*context\s*:\s*([\s\S]*)$/i.exec(u))) return { ctx: m[2], q: m[1] };
+    // "Answer the question based only on the following context:", the texts, and "Question: …" below them
+    if ((m = /^[^\n]*\b(?:based (?:only |solely )?on|using|use)\b[^\n]{0,60}\bcontext\b[^\n:]{0,30}:[ \t]*\n([\s\S]+?)\n\s*(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]+)$/i.exec(u))) return { ctx: m[1], q: m[2] };
+    // "Use the following pieces of context to answer the question at the end. …", an empty line, the texts, and "Question: … Helpful Answer:"
+    if ((m = /^\s*(?:use|using|based on|given)\b[^\n]{0,80}\b(?:pieces of (?:\w+ )?context|context|documents|passages|excerpts)\b[^\n]*(?:\n[ \t]*\S[^\n]*)*\n[ \t]*\n([\s\S]{10,}?)\n\s*(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]+)$/i.exec(u))) return { ctx: m[1], q: m[2] };
     // in the system message: tags, a label in front of the text, or a sentence that ends with "… context:" above it
     if ((m = tag(s, CT)) || (m = /(?:^|\n)[^\n:]{0,30}\b(?:context|excerpts|passages|chunks)\b[^\n:]{0,20}:\s*([\s\S]*)$/i.exec(s)) || (m = /\b(?:context|excerpts|passages|chunks)\b[^\n:]{0,30}:[ \t]*\n([\s\S]*)$/i.exec(s))) return { ctx: m[2] !== undefined ? m[2] : m[1], q: u.replace(new RegExp(`^\\s*(?:user\\s*)?${QT}\\s*:`, 'i'), '').trim() };
     // "Use the following pieces of retrieved context to answer the question. …", an empty line, and then the texts without a label
@@ -701,7 +705,12 @@
   // a question about a price can only be answered from a text that has one
   const noPrice = (q, ctx) => /\b(?:costs?|prices?|expensive)\b/i.test(q) && !/\b(?:costs?|prices?|EUR|USD|INR|GBP|euros?|dollars?)\b|[€$₹£]/i.test(ctx);
   // hist = the messages before this one: "And when does it close?" is completed first; thanks and greetings need no context
-  AIC.rag = (user, sys, hist) => FakeLLM.closed(ragText(user, sys, hist), sys);
+  AIC.rag = (user, sys, hist) => {
+    const text = ragText(user, sys, hist); if (!text) return text; const pt = AIC.ragParts(user, sys), u = String(user || ''); const at = pt && pt.ctx ? u.indexOf(pt.ctx) : -1;
+    // the instructions stand in the system message or around the texts: "Answer in the following language: Italian"
+    const rules = `${sys || ''}\n${at >= 0 ? `${u.slice(0, at)}\n${u.slice(at + pt.ctx.length)}` : u}`; const l = /\b(?:answer|respond|reply)\b[^.\n:]{0,40}?\bin (?:the following language\s*:\s*)?(German|French|Spanish|Hindi|Italian|Japanese)\b/i.exec(rules);
+    return FakeLLM.closed(l && FakeLLM.inLang ? FakeLLM.inLang(text, l[1], pt.q) : text, rules);
+  };
   const ragText = (user, sys, hist) => {
     if (typeof HSQL_ragAnswer === 'undefined' || !HSQL_ragAnswer) return null;
     const pt = AIC.ragParts(user, sys); if (!pt || !pt.q) return null; const honest = honestIn(`${sys || ''}\n${user || ''}`); if (FakeLLM.smallTalk && FakeLLM.smallTalk(pt.q)) return null;
