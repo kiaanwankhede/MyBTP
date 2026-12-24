@@ -2282,6 +2282,99 @@ test('integration suite settings: runtime profiles, PO system, custom tags, malw
   await h.has('The integration flow complies with all applicable design guidelines.');
 });
 
+/* ---------- the practice model: questions of every day about SAP BTP, code and files ---------- */
+const askKit = async (h, p, first = '#/') => {
+  await h.fresh(first);
+  const ask = (q, o = {}) => p.evaluate(([q, o]) => FakeLLM.reply(q, { model: o.model || 'gpt-5-mini', system: o.sys || '', history: o.hist || [] }).text, [q, o]);
+  // [prompt, what the answer must look like, options]; a whole chat is a list of such pairs, each question sees the ones before it
+  const all = async rows => { for (const [q, yes, o] of rows) { const a = await ask(q, o); await h.expect(yes.test(a), `"${q.slice(0, 90)}": ${a.slice(0, 600)}`); } };
+  const chat = async rows => { const hist = []; for (const [q, yes] of rows) { const a = await ask(q, { hist }); await h.expect(yes.test(a), `chat "${rows[0][0].slice(0, 40)}", "${q.slice(0, 90)}": ${a.slice(0, 600)}`); hist.push({ role: 'user', content: q }, { role: 'assistant', content: a }); } };
+  return { ask, all, chat };
+};
+
+test('practice model: comparisons, how-tos, error messages, plans, words, SQL and short samples', async (h, p) => {
+  const { all, ask } = await askKit(h, p);
+  await all([
+    // two things side by side
+    ['What is the difference between CAP and RAP?', /^## CAP and RAP\n\n\| \| CAP \| RAP \|\n[\s\S]*\| Language \| JavaScript, TypeScript or Java \| ABAP \|[\s\S]*\*\*When to take which\*\*/],
+    ['When should I use an agent instead of a workflow?', /^## Agent and Workflow\n[\s\S]*Fixed rules, approvals[\s\S]*You can draw the steps on paper/], ['Is XSUAA the same as IAS?', /^## XSUAA and Identity Authentication \(IAS\)\n[\s\S]*xs-security\.json and role collections/],
+    ['Compare GPT-5.4 and Claude 4.6 Sonnet', /^## GPT-5\.4 and Claude 4\.6 Sonnet\n[\s\S]*\| Context window \| 1\.05 million tokens \| 1 million tokens \|[\s\S]*\| End date \|/], ['GET vs POST', /^## GET and POST\n[\s\S]*Can create a thing twice/], ['List vs tuple in Python', /^## List and Tuple\n/], ['Joule skill or agent?', /^## Joule skill and Joule agent\n[\s\S]*start with skills/], ['n8n or SAP Build Process Automation?', /^## n8n and SAP Build Process Automation\n/],
+    ['What is the difference between a cat and a dog?', /no reliable facts/],
+    // error messages
+    ['Why do I get 401 Unauthorized when I call the deployment URL?', /^## 401 Unauthorized\n[\s\S]*\*\*Check in this order\*\*\n\n?1\. [^\n]*`Authorization: Bearer <token>`/], ['My deployment is stuck in PENDING', /^## The deployment does not get to Running\n[\s\S]*\*\*Status Details\*\*/], ['Error: 429 Too Many Requests, how do I fix it?', /^## 429 Too Many Requests\n[\s\S]*`Retry-After`/], ['My agent does not call the tool', /^## The agent does not do what it should\n/],
+    ['Why is my answer cut off?', /^## The answer is cut off\n[\s\S]*`max_tokens`/], ['SyntaxError: Unexpected token } in JSON at position 42', /^## The text is no JSON\n/],
+    // how-tos
+    ['How do I add an MCP server to a Joule agent?', /^## Add an MCP server to a Joule agent\n[\s\S]*`sap-joule-studio-mcp-server` = `true`/], ['How do I give a colleague access to SAP AI Launchpad?', /^## Give a colleague access\n[\s\S]*`ailaunchpad_genai_experimenter`/], ['How do I mask personal data before it goes to the LLM?', /\*\*Data Masking\*\*[\s\S]*\*\*Pseudonymize\*\*/], ['How to transport an iFlow to production?', /\*\*externalized parameters\*\*/], ['How can I save tokens?', /^## Reduce the cost[\s\S]*smallest model that passes/],
+    // plans and lists for a project
+    ['Draft a project plan for migrating 40 interfaces from SAP PI to Integration Suite.', /^\*\*Project plan: migrating 40 interfaces[\s\S]*\| 1\. Inventory \| 2 weeks \| List all 40 interfaces/], ['Give me a checklist for going live with an app.', /^\*\*Checklist: going live\*\*\n\n- \[ \] /], ['Write acceptance criteria for a login page.', /^\*\*Acceptance criteria: login page\*\*\n\n- Given a registered user, when /], ['Which services do I need for a chatbot that answers questions about HR policies?', /\| Models, orchestration, grounding \| SAP AI Core, plan extended \|/],
+    // words and sentences
+    ['Write this in passive voice: The team built the app.', /^The app was built by the team\.$/], ['Rewrite in active voice: The invoice was approved by the manager.', /^The manager approved the invoice\.$/], ['Give me 5 synonyms for improve.', /^Synonyms for \*\*improve\*\*:\n\n1\. enhance\n[\s\S]*\n5\. /], ['What is the opposite of "expensive"?', /\*\*cheap\*\*/], ['How many r are in strawberry?', /has \*\*3\*\* letters \*\*r\*\*/], ['Reverse the word stressed.', /^\*\*desserts\*\*$/], ['Sort these words alphabetically: pear, apple, banana', /^apple, banana, pear$/], ['Improve this text: we has a problem', /^We have a problem\./],
+    ['Write one sentence about grounding', /^Grounding gives a model facts from your own documents[^\n]*\.$/], ['Turn these notes into a paragraph: server crashed at 9, three users affected, fix deployed at 11, costs stable', /^The server crashed at 9\. Three users are affected\. The fix was deployed at 11\. The costs are stable\.$/], ['Write full sentences: printer broken, paper ordered, backup running, two weeks left', /^The printer is broken\. The paper has been ordered\. The backup is running\. There are two weeks left\.$/],
+    // SQL
+    ['Write a SQL query to find duplicate email addresses', /GROUP {2}BY EMAIL\nHAVING COUNT\(\*\) > 1/], ['Write a SQL query for employees without a manager', /WHERE {2}MANAGER_ID IS NULL/], ['How do I rename a column in HANA?', /RENAME COLUMN ORDERS\./], ['Write a SQL query for all customers, only from Germany, sorted by name', /WHERE {2}COUNTRY = 'DE'\nORDER {2}BY NAME;/], ['Top 5 customers by revenue', /no access to your data, but this SQL query[\s\S]*ORDER {2}BY REVENUE DESC\nLIMIT {2}5;/], ['SQL: running total of the revenue per month', /SUM\(REVENUE\) OVER \(ORDER BY MONTH\) AS RUNNING_TOTAL[\s\S]*GROUP {2}BY TO_VARCHAR\(SALE_DATE, 'YYYY-MM'\)/], ['What is the SQL command to drop a table?', /DROP TABLE ORDERS;/],
+    // short samples and commands
+    ['How do I read a CSV file in Python?', /csv\.DictReader\(f\)/], ['Write a Python script that reads a text file', /read_text\(encoding="utf-8"\)/], ['How do I sort a list in JavaScript?', /localeCompare|\.sort\(/], ['How do I undo the last commit in Git?', /git reset --soft HEAD~1/], ['Which cf command shows the logs?', /cf logs my-app --recent/], ['Which kubectl command shows the pods?', /kubectl get pods/], ['What is the command to deploy an mtar?', /mbt build[\s\S]*cf deploy mta_archives/], ['Which btp command lists the subaccounts?', /btp list accounts\/subaccount/], ['cf cheat sheet', /^The most important commands of \*\*cf CLI\*\*:\n\n\| Command \| What it does \|/], ['What is a cf command?', /^## cf CLI/],
+    // words, dates, the model itself
+    ['What is idempotency?', /^## Idempotent call\n/], ['What is a window function?', /^## Window function\n[\s\S]*PARTITION BY/], ['What does COALESCE do?', /^## COALESCE\n/], ['When does GPT-4o retire?', /14 January 2027[\s\S]*14 April 2027/], ['Do you store my data?', /I keep nothing between two requests/],
+  ]);
+  // the sorting sample in JavaScript really sorts
+  const js = /```javascript\n([\s\S]*?)\n```/.exec(await ask('How do I sort a list in JavaScript?'))[1]; const out = []; new Function('console', js)({ log: (...x) => out.push(JSON.stringify(x)) }); await h.expect(out.length > 0 && !/undefined/.test(out.join()), 'sorting sample: ' + out.join(' | '));
+});
+
+test('practice model: benefits, limits, costs and alternatives of a topic; delete, change, command line, where to find, how to test', async (h, p) => {
+  const { all } = await askKit(h, p);
+  await all([
+    ['What are the disadvantages of fine-tuning?', /^## Fine-tuning: limits and risks\n\n- /], ['What are the benefits of grounding?', /^## Grounding \(RAG\): what speaks for it\n\n- /], ['When should I use CAP?', /^## SAP Cloud Application Programming Model \(CAP\): when to use it\n[\s\S]*\*\*When not:\*\*/], ['What does Joule cost?', /^I have no reliable prices[\s\S]*SAP Discovery Center/], ['Give me an example of data masking', /^## Data masking: an example\n[\s\S]*MASKED_PERSON_1/], ['What can I use instead of the Cloud Connector?', /^Instead of \*\*the Cloud Connector\*\* you can take:\n\n- \*\*SAP Private Link service\*\*/], ['Is MCP hard to learn?', /quickly understood/],
+    ['What can a Joule agent not do?', /^## Joule agents: limits and risks\n/], ['Pros and cons of n8n', /\*\*Pros\*\*\n[\s\S]*\*\*Cons\*\*\n/], ['Is n8n open source?', /^Not in the strict sense[\s\S]*fair-code/], ['What is a good temperature for data extraction?', /^Take \*\*0 to 0\.2\*\*/], ['What are the risks of using AI in HR?', /can be wrong and still sound right/],
+    ['How do I delete a subaccount?', /^## Delete a subaccount\n[\s\S]*cannot be undone/], ['How do I remove a user from a role collection?', /^## Remove a role collection\n[\s\S]*next sign-in/], ['How do I rename a space in Cloud Foundry?', /^## Change a Cloud Foundry space\n/], ['Delete my deployment', /^I cannot do that myself[\s\S]*\*\*Stop\*\*/], ['How do I create a service key with the command line?', /^## Service key on the command line\n[\s\S]*cf create-service-key my-instance my-key/],
+    ['Where do I find the deployment URL?', /\*\*ML Operations › Deployments\*\*/], ['Where do I see the costs?', /\*\*Costs and Usage\*\*/], ['How do I test a destination?', /^## Test a destination\n[\s\S]*\*\*Check Connection\*\*/], ['How do I test an integration flow?', /^## Test an integration flow\n[\s\S]*\*\*Run Simulation\*\*/],
+    // mistakes in a query, unsafe code, a rating with weights
+    ['What is wrong with this query?\n\nSELECT CUSTOMER, STATUS, SUM(AMOUNT) FROM ORDERS GROUP BY CUSTOMER', /^\*\*The mistake:\*\* `STATUS`[\s\S]*GROUP BY CUSTOMER, STATUS/], ['What is wrong with this query?\n\nSELECT O.ID, C.NAME FROM ORDERS O JOIN CUSTOMERS C', /The join has no condition/], ['What is wrong with this query?\n\nSELECT ID, NAME, FROM CUSTOMERS', /comma too many before `FROM`[\s\S]*SELECT ID, NAME FROM CUSTOMERS/],
+    ["Is this code safe?\n\nconst rows = await db.run(`SELECT * FROM users WHERE name = '${req.query.name}'`);", /^\*\*One hole:\*\*[\s\S]*SQL injection/], ["Is this code safe?\n\nconst rows = await db.run('SELECT * FROM users WHERE name = ?', [req.query.name]);", /^(?!\*\*One hole)/],
+    // words of ABAP and of SAP, messages without a question
+    ['What is a BAdI?', /^## BAdI\n[\s\S]*SE18/], ['RFC or OData?', /^## RFC and OData\n/], ['What is Employee Central?', /^## Employee Central\n/], ['ABAP dump GETWA_NOT_ASSIGNED', /^## A short dump in ABAP\n[\s\S]*ST22[\s\S]*`IS ASSIGNED`/], ['What does ORA-00942 mean?', /Oracle, not from SAP HANA/], ['ECONNREFUSED', /^## No connection\n/], ['404', /^## 404 Not Found\n/],
+    // first steps and learning plans
+    ['Where do I start with SAP BTP?', /^## Start with SAP BTP\n\n1\. /], ['Where do I start?', /BTP Foundations/], ['Where do I start with Kyma?', /^## Start with Kyma\n/], ['I want to learn CAP in 4 weeks', /^\*\*Learning plan: CAP\*\* \(4 weeks\)[\s\S]*`cds init bookshop`/],
+  ]);
+});
+
+test('practice model: SQL for tables that the prompt describes, and changes of a query in the chat', async (h, p) => {
+  const { all, chat } = await askKit(h, p); const sql = (s, more = '') => new RegExp(`\`\`\`sql\\n[^\`]*${s}[^\`]*\`\`\`${more}`);
+  await all([
+    ['Table SENSORS (ID, PLACE, DAY, TEMP). Write a SQL query for the average TEMP per PLACE in 2026', sql('SELECT PLACE, ROUND\\(AVG\\(TEMP\\), 2\\) AS AVERAGE_TEMP\\nFROM {3}SENSORS\\nWHERE {2}YEAR\\(DAY\\) = 2026\\nGROUP {2}BY PLACE')],
+    ['Table FLIGHTS (ID, FROM_CITY, TO_CITY, PRICE). The 3 cheapest flights to Berlin in SQL', sql("WHERE {2}TO_CITY = 'Berlin'\\nORDER {2}BY PRICE ASC\\nLIMIT {2}3;")],
+    ['Tables CUSTOMERS (ID, NAME, CITY) and ORDERS (ID, CUSTOMER_ID, AMOUNT, ORDER_DATE). Which customers have no orders?', sql('LEFT {3}JOIN ORDERS AS O ON O\\.CUSTOMER_ID = C\\.ID\\nWHERE {2}O\\.ID IS NULL;')],
+    ['Tables AUTHORS (ID, NAME, COUNTRY) and BOOKS (ID, AUTHOR_ID, TITLE, PRICE, STOCK). Which author has the most books?', sql('GROUP {2}BY A\\.ID, A\\.NAME\\nORDER {2}BY HOW_MANY DESC\\nLIMIT {2}1;')],
+    ['Tables PRODUCTS (ID, NAME, PRICE) and SALES (ID, PRODUCT_ID, QUANTITY, SOLD_ON). SQL: total revenue per product', sql('SUM\\(\\w\\.PRICE \\* \\w\\.QUANTITY\\) AS TOTAL_REVENUE')],
+    ['Table STAFF (ID, NAME, SALARY). Who earns the most?', sql('ORDER {2}BY SALARY DESC\\nLIMIT {2}1;')], ['Table SALES (ID, REGION, AMOUNT, SOLD_ON). How much did we sell in 2026?', sql('SELECT SUM\\(AMOUNT\\) AS TOTAL_AMOUNT\\nFROM {3}SALES\\nWHERE {2}YEAR\\(SOLD_ON\\) = 2026;')],
+    ['Table ORDERS (ID, CUSTOMER_ID, AMOUNT, ORDER_DATE). SQL for the latest order of each customer', sql('RANK\\(\\) OVER \\(PARTITION BY CUSTOMER_ID ORDER BY ORDER_DATE DESC\\) AS PLACE\\n[^`]*WHERE {2}PLACE = 1')], ['Table ORDERS (ID, CUSTOMER_ID, AMOUNT). SQL for the highest amount per customer', sql('MAX\\(AMOUNT\\) AS HIGHEST_AMOUNT')],
+    ['Table TASKS (ID, TITLE, OWNER, STATUS). Write an update that sets the status of task 5 to done', sql("UPDATE TASKS\\nSET {4}STATUS = 'done'\\nWHERE {2}ID = 5;")], ['Table TASKS (ID, TITLE, OWNER, STATUS). Create a view with the open tasks', sql("CREATE VIEW OPEN_TASKS AS\\n[^`]*WHERE {2}STATUS = 'open';")],
+    ['Create the tables CUSTOMERS (ID, NAME, CITY) and ORDERS (ID, CUSTOMER_ID, AMOUNT, ORDER_DATE) in SQL', sql('CREATE TABLE CUSTOMERS \\([^`]*CREATE TABLE ORDERS \\([^`]*FOREIGN KEY \\(CUSTOMER_ID\\) REFERENCES CUSTOMERS \\(ID\\)')], ['Write a CDS entity for the table ORDERS (ID, CUSTOMER, AMOUNT)', /```cds\n[^`]*entity Orders \{\n {2}key ID : Integer;/],
+    ['Table PROMO (ID, NAME, START_DATE, END_DATE). SQL: which promotions run today?', sql('CURRENT_DATE BETWEEN START_DATE AND END_DATE')], ['Explain the table ORDERS (ID, CUSTOMER, AMOUNT)', /^I know this table now[\s\S]*- \*\*ORDERS:\*\* `ID` \(a key or number\), `CUSTOMER` \(a text\)/], ['Our table PARTS (ID, NAME, STOCK) has 300 rows. How many rows has it?', /^\*\*300 rows\.\*\*/],
+    // the tables of the course
+    ['SQL: top 5 customers by revenue in 2026', sql('WHERE {2}YEAR\\(O\\.ORDER_DATE\\) = 2026[^`]*LIMIT {2}5;')], ['SQL: all customers from Pune', sql("CITY = 'Pune'")], ['SQL query for employees hired after 2020', sql("HIRE_DATE > '2020-12-31'")], ['SQL: employees hired in 2025 or 2026', sql('YEAR\\(HIRE_DATE\\) IN \\(2025, 2026\\)')],
+    ['Compare the revenue of 2025 and 2026 per region in SQL', sql('AS YEAR_2025,[^`]*AS YEAR_2026\\nFROM {3}SALES\\nGROUP {2}BY REGION', '[\\s\\S]*I assumed `SALES')], ['Compare INNER JOIN and LEFT JOIN in SQL', /^## INNER JOIN and LEFT JOIN\n/],
+  ]);
+  await chat([
+    ['Table SENSORS (ID, PLACE, DAY, TEMP). Write a SQL query for the average TEMP per PLACE in 2026', sql('GROUP {2}BY PLACE')], ['Only for Berlin', sql("AND {2}PLACE = 'Berlin'")], ['Now per month', sql('GROUP {2}BY YEAR\\(DAY\\), MONTH\\(DAY\\)')], ['And the highest one?', sql('ORDER {2}BY AVERAGE_TEMP DESC\\nLIMIT {2}1;', '\\n\\n[^\\n]*any one row\\.')],
+    ['Explain it', /^The query does this, step by step:\n\n1\. [\s\S]*5\. It returns at most one row\./], ['As a view', sql('CREATE VIEW \\w+ AS\\nSELECT YEAR\\(DAY\\)')], ['Without the year', sql("FROM {3}SENSORS\\nWHERE {2}PLACE = 'Berlin'")], ['In Python', /```python\nimport os\n[\s\S]*cursor\.execute\("""\nSELECT YEAR\(DAY\)/],
+  ]);
+  await chat([
+    ['Tables CUSTOMERS (ID, NAME, CITY) and ORDERS (ID, CUSTOMER_ID, AMOUNT, ORDER_DATE)', /^I know these tables now/], ['Customers from Pune with orders over 1000', sql("O\\.AMOUNT > 1000\\n {2}AND {2}C\\.CITY = 'Pune';")], ['The 3 largest orders', sql('ORDER {2}BY AMOUNT DESC\\nLIMIT {2}3;')], ['Show the name of the customer too', sql('C\\.NAME AS CUSTOMER')], ['Which city has the highest revenue?', sql('GROUP {2}BY C\\.CITY\\nORDER {2}BY TOTAL_AMOUNT DESC\\nLIMIT {2}1;')],
+    ['Compare this year with last year', sql('AS THIS_YEAR,[^`]*AS LAST_YEAR')], ['In ABAP', /^This query uses functions or joins that ABAP SQL writes in another way/], ['What is an invoice?', /^## Invoice\n/], ['Create the tables', sql('CREATE TABLE CUSTOMERS')], ['Give me 3 rows of test data for each', sql('INSERT INTO CUSTOMERS[^`]*INSERT INTO ORDERS')],
+  ]);
+  await chat([['Table CARS (ID, BRAND, PRICE, SOLD_ON). SQL: total price per brand', sql('GROUP {2}BY BRAND')], ['Only BMW and Audi', sql("BRAND IN \\('BMW', 'Audi'\\)")], ['Except Audi', sql("BRAND <> 'Audi'|BRAND NOT IN|BRAND = 'BMW'")], ['What is the cheapest car?', sql('ORDER {2}BY PRICE ASC\\nLIMIT {2}1;')], ['What is the best car?', /no reliable facts/], ['Write a poem about cars', /^\*\*Cars\*\*\n/]]);
+  await chat([['Table TASKS (ID, TITLE, OWNER, STATUS, DUE_DATE). SQL: overdue tasks', sql('DUE_DATE < CURRENT_DATE')], ['Only those of Asha', sql("OWNER (?:LIKE|=) '%?Asha%?'")], ['Delete them', sql('DELETE FROM TASKS\\nWHERE {2}[^`]*DUE_DATE < CURRENT_DATE')], ['What is SAP BTP?', /^## SAP Business Technology Platform/]]);
+  await chat([['SQL for the top 5 customers by revenue', sql('ORDER {2}BY REVENUE DESC\\nLIMIT {2}5;')], ['Only for 2026', sql('YEAR\\(O\\.ORDER_DATE\\) = 2026')], ['Newest first', sql('MAX\\(O\\.ORDER_DATE\\) AS LAST_ORDER_DATE[^`]*ORDER {2}BY LAST_ORDER_DATE DESC')], ['In ABAP', /```abap\n[^`]*MAX\( ?o~order_date ?\) AS last_order_date/], ['Why GROUP BY?', /^## GROUP BY\n/]]);
+  // the queries run in the SAP HANA engine of MyBTP, on rows that the practice model writes itself
+  const ran = await p.evaluate(() => {
+    const T = 'Tables CUSTOMERS (ID, NAME, CITY) and ORDERS (ID, CUSTOMER_ID, AMOUNT, ORDER_DATE)'; const code = a => (/```sql\n([\s\S]*?)```/.exec(a) || [])[1] || ''; const ask = q => code(FakeLLM.reply(q, { model: 'gpt-5-mini', system: '', history: [] }).text); const out = [];
+    for (const q of ['total amount per customer', 'customers without orders', 'average amount per city', 'the 3 largest orders', 'orders per month in 2026', 'the latest order of each customer', 'customers with more than 2 orders', 'total this year against last year', 'running total of the amount', 'customers from Berlin with orders over 100', 'number of orders per city, highest first', 'orders over the average amount']) {
+      const db = HSQL.newDb(), inst = { id: 'x', name: 'x', params: {} }; const run = t => HSQL.run(db, inst, t); run(ask(`Create the ${T.toLowerCase().replace('customers', 'CUSTOMERS').replace('orders', 'ORDERS').replace(/\((.*?)\)/g, x => x.toUpperCase())} in SQL`)); run(ask(`${T}. Write 12 rows of sample data`)); const s = ask(`${T}. SQL: ${q}`); const r = s ? run(s) : [{ type: 'err', text: 'no query' }]; const e = r.find(x => x.type === 'err'); out.push([q, s, e ? e.text : 'ok', r[0] && r[0].rows ? r[0].rows.length : -1]);
+    } return out; });
+  await h.expect(ran.every(x => x[2] === 'ok' && x[3] >= 0), `every query runs in the engine: ${JSON.stringify(ran.filter(x => x[2] !== 'ok' || x[3] < 0)).slice(0, 900)}`);
+});
+
 /* ---------- SAP HANA Cloud ---------- */
 async function dbxLogin(h, p) {
   await h.go('#/hana-cloud/instances/hana-genai'); await h.wait(600);
