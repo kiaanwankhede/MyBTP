@@ -105,9 +105,9 @@
   function flowEditor(p, a) {
     const isSkill = a.kind === 'Joule Skill';
     const sel = a.steps.find(s => s.id === UI.sel);
-    const plus = i => `<div class="conn"></div><div class="plus" title="Add step" data-cb="${cb(() => addStep(a, i, isSkill))}">+</div><div class="conn"></div>`;
+    const plus = i => `<div class="bf-conn"></div><div class="plus" title="Add step" data-cb="${cb(() => addStep(a, i, isSkill))}">+</div><div class="bf-conn"></div>`;
     const startTxt = isSkill ? 'When a scenario is called' : a.trigger ? `Trigger: ${a.trigger}` : 'Add a trigger';
-    const flow = `<div class="flow"><div class="node start ${UI.sel === 'trigger' ? 'sel' : ''}" data-cb="${cb(() => { UI.sel = 'trigger'; UI.sideTab = 'General'; render(); })}"><div class="nt">Trigger</div><div class="nn">${esc(startTxt)}</div></div>` +
+    const flow = `<div class="bf-flow"><div class="node start ${UI.sel === 'trigger' ? 'sel' : ''}" data-cb="${cb(() => { UI.sel = 'trigger'; UI.sideTab = 'General'; render(); })}"><div class="nt">Trigger</div><div class="nn">${esc(startTxt)}</div></div>` +
       a.steps.map((s, i) => plus(i) + `<div class="node ${UI.sel === s.id ? 'sel' : ''}" data-cb="${cb(() => { UI.sel = s.id; UI.sideTab = 'General'; render(); })}"><div class="nt">${esc(s.type)}</div><div class="nn">${esc(s.name)}</div>${s.type === 'Condition' || s.type === 'Check Condition' || s.type === 'Approval' ? `<div class="small muted">${s.type === 'Approval' ? 'Branches: Approve · Reject' : 'Branches: If · Default'}</div>` : s.type === 'Call Action' ? '<div class="small muted">Branches: Success 2XX · 4XX · Default</div>' : ''}</div>`).join('') + plus(a.steps.length) + `<div class="node end"><div class="nn">End</div></div></div>`;
     let side = '';
     if (UI.sel === 'trigger' && isSkill) {

@@ -45,7 +45,7 @@
     }).join('');
     const lines = p.files[UI.file].split('\n').length;
     const term = p.type.startsWith('Full-Stack') && p.type !== 'Full-Stack ABAP' ? `user: ${esc(p.name)} $ cds watch\n[cds] - loaded model from 3 file(s)\n[cds] - connect to db > sqlite { url: ':memory:' }\n[cds] - serving ${esc(camel(p.name))}Service { path: '/odata/v4/${esc(p.name.toLowerCase())}' }\n[cds] - server listening on { url: 'http://localhost:4004' }` : `user: ${esc(p.name)} $ `;
-    return { full: true, cls: 'bas-page', html: `<div class="bas">
+    return { full: true, cls: 'bas-page', html: `<div class="bas-root">
       <div class="bas-top"><span class="bas-brand">SAP Business Application Studio</span><span class="bas-sp">${esc(sp.name)} · ${esc(sp.kind)}</span><span class="grow"></span><a href="#/build/lobby" class="bas-back">Back to the SAP Build lobby</a></div>
       <div class="bas-main"><div class="bas-act">${['documents', 'search', 'source-code', 'play', 'sys-find', 'settings'].map((i, n) => `<ui5-icon name="${i}" class="${n === 0 ? 'on' : ''}"></ui5-icon>`).join('')}</div>
         <div class="bas-exp"><div class="bas-h">EXPLORER</div><div class="bas-proj">${esc(p.name.toUpperCase())}</div>${walk(tree(p.files), '', 0)}</div>

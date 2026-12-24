@@ -60,7 +60,7 @@
       case 'Number': return lab + box('Enter a Value', '#');
       case 'Date': return lab + box('Select a Date', '<ui5-icon name="calendar"></ui5-icon>');
       case 'File Upload': return lab + `<div class="fe-up"><ui5-icon name="upload"></ui5-icon> Drop files here or <ui5-link>browse</ui5-link> <span class="small muted">(max. ${x.maxF || 10} files, 20 MB each)</span></div>`;
-      case 'Table': return lab + `<div class="fe-tbl">${(x.cols || []).map(c => `<span>${esc(c.name)}</span>`).join('')}</div><div class="fe-tbl body">${(x.cols || []).map(() => '<span></span>').join('')}</div>`;
+      case 'Table': return lab + `<div class="fe-tbl">${(x.cols || []).map(c => `<span>${esc(c.name)}</span>`).join('')}</div><div class="fe-tbl fe-vals">${(x.cols || []).map(() => '<span></span>').join('')}</div>`;
       case 'Link': return lab + `<ui5-link>${esc(x.ltext || x.url)}</ui5-link>`;
       default: return lab;
     }
@@ -146,7 +146,7 @@
         case 'Number': return `<ui5-input id="${id}" class="ff" data-i="${i}" type="Number" ${ph} placeholder="Enter a Value"></ui5-input>`;
         case 'Date': return `<ui5-date-picker id="${id}" class="ff" data-i="${i}" format-pattern="yyyy-MM-dd" ${x.dates === 'Only Past Dates' ? `max-date="${today}"` : x.dates === 'Only Future Dates' ? `min-date="${today}"` : ''} ${x.ro ? 'readonly' : ''}></ui5-date-picker>`;
         case 'File Upload': return `<ui5-file-uploader id="${id}" class="ff" data-i="${i}" ${x.maxF > 1 ? 'multiple' : ''}><ui5-button icon="upload">Browse…</ui5-button></ui5-file-uploader>`;
-        case 'Table': return `<div class="fe-tbl">${x.cols.map(c => `<span>${esc(c.name)}</span>`).join('')}</div>${[0, 1].map(r => `<div class="fe-tbl body">${x.cols.map((c, ci) => `<ui5-input class="fft" data-i="${i}" data-r="${r}" data-c="${ci}" ${c.type === 'Number' ? 'type="Number"' : ''}></ui5-input>`).join('')}</div>`).join('')}`;
+        case 'Table': return `<div class="fe-tbl">${x.cols.map(c => `<span>${esc(c.name)}</span>`).join('')}</div>${[0, 1].map(r => `<div class="fe-tbl fe-vals">${x.cols.map((c, ci) => `<ui5-input class="fft" data-i="${i}" data-r="${r}" data-c="${ci}" ${c.type === 'Number' ? 'type="Number"' : ''}></ui5-input>`).join('')}</div>`).join('')}`;
         case 'Link': return `<ui5-link href="${esc(x.url)}" target="_blank">${esc(x.ltext || x.url)}</ui5-link>`;
       } return ''; };
     const fields = f.fields || [];

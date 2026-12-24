@@ -187,7 +187,7 @@
   /* ---------- chat ---------- */
   function chatView(sp) {
     const c = CL(sp); const pv = c.prov; const ready = !provCheck(pv).err && pv.model;
-    const msgs = c.msgs.map((m, i) => msgHtml(sp, m, i)).join('');
+    const msgs = c.msgs.map((m, i) => msgHtml(sp, m, i)).join(''); if (msgs) stay();
     return `<div class="cl-chat"><div class="cl-msgs" id="clMsgs">${msgs || `<div class="cl-empty"><div class="cl-bot">${I('ai')}</div><h3>What can I do for you?</h3><p class="small muted">Cline can create and edit files, run commands and use MCP servers, asking you before each step.</p></div>`}</div>
       <div class="cl-in"><textarea id="clIn" rows="3" placeholder="Type your task here..."></textarea>
         <div class="cl-bar"><a class="cl-lnk" id="clMcpBtn" title="Manage MCP Servers" data-cb="${cb(() => mcpPop(sp))}">${I('it-host')}</a><a class="cl-lnk" id="clRulesBtn" title="Manage Cline Rules & Workflows" data-cb="${cb(() => rulesPop(sp))}">${I('document-text')}</a>
@@ -207,7 +207,11 @@
     if (m.r === 'done') return `<div class="cl-m cl-done"><div class="cl-dh">${I('accept')} Task Completed</div>${MDK.link(md(m.text))}</div>`;
     return `<div class="cl-m cl-a">${md(m.text)}</div>`;
   }
-  const push = (sp, m) => { CL(sp).msgs.push(m); save(); render(); setTimeout(() => { const el = document.getElementById('clMsgs'); if (el) el.scrollTop = el.scrollHeight; }, 30); };
+  // every redraw of the page builds the chat anew: stay at the last message, or where the person has scrolled to
+  let clPos = null;
+  document.addEventListener('scroll', e => { const el = e.target; if (el && el.id === 'clMsgs') clPos = el.scrollHeight - el.scrollTop - el.clientHeight < 8 ? null : el.scrollTop; }, true);
+  const stay = () => { clearTimeout(stay.t); stay.t = setTimeout(() => { const el = document.getElementById('clMsgs'); if (el) el.scrollTop = clPos === null ? el.scrollHeight : clPos; }, 0); };
+  const push = (sp, m) => { CL(sp).msgs.push(m); clPos = null; save(); render(); };
   function send(sp) {
     const el = document.getElementById('clIn'); const text = el ? el.value.trim() : ''; if (!text) return;
     const c = CL(sp); if (c.task && c.msgs.some(m => m.r === 'tool' && m.st === 'ask')) { toast('Approve or reject the pending tool first'); return; }
@@ -353,9 +357,9 @@
   const appState = a => Date.now() - Date.parse(a.created) > 6000 ? 'Started' : 'Creating';
   BAS.tabView.mdkme = (sp, tb) => {
     const cf = sp.cf || {}; const apps = MD().apps.filter(a => a.org === cf.org && a.space === cf.space);
-    if (!cf.user || !cf.org || !cf.space) return `<div class="me"><h2>${I('iphone')} Mobile App Editor</h2><div class="cl-err">You are not logged in to Cloud Foundry. Run <code>cf login -a &lt;API endpoint&gt; --sso</code> in the terminal and target an org and space, then reopen the editor.</div></div>`;
+    if (!cf.user || !cf.org || !cf.space) return `<div class="me-root"><h2>${I('iphone')} Mobile App Editor</h2><div class="cl-err">You are not logged in to Cloud Foundry. Run <code>cf login -a &lt;API endpoint&gt; --sso</code> in the terminal and target an org and space, then reopen the editor.</div></div>`;
     const sel = apps.find(a => a.id === tb.sel);
-    if (tb.step === 'new') return `<div class="me"><h2>${I('iphone')} Create New Mobile Services App</h2><p class="small muted">Org ${esc(cf.org)} · Space ${esc(cf.space)}</p><h4>Basic Information</h4>
+    if (tb.step === 'new') return `<div class="me-root"><h2>${I('iphone')} Create New Mobile Services App</h2><p class="small muted">Org ${esc(cf.org)} · Space ${esc(cf.space)}</p><h4>Basic Information</h4>
       <label class="cl-f"><span>Application Name *</span><input id="meName" value="${esc(tb.v ? tb.v.name : '')}"></label><label class="cl-f"><span>Application ID *</span><input id="meId" value="${esc(tb.v ? tb.v.id : '')}" placeholder="com.example.app"></label>
       <label class="cl-f"><span>Security Settings</span><select id="meSec">${['XSUAA', 'OAuth 2.0', 'SAML', 'Basic'].map(x => `<option>${x}</option>`).join('')}</select></label>
       <label class="cl-chk"><input type="checkbox" id="meEspm"> Add Mobile Sample OData ESPM</label>${tb.err ? `<div class="cl-err">${esc(tb.err)}</div>` : ''}
@@ -365,7 +369,7 @@
         const app = { id: uid(), name: v.name, appId: v.id, sec: v.sec, espm: v.espm, org: cf.org, space: cf.space, created: now(), dests: v.espm ? ['com.sap.edm.sampleservice.v4', 'com.sap.edm.sampleservice.v2'] : [], versions: [], data: v.espm ? MDKG.sample() : {} };
         MD().apps.push(app); tb.step = ''; tb.sel = app.id; tb.v = null; emit('mdk-app', { op: 'create', appId: app.appId, name: app.name, sec: app.sec, espm: app.espm }); save(); render(); setTimeout(render, 6500); })}">Create App</ui5-button><ui5-button data-cb="${cb(() => { tb.step = ''; save(); render(); })}">Cancel</ui5-button></div></div>`;
     const folders = workspaceFolders(sp);
-    return `<div class="me"><h2>${I('iphone')} Mobile App Editor</h2><p class="small muted">SAP Mobile Services apps in org ${esc(cf.org)} · space ${esc(cf.space)}</p>
+    return `<div class="me-root"><h2>${I('iphone')} Mobile App Editor</h2><p class="small muted">SAP Mobile Services apps in org ${esc(cf.org)} · space ${esc(cf.space)}</p>
       <div class="me-b"><ui5-button design="Emphasized" icon="add" id="meNew" data-cb="${cb(() => { tb.step = 'new'; tb.err = ''; save(); render(); })}">Create New</ui5-button></div>
       <table class="me-t"><tr><th></th><th>Application Name</th><th>Application ID</th><th>Security</th><th>State</th></tr>${apps.map(a => `<tr class="${sel === a ? 'on' : ''}" data-cb="${cb(() => { tb.sel = a.id; save(); render(); })}"><td><input type="radio" ${sel === a ? 'checked' : ''}></td><td>${esc(a.name)}</td><td>${esc(a.appId)}</td><td>${esc(a.sec)}</td><td>${appState(a) === 'Started' ? `<span class="me-ok">${I('status-positive')} Started</span>` : `<span class="me-run">${I('synchronize')} Creating...</span>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No apps in this space yet.</td></tr>'}</table>
       ${sel ? appState(sel) !== 'Started' ? '<p class="small">Creating the mobile application may take a few minutes. <a data-cb="' + cb(() => render()) + '">Refresh</a></p>'

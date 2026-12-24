@@ -42,6 +42,19 @@ function H(p) {
   return h;
 }
 
+/* ---------- style file ---------- */
+test('styles: a short class name with a rule of its own does not hit parts of other pages', async h => {
+  const css = fs.readFileSync(path.resolve(__dirname, '..', 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''); const own = new Set(), next = new Map();
+  for (const [, sels] of css.matchAll(/([^{}]+)\{[^{}]*\}/g)) for (const s of sels.split(',').map(x => x.trim())) {
+    const b = /^\.([\w-]+)$/.exec(s); if (b) own.add(b[1]);
+    for (const [c] of s.matchAll(/(?:\.[\w-]+){2,}/g)) c.slice(1).split('.').slice(1).forEach(x => { if (!next.has(x)) next.set(x, s); });
+  }
+  // helper classes that are meant to stand next to others
+  const helpers = ['blue', 'crit', 'dh-last', 'empty', 'mono', 'muted', 'neg', 'pa-hrow', 'pa-pad', 'pe-hint', 'row', 'small', 'split', 'wrap'];
+  const bad = [...own].filter(x => next.has(x) && !helpers.includes(x)); await h.expect(own.size > 1000, 'rules read: ' + own.size);
+  await h.expect(!bad.length, 'give the root class of the page a longer name: ' + bad.map(x => `.${x} also hits ${next.get(x)}`).join(', '));
+});
+
 /* ---------- cockpit: global account ---------- */
 test('cockpit frame: favorites star, context switcher, anchor bar, header collapse', async (h, p) => {
   await h.fresh('#/cockpit/sa/sa-build/overview');
@@ -951,6 +964,7 @@ test('launchpad ML operations: metrics comparison, add chart, comparison view', 
 test('build lobby: quick start, views, search, filter bar, sort, row details, members, rename, versions, export and import, delete', async (h, p) => {
   await h.fresh('#/build/lobby'); await h.wait(500);
   await h.has('Welcome to SAP Build'); await h.has('Quick Start'); await h.has('Items (6)'); await h.has('SalesOrderApproval');
+  await h.expect(await p.evaluate(() => { const l = [...document.querySelectorAll('.sb-picon')].map(e => e.getBoundingClientRect()); return l.length > 5 && l.every(r => r.height < 70 && r.width < 70); }), 'the icon of each project stays small');
   await h.btn('Hide'); await h.hasNot('Quick Start');
   // views and search
   await p.locator('.sb-variant').click(); await h.menu('Projects to Deploy'); await h.has('Items (0)');
@@ -6046,9 +6060,9 @@ test('practice: MDK with MCP (setup, first app, evolve with the agent, MDK clien
   await p.evaluate(() => BAS.palette(S.build.devSpaces.find(s => s.name === 'MyDevSpace'))); await p.fill('#bxPalIn', '>MDK: Open Mobile App Editor'); await h.wait(200); await p.press('#bxPalIn', 'Enter'); await h.wait(600);
   await h.has('Mobile App Editor'); await p.locator('#meNew').click(); await h.wait(300);
   await p.fill('#meName', 'SAP MDK App'); await p.fill('#meId', 'myapp'); await p.locator('#meCreate').click(); await h.wait(300);
-  await h.expect(/package name/.test(await p.locator('.me').innerText()), 'bad app id refused');
+  await h.expect(/package name/.test(await p.locator('.me-root').innerText()), 'bad app id refused');
   await p.fill('#meId', 'myapp.mdk.demo'); await p.check('#meEspm'); await p.locator('#meCreate').click(); await h.wait(500);
-  await h.expect(/Creating/.test(await p.locator('.me').innerText()), 'creating state'); await h.wait(6800);
+  await h.expect(/Creating/.test(await p.locator('.me-root').innerText()), 'creating state'); await h.wait(6800);
   await p.evaluate(() => render()); await h.wait(300); await h.has('com.sap.edm.sampleservice.v4');
   await p.selectOption('#meFolder', '/home/user/projects/mdk-demo'); await p.locator('#meAdd').click(); await h.wait(500);
   await p.locator('.bx-act a[data-side="cline"]').click(); await h.wait(400);
@@ -6056,6 +6070,7 @@ test('practice: MDK with MCP (setup, first app, evolve with the agent, MDK clien
   await h.expect(await p.evaluate(() => BAS.fs.isFile(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), '/home/user/projects/mdk-demo/Application.app')), 'project generated: ' + await lastDone());
   await ask('Deploy the project and show the onboarding QR code.'); await approveAll();
   await h.expect(await p.locator('.cl-qr svg').count() > 0, 'QR code shown: ' + (await p.locator('.cl-msgs').innerText()).slice(-1500).replace(/\n/g, ' / '));
+  await h.expect(await p.evaluate(() => { const e = document.getElementById('clMsgs'); return e.scrollHeight > e.clientHeight && e.scrollHeight - e.scrollTop - e.clientHeight < 8; }), 'the chat stays at the newest message');
   await h.expect(await p.locator('a.cl-mdkc').count() > 0, 'link to the MDK client');
   await h.go('#/mdk-client'); await h.wait(400);
   for (const s of ['#mdScan', '.md-qr[data-app="myapp.mdk.demo"]', '#mdAgree', '#mdStart', '#mdLogon', '#mdAllow']) { await p.locator(s).click(); await h.wait(300); }
