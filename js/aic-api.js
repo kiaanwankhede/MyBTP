@@ -68,11 +68,11 @@
     if (!auth) return done(401, { error: { code: '401', message: 'Unauthorized: the Authorization header with a bearer token is missing' } });
     if (!AIC.validToken(auth[1])) return done(401, { error: { code: '401', message: 'Unauthorized: the token is invalid or expired. Get a new token.' } });
     const rg = hget(headers, 'ai-resource-group');
-    let body = req.body; if (typeof body === 'string' && body.trim() && !/\/lm\/dataset\/files\//.test(path)) { try { body = JSON.parse(body); } catch (e) { return done(400, { error: { code: '400', message: 'Request body is not valid JSON' } }); } }
-    AIC._via = req.via || 'api';
+    let body = req.body; if (typeof body === 'string' && body.trim() && !/\/lm\/dataset\/files\/|\/(?:promptTemplates|orchestrationConfigs)\/import$/.test(path)) { try { body = JSON.parse(body); } catch (e) { return done(400, { error: { code: '400', message: 'Request body is not valid JSON' } }); } }
+    AIC._via = req.via || 'api'; AIC._scoped = /^true$/i.test(hget(headers, 'ai-resource-group-scope')); // the prompt registry (aic-registry.js) asks for it
     const pe = AIC.obs && AIC.obs.pre(path, headers, rg || 'default'); // inference observability headers
     AIC._raw = typeof req.body === 'string' ? req.body : null; // rpt.js needs the text: JSON.parse cannot tell 476100.0 from 476100
-    let [st, js, xh] = pe || AIC.core(method, path + (u.search || ''), rg, body || {});
+    let [st, js, xh] = pe || AIC.core(method, path + (u.search || ''), rg, body || {}); AIC._scoped = false;
     if (!pe && AIC.obs) [st, js, xh] = AIC.obs.after(path, headers, rg || 'default', body, st, js, xh);
     if (window.PR) PR.emit('aicore-api', { m: method, p: path, rg, st, body: (typeof req.body === 'string' ? req.body : J(req.body || '')).slice(0, 2000), via: req.via || 'api' });
     return done(st, js, xh);
@@ -194,27 +194,6 @@
             metadata: [...(x.helm != null ? [{ meanWinRate: String(x.helm) }] : []), ...(x.arena != null ? [{ chatBotArenaScore: String(x.arena) }] : []), ...(x.air != null ? [{ airBenchRefusalRate: String(x.air) }] : [])] })) }; });
       return [200, { count: res.length, resources: res }];
     }
-    /* prompt templates (Prompt Registry, imperative API) */
-    if (seg[2] === 'promptTemplates') {
-      const vis = () => (ai().templates || []).filter(t => t.revs && (t.rg === rg || t.access === 'Tenant'));
-      const out = t => ({ id: t.id, name: t.name, version: t.version, scenario: t.scenario, creationTimestamp: t.created, managedBy: t.managedBy || 'imperative', isVersionHead: true, resourceGroupId: t.rg, spec: { template: t.messages, defaults: t.defaults || {}, additionalFields: {} } });
-      if (!seg[3] && method === 'GET') { const l = vis().filter(t => (!q.get('name') || t.name === q.get('name')) && (!q.get('scenario') || t.scenario === q.get('scenario')) && (!q.get('version') || t.version === q.get('version'))); return [200, { count: l.length, resources: l.map(out) }]; }
-      if (!seg[3] && method === 'POST') {
-        const { name, version, scenario, spec } = body; if (!name || !version || !scenario || !spec || !Array.isArray(spec.template)) return err(400, 'name, version, scenario and spec.template are required');
-        let t = (ai().templates || []).find(x => x.name === name && x.version === version && x.scenario === scenario && x.rg === rg);
-        const rev = { id: guid(), created: nowIso(), messages: spec.template, defaults: spec.defaults || {}, model: (spec.additionalFields || {}).model || model('anthropic--claude-4.5-haiku').key, params: {}, stream: false, tools: [], rf: spec.response_format ? J(spec.response_format) : '', tags: [], notes: 'Created with the prompt registry API' };
-        if (t) t.revs.push(rev); else { t = { tid: uid('t'), name, version, scenario, access: 'Resource Group', rg, managedBy: 'imperative', revs: [rev] }; ai().templates.push(t); }
-        LP.mirrorTemplate(t); save(); return [200, { message: 'Prompt updated successfully.', id: t.id, scenario, name, version }];
-      }
-      const t = vis().find(x => x.id === seg[3] || (x.revs || []).some(r => r.id === seg[3])); if (!t) return err(404, `Prompt template ${seg[3]} not found`);
-      if (seg[4] === 'substitution' && method === 'POST') {
-        const vals = Object.assign({}, t.defaults || {}, body.inputParams || {}); const miss = O().vars ? O().vars(J(t.messages)).filter(k => vals[k] == null) : [];
-        if (miss.length) return err(400, `Missing input parameters: ${miss.join(', ')}`);
-        return [200, { parsedPrompt: t.messages.map(m => ({ role: m.role, content: O().fill(m.content, vals) })), resource: out(t) }];
-      }
-      if (method === 'GET') return [200, out(t)];
-      if (method === 'DELETE') { ai().templates = ai().templates.filter(x => x !== t); save(); return [200, { message: 'Prompt deleted successfully.' }]; }
-    }
     /* document grounding */
     if (seg[2] === 'document-grounding') return grounding(method, seg.slice(3), rg, body, q);
     /* orchestration on an inference URL */
@@ -279,13 +258,12 @@
           az = { account: m[1], container: m[2], region: d.REGION || '' }; }
         if (ai().osSecrets.some(x => x.name === body.name && (x.rg || 'default') === r0)) return err(409, `Secret ${body.name} already exists`); ai().osSecrets.push({ name: body.name, type: az ? 'Azure' : body.type, keys: Object.keys(body.data || {}), bucket: az ? az.container : body.bucket || '', region: az ? az.region : body.region || '', endpoint: az ? `${az.account}.blob.core.windows.net` : body.endpoint || '', path: body.pathPrefix || '', rg: r0, created: nowIso() }); save(); return [200, { id: body.name, message: 'secret has been created' }]; }
     }
-    /* object store, dataset files, artifacts, executions (evaluations, prompt optimization, ML), tracking metrics, evaluation metrics, orchestration config registry */
+    /* object store, dataset files, artifacts, executions (evaluations, prompt optimization, ML), tracking metrics, evaluation metrics */
     if (seg[1] === 'lm' && seg[2] === 'dataset' && seg[3] === 'files') return datasetFiles(method, p, rg, body, q);
     if (seg[1] === 'lm' && seg[2] === 'artifacts') return artifacts(method, seg, rg, body, q);
     if (seg[1] === 'lm' && seg[2] === 'executions') return executions(method, seg, rg, body, q);
     if (seg[1] === 'lm' && seg[2] === 'metrics' && method === 'GET') return trackMetrics(rg, q);
     if (seg[1] === 'lm' && seg[2] === 'evaluationMetrics') return evalMetrics(method, seg, rg, body);
-    if (seg[1] === 'registry' && seg[3] === 'orchestrationConfigs') return orchRegistry(method, seg.slice(4), rg, body, q);
     if (seg[1] === 'lm' && seg[2] === 'configurations' && seg[3] && method === 'DELETE') {
       const c = ai().configs.find(x => x.id === seg[3] && x.rg === rg); if (!c) return err(404, `Configuration ${seg[3]} not found in resource group ${rg}`);
       if (ai().deployments.some(d => d.config === c.id && d.status !== 'STOPPED') || (LP.op ? LP.op.op().jobs : []).some(j => j.configId === c.id && ['PENDING', 'RUNNING'].includes(j.status))) return err(400, `Configuration ${c.id} is used by a running deployment or execution`);
@@ -545,24 +523,6 @@
     return err(405, 'Method not allowed');
   }
 
-  /* orchestration configurations in the prompt registry (/v2/registry/v2/orchestrationConfigs): the configurations of AI Launchpad's Orchestration */
-  function orchRegistry(method, s, rg, body, q) {
-    const a = ai(); a.orchCfgs = a.orchCfgs || [];
-    const out = c => { const r = c.revs[c.revs.length - 1]; return { id: c.cid, name: c.name, version: c.version, scenario: c.scenario, creationTimestamp: r.created, managedBy: 'imperative', isVersionHead: true, spec: (r.spec || {}).spec || r.spec }; };
-    if (!s[0] && method === 'GET') { const l = a.orchCfgs.filter(c => (!q.get('name') || c.name === q.get('name')) && (!q.get('scenario') || c.scenario === q.get('scenario'))); return [200, { count: l.length, resources: l.map(out) }]; }
-    if (!s[0] && method === 'POST') {
-      const { name, version, scenario, spec } = body; if (!name || !version || !scenario || !spec) return err(400, 'name, version, scenario and spec are required');
-      if (!(spec.modules && spec.modules.prompt_templating)) return err(400, 'spec.modules.prompt_templating is required');
-      const rev = { id: guid(), created: nowIso(), spec: { spec } }; let c = a.orchCfgs.find(x => x.name === name && x.version === version && x.scenario === scenario);
-      if (c) c.revs.push(rev); else { c = { cid: guid(), name, scenario, version, revs: [rev] }; a.orchCfgs.push(c); }
-      save(); if (window.PR) PR.emit('orch-registry', { via: AIC._via, name, scenario, grounding: !!spec.modules.grounding }); return [200, { message: 'Orchestration config updated successfully.', id: c.cid, scenario, name, version }];
-    }
-    const c = a.orchCfgs.find(x => x.cid === s[0] || x.revs.some(r => r.id === s[0])); if (!c) return err(404, `Orchestration config ${s[0]} not found`);
-    if (method === 'GET') return [200, out(c)];
-    if (method === 'DELETE') { a.orchCfgs = a.orchCfgs.filter(x => x !== c); save(); return [200, { message: 'Orchestration config deleted successfully.' }]; }
-    return err(405, 'Method not allowed');
-  }
-
   /* ---------- document grounding: pipelines, vector API, retrieval ---------- */
   const gOk = rg => (ai().rgs.find(r => r.id === rg) || {}).grounding;
   const repos = rg => ai().repos.filter(r => r.rg === rg);
@@ -745,19 +705,14 @@
   const byRef = (list, ref, rg, id) => (list || []).find(t => (ref.id ? id(t, ref.id) : t.name === ref.name && t.scenario === ref.scenario && t.version === ref.version) && ((ref.scope || 'tenant') === 'resource_group' ? t.rg === rg : t.access === 'Tenant' || t.managedBy === 'declarative' || (!ref.scope && ref.id && t.rg === rg)));
   AIC.templateByRef = (ref, rg) => byRef(((typeof S !== 'undefined' && S.ai) || {}).templates, ref || {}, rg, (t, i) => t.id === i || (t.revs || []).some(r => r.id === i));
   const refName = r => r.id ? r.id : `${r.scenario || '-'}/${r.name || '-'}:${r.version || '-'}`;
-  // the modules of a saved orchestration configuration, null when there is none
-  AIC.savedModules = ref => {
-    const c = (ai().orchCfgs || []).find(x => ref.id ? x.cid === ref.id || x.revs.some(r => r.id === ref.id) : x.name === ref.name && x.scenario === ref.scenario && x.version === ref.version); if (!c) return null;
-    const r = c.revs.find(x => x.id === ref.id) || c.revs[c.revs.length - 1]; const spec = (r.spec || {}).spec || r.spec || {}; return spec.modules || {};
-  };
   /* v2 with fallbacks (SAP Help "Orchestration with Fallbacks"): config.modules can be a list of module sets in order of preference.
      The next set runs when the model of the one before is not supported here (region, model restriction), or after 408, 429 and
      5xx errors; any other error fails the request. The answer lists the skipped sets in intermediate_failures. */
   AIC.orchestrate = (body, rg, v, dep) => {
     seeded(); body = body || {}; let extra;
     if (v === 2 && body.config_ref) {
-      const saved = AIC.savedModules(body.config_ref); if (!saved) return [404, { error: { request_id: guid(), code: 404, message: `Orchestration config ${refName(body.config_ref)} not found.`, location: 'Request Body' } }];
-      const parts = (body.config || {}).modules; extra = { ref: refName(body.config_ref), changed: Object.keys(parts || {}) }; body = Object.assign({}, body, { config: { modules: AIC.withParts(saved, parts) } });
+      const saved = AIC.savedConfig(body.config_ref); if (!saved) return [404, { error: { request_id: guid(), code: 404, message: `Orchestration config ${refName(body.config_ref)} not found.`, location: 'Request Body' } }];
+      const parts = (body.config || {}).modules; extra = { ref: refName(body.config_ref), changed: Object.keys(parts || {}) }; body = Object.assign({}, body, { config: { modules: AIC.withParts(saved.modules, parts) } });
     }
     const list = v === 2 && body.config && Array.isArray(body.config.modules) ? body.config.modules : null;
     if (!list) return one(body, rg, v, dep, extra);

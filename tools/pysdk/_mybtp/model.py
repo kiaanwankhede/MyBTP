@@ -198,6 +198,8 @@ def plain(v, **how):
         return v.model_dump(**how)
     if isinstance(v, enum.Enum):
         return v.value
+    if hasattr(v, "to_dict") and not isinstance(v, type):
+        return v.to_dict()
     if isinstance(v, (list, tuple)):
         return [plain(x, **how) for x in v]
     if isinstance(v, dict):

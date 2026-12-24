@@ -1,7 +1,7 @@
 """AIAPIV2Client: the AI API v2 of SAP AI Core (scenarios, executables, configurations, deployments, executions, artifacts)."""
 from .rest import RestClient
 from .resources import (ArtifactClient, ConfigurationClient, DeploymentClient, ExecutableClient, ExecutionClient,
-                        HealthzClient, ScenarioClient)
+                        HealthzClient, ModelClient, ScenarioClient)
 
 
 class AIAPIV2Client:
@@ -13,6 +13,7 @@ class AIAPIV2Client:
         self.resource_group = resource_group
         self.scenario = ScenarioClient(self.rest_client)
         self.executable = ExecutableClient(self.rest_client)
+        self.model = ModelClient(self.rest_client)
         self.configuration = ConfigurationClient(self.rest_client)
         self.deployment = DeploymentClient(self.rest_client)
         self.execution = ExecutionClient(self.rest_client)

@@ -40,8 +40,9 @@
   };
   // the stream settings of a request: { on, options, params, error }
   AIC.streamOf = (body, v) => {
-    const c = (v === 1 ? body.orchestration_config : body.config) || {}; const st = v === 1 ? Object.assign({ enabled: c.stream === true }, c.stream_options) : c.stream || {}; if (!st.enabled) return { on: false };
-    const mods = list(v === 1 ? c.module_configurations : body.config_ref ? AIC.withParts(AIC.savedModules(body.config_ref) || {}, c.modules) : c.modules)[0] || {}; const llm = v === 1 ? { params: (mods.llm_module_config || {}).model_params } : (mods.prompt_templating || {}).model || {}; const out = ((v === 1 ? mods.filtering_module_config : mods.filtering) || {}).output || {};
+    const c = (v === 1 ? body.orchestration_config : body.config) || {}; const saved = v === 2 && body.config_ref ? AIC.savedConfig(body.config_ref) || {} : null;
+    const st = v === 1 ? Object.assign({ enabled: c.stream === true }, c.stream_options) : c.stream || (saved || {}).stream || {}; if (!st.enabled) return { on: false };
+    const mods = list(v === 1 ? c.module_configurations : saved ? AIC.withParts(saved.modules || {}, c.modules) : c.modules)[0] || {}; const llm = v === 1 ? { params: (mods.llm_module_config || {}).model_params } : (mods.prompt_templating || {}).model || {}; const out = ((v === 1 ? mods.filtering_module_config : mods.filtering) || {}).output || {};
     const n = st.chunk_size; if (n != null && !(Number.isInteger(n) && n >= 1 && n <= 10000)) return { on: true, error: `chunk_size must be a whole number between 1 and 10000, not ${J(n)}.` };
     if (list(out.filters).some(f => (f.config || {}).protected_material_code) && !((n ?? 100) >= 111 && ((out.stream_options || {}).overlap || 0) >= 111)) return { on: true, error: 'protected_material_code in a stream needs chunk_size and the overlap of the output filter with at least 111 characters each.' };
     return { on: true, options: st, params: llm.params };

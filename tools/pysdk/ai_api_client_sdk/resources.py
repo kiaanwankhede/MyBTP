@@ -87,6 +87,20 @@ class ExecutableClient(_Client):
         raise AIAPINotFoundException("Failed to get executable", f"Executable {executable_id} not found", 404)
 
 
+class ModelVersion(Resource):
+    """One version of a model: name, is_latest, deprecated, retirement_date, context_length, capabilities, input_types, cost ..."""
+
+
+class Model(Resource):
+    """A model of the generative AI hub: model, display_name, provider, executable_id, description, versions."""
+    _nested = ModelVersion
+
+
+class ModelClient(_Client):
+    def query(self, scenario_id="foundation-models", resource_group=None):
+        return QueryResponse(self.rest.request("GET", f"/lm/scenarios/{scenario_id}/models", resource_group=resource_group), Model)
+
+
 class ConfigurationClient(_Client):
     def create(self, name, scenario_id, executable_id, parameter_bindings=None, input_artifact_bindings=None, resource_group=None):
         body = {"name": name, "scenarioId": scenario_id, "executableId": executable_id,

@@ -54,18 +54,21 @@ class RestClient:
         self._token = "Bearer " + json.loads(r["text"])["access_token"]
         return self._token
 
-    def request(self, method, path, body=None, params=None, resource_group=None, raw=False):
+    def request(self, method, path, body=None, params=None, resource_group=None, raw=False, headers=None):
         url = self.base_url + path
         if params:
             params = {k: (",".join(v) if isinstance(v, (list, tuple)) else v) for k, v in params.items() if v is not None}
             if params:
                 url += "?" + urlencode(params)
-        h = {"Authorization": self.get_token()}
+        h = {**(headers or {}), "Authorization": self.get_token()}
         rg = resource_group or self.resource_group
         if rg:
             h["AI-Resource-Group"] = rg
         data = None
-        if body is not None:
+        if isinstance(body, str):  # a file, for example YAML
+            h["Content-Type"] = "application/yaml"
+            data = body
+        elif body is not None:
             h["Content-Type"] = "application/json"
             data = json.dumps(body)
         r = _mybtp.http(method, url, h, data, via="python-sdk")

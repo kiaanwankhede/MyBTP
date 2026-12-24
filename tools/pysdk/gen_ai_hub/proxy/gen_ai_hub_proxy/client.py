@@ -5,6 +5,7 @@ import json
 import _mybtp
 from ai_core_sdk import config as _config
 from ai_core_sdk.ai_core_v2_client import AICoreV2Client
+from .headers import block_headers
 
 
 class Deployment:
@@ -24,7 +25,17 @@ class Deployment:
                 f"config_name={self.config_name!r}, scenario_id={self.scenario_id!r})")
 
 
+class FoundationalModelScenario:
+    """A scenario of your own whose deployments serve a language model."""
+
+    def __init__(self, scenario_id, config_names=None, prediction_url_suffix=None, model_name_parameter="model_name"):
+        self.scenario_id, self.prediction_url_suffix, self.model_name_parameter = scenario_id, prediction_url_suffix, model_name_parameter
+        self.config_names = [config_names] if isinstance(config_names, str) else config_names
+
+
 class GenAIHubProxyClient:
+    foundational_model_scenarios = []
+
     def __init__(self, base_url=None, auth_url=None, client_id=None, client_secret=None, resource_group=None,
                  ai_core_client=None, profile=None, **kw):
         if ai_core_client is not None:
@@ -37,14 +48,56 @@ class GenAIHubProxyClient:
             self.ai_core_client = AICoreV2Client(c["base_url"], c["auth_url"], c["client_id"], c["client_secret"],
                                                  resource_group=self.resource_group)
         self._deployments = None
+        self._models = None
+        self._headers = {}
+
+    @classmethod
+    def for_profile(cls, profile=None):
+        """A client with the credentials of a profile (AICORE_PROFILE, config_<name>.json)."""
+        return cls(profile=profile)
 
     # auth
     def get_ai_core_token(self):
         return self.ai_core_client.rest_client.get_token()
 
     @property
+    def base_url(self):
+        return self.ai_core_client.base_url
+
+    # headers of every request
+    def set_headers_addition(self, headers):
+        """Headers that this client sends with every request from now on, for example the ones for metering."""
+        self._headers = dict(headers or {})
+
+    def get_additional_headers(self):
+        return {**self._headers, **block_headers()}
+
+    def get_request_header(self):
+        return {**self.get_additional_headers(), "Authorization": self.get_ai_core_token(), "AI-Resource-Group": self.resource_group}
+
+    @property
     def request_header(self):
-        return {"Authorization": self.get_ai_core_token(), "AI-Resource-Group": self.resource_group}
+        return self.get_request_header()
+
+    # models
+    @property
+    def models(self):
+        """The foundation models that SAP AI Core offers, with their versions. They are read once."""
+        if self._models is None:
+            self._models = self.ai_core_client.model.query(scenario_id="foundation-models", resource_group=self.resource_group).resources
+        return self._models
+
+    @classmethod
+    def add_foundation_model_scenario(cls, scenario_id, config_names=None, prediction_url_suffix=None, model_name_parameter="model_name"):
+        """Deployments of your own scenario count as models, too. The parameter of the configuration gives the name of the model."""
+        cls.foundational_model_scenarios.append(FoundationalModelScenario(scenario_id, config_names, prediction_url_suffix, model_name_parameter))
+
+    def _own_model(self, raw):
+        for s in self.foundational_model_scenarios:
+            if s.scenario_id == raw.get("scenarioId") and (not s.config_names or raw.get("configurationName") in s.config_names):
+                bindings = self.ai_core_client.configuration.get(raw["configurationId"], resource_group=self.resource_group)._raw.get("parameterBindings") or []
+                return next((b["value"] for b in bindings if b["key"] == s.model_name_parameter), None), s.prediction_url_suffix or ""
+        return None, ""
 
     # deployments
     def get_deployments(self):
@@ -54,7 +107,8 @@ class GenAIHubProxyClient:
             if raw.get("status") != "RUNNING":
                 continue
             model = (((raw.get("details") or {}).get("resources") or {}).get("backendDetails") or {}).get("model") or {}
-            out.append(Deployment(raw.get("deploymentUrl"), raw.get("id"), model.get("name"), model.get("version"),
+            own, suffix = (None, "") if model else self._own_model(raw)
+            out.append(Deployment((raw.get("deploymentUrl") or "") + suffix, raw.get("id"), model.get("name") or own, model.get("version"),
                                   raw.get("configurationId"), raw.get("configurationName"), raw.get("scenarioId"),
                                   raw.get("executableId"), raw.get("createdAt")))
         return out
@@ -68,6 +122,8 @@ class GenAIHubProxyClient:
     def refresh_deployments(self):
         self._deployments = None
         return self.deployments
+
+    update_deployments = refresh_deployments
 
     def select_deployment(self, model_name=None, deployment_id=None, config_name=None, config_id=None,
                           scenario_id=None, model_version=None, **kw):

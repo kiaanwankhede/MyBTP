@@ -40,7 +40,7 @@
     const defaults = {}; Object.entries(d.spec.defaults || {}).forEach(([k, v]) => { defaults[k] = v == null ? '' : String(v); });
     // the registry stores variables as {{?name}}
     const messages = tpl.map(m => ({ role: m.role, content: m.content.replace(/\{\{\s*\?\s*([\w-]+)\s*\}\}/g, '{{?$1}}') }));
-    return { t: { name, version, scenario, messages, defaults, extra: d.spec.additionalFields || null } };
+    return { t: { name, version, scenario, messages, defaults, extra: d.spec.additional_fields || d.spec.additionalFields || null } };
   }
 
   // create the template, or add a revision when the file changed; declarative templates are tenant wide
