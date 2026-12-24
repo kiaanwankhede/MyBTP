@@ -400,7 +400,7 @@
     const first = given(x); if (first) return first; const file = F.followFile ? F.followFile(x) : ''; if (file) return file; const also = /^(?:(?:the same )?(?:as|for) )?an? ((?:(?:short|long|funny|friendly|formal) )?(?:(?:linkedin|teams|slack|facebook) )?(?:message|post|tweet|e-?mail|mail|invitation|slogan|poem|headline|title)(?: (?:for|to|on) (?!it\b|this\b|that\b)[\w' ]{2,30})?)$/i.exec(p);
     if (also && LEAD.test(t0) && c.asked.some(y => /^\s*(?:please\s+)?(?:write|draft|create|compose|summari[sz]e|translate|rewrite)\b/i.test(y) || cutOf(y).text) && words(plain(c.a)) > 5) { x.p = `write a ${also[1]} about it`; x.q = x.p.toLowerCase(); x.t0 = `W${x.p.slice(1)}`; for (const rule of RULES) { const r = rule(x); if (r) return r; } return F.textTask(x.t0, sys, c.upTo, Object.assign({}, opt, { history: c.upTo })) || ''; } if (t0.length > 200 || /\n/.test(t0) || /[^\s\d]:\s+["“]?\S+(?:\s+\S+){2}/.test(t0)) return same(x); if (!p) return '';
     for (const rule of RULES) { const r = rule(x); if (r) return r; }
-    return '';
+    return F.sqlFollow ? F.sqlFollow(t0, c.h.map(m => ({ role: m.role, content: content(m) }))) : '';
   };
 
   /* ---------- nothing fits: say what the chat was about ---------- */

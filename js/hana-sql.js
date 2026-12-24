@@ -16,7 +16,7 @@ var HSQL_orchIn, HSQL_ragAnswer;
 const HSQL = (() => {
   class HErr extends Error { constructor(code, text, pos) { super(text); this.code = code; this.pos = pos; } }
   const E = (code, text, pos) => { throw new HErr(code, text, pos); };
-  const ERRN = { 7: 'feature not supported', 257: 'sql syntax error', 259: 'invalid table name', 260: 'invalid column name', 266: 'inconsistent datatype', 268: 'insufficient privilege', 274: 'inserted value too large for column', 287: 'cannot insert NULL or update to NULL', 288: 'cannot use duplicate table name', 301: 'unique constraint violated', 328: 'invalid name of function or procedure', 362: 'invalid schema name', 386: 'cannot use duplicate schema name', 403: 'internal error', 471: 'invalid data source name', 476: 'invalid remote object name', 2048: 'column store error', 261: 'invalid index name', 307: 'numeric value out of range', 339: 'invalid number', 2583: 'PSE not found' };
+  const ERRN = { 7: 'feature not supported', 257: 'sql syntax error', 259: 'invalid table name', 260: 'invalid column name', 266: 'inconsistent datatype', 268: 'insufficient privilege', 274: 'inserted value too large for column', 287: 'cannot insert NULL or update to NULL', 288: 'cannot use duplicate table name', 301: 'unique constraint violated', 328: 'invalid name of function or procedure', 362: 'invalid schema name', 386: 'cannot use duplicate schema name', 403: 'internal error', 471: 'invalid data source name', 476: 'invalid remote object name', 2048: 'column store error', 261: 'invalid index name', 307: 'numeric value out of range', 339: 'invalid number', 461: 'foreign key constraint violation', 462: 'failed on update or delete by foreign key constraint violation', 2583: 'PSE not found' };
 
   /* ---------- values ---------- */
   const isVec = x => x && typeof x === 'object' && x.$v;
@@ -564,6 +564,16 @@ const HSQL = (() => {
   function checkUnique(t, ix, rows) { const at = ix.cols.map(c => t.cols.findIndex(x => x.name === c)); const seen = new Set(); rows.forEach(r => { if (at.some(i => r[i] === null)) return; const k = at.map(i => show(r[i])).join('\u0001'); if (seen.has(k)) E(301, `unique constraint violated: Table(${t.name}), Index(${ix.name}) with key (${at.map(i => t.cols[i].name + '=' + show(r[i])).join(', ')})`); seen.add(k); }); }
   function checkPk(t, rows) { (t.ix || []).filter(x => x.unique).forEach(x => checkUnique(t, x, rows)); const pk = t.cols.map((c, i) => c.pk ? i : -1).filter(i => i >= 0); if (!pk.length) return; const seen = new Set(); rows.forEach(r => { const k = pk.map(i => show(r[i])).join('\u0001'); if (seen.has(k)) E(301, `unique constraint violated: Table(${t.name}), Index(_SYS_TREE_CS_#${t.oid}_#0_#P0) with key (${pk.map(i => t.cols[i].name + '=' + show(r[i])).join(', ')})`); seen.add(k); }); }
 
+  // foreign keys: t.fk = [{ cols, schema, to, toCols, del }]; a value of the child must stand in the parent, NULL is allowed
+  const keyOf = (t, names, row) => { const v = names.map(n => row[t.cols.findIndex(c => c.name === n)]); return v.some(x => x === null || x === undefined) ? null : v.map(show).join('\u0001'); };
+  function checkFk(cx, t, rows, all) { (t.fk || []).forEach(f => { const own = f.to === t.name && f.schema === t.schema; const to = own ? t : ((cx.db.schemas[f.schema] || {}).tables || {})[f.to]; if (!to) return; const have = new Set((own ? all : to.rows).map(r => keyOf(to, f.toCols, r))); rows.forEach(r => { const k = keyOf(t, f.cols, r); if (k !== null && !have.has(k)) E(461, `foreign key constraint violation: ${t.name}.${f.cols.join(', ')} = ${k.split('\u0001').join(', ')} has no row in ${f.to} (${f.toCols.join(', ')})`); }); }); }
+  // rows of the parent change or go: the children keep them (error), go too (CASCADE) or lose the value (SET NULL)
+  function parentRows(cx, t, rows) {
+    const kids = Object.values(cx.db.schemas).flatMap(s => Object.values(s.tables)).flatMap(c => (c.fk || []).filter(f => f.to === t.name && cx.db.schemas[f.schema] && cx.db.schemas[f.schema].tables[f.to] === t).map(f => ({ c, f }))); const todo = [];
+    kids.forEach(({ c, f }) => { const have = new Set(rows.map(r => keyOf(t, f.toCols, r))); const list = c === t ? rows : c.rows; const lost = list.filter(r => { const k = keyOf(c, f.cols, r); return k !== null && !have.has(k); }); if (!lost.length) return; if (f.del === 'CASCADE') todo.push(() => { const keep = c.rows.filter(r => !lost.includes(r)); parentRows(cx, c, keep); c.rows = keep; }); else if (f.del === 'SET NULL') todo.push(() => lost.forEach(r => f.cols.forEach(n => { r[c.cols.findIndex(x => x.name === n)] = null; }))); else E(462, `failed on update or delete by foreign key constraint violation: ${lost.length === 1 ? 'a row' : `${lost.length} rows`} in ${c.name} (${f.cols.join(', ')}) still point${lost.length === 1 ? 's' : ''} to ${t.name}`); });
+    todo.forEach(x => x());
+  }
+
   /* ---------- statements ---------- */
   function stmt(cx, sql) {
     const p = new P(sql); const t = p.c;
@@ -634,8 +644,12 @@ const HSQL = (() => {
       const r = p.name(); const sc = schemaOf(cx, r.schema);
       if (sc.tables[r.name] || (sc.views || {})[r.name] || SYSV.includes(r.name)) E(288, `cannot use duplicate table name: ${r.name}`);
       if (p.eat('AS')) { p.need('('); const q = p.query(); p.need(')'); const withData = !p.eat('WITH') || !p.eat('NO'); if (p.is('DATA')) p.i++; p.end(); const rs = runQuery(cx, q); const cols = rs.cols.map((c, i) => { const v = rs.rows.find(rr => rr[i] !== null); const vv = v ? v[i] : null; return { name: c, type: isVec(vv) ? (vv.$v === 'H' ? 'HALF_VECTOR' : 'REAL_VECTOR') : typeof vv === 'number' ? (Number.isInteger(vv) ? 'INTEGER' : 'DOUBLE') : 'NVARCHAR', len: typeof vv === 'string' || vv === null ? 5000 : undefined }; }); sc.tables[r.name] = { name: r.name, kind, cols, rows: withData ? rs.rows.map(x => x.slice()) : [], oid: ++cx.db.oid, created: new Date().toISOString() }; return ok(withData ? rs.rows.length : 0); }
-      p.need('('); const cols = []; let tpk = null;
+      p.need('('); const cols = []; let tpk = null; const fks = [], uniques = []; const names = () => { p.need('('); const l = [p.ident()]; while (p.eat(',')) l.push(p.ident()); p.need(')'); return l; };
+      const refer = own => { p.need('REFERENCES'); const to = p.name(); const f = { cols: own, schema: to.schema || cx.db.cur, to: to.name, toCols: p.is('(') ? names() : null, del: 'RESTRICT' }; while (p.eat('ON')) { const del = p.eat('DELETE'); if (!del) p.need('UPDATE'); const act = p.eat('CASCADE') ? 'CASCADE' : p.eat('RESTRICT') ? 'RESTRICT' : (p.need('SET'), p.eat('NULL') ? 'SET NULL' : (p.need('DEFAULT'), 'RESTRICT')); if (del) f.del = act; } fks.push(f); };
       do {
+        if (p.is('CONSTRAINT') && /^(?:PRIMARY|FOREIGN|UNIQUE)$/.test(String((p.k[p.i + 2] || {}).v).toUpperCase())) p.i += 2;
+        if (p.is('FOREIGN') && p.is('KEY', 1)) { p.i += 2; refer(names()); continue; }
+        if (p.is('UNIQUE') && p.is('(', 1)) { p.i++; uniques.push(names()); continue; }
         if (p.eat('PRIMARY')) { p.need('KEY'); p.need('('); tpk = [p.ident()]; while (p.eat(',')) tpk.push(p.ident()); p.need(')'); continue; }
         const c = Object.assign({ name: p.ident() }, p.typeDef());
         for (;;) {
@@ -645,7 +659,8 @@ const HSQL = (() => {
           if (p.eat('DEFAULT')) { c.def = ev(cx, p.prim(), { sc: {} }); continue; }
           if (p.eat('COMMENT')) { c.comment = p.str(); continue; }
           if (p.eat('HIDDEN')) { c.hidden = true; continue; }
-          if (p.eat('UNIQUE')) { continue; }
+          if (p.eat('UNIQUE')) { uniques.push([c.name]); continue; }
+          if (p.is('REFERENCES')) { refer([c.name]); continue; }
           if (p.eat('GENERATED')) { p.need('ALWAYS'); p.need('AS'); if (p.eat('IDENTITY')) { c.ident = true; if (p.eat('(')) { let d = 1; while (d) { if (p.is('(')) d++; if (p.is(')')) d--; p.i++; } } } else { const st = p.c.p; c.gen = p.expr(); c.genSql = p.sql.slice(st, p.c.p).trim(); if (c.type === 'NCLOB') E(7, 'feature not supported: GENERATED ALWAYS AS is not supported for NCLOB columns; use NVARCHAR or a trigger'); } continue; }
           break;
         }
@@ -657,7 +672,9 @@ const HSQL = (() => {
       if (tpk) tpk.forEach(n => { const c = cols.find(x => x.name === n); if (!c) E(260, `invalid column name: ${n}`); c.pk = true; });
       const dup = cols.find((c, i) => cols.findIndex(x => x.name === c.name) !== i); if (dup) E(260, `invalid column name: ${dup.name}: duplicate column name`);
       if (kind === 'ROW' && cols.some(c => /VECTOR$/.test(c.type))) E(7, 'feature not supported: REAL_VECTOR and HALF_VECTOR columns are not supported in row tables; create a column table');
-      sc.tables[r.name] = { name: r.name, kind, cols, rows: [], oid: ++cx.db.oid, created: new Date().toISOString(), comment };
+      uniques.concat(fks.map(f => f.cols)).flat().forEach(n => { if (!cols.some(c => c.name === n)) E(260, `invalid column name: ${n}`); });
+      fks.forEach(f => { const own = f.to === r.name && f.schema === (r.schema || cx.db.cur); const to = own ? { cols } : findTable(cx, { schema: f.schema, name: f.to }); f.toCols = f.toCols || to.cols.filter(c => c.pk).map(c => c.name); f.toCols.forEach(n => { if (!to.cols.some(c => c.name === n)) E(260, `invalid column name: ${n}`); }); if (f.toCols.length !== f.cols.length) E(257, `sql syntax error: the foreign key has ${f.cols.length} column(s), ${f.to} is referenced with ${f.toCols.length}`); });
+      const oid = ++cx.db.oid; sc.tables[r.name] = Object.assign({ name: r.name, kind, cols, rows: [], oid, created: new Date().toISOString(), comment }, fks.length ? { fk: fks, schema: r.schema || cx.db.cur } : {}, uniques.length ? { ix: uniques.map((l, i) => ({ name: `_SYS_TREE_CS_#${oid}_#0_#U${i + 1}`, cols: l, unique: true, created: new Date().toISOString() })) } : {});
       return ok();
     }
     p.err();
@@ -716,7 +733,7 @@ const HSQL = (() => {
     if (upsert && p.eat('WITH')) { p.need('PRIMARY'); p.need('KEY'); }
     p.end();
     rowsIn.forEach(v => { if (v.length !== idx.length) E(257, `sql syntax error: not enough values: ${v.length} values for ${idx.length} columns`); });
-    const newRows = rowsIn.map(v => fillRow(cx, t, v, idx));
+    const newRows = rowsIn.map(v => fillRow(cx, t, v, idx)); checkFk(cx, t, newRows, t.rows.concat(newRows));
     if (upsert) { const pk = t.cols.map((c, i) => c.pk ? i : -1).filter(i => i >= 0); newRows.forEach(nr => { const ex = t.rows.findIndex(row => pk.length && pk.every(i => show(row[i]) === show(nr[i]))); if (ex >= 0) t.rows[ex] = nr; else t.rows.push(nr); }); return ok(newRows.length); }
     checkPk(t, t.rows.concat(newRows)); t.rows.push(...newRows); return ok(newRows.length);
   }
@@ -726,13 +743,13 @@ const HSQL = (() => {
     let where = null; if (p.eat('WHERE')) where = p.expr(); p.end();
     const name = alias || t.name; let n = 0; const copy = t.rows.map(x => x.slice());
     copy.forEach(row => { const env = { sc: { [name]: { row: Object.fromEntries(t.cols.map((c, i) => [c.name, row[i]])) } } }; if (where && !truthy(ev(cx, where, env))) return; sets.forEach(([cn, e]) => { const i = t.cols.findIndex(c => c.name === cn); if (i < 0) E(260, `invalid column name: ${cn}`); if (t.cols[i].gen || t.cols[i].ident) E(7, `feature not supported: cannot update the generated column ${cn}`); row[i] = coerce(t.cols[i], ev(cx, e, env), t.name); }); computeGen(cx, t, row); n++; });
-    checkPk(t, copy); t.rows = copy; return ok(n);
+    checkPk(t, copy); checkFk(cx, t, copy, copy); parentRows(cx, t, copy); t.rows = copy; return ok(n);
   }
   function del(cx, p) {
     p.eat('FROM'); const r = p.name(); let alias = null; if (p.c.t === 'id' && !p.is('WHERE')) alias = p.ident(); const t = findTable(cx, r); if (t.sys) E(...(t.view ? noDml(r.name) : [259, 'invalid table name: cannot delete from a system view']));
     let where = null; if (p.eat('WHERE')) where = p.expr(); p.end();
     const name = alias || t.name; const keep = t.rows.filter(row => where && !truthy(ev(cx, where, { sc: { [name]: { row: Object.fromEntries(t.cols.map((c, i) => [c.name, row[i]])) } } })));
-    const n = t.rows.length - keep.length; t.rows = keep; return ok(n);
+    const n = t.rows.length - keep.length; if (n) parentRows(cx, t, keep); t.rows = keep; return ok(n);
   }
   function call(cx, p) {
     let r = p.name();
