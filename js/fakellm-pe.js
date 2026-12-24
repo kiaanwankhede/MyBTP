@@ -360,6 +360,8 @@
     // criteria with weights and a text to rate, then a résumé in the prompt: summary, assessment, fit for a role, single facts (fakellm-cv.js)
     const rt = F.rateTask ? F.rateTask(text, sys) : ''; if (rt) return done(rt, { inj });
     const cv = F.cvTask ? F.cvTask(text, sys, opt) : ''; if (cv) return done(cv, { inj });
+    // a question about a text or a table that stands in the same message (fakellm-qa.js)
+    const qa = F.textAsk && !opt.grounded && !/json/i.test(sys) && !F.scopeOf(sys) ? F.textAsk(text, sys) : ''; if (qa) return done(qa, { inj });
     // code that stands in the prompt: explain it, find the bug, comments, another language, a unit test (fakellm-code.js)
     const ct = F.codeTask && !/json/i.test(sys) && !F.scopeOf(sys) ? F.codeTask(text) || (!opt.grounded && F.codeAgain(text, hist)) : ''; if (ct) return done(ct, { inj });
     const oneS = /^([^:\n]{0,140}\b(?:in|with|as) (?:one|a single|1) sentence\b[^:\n]{0,60}):\s*([\s\S]{20,})$/i.exec(text); if (oneS && /summar|describe|say|tell/i.test(oneS[1])) return done(F.oneSentence(oneS[2]), { inj });
