@@ -162,4 +162,11 @@
       if (hit && (inIt || hit.key.toLowerCase() === low || /^why\b/i.test(p) || weak(p))) return `${tick(hit.show)} in this file: ${hit.text}.`; }
     return '';
   };
+
+  // "What does requires do?" after the explanation of a CDS statement (F.cdsNote): the line about this word
+  const fileRules = F.followFile; const NOTE = /^This is CDS, the language in which CAP describes/;
+  F.followFile = x => {
+    const m = /^(?:(?:and|so|ok|but)\s+)*(?:what (?:does|is|are|means?)|explain|describe|tell me about)\s+(?:the )?[`"']?@?([\w.]{2,40})[`"']?(?:\s+(?:do|does|mean|means|stand for|for|here))*[\s?.!]*$/i.exec(x.t0.trim()); const note = m && NOTE.test(x.c.now) ? x.c.now : m && [...x.c.said].slice(-3).reverse().find(a => NOTE.test(a)); if (!note) return fileRules(x);
+    const l = note.split('\n').filter(y => /^- /.test(y)).map(y => y.slice(2)); const w = m[1].toLowerCase(); const name = y => (/^`([^`]+)`/.exec(y) || ['', ''])[1].toLowerCase(); const hit = l.find(y => name(y) === w || name(y).split(/[.\s:]/).includes(w)) || l.find(y => new RegExp(`\`[^\`]*\\b${w.replace(/\./g, '\\.')}\\b[^\`]*\``, 'i').test(y)); return hit || fileRules(x);
+  };
 })();
