@@ -23,7 +23,7 @@ const EMB = (() => {
   const tokens = text => PHRASES.reduce((s, [a, b]) => s.replace(a, b), String(text || '').toLowerCase()).replace(/[^a-z0-9äöüß]+/g, ' ').split(' ').filter(w => w && !STOP.has(w)).map(w => SYN[w] || SYN[stem(w)] || stem(w));
   const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const rng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-  const DIMS = { 'SAP_NEB': 768, 'SAP_GXY': 768, 'text-embedding-ada-002': 1536, 'text-embedding-3-small': 1536, 'text-embedding-3-large': 3072, 'amazon--titan-embed-text': 1024, 'nvidia--llama-3.2-nv-embedqa-1b': 2048, 'gemini-embedding': 768 };
+  const DIMS = { 'SAP_NEB': 768, 'SAP_GXY': 768, 'text-embedding-ada-002': 1536, 'text-embedding-3-small': 1536, 'text-embedding-3-large': 3072, 'amazon--titan-embed-text': 1024, 'nvidia--llama-3.2-nv-embedqa-1b': 2048, 'gemini-embedding': 3072 };
   const base = m => String(m || '').replace(/"/g, '').replace(/\.(\d[\w.-]*)$/, '').replace(/@.*$/, '');
   const dim = m => { const b = base(m); for (const [k, v] of Object.entries(DIMS)) if (b.startsWith(k)) return v; return 1024; };
   const numbers = text => { const l = new Set(); String(text || '').toLowerCase().replace(/\b[a-z]{2,}-?(\d{3,})\b/g, (x, n) => { l.add(n); }); return l; };

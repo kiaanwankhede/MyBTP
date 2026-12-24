@@ -80,15 +80,36 @@
   const err = (code, message, extra) => [code, Object.assign({ error: { code: String(code), message } }, extra || {})];
   const NEED_RG = p => !p.startsWith('/v2/admin/resourceGroups') && !p.startsWith('/v2/lm/scenarios/foundation-models/models') && !/^\/v2\/admin\/secrets/.test(p);
   // the answer of a model in the chat format of OpenAI. route = the way it was asked: chat, or a provider's own format (aic-direct.js)
+  // what a model writes when it calls tools: the names and the arguments count as output tokens
+  const callText = calls => (calls && calls.length ? J(calls.map(c => c.function)) : '');
+  // response_format: json_schema gives the values of the schema, json_object any JSON object. `from` is the text that the values come from
+  AIC.asJson = (rf, text, from, sys) => {
+    if (!rf || !/^json_/.test(rf.type || '') || !FakeLLM.fromSchema) return text; if (rf.type === 'json_schema') return J(FakeLLM.fromSchema((rf.json_schema || {}).schema || {}, from, sys));
+    const bare = String(text).trim().replace(/^```\w*\n?|\n?```$/g, ''); try { if (typeof JSON.parse(bare) === 'object') return bare; } catch (e) { /* plain text: put it into an object */ } return J({ answer: text });
+  };
+  // the text up to the first stop sequence: { text, hit }
+  AIC.stopAt = (text, stop) => { const l = [].concat(stop || []).map(s => ({ s, i: String(text).indexOf(s) })).filter(x => x.s && x.i >= 0).sort((a, b) => a.i - b.i)[0]; return l ? { text: String(text).slice(0, l.i), hit: l.s } : { text, hit: null }; };
+  // stream: true gives the answer in pieces, as server-sent events
+  AIC.chunks = (js, options) => {
+    const c = js.choices[0]; const base = { id: js.id, object: 'chat.completion.chunk', created: js.created, model: js.model }; const ev = (delta, end) => Object.assign({}, base, { choices: [{ index: 0, delta, finish_reason: end || null }] });
+    const l = [ev({ role: 'assistant', content: c.message.content ? '' : null })]; (c.message.tool_calls || []).forEach((t, index) => l.push(ev({ tool_calls: [{ index, id: t.id, type: 'function', function: { name: t.function.name, arguments: '' } }] }), ev({ tool_calls: [{ index, function: { arguments: t.function.arguments } }] })));
+    (String(c.message.content || '').match(/\s*\S+|\s+$/g) || []).forEach(content => l.push(ev({ content }))); l.push(ev({}, c.finish_reason)); if ((options || {}).include_usage) l.push(Object.assign({}, base, { choices: [], usage: js.usage }));
+    return l.map(x => `data: ${J(x)}\n\n`).join('') + 'data: [DONE]\n\n';
+  };
   AIC.chat = (mname, body, rg, route) => {
     const msgs = body.messages || []; if (!msgs.length) return err(400, "'messages' is a required property");
     const mdl = model(mname); const no = ModelParams.error(mdl, body, true); if (no) return [400, { error: { message: no.message, type: 'invalid_request_error', param: no.param, code: /^Unsupported value/.test(no.message) ? 'unsupported_value' : /^Unsupported parameter/.test(no.message) ? 'unsupported_parameter' : null } }];
     const ctext = m => typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map(x => x.text || '').join(' ') : '';
     const sys = msgs.filter(m => m.role === 'system').map(ctext).join('\n'); const last = msgs[msgs.length - 1]; const userQ = msgs.filter(m => m.role === 'user').map(ctext).pop() || '';
     let message; let finish = 'stop';
-    const tools = body.tools || []; const plan = tools.length ? FakeLLM.agent.turn(msgs.map(m => Object.assign({}, m, { content: ctext(m) })), tools) : null; // tools of a data service: planned over several turns
-    if (plan) { message = Object.assign({ role: 'assistant', content: plan.calls ? null : plan.text }, plan.calls ? { tool_calls: plan.calls } : {}); if (plan.calls) finish = 'tool_calls'; }
+    const choice = body.tool_choice; const all = body.tools || []; const named = choice && (choice.function || {}).name; const one = named && all.find(t => (t.function || {}).name === named); // tool_choice: auto, none, required or one function
+    if (named && !one) return [400, { error: { message: `Invalid value for 'tool_choice': the function '${named}' is not in 'tools'.`, type: 'invalid_request_error', param: 'tool_choice', code: null } }];
+    if (choice === 'required' && !all.length) return [400, { error: { message: "Invalid value for 'tool_choice': 'tool_choice' is only allowed when 'tools' are specified.", type: 'invalid_request_error', param: 'tool_choice', code: null } }];
+    const tools = choice === 'none' ? [] : one ? [one] : all; const plan = tools.length ? FakeLLM.agent.turn(msgs.map(m => Object.assign({}, m, { content: ctext(m) })), tools) : null; // tools of a data service: planned over several turns
+    if (plan && (plan.calls || !(one || choice === 'required') || last.role !== 'user')) { message = Object.assign({ role: 'assistant', content: plan.calls ? null : plan.text }, plan.calls ? { tool_calls: plan.calls } : {}); if (plan.calls) finish = 'tool_calls'; }
     if (!message && tools.length && last.role === 'user' && FakeLLM.toolCalls) { const calls = FakeLLM.toolCalls(userQ, tools); if (calls) { message = { role: 'assistant', content: null, tool_calls: calls }; finish = 'tool_calls'; } }
+    if (!message && (one || choice === 'required') && last.role === 'user') { const f = (one || tools[0]).function; message = { role: 'assistant', content: null, tool_calls: [{ id: `call_${uid()}${uid()}`.slice(0, 29), type: 'function', function: { name: f.name, arguments: J(FakeLLM.fromSchema(f.parameters || { type: 'object', properties: {} }, userQ, sys)) } }] }; finish = 'tool_calls'; }
+    if (one && finish === 'tool_calls') finish = 'stop'; // a call that the request asked for by name ends with stop
     if (!message && last.role === 'tool') {
       // tool results so far; a tool that was not called yet and fits the question is called next with the results as input (an agent loop)
       const names = {}; msgs.forEach(m => (m.tool_calls || []).forEach(c => { names[c.id] = (c.function || {}).name; }));
@@ -100,11 +121,13 @@
     }
     // pictures, sound and video of the last question; a follow-up question is about the ones that came before
     const seenIn = m => (FakeLLM.mediaParts ? FakeLLM.mediaParts(m.content) : []); const asks = msgs.filter(m => m.role === 'user'); const media = asks.length ? (l => (l.length ? l : asks.flatMap(seenIn)))(seenIn(asks[asks.length - 1])) : [];
-    if (!message && media.length) { const seen = FakeLLM.media(media, userQ, mname); if (seen) message = { role: 'assistant', content: seen }; }
+    const seen = !message && media.length ? FakeLLM.media(media, userQ, mname) : ''; if (seen) message = { role: 'assistant', content: seen };
     if (!message) { const rg0 = AIC.rag(userQ, sys); if (rg0) message = { role: 'assistant', content: rg0 }; }
     if (!message) message = { role: 'assistant', content: FakeLLM.reply(userQ, { model: mname, system: sys, history: msgs.slice(0, -1).filter(m => m.role !== 'system') }).text };
+    if (message.content) message.content = AIC.asJson(body.response_format, message.content, last.role === 'tool' ? message.content : seen ? `${seen}\n${userQ}` : userQ, sys);
+    if (message.content && body.stop) message.content = AIC.stopAt(message.content, body.stop).text;
     const asked = msgs.map(ctext).join('\n'); let think = ModelParams.tokens(mdl, body, asked); if (message.content) { const r = ModelParams.limit(mdl, body, message.content, asked); message.content = r.text; think = r.think; if (r.cut) finish = 'length'; }
-    const pt = Math.max(1, Math.round((J(msgs).length + (tools.length ? J(tools).length : 0)) / 4)); const ct = Math.max(think ? 0 : 1, Math.round(String(message.content || '').length / 4));
+    const pt = Math.max(1, Math.round((J(msgs).length + (tools.length ? J(tools).length : 0)) / 4)); const ct = Math.max(think ? 0 : 1, Math.round((String(message.content || '').length + callText(message.tool_calls).length) / 4));
     if (window.PR) PR.emit('fm-chat', { rg, model: mname, tools: tools.length, toolCalls: !!message.tool_calls, media: media.map(x => FakeLLM.mediaOf(x)).map(x => (x.known ? x.known.id : x.kind)), q: userQ.slice(0, 200), route: route || 'chat', via: AIC._via || 'api' });
     return [200, { id: 'chatcmpl-' + uid() + uid(), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mname, choices: [{ index: 0, message, finish_reason: finish }], usage: ModelParams.usage(pt, ct, think) }];
   };
@@ -224,7 +247,7 @@
       if (isEmb) return err(400, `The model ${mname} is an embedding model: use /embeddings`);
       // Claude, Nova and Titan run on AWS Bedrock and keep Bedrock's routes
       if (c.executable === 'aws-bedrock') return err(404, `The deployment serves ${mname} on AWS Bedrock, which has no route ${p.split('/').slice(5).join('/')}. Use /invoke or /converse, or call the model through orchestration.`);
-      return AIC.chat(mname, body, rg);
+      const r = AIC.chat(mname, body, rg); return body.stream && r[0] === 200 ? [200, AIC.chunks(r[1], body.stream_options), { 'content-type': 'text/event-stream' }] : r;
     }
     /* git repositories and object store secrets (tenant level) */
     if (p === '/v2/admin/repositories') {
@@ -845,7 +868,7 @@
     if (tout && tout.target_language && text && o.translateOut) { const r = o.translateOut(text, tout.target_language); text = r.text; inter.output_translation = { message: r.ok ? `Output of LLM is translated successfully to ${tout.target_language}.` : `Output kept in its language: no ${tout.target_language} translation for this text in the practice tenant.` }; }
     const msg = msgOf(text, finish !== 'content_filter' && thoughts);
     // tokens: the definitions of the tools and the earlier calls count too
-    const ptoks = Math.max(1, Math.round((J(msgs).length + (n.tools.length ? J(n.tools).length + rawAll.reduce((s, m) => s + (m.tool_calls ? J(m.tool_calls).length : 0), 0) : 0)) / 4)); const ctoks = Math.max(think ? 0 : 1, Math.round((full || '').length / 4));
+    const ptoks = Math.max(1, Math.round((J(msgs).length + (n.tools.length ? J(n.tools).length + rawAll.reduce((s, m) => s + (m.tool_calls ? J(m.tool_calls).length : 0), 0) : 0)) / 4)); const ctoks = Math.max(think ? 0 : 1, Math.round((full || callText(calls)).length / 4));
     const llm = { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mod ? mod.id : n.model, system_fingerprint: 'fp_' + uid(), choices: [{ index: 0, message: msg, finish_reason: finish }], usage: ModelParams.usage(ptoks, ctoks, think) };
     inter.llm = Object.assign({}, llm, { choices: [own] });
     if (window.PR && !AIC._quiet) PR.emit('orch-api', { ...(extra || {}), tpl: n.ref ? refName(n.ref) : '', answer: String(text || '').slice(0, 600), calls: (calls || []).map(c => (c.function || {}).name), via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, gr: n.g ? AIC.groundEvt(n.g.filters, n.g.meta, chunks) : null, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', effort: n.params.reasoning_effort || '', drop: !!n.drop, filters: flist('input').concat(flist('output')).map(f => f.type), toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });
