@@ -179,7 +179,9 @@
     if (!out.length && !only) { ruled.slice(0, 3).forEach((x, i) => { const r = rulesOf(st, x); r.l = r.l.filter(o => i === 0 || o.u); take(r); }); checks.slice(0, 6).forEach(o => out.push(...check(o))); once.slice(0, 2).forEach(o => out.push(...twiceOf(st, o))); counts.slice(0, 2).forEach(c => out.push(...countOf(st, c))); }
     // a service for one role only
     if (!out.length && !/^(?:any|authenticated-user)$/.test(svc.need)) { const x = R.face(model), [u1, u2] = R.usersOf(st); out.push({ x, m: 'GET', want: 401, say: 'Nobody is signed in', it: 'refuses a request without a user' }, { x, u: u2, m: 'GET', want: 403, say: `${u2.say} reads the list of ${words(x.e)}`, it: 'refuses a user without the role' }, { x, u: u1, m: 'GET', want: 200, see: { count: 3 }, say: `${u1.say} reads the list of ${words(x.e)}`, it: `lets ${u1.say} read the list` }); }
-    const seen = new Set(), l = out.filter(o => { const k = JSON.stringify([o.u && o.u.id, o.m, o.x.e, o.row, o.tail, o.root, o.want === 409 ? 'again' : o.body, o.want]); return seen.has(k) ? false : seen.add(k); }); return { l, notes: [...new Set(notes)] };
+    const seen = new Set(), l = out.filter(o => { const k = JSON.stringify([o.u && o.u.id, o.m, o.x.e, o.row, o.tail, o.root, o.want === 409 ? 'again' : o.body, o.want]); return seen.has(k) ? false : seen.add(k); });
+    // a record that is deleted cannot be changed by a later request: the deletions stand at the end
+    const gone = o => o.m === 'DELETE' && o.want === 204; return { l: [...l.filter(o => !gone(o)), ...l.filter(gone)], notes: [...new Set(notes)] };
   };
   // no rules yet: the requests show that the service works
   const plainOf = st => {

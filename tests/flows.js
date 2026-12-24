@@ -2578,6 +2578,135 @@ test('practice model: a table and a text are changed step by step in a chat', as
   await chat([['- Budget approved: 40,000 euros\n- Anna writes the test plan until Friday\n- Ben orders two laptops\n- Next meeting: 14 May, 10:00, room 204', /./], ['Who does what?', /\*\*Anna:\*\* write the test plan until Friday/], ['When is the meeting?', /14 May/], ['Write an invitation', /14 May, 10:00/]]);
 });
 
+/* ---------- the practice model: what people ask about SAP BTP and generative AI, data models and services ---------- */
+test('practice model: core questions about SAP BTP, SAP AI Core, models, RAG, Joule, CAP, SAP HANA Cloud and Document AI', async (h, p) => {
+  const { all, ask, chat } = await askKit(h, p);
+  await all([
+    // the account: subaccounts, regions, trial, contracts, rights
+    ['What is the difference between a subaccount and a space?', /^## Subaccount and Space\n[\s\S]*\| Level \| Part of the global account \|/], ['Which region should I choose for my subaccount?', /SAP Note 3437766/], ['Can I change the region of a subaccount?', /^No, the region of a subaccount is fixed/], ['How many subaccounts do I need?', /learning \*\*one\*\* is enough[\s\S]*\*\*three\*\* are usual/],
+    ['Can I move a service instance to another subaccount?', /^No\. An instance belongs to the subaccount/], ['What happens when my trial expires?', /\*\*90 days\*\*[\s\S]*\*\*After 30 days\*\*[\s\S]*Extend Trial/], ['Who can create a subaccount?', /\*\*global account administrator\*\*/], ['Is SAP BTP PaaS or SaaS?', /^SAP BTP is a \*\*platform as a service \(PaaS\)\*\*/], ['Is BTPEA or Pay-As-You-Go better?', /\| Commitment \|[\s\S]*Start with Pay-As-You-Go/], ['How do I build a center of excellence for SAP BTP?', /\n1\. [\s\S]*\n4\. /],
+    // SAP AI Core and its deployments
+    ['Which services do I need for generative AI on BTP?', /\*\*SAP AI Core\*\*, plan extended/], ['What is the difference between standard and extended plan of SAP AI Core?', /\| standard \|[^\n]*\n\| extended \|/], ['Do I need SAP AI Launchpad if I only use the API?', /^No\. SAP AI Core alone is enough/], ['How do I call SAP AI Core from Postman?', /oauth\/token\?grant_type=client_credentials/], ['How do I call SAP AI Core with curl?', /```bash\n[\s\S]*\/v2\/completion/],
+    ['How do I rotate the credentials of a service key?', /Create a second service key/], ['How do I stop a deployment to save money?', /"targetStatus"/], ['How many resource groups can I create?', /At most \*\*50\*\*/], ['Does a deployment cost money when nobody uses it?', /Costs nothing/], ['What is the difference between the native API and orchestration?', /^## Direct call of a model and Orchestration service\n/],
+    // models
+    ['Which model is the cheapest?', /^\*\*Nova Micro\*\* is the cheapest language model/], ['How do I find the cheapest model?', /Nova Micro/], ['What does a deployment of GPT-5 cost?', /0\.000875[\s\S]*0\.00677/], ['Can I fine-tune a model in the generative AI hub?', /^Not the models of the generative AI hub/], ['Can I use my own model in SAP AI Core?', /^Yes\.[\s\S]*Docker image/], ['Are my prompts used to train the models?', /^\*\*No\.\*\*/], ['How do I use Claude in SAP BTP?', /without a contract with Anthropic/],
+    ['How do I set the temperature?', /"temperature": 0\.2/], ['Which embedding model should I take for German texts?', /\| Text Embedding 3 Large \| 3,072 numbers \|/], ['List the embedding models', /3,072 numbers/], ['What is the best model?', /./, {}],
+    // answers from documents
+    ['How big should my chunks be?', /\*\*400 tokens and 15 % overlap\*\*/], ['What is the best chunk overlap?', /^\*\*10 to 20 %\*\*/], ['How many chunks should I put into the prompt?', /^\*\*Three to five\*\*/], ['Why does my RAG app give wrong answers?', /^Look at the chunks first/], ['How do I evaluate a RAG system?', /30 to 50 real questions/], ['Which data sources does grounding support?', /- Microsoft SharePoint\n- Amazon S3\n/], ['What is the difference between fine-tuning and RAG?', /^## Fine-tuning and Grounding \(RAG\)\n/], ['Why does the model ignore my context?', /\*\*The context never arrives\.\*\*/],
+    // safety
+    ['Which content filters are there?', /\*\*Azure Content Safety\*\*[\s\S]*hate, violence, sexual content, self-harm/], ['What is the difference between anonymization and pseudonymization?', /\| The model sees \| MASKED_PERSON \| MASKED_PERSON_1, MASKED_PERSON_2 \|/], ['How do I protect my prompt against injection?', /^## Protect an app against prompt injection\n/], ['How do I create a threat model?', /\n1\. /],
+    // Joule and agents
+    ['Can Joule write ABAP code?', /\*\*Joule for developers\*\*/], ['Can Joule read my own documents?', /^Yes, in two ways/], ['How does Joule know my permissions?', /^Joule has no rights of its own/], ['When do I use an action and when an MCP server?', /^## Action and MCP server\n/], ['How do I limit what an agent can do?', /Give it only the tools that the task needs/], ['What is the difference between MCP and A2A?', /\| Connects \| An agent with tools and data \| An agent with other agents \|/],
+    // CAP: rights, errors, handlers
+    ['How do I add authentication to a CAP app?', /`cds add xsuaa`/], ['What is the difference between 401 and 403?', /401[\s\S]*403/], ['What is the difference between req.error and req.reject?', /reject[\s\S]*stop/i], ['What does $user mean?', /createdBy|signed in/], ['What is the difference between not null and @mandatory?', /database/], ['What is the difference between CAP Node.js and CAP Java?', /\| Language \| JavaScript or TypeScript \| Java with Spring Boot \|/],
+    // SAP HANA Cloud, Document AI, Integration Suite
+    ['How do I create an HNSW index?', /CREATE HNSW VECTOR INDEX/], ['What is the difference between a schema and an HDI container?', /^## Schema and HDI container\n/], ['Which file types does Document AI read?', /\| Base edition \| PDF, JPG, JPEG, PNG, TIF, TIFF;/], ['How accurate is SAP Document AI?', /^There is no single number/], ['What is the difference between a sender and a receiver adapter?', /^## Sender adapter and Receiver adapter\n/], ['What is an API proxy?', /stand-in for the real API/],
+    // learning and work
+    ['I know ABAP, how do I start with AI?', /ABAP AI SDK/], ['I am new to SAP, where do I start?', /^Welcome!/], ['Give me 5 interview questions about SAP AI Core', /\n5\. /], ['Write a user story for a leave request app', /As an \*\*employee\*\*, I want/], ['What is the difference between PaaS and SaaS?', /Think of a pizza/],
+  ]);
+  // the sample request is one that the orchestration service of MyBTP accepts, the tool definition is valid JSON
+  const json = async q => JSON.parse(/```json\n([\s\S]*?)\n```/.exec(await ask(q))[1]);
+  const body = await json('Give me a sample request for the orchestration API'); await h.expect(body.config.modules.prompt_templating.prompt.template.some(m => m.content.includes('{{?question}}')) && 'question' in body.placeholder_values, 'sample request: ' + JSON.stringify(body).slice(0, 300));
+  const tool = await json('Give me an example of a tool definition in JSON'); await h.expect(tool.type === 'function' && tool.function.parameters.type === 'object', 'tool definition: ' + JSON.stringify(tool).slice(0, 300));
+  // INSERT statements and the table for them run in MyBTP's SAP HANA database
+  const rows = await p.evaluate(list => list.map(q => { const a = FakeLLM.reply(q, { model: 'gpt-5-mini', system: '', history: [] }).text; const [ins, tab] = [...a.matchAll(/```sql\n([\s\S]*?)\n```/g)].map(m => m[1]); const db = HSQL.newDb(), inst = { id: 'x', name: 'x', params: {} }; const r = [tab, ins, `SELECT COUNT(*) AS N FROM ${/TABLE (\w+)/.exec(tab)[1]}`].flatMap(s => HSQL.run(db, inst, s)); const bad = r.find(x => x.type === 'err'); return bad ? bad.text : String(r[r.length - 1].rows[0]); }), ['Write INSERT statements for 3 books with title, isbn, price and stock', 'Create 5 INSERT statements for customers', 'Write an INSERT statement for a new customer', 'Write insert statements for the table ORDERS', 'Generate insert statements for 3 leave requests']);
+  await h.expect(rows.join() === '3,5,1,3,3', 'rows of the INSERT statements: ' + rows.join());
+  // sample data as JSON: the fields that were asked for, and an end date that fits the number of days
+  const people = await json('Give me sample data of 3 employees as JSON with name, email and salary'); await h.expect(people.length === 3 && Object.keys(people[0]).join() === 'name,email,salary', 'employees: ' + JSON.stringify(people).slice(0, 300));
+  const leave = await json('Give me sample data for 3 leave requests as JSON'); await h.expect(leave.length === 3 && leave.every(r => (new Date(r.end_date) - new Date(r.start_date)) / 864e5 + 1 === r.days), 'leave requests: ' + JSON.stringify(leave).slice(0, 400));
+  // a word of the file in the chat, and the same word of everyday business
+  await chat([['Show me annotations for a Fiori list', /UI\.LineItem: \[/], ['What is LineItem?', /in this file: the columns of the list/], ['What is a line item?', /^## Line item\n/]]);
+});
+
+/* ---------- the practice model: data models, questions about the data, rules and checks of a service ---------- */
+// a chat about a data model; each SQL answer runs in MyBTP's SAP HANA database, on the tables and the sample rows of the model at that moment
+// rows: [message, what the answer must look like, what the first row of the result must look like]
+const modelKit = async (h, p) => {
+  const { all, ask } = await askKit(h, p);
+  const run = (tables, sql) => p.evaluate(([tables, sql]) => {
+    const db = HSQL.newDb(), inst = { id: 'x', name: 'x', params: {} }; let last = null; const parts = t => t.split(/;\s*(?:\n|$)/).map(s => s.replace(/^\s*--.*$/gm, '').trim()).filter(Boolean);
+    for (const s of [...parts(tables), ...parts(sql)]) { for (const r of HSQL.run(db, inst, s)) { if (r.type === 'err') return `ERROR ${r.text} in ${s.slice(0, 160)}`; if (r.type === 'rs') last = r; } }
+    return last ? `${last.rows.length} rows: ${last.rows.slice(0, 3).map(r => r.join('|')).join(' / ')}` : 'done';
+  }, [tables, sql]);
+  const sqlOf = a => [...a.matchAll(/```sql\n([\s\S]*?)\n```/g)].map(m => m[1]).join('\n');
+  const chat = async (first, rows) => {
+    const hist = []; const say = async q => { const a = await ask(q, { hist }); hist.push({ role: 'user', content: q }, { role: 'assistant', content: a }); return a; }; await say(first);
+    for (const [q, yes, rowRe] of rows) {
+      const tables = rowRe ? sqlOf(await ask('In SQL with sample data', { hist })) : ''; const a = await say(q); await h.expect(yes.test(a), `chat "${first}", "${q}": ${a.slice(0, 700)}`);
+      if (rowRe) { const r = await run(tables, sqlOf(a)); await h.expect(rowRe.test(r), `chat "${first}", "${q}" returns ${r}\n${sqlOf(a).slice(0, 500)}`); }
+    }
+    return hist;
+  };
+  return { all, ask, chat, run, sqlOf };
+};
+
+test('practice model: data models of 31 areas compile in CAP and SAP HANA, with sample data and a service; changes, forms, undo', async (h, p) => {
+  const { ask, chat, run, sqlOf } = await modelKit(h, p);
+  // every area: the tables, the rows and the service work in MyBTP, and every foreign key finds its record
+  const bad = await p.evaluate(() => { const out = []; const inst = { id: 'x', name: 'x', params: {} };
+    FakeLLM.modelAreas.forEach(a => {
+      const db = HSQL.newDb(); a.sql.split(/;\s*(?:\n|$)/).map(x => x.trim()).filter(Boolean).forEach(q => HSQL.run(db, inst, q).filter(r => r.type === 'err').forEach(r => out.push(`${a.name}: ${r.text} in ${q.slice(0, 80)}`)));
+      const ns = /namespace my\.(\w+)/.exec(a.cds)[1]; const files = { '/p/db/schema.cds': a.cds, [`/p/srv/${ns}-service.cds`]: a.service }; Object.entries(a.csv).forEach(([k, v]) => { files[`/p/db/data/${k}`] = v; });
+      const M = CAP.model(files); (M.errors || []).forEach(e => out.push(`${a.name}: ${e.message || JSON.stringify(e)}`)); const D = CAP.db(M, files, '/p'); const ents = Object.values(M.entities); if (!Object.values(M.services).length) out.push(`${a.name}: no service`);
+      ents.forEach(e => { if (!D[e.name]._csv) out.push(`${a.name}: no rows for ${e.name}`); e.fields.filter(f => f.assoc && !f.many).forEach(f => D[e.name].forEach(row => { const v = row[`${f.name}_ID`]; const to = ents.find(y => y.name.endsWith(`.${f.target}`)); if (v && !(to && D[to.name].some(z => z.ID === v))) out.push(`${a.name}: ${e.name}.${f.name} points to nothing`); })); });
+    });
+    return [FakeLLM.modelAreas.length, out]; });
+  await h.expect(bad[0] === 31 && !bad[1].length, `${bad[0]} areas: ${bad[1].slice(0, 6).join(' | ')}`);
+  // one model in all its forms, changed step by step
+  await chat('Create a data model for a library', [
+    ['Show it as a diagram', /```mermaid\nerDiagram\n[\s\S]*AUTHORS \|\|--o\{ BOOKS/i], ['In SQL', /CREATE TABLE BOOKS \(/], ['And in ABAP?', /define table \w+ \{/], ['In CDS again', /entity Books : cuid \{/], ['Add a field shelf to books', /shelf +: String/], ['Which books are on shelf A3?', /WHERE {2}\w*\.?SHELF = 'A3'/],
+    ['Add managed to books', /entity Books : cuid, managed/], ['Undo that', /Books/], ['Rename the field shelf to place', /place +: String/], ['Remove the field place from books', /entity Books : cuid \{(?:(?!place)[^}])*\}/], ['Show the service', /service LibraryService/], ['Show it with sample data', /my\.library-Books\.csv/], ['What is SAP BTP?', /^## SAP Business Technology Platform/],
+  ]);
+  const hist = await chat('Create a data model for an online shop in SQL', [['Add a field weight to products', /ALTER TABLE PRODUCTS ADD \(WEIGHT /], ['The stock is 0 by default', /DEFAULT 0/]]);
+  const made = await run('', sqlOf(await ask('Show all tables again with sample data', { hist }))); await h.expect(made === 'done', `the changed tables run: ${made}`);
+  // a thing that no area knows gets a frame, not a guess about something else
+  await h.expect(/entity/.test(await ask('Create a data model for a spaceship')), 'an unknown area');
+});
+
+test('practice model: questions about the data of a model become SQL that runs; an unknown word gives no query', async (h, p) => {
+  const { chat, all } = await modelKit(h, p); const sql = s => new RegExp(`\`\`\`sql\\n[^\`]*${s}[^\`]*\`\`\``);
+  await chat('Create a data model for an online shop', [
+    ['Which products were never ordered?', sql('WHERE {2}NOT EXISTS \\('), /^\d+ rows/], ['Top 5 products by revenue', sql('SUM\\(OI\\.QUANTITY \\* OI\\.PRICE\\) AS REVENUE'), /Office chair\|1245/], ['What is the cheapest product?', sql('ORDER BY PRICE ASC\\nLIMIT {2}1;'), /^1 rows: Desk lamp\|39\.9/], ['average order value', sql('COUNT\\(DISTINCT O\\.ID\\)'), /^1 rows: 514\.57/],
+    ['How many percent of the orders are paid?', sql('CASE WHEN STATUS = \'paid\''), /^1 rows: 33\.3/], ['Customers from Vienna', sql("CITY = 'Vienna'"), /^1 rows: Priya Nair/], ['Which customers are not from Pune?', sql("CITY <> 'Pune'"), /^2 rows/], ['Which customers spent more than 200?', sql('HAVING SUM\\('), /^1 rows: Omar Haddad\|1245/], ['What did Priya Nair order?', sql("C\\.NAME = 'Priya Nair'"), /Headset\|2/],
+    ['average price of the products', sql('ROUND\\(AVG\\(PRICE\\), 2\\) AS AVERAGE_PRICE\\nFROM {3}PRODUCTS;'), /^1 rows: 126\.13/], ['products more expensive than the average', sql('PRICE > \\(SELECT AVG\\(PRICE\\) FROM PRODUCTS\\)'), /^1 rows: Office chair/],
+    ['What is the heaviest product?', /I do not know what \*\*heav/], ['Add a weight to products', /weight/], ['What is the heaviest product?', sql('ORDER BY WEIGHT DESC'), /^1 rows/], ['Thanks!', /^(?!```)/],
+  ]);
+  await chat('Create a data model for a library', [['Which books are overdue?', sql('L\\.DUE_ON < CURRENT_DATE\\n +AND {2}L\\.RETURNED_ON IS NULL'), /^1 rows: Letters from Pune\|Omar Haddad/], ['books with more than 3 copies', sql('COPIES > 3'), /^1 rows: Letters from Pune/], ['Which books did Priya Nair borrow?', sql("M\\.NAME = 'Priya Nair'"), /^1 rows: A Short History of Tea/], ['Which books are written by martians?', /I do not know what/]]);
+  await chat('Create a data model for leave requests', [['How many days of leave did Omar Haddad take?', sql('SUM\\(LR\\.DAYS\\)'), /^1 rows: 5/], ['Is Priya Nair on leave tomorrow?', sql('ADD_DAYS\\(CURRENT_DATE, 1\\) BETWEEN LR\\.START_DATE AND LR\\.END_DATE'), /^\d+ rows/], ['Which requests are still open?', sql('STATUS'), /^2 rows/]]);
+  await chat('Create a data model for employees', [['Who earns the most?', sql('ORDER BY AMOUNT DESC\\nLIMIT {2}1;'), /^1 rows: Priya Nair\|71500/], ['Who earns more than the average?', sql('SALARY > \\(SELECT AVG\\(SALARY\\) FROM EMPLOYEES\\)'), /^1 rows: Priya Nair/], ['Who earns more than their manager?', sql('SELECT M\\.SALARY FROM EMPLOYEES AS M WHERE M\\.ID = E\\.MANAGER_ID'), /^2 rows/], ['Which employees have no manager?', sql('MANAGER_ID IS NULL'), /^1 rows: 1\|Lara Brandt/], ['average salary per department', sql('GROUP BY D\\.ID, D\\.NAME'), /^3 rows: Finance\|71500/]]);
+  await chat('Create a data model for a fleet of cars', [['Which cars are free tomorrow?', sql('NOT EXISTS \\([^`]*X\\.START_DATE <= ADD_DAYS\\(CURRENT_DATE, 1\\)'), /^\d+ rows/], ['How many km did each car drive?', sql('SUM\\(R\\.END_KM - R\\.START_KM\\) AS KILOMETERS'), /^3 rows/], ['Who drove the Golf?', sql("V\\.MODEL = 'Golf'"), /^1 rows: Lara Brandt/]]);
+  await chat('Create a data model for a warehouse', [['Which products are below the minimum stock?', sql('HAVING IFNULL\\(SUM\\(S\\.QUANTITY\\), 0\\) < P\\.MINIMUM_STOCK'), /^3 rows/], ['total stock per warehouse', sql('AS IN_STOCK'), /^3 rows: City Store\|5/]]);
+  // without a chat about a model the same words do not start one
+  await all([['Which books are overdue?', /^(?![\s\S]*FROM {3}LOANS)/], ['Which cars are free tomorrow?', /^(?![\s\S]*FROM {3}VEHICLES)/]]);
+});
+
+/* ---------- the practice model: the service of a chat runs in CAP ---------- */
+// The rules are said in plain words. Then every file that the chat shows goes into a project of the practice dev space: the model, the service, the handler,
+// the checks, the test users and the sample data. The requests of "Test all rules" must get the status of their title, and the unit test must be green.
+test('practice model: rules and checks in plain words become a CAP service; the requests and the unit test of the chat run in it', async (h, p) => {
+  const { ask } = await askKit(h, p, '#/bas/manager'); await p.evaluate(() => { const sp = BAS.spOf(PR.L.devSpace); sp.status = 'RUNNING'; BAS.ensureFs(sp); });
+  const block = (a, lang) => (new RegExp(`\`\`\`${lang}\\n([\\s\\S]*?)\\n\`\`\``).exec(a) || [])[1] || ''; let port = 4210, sent = 0;
+  for (const [area, ...says] of [
+    ['leave requests', 'Employees may only see their own requests', 'Only managers may approve', 'The end date must be after the start date'], ['a blog', 'Nobody may see drafts', 'Only editors may publish posts', 'The title must have at least 5 characters'], ['a library', 'Only librarians may lend books', 'The ISBN must be unique', 'A book must have at least one copy'],
+    ['travel expenses', 'Only managers may approve expenses', 'Expenses above 1000 need a receipt', 'Only admins may change employees', 'Undo that'], ['an online shop', 'Only admins may delete products', 'The price must be positive', 'Every order needs at least one item'],
+  ]) {
+    port += 1; const dir = `/home/user/projects/said-${port}`, hist = [], put = {}; const say = async q => { const a = await ask(q, { hist }); hist.push({ role: 'user', content: q }, { role: 'assistant', content: a }); return a; };
+    await say(`Create a data model for ${area}`); for (const s of says) { const a = await say(s); await h.expect(/```(?:cds|javascript)\n/.test(a) || /^Undo/.test(s), `${area}, "${s}": ${a.slice(0, 500)}`); }
+    const trial = await say('Test all rules'), http = block(trial, 'http'), files = await say('Show all files'); const users = /```json\n\/\/ package\.json[^\n]*\n([\s\S]*?)\n```/.exec(files); put['test/service.test.js'] = block(await say('Write unit tests for all rules'), 'javascript');
+    put['package.json'] = JSON.stringify({ name: `said-${port}`, dependencies: { '@sap/cds': '^9' }, devDependencies: { '@cap-js/sqlite': '^2', '@cap-js/cds-test': '^0' }, ...(users ? JSON.parse(`{${users[1]}}`) : {}) });
+    for (const [, path, text] of files.matchAll(/```(?:cds|javascript)\n\/\/ ((?:db|srv)\/[\w./-]+)\n([\s\S]*?)\n```/g)) put[path] = text; for (const [, name, text] of (await say('Sample data')).matchAll(/\*\*([\w.-]+\.csv)\*\*\n```csv\n([\s\S]*?)\n```/g)) put[`db/data/${name}`] = text;
+    // "change `status` of the record `…0002` in `db/data/….csv` to `submitted` first"
+    for (const [, field, end, name, value] of trial.matchAll(/change `(\w+)` of the record `…(\w+)` in `db\/data\/([\w.-]+)` to (?:`(\w+)`|an empty value) first/g)) { const l = put[`db/data/${name}`].split('\n').map(r => r.split(',')), i = l[0].indexOf(field); l.forEach(r => { if (r[0].endsWith(end)) r[i] = value || ''; }); put[`db/data/${name}`] = l.map(r => r.join(',')).join('\n'); }
+    await h.expect(['db/schema.cds', 'package.json'].every(f => put[f]) && Object.keys(put).some(f => /-service\.cds$/.test(f)) && Object.keys(put).some(f => /\.csv$/.test(f)), `${area}: files ${Object.keys(put).join(', ')}`);
+    const b = basKit(h, p, dir); await b.write(put); await b.run(1, `cd ${dir}\nnpm install`); const boot = await b.watch(`cds watch --port ${port}`); await h.expect(/server listening on/.test(boot) && !/\[ERROR\]/.test(boot), `${area} starts: ${boot.slice(-700)}`);
+    const got = await p.evaluate(async ([http, port]) => { const sp = BAS.spOf(PR.L.devSpace), titles = http.split('\n').filter(l => /^###/.test(l)), out = [];
+      for (const [i, q] of CAP.parseHttp(http).entries()) { const auth = (/^Basic (.*)$/.exec(q.headers.authorization || '') || [])[1] || null; const r = await BAS.http(sp, q.method, q.url.replace(':4004', `:${port}`), q.body || null, { 'content-type': 'application/json' }, auth); const count = /, (\d+) of \d+ records/.exec(titles[i]); out.push([titles[i], r.status, !count || (r.body.value || []).length === +count[1]]); } return out; }, [http, port]);
+    const wrong = got.filter(([t, status, fits]) => status !== +/: (\d{3}) /.exec(t)[1] || !fits); await h.expect(got.length >= 4 && !wrong.length, `${area}, ${got.length} requests: ${JSON.stringify(wrong)}`); sent += got.length;
+    await b.stop(1); await h.wait(80); const tests = await b.run(1, 'cds test'); await h.expect(/pass|✓|✔/.test(tests) && !/✖|✗|not ok|[1-9]\d* fail/.test(tests), `${area}, cds test: ${tests.slice(-900)}`);
+  }
+  await h.expect(sent > 40, `${sent} requests`);
+});
+
 /* ---------- SAP HANA Cloud ---------- */
 async function dbxLogin(h, p) {
   await h.go('#/hana-cloud/instances/hana-genai'); await h.wait(600);

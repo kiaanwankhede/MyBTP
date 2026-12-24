@@ -165,7 +165,7 @@
     m = /^(?:and )?(?:what (?:is|are|does|do|about)|why(?: is| do i need| do we need)?|explain|what's)(?: the| an?)? ["'`“]?(.+?)["'`”]?(?: (in (?:it|this|there|the file)|here|there))?(?: (?:do|does|mean|for|good for|needed|there))*$/i.exec(p); if (m && m[1].length < 50) {
       const w = m[1].replace(/\s+(?:in (?:it|this|the file)|here|there)$/i, '').trim(); const inIt = m[2] || w !== m[1]; const l = F.fileLines(k); const low = w.toLowerCase(); const hit = l.find(y => y.key.toLowerCase() === low || y.key.toLowerCase() === `${low}s`) || l.find(y => new RegExp(`(?<![\\w-])${esc(w)}(?![\\w-])`).test(y.key)) || (inIt ? l.find(y => new RegExp(`(?<![\\w])${esc(low)}`, 'i').test(`${y.key} ${y.line || ''}`)) : null);
       if (!hit && k.kind === 'packs' && F.PACKS[low]) return `${tick(w)} is not in this file. It is ${F.PACKS[low].replace(/^(reads|calls) /, 'a package that $1 ')}. Write "Add ${low}" to put it in.`;
-      if (hit && (inIt || hit.key.toLowerCase() === low || /^why\b/i.test(p) || weak(p))) return `${tick(hit.show)} in this file: ${hit.text}.`; }
+      if (hit && (inIt || hit.key.toLowerCase() === low || /[a-z\d][A-Z]|\w[._]\w/.test(w) || /^why\b/i.test(p) || weak(p))) return `${tick(hit.show)} in this file: ${hit.text}.`; }
     return '';
   };
 
