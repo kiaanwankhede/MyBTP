@@ -80,7 +80,7 @@ def get_response_from_model(model_name, messages):
   const clientSteps = [
     S_KEY, S_DEPLOY(L.vision),
     { t: 'Add the MyBTP sample collection', d: `Open the <b>API Client</b> (MyBTP home › API Client). On <b>Collections ⋯</b> choose <b>Add the MyBTP sample: SAP AI Core</b>. Its folder ${code('11_multimodal')} has SAP's five requests.`,
-      note: 'SAP shows these requests in Postman: a collection with the variables region, baseUrl, deploymentUrl and resourceGroup. The API Client works the same way with an environment.', go: APIC,
+      note: 'SAP shows these requests in Postman: a collection with the variables region, baseUrl, deploymentUrl and resourceGroup. The API Client works the same way with an environment. An older copy of the sample names this folder 11_multimodal_gpt4o and uses GPT-4o: add the sample again for GPT-5.4.', go: APIC,
       ok: x => x.did('apic-import', e => e.requests > 10) || ((S.apic || {}).cols || []).some(c => /mybtp/.test(c.name)) },
     { t: 'Fill the environment', d: `Open <b>⋯ › Environments…</b>, pick ${code('mybtp-practice')}, choose <b>Fill from a service key</b> with ${m(L.aicoreKey)} and <b>Save and Activate</b>. It also sets ${code('deployment_url_vision')} to your running ${L.vision} deployment; ${code('resource_group_models')} stays ${m(L.rg)}.`,
       go: APIC, ok: x => x.did('apic-env', e => !!(e.vars || {}).client_id && /\/deployments\/\w+$/.test((e.vars || {}).deployment_url_vision || (e.vars || {}).deployment_url_gpt4o || '')) },
