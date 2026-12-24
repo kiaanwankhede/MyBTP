@@ -36,11 +36,12 @@
   // the column of a prompt variable: from the variable mapping, or the column with the same name
   EV.promptCol = (c, v) => { const m = (c.maps || []).find(x => x.tv === 'prompt' && x.tn === v) || (c.varMaps || []).find(x => x.tn === v); return m ? m.da : v; };
   // the column of a metric variable (reference, context, language, json_schema): <metric>/…, all_metrics/… or the launchpad's metric/…
-  EV.metricCol = (c, met, v) => { const own = met ? [met.id, met.name, slug(met.name), `${met.name}:${met.version}`] : []; const l = (c.maps || []).filter(x => x.tv && x.tv !== 'prompt' && x.tn === v);
-    const m = l.find(x => own.includes(x.tv)) || l.find(x => x.tv === 'all_metrics' || x.tv === 'metric'); return m ? m.da : v; };
+  // without a metric: the column that any of them uses
+  EV.metricCol = (c, met, v) => { const own = met ? [met.id, met.was, met.name, slug(met.name), `${met.name}:${met.version}`] : []; const l = (c.maps || []).filter(x => x.tv && x.tv !== 'prompt' && x.tn === v);
+    const m = l.find(x => own.includes(x.tv)) || l.find(x => x.tv === 'all_metrics' || x.tv === 'metric') || (met ? null : l[0]); return m ? m.da : v; };
 
   /* ---------- what a job evaluates: a prompt template with a model, or an orchestration configuration ---------- */
-  const tplOf = (name, version) => (ai().templates || []).find(t => t.name === name && (!version || t.version === version));
+  const tplOf = (name, version, tid) => (tid && (ai().templates || []).find(t => t.tid === tid)) || (ai().templates || []).find(t => t.name === name && (!version || t.version === version));
   const headRev = t => t && t.revs && t.revs[t.revs.length - 1];
   const promptOf = r => { const rf = parse(r.rf); const tools = (r.tools || []).map(parse).filter(Boolean);
     return Object.assign({ template: (r.messages || []).map(m => ({ role: m.role, content: m.content })), defaults: r.defaults || {} }, rf ? { response_format: rf.type ? rf : { type: 'json_schema', json_schema: rf } } : {}, tools.length ? { tools } : {}); };
@@ -53,7 +54,7 @@
       const g = ((mods.grounding || {}).config || {}).placeholders || {};
       const vars = LP.vars(J(pr.template || [])).filter(x => x !== g.output); (g.input || []).forEach(x => { if (!vars.includes(x)) vars.push(x); });
       return { config: { modules: spec.modules || {} }, rev: r.id, msgs: pr.template || [], vars, defaults: pr.defaults || {}, key: (pt.model || {}).name || 'gpt-5.4', grounded: !!mods.grounding }; }
-    const t = tplOf(c.tpl, c.tplVersion); if (!t) return null; const r = (rev && (t.revs || []).find(x => x.id === rev)) || headRev(t) || t; const pr = promptOf(r);
+    const t = tplOf(c.tpl, c.tplVersion, c.tplTid); if (!t) return null; const own = rev || c.tplRev; const r = (own && (t.revs || []).find(x => x.id === own)) || headRev(t) || t; const pr = promptOf(r);
     return { config: pmConfig(pr, s.key, r.params), rev: r.id, msgs: pr.template, vars: LP.vars(J(pr.template)), defaults: pr.defaults, key: s.key };
   };
   const text = c => typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join('\n') : str(c);

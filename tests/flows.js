@@ -2578,6 +2578,71 @@ test('practice model: a table and a text are changed step by step in a chat', as
   await chat([['- Budget approved: 40,000 euros\n- Anna writes the test plan until Friday\n- Ben orders two laptops\n- Next meeting: 14 May, 10:00, room 204', /./], ['Who does what?', /\*\*Anna:\*\* write the test plan until Friday/], ['When is the meeting?', /14 May/], ['Write an invitation', /14 May, 10:00/]]);
 });
 
+/* ---------- SAP's Python and JavaScript SDK of today, and the service behind them ---------- */
+test('bas: Python SDK of today (packages that come along, own modules, evaluation client, prompt registry, LangChain chain with a history)', async (h, p) => {
+  await coreKit(h, p, '#/bas/manager'); const K = await PRAC_KEY(p);
+  await nbOpen(h, p, 'sdk.ipynb', { 'creds.json': JSON.stringify(K), 'qa.csv': 'question,truth\nWhat is the capital of France?,Paris is the capital of France.\nWhat is the capital of Japan?,Tokyo is the capital of Japan.\n',
+    'tools/__init__.py': 'from .table import frame\n', 'tools/table.py': 'import pandas as pd\nfrom .row import Row\n\ndef frame(rows):\n    return pd.DataFrame([Row(**r).model_dump() for r in rows])\n', 'tools/row.py': 'from pydantic import BaseModel\n\nclass Row(BaseModel):\n    city: str\n    people: int\n' });
+  const run = async (code, re, what) => { const o = await nbRun(h, p, code); await h.expect(re.test(o), `${what}: ${o.slice(0, 700)}`); return o; };
+  await run('pip install sap-ai-sdk-gen', /Collecting sap-ai-sdk-base \(from sap-ai-sdk-core->sap-ai-sdk-gen\)[\s\S]*Successfully installed sap-ai-sdk-gen-7\.6\.0.*pandas-/, 'the packages of the SDK');
+  await h.expect(await p.evaluate(() => !(BAS.py.loaded || {}).pandas), 'pandas is not loaded before somebody needs it');
+  await run('from tools import frame\nprint(frame([{"city": "Pune", "people": "7"}]).to_dict("records"))', /\[\{'city': 'Pune', 'people': 7\}\]/, 'a module of the project brings pandas and pydantic');
+  await run(`import json, os\nk = json.load(open('creds.json'))\nos.environ.update(AICORE_AUTH_URL=k['url'] + '/oauth/token', AICORE_CLIENT_ID=k['clientid'], AICORE_CLIENT_SECRET=k['clientsecret'], AICORE_BASE_URL=k['serviceurls']['AI_API_URL'] + '/v2', AICORE_RESOURCE_GROUP='default', AICORE_AWS_ACCESS_KEY_ID='AKIAPRACTICE', AICORE_AWS_SECRET_ACCESS_KEY='practice')\nfrom gen_ai_hub.evaluations import *\nfrom gen_ai_hub.orchestration_v2 import LLMModelDetails\nfrom gen_ai_hub.prompt_registry import PromptTemplateSpec, PromptTemplate, PromptTemplateClient\nclient = EvaluationClient.from_env()\ntry:\n    client.evaluate([])\nexcept Exception as e:\n    print(type(e).__name__, e)`, /ValueError evaluate\(\) needs at least one EvaluationConfig/, 'the evaluation client');
+  await run(`B = dict(type='S3', bucket='practice', region='eu-central-1', endpoint='s3-eu-central-1.amazonaws.com')\nr = client.setup({**B, 'pathPrefix': 'out'}, {**B, 'name': 'sdk-data', 'pathPrefix': 'in'}, replace_existing=True)\nprint(r['default_secret']['name'], r['input_secret']['name'], '/deployments/' in r['orchestration_deployment_url'])`, /default sdk-data True/, 'secrets and a deployment');
+  await run(`T = PromptTemplateSpec(template=[PromptTemplate(role='user', content='Answer in one sentence: {{?q}}')])\nids = {m['name']: m['id'] for m in client.get_system_supported_metrics()}\ndef config(metric, **more):\n    return EvaluationConfig(**{**dict(metrics=[metric], dataset_config=Dataset('qa.csv'), llm=LLMModelDetails(name='gpt-5-mini'), template=T, template_variable_mapping={'q': 'question'}), **more})\ntry:\n    client.evaluate([config(MetricConfig(MetricRef(name='BLEU')), llm=LLMModelDetails(name='gpt-9')), config(MetricConfig(MetricRef(id='1')), dataset_config=Dataset('no.csv'))])\nexcept EvaluationConfigError as e:\n    print(e)`, /gpt-9[\s\S]*'reference'[\s\S]*no\.csv|EvaluationConfigError/, 'all problems at once');
+  await run("client.evaluate([config(MetricConfig(MetricRef(name='Language Match'), {'language': 'truth'}))])", /ModuleNotFoundError: Evaluations keep their files in Amazon S3 and need boto3/, 'boto3 is missing'); await run('pip install boto3 "sap-ai-sdk-gen[langchain]"', /does not provide the extra 'langchain'[\s\S]*Successfully installed boto3-/, 'an extra that does not exist');
+  await run(`run = client.evaluate([config(MetricConfig(MetricRef(id=ids['Pointwise Correctness']), {'reference': 'truth'}))])[0]\nprint(run.wait_for_completion())\nres = run.results()\nprint(sorted(res.aggregations()['statistic'])[:3], len(res.completions()), json.loads(res.metrics()['metric_result'][0])['rating'] > 2)\nprint(json.loads(res.completions()['completion_result'][0])['final_result']['choices'][0]['message']['content'])`, /COMPLETED[\s\S]* 2 True[\s\S]*Paris/, 'a finished evaluation');
+  await run(`pt = PromptTemplateClient()\nfor text in ('Hello {{?name}}', 'Good morning {{?name}}'):\n    pt.create_prompt_template(scenario='demo', name='greeting', version='1.0.0', prompt_template_spec=PromptTemplateSpec(template=[PromptTemplate(role='user', content=text)]))\nprint(pt.get_prompt_template_history(scenario='demo', name='greeting', version='1.0.0').count, pt.fill_prompt_template(scenario='demo', name='greeting', version='1.0.0', input_params={'name': 'Asha'}).parsed_prompt[0].content)`, /2 Good morning Asha/, 'two iterations of a template');
+  await run(`from gen_ai_hub.proxy.langchain.openai import ChatOpenAI\nfrom langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder\nfrom langchain_core.output_parsers import StrOutputParser\nchain = ChatPromptTemplate.from_messages([('system', 'You are a helpful assistant.'), MessagesPlaceholder('chat'), ('human', '{q}')]) | ChatOpenAI(proxy_model_name='gpt-5-mini') | StrOutputParser()\nprint(chain.invoke({'chat': [('human', 'My name is Asha.'), ('ai', 'Hello Asha!')], 'q': 'What is my name?'}))\nprint(len(list(chain.stream({'chat': [], 'q': 'What is SAP BTP?'}))) > 5)`, /Asha[\s\S]*True/, 'a chain with a history and a stream');
+});
+
+test('bas: JavaScript SDK of today (prompt registry package, saved configuration with changes for one request, raw response)', async (h, p) => {
+  await coreKit(h, p, '#/bas/manager'); const K = await PRAC_KEY(p); await p.evaluate(() => { const sp = BAS.spOf(PR.L.devSpace); sp.status = 'RUNNING'; BAS.ensureFs(sp); }); const b = basKit(h, p, '/home/user/projects/registry'); await h.wait(300);
+  await b.write({ 'package.json': JSON.stringify({ name: 'registry', type: 'module', dependencies: { dotenv: '^17', '@sap-ai-sdk/orchestration': '^2', '@sap-ai-sdk/prompt-registry': '~2.19' } }), '.env': `AICORE_SERVICE_KEY=${JSON.stringify(K)}\n`, 'index.js': `import 'dotenv/config';
+import { OrchestrationClient } from '@sap-ai-sdk/orchestration';
+import { PromptTemplatesApi, OrchestrationConfigsApi } from '@sap-ai-sdk/prompt-registry';
+
+const spec = text => ({ template: [{ role: 'user', content: text }] });
+await PromptTemplatesApi.createUpdatePromptTemplate({ scenario: 'demo', name: 'short', version: '1.0.0', spec: spec('One sentence: {{?q}}') }).execute();
+await PromptTemplatesApi.createUpdatePromptTemplate({ scenario: 'demo', name: 'short', version: '1.0.0', spec: spec('Answer in one sentence: {{?q}}') }).execute();
+const { resources } = await PromptTemplatesApi.listPromptTemplates({ scenario: 'demo' }).execute();
+const { count } = await PromptTemplatesApi.listPromptTemplateHistory('demo', '1.0.0', 'short').execute();
+console.log('templates', resources.map(t => t.name).join(), 'iterations', count);
+const { parsedPrompt } = await PromptTemplatesApi.parsePromptTemplateById(resources[0].id, { inputParams: { q: 'What is BTP?' } }).execute();
+console.log(parsedPrompt[0].content);
+const { id } = await OrchestrationConfigsApi.createUpdateOrchestrationConfig({ scenario: 'demo', name: 'ask', version: '1.0.0', spec: { modules: { prompt_templating: { model: { name: 'gpt-5-mini' }, prompt: spec('Answer in one sentence: {{?q}}') } } } }).execute();
+const ask = async overrideConfig => {
+  const response = await new OrchestrationClient({ id, overrideConfig }).chatCompletion({ placeholderValues: { q: 'What is SAP BTP?' } });
+  console.log(response.rawResponse.status, response.rawResponse.data.final_result.model, response.getContent().slice(0, 40));
+};
+await ask();
+await ask({ modules: { prompt_templating: { model: { name: 'gemini-3.5-flash', version: 'latest' } } } });
+await OrchestrationConfigsApi.deleteOrchestrationConfig(id).execute();
+await ask().catch(e => console.log('error', e.cause.status));
+` });
+  await b.run(1, 'cd /home/user/projects/registry\nnpm install'); await b.run(1, 'node index.js'); await h.wait(1500); const o = await b.log(1, 40);
+  await h.expect(/templates short iterations 2/.test(o) && /Answer in one sentence: What is BTP\?/.test(o), 'templates: ' + o); await h.expect(/200 gpt-5-mini SAP BTP/.test(o) && /200 gemini-3\.5-flash SAP BTP/.test(o) && /error 404/.test(o), 'configuration: ' + o);
+});
+
+test('ai core: prompt caching in the direct routes, lists with filters and parts, templates by the ID of an iteration, result tables of an evaluation', async (h, p) => {
+  await coreKit(h, p, '#/aicore');
+  const o = await p.evaluate(() => {
+    const dep = name => { const c = { id: guid(), name: name + '-config', rg: 'default', scenario: 'foundation-models', executable: model(name).exec, version: '0.0.1', params: { modelName: name, modelVersion: 'latest' }, created: now() }; S.ai.configs.push(c); const d = { id: hexId('d'), config: c.id, rg: 'default', status: 'RUNNING', target: 'RUNNING', created: now() }; S.ai.deployments.push(d); return d.id; };
+    const post = (id, path, body) => { const [st, js] = AIC.core('POST', `/v2/inference/deployments/${id}${path}`, 'default', body); return st === 200 ? js.usage : [st, js.message]; }; const get = path => AIC.core('GET', path, 'default')[1];
+    const long = Array.from({ length: 300 }, (_, i) => `Rule ${i}: an item can come back within ${i % 30 + 1} days.`).join(' '); const claude = dep('anthropic--claude-4.6-sonnet'), nova = dep('amazon--nova-lite'), gpt = dep('gpt-5-mini'); const mark = { cache_control: { type: 'ephemeral' } };
+    const one = (q, more) => post(claude, '/invoke', { anthropic_version: 'bedrock-2023-05-31', max_tokens: 400, system: [{ type: 'text', text: long, ...mark }], messages: [{ role: 'user', content: more || q }] });
+    const two = q => post(nova, '/converse', { system: [{ text: long }, { cachePoint: { type: 'default' } }], messages: [{ role: 'user', content: [{ text: q }] }] }); const three = q => post(gpt, '/chat/completions?api-version=2024-10-21', { messages: [{ role: 'system', content: long }, { role: 'user', content: q }], max_completion_tokens: 2000 });
+    const cache = [one('Hello'), one('And now?'), one('', Array.from({ length: 4 }, (_, i) => ({ type: 'text', text: `${i}`, ...mark }))), two('Hello'), two('And now?'), three('Hello'), three('And now?')];
+    const save = text => AIC.core('POST', '/v2/lm/promptTemplates', 'default', { scenario: 'demo', name: 'greeting', version: '1.0.0', spec: { template: [{ role: 'user', content: text }] } })[1].id; const first = save('Hello {{?name}}'), second = save('Good morning {{?name}}');
+    const all = get('/v2/lm/deployments'), part = get('/v2/lm/deployments?$top=1&$skip=1'), run = get('/v2/lm/deployments?status=RUNNING&scenarioId=foundation-models');
+    return { cache, first: get(`/v2/lm/promptTemplates/${first}`).spec.template[0].content, head: get(`/v2/lm/promptTemplates/${second}`).isVersionHead, old: get(`/v2/lm/promptTemplates/${first}`).isVersionHead, all: all.count, part: [part.count, part.resources.length, part.resources[0].id === all.resources[1].id], run: run.resources.every(d => d.scenarioId === 'foundation-models' && d.status === 'RUNNING') && run.count >= 3 };
+  });
+  const [c1, c2, c5, n1, n2, g1, g2] = o.cache;
+  await h.expect(c1.cache_creation_input_tokens > 1000 && !c1.cache_read_input_tokens && c2.cache_read_input_tokens === c1.cache_creation_input_tokens && c2.input_tokens < 100, 'Claude reads the prompt from the cache: ' + JSON.stringify([c1, c2])); await h.expect(c5[0] === 400 && /maximum of 4 blocks/.test(c5[1]), 'five marks: ' + JSON.stringify(c5));
+  await h.expect(n1.cacheWriteInputTokens > 1000 && n2.cacheReadInputTokens === n1.cacheWriteInputTokens, 'a cachePoint in Converse: ' + JSON.stringify([n1, n2])); await h.expect(g1.prompt_tokens_details.cached_tokens === 0 && g2.prompt_tokens_details.cached_tokens >= 1024, 'GPT keeps long prompts by itself: ' + JSON.stringify([g1, g2]));
+  await h.expect(o.first === 'Hello {{?name}}' && o.head === true && o.old === false, 'the ID of an older iteration: ' + JSON.stringify(o)); await h.expect(o.all > 2 && o.part[0] === 1 && o.part[1] === 1 && o.part[2] && o.run, 'parts of a list: ' + JSON.stringify(o));
+});
+
 /* ---------- the practice model: what people ask about SAP BTP and generative AI, data models and services ---------- */
 test('practice model: core questions about SAP BTP, SAP AI Core, models, RAG, Joule, CAP, SAP HANA Cloud and Document AI', async (h, p) => {
   const { all, ask, chat } = await askKit(h, p);

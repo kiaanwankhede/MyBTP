@@ -20,15 +20,16 @@
   const runById = id => op().runs.find(r => r.id === id);
   const jobById = id => op().jobs.find(j => j.id === id);
   const artById = id => op().artifacts.find(x => x.id === id);
-  const metById = id => op().metrics.find(m => m.id === id);
+  const metById = id => op().metrics.find(m => m.id === id || (m.was && m.was === id));
   // a metric by its name or by "name:version"; without a version the newest one. sc: the scenario, because both have a BLEU and a ROUGE
   const verNum = v => String(v).split('.').reduce((p, x) => p * 1000 + (+x || 0), 0);
   const metByName = (n, v, sc) => {
     const x = /^(.+):(\d+\.\d+\.\d+)$/.exec(String(n || '')); if (x && !v) { n = x[1]; v = x[2]; }
-    const l = metrics().filter(m => m.name === n && (!v || m.version === v)).sort((a, b) => verNum(b.version) - verNum(a.version)); return l.find(m => m.scenario === (sc || SC_E)) || l[0];
+    // first in the resource group that is open in AI Launchpad, then in the others: a job of the AI API can run there
+    const same = m => m.name === n && (!v || m.version === v); const here = metrics().filter(same); const l = (here.length ? here : op().metrics.filter(same)).sort((a, b) => verNum(b.version) - verNum(a.version)); return l.find(m => m.scenario === (sc || SC_E)) || l[0];
   };
   // how a job names a metric: with the version when the custom metric has several
-  const metKey = m => !m.system && metrics().filter(x => x.name === m.name && x.scenario === m.scenario).length > 1 ? `${m.name}:${m.version}` : m.name;
+  const metKey = m => !m.system && op().metrics.filter(x => x.name === m.name && x.scenario === m.scenario && (x.rg || '') === (m.rg || '')).length > 1 ? `${m.name}:${m.version}` : m.name;
   const OF = () => U.op = U.op || { sel: [], open: {}, rf: { name: '', tk: '', tv: '' }, af: { type: 'dataset', scen: '' }, aq: '', jf: { status: '', id: '' }, jsel: [], mf: { scen: '', llm: false, comp: false, imp: false, sys: false, hide: false }, mq: '', cmp: null, jtab: 'overview', jcol: false, rcat: {} };
   const dt = iso => iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '-';
   const hid = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
@@ -75,24 +76,29 @@
     ['METEOR', '1.0.0', SC_O, 'Computed', true, ['reference'], 'Precision and recall with word stems and synonyms, so a paraphrase scores higher than with BLEU. Useful for languages with many word forms.', 'num'],
     ['EXACT_MATCH', '1.0.0', SC_O, 'Computed', true, ['reference'], 'Boolean indicating whether the output exactly matches the golden response.', 'bool'],
   ];
-  const sysMetric = r => Object.assign({ id: guid(), name: r[0], version: r[1], scenario: r[2], method: r[3], ref: r[4], vars: r[5], desc: r[6], kind: r[7], exp: !!r[8], system: true, managedBy: 'imperative', rg: null,
+  // the ids of the system metrics are the same everywhere: SAP's samples for the Python SDK name three of them, the others are made from the name
+  const SYS_IDS = { 'Pointwise Correctness': '36d1abca-cf01-48f6-9bd1-8d5e1272a374', 'Pointwise Instruction Following': 'cd3ffd21-faae-4f06-8184-52541182d9a5', 'Content Filter on Input': 'ba2ece64-d4ed-4645-96d3-8728af12515f' };
+  const sysId = (name, scen) => { if (scen === SC_E && SYS_IDS[name]) return SYS_IDS[name];
+    const r = rng(`${scen}/${name}`); const hex = n => Array.from({ length: n }, () => (r() * 16 | 0).toString(16)).join(''); return `${hex(8)}-${hex(4)}-4${hex(3)}-${'89ab'[r() * 4 | 0]}${hex(3)}-${hex(12)}`; };
+  const sysMetric = r => Object.assign({ id: sysId(r[0], r[2]), name: r[0], version: r[1], scenario: r[2], method: r[3], ref: r[4], vars: r[5], desc: r[6], kind: r[7], exp: !!r[8], system: true, managedBy: 'imperative', rg: null,
     created: '2026-08-14T09:00:00.000Z', def: r[9] ? Object.assign({ steps: [], examples: [], outType: 'numeric' }, r[9]) : null, model: r[9] ? JSON.parse(JSON.stringify(JUDGE)) : null }, r[10] ? { scale: r[10] } : {});
-  // system metrics that changed or came later reach data saved with an older MyBTP: the ids stay, custom metrics are not touched
+  // system metrics that changed or came later reach data saved with an older MyBTP, custom metrics are not touched. An id of an older MyBTP
+  // stays valid (was), because a saved configuration can contain it
   function renewMetrics(a) {
-    SYS.map(sysMetric).forEach(m => { const old = a.op.metrics.find(x => x.system && x.name === m.name && x.scenario === m.scenario); if (old) Object.assign(old, m, { id: old.id }); else a.op.metrics.push(m); });
+    SYS.map(sysMetric).forEach(m => { const old = a.op.metrics.find(x => x.system && x.name === m.name && x.scenario === m.scenario); if (old) Object.assign(old, m, old.id === m.id ? {} : { was: old.id }); else a.op.metrics.push(m); });
   }
 
   /* ---------- seed data: datasets, one completed evaluation job with three runs, a grounding evaluation, a prompt optimization and a failed job ---------- */
   function seed(a) {
-    if (a._opv === 1 && a.op) { renewMetrics(a); a._opv = 2; }
-    if ((a._opv || 0) >= 2) return;
+    if (a._opv && a._opv < 3 && a.op) { renewMetrics(a); a._opv = 3; }
+    if ((a._opv || 0) >= 3) return;
     const prev = a.op; /* things made through the API before the first visit stay */
     a.op = { artifacts: [], metrics: SYS.map(sysMetric), jobs: [], runs: [] };
     const o = a.op; const at = (d, h, m, s) => { const x = new Date(); x.setDate(x.getDate() - d); x.setHours(h, m, s || 0, 0); return x.toISOString(); };
     o.metrics.push(Object.assign(sysMetric(['politeness_judge', '0.0.1', SC_E, 'LLM-as-a-judge', false, [], 'Custom judge: rates whether a customer email reply is polite, empathetic and professional.', 'cat', false,
       { task: 'You are a customer service quality lead. Rate how polite the reply to the customer is.', definition: 'A polite reply thanks the customer, shows empathy, avoids blame and keeps a professional tone.', criteria: 'Greeting and closing; empathy for the problem; no blaming; professional wording.', rubric: RUB('Very polite and empathetic.', 'Polite.', 'Neutral.', 'Somewhat rude or cold.', 'Rude.'), props: ['prompt', 'response'],
         steps: ['Read the customer email in the prompt.', 'Read the reply.', 'Check each criterion and pick the rating.'], examples: [{ prompt: 'My parcel is late.', response: 'Not our problem, ask the carrier.', reference: '', rating: 1, explanation: 'Blames others and shows no empathy.' }], type: 'structured' }]),
-      { system: false, rg: 'grounding', created: at(6, 10, 4, 12) }));
+      { id: guid(), system: false, rg: 'grounding', created: at(6, 10, 4, 12) }));
     const A = (name, desc, kind, scen, url, created, x) => { const r = Object.assign({ id: guid(), name, desc, kind, scenario: scen, url, labels: [], created, modified: created, rg: 'grounding', files: [] }, x); o.artifacts.push(r); return r; };
     const evalData = A('genai-eval-test-data', 'Demo artifacts for evaluation flow', 'dataset', SC_E, 'ai://genai-data/genaiEvaluation/tickets', at(14, 15, 9, 48),
       { labels: [{ k: 'ext.ai.sap.com/prompt-evaluation', v: 'true' }], files: [{ path: 'testdata/ticket_dataset.csv', type: 'csv', rows: 50, cols: ['ticket', 'reference'] }, { path: 'testdata/medicalqna_dataset.csv', type: 'csv', rows: 120, cols: ['question', 'reference'] }] });
@@ -113,14 +119,14 @@
     const dj = mkJob('evaluation', { mode: 'pm', tpl: 'email-reply', tplVersion: '1.1.0', models: [MINI], ds: evalData.id, ftype: 'json', file: 'testdata/tickets.json', samples: 10, reps: 1, metrics: ['politeness_judge'], maps: [], tags: [] }, at(0, 8, 3, 55), 'grounding');
     failJob(dj, at(0, 8, 4, 31));
     if (prev) ['artifacts', 'metrics', 'jobs', 'runs'].forEach(k => { (prev[k] || []).forEach(x => { if (!a.op[k].some(y => y.id === x.id)) a.op[k].push(x); }); });
-    a._opv = 2;
+    a._opv = 3;
   }
   LP.hooks.push(seed);
 
   /* ---------- jobs: PENDING -> RUNNING -> COMPLETED (or DEAD), runs and output artifacts are written when the job ends ---------- */
   function mkJob(kind, cfg, created, rg) {
     const o = op(); const t = new Date(created).getTime();
-    const j = { id: hex16(), kind, cfg: JSON.parse(JSON.stringify(cfg)), rg: rg || ai().rg, status: 'PENDING', target: 'COMPLETED', created, changed: created, submitted: new Date(t + 17000).toISOString(),
+    const j = { id: hex16(), kind, cfg: JSON.parse(JSON.stringify(cfg)), rg: rg || ai().rg, status: 'PENDING', target: 'COMPLETED', created, changed: created, submitted: new Date(t + 2000).toISOString(),
       started: null, finished: null, runIds: [], outIds: [], conf: `${kind === 'evaluation' ? 'genai-eval-conf' : 'genai-opt-conf'}-${hex16().slice(0, 4)}`, msgs: [], logs: [], _runAt: t + 3000, _doneAt: t + (kind === 'evaluation' ? 12000 : 16000) };
     j.msgs.push({ t: created, status: 'PENDING', sev: 'Info', msg: 'Execution created and waiting for resources.' });
     o.jobs.push(j); return j;

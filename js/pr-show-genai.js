@@ -103,7 +103,7 @@
     intro: ['Everything runs in a notebook of your dev space.', 'One notebook for the agent.', 'The SDK of the generative AI hub plus LangGraph.', 'The SDK needs the service key.', 'Tools are plain Python functions.', 'The model decides to call a tool.', 'The agent loops until the model answers in text.'],
     0: space(),
     1: nbStart('agent.ipynb'),
-    2: pip('sap-ai-sdk-gen[langchain] langgraph'),
+    2: pip('sap-ai-sdk-gen langgraph'),
     3: cfgStep,
     4: [{ cell: 'from langchain_core.tools import tool\n\n@tool\ndef get_stock(material: str) -> int:\n    """Get the stock quantity of a material."""\n    return {"TG11": 1240, "TG12": 300}.get(material, 0)\n\n@tool\ndef to_pallets(quantity: int) -> int:\n    """Convert a quantity of pieces to pallets (40 pieces each)."""\n    return -(-quantity // 40)', n: 'Two tools with <b>@tool</b>. The docstring is the description the model reads to decide which tool fits.' }],
     5: [{ cell: 'from gen_ai_hub.proxy.langchain.openai import ChatOpenAI\nfrom langgraph.prebuilt import create_react_agent\n\nagent = create_react_agent(ChatOpenAI(proxy_model_name="gpt-5-mini"), [get_stock, to_pallets])\nres = agent.invoke({"messages": [{"role": "user", "content": "How many pallets do I need for the stock of material TG11?"}]})', n: '<b>create_react_agent</b> joins the model (gpt-5-mini through the generative AI hub) and the tools. <b>invoke</b> runs the loop: model, tool, model again.', n2: 'The first answer of the model was a <b>tool call</b> (get_stock), not text.' }],

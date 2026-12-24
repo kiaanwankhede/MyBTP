@@ -15,14 +15,18 @@
   const I = (n, c = '') => `<ui5-icon name="${n}" class="${c}"></ui5-icon>`;
 
   /* ---------- packages ---------- */
-  // pip name -> version, import packages (from tools/pysdk), dependencies, Pyodide packages
+  // pip name -> v: version, mods: import packages (from tools/pysdk), deps: dependencies, real: Pyodide packages, pypi: wheels
+  // later: dependencies that are installed too, but whose large files are loaded only when the code needs them (see LATER)
+  // pins: the versions of the dependencies that belong to an older version of the package
   const LC = ['langchain-core', 'langchain', 'langchain-community', 'langchain-text-splitters', 'langgraph', 'langchain-hana'];
-  const AMAZON = ['boto3', 'langchain-aws']; const GOOGLE = ['google-genai', 'langchain-google-genai'];
+  // aiobotocore works with a few versions of botocore only, that is why boto3 is older here than without it
+  const AMAZON = ['botocore==1.43.117', 's3transfer==0.19.5', 'boto3==1.43.117', 'aiobotocore', 'langchain-aws']; const GOOGLE = ['google-genai', 'langchain-google-genai'];
   const DISTS = {
-    'sap-ai-sdk-gen': { v: '7.6.0', mods: ['gen_ai_hub'], deps: ['ai-core-sdk', 'requests', 'python-dotenv', 'pydantic', 'openai', 'httpx', 'langchain', 'langchain-classic', 'langchain-openai'], extras: { amazon: AMAZON, google: GOOGLE, all: AMAZON.concat(GOOGLE, LC), langchain: LC } },
-    'generative-ai-hub-sdk': { v: '4.12.4', mods: ['gen_ai_hub'], deps: ['ai-core-sdk', 'requests', 'python-dotenv', 'pydantic', 'openai', 'httpx'], extras: { all: LC.concat('langchain-openai'), langchain: LC.concat('langchain-openai') } },
-    'ai-core-sdk': { v: '2.6.2', mods: ['ai_core_sdk'], deps: ['ai-api-client-sdk'] },
-    'ai-api-client-sdk': { v: '2.6.1', mods: ['ai_api_client_sdk'], deps: ['requests'] },
+    'sap-ai-sdk-gen': { v: '7.6.0', mods: ['gen_ai_hub'], deps: ['httpx', 'h11', 'dacite', 'click', 'overloading', 'packaging', 'sap-ai-sdk-core', 'pydantic', 'openai', 'langcodes', 'langchain', 'langchain-classic', 'langchain-openai'], later: ['pandas'], extras: { amazon: AMAZON, google: GOOGLE, all: AMAZON.concat(GOOGLE) } },
+    'generative-ai-hub-sdk': { v: '4.12.4', mods: ['gen_ai_hub'], deps: ['pydantic', 'overloading', 'click', 'ai-core-sdk', 'dacite', 'packaging', 'openai', 'httpx'], extras: { all: LC.concat('langchain-openai'), langchain: LC.concat('langchain-openai') } },
+    // the two libraries for SAP AI Core have new names; the old ones still exist with their last versions
+    'sap-ai-sdk-core': { v: '3.5.0', mods: ['ai_core_sdk'], deps: ['sap-ai-sdk-base', 'click'] }, 'sap-ai-sdk-base': { v: '3.4.0', mods: ['ai_api_client_sdk'], deps: ['aenum', 'pyhumps', 'requests'] },
+    'ai-core-sdk': { v: '2.6.2', mods: ['ai_core_sdk'], deps: ['ai-api-client-sdk', 'click'] }, 'ai-api-client-sdk': { v: '2.6.1', mods: ['ai_api_client_sdk'], deps: ['aenum', 'pyhumps', 'requests'] },
     requests: { v: '2.34.2', mods: ['requests'], deps: ['urllib3', 'idna', 'certifi', 'charset-normalizer'] }, 'requests-oauthlib': { v: '1.3.1', mods: ['requests_oauthlib'], deps: ['oauthlib', 'requests'] }, oauthlib: { v: '4.0.1', mods: ['oauthlib'] },
     'python-dotenv': { v: '1.2.4', mods: ['dotenv'] },
     hdbcli: { v: '2.30.32', mods: ['hdbcli'] },
@@ -37,7 +41,7 @@
     langgraph: { v: '1.3.6', mods: ['langgraph'], deps: ['langchain-core'] },
     'langchain-litellm': { v: '0.3.5', mods: ['langchain_litellm'], deps: ['langchain-core', 'litellm'] }, litellm: { v: '1.80.0', mods: ['litellm'], deps: ['requests', 'python-dotenv', 'openai', 'httpx', 'pydantic'] },
     tiktoken: { v: '0.14.0', mods: ['tiktoken'] },
-    boto3: { v: '1.37.4', mods: ['boto3'], deps: ['botocore', 's3transfer', 'jmespath'] }, botocore: { v: '1.37.4', mods: ['botocore'] }, s3transfer: { v: '0.11.3', mods: [] }, jmespath: { v: '1.0.1', mods: [] },
+    boto3: { v: '1.45.8', mods: ['boto3'], deps: ['botocore', 's3transfer', 'jmespath'], pins: { '1.37.4': { botocore: '1.37.38', s3transfer: '0.11.5' } } }, botocore: { v: '1.45.8', mods: ['botocore'] }, s3transfer: { v: '0.19.5', mods: [] }, jmespath: { v: '1.0.1', mods: [] },
     json2html: { v: '1.3.0', mods: ['json2html'] }, ipywidgets: { v: '8.1.0', mods: [] },
     streamlit: { v: '1.52.0', mods: ['streamlit'], deps: ['pandas', 'numpy', 'pillow', 'altair', 'protobuf', 'tornado', 'pyarrow'] }, 'streamlit-mic-recorder': { v: '0.0.8', mods: ['streamlit_mic_recorder'], deps: ['streamlit'] },
     pillow: { v: '11.3.0', real: ['pillow'] }, altair: { v: '5.5.0', mods: [] }, protobuf: { v: '6.33.0', mods: [] }, tornado: { v: '6.5.2', mods: [] }, pyarrow: { v: '22.0.0', mods: [], deps: ['numpy'] },
@@ -49,6 +53,8 @@
     'scikit-learn': { v: '1.8.0', real: ['scikit-learn'], deps: ['numpy', 'scipy'] }, scipy: { v: '1.18.0', real: ['scipy'], deps: ['numpy'] },
     pydantic: { v: '2.12.5', mods: [] }, openai: { v: '2.54.0', mods: ['openai'], deps: ['httpx', 'pydantic'] }, httpx: { v: '0.29.0', mods: ['httpx', 'requests'] },
     // only "installed" (nothing to import in a notebook)
+    h11: { v: '0.16.0', mods: [] }, dacite: { v: '1.9.3', mods: [] }, click: { v: '8.5.1', mods: [] }, overloading: { v: '0.5.0', mods: [] }, packaging: { v: '26.4', mods: [] }, langcodes: { v: '3.5.2', mods: [] },
+    aenum: { v: '3.1.18', mods: [] }, pyhumps: { v: '3.8.0', mods: [] }, aiobotocore: { v: '3.10.0', mods: [], deps: ['aiohttp'] }, aiohttp: { v: '3.14.5', mods: [] },
     urllib3: { v: '1.26.20', mods: ['urllib3'] }, idna: { v: '3.10', mods: [] }, certifi: { v: '2025.10.5', mods: [] }, 'charset-normalizer': { v: '3.4.3', mods: [] },
     'sap-ai-core-metaflow': { v: '1.1.20', mods: ['metaflow'], deps: ['metaflow', 'boto3', 'kubernetes'] }, metaflow: { v: '2.12.36', mods: ['metaflow'], deps: ['requests', 'boto3'] }, kubernetes: { v: '31.0.0', mods: [] },
     notebook: { v: '7.4.7', mods: [] }, jupyter: { v: '1.1.1', mods: [] }, ipykernel: { v: '7.1.0', mods: [] }, mcp: { v: '1.20.0', mods: [] },
@@ -87,8 +93,8 @@
     const urls = need.map(x => { const w = window.PY_WHEELS[x]; if (!w) return x; const f = '/tmp/wheels/' + w.file; K.py.FS.mkdirTree('/tmp/wheels'); K.py.FS.writeFile(f, Uint8Array.from(atob(w.b64), c => c.charCodeAt(0))); return 'emfs:' + f; });
     await K.py.runPythonAsync(`import micropip\nawait micropip.install(${JSON.stringify(urls)}, deps=False)`); need.forEach(x => { K.loaded['pypi:' + x] = true; }); }
   async function syncPkgs(sp) {
-    const py = K.py; const st = pyState(sp); K.written = K.written || {};
-    const want = []; Object.keys(st.pkgs).forEach(n => { const d = DISTS[n]; if (d && d.real) want.push(...d.real); if (d && d.mods) d.mods.forEach(m => { if (!K.written[m]) { writePkg(py, m); K.written[m] = true; } }); });
+    const py = K.py; const st = pyState(sp); const later = st.later || {}; K.written = K.written || {};
+    const want = []; Object.keys(st.pkgs).forEach(n => { const d = DISTS[n]; if (d && d.real && !later[n]) want.push(...d.real); if (d && d.mods) d.mods.forEach(m => { if (!K.written[m]) { writePkg(py, m); K.written[m] = true; } }); });
     const need = want.filter(x => !(K.loaded || (K.loaded = {}))[x]);
     if (need.length) { await py.loadPackage(need, { messageCallback: () => {} }); need.forEach(x => { K.loaded[x] = true; }); }
     await pypiInstall(Object.keys(st.pkgs).flatMap(n => (DISTS[n] && DISTS[n].pypi) || []));
@@ -320,22 +326,31 @@ def _mybtp_new_ns():
       if (cmd === 'freeze') { Object.keys(all).sort().forEach(n => print(`${n}==${all[n]}`)); return true; }
       print('Package                  Version'); print('------------------------ -------------'); Object.keys(all).sort().forEach(n => print(`${n.padEnd(24)} ${all[n]}`)); return true;
     }
-    if (cmd === 'show') { const n = normName(a[0] || ''); const v = st.pkgs[n] || PRE[n]; if (!v) { print(`WARNING: Package(s) not found: ${a[0]}`, true); return false; } print(`Name: ${n}\nVersion: ${v}\nLocation: /home/user/.local/lib/python3.14/site-packages\nRequires: ${((DISTS[n] || {}).deps || []).join(', ')}`); return true; }
+    if (cmd === 'show') { const n = normName(a[0] || ''); const v = st.pkgs[n] || PRE[n]; if (!v) { print(`WARNING: Package(s) not found: ${a[0]}`, true); return false; } print(`Name: ${n}\nVersion: ${v}\nLocation: /home/user/.local/lib/python3.14/site-packages\nRequires: ${((DISTS[n] || {}).deps || []).concat((DISTS[n] || {}).later || []).sort().join(', ')}`); return true; }
     if (cmd === 'uninstall') { a.filter(x => !x.startsWith('-')).forEach(x => { const n = normName(x); if (st.pkgs[n]) { print(`Found existing installation: ${n} ${st.pkgs[n]}\nUninstalling ${n}-${st.pkgs[n]}:\n  Successfully uninstalled ${n}-${st.pkgs[n]}`); delete st.pkgs[n]; } else print(`WARNING: Skipping ${x} as it is not installed.`, true); }); save(); return true; }
     if (cmd !== 'install') { print(`ERROR: unknown command "${cmd || ''}"`, true); return false; }
     const reqs = []; for (let i = 0; i < a.length; i++) { if (a[i] === '-r') { const f = FS.resolve(dir || HOME, a[++i]); const txt = sp.fs[f] ?? sp.fs[FS.resolve(HOME, a[i])] ?? sp.fs[FS.resolve(PROJ, a[i])]; if (txt == null) { print(`ERROR: Could not open requirements file: [Errno 2] No such file or directory: '${a[i]}'`, true); return false; } reqs.push(...txt.split('\n').map(x => x.replace(/#.*/, '').trim()).filter(Boolean)); } else if (!a[i].startsWith('-')) reqs.push(a[i].replace(/^["']|["']$/g, '')); }
     if (!reqs.length) { print('ERROR: You must give at least one requirement to install (see "pip help install")', true); return false; }
-    const todo = []; const seen = new Set();
-    const add = (raw, top) => { const n = normName(raw); if (seen.has(n)) return; seen.add(n); const d = DISTS[n]; if (!d) { todo.push({ n, raw, unknown: true, top }); return; } todo.push({ n, d, top, raw, v: (/==\s*([\w.]+)/.exec(raw) || [])[1] });
-      (d.deps || []).forEach(x => add(x)); const ex = (/\[([^\]]+)\]/.exec(raw) || [])[1]; if (ex && d.extras) ex.split(',').forEach(e => (d.extras[e.trim()] || []).forEach(x => add(x))); };
-    reqs.forEach(r => add(r, true));
+    // via: the packages that ask for this one (b->a); later: nobody needs its files at once
+    const todo = []; const seen = {};
+    const add = (raw, via, later) => {
+      const n = normName(raw); const d = DISTS[n];
+      if (seen[n]) { if (!later && seen[n].later) { seen[n].later = false; ((d || {}).deps || []).forEach(x => add(x, n)); } return; }
+      const x = seen[n] = { n, d, raw, top: !via, via, later: !!later, unknown: !d, v: (/==\s*([\w.]+)/.exec(raw) || [])[1] }; todo.push(x); if (!d) return;
+      const pin = (d.pins || {})[x.v] || {}; const chain = via ? n + '->' + via : n; const ex = (/\[([^\]]+)\]/.exec(raw) || [])[1];
+      (d.deps || []).forEach(y => add(pin[y] ? y + '==' + pin[y] : y, chain, later)); (d.later || []).forEach(y => add(y, chain, true));
+      if (ex && d.extras) ex.split(',').map(e => e.trim()).forEach(e => { if (!d.extras[e]) print(`WARNING: ${n} ${x.v || d.v} does not provide the extra '${e}'`, true); else d.extras[e].forEach(y => add(y, chain, later)); });
+    };
+    reqs.forEach(r => add(r));
     const bad = todo.find(x => x.unknown && x.top);
     if (bad) { print(`ERROR: Could not find a version that satisfies the requirement ${bad.raw} (from versions: none)\nERROR: No matching distribution found for ${bad.raw}`, true); return false; }
     todo.filter(x => x.top).forEach(x => { print(st.pkgs[x.n] ? `Requirement already satisfied: ${x.raw} in /home/user/.local/lib/python3.14/site-packages (${st.pkgs[x.n]})` : `Collecting ${x.raw}`); if (!st.pkgs[x.n]) print(`  Downloading ${x.n.replace(/-/g, '_')}-${(x.v || x.d.v)}-py3-none-any.whl.metadata (${(2 + (x.n.length % 7)).toFixed(1)} kB)`); });
     const fresh = todo.filter(x => !x.unknown && !st.pkgs[x.n]);
-    todo.filter(x => !x.top && !x.unknown).forEach(x => print(st.pkgs[x.n] ? `Requirement already satisfied: ${x.n} in /home/user/.local/lib/python3.14/site-packages (from ${reqs[0].replace(/[<>=\[].*$/, '')}) (${st.pkgs[x.n]})` : `Collecting ${x.n} (from ${normName(reqs[0])})`));
+    todo.filter(x => !x.top && !x.unknown).forEach(x => print(st.pkgs[x.n] ? `Requirement already satisfied: ${x.n} in /home/user/.local/lib/python3.14/site-packages (from ${x.via}) (${st.pkgs[x.n]})` : `Collecting ${x.n} (from ${x.via})`));
+    st.later = st.later || {}; todo.forEach(x => { if (!x.later) delete st.later[x.n]; else if (!st.pkgs[x.n]) st.later[x.n] = 1; });
     if (!fresh.length) return true;
-    if (fresh.some(x => x.d.real) && K.py) { try { await K.py.loadPackage(fresh.filter(x => x.d.real).flatMap(x => x.d.real), { messageCallback: () => {} }); fresh.filter(x => x.d.real).forEach(x => x.d.real.forEach(r => { (K.loaded = K.loaded || {})[r] = true; })); } catch (e) { print('ERROR: ' + e.message, true); return false; } }
+    const real = fresh.filter(x => x.d.real && !x.later).flatMap(x => x.d.real);
+    if (real.length && K.py) { try { await K.py.loadPackage(real, { messageCallback: () => {} }); real.forEach(r => { (K.loaded = K.loaded || {})[r] = true; }); } catch (e) { print('ERROR: ' + e.message, true); return false; } }
     if (fresh.some(x => x.d.pypi) && K.py) { try { await pypiInstall(fresh.filter(x => x.d.pypi).flatMap(x => x.d.pypi)); } catch (e) { print('ERROR: ' + e.message, true); return false; } }
     print(`Installing collected packages: ${fresh.map(x => x.n).join(', ')}`);
     fresh.forEach(x => { st.pkgs[x.n] = (x.v || x.d.v); }); save();
@@ -346,9 +361,11 @@ def _mybtp_new_ns():
   }
   function nsOf(key) { if (!K.ns[key]) { K.ns[key] = K.py.globals.get('_mybtp_new_ns')(); K.counts[key] = 0; } return K.ns[key]; }
 
-  // large packages of Pyodide that are loaded when the code needs them, after pip has installed them or a package that brings them:
-  // pydantic and pyarrow (Parquet files of pandas). sqlite3 needs no package: this release has it in its standard library
-  const LATER = [['pydantic', /^\s*(from|import)\s+pydantic\b/m], ['pyarrow', /\bpyarrow\b|\b(to|read)_parquet\b/]];
+  // large packages of Pyodide that are loaded when the code needs them, after pip has installed them (or the package in the third place):
+  // pandas and numpy when they came with SAP's SDK, pydantic, pyarrow (Parquet files of pandas) and Jinja2 (styled tables of pandas).
+  // sqlite3 needs no package: this release has it in its standard library
+  const LATER = [['pydantic', /^\s*(from|import)\s+pydantic\b/m], ['numpy', /\bnumpy\b/], ['pandas', /\bpandas\b|\bDataFrame\b|\bhana_ml\b|\bgen_ai_hub\.evaluations\b|\bimport\s+evaluations\b/],
+    ['pyarrow', /\bpyarrow\b|\b(to|read)_parquet\b/], ['jinja2', /\.style\b/, 'pandas']];
   // a pandas that was imported before pyarrow came has noted that it is missing; it looks again, otherwise to_parquet fails until the kernel is restarted
   const PANDAS_AGAIN = `import sys, importlib
 if 'pandas.compat.pyarrow' in sys.modules:
@@ -356,8 +373,26 @@ if 'pandas.compat.pyarrow' in sys.modules:
     found = importlib.reload(sys.modules['pandas.compat.pyarrow'])
     for name, value in list(vars(found).items()):
         if name.startswith('pa_version_') or name == 'HAS_PYARROW': setattr(compat, name, value)`;
-  async function onDemand(sp, src, print) {
-    for (const [n, re] of LATER) if (re.test(src) && pyState(sp).pkgs[n] && !(K.loaded || (K.loaded = {}))[n]) {
+  // the source of a cell or file together with the project's own modules that it imports: a package may be needed only there
+  function withModules(sp, src, dirs) {
+    const found = new Set(); const todo = [[src, dirs[0]]]; const all = []; const up = d => d.replace(/\/[^/]*$/, '');
+    while (todo.length && found.size < 60) {
+      const [text, dir] = todo.shift(); all.push(text); const names = [];
+      for (const m of text.matchAll(/^[ \t]*(?:from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+\(?([\w \t,*]*)|import[ \t]+([\w. \t,]+))/gm)) {
+        const words = s => (s || '').split(',').map(x => x.trim().split(/\s/)[0]).filter(x => /^\w/.test(x));
+        if (m[4]) words(m[4]).forEach(x => names.push([0, x])); else [''].concat(words(m[3])).forEach(x => names.push([m[1].length, [m[2], x].filter(Boolean).join('.')]));
+      }
+      names.forEach(([dots, name]) => {
+        let base = dir; for (let i = 1; i < dots; i++) base = up(base);
+        const parts = name.split('.').filter(Boolean);
+        (dots ? [base] : [dir].concat(dirs)).forEach(d => parts.forEach((x, i) => { const p = d + '/' + parts.slice(0, i + 1).join('/'); [p + '.py', p + '/__init__.py'].forEach(f => { if (typeof sp.fs[f] === 'string' && !found.has(f)) { found.add(f); todo.push([sp.fs[f], up(f)]); } }); }));
+      });
+    }
+    return all.join('\n');
+  }
+  async function onDemand(sp, src, dirs, print) {
+    const text = withModules(sp, src, dirs);
+    for (const [n, re, by] of LATER) if (re.test(text) && pyState(sp).pkgs[by || n] && !(K.loaded || (K.loaded = {}))[n]) {
       try { await K.py.loadPackage([n], { messageCallback: () => {} }); K.loaded[n] = true; if (n === 'pyarrow') { const own = K.py.globals.get('dict')(); K.py.runPython(PANDAS_AGAIN, { globals: own }); own.destroy(); } } catch (e) { print(`The package ${n} could not be loaded (it comes over the internet): ${String(e.message || e).split('\n').filter(Boolean).pop()}`); }
     }
   }
@@ -375,7 +410,7 @@ if 'pandas.compat.pyarrow' in sys.modules:
       const t0 = performance.now();
       for (const p of m.pre) { if (p.k === 'pip') { await pip(sp, p.args, termPrint, path.replace(/\/[^/]*$/, '')); if (!p.sh) termPrint('Note: you may need to restart the kernel to use updated packages.'); } else shell(sp, p.cmd, path, termPrint); }
       K.status = 'busy'; let res = {};
-      await onDemand(sp, m.code, s => termPrint(s, true));
+      await onDemand(sp, m.code, [path.replace(/\/[^/]*$/, '')], s => termPrint(s, true));
       if (m.code.trim()) res = JSON.parse(await K.py.globals.get('_mybtp_exec')(m.code, ns, `Cell In[${n}]`));
       cell._ms = Math.round(performance.now() - t0);
       close(); K.status = 'idle';
@@ -414,7 +449,7 @@ if 'pandas.compat.pyarrow' in sys.modules:
     (async () => {
       let ok = true;
       try {
-        if (!K.py) io.out('(starting the Python runtime…)'); await boot(sp); await syncPkgs(sp); await onDemand(sp, sp.fs[f], io.out); toPy(sp);
+        if (!K.py) io.out('(starting the Python runtime…)'); await boot(sp); await syncPkgs(sp); await onDemand(sp, sp.fs[f], [f.replace(/\/[^/]*$/, ''), t.cwd], io.out); toPy(sp);
         cur = { term: (s, err) => (err ? io.errOut : io.out)(s) };
         K.py.runPython(`import os, sys; os.chdir(${JSON.stringify(t.cwd)}); sys.argv = ${JSON.stringify(a)}; os.environ.update(${JSON.stringify(Object.assign({}, t.env || {}, t.cmdEnv || {}))})`);
         const ns = K.py.globals.get('_mybtp_new_ns')(); ns.set('__file__', f);
@@ -430,7 +465,7 @@ if 'pandas.compat.pyarrow' in sys.modules:
   BAS.extCmd.python = termPy; BAS.extCmd.python3 = termPy;
   // for app runners (streamlit): run a file in a fresh namespace; pre and post are Python snippets around it; returns { error?, post }
   BAS.pyFile = async (sp, cwd, f, printer, pre, post) => {
-    await boot(sp); await syncPkgs(sp); toPy(sp);
+    await boot(sp); await syncPkgs(sp); await onDemand(sp, sp.fs[f] || '', [f.replace(/\/[^/]*$/, ''), cwd], printer); toPy(sp);
     cur = { term: printer };
     try {
       K.py.runPython(`import os, sys, time as _t; os.chdir(${JSON.stringify(cwd)}); sys.argv = [${JSON.stringify(f)}]; _t._mybtp_fast = True`);

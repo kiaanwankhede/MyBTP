@@ -25,6 +25,17 @@
   // cuts the answer at a stop sequence and returns the sequence that was found
   const stopped = (js, seqs) => { const a = js.choices[0].message; if (!a.content || !list(seqs).length) return null; const r = AIC.stopAt(a.content, seqs); const n = Math.round(a.content.length / 4) - Math.round(r.text.length / 4); a.content = r.text; js.usage.completion_tokens -= n; js.usage.total_tokens -= n; return r.hit; };
 
+  /* ---------- prompt caching on Bedrock ---------- */
+  // the parts of a request in the order of the provider (tools, system, chat) with the marks of the cache: Claude's format has cache_control on a part, Converse a cachePoint behind it
+  const partText = x => (typeof x === 'string' ? x : typeof x.text === 'string' ? x.text : JSON.stringify(Object.assign({}, x, { cache_control: undefined })));
+  const claudeParts = b => [b.tools, b.system, ...b.messages.map(x => x.content)].flatMap(list).filter(Boolean).map(x => ({ text: partText(x), mark: x.cache_control || null }));
+  const converseParts = b => [(b.toolConfig || {}).tools, b.system, ...b.messages.map(x => x.content)].flatMap(list).filter(Boolean).reduce((l, x) => { if (!x.cachePoint) l.push({ text: partText(x), mark: null }); else if (l.length) l[l.length - 1].mark = x.cachePoint; return l; }, []);
+  // the tokens of a prompt: read from the cache, written to it, and the rest that costs the full price
+  function cached(m, rg, parts, total) {
+    const c = (!AIC._quiet && AIC.promptCache(m, rg, parts)) || {}; const read = Math.min(c.cached_tokens || 0, total - 1); const write = Math.min(c.cache_creation_tokens || 0, total - 1 - read);
+    return { read, write, rest: total - read - write };
+  }
+
   /* ---------- Claude: the Messages format ---------- */
   // the names that Bedrock gives the models, as the field "model" of an answer shows them
   const CLAUDE = { 'claude-4.5-haiku': 'claude-haiku-4-5-20251001', 'claude-4.5-sonnet': 'claude-sonnet-4-5-20250929', 'claude-4.5-opus': 'claude-opus-4-5-20251101', 'claude-4-sonnet': 'claude-sonnet-4-20250514' };
@@ -67,6 +78,7 @@
     if (b.max_tokens > m.maxOut) return bad(`max_tokens: ${b.max_tokens} > ${m.maxOut}, which is the maximum allowed number of output tokens for ${claudeName(m.id)}`);
     if (!Array.isArray(b.messages)) return bad('messages: Field required'); if (!b.messages.length) return bad('messages: at least one message is required');
     if (b.messages.some(x => x.role === 'system')) return bad('messages: Unexpected role "system". The Messages API accepts a top-level `system` parameter, not "system" as an input message role.');
+    const marks = claudeParts(b).filter(x => x.mark).length; if (marks > 4) return bad(`A maximum of 4 blocks with cache_control may be provided. Found ${marks}.`);
     const th = thinking(m, b); if (th.error) return bad(th.error); const pick = b.tool_choice || {}; if (th.effort && /^(any|tool)$/.test(pick.type)) return bad(NO_FORCE);
     const tools = list(b.tools).filter(t => t.name && t.input_schema).map(t => ({ type: 'function', function: { name: t.name, description: t.description || '', parameters: t.input_schema } })); const f = (b.output_config || {}).format;
     const [st, js] = AIC.chat(m.id, params({ messages: fromClaude(b), tools: tools.length ? tools : null, tool_choice: must(pick.type, pick.name), max_tokens: b.max_tokens, temperature: b.temperature, top_p: b.top_p, reasoning_effort: th.effort, response_format: f && f.type === 'json_schema' ? { type: 'json_schema', json_schema: { schema: f.schema } } : null }), rg, 'invoke');
@@ -74,8 +86,9 @@
     const ch = js.choices[0]; const ans = ch.message; const u = js.usage; const last = [...b.messages].reverse().find(x => x.role === 'user'); const hit = stopped(js, b.stop_sequences);
     const content = [].concat(th.effort ? [{ type: 'thinking', thinking: (b.thinking || {}).display === 'omitted' ? '' : FakeLLM.think(textOf(last && last.content), ans.content || '', textOf(b.system)), signature: uid(64) }] : [],
       ans.content ? [{ type: 'text', text: ans.content }] : [], (ans.tool_calls || []).map(t => ({ type: 'tool_use', id: `toolu_bdrk_01${uid(22)}`, name: t.function.name, input: parse(t.function.arguments) })));
+    const c = cached(m, rg, claudeParts(b), u.prompt_tokens); const hour = claudeParts(b).some(x => (x.mark || {}).ttl === '1h');
     return [200, { model: claudeName(m.id), id: `msg_bdrk_01${uid(22)}`, type: 'message', role: 'assistant', content, stop_reason: hit ? 'stop_sequence' : ans.tool_calls ? 'tool_use' : ch.finish_reason === 'length' ? 'max_tokens' : 'end_turn', stop_sequence: hit,
-      usage: { input_tokens: u.prompt_tokens, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: u.completion_tokens } }];
+      usage: { input_tokens: c.rest, cache_creation_input_tokens: c.write, cache_read_input_tokens: c.read, cache_creation: { ephemeral_5m_input_tokens: hour ? 0 : c.write, ephemeral_1h_input_tokens: hour ? c.write : 0 }, output_tokens: u.completion_tokens } }];
   }
 
   /* ---------- Converse: one format for every chat model on Bedrock ---------- */
@@ -107,8 +120,9 @@
     const ch = js.choices[0]; const ans = ch.message; const u = js.usage; const last = [...b.messages].reverse().find(x => x.role === 'user'); const hit = stopped(js, ic.stopSequences);
     const content = [].concat(th.effort ? [{ reasoningContent: { reasoningText: Object.assign({ text: FakeLLM.think(textOf(last.content), ans.content || '', textOf(b.system)) }, m.provider === 'Anthropic' ? { signature: uid(64) } : {}) } }] : [],
       ans.content ? [{ text: ans.content }] : [], (ans.tool_calls || []).map(t => ({ toolUse: { toolUseId: `tooluse_${uid(22)}`, name: t.function.name, input: parse(t.function.arguments) } })));
+    const c = cached(m, rg, converseParts(b), u.prompt_tokens);
     return [200, { metrics: { latencyMs: Math.round(420 + u.completion_tokens * 9 + (performance.now() - t0)) }, output: { message: { content, role: 'assistant' } }, stopReason: hit ? 'stop_sequence' : ans.tool_calls ? 'tool_use' : ch.finish_reason === 'length' ? 'max_tokens' : 'end_turn',
-      usage: { inputTokens: u.prompt_tokens, outputTokens: u.completion_tokens, totalTokens: u.total_tokens } }];
+      usage: { inputTokens: c.rest, outputTokens: u.completion_tokens, totalTokens: u.total_tokens, cacheReadInputTokens: c.read, cacheWriteInputTokens: c.write } }];
   }
 
   /* ---------- Gemini: generateContent ---------- */
@@ -188,7 +202,7 @@
     const cut = ch.finish_reason === 'length';
     return [200, { id: `resp_${uid(40)}`, object: 'response', created_at: js.created, status: cut ? 'incomplete' : 'completed', error: null, incomplete_details: cut ? { reason: 'max_output_tokens' } : null, instructions: b.instructions || null, max_output_tokens: b.max_output_tokens || null,
       model: `${m.id}-${m.version}`, output, reasoning: { effort: ModelParams.effort(m, { reasoning_effort: effort }) || null, summary: null }, text: { format: f || { type: 'text' } }, tools: list(b.tools),
-      usage: { input_tokens: u.prompt_tokens, input_tokens_details: { cached_tokens: 0 }, output_tokens: u.completion_tokens, output_tokens_details: { reasoning_tokens: think }, total_tokens: u.total_tokens } }];
+      usage: { input_tokens: u.prompt_tokens, input_tokens_details: { cached_tokens: (u.prompt_tokens_details || {}).cached_tokens || 0 }, output_tokens: u.completion_tokens, output_tokens_details: { reasoning_tokens: think }, total_tokens: u.total_tokens } }];
   }
 
   /* ---------- routes ---------- */

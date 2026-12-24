@@ -596,14 +596,14 @@ cc = dbapi.connect(
   /* ===================== Challenge: LangGraph agent on the generative AI hub ===================== */
   PR.chal('py-langgraph-agent', { area: 'models', title: 'LangGraph agent with tools on the generative AI hub', level: 'Intermediate',
     goal: `In a notebook, build a ReAct agent with LangGraph whose model is ${code('gpt-5-mini')} from the generative AI hub. Give it two tools: one that looks up the stock of a material (your own small dict) and one that converts a quantity to pallets (40 pieces each). Ask "How many pallets do I need for the stock of material TG11?" and get an answer that used both tools.`,
-    about: `Dev space ${m(L.devSpace)}, folder ${m(DIRT)}, notebook ${m('agent.ipynb')}, credentials ${m('~/.aicore/config.json')}. The model needs the running deployment of ${m('gpt-5-mini')} in resource group ${m(L.rg)} (seeded). Packages: ${m('sap-ai-sdk-gen[langchain]')} and ${m('langgraph')}.`,
+    about: `Dev space ${m(L.devSpace)}, folder ${m(DIRT)}, notebook ${m('agent.ipynb')}, credentials ${m('~/.aicore/config.json')}. The model needs the running deployment of ${m('gpt-5-mini')} in resource group ${m(L.rg)} (seeded). Packages: ${m('sap-ai-sdk-gen')} (it brings LangChain along) and ${m('langgraph')}.`,
     hints: [
       'A model that can call tools, a list of tools, and an agent loop that calls the model until it stops asking for tools.',
       `${code('from gen_ai_hub.proxy.langchain.openai import ChatOpenAI')}, ${code('from langchain_core.tools import tool')} (decorate two functions with docstrings) and ${code('from langgraph.prebuilt import create_react_agent')}.`,
       `${code('agent = create_react_agent(ChatOpenAI(proxy_model_name="gpt-5-mini"), [get_stock, to_pallets])')}, then ${code('res = agent.invoke({"messages": [{"role": "user", "content": "..."}]})')} and print ${code('res["messages"]')}: you see the AIMessage with tool_calls, the ToolMessages and the final answer. Add ${code('checkpointer=MemorySaver()')} and a ${code('thread_id')} to ask a follow-up.`,
     ],
     steps: [
-      S_SPACE, S_NB('agent.ipynb'), S_PIP(['sap-ai-sdk-gen[langchain]', 'langgraph']), S_CFG,
+      S_SPACE, S_NB('agent.ipynb'), S_PIP(['sap-ai-sdk-gen', 'langgraph']), S_CFG,
       { t: 'Two tools', d: `Two functions with ${code('@tool')} and a docstring each: the docstring is what the model reads to choose a tool.`, go: goSpace, ok: x => pyOk(x, /@tool/) },
       { t: 'The model asks for a tool', d: 'Invoke the agent. The first model answer is a tool call, not text.', go: goSpace, ok: x => x.did('fm-chat', e => e.tools > 0 && e.toolCalls) },
       { t: 'The agent answers with the tool results', d: 'The final message uses the stock and the pallet count.', go: goSpace, ok: x => pyOk(x, /create_react_agent\(|StateGraph\(/) && x.did('fm-chat', e => e.tools > 0 && !e.toolCalls) },

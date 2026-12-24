@@ -2,7 +2,7 @@
 Git repositories, applications, object store and Docker registry secrets)."""
 from _mybtp import Obj
 from ai_api_client_sdk.ai_api_v2_client import AIAPIV2Client
-from ai_api_client_sdk.resources import QueryResponse, Resource, _Client, _b
+from ai_api_client_sdk.resources import QueryResponse, Resource, _Client, _b, _part
 from . import config as _config
 
 
@@ -39,20 +39,40 @@ class RepositoriesClient(_Client):
         return QueryResponse(self.rest.request("GET", "/admin/repositories"))
 
     def get(self, repository_name):
-        for r in self.query().resources:
-            if r.name == repository_name:
-                return r
-        from ai_api_client_sdk.exception import AIAPINotFoundException
-        raise AIAPINotFoundException("Failed to get /admin/repositories", f"Repository {repository_name} not found", 404)
+        return Resource(self.rest.request("GET", f"/admin/repositories/{repository_name}"))
+
+    def modify(self, repository_name, username, password):
+        return Resource(self.rest.request("PATCH", f"/admin/repositories/{repository_name}", {"username": username, "password": password}))
+
+    def delete(self, repository_name):
+        return Resource(self.rest.request("DELETE", f"/admin/repositories/{repository_name}"))
 
 
 class ObjectStoreSecretsClient(_Client):
-    def create(self, name, type, bucket=None, endpoint=None, region=None, data=None, path_prefix=None, verifyssl=None, usehttps=None, resource_group=None):
-        body = {"name": name, "type": type, "bucket": bucket, "endpoint": endpoint, "region": region, "data": data or {}, "pathPrefix": path_prefix}
-        return Resource(self.rest.request("POST", "/admin/objectStoreSecrets", body, resource_group=resource_group))
+    """Where artifacts are stored: a bucket and its access data under a name (ai://<name>/<path>)."""
+    _path = "/admin/objectStoreSecrets"
 
-    def query(self, resource_group=None):
-        return QueryResponse(self.rest.request("GET", "/admin/objectStoreSecrets", resource_group=resource_group))
+    @staticmethod
+    def _body(**kw):
+        names = {"path_prefix": "pathPrefix"}
+        return {names.get(k, k): v for k, v in kw.items() if v is not None}
+
+    def create(self, name, type, bucket=None, endpoint=None, region=None, data=None, path_prefix=None, verifyssl=None, usehttps=None, resource_group=None):
+        body = self._body(name=name, type=type, bucket=bucket, endpoint=endpoint, region=region, data=data or {}, path_prefix=path_prefix, verifyssl=verifyssl, usehttps=usehttps)
+        return Resource(self.rest.request("POST", self._path, body, resource_group=resource_group))
+
+    def query(self, top=None, skip=None, resource_group=None):
+        return QueryResponse(self.rest.request("GET", self._path, params=_part(top, skip), resource_group=resource_group))
+
+    def get(self, name, resource_group=None):
+        return Resource(self.rest.request("GET", f"{self._path}/{name}", resource_group=resource_group))
+
+    def modify(self, name, type=None, bucket=None, endpoint=None, region=None, data=None, path_prefix=None, verifyssl=None, usehttps=None, resource_group=None):
+        body = self._body(name=name, type=type, bucket=bucket, endpoint=endpoint, region=region, data=data or {}, path_prefix=path_prefix, verifyssl=verifyssl, usehttps=usehttps)
+        return Resource(self.rest.request("PATCH", f"{self._path}/{name}", body, resource_group=resource_group))
+
+    def delete(self, name, resource_group=None):
+        return Resource(self.rest.request("DELETE", f"{self._path}/{name}", resource_group=resource_group))
 
 
 class SecretsClient(_Client):
@@ -61,8 +81,11 @@ class SecretsClient(_Client):
     def create(self, name, data, labels=None, resource_group=None):
         return Resource(self.rest.request("POST", "/admin/secrets", {"name": name, "data": data, "labels": [_b(x) for x in (labels or [])]}, resource_group=resource_group))
 
-    def query(self, resource_group=None):
-        return QueryResponse(self.rest.request("GET", "/admin/secrets", resource_group=resource_group))
+    def query(self, top=None, skip=None, resource_group=None):
+        return QueryResponse(self.rest.request("GET", "/admin/secrets", params=_part(top, skip), resource_group=resource_group))
+
+    def modify(self, name, data, resource_group=None):
+        return Resource(self.rest.request("PATCH", f"/admin/secrets/{name}", {"data": data}, resource_group=resource_group))
 
     def delete(self, name, resource_group=None):
         return Resource(self.rest.request("DELETE", f"/admin/secrets/{name}", resource_group=resource_group))
@@ -112,6 +135,10 @@ class ApplicationsClient(_Client):
         _mybtp.tick()
         return ApplicationStatus(self.rest.request("GET", f"/admin/applications/{application_name}/status"))
 
+    def modify(self, application_name, repository_url=None, path=None, revision=None):
+        body = {k: v for k, v in {"repositoryUrl": repository_url, "path": path, "revision": revision}.items() if v}
+        return Resource(self.rest.request("PATCH", f"/admin/applications/{application_name}", body))
+
     def refresh(self, application_name):
         return Resource(self.rest.request("POST", f"/admin/applications/{application_name}/refresh"))
 
@@ -123,8 +150,11 @@ class DockerRegistrySecretsClient(_Client):
     def create(self, name, data):
         return Resource(self.rest.request("POST", "/admin/dockerRegistrySecrets", {"name": name, "data": data}))
 
-    def query(self):
-        return QueryResponse(self.rest.request("GET", "/admin/dockerRegistrySecrets"))
+    def query(self, top=None, skip=None):
+        return QueryResponse(self.rest.request("GET", "/admin/dockerRegistrySecrets", params=_part(top, skip)))
+
+    def modify(self, name, data):
+        return Resource(self.rest.request("PATCH", f"/admin/dockerRegistrySecrets/{name}", {"data": data}))
 
     def delete(self, name):
         return Resource(self.rest.request("DELETE", f"/admin/dockerRegistrySecrets/{name}"))

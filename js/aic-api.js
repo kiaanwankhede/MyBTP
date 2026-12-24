@@ -133,9 +133,21 @@
     const asked = msgs.map(ctext).join('\n'); let think = ModelParams.tokens(mdl, body, asked); if (message.content) { const r = ModelParams.limit(mdl, body, message.content, asked); message.content = r.text; think = r.think; if (r.cut) finish = 'length'; }
     const pt = Math.max(1, Math.round((J(msgs).length + (tools.length ? J(tools).length : 0)) / 4)); const ct = Math.max(think ? 0 : 1, Math.round((String(message.content || '').length + callText(message.tool_calls).length) / 4));
     if (window.PR) PR.emit('fm-chat', { rg, model: mname, tools: tools.length, toolCalls: !!message.tool_calls, media: media.map(x => FakeLLM.mediaOf(x)).map(x => (x.known ? x.known.id : x.kind)), q: userQ.slice(0, 200), route: route || 'chat', via: AIC._via || 'api' });
-    return [200, { id: 'chatcmpl-' + uid() + uid(), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mname, choices: [{ index: 0, message, finish_reason: finish }], usage: ModelParams.usage(pt, ct, think) }];
+    // OpenAI's models keep the start of long prompts without being asked
+    const usage = ModelParams.usage(pt, ct, think); if (mdl && mdl.provider === 'OpenAI') { const c = AIC._quiet ? null : AIC.promptCache(mdl, rg, AIC.cacheParts(tools, msgs)); usage.prompt_tokens_details = { audio_tokens: 0, cached_tokens: c ? Math.min(c.cached_tokens, pt) : 0 }; }
+    return [200, { id: 'chatcmpl-' + uid() + uid(), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mname, choices: [{ index: 0, message, finish_reason: finish }], usage }];
   };
-  AIC.core = (method, full, rg, body) => {
+  // the lists of the AI API: filters, $search, $top and $skip
+  const LISTS = /^\/v2\/(?:lm\/(?:scenarios|configurations|deployments|executions|artifacts)|admin\/\w+)$/; const FILTERS = [['scenarioId', 'scenarioId'], ['configurationId', 'configurationId'], ['executableIds', 'executableId'], ['status', 'status']];
+  const partOf = (r, method, full) => {
+    const [p, qs] = full.split('?'); if (method !== 'GET' || !qs || r[0] !== 200 || !r[1] || !Array.isArray(r[1].resources) || !LISTS.test(p)) return r;
+    const q = new URLSearchParams(qs); let l = r[1].resources; const text = (q.get('$search') || '').toLowerCase();
+    FILTERS.forEach(([k, field]) => { const want = (q.get(k) || '').split(',').map(x => x.trim()).filter(Boolean); if (want.length && l.some(x => field in x)) l = l.filter(x => want.includes(String(x[field]))); });
+    if (text) l = l.filter(x => [x.id, x.name, x.description].some(v => String(v || '').toLowerCase().includes(text)));
+    return [r[0], Object.assign({}, r[1], AIC.page(l, q)), ...r.slice(2)];
+  };
+  AIC.core = (method, full, rg, body) => partOf(core(method, full, rg, body), method, full);
+  const core = (method, full, rg, body) => {
     const p = full.split('?')[0]; const q = new URLSearchParams(full.split('?')[1] || ''); const seg = p.split('/').filter(Boolean);
     if (NEED_RG(p) && !rg && !(seg[1] === 'admin')) rg = 'default';
     if (rg && NEED_RG(p) && !ai().rgs.some(r => r.id === rg)) return err(404, `Resource group ${rg} not found`);
@@ -242,6 +254,12 @@
       if (method === 'GET') return [200, { count: ai().gitRepos.length, resources: ai().gitRepos.map(r => ({ name: r.name, url: r.url, status: r.status || 'COMPLETED' })) }];
       if (method === 'POST') { if (!body.name || !body.url) return err(400, 'name, url, username and password are required'); if (ai().gitRepos.some(r => r.name === body.name)) return err(409, `Repository ${body.name} already exists`); ai().gitRepos.push({ name: body.name, url: body.url, user: body.username || '', status: 'COMPLETED', created: nowIso() }); save(); return [200, { id: body.name, message: 'Repository has been on-boarded.' }]; }
     }
+    if (seg[1] === 'admin' && seg[2] === 'repositories' && seg[3]) {
+      const r = ai().gitRepos.find(x => x.name === seg[3]); if (!r) return err(404, `Repository ${seg[3]} not found`);
+      if (method === 'GET') return [200, { name: r.name, url: r.url, status: r.status || 'COMPLETED' }];
+      if (method === 'PATCH') { if (!body.username || !body.password) return err(400, 'username and password are required'); r.user = body.username; save(); return [202, { id: r.name, message: 'Repository has been updated.' }]; }
+      if (method === 'DELETE') { ai().gitRepos = ai().gitRepos.filter(x => x !== r); save(); return [202, { id: r.name, message: 'Repository has been deleted.' }]; }
+    }
     if (seg[1] === 'admin' && seg[2] === 'objectStoreSecrets' && seg[3]) {
       const r0 = rg || 'default'; const x = ai().osSecrets.find(y => y.name === seg[3] && (y.rg || 'default') === r0); if (!x) return err(404, `Object store secret ${seg[3]} not found in resource group ${r0}`);
       if (method === 'GET') return [200, { name: x.name, metadata: { 'serving.kubeflow.org/s3-endpoint': x.endpoint || 's3-eu-central-1.amazonaws.com', 'serving.kubeflow.org/s3-region': x.region || '', 'storage.ai.sap.com/bucket': x.bucket || '', 'storage.ai.sap.com/pathPrefix': x.path || '' } }];
@@ -321,6 +339,10 @@
     runsOf: j => j.runIds.map(id => LP.op.runById(id)).filter(Boolean),
     aggregate: j => OS.runsOf(j).map(r => ({ run: r.name, model: r.model ? LP.op.mTag(r.model) : null, metrics: r.num, aggregates: r.agg || {} })),
     optResult: j => OS.runsOf(j).filter(r => r.opt && r.opt.target).map(r => ({ target_model: LP.op.mTag(r.model), optimized_prompt: `${r.opt.adapted}:${r.opt.adaptedVersion}`, metric: r.opt.metric, score_before: r.opt.before, score_after: r.opt.after })),
+    // what results.db says about one answer (JSON, as the orchestration service returned it), about one metric value, and when
+    answerJson: (x, key) => J(x.err ? { error: { message: x.err } } : { request_id: x.id, final_result: { id: `chatcmpl-${x.id.replace(/-/g, '')}`, object: 'chat.completion', model: key, choices: [{ index: 0, message: { role: 'assistant', content: x.text }, finish_reason: x.outBlocked ? 'content_filter' : 'stop' }], usage: { prompt_tokens: x.ptok, completion_tokens: x.ctok, total_tokens: x.ptok + x.ctok } } }),
+    metricJson: (met, v, why) => J(met && met.method === 'Computed' ? { value: met.kind === 'bool' ? !!v : v } : { rating: v, explanation: why || `Rated ${v} by the judge model.` }),
+    times: (j, i, n) => { const a = Date.parse(j.started || j.created), b = Date.parse(j.finished || j.changed || j.created); const at = q => new Date(a + (b - a) * q).toISOString(); return { created_at: at((i + .5) / (n + 1)), updated_at: at((i + 1) / (n + 1)) }; },
     // the tables of results.db (built into SQLite by the notebook's boto3)
     evalDb(jobId) {
       const j = LP.op.jobById(jobId); if (!j) return null; const c = j.cfg; const ds = LP.op.artById(c.ds);
@@ -333,15 +355,15 @@
         if (r.tpl) { const [tn, tv] = r.tpl.split(':'); const t = (ai().templates || []).find(x => x.name === tn && (!tv || x.version === tv)); tpl = (t && t.messages) || []; }
         if (r.oc) { const [on, ov] = r.oc.split('@'); const oc = (ai().orchCfgs || []).find(x => x.name === on && x.version === ov); const sp = oc && oc.revs[oc.revs.length - 1].spec; tpl = (((((sp || {}).spec || {}).modules || {}).prompt_templating || {}).prompt || {}).template || []; }
         const config = { modules: { prompt_templating: { model: { name: mname, version: r.model ? String(r.model).split('@')[1] : 'latest' }, prompt: { template: tpl } } } };
-        T.run.push({ id: r.id, name: r.name, tags: J(Object.fromEntries(r.tags.map(x => [x.k, x.v]))), config: J(config), created_at: r.created });
-        T.configuration.push({ id: guid(), run_id: r.id, model: mname, prompt_template: r.tpl || r.oc || '', metrics: c.metrics.join(','), repetitions: +c.reps || 1 });
+        T.run.push({ id: r.id, name: r.name, tags: J(Object.fromEntries(r.tags.map(x => [x.k, x.v]))), config: J(config), created_at: r.created, updated_at: r.changed || r.created });
+        T.configuration.push({ id: guid(), run_id: r.id, model: mname, prompt_template: r.tpl || r.oc || '', metrics: c.metrics.join(','), repetitions: +c.reps || 1, created_at: r.created, updated_at: r.created });
         const fill = s => String(typeof s === 'string' ? s : J(s)).replace(/\{\{\s*\?\s*([\w-]+)\s*\}\}/g, (m, k) => row[k] ?? m); let row = {};
-        rows.forEach((x, i) => { row = x.fields && typeof x.fields === 'object' ? x.fields : x; const id = ++sid;
+        rows.forEach((x, i) => { row = x.fields && typeof x.fields === 'object' ? x.fields : x; const id = ++sid; const tm = OS.times(j, i, rows.length);
           const sys = tpl.filter(m => m.role === 'system').map(m => fill(m.content)).join('\n'); const user = tpl.filter(m => m.role !== 'system').map(m => fill(m.content)).join('\n') || Object.values(row).join('\n');
           const ans = FakeLLM.reply(user, { model: mname, system: sys });
-          T.submission.push({ id, run_id: r.id, row_index: i, prompt: user, reference: String(row.reference ?? x.answer ?? row.answer ?? '') });
-          T.submission_result.push({ id, submission_id: id, response: ans.text, latency_ms: 600 + (hid(r.id + i) % 2400), prompt_tokens: ans.promptTokens || 0, completion_tokens: ans.completionTokens || 0 });
-          c.metrics.forEach(nm => { const v = OS.rowValue(r, nm, i, n); T.evaluation_result.push({ id: guid(), submission_id: id, run_id: r.id, metric_name: nm, metric_value: v, explanation: typeof v === 'number' && v >= 1 && Number.isInteger(v) && /Pointwise/.test(nm) ? `Rated ${v} of 5 by the judge model.` : '' }); }); });
+          T.submission.push({ id, run_id: r.id, row_index: i, prompt: user, reference: String(row.reference ?? x.answer ?? row.answer ?? ''), ...tm });
+          T.submission_result.push({ id, run_id: r.id, submission_id: id, completion_result: OS.answerJson({ id: guid(), text: ans.text, ptok: ans.promptTokens || 0, ctok: ans.completionTokens || 0 }, mname), latency: (600 + (hid(r.id + i) % 2400)) / 1000, ...tm });
+          c.metrics.forEach(nm => { const v = OS.rowValue(r, nm, i, n); T.evaluation_result.push({ id: guid(), run_id: r.id, submission_id: id, metric_name: nm, metric_result: OS.metricJson(LP.op.metByName(nm), v), ...tm }); }); });
       });
       return T;
     },
@@ -350,12 +372,12 @@
       const c = j.cfg; const T = { run: [], configuration: [], submission: [], submission_result: [], evaluation_result: [] }; let sid = 0;
       OS.runsOf(j).forEach((r, ri) => {
         const mname = r.model ? String(r.model).split('@')[0] : ''; const sub = LP.ev.subject(c, { key: r.model, oc: r.oc }, r.rev); const { list } = real[ri]; const why = LP.ev.rateAll(c, list);
-        T.run.push({ id: r.id, name: r.name, tags: J(Object.fromEntries(r.tags.map(x => [x.k, x.v]))), config: J(sub.config), created_at: r.created });
-        T.configuration.push({ id: guid(), run_id: r.id, model: mname || sub.key, prompt_template: r.tpl || r.oc || '', metrics: c.metrics.join(','), repetitions: +c.reps || 1 });
-        list.forEach((x, i) => { const id = ++sid;
-          T.submission.push({ id, run_id: r.id, row_index: i, prompt: x.prompt, reference: x.ref });
-          T.submission_result.push({ id, submission_id: id, response: x.err || x.text, latency_ms: Math.round(x.s * 1000), prompt_tokens: x.ptok, completion_tokens: x.ctok });
-          why.forEach(({ nm, vals }) => { const v = (r.vals[nm] || [])[i]; if (v != null) T.evaluation_result.push({ id: guid(), submission_id: id, run_id: r.id, metric_name: nm, metric_value: v, explanation: vals[i].v === v ? vals[i].why || '' : '' }); }); });
+        T.run.push({ id: r.id, name: r.name, tags: J(Object.fromEntries(r.tags.map(x => [x.k, x.v]))), config: J(sub.config), created_at: r.created, updated_at: r.changed || r.created });
+        T.configuration.push({ id: guid(), run_id: r.id, model: mname || sub.key, prompt_template: r.tpl || r.oc || '', metrics: c.metrics.join(','), repetitions: +c.reps || 1, created_at: r.created, updated_at: r.created });
+        list.forEach((x, i) => { const id = ++sid; const tm = OS.times(j, i, list.length);
+          T.submission.push({ id, run_id: r.id, row_index: i, prompt: x.prompt, reference: x.ref, ...tm });
+          T.submission_result.push({ id, run_id: r.id, submission_id: id, completion_result: OS.answerJson(Object.assign({ id: guid() }, x), mname || sub.key), latency: Math.round(x.s * 1000) / 1000, ...tm });
+          why.forEach(({ nm, met, vals }) => { const v = (r.vals[nm] || [])[i]; if (v != null) T.evaluation_result.push({ id: guid(), run_id: r.id, submission_id: id, metric_name: nm, metric_result: OS.metricJson(met, v, vals[i].v === v ? vals[i].why : ''), ...tm }); }); });
       });
       return T;
     },
@@ -411,6 +433,17 @@
     if (!o || typeof o !== 'object' || Array.isArray(o)) return { e: 'variableMapping must be a JSON object' };
     return { list: Object.entries(o).map(([k, v]) => { const i = k.indexOf('/'); return { pre: i < 0 ? '' : k.slice(0, i), name: k.slice(i + 1), src: String(v) }; }) };
   }
+  // a prompt template by the ID of any of its iterations, by scenario/name:version or by name:version. scope: where to look first, "tenant" or "resourcegroup"
+  function tplBy(ref, rg, scope) {
+    const id = String(ref).trim(); const own = x => x.access !== 'Tenant'; const revId = x => (x.revs || []).some(r => r.id === id);
+    const l = (ai().templates || []).filter(x => (!own(x) || !x.rg || x.rg === rg) && (x.id === id || revId(x) || `${x.scenario}/${x.name}:${x.version}` === id || `${x.name}:${x.version}` === id));
+    const wantOwn = /^resource[-_ ]?group$/i.test(String(scope || '').trim()); return l.find(x => own(x) === wantOwn) || l[0] || null;
+  }
+  // a metric by its ID, its name, name:version or its short form (json_schema_match)
+  function metBy(ref, rg) {
+    const s = String(ref).trim(); const l = LP.op.op().metrics.filter(m => !m.rg || m.rg === rg); const byId = l.find(m => m.id === s || (m.was && m.was === s)); if (byId) return byId;
+    const n = l.filter(m => m.name === s || `${m.name}:${m.version}` === s || (LP.ev && LP.ev.slug(m.name) === s)).sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true })); return n.find(m => m.scenario === LP.op.SC_E) || n[0] || null;
+  }
   function jobCfg(kind, c, rg) {
     const P = c.params || {}; const art = (c.artifacts || {})[kind === 'evaluation' ? 'datasetFolder' : 'prompt-data'] || Object.values(c.artifacts || {})[0];
     if (kind === 'evaluation') {
@@ -418,15 +451,17 @@
       const regIds = String(P.orchestrationRegistryIds || '').split(',').map(x => x.trim()).filter(Boolean);
       const ocs = regIds.map(id => { const x = (ai().orchCfgs || []).find(y => y.cid === id || y.revs.some(r => r.id === id)); return x ? `${x.name}@${x.version}` : null; });
       if (ocs.includes(null)) return { e: `Orchestration registry ID ${regIds[ocs.indexOf(null)]} not found` };
-      const t = P.promptTemplate ? (ai().templates || []).find(x => x.id === P.promptTemplate || `${x.scenario}/${x.name}:${x.version}` === P.promptTemplate || `${x.name}:${x.version}` === P.promptTemplate) : null;
+      const t = P.promptTemplate ? tplBy(P.promptTemplate, rg, P.promptTemplateScope) : null;
       if (P.promptTemplate && !t) return { e: `Prompt template ${P.promptTemplate} not found in the prompt registry` };
       if (!t && !ocs.length) return { e: 'Set the parameter promptTemplate (with models) or orchestrationRegistryIds' };
-      const ms = LP.op.metrics(); const metrics = String(P.metrics || '').split(',').map(x => x.trim()).filter(Boolean).map(x => { const m = ms.find(y => y.id === x); return m ? LP.op.metKey(m) : x; });
+      const named = String(P.metrics || '').split(',').map(x => x.trim()).filter(Boolean); const found = named.map(x => metBy(x, rg)); if (found.includes(null)) return { e: `Metric ${named[found.indexOf(null)]} not found: use a name or an ID from GET /v2/lm/evaluationMetrics` };
+      const metrics = [...new Set(found.map(m => LP.op.metKey(m)))];
       if (!metrics.length) return { e: 'Set the parameter metrics: a comma-separated list such as "BLEU,Pointwise Correctness"' };
       const models = String(P.models || '').split(',').map(mAt).filter(Boolean);
       if (t && !models.length) return { e: 'Set the parameter models, for example "gpt-5.4:2026-03-05"' };
       const vm = varMap(P.variableMapping); if (vm.e) return vm; if (vm.list.some(m => !m.pre || !/^data\//.test(m.src))) return { e: 'variableMapping needs prefixes, for example {"prompt/question": "data/topic", "all_metrics/reference": "data/answer"}' };
-      return { cfg: { mode: ocs.length ? 'oc' : 'pm', tpl: t ? t.name : '', tplVersion: t ? t.version : '', models: ocs.length ? [] : models, ocs, ds: art, ftype: td.type || 'csv', file: td.path || '', samples: +P.testRowCount > 0 ? P.testRowCount : '', reps: +P.repetitions || 1, metrics,
+      const rev = t && (t.revs || []).find(r => r.id === String(P.promptTemplate).trim());
+      return { cfg: { mode: ocs.length ? 'oc' : 'pm', tpl: t ? t.name : '', tplVersion: t ? t.version : '', ...(t && t.tid ? { tplTid: t.tid } : {}), ...(rev ? { tplRev: rev.id } : {}), models: ocs.length ? [] : models, ocs, ds: art, ftype: td.type || 'csv', file: td.path || '', samples: +P.testRowCount > 0 ? P.testRowCount : '', reps: +P.repetitions || 1, metrics,
         maps: vm.list.map(m => ({ tv: m.pre, tn: m.name, ds: 'data', da: m.src.replace(/^data\//, '') })), tags: [] } };
     }
     const bp = /^(?:([^/]+)\/)?([^:]+):?(.*)$/.exec(String(P.basePrompt || '')); if (!bp) return { e: 'Set the parameter basePrompt: <scenario>/<name>:<version>' };
@@ -517,7 +552,7 @@
         def: { task: pc.evaluationTask || '', definition: pc.definition || '', criteria: pc.criteria || '', rubric: rub.map(x => ({ rating: x.rating, rule: x.rule })), steps: pc.evaluationSteps || [], examples: pc.examples || [], props: ['prompt', 'response'].concat(props.filter(x => x !== 'prompt')), type: 'structured', outType: 'numeric' }, model: ((body.spec || {}).configuration || {}).modelConfiguration || null };
       LP.op.op().metrics.push(m); save(); if (window.PR) PR.emit('eval-metric', { via: AIC._via, name: m.name }); return [201, { message: 'Metric created', id: m.id, scenario: m.scenario, name: m.name, version: m.version }];
     }
-    const m = all.find(x => x.id === seg[3]); if (!m) return err(404, `Metric ${seg[3]} not found`);
+    const m = all.find(x => x.id === seg[3] || (x.was && x.was === seg[3])); if (!m) return err(404, `Metric ${seg[3]} not found`);
     if (method === 'GET') return [200, out(m)];
     if (method === 'DELETE') { if (m.system) return err(400, 'System metrics cannot be deleted'); LP.op.op().metrics = LP.op.op().metrics.filter(x => x !== m); save(); return [204, '']; }
     return err(405, 'Method not allowed');
@@ -713,7 +748,7 @@
   const thoughtsOf = m => { const l = ((m || {}).reasoning_content || []).map(b => b.content).filter(Boolean); return l.length ? l : undefined; };
   AIC.sdkResponse = data => {
     const fr = data.final_result || data.orchestration_result || {}; const inter = data.intermediate_results || data.module_results; const ch = (i = 0) => (fr.choices || [])[i] || {}; const msg = i => ch(i).message || {};
-    return { data, _data: data, rawResponse: { status: 200, data }, findChoiceByIndex: i => (fr.choices || []).find(c => c.index === i), getFinishReason: i => ch(i).finish_reason, getTokenUsage: () => fr.usage,
+    return { data, _data: data, rawResponse: { status: 200, statusText: 'OK', headers: { 'content-type': 'application/json', 'x-request-id': data.request_id }, data }, findChoiceByIndex: i => (fr.choices || []).find(c => c.index === i), getFinishReason: i => ch(i).finish_reason, getTokenUsage: () => fr.usage,
       getContent: i => { if (ch(i).finish_reason === 'content_filter') throw new Error('Content generated by the LLM was filtered by the output filter. Please try again with a different prompt or filter configuration.'); return msg(i).content; },
       getAssistantMessage: i => ch(i).message, getAllMessages: i => [...((inter || {}).templating || []), ch(i).message].filter(Boolean), getToolCalls: i => msg(i).tool_calls, getRefusal: i => msg(i).refusal, getReasoningContent: i => thoughtsOf(msg(i)),
       getIntermediateResults: () => inter, getIntermediateFailures: () => data.intermediate_failures, getRequestId: () => data.request_id, getResponse: () => data };
@@ -756,7 +791,8 @@
     const c = typeof config === 'string' ? JSON.parse(config) : config; const q = request || {}; const more = q.messages || [];
     const isRef = !Array.isArray(c) && !c.promptTemplating && !c.llm && (c.id || (c.scenario && c.name && c.version)); const byRef = isRef || [].concat(c).some(x => (((x.promptTemplating || {}).prompt || {}).template_ref));
     const rest = { placeholder_values: Object.assign({}, q.placeholderValues || q.inputParams || {}), messages_history: [...(q.messagesHistory || []), ...(byRef ? more : [])] };
-    if (isRef) return Object.assign({ config_ref: c.id ? { id: c.id } : { scenario: c.scenario, name: c.name, version: c.version } }, rest);
+    const o = c.overrideConfig; // the parts that differ from the stored configuration
+    if (isRef) return Object.assign({ config_ref: c.id ? { id: c.id } : { scenario: c.scenario, name: c.name, version: c.version } }, o ? { config: Object.assign({ modules: o.modules || {} }, o.stream ? { stream: o.stream } : {}) } : {}, rest);
     return Object.assign({ config: { modules: Array.isArray(c) ? c.map(x => sdkModules(x, more)) : sdkModules(c, more) } }, rest);
   };
   // OrchestrationEmbeddingClient: its request and its answer

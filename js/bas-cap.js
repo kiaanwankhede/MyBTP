@@ -372,7 +372,7 @@
       constructor(config, deploymentConfig, destination) { this.config = config; this.dep = deploymentConfig || {}; this.dest = destination; if (!config) throw new Error('Orchestration module configuration is required.'); }
       async chatCompletion(request = {}) {
         aiCtx(srv); const body = AIC.sdkBody(this.config, request); const rg = this.dep.resourceGroup || 'default'; const dep = orchDeployment(rg);
-        const sets = body.config ? [].concat(body.config.modules) : []; const names = sets.map(x => x.prompt_templating.model.name);
+        const sets = body.config ? [].concat(body.config.modules) : []; const names = sets.map(x => ((x.prompt_templating || {}).model || {}).name).filter(Boolean);
         sets.forEach(x => { const g = x.grounding && x.grounding.config; const ph = (g || {}).placeholders || {}; if (g && (!(ph.input || []).length || !ph.output)) throw sdkErr(400, '400 - Grounding Module: placeholders.input and placeholders.output are required.');
           ((g || {}).filters || []).filter(f => f.data_repository_type !== 'help.sap.com').forEach(f => { f.data_repositories = (f.data_repositories || ['*']).map(id => { if (id === '*') return id; const r = (S.ai.repos || []).find(y => (y.rg || 'default') === rg && [y.id, y.name, y.tag, y.title].includes(id)); if (!r) throw sdkErr(400, `400 - Grounding Module: Data repository ${id} not found in resource group ${rg}.`); return r.id; }); }); });
         srv.log(`[ai-sdk] POST ${dep.url || 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2/inference/deployments/' + dep.id}/v2/completion (resource group ${rg}${names.length ? `, model ${names.join(', then ')}` : ''})`);

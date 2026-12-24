@@ -232,6 +232,15 @@
         deleteCollectionById: (id, h) => RB('DELETE', `${DG}/vector/collections/${id}`, null, h) },
       RetrievalApi: { getDataRepositories: (q, h) => RB('GET', DG + '/retrieval/dataRepositories', null, h), getDataRepositoryById: (id, h) => RB('GET', `${DG}/retrieval/dataRepositories/${id}`, null, h), search: (b, h) => RB('POST', DG + '/retrieval/search', b, h) },
     };
+    // prompt templates and stored orchestration configurations; a version of an entry is found with scenario, version and name
+    const [TPL, OCF] = [['', 'promptTemplates'], ['/registry/v2', 'orchestrationConfigs']].map(([base, kind]) => ({ all: `${base || '/lm'}/${kind}`, of: (s, v, n, what) => `${base || '/lm'}/scenarios/${[s, kind, n, 'versions', v].map(encodeURIComponent).join('/')}/${what}` }));
+    const pr = {
+      PromptTemplatesApi: { listPromptTemplates: (q, h) => RB('GET', TPL.all + qs(q), null, h), createUpdatePromptTemplate: (b, h) => RB('POST', TPL.all, b, h), getPromptTemplateByUuid: (id, h) => RB('GET', `${TPL.all}/${id}`, null, h), deletePromptTemplate: (id, h) => RB('DELETE', `${TPL.all}/${id}`, null, h),
+        listPromptTemplateHistory: (scenario, version, name, h) => RB('GET', TPL.of(scenario, version, name, 'history'), null, h), exportPromptTemplate: (id, h) => RB('GET', `${TPL.all}/${id}/export`, null, h),
+        parsePromptTemplateById: (id, b, q, h) => RB('POST', `${TPL.all}/${id}/substitution${qs(q)}`, b, h), parsePromptTemplateByNameVersion: (scenario, version, name, b, q, h) => RB('POST', TPL.of(scenario, version, name, 'substitution') + qs(q), b, h) },
+      OrchestrationConfigsApi: { listOrchestrationConfigs: (q, h) => RB('GET', OCF.all + qs(q), null, h), createUpdateOrchestrationConfig: (b, h) => RB('POST', OCF.all, b, h), getOrchestrationConfigByUuid: (id, h) => RB('GET', `${OCF.all}/${id}`, null, h), deleteOrchestrationConfig: (id, h) => RB('DELETE', `${OCF.all}/${id}`, null, h),
+        listOrchestrationConfigHistory: (scenario, version, name, h) => RB('GET', OCF.of(scenario, version, name, 'history'), null, h), exportOrchestrationConfig: (id, h) => RB('GET', `${OCF.all}/${id}/export`, null, h) },
+    };
     // a RUNNING deployment of a scenario (and of a model) in the resource group, as the SDK resolves it: want = { id, exec, model, version }
     const findDep = (rg, scenario, want = {}) => {
       const q = call('GET', `/lm/deployments?scenarioId=${scenario}&status=RUNNING`, null, { 'AI-Resource-Group': rg }); const of = d => (((d.details || {}).resources || {}).backendDetails || {}).model || {};
@@ -259,7 +268,7 @@
         constructor(config, deploymentConfig, destination) { if (!config) throw new Error('The orchestration module configuration is required.'); this.config = config; this.dep = deploymentConfig || {}; this.dest = destination; }
         send(path, body) { const rg = this.dep.resourceGroup || 'default'; return call('POST', path, body, { 'AI-Resource-Group': rg }, `${urlOf(findDep(rg, 'orchestration', { id: this.dep.deploymentId }).id)}/v2`); }
         async chatCompletion(req, requestConfig) {
-          const b = AIC.sdkBody(this.config, req); const first = [].concat((b.config || {}).modules || [])[0]; await moment(first && first.prompt_templating.prompt.tools); return AIC.sdkResponse(this.send('/completion', b));
+          const b = AIC.sdkBody(this.config, req); const first = [].concat((b.config || {}).modules || [])[0]; await moment((((first || {}).prompt_templating || {}).prompt || {}).tools); return AIC.sdkResponse(this.send('/completion', b));
         }
         async stream(req, signal) { return flow(await this.chatCompletion(req), signal); }
       },
@@ -299,7 +308,7 @@
           if (r.status >= 400 || !r.status) throw new ErrorWithCause(`Request failed with status code ${r.status}.`, { status: r.status, response: { status: r.status, data: r.body } }); return r.body; }
       },
     };
-    return { '@sap-ai-sdk/ai-api': ai, '@sap-ai-sdk/document-grounding': dg, '@sap-ai-sdk/orchestration': orch, '@sap-ai-sdk/foundation-models': fm, '@sap-ai-sdk/rpt': rpt };
+    return { '@sap-ai-sdk/ai-api': ai, '@sap-ai-sdk/document-grounding': dg, '@sap-ai-sdk/orchestration': orch, '@sap-ai-sdk/foundation-models': fm, '@sap-ai-sdk/rpt': rpt, '@sap-ai-sdk/prompt-registry': pr };
   }
 
   /* ---------- fetch ---------- */
@@ -399,7 +408,7 @@
       if (/^jsr:|^https?:/.test(n)) throw new Error(`Module not found "${name}". MyBTP's dev space has no internet access for modules; use the npm packages of the SAP Cloud SDK for AI.`);
       if (/^\.{0,2}\//.test(n)) return loadFile(cx, FS.resolve(fromFile.replace(/\/[^/]*$/, ''), n));
       const pkg = n.startsWith('@') ? n.split('/').slice(0, 2).join('/') : n.split('/')[0];
-      const known = ['dotenv', '@sap-ai-sdk/ai-api', '@sap-ai-sdk/orchestration', '@sap-ai-sdk/document-grounding', '@sap-ai-sdk/foundation-models', '@sap-ai-sdk/rpt'];
+      const known = ['dotenv', '@sap-ai-sdk/ai-api', '@sap-ai-sdk/orchestration', '@sap-ai-sdk/document-grounding', '@sap-ai-sdk/foundation-models', '@sap-ai-sdk/rpt', '@sap-ai-sdk/prompt-registry'];
       // an installed package: in node_modules of the nearest package.json (npm install), or any npm: import in the Deno kernel
       const root = FS.projectOf(cx.sp, fromFile) || FS.projectOf(cx.sp, cx.cwd + '/x');
       const inst = root && BAS.installedOf(cx.sp, root)[pkg];

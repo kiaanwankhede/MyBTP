@@ -8,6 +8,16 @@ def _b(x):
     return x.to_dict() if hasattr(x, "to_dict") else x
 
 
+def _v(x):
+    """The text of an enum value such as Status.RUNNING or Artifact.Kind.DATASET."""
+    return x.value if hasattr(x, "value") else x
+
+
+def _part(top=None, skip=None, search=None, **more):
+    """The query options of a list: filters, and which part of it."""
+    return {**more, "$search": search, "$top": top, "$skip": skip}
+
+
 class Resource(Obj):
     pass
 
@@ -36,6 +46,7 @@ class Execution(Resource):
         super().__init__(d, **kw)
         self.status = StatusFromStr.of(self._raw.get("status", "UNKNOWN"))
         self.status_details = self._raw.get("statusDetails")
+        self.status_message = self._raw.get("statusMessage")
 
 
 class LogResult(Resource):
@@ -109,13 +120,8 @@ class ConfigurationClient(_Client):
         return Resource(self.rest.request("POST", "/lm/configurations", body, resource_group=resource_group))
 
     def query(self, scenario_id=None, executable_ids=None, search=None, top=None, skip=None, resource_group=None, **kw):
-        js = self.rest.request("GET", "/lm/configurations", params={"scenarioId": scenario_id, "executableIds": executable_ids, "$search": search}, resource_group=resource_group)
-        res = js.get("resources", [])
-        if scenario_id:
-            res = [r for r in res if r.get("scenarioId") == scenario_id]
-        if executable_ids:
-            res = [r for r in res if r.get("executableId") in executable_ids]
-        return QueryResponse({"count": len(res), "resources": res})
+        params = _part(top, skip, search, scenarioId=scenario_id, executableIds=executable_ids)
+        return QueryResponse(self.rest.request("GET", "/lm/configurations", params=params, resource_group=resource_group))
 
     def get(self, configuration_id, resource_group=None):
         return Resource(self.rest.request("GET", f"/lm/configurations/{configuration_id}", resource_group=resource_group))
@@ -137,26 +143,19 @@ class DeploymentClient(_Client):
         _mybtp.tick()
         return Deployment(self.rest.request("GET", f"/lm/deployments/{deployment_id}", resource_group=resource_group))
 
-    def query(self, scenario_id=None, configuration_id=None, executable_ids=None, status=None, resource_group=None, **kw):
+    def query(self, scenario_id=None, configuration_id=None, executable_ids=None, status=None, search=None, top=None, skip=None, resource_group=None, **kw):
         import _mybtp
         _mybtp.tick()
-        js = self.rest.request("GET", "/lm/deployments", resource_group=resource_group)
-        res = js.get("resources", [])
-        if scenario_id:
-            res = [r for r in res if r.get("scenarioId") == scenario_id]
-        if configuration_id:
-            res = [r for r in res if r.get("configurationId") == configuration_id]
-        if executable_ids:
-            res = [r for r in res if r.get("executableId") in executable_ids]
-        if status:
-            sv = status.value if hasattr(status, "value") else str(status)
-            res = [r for r in res if r.get("status") == sv]
-        return QueryResponse({"count": len(res), "resources": res}, Deployment)
+        params = _part(top, skip, search, scenarioId=scenario_id, configurationId=configuration_id, executableIds=executable_ids, status=_v(status))
+        return QueryResponse(self.rest.request("GET", "/lm/deployments", params=params, resource_group=resource_group), Deployment)
+
+    def count(self, resource_group=None, **kw):
+        return self.query(resource_group=resource_group, **kw).count
 
     def modify(self, deployment_id, target_status=None, configuration_id=None, resource_group=None):
         body = {}
         if target_status is not None:
-            body["targetStatus"] = target_status.value if hasattr(target_status, "value") else str(target_status)
+            body["targetStatus"] = str(_v(target_status))
         if configuration_id:
             body["configurationId"] = configuration_id
         return Resource(self.rest.request("PATCH", f"/lm/deployments/{deployment_id}", body, resource_group=resource_group))
@@ -176,17 +175,22 @@ class ExecutionClient(_Client):
     def get(self, execution_id, resource_group=None):
         return Execution(self.rest.request("GET", f"/lm/executions/{execution_id}", resource_group=resource_group))
 
-    def query(self, scenario_id=None, resource_group=None, **kw):
-        js = self.rest.request("GET", "/lm/executions", params={"scenarioId": scenario_id}, resource_group=resource_group)
-        return QueryResponse(js, Execution)
+    def query(self, scenario_id=None, configuration_id=None, executable_ids=None, status=None, search=None, top=None, skip=None, resource_group=None, **kw):
+        params = _part(top, skip, search, scenarioId=scenario_id, configurationId=configuration_id, executableIds=executable_ids, status=_v(status))
+        return QueryResponse(self.rest.request("GET", "/lm/executions", params=params, resource_group=resource_group), Execution)
 
-    def get_logs(self, execution_id, start=None, end=None, top=None, order=None, resource_group=None, **kw):
+    def count(self, resource_group=None, **kw):
+        return self.query(resource_group=resource_group, **kw).count
+
+    def query_logs(self, execution_id, start=None, end=None, top=None, order=None, resource_group=None, **kw):
         js = self.rest.request("GET", f"/lm/executions/{execution_id}/logs", params={"$top": top, "start": start, "end": end, "order": order}, resource_group=resource_group)
         return LogResponse(js)
 
+    get_logs = query_logs  # the name in earlier notebooks
+
     def modify(self, execution_id, target_status=None, resource_group=None):
-        ts = target_status.value if hasattr(target_status, "value") else (target_status or "STOPPED")
-        return Resource(self.rest.request("PATCH", f"/lm/executions/{execution_id}", {"targetStatus": ts}, resource_group=resource_group))
+        body = {"targetStatus": _v(target_status) or "STOPPED"}
+        return Resource(self.rest.request("PATCH", f"/lm/executions/{execution_id}", body, resource_group=resource_group))
 
     def delete(self, execution_id, resource_group=None):
         return Resource(self.rest.request("DELETE", f"/lm/executions/{execution_id}", resource_group=resource_group))
@@ -194,12 +198,30 @@ class ExecutionClient(_Client):
 
 class ArtifactClient(_Client):
     def create(self, name, kind, url, scenario_id, description=None, labels=None, resource_group=None):
-        body = {"name": name, "kind": kind.value if hasattr(kind, "value") else kind, "url": url, "scenarioId": scenario_id, "description": description or "",
+        body = {"name": name, "kind": _v(kind), "url": url, "scenarioId": scenario_id, "description": description or "",
                 "labels": [_b(x) for x in (labels or [])]}
         return Resource(self.rest.request("POST", "/lm/artifacts", body, resource_group=resource_group))
 
-    def query(self, scenario_id=None, resource_group=None, **kw):
-        return QueryResponse(self.rest.request("GET", "/lm/artifacts", params={"scenarioId": scenario_id}, resource_group=resource_group))
+    def get(self, artifact_id, resource_group=None):
+        return Resource(self.rest.request("GET", f"/lm/artifacts/{artifact_id}", resource_group=resource_group))
+
+    def query(self, scenario_id=None, kind=None, name=None, search=None, top=None, skip=None, resource_group=None, **kw):
+        params = _part(top, skip, search, scenarioId=scenario_id, kind=_v(kind), name=name)
+        return QueryResponse(self.rest.request("GET", "/lm/artifacts", params=params, resource_group=resource_group))
+
+    def count(self, resource_group=None, **kw):
+        return self.query(resource_group=resource_group, **kw).count
+
+
+class MetricsClient(_Client):
+    """What executions have measured (tracking): one resource per run, with metrics, tags and custom_info."""
+
+    def query(self, execution_ids=None, tag_filters=None, filter=None, resource_group=None, **kw):
+        """tag_filters: "name=value", several joined with " and ". filter: the older "executionId in ('id')"."""
+        import re
+        if filter and not execution_ids:
+            execution_ids = re.findall(r"'([^']+)'", str(filter)) or re.findall(r"\beq\s+(\S+)", str(filter))
+        return QueryResponse(self.rest.request("GET", "/lm/metrics", params={"executionIds": execution_ids, "tagFilters": tag_filters}, resource_group=resource_group))
 
 
 class HealthzClient(_Client):
