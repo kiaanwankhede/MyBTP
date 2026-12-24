@@ -105,7 +105,14 @@
   // the exit code that belongs to an error message; without one of these a command that fails ends with 1
   const CODES = [[/^curl: \((\d+)\)/m], [/^(ls|grep|sort|bash: test|sed: can't read|jq: error: Could not open)\b/, 2], [/^jq: 1 compile error/m, 3], [/^jq: (parse )?error/, 5], [/: command not found$/, 127], [/^bash: (?!cd:).*: No such file or directory$/, 127], [/: Permission denied$/, 126]];
   const fails = T.fails = (t, s) => { for (const [rx, code] of CODES) { const m = rx.exec(s); if (m) { t.last = code || +m[1]; return; } } };
-  const print = (sp, t, s, c) => { if (c === 'err') fails(t, s); if (t.cap && c === 'err' && t.cap.quiet) return; if (t.cap && c !== 'err' && c !== 'cmd') { t.cap.lines.push(String(s)); return; } BAS.lastPrint = Date.now(); String(s).split('\n').forEach(l => t.lines.push({ t: shown(l), c: c || '' })); if (t.lines.length > 1500) t.lines.splice(0, t.lines.length - 1500); BAS.refreshTerm && BAS.refreshTerm(sp, t); };
+  // part: the text ends without a line end (process.stdout.write, echo -n), so the next output goes on in the same line. t.part holds that line
+  const print = (sp, t, s, c, part) => {
+    if (c === 'err') fails(t, s); if (t.cap && c === 'err' && t.cap.quiet) return; let x = String(s); if (part && x.endsWith('\n')) { x = x.slice(0, -1); part = false; }
+    if (t.cap && c !== 'err' && c !== 'cmd') { const l = t.cap.lines; if (t.cap.part && l.length) l[l.length - 1] += x; else l.push(x); t.cap.part = !!part; return; }
+    BAS.lastPrint = Date.now(); const l = x.split('\n'); const last = t.lines[t.lines.length - 1];
+    if (t.part != null && last && last.c === (c || '')) { l[0] = t.part + l[0]; t.lines.pop(); }
+    l.forEach(y => t.lines.push({ t: shown(y), c: c || '' })); t.part = part ? l[l.length - 1] : null; if (t.lines.length > 1500) t.lines.splice(0, t.lines.length - 1500); BAS.refreshTerm && BAS.refreshTerm(sp, t);
+  };
   T.print = print;
   T.prompt = (sp, t) => `${t.venv ? '(' + t.venv.split('/').pop() + ') ' : ''}user: ${t.cwd === PROJ ? 'projects' : t.cwd.startsWith(PROJ + '/') ? t.cwd.slice(PROJ.length + 1).split('/').pop() : t.cwd === HOME ? '~' : t.cwd.split('/').pop() || '/'} $ `;
   const later = (fn, ms) => setTimeout(fn, ms);
@@ -152,8 +159,8 @@
     t.cmdEnv = {}; while (a.length > 1 && /^[A-Za-z_]\w*=/.test(a[0])) { const kv = a.shift(); const i = kv.indexOf('='); t.cmdEnv[kv.slice(0, i)] = kv.slice(i + 1); } const cmd = a.shift();
     if (cmd === 'export') a.forEach((x, i) => { if (t.vars && x in t.vars) { a[i] = `${x}=${t.vars[x]}`; delete t.vars[x]; } });
     const prev = t.cap; if (o.cap) t.cap = { lines: [], quiet: o.quiet };
-    const out = s => print(sp, t, s); const errOut = s => { if (o.quiet) fails(t, s); else print(sp, t, s, 'err'); };
-    const fin = (ok = true) => { let txt = ''; if (o.cap) { txt = t.cap && t.cap.lines.length ? t.cap.lines.join('\n') + (t.cap.open ? '' : '\n') : ''; t.cap = prev; } save(); BAS.refreshTerm && BAS.refreshTerm(sp, t, true); done(ok, txt); };
+    const out = s => print(sp, t, s); const errOut = s => { if (o.quiet) fails(t, s); else print(sp, t, s, 'err'); }; out.part = s => print(sp, t, s, '', true); errOut.part = s => { if (o.quiet) fails(t, s); else print(sp, t, s, 'err', true); };
+    const fin = (ok = true) => { let txt = ''; t.part = null; if (o.cap) { txt = t.cap && t.cap.lines.length ? t.cap.lines.join('\n') + (t.cap.open || t.cap.part ? '' : '\n') : ''; t.cap = prev; } save(); BAS.refreshTerm && BAS.refreshTerm(sp, t, true); done(ok, txt); };
     try {
       switch (cmd) {
         case 'clear': t.lines = []; return fin();

@@ -186,7 +186,7 @@
       const low = l => (l || []).map(x => x.toLowerCase().replace(/ /g, '-')); const ids = [...new Set(MODELS.map(m => m.id))];
       const res = ids.map(id => { const vs = MODELS.filter(m => m.id === id); const m = vs[0];
         return { accessType: m.hosting || 'Remote', allowedScenarios: [...(m.llm ? [{ executableId: m.exec, scenarioId: 'foundation-models' }] : []), ...(m.orch ? [{ executableId: 'orchestration', scenarioId: 'orchestration' }] : [])], description: m.desc || '', displayName: m.label, executableId: m.exec, model: id, provider: m.provider,
-          versions: vs.map((x, i) => ({ name: x.version || 'latest', isLatest: i === 0, deprecated: !!x.deprecated, retirementDate: x.retire || '', contextLength: x.ctx || 0, inputTypes: low(x.inputs || ['Text']), capabilities: low(x.caps), cost: [{ inputCost: String(x.inCost) }, { outputCost: String(x.outCost) }], streamingSupported: !!x.stream,
+          versions: vs.map((x, i) => ({ name: x.version || 'latest', isLatest: i === 0, deprecated: !!x.deprecated, retirementDate: x.retire || '', contextLength: x.ctx || 0, inputTypes: low(x.inputs || ['Text']), capabilities: low(x.caps), orchestrationCapabilities: !x.orch ? [] : x.caps.includes('Embedding') ? ['embedding'] : ['chat'], cost: [{ inputCost: String(x.inCost) }, { outputCost: String(x.outCost) }], streamingSupported: !!x.stream,
             metadata: [...(x.helm != null ? [{ meanWinRate: String(x.helm) }] : []), ...(x.arena != null ? [{ chatBotArenaScore: String(x.arena) }] : []), ...(x.air != null ? [{ airBenchRefusalRate: String(x.air) }] : [])] })) }; });
       return [200, { count: res.length, resources: res }];
     }
@@ -220,6 +220,10 @@
       const c = ai().configs.find(x => x.id === d.config) || {}; if (c.scenario !== 'orchestration') return err(404, 'This is not an orchestration deployment');
       return AIC.orchestrate(body, rg, /\/v2\/completion$/.test(p) ? 2 : 1, d);
     }
+    if (seg[1] === 'inference' && seg[2] === 'deployments' && /\/v2\/embeddings$/.test(p)) {
+      const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return err(404, 'No deployment with this ID in this resource group. Check the AI-Resource-Group header.'); if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);
+      const c = ai().configs.find(x => x.id === d.config) || {}; if (c.scenario !== 'orchestration') return err(404, 'This is not an orchestration deployment'); return AIC.embeddings(body, rg);
+    }
     /* foundation-model deployments: chat completions (with tool calling) and embeddings */
     /* your own Ollama server (serving template ollama): SAP's nginx routes in front of Ollama */
     if (seg[1] === 'inference' && seg[2] === 'deployments' && window.OLLAMA) { const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); const c = d && ai().configs.find(x => x.id === d.config);
@@ -239,9 +243,8 @@
       const mname = (c.params || {}).modelName || ''; const isEmb = /embed/i.test(mname);
       if (/\/embeddings$/.test(p)) {
         if (!isEmb) return err(400, `The model ${mname} does not support embeddings`);
-        const inp = Array.isArray(body.input) ? body.input : [body.input]; if (!inp.length || inp.some(x => x == null || x === '')) return err(400, "'input' must be a non-empty string or array of strings");
-        const data = inp.map((t, i) => ({ object: 'embedding', index: i, embedding: Array.from(EMB.embed(String(t), mname, 'DOCUMENT')) }));
-        const tk = inp.reduce((n, t) => n + Math.ceil(String(t).length / 4), 0);
+        const inp = (Array.isArray(body.input) ? body.input : [body.input]).map(t => (t == null ? '' : String(t))); if (!inp.length || inp.some(t => !t)) return err(400, "'input' must be a non-empty string or array of strings");
+        const no = badDims(mname, body.dimensions); if (no) return err(400, no); const data = vectors(inp, mname, 'document', body).map((embedding, index) => ({ object: 'embedding', index, embedding })); const tk = tokensOf(inp);
         return [200, { object: 'list', data, model: mname, usage: { prompt_tokens: tk, total_tokens: tk } }];
       }
       if (isEmb) return err(400, `The model ${mname} is an embedding model: use /embeddings`);
@@ -770,11 +773,74 @@
       getAssistantMessage: i => ch(i).message, getAllMessages: i => [...((inter || {}).templating || []), ch(i).message].filter(Boolean), getToolCalls: i => msg(i).tool_calls, getRefusal: i => msg(i).refusal, getReasoningContent: i => thoughtsOf(msg(i)),
       getIntermediateResults: () => inter, getIntermediateFailures: () => data.intermediate_failures, getRequestId: () => data.request_id, getResponse: () => data };
   };
-  AIC.sdkStream = r => {
-    const words = String(r.getContent() || '').split(/(?<=\s)/).filter(Boolean); const last = words.length - 1;
-    const chunk = (text, end, thoughts) => ({ getDeltaContent: () => text, getDeltaReasoningContent: () => thoughts, getDeltaToolCalls: () => (end ? r.getToolCalls() : undefined), getFinishReason: () => (end ? r.getFinishReason() : undefined), getTokenUsage: () => (end ? r.getTokenUsage() : undefined), getIntermediateResults: () => (end ? r.getIntermediateResults() : undefined) });
-    return { stream: { async *toContentStream() { yield* words; }, async *[Symbol.asyncIterator]() { for (const t of r.getReasoningContent() || []) yield chunk(undefined, false, [t]); for (let i = 0; i <= last; i++) yield chunk(words[i], i === last); if (last < 0) yield chunk(undefined, true); } },
-      getFinishReason: r.getFinishReason, getTokenUsage: r.getTokenUsage, getToolCalls: r.getToolCalls, getReasoningContent: r.getReasoningContent, getIntermediateResults: r.getIntermediateResults };
+  // the answer in pieces. pause() returns a promise and lies between two pieces, an AbortSignal ends the stream without an error
+  AIC.sdkStream = (r, { pause, signal } = {}) => {
+    const words = String(r.getContent() || '').split(/(?<=\s)/).filter(Boolean); const thoughts = (r.getReasoningContent && r.getReasoningContent()) || []; const from = r._data.final_result || r._data; let ended = false;
+    const chunk = (delta, end) => {
+      const c = Object.assign({ id: from.id, object: 'chat.completion.chunk', created: from.created, model: from.model, choices: [{ index: 0, delta, finish_reason: end ? r.getFinishReason() : null }] }, end ? { usage: r.getTokenUsage() } : {}); const data = r._data.final_result ? { request_id: r._data.request_id, final_result: c } : c;
+      return Object.assign({ _data: data, findChoiceByIndex: i => c.choices.find(x => x.index === i), getDeltaContent: () => delta.content, getDeltaToolCalls: () => delta.tool_calls, getFinishReason: () => c.choices[0].finish_reason || undefined, getTokenUsage: () => c.usage },
+        r._data.final_result ? { getDeltaReasoningContent: () => delta.reasoning_content && delta.reasoning_content.map(b => b.content), getIntermediateResults: () => (end ? r.getIntermediateResults() : undefined), getCitations: () => undefined } : {});
+    };
+    async function* chunks() {
+      const l = [...thoughts.map(content => ({ reasoning_content: [{ content }] })), ...words.map(content => ({ content })), r.getToolCalls() ? { tool_calls: r.getToolCalls().map((t, index) => Object.assign({ index }, t)) } : {}];
+      for (let i = 0; i < l.length; i++) { if (pause) await pause(); if (signal && signal.aborted) return; if (i === l.length - 1) ended = true; yield chunk(l[i], i === l.length - 1); }
+    }
+    const after = f => (...a) => (ended && f ? f(...a) : undefined); // known only at the end of the stream
+    return { stream: { async *toContentStream() { for await (const c of chunks()) if (c.getDeltaContent()) yield c.getDeltaContent(); }, [Symbol.asyncIterator]: chunks },
+      getFinishReason: after(r.getFinishReason), getTokenUsage: after(r.getTokenUsage), getToolCalls: after(r.getToolCalls), getReasoningContent: after(r.getReasoningContent), getIntermediateResults: after(r.getIntermediateResults) };
+  };
+  // the answers of the clients of @sap-ai-sdk/foundation-models: AzureOpenAiChatClient and AzureOpenAiEmbeddingClient
+  AIC.sdkVectors = data => { const id = guid(); return { _data: data, data, rawResponse: { status: 200, headers: { 'x-request-id': id }, data }, getEmbedding: (i = 0) => (data.data[i] || {}).embedding, getEmbeddings: () => data.data.map(x => x.embedding), getRequestId: () => id }; };
+  AIC.sdkChat = data => {
+    const ch = (i = 0) => (data.choices || [])[i] || {}; const msg = i => ch(i).message || {};
+    const id = guid(); return { data, _data: data, rawResponse: { status: 200, headers: { 'x-request-id': id }, data }, getRequestId: () => id, findChoiceByIndex: i => (data.choices || []).find(c => c.index === i), getContent: i => { if (ch(i).finish_reason === 'content_filter') throw new Error('Content generated by the LLM was filtered by the content filter. Please try again with a different prompt.'); return msg(i).content; },
+      getFinishReason: i => ch(i).finish_reason, getTokenUsage: () => data.usage, getToolCalls: i => msg(i).tool_calls, getRefusal: i => msg(i).refusal, getAssistantMessage: i => ch(i).message };
+  };
+  /* the configuration of the SDK's OrchestrationClient as the API wants it: one module set, a list of them (fallbacks) or a reference to a saved
+     configuration. The messages of a request follow the template, with a reference they go into the history */
+  const entity = e => (typeof e === 'string' ? { type: e } : e);
+  const sdkModules = (c, messages) => {
+    const pt = c.promptTemplating || (c.llm ? { model: { name: c.llm.model_name || c.llm.name, params: c.llm.model_params }, prompt: c.templating } : null);
+    if (!pt || !pt.model || !pt.model.name) throw new Error("The 'promptTemplating.model.name' property is required, for example { promptTemplating: { model: { name: 'gpt-5-mini' } } }.");
+    const prompt = typeof pt.prompt === 'string' ? { template: [{ role: 'user', content: pt.prompt }] } : Array.isArray(pt.prompt) ? { template: pt.prompt } : Object.assign({}, pt.prompt || {}); if (!prompt.template_ref) prompt.template = [...(prompt.template || []), ...messages];
+    const mods = { prompt_templating: { prompt, model: Object.assign({ name: pt.model.name, version: pt.model.version || 'latest', params: pt.model.params || {} }, pt.model.drop_unsupported_params != null ? { drop_unsupported_params: pt.model.drop_unsupported_params } : {}) } };
+    if (c.masking) mods.masking = { providers: (c.masking.masking_providers || c.masking.providers || []).map(x => Object.assign({}, x, { entities: (x.entities || []).map(entity) })) };
+    ['filtering', 'grounding', 'translation'].forEach(k => { if (c[k]) mods[k] = c[k]; }); return mods;
+  };
+  AIC.sdkBody = (config, request) => {
+    const c = typeof config === 'string' ? JSON.parse(config) : config; const q = request || {}; const more = q.messages || [];
+    const isRef = !Array.isArray(c) && !c.promptTemplating && !c.llm && (c.id || (c.scenario && c.name && c.version)); const byRef = isRef || [].concat(c).some(x => (((x.promptTemplating || {}).prompt || {}).template_ref));
+    const rest = { placeholder_values: Object.assign({}, q.placeholderValues || q.inputParams || {}), messages_history: [...(q.messagesHistory || []), ...(byRef ? more : [])] };
+    if (isRef) return Object.assign({ config_ref: c.id ? { id: c.id } : { scenario: c.scenario, name: c.name, version: c.version } }, rest);
+    return Object.assign({ config: { modules: Array.isArray(c) ? c.map(x => sdkModules(x, more)) : sdkModules(c, more) } }, rest);
+  };
+  // OrchestrationEmbeddingClient: its request and its answer
+  AIC.sdkEmbedBody = (config, request = {}) => {
+    const m = ((config || {}).embeddings || {}).model || {}; const mk = config.masking && (config.masking.masking_providers || config.masking.providers);
+    return { config: { modules: Object.assign({ embeddings: { model: Object.assign({ name: m.name, version: m.version || 'latest' }, m.params ? { params: m.params } : {}) } }, mk ? { masking: { providers: mk.map(x => Object.assign({}, x, { entities: (x.entities || []).map(entity) })) } } : {}) }, input: { text: request.input, type: request.type || 'text' } };
+  };
+  AIC.sdkEmbeddings = data => ({ response: { status: 200, headers: {}, data }, getEmbeddings: () => data.final_result.data, getTokenUsage: () => data.final_result.usage, getIntermediateResults: () => data.intermediate_results });
+
+  /* ---------- embeddings: of a deployment (/embeddings) and of the orchestration service (/v2/embeddings) ---------- */
+  /* a vector with fewer numbers: a model that is trained for it keeps the meaning in the first numbers. The words of the practice vectors lie all over the
+     vector, so here the rest is added to the first n numbers instead of cut off. The length is 1 again */
+  AIC.shorter = (v, n) => { if (n >= v.length) return v; const x = new Array(n).fill(0); v.forEach((y, i) => { x[i % n] += y; }); const l = Math.sqrt(x.reduce((s, y) => s + y * y, 0)) || 1; return x.map(y => y / l); };
+  const tokensOf = l => l.reduce((n, t) => n + Math.ceil(t.length / 4), 0);
+  const vectors = (texts, id, type, { dimensions, encoding_format } = {}) => texts.map(t => {
+    let v = Array.from(EMB.embed(t, id, /^query$/i.test(type || '') ? 'QUERY' : 'DOCUMENT')); if (dimensions) v = AIC.shorter(v, +dimensions);
+    return encoding_format === 'base64' ? btoa(String.fromCharCode(...new Uint8Array(new Float32Array(v).buffer))) : v;
+  });
+  const badDims = (id, d) => (d != null && !(+d >= 1 && +d <= EMB.dim(id)) ? `Invalid value for 'dimensions': ${d}. The model ${id} returns up to ${EMB.dim(id)} numbers.` : '');
+  AIC.embeddings = (body, rg) => {
+    const rid = guid(); const fail = (code, loc, message) => [code, { error: { request_id: rid, code, message, location: loc, intermediate_results: {} } }];
+    const mods = (body.config || {}).modules || {}; const mc = (mods.embeddings || {}).model || {}; if (!mc.name) return fail(400, 'Request Body', "'config.modules.embeddings.model.name' is a required property");
+    const m = [...MODELS, ...ALL_MODELS].find(x => x.id === mc.name || x.key === mc.name); if (!m || !m.caps.includes('Embedding')) return fail(400, 'Request Body', `Model ${mc.name} not supported.`);
+    const inp = [].concat((body.input || {}).text ?? []).map(String); if (!inp.length || inp.some(t => !t)) return fail(400, 'Request Body', "'input.text' must be a non-empty string or a list of them");
+    const no = badDims(m.id, (mc.params || {}).dimensions); if (no) return fail(400, 'LLM Module', no);
+    const mk = (mods.masking || {}).providers || (mods.masking || {}).masking_providers; const mask = mk && mk.length ? AIC.maskTexts(inp, mk[0]) : null; const sent = mask ? mask.texts : inp; const n = tokensOf(sent);
+    if (window.PR) PR.emit('embed', { rg, model: m.id, n: inp.length, orch: true, masked: !!mask, via: AIC._via || 'api' });
+    return [200, Object.assign({ request_id: rid }, mask ? { intermediate_results: { input_masking: { message: 'Embedding input is masked successfully.', data: { masked_input: J(sent), entities_masked: mask.hits } } } } : {},
+      { final_result: { object: 'list', data: vectors(sent, m.id, (body.input || {}).type, mc.params || {}).map((embedding, index) => ({ object: 'embedding', index, embedding })), model: m.id, usage: { prompt_tokens: n, total_tokens: n } } })];
   };
   // the content filters as the build functions of the SDK return them. The first argument can be the direction, 'input' or 'output'
   AIC.sdkFilters = (() => {

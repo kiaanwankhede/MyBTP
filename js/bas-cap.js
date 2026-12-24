@@ -343,38 +343,11 @@
   const ent = e => typeof e === 'string' ? { type: e } : e;
   // the template or the orchestration configuration of the Prompt Registry that a request names: scenario/name:version, or its ID
   const refIn = body => { const r = body.config_ref || ([].concat((body.config || {}).modules || []).map(x => ((x.prompt_templating || {}).prompt || {}).template_ref).find(Boolean)); return r ? r.id || `${r.scenario}/${r.name}:${r.version}` : ''; };
-  // one module set of the API from the camelCase configuration of the client; messages of the request follow the template
-  function modulesOf(c, messages) {
-    const pt = c.promptTemplating || (c.llm ? { model: { name: c.llm.model_name || c.llm.name, params: c.llm.model_params }, prompt: c.templating } : null);
-    if (!pt || !pt.model || !pt.model.name) throw sdkErr(400, '400 - The promptTemplating module needs a model: promptTemplating: { model: { name: "..." } }');
-    const pr = typeof pt.prompt === 'string' ? { template: [{ role: 'user', content: pt.prompt }] } : Array.isArray(pt.prompt) ? { template: pt.prompt } : Object.assign({}, pt.prompt || {});
-    if (!pr.template_ref) pr.template = [...(pr.template || []), ...messages];
-    const mods = { prompt_templating: { prompt: pr, model: Object.assign({ name: pt.model.name, version: pt.model.version || 'latest', params: pt.model.params || {} }, pt.model.drop_unsupported_params != null ? { drop_unsupported_params: pt.model.drop_unsupported_params } : {}) } };
-    if (c.masking) mods.masking = { providers: (c.masking.masking_providers || c.masking.providers || []).map(x => Object.assign({}, x, { entities: (x.entities || []).map(ent) })) };
-    ['filtering', 'grounding', 'translation'].forEach(k => { if (c[k]) mods[k] = c[k]; });
-    return mods;
-  }
   function sdk(srv) {
-    const llm = (model, msgs) => {
-      const sys = msgs.filter(m => m.role === 'system').map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n');
-      const user = msgs.filter(m => m.role === 'user').map(m => typeof m.content === 'string' ? m.content : (m.content || []).map(c => c.text || '').join(' ')).pop() || '';
-      const hist = msgs.slice(0, -1).filter(m => m.role !== 'system');
-      const rag = AIC.rag(user, sys); if (rag) return { text: rag, pt: Math.ceil((sys + user).length / 4), rt: Math.ceil(rag.length / 4) };
-      const r = (typeof FakeLLM !== 'undefined') ? FakeLLM.reply(user, { model, system: sys, history: hist }) : { text: 'OK', promptTokens: 10, responseTokens: 1 };
-      return { text: String(r.text || r), pt: r.promptTokens || Math.ceil((sys + user).length / 4), rt: r.responseTokens || Math.ceil(String(r.text || r).length / 4) };
-    };
     class OrchestrationClient {
       constructor(config, deploymentConfig, destination) { this.config = config; this.dep = deploymentConfig || {}; this.dest = destination; if (!config) throw new Error('Orchestration module configuration is required.'); }
-      // module sets (a list = fallbacks), or a reference to a saved orchestration configuration
-      body(request) {
-        const c = typeof this.config === 'string' ? JSON.parse(this.config) : this.config; const more = request.messages || [];
-        const isRef = !Array.isArray(c) && !c.promptTemplating && !c.llm && (c.id || (c.scenario && c.name && c.version)); const byRef = isRef || [].concat(c).some(x => (((x.promptTemplating || {}).prompt || {}).template_ref));
-        const rest = { placeholder_values: Object.assign({}, request.placeholderValues || request.inputParams || {}), messages_history: [...(request.messagesHistory || []), ...(byRef ? more : [])] };
-        if (isRef) return Object.assign({ config_ref: c.id ? { id: c.id } : { scenario: c.scenario, name: c.name, version: c.version } }, rest);
-        return Object.assign({ config: { modules: Array.isArray(c) ? c.map(x => modulesOf(x, more)) : modulesOf(c, more) } }, rest);
-      }
       async chatCompletion(request = {}) {
-        aiCtx(srv); const body = this.body(request); const rg = this.dep.resourceGroup || 'default'; const dep = orchDeployment(rg);
+        aiCtx(srv); const body = AIC.sdkBody(this.config, request); const rg = this.dep.resourceGroup || 'default'; const dep = orchDeployment(rg);
         const sets = body.config ? [].concat(body.config.modules) : []; const names = sets.map(x => x.prompt_templating.model.name);
         sets.forEach(x => { const g = x.grounding && x.grounding.config; const ph = (g || {}).placeholders || {}; if (g && (!(ph.input || []).length || !ph.output)) throw sdkErr(400, '400 - Grounding Module: placeholders.input and placeholders.output are required.');
           ((g || {}).filters || []).filter(f => f.data_repository_type !== 'help.sap.com').forEach(f => { f.data_repositories = (f.data_repositories || ['*']).map(id => { if (id === '*') return id; const r = (S.ai.repos || []).find(y => (y.rg || 'default') === rg && [y.id, y.name, y.tag, y.title].includes(id)); if (!r) throw sdkErr(400, `400 - Grounding Module: Data repository ${id} not found in resource group ${rg}.`); return r.id; }); }); });
@@ -386,39 +359,45 @@
         (srv.trace || { ai: [] }).ai.push({ k: 'orch', model: data.final_result.model, rg, on: Object.keys((sets[0] || {})).filter(x => x !== 'prompt_templating'), gr: inter.grounding && g ? { n: g.n, docs: g.docs } : null, user: (((inter.templating || []).filter(x => x.role === 'user').pop() || {}).content || '').slice(0, 500), sys: (((inter.templating || []).find(x => x.role === 'system') || {}).content || '').slice(0, 500), masked: String(((inter.input_masking || {}).data || {}).masked_template || '').slice(0, 1400), ref: refIn(body), use: (data.final_result || {}).usage });
         return AIC.sdkResponse(data);
       }
-      async stream(request) { return AIC.sdkStream(await this.chatCompletion(request)); }
+      async stream(request, signal) { return AIC.sdkStream(await this.chatCompletion(request), { signal }); }
     }
+    // the deployment of an OpenAI model that a client of @sap-ai-sdk/foundation-models finds in its resource group
+    const azure = (model, kind) => {
+      const m = typeof model === 'string' ? { modelName: model } : model || {}; const rg = m.resourceGroup || 'default'; const cfg = d => (S.ai.configs || []).find(c => c.id === d.config) || {};
+      const d = (S.ai && S.ai.deployments || []).find(x => x.status === 'RUNNING' && (x.rg || 'default') === rg && cfg(x).executable === 'azure-openai' && (m.deploymentId ? x.id === m.deploymentId : (cfg(x).params || {}).modelName === m.modelName));
+      if (!d) throw new Error(m.deploymentId ? `No deployment found with ID ${m.deploymentId} in resource group ${rg}.` : `No deployment matched the given criteria: ${JSON.stringify({ scenarioId: 'foundation-models', executableIds: ['azure-openai'], model: { name: m.modelName } })}. Make sure the deployment is successful and it is available in the "${rg}" resource group.`);
+      const name = cfg(d).params.modelName; modelOk(name, kind); return { id: d.id, name, rg };
+    };
+    // a request to that deployment, as programs send it: errors of the model keep their text
+    const send = (d, path, body) => {
+      srv.log(`[ai-sdk] POST https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2/inference/deployments/${d.id}/${path} (resource group ${d.rg}, model ${d.name})`);
+      const via = AIC._via; AIC._via = 'cap'; let st, data; try { [st, data] = AIC.core('POST', `/v2/inference/deployments/${d.id}/${path}`, d.rg, body); } finally { AIC._via = via; }
+      if (st !== 200) throw sdkErr(st, (data.error || {}).message || JSON.stringify(data), data); return data;
+    };
     class AzureOpenAiChatClient {
-      constructor(model, destination) { this.model = typeof model === 'string' ? model : model && (model.modelName || model.name); }
-      async run(req = {}) { aiCtx(srv); const m = modelOk(this.model, 'chat'); const no = ModelParams.error(m, req, true); if (no) throw sdkErr(400, no.message); const msgs = req.messages || []; const a = llm(this.model, msgs); const r = ModelParams.limit(m, req, a.text, JSON.stringify(msgs));
-        const data = { id: 'chatcmpl-' + uid(), object: 'chat.completion', model: this.model, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: r.cut ? 'length' : 'stop' }], usage: ModelParams.usage(a.pt, r.cut ? Math.round(r.text.length / 4) : a.rt, r.think) };
-        srv.log(`[ai-sdk] POST /v2/inference/deployments/<${this.model} deployment>/chat/completions`);
-        (srv.trace || { ai: [] }).ai.push({ k: 'chat', model: this.model, user: String((msgs.filter(m => m.role === 'user').pop() || {}).content || '').slice(0, 500) });
-        return { data, getContent: () => r.text, getFinishReason: () => data.choices[0].finish_reason, getTokenUsage: () => data.usage }; }
+      constructor(model, destination) { this.model = model; this.dest = destination; }
+      async run(req = {}) {
+        aiCtx(srv); const d = azure(this.model, 'chat'); const data = send(d, 'chat/completions', Object.assign({}, req, { stream: false }));
+        (srv.trace || { ai: [] }).ai.push({ k: 'chat', model: d.name, user: String(((req.messages || []).filter(m => m.role === 'user').pop() || {}).content || '').slice(0, 500) }); return AIC.sdkChat(data);
+      }
+      async stream(req, signal) { return AIC.sdkStream(await this.run(req), { signal }); }
     }
     class AzureOpenAiEmbeddingClient {
-      constructor(model) { this.model = typeof model === 'string' ? model : model && (model.modelName || model.name); }
-      async run(req = {}) { aiCtx(srv); modelOk(this.model, 'embed'); const inp = Array.isArray(req.input) ? req.input : [req.input];
-        const vecs = inp.map(t => Array.from(EMB.embed(String(t), this.model, 'DOCUMENT')));
-        srv.log(`[ai-sdk] POST /v2/inference/deployments/<${this.model} deployment>/embeddings (${inp.length} input(s), ${vecs[0].length} dimensions)`);
-        (srv.trace || { ai: [] }).ai.push({ k: 'embed', model: this.model, n: inp.length });
-        return { data: { data: vecs.map((e, i) => ({ index: i, embedding: e })) }, getEmbedding: (i = 0) => vecs[i], getEmbeddings: () => vecs }; }
+      constructor(model, destination) { this.model = model; this.dest = destination; }
+      async run(req = {}) {
+        aiCtx(srv); const d = azure(this.model, 'embed'); const data = send(d, 'embeddings', req); const vecs = data.data.map(x => x.embedding);
+        (srv.trace || { ai: [] }).ai.push({ k: 'embed', model: d.name, n: vecs.length }); return AIC.sdkVectors(data);
+      }
     }
     class OrchestrationEmbeddingClient {
       constructor(config, deploymentConfig) { if (!config || !config.embeddings || !config.embeddings.model || !config.embeddings.model.name) throw new Error('Orchestration embedding configuration is required: { embeddings: { model: { name } } }'); this.config = config; this.dep = deploymentConfig || {}; }
       async embed(request = {}) {
         aiCtx(srv); const rg = this.dep.resourceGroup || 'default'; const dep = orchDeployment(rg); const name = this.config.embeddings.model.name; modelOk(name, 'embed');
-        const inp = Array.isArray(request.input) ? request.input : [request.input]; if (!inp.length || inp.some(x => x === undefined || x === null || x === '')) throw sdkErr(400, '400 - Embeddings: input must be a non-empty string or array of strings.');
-        const ty = String(request.type || 'text').toLowerCase() === 'query' ? 'QUERY' : 'DOCUMENT';
-        const dims = this.config.embeddings.model.params && this.config.embeddings.model.params.dimensions;
-        // the masking module replaces personal data before the embedding model sees the texts
-        const mk = this.config.masking && (this.config.masking.masking_providers || this.config.masking.providers || [])[0]; const mask = mk ? AIC.maskTexts(inp, mk) : null; const sent = mask ? mask.texts : inp.map(String);
-        const vecs = sent.map(t => { let v = Array.from(EMB.embed(t, name, ty)); if (dims && dims < v.length) v = v.slice(0, dims); return v; });
-        const tokens = sent.reduce((n, t) => n + Math.ceil(t.length / 4), 0);
-        srv.log(`[ai-sdk] POST ${dep.url || 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2/inference/deployments/' + dep.id}/v2/embeddings (resource group ${rg}, model ${name}, ${inp.length} input(s), ${vecs[0].length} dimensions)`);
-        (srv.trace || { ai: [] }).ai.push({ k: 'embed', model: name, n: inp.length, type: ty, on: mask ? ['masking'] : [], text: sent[0].slice(0, 500) });
-        const data = { request_id: guid(), ...(mask ? { intermediate_results: { input_masking: { message: 'Embedding input is masked successfully.', data: { masked_input: JSON.stringify(sent), entities_masked: mask.hits } } } } : {}), final_result: { object: 'list', data: vecs.map((e, i) => ({ object: 'embedding', index: i, embedding: e })), model: name, usage: { prompt_tokens: tokens, total_tokens: tokens } } };
-        return { response: { status: 200, data }, getEmbeddings: () => data.final_result.data, getTokenUsage: () => data.final_result.usage, getIntermediateResults: () => data.intermediate_results };
+        const via = AIC._via; AIC._via = 'cap'; let st, data; try { [st, data] = AIC.embeddings(AIC.sdkEmbedBody(this.config, request), rg); } finally { AIC._via = via; }
+        if (st !== 200) throw sdkErr(st, `${data.error.code} - ${data.error.location}: ${data.error.message}`, data); const vecs = data.final_result.data; const mask = data.intermediate_results && JSON.parse(data.intermediate_results.input_masking.data.masked_input);
+        srv.log(`[ai-sdk] POST ${dep.url || 'https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com/v2/inference/deployments/' + dep.id}/v2/embeddings (resource group ${rg}, model ${name}, ${vecs.length} input(s), ${vecs[0].embedding.length} dimensions)`);
+        (srv.trace || { ai: [] }).ai.push({ k: 'embed', model: name, n: vecs.length, type: /^query$/i.test(request.type || '') ? 'QUERY' : 'DOCUMENT', on: mask ? ['masking'] : [], text: String((mask || [].concat(request.input))[0]).slice(0, 500) });
+        return AIC.sdkEmbeddings(data);
       }
     }
     const cfgOf = (a, b) => (typeof a === 'string' ? b : a) || {}; // the first argument can be the direction 'input' or 'output'

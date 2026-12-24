@@ -145,11 +145,9 @@
   }
 
   /* ---------- Gemini: embeddings ---------- */
-  // a shorter vector is the start of the long one, scaled to length 1 again
-  const shorter = (v, n) => { const x = v.slice(0, n); const l = Math.hypot(...x) || 1; return x.map(y => y / l); };
   function geminiEmbed(m, b, verb) {
     const no = message => [400, { error: { code: 400, message, status: 'INVALID_ARGUMENT' } }]; const max = EMB.dim(m.id);
-    const vec = (text, task, dim) => { const v = Array.from(EMB.embed(text, m.id, /QUERY/i.test(task || '') ? 'QUERY' : 'DOCUMENT')); return dim ? shorter(v, +dim) : v; }; const badDim = d => d != null && !(+d >= 1 && +d <= max);
+    const vec = (text, task, dim) => { const v = Array.from(EMB.embed(text, m.id, /QUERY/i.test(task || '') ? 'QUERY' : 'DOCUMENT')); return dim ? AIC.shorter(v, +dim) : v; }; const badDim = d => d != null && !(+d >= 1 && +d <= max);
     if (verb === 'predict') {
       const l = list(b.instances); const dim = field(b.parameters, 'outputDimensionality'); if (!l.length || l.some(x => !x || !x.content)) return no('Each instance needs a text in "content"'); if (badDim(dim)) return no(`outputDimensionality must be between 1 and ${max}`);
       return [200, { predictions: l.map(x => ({ embeddings: { statistics: { truncated: false, token_count: Math.max(1, Math.ceil(x.content.length / 4)) }, values: vec(x.content, field(x, 'taskType'), dim) } })) }];
@@ -163,7 +161,7 @@
   function titan(m, b) {
     const t = b.inputText; if (!t || typeof t !== 'string') return bad('Malformed input request: #: required key [inputText] not found, please reformat your input and try again.');
     let v = Array.from(EMB.embed(t, m.id, 'DOCUMENT')); const dim = b.dimensions || (b.embeddingConfig || {}).outputEmbeddingLength;
-    if (dim) { if (![256, 384, 512, 1024].includes(+dim)) return bad(`Malformed input request: #/dimensions: ${dim} is not a valid enum value, please reformat your input and try again.`); v = shorter(v, +dim); }
+    if (dim) { if (![256, 384, 512, 1024].includes(+dim)) return bad(`Malformed input request: #/dimensions: ${dim} is not a valid enum value, please reformat your input and try again.`); v = AIC.shorter(v, +dim); }
     return [200, { embedding: v, inputTextTokenCount: Math.max(1, Math.ceil(t.length / 4)) }];
   }
 

@@ -538,7 +538,7 @@ def _mybtp_body(code, data):
   }
   // a Deno cell: TypeScript through bas-js.js; console output becomes stream outputs
   async function runJsCell(sp, path, cell) {
-    const outs = []; const put = (name, text) => { const l = outs[outs.length - 1]; if (l && l.output_type === 'stream' && l.name === name) l.text += text + '\n'; else outs.push({ output_type: 'stream', name, text: text + '\n' }); };
+    const outs = []; const put = (name, s, part) => { const text = part ? s : s + '\n'; const l = outs[outs.length - 1]; if (l && l.output_type === 'stream' && l.name === name) l.text += text; else outs.push({ output_type: 'stream', name, text }); };
     const src = Array.isArray(cell.source) ? cell.source.join('') : String(cell.source || ''); const t0 = performance.now();
     let r; try { r = await BAS.jsKernel.run(sp, path, src, put); } catch (e) { r = { n: null, error: { ename: 'KernelError', evalue: e.message, traceback: [e.message] } }; }
     cell._ms = Math.round(performance.now() - t0);
