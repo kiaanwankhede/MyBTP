@@ -272,9 +272,10 @@ const HSQL = (() => {
       case 'cmp': { const c = cmpVals(ev(cx, e.l, env), ev(cx, e.r, env)); if (c === null) return null; return { '=': c === 0, '<>': c !== 0, '!=': c !== 0, '<': c < 0, '>': c > 0, '<=': c <= 0, '>=': c >= 0 }[e.op]; }
       case 'isnull': { const v = ev(cx, e.e, env); return e.neg ? v !== null && v !== undefined : v === null || v === undefined; }
       case 'like': { const v = ev(cx, e.l, env), p = ev(cx, e.r, env); if (v === null || p === null) return null; const re = new RegExp('^' + String(p).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.') + '$', 's'); return re.test(String(v)) !== e.neg; }
-      case 'between': { const v = ev(cx, e.e, env); const r = cmpVals(v, ev(cx, e.a, env)) >= 0 && cmpVals(v, ev(cx, e.b, env)) <= 0; return r !== e.neg; }
-      case 'in': { const v = ev(cx, e.e, env); const r = e.list.some(x => cmpVals(v, ev(cx, x, env)) === 0); return r !== e.neg; }
-      case 'insub': { const v = ev(cx, e.e, env); const rs = runQuery(cx, e.q, env); const r = rs.rows.some(x => cmpVals(v, x[0]) === 0); return r !== e.neg; }
+      // an empty value makes the answer unknown: x NOT IN (1, NULL) gives no row
+      case 'between': { const v = ev(cx, e.e, env), lo = cmpVals(v, ev(cx, e.a, env)), hi = cmpVals(v, ev(cx, e.b, env)); if ((lo !== null && lo < 0) || (hi !== null && hi > 0)) return e.neg; return lo === null || hi === null ? null : !e.neg; }
+      case 'in': { const v = ev(cx, e.e, env); let open = false; for (const x of e.list) { const c = cmpVals(v, ev(cx, x, env)); if (c === 0) return !e.neg; if (c === null) open = true; } return open ? null : e.neg; }
+      case 'insub': { const v = ev(cx, e.e, env); const l = runQuery(cx, e.q, env).rows.map(x => cmpVals(v, x[0])); if (l.includes(0)) return !e.neg; return l.includes(null) ? null : e.neg; }
       case 'exists': return runQuery(cx, e.q, env).rows.length > 0;
       case 'sub': { const rs = runQuery(cx, e.q, env); if (rs.rows.length > 1) E(305, 'single-row query returns more than one row'); return rs.rows.length ? rs.rows[0][0] : null; }
       case 'case': { const b = e.base ? ev(cx, e.base, env) : undefined; for (const [w, t] of e.whens) { const wv = ev(cx, w, env); if (e.base ? cmpVals(b, wv) === 0 : truthy(wv)) return ev(cx, t, env); } return e.el ? ev(cx, e.el, env) : null; }

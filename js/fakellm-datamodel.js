@@ -146,6 +146,8 @@
   const LIKE = [[/^department$/, ['Sales', 'IT', 'Finance', 'HR', 'Logistics']], [/^(?:interviewer|partner|assignee)$/, ['Jonas Weber', 'Mei Tanaka', 'Lara Brandt']], [/^specialty$/, ['Cardiology', 'Pediatrics', 'Surgery', 'Radiology', 'Dermatology']], [/^medicine$/, ['Ibuprofen 400', 'Vitamin D', 'Nasal spray', 'Cough syrup', 'Eye drops']], [/^dosage$/, ['1 tablet after meals', '1 drop a day', 'twice a day']], [/^material$/, ['Copy paper A4', 'Printer ink', 'Envelopes', 'Coffee beans', 'Hand soap']], [/^industry$/, ['Paper', 'Retail', 'Tools']], [/^brand$/, ['Volkswagen', 'Tata', 'Toyota', 'Renault', 'Hyundai']], [/^model$/, ['Golf', 'Nexon', 'Corolla', 'Kangoo', 'Kona']], [/^category$/, ['Hardware', 'Software', 'Service']], [/^unit$/, ['piece', 'box', 'kg']], [/^destination$/, ['Berlin', 'Mumbai', 'Lyon', 'Vienna', 'Singapore']], [/^purpose$/, ['Customer visit', 'Training', 'Trade fair', 'Audit', 'Team meeting']], [/^currency$/, ['EUR', 'INR', 'EUR']], [/^language$/, ['en', 'de', 'en']], [/^(?:costCenter)$/, ['4711', '4712', '4713', '4714', '4715']], [/^plate$/, ['HH-AB 120', 'MH 12 AB 1234', 'M-XY 77', 'W-4711 K', 'D-NK 305']], [/^(?:description|reason|note|notes|comment|text|answer)$/, ['First entry', 'Needs a check', 'Everything is fine']], [/^room$/, ['A1', 'B4', 'A2']]];
   // numbers that belong to one row only
   const COUNTED = [[/^isbn$/, i => `97800000000${10 * (i + 1) + [1, 8, 5, 2, 9, 6, 3, 0, 7, 4][i % 10]}`], [/^iban$/, i => (i % 5 === 2 ? `AT0010020030000000${String(i + 1).padStart(2, '0')}` : `DE001002003000000000${String(i + 1).padStart(2, '0')}`)], [/^number$/, i => String(101 + i % 2 + 100 * Math.floor(i / 2))], [/phone$/i, i => `${['+49 40', '+91 20', '+43 1', '+353 1', '+81 6'][i % 5]} 55501${10 + i}`], [/Number$/, i => `X-${1001 + i}`], [/Url$/i, i => `https://example.com/files/${i + 1}`]];
+  // the sample values of a field, for questions that name one: "Who drove the Golf?", "doctors in Cardiology"
+  const known = (x, f) => (f.to || f.kids || f.list || !/^(?:brand|model|plate|specialty|medicine|material|destination|purpose|industry|category)$/.test(f.n) ? [] : TOLD[`${x.e}.${f.n}`] || (LIKE.find(([re]) => re.test(f.n)) || ['', []])[1]);
   const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   // five people, then the same first names with other last names
   const person = i => { const [a] = PEOPLE[i % 5].split(' '), [, b] = PEOPLE[(i + Math.floor(i / 5)) % 5].split(' '); return `${a} ${b}`; };
@@ -245,7 +247,7 @@
   const HEAD = /^(?:(?:One entity|(?:Two|Three|Four|Five|Six|\d+) entities) for|The tables for|The diagram for|The service for|Sample data for)(?: an?)? \*\*(.+?)\*\*/;
 
   const core = F.coreAsk; F.coreAsk = raw => F.dataModel(raw) || core(raw);
-  F.dm = { AREAS, HEAD, request, answer, build, only, field, fresh, typed, cds, sql, er, abapTables, service, inserts, csv, called, nsOf, words, one, cap, and, upper, columns, sqlType, start, code, samples: CALLED };
+  F.dm = { AREAS, HEAD, request, answer, build, only, field, fresh, typed, cds, sql, er, abapTables, service, inserts, csv, called, nsOf, words, one, cap, and, upper, columns, sqlType, start, code, samples: CALLED, known };
   // for the checks: every area in every form
   F.modelAreas = AREAS.map(a => ({ name: a.name, cds: cds(build(a.has), nsOf(a)), sql: `${sql(build(a.has))}\n\n${inserts(build(a.has), 3)}`, er: er(build(a.has)), csv: Object.fromEntries(csv(build(a.has), nsOf(a), 3)), service: service(build(a.has), nsOf(a)) }));
 })();
