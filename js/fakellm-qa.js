@@ -476,7 +476,7 @@
   const ODD_ONE = /^(?:Hello! How can I help you today|## \d+-day itinerary)/; const content = m => String((m && (m.content || m.text)) || '');
   const baseFollow = F.followUp;
   F.followUp = (raw, opt = {}) => {
-    const sys = String(opt.system || ''); if (!opt.follow && !opt.grounded && !F.scopeOf(sys)) { const own = (!/json/i.test(sys) && (F.tableWork(raw) || (F.textJob ? F.textJob(raw) : '') || F.puzzle(raw))) || F.textAsk(raw, sys) || (F.chatJob ? F.chatJob(raw, messages(opt)) : '') || F.chatTable(raw, messages(opt)) || F.chatDoubt(raw, messages(opt)) || F.chatPuzzle(raw, messages(opt)) || F.chatAsk(raw, messages(opt)) || F.chatText(raw, messages(opt), opt); if (own) return own; }
+    const sys = String(opt.system || ''); if (!opt.follow && !opt.grounded && !F.scopeOf(sys)) { const own = (!/json/i.test(sys) && (F.tableWork(raw) || (F.textJob ? F.textJob(raw) : '') || F.puzzle(raw))) || F.textAsk(raw, sys) || (F.codeAsk ? F.codeAsk(raw, messages(opt)) : '') || (F.chatJob ? F.chatJob(raw, messages(opt)) : '') || F.chatTable(raw, messages(opt)) || F.chatDoubt(raw, messages(opt)) || F.chatPuzzle(raw, messages(opt)) || F.chatAsk(raw, messages(opt)) || F.chatText(raw, messages(opt), opt); if (own) return own; }
     return baseFollow ? baseFollow(raw, opt) : '';
   };
   // "If the text does not contain the answer, reply "Unsure about answer"."

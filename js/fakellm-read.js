@@ -259,6 +259,6 @@
     if (f.kind === 'abap' && /\btests?\b/i.test(ins)) return `I can only write the frame, because this program has no method that gives a result back. First move the work into a class with a method, then test the method:\n\n${fence('abap', F.ABAPS.find(e => /unit test/i.test(e[1]))[2].trim())}\n\nReading the database and writing the list stay outside of the method; then the test needs no data in the system.`;
     if (f.kind === 'abap' && MOD.test(ins)) return F.abapModern(f.code) || 'This code already uses the modern syntax, as far as my rules see it: declarations in place, `@` in the queries, no `CONCATENATE` or `MOVE`.\n\nFor ABAP Cloud, check with the ABAP Test Cockpit whether all objects are released.'; if (f.kind === 'abap' && REV.test(ins) && !/\bexplain\b/i.test(ins)) return F.abapReview(f.code); if (EXPL.test(ins) || /\bthis (?:file|code|program|command)\b/i.test(ins)) return REV.test(ins) && !EXPL.test(ins) ? '' : F.explainFile(f); return '';
   };
-  Object.assign(F, { PACKS, cronText, excelText, curlText, CRONRE: CRON });
+  Object.assign(F, { PACKS, cronText, excelText, curlText, CRONRE: CRON, statements, selectOf, isAbap });
   const base = F.codeTask; F.codeTask = raw => F.readTask(raw) || base(raw);
 })();
