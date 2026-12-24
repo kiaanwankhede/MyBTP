@@ -316,8 +316,9 @@ const HSQL = (() => {
     const sents = ctx.split(/(?<=[.!?])\s+/).filter(x => x.length > 3);
     const sc = sents.map((x, k) => ({ x, k, n: (typeof EMB !== 'undefined' ? EMB.tokens(x) : x.toLowerCase().split(/\W+/)).filter(t => qt.has(t)).length })).filter(o => o.n > 0).sort((a, b) => b.n - a.n || a.k - b.k);
     if (!sc.length) return 'The given context does not contain information about this question, so I cannot answer it.';
+    const best = sc.filter(o => o.n >= sc[0].n / 2); // a sentence with only one word in common is no answer next to one with three
     const want = (/(\w+)\s+sentences?/i.exec(prompt) || [])[1]; const n = { one: 1, two: 2, three: 3, '1': 1, '2': 2, '3': 3 }[String(want || '').toLowerCase()] || 2;
-    return sc.slice(0, n).sort((a, b) => a.k - b.k).map(o => o.x).join(' ');
+    return best.slice(0, n).sort((a, b) => a.k - b.k).map(o => o.x).join(' ');
   }
   function remote(cx, name, kind, model) {
     const rs = cx.db.rs[String(name || '').toUpperCase()] || cx.db.rs[name];

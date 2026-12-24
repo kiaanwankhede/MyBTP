@@ -109,7 +109,7 @@
     const choice = body.tool_choice; const all = body.tools || []; const named = choice && (choice.function || {}).name; const one = named && all.find(t => (t.function || {}).name === named); // tool_choice: auto, none, required or one function
     if (named && !one) return [400, { error: { message: `Invalid value for 'tool_choice': the function '${named}' is not in 'tools'.`, type: 'invalid_request_error', param: 'tool_choice', code: null } }];
     if (choice === 'required' && !all.length) return [400, { error: { message: "Invalid value for 'tool_choice': 'tool_choice' is only allowed when 'tools' are specified.", type: 'invalid_request_error', param: 'tool_choice', code: null } }];
-    const tools = choice === 'none' ? [] : one ? [one] : all; const plan = tools.length ? FakeLLM.agent.turn(msgs.map(m => Object.assign({}, m, { content: ctext(m) })), tools) : null; // tools of a data service: planned over several turns
+    const tools = choice === 'none' ? [] : one ? [one] : all; const plan = tools.length ? FakeLLM.agent.turn(msgs.map(m => Object.assign({}, m, { content: ctext(m) })), tools, { parallel: body.parallel_tool_calls }) : null; // tools of a data service: planned over several turns
     if (plan && (plan.calls || !(one || choice === 'required') || last.role !== 'user')) { message = Object.assign({ role: 'assistant', content: plan.calls ? null : plan.text }, plan.calls ? { tool_calls: plan.calls } : {}); if (plan.calls) finish = 'tool_calls'; }
     if (!message && tools.length && last.role === 'user' && FakeLLM.toolCalls) { const calls = FakeLLM.toolCalls(userQ, tools); if (calls) { message = { role: 'assistant', content: null, tool_calls: calls }; finish = 'tool_calls'; } }
     if (!message && (one || choice === 'required') && last.role === 'user') { const f = (one || tools[0]).function; message = { role: 'assistant', content: null, tool_calls: [{ id: `call_${uid()}${uid()}`.slice(0, 29), type: 'function', function: { name: f.name, arguments: J(FakeLLM.fromSchema(f.parameters || { type: 'object', properties: {} }, userQ, sys)) } }] }; finish = 'tool_calls'; }
@@ -126,7 +126,7 @@
     // pictures, sound and video of the last question; a follow-up question is about the ones that came before
     const seenIn = m => (FakeLLM.mediaParts ? FakeLLM.mediaParts(m.content) : []); const asks = msgs.filter(m => m.role === 'user'); const media = asks.length ? (l => (l.length ? l : asks.flatMap(seenIn)))(seenIn(asks[asks.length - 1])) : [];
     const seen = !message && media.length ? FakeLLM.media(media, userQ, mname) : ''; if (seen) message = { role: 'assistant', content: seen };
-    if (!message) { const rg0 = AIC.rag(userQ, sys); if (rg0) message = { role: 'assistant', content: rg0 }; }
+    if (!message) { const rg0 = AIC.rag(userQ, sys, msgs.slice(0, -1)); if (rg0) message = { role: 'assistant', content: rg0 }; }
     if (!message) message = { role: 'assistant', content: FakeLLM.reply(userQ, { model: mname, system: sys, history: msgs.slice(0, -1).filter(m => m.role !== 'system') }).text };
     if (message.content) message.content = AIC.asJson(body.response_format, message.content, last.role === 'tool' ? message.content : seen ? `${seen}\n${userQ}` : userQ, sys);
     if (message.content && body.stop) message.content = AIC.stopAt(message.content, body.stop).text;
@@ -693,15 +693,19 @@
     if ((m = /(?:user\s*)?(?:question|query|request)\s*:\s*([\s\S]*?)\s*context\s*:\s*([\s\S]*)$/i.exec(u))) return { ctx: m[2], q: m[1] };
     // in the system message: tags, a label in front of the text, or a sentence that ends with "… context:" above it
     if ((m = tag(s, CT)) || (m = /(?:^|\n)[^\n:]{0,30}\b(?:context|excerpts|passages|chunks)\b[^\n:]{0,20}:\s*([\s\S]*)$/i.exec(s)) || (m = /\b(?:context|excerpts|passages|chunks)\b[^\n:]{0,30}:[ \t]*\n([\s\S]*)$/i.exec(s))) return { ctx: m[2] !== undefined ? m[2] : m[1], q: u.replace(new RegExp(`^\\s*(?:user\\s*)?${QT}\\s*:`, 'i'), '').trim() };
+    // "Use the following pieces of retrieved context to answer the question. …", an empty line, and then the texts without a label
+    if ((m = /^[^\n]*\b(?:use|using|based on|given|with|from)\b[^\n]{0,80}\b(?:context|documents|passages|excerpts|information)\b[^\n]*(?:\n[ \t]*\S[^\n]*)*\n[ \t]*\n([\s\S]{20,})$/i.exec(s))) return { ctx: m[1], q: u.trim() };
     return null;
   };
   const DONT = "I don't know. The documents I was given don't contain information about this."; const honestIn = t => /don.?t know|do not know|cannot answer|can.?t answer|not (?:in|part of) the/i.test(t);
   // a question about a price can only be answered from a text that has one
   const noPrice = (q, ctx) => /\b(?:costs?|prices?|expensive)\b/i.test(q) && !/\b(?:costs?|prices?|EUR|USD|INR|GBP|euros?|dollars?)\b|[€$₹£]/i.test(ctx);
-  AIC.rag = (user, sys) => FakeLLM.closed(ragText(user, sys), sys);
-  const ragText = (user, sys) => {
+  // hist = the messages before this one: "And when does it close?" is completed first; thanks and greetings need no context
+  AIC.rag = (user, sys, hist) => FakeLLM.closed(ragText(user, sys, hist), sys);
+  const ragText = (user, sys, hist) => {
     if (typeof HSQL_ragAnswer === 'undefined' || !HSQL_ragAnswer) return null;
-    const pt = AIC.ragParts(user, sys); if (!pt || !pt.q) return null; const honest = honestIn(`${sys || ''}\n${user || ''}`);
+    const pt = AIC.ragParts(user, sys); if (!pt || !pt.q) return null; const honest = honestIn(`${sys || ''}\n${user || ''}`); if (FakeLLM.smallTalk && FakeLLM.smallTalk(pt.q)) return null;
+    if ((hist || []).length && FakeLLM.standalone) pt.q = FakeLLM.standalone(pt.q.trim().split('\n')[0], hist);
     let ctx = pt.ctx.trim(); if (!ctx || noPrice(pt.q, ctx)) return honest ? DONT : ctx ? 'The given context does not contain information about this question, so I cannot answer it.' : null;
     // ' '.join(str(rows)) in SAP's HANA tutorial spaces out every character: join them again
     const tk = ctx.split(/\s+/); if (tk.length > 20 && tk.filter(t => t.length === 1).length > tk.length * .9) ctx = ctx.split(/ {3}/).map(w => w.replace(/ /g, '')).join(' ');
@@ -905,7 +909,7 @@
       else if (n.g && chunks.length && o.vars(J(n.tmpl)).includes(n.g.output)) { const c = chunks[0]; text = `According to the provided context, ${c.text.replace(/^Section [\d.]+(?: [A-Za-z ]+)?:\s*/, '')}${AIC.groundCite(c, n.g.meta, J(n.tmpl))}${chunks.length > 1 ? `\n\nRelated: ${chunks[1].text}${AIC.groundCite(chunks[1], n.g.meta, J(n.tmpl))}` : ''}`; }
       else if (n.g && !chunks.length) text = honestIn(J(n.tmpl)) ? DONT : 'The provided context does not contain information about this request.';
       else if (omedia.length && FakeLLM.media(omedia, prompt, n.model)) text = FakeLLM.media(omedia, prompt, n.model);
-      else text = AIC.rag(prompt, sys) || FakeLLM.reply(prompt, { model: (mod || {}).key || n.model, system: sys, history, fmt: !!AIC._quiet, files: closed.length ? closed : undefined }).text;
+      else text = AIC.rag(prompt, sys, history) || FakeLLM.reply(prompt, { model: (mod || {}).key || n.model, system: sys, history, fmt: !!AIC._quiet, files: closed.length ? closed : undefined }).text;
     }
     const asked = msgs.map(m => m.content).join('\n'); let finish = calls ? 'tool_calls' : 'stop'; let think = calls ? ModelParams.tokens(mdl, n.params, asked) : 0;
     if (!calls) { const r = ModelParams.limit(mdl, n.params, text, asked); text = r.text; think = r.think; if (r.cut) finish = 'length'; }

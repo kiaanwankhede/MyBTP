@@ -224,7 +224,7 @@
       if (rf && rf.type === 'json_schema' && FakeLLM.fromSchema) content = J(bySchema((rf.json_schema || {}).schema, q, sys));
       else if (asked) content = J(asked);
       else if (imgs.length && FakeLLM.mediaParts && FakeLLM.media) { const mp = FakeLLM.mediaParts(lastU.content); content = (mp.length && FakeLLM.media(mp, q, b.model)) || FakeLLM.reply(q, { model: b.model, system: sys }).text; }
-      else content = (AIC.rag && AIC.rag(q, sys)) || FakeLLM.reply(q, { model: b.model, system: sys, history: hist }).text;
+      else content = (AIC.rag && AIC.rag(q, sys, hist)) || FakeLLM.reply(q, { model: b.model, system: sys, history: hist }).text;
       const r = ModelParams.limit(mdl, o.body, content, msgs.map(text).join('\n'));
       const usage = ModelParams.usage(Math.max(1, Math.round(J(msgs).length / 4)), Math.round(r.text.length / 4), r.think);
       out.push({ custom_id: o.custom_id, response: { status_code: 200, body: { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: `${mdl.id}-${mdl.version}`, choices: [{ index: 0, message: { role: 'assistant', content: r.text }, finish_reason: r.cut ? 'length' : 'stop' }], usage } }, error: null }); });

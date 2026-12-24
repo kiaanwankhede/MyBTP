@@ -153,6 +153,59 @@ New York ~ New York ~ New York ~ Nueva York ~ न्यूयॉर्क ~ New 
     thanks: ['Gern geschehen!', 'Avec plaisir !', '¡De nada!', 'आपका स्वागत है!', 'Prego!', 'どういたしまして！'],
     note: ['Dieses Übungsmodell kennt nur einige Sätze auf Deutsch. Hier ist die Antwort auf Englisch:', "Ce modèle d'entraînement ne connaît que quelques phrases en français. Voici la réponse en anglais :", 'Este modelo de práctica solo conoce algunas frases en español. Aquí está la respuesta en inglés:', 'यह अभ्यास मॉडल हिंदी के केवल कुछ वाक्य जानता है। उत्तर अंग्रेज़ी में यह है:', 'Questo modello di esercitazione conosce solo alcune frasi in italiano. Ecco la risposta in inglese:', 'この練習用モデルが知っている日本語の文は少しだけです。英語の答えは次のとおりです。']
   };
+  // single words: German, French, Spanish, Hindi, Italian, Japanese (F.wordAsk, F.byExample)
+  const MORE = `cheese|Käse|Fromage|Queso|पनीर|Formaggio|チーズ
+bread|Brot|Pain|Pan|ब्रेड|Pane|パン
+milk|Milch|Lait|Leche|दूध|Latte|牛乳
+coffee|Kaffee|Café|Café|कॉफ़ी|Caffè|コーヒー
+tea|Tee|Thé|Té|चाय|Tè|お茶
+fish|Fisch|Poisson|Pescado|मछली|Pesce|魚
+meat|Fleisch|Viande|Carne|मांस|Carne|肉
+egg|Ei|Œuf|Huevo|अंडा|Uovo|卵
+sugar|Zucker|Sucre|Azúcar|चीनी|Zucchero|砂糖
+salt|Salz|Sel|Sal|नमक|Sale|塩
+sun|Sonne|Soleil|Sol|सूरज|Sole|太陽
+moon|Mond|Lune|Luna|चाँद|Luna|月
+rain|Regen|Pluie|Lluvia|बारिश|Pioggia|雨
+snow|Schnee|Neige|Nieve|बर्फ़|Neve|雪
+tree|Baum|Arbre|Árbol|पेड़|Albero|木
+flower|Blume|Fleur|Flor|फूल|Fiore|花
+sea|Meer|Mer|Mar|समुद्र|Mare|海
+mountain|Berg|Montagne|Montaña|पहाड़|Montagna|山
+city|Stadt|Ville|Ciudad|शहर|Città|都市
+street|Straße|Rue|Calle|सड़क|Strada|通り
+school|Schule|École|Escuela|स्कूल|Scuola|学校
+train|Zug|Train|Tren|ट्रेन|Treno|電車
+door|Tür|Porte|Puerta|दरवाज़ा|Porta|ドア
+table|Tisch|Table|Mesa|मेज़|Tavolo|テーブル
+chair|Stuhl|Chaise|Silla|कुर्सी|Sedia|椅子
+bird|Vogel|Oiseau|Pájaro|पक्षी|Uccello|鳥
+horse|Pferd|Cheval|Caballo|घोड़ा|Cavallo|馬
+child|Kind|Enfant|Niño|बच्चा|Bambino|子供
+woman|Frau|Femme|Mujer|औरत|Donna|女性
+man|Mann|Homme|Hombre|आदमी|Uomo|男性
+mother|Mutter|Mère|Madre|माँ|Madre|母
+father|Vater|Père|Padre|पिता|Padre|父
+heart|Herz|Cœur|Corazón|दिल|Cuore|心
+love|Liebe|Amour|Amor|प्यार|Amore|愛
+time|Zeit|Temps|Tiempo|समय|Tempo|時間
+day|Tag|Jour|Día|दिन|Giorno|日
+night|Nacht|Nuit|Noche|रात|Notte|夜
+work|Arbeit|Travail|Trabajo|काम|Lavoro|仕事
+money|Geld|Argent|Dinero|पैसा|Denaro|お金
+computer|Computer|Ordinateur|Computadora|कंप्यूटर|Computer|コンピューター
+red|Rot|Rouge|Rojo|लाल|Rosso|赤
+blue|Blau|Bleu|Azul|नीला|Blu|青
+green|Grün|Vert|Verde|हरा|Verde|緑
+yes|Ja|Oui|Sí|हाँ|Sì|はい
+no|Nein|Non|No|नहीं|No|いいえ
+please|Bitte|S'il vous plaît|Por favor|कृपया|Per favore|お願いします
+sorry|Entschuldigung|Désolé|Perdón|माफ़ कीजिए|Scusa|ごめんなさい
+sea otter|Seeotter|Loutre de mer|Nutria marina|समुद्री ऊदबिलाव|Lontra marina|ラッコ
+peppermint|Pfefferminze|Menthe poivrée|Menta|पुदीना|Menta piperita|ペパーミント
+hi|Hallo|Salut|Hola|नमस्ते|Ciao|やあ
+hello world|Hallo Welt|Bonjour le monde|Hola mundo|नमस्ते दुनिया|Ciao mondo|こんにちは世界`;
+  MORE.split('\n').forEach(l => { const [k, ...v] = l.split('|'); if (!F.WORDS[k]) F.WORDS[k] = v; });
   F.inLang = (text, name, prompt) => {
     const code = F.LANG2[String(name || '').toLowerCase()], i = L6.indexOf(code); const t = String(text || ''), q = String(prompt || '').trim().toLowerCase().replace(/[?.!\s]+$/, '').replace(/,/g, ''); if (/^english$/i.test(name || '')) return t;
     if (i < 0) return `*This practice model knows no ${name}, so here is the answer in English:*\n\n${t}`;
