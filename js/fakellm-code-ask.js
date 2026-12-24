@@ -61,7 +61,11 @@
     ['packs', is('(?:which|what) (?:[\\w-]+ )?(?:packages?|librar(?:y|ies)|modules?|dependenc(?:y|ies)|imports?) (?:(?:does|do|are|is|must|should|need)\\b.*|used .*)|what (?:do i|must i|should i|do i have to|do i need to) (?:have to |need to )?install(?: .{0,30})?|what do i need (?:to run IT|for IT)')],
     ['out', is('what (?:does|will|would) IT (?:write|print|output|return|show|display|give|give me|give back|deliver|produce)(?: .{0,20})?|what (?:is|will be) the (?:output|result)(?: of IT)?|what comes out(?: .{0,20})?|which (?:columns?|fields?) (?:does|do|will) IT (?:return|show|have|deliver|read|give)|how does the (?:output|result) look(?: like)?')],
   ];
-  const kindOf = q => (ASK.find(([, re]) => re.test(q)) || [])[0] || '';
+  // "How long does it take to create a subaccount?": here "it" is not the code
+  const aside = q => !!F.dummyIt && F.dummyIt.test(q) && !/\bto \w+ (?:the|this|my) (?:program|code|query|script|report|statement|function|class)\b/.test(q);
+  const kindOf = q => (aside(q) ? '' : (ASK.find(([, re]) => re.test(q)) || [])[0] || '');
+  // "my app" is something else than the code of the chat, "my query" means it only after a query
+  const mine = (q, lang) => { const m = /\bmy (?:(?:abap|sql|python|cap|java ?script|whole) )?(program|code|query|script|report|class|method|select|statement|function|snippet|example|sample|app|sql|service)\b/.exec(q); return !m || /^(?:program|code|script|snippet|example|sample)$/.test(m[1]) || (lang === 'sql' ? /^(?:query|sql|select|statement)$/ : lang === 'abap' ? /^(?:report|class|method|select|statement|function)$/ : /^(?:class|method|function)$/).test(m[1]); };
 
   const tables = c => {
     if (c.lang === 'sql') { const s = sqlOf(c.code); const w = uniq(s.writes.map(x => x[1])); if (!s.reads.length) return w.length ? `It reads no table. It works on ${and(w.map(tick))}.` : 'There is no table in this query.'; return `It reads ${many(s.reads.length, 'table')}:\n\n${s.reads.map(r => `- ${tick(r.n)}${r.a && r.a.toUpperCase() !== r.n.toUpperCase() ? `, short ${tick(r.a)}` : ''}${r.on ? `, joined where ${tick(cut(r.on, 90))}` : ''}`).join('\n')}${w.length ? `\n\nIt writes to ${and(w.map(tick))}.` : ''}`; }
@@ -150,11 +154,13 @@
     }
     return `${own}\n\n${l.map(x => `- ${x}`).join('\n')}`;
   };
-  const ANSWER = { tables, writes, rows, only, safe, fast, cloud, vars, change, packs, out };
+  // "Is it fast?", "Is it slow?", "Why is it slow?" and "How long does it take?" need another beginning
+  const speed = (c, q) => { const how = /^how\b/.test(q), why = /^why\b/.test(q), slow = /^(?:is|will|would|does)\b.*\b(?:slow|expensive)\b/.test(q); const r = fast(c); return !how && !why && !slow ? r : r.replace(/^As far as my rules see it, yes(?=[:.])/, slow ? 'As far as my rules see it, no' : `${how ? 'I cannot run it, so I do not know the seconds. My rules' : 'My rules'} see nothing slow in it`).replace(/^With many rows, no([.:]) (\w)/, (x, d, a) => (slow ? `With many rows, yes${d} ${a}` : how ? `That depends on the number of rows${d} ${a}` : a.toUpperCase())); };
+  const ANSWER = { tables, writes, rows, only, safe, fast: speed, cloud, vars, change, packs, out };
   const norm = s => String(s || '').toLowerCase().replace(/[’']s\b/g, "'s").replace(/\s+/g, ' ').trim().replace(/[\s?.!:]+$/, '').replace(/^(?:(?:and|ok|okay|so|now|please|but|then|great|thanks)[\s,]+)+/, '').replace(/[\s,]+please$/, '');
   F.codeAsk = (raw, msgs) => {
     const t = String(raw || ''); if (t.length > 9000) return ''; const own = /\n/.test(t) ? codeOf(t) : null; if (own) { const k = norm(own.q).length < 200 && kindOf(norm(own.q)); return k ? ANSWER[k](own, norm(own.q)) : ''; }
-    const q = norm(t); if (!q || q.length > 160 || /\n/.test(t.trim())) return ''; const k = kindOf(q); if (!k) return ''; const c = newest(msgs || []); if (!c || (c.other && !/\b(?:program|code|query|script|report|class|select|statement)\b/.test(q))) return ''; return ANSWER[k](c, q);
+    const q = norm(t); if (!q || q.length > 160 || /\n/.test(t.trim())) return ''; const k = kindOf(q); if (!k) return ''; const c = newest(msgs || []); if (!c || (c.other && !/\b(?:program|code|query|script|report|class|select|statement)\b/.test(q)) || !mine(q, c.lang)) return ''; return ANSWER[k](c, q);
   };
   F.codeAside = (msgs, i) => { const q = msgs[i - 1], a = msgs[i]; if (!q || !a || q.role !== 'user' || a.role !== 'assistant') return false; const t = String(q.content || '').trim(); return !/\n/.test(t) && !!kindOf(norm(t)) && F.codeAsk(t, msgs.slice(0, i - 1)) === String(a.content || ''); };
   const talk = F.chatTask; F.chatTask = (text, opt) => F.codeAsk(text, []) || talk(text, opt);

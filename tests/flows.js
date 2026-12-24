@@ -2413,7 +2413,7 @@ test('practice model: lists with a number, fewer entries, another day and anothe
   await chat([['Give me 7 ideas for a team event', /\n7\. /], ['| Product | Price | Stock |\n|---|---|---|\n| Drill | 89.90 | 12 |\n| Lamp | 39.00 | 0 |', /^I have read the table: 2 rows/], ['Which product is out of stock?', /Lamp/]]);
 });
 test('practice model: a new question in the middle of a chat gets the same answer as alone', async (h, p) => {
-  const { ask } = await askKit(h, p);
+  const { ask, chat } = await askKit(h, p);
   const T1 = 'City | Orders | Revenue\nPune | 310 | 41000\nBerlin | 120 | 52000\nMumbai | 280 | 39000'; const T2 = 'Lara Lind is away from 3 August until 14 August. Jonas Weber answers her mails. The report is due on Friday.';
   const rows = [
     ['What is CAP?', ['Who won the football World Cup in 2022?', 'What is open source?', 'What does the status PENDING mean?', 'Write a mail to my team that the system is down', 'What does Joule cost?', 'What is ALV?']],
@@ -2422,9 +2422,16 @@ test('practice model: a new question in the middle of a chat gets the same answe
     ['What is SAP BTP?', ['What is a number range?', 'What is a requirement?', 'What time is it?', 'Is this chat private?', 'What is an agenda?']],
     [`${T2}\n\nSummarize this.`, ['What is a cost center?', 'What is a template?', 'SQL query for all customers without an order', 'How do I cook rice?', 'What are the most useful cds commands?', 'Explain pagination', 'Sort a list in Python', 'Where is SAP located?']],
     [`${T1}\n\nWhich city has the most orders?`, ['Which model should I use?', 'What is a design pattern?', 'Top 5 customers by revenue', 'List 3 customers with name and city as JSON', 'Turn these notes into a paragraph: call Anna, book a room, send the invitation', 'Write an ABAP report that lists all materials', 'Mermaid diagram for RAG', 'Sort these words alphabetically: pear, apple, banana']],
+    ['Write a Python function that calculates the average of a list', ['How long does it take to create a subaccount?', 'How long does it take to learn RAP?', 'Why is my app slow?', 'Why is my query slow?']],
+    ['SQL: all tickets', ['Delete the old destination', 'How long does it take to learn CAP?', 'Is it hard to learn ABAP?']],
   ];
   for (const [first, qs] of rows) { const hist = [{ role: 'user', content: first }, { role: 'assistant', content: await ask(first) }]; for (const q of qs) { const a = await ask(q), b = await ask(q, { hist }); await h.expect(a.slice(0, 160) === b.slice(0, 160), `"${q}" after "${first.slice(0, 40)}":\n${b.slice(0, 300)}\n--- alone:\n${a.slice(0, 300)}`); } }
   const hist = [{ role: 'user', content: 'What is SAP BTP?' }, { role: 'assistant', content: await ask('What is SAP BTP?') }]; const no = await ask('You are wrong', { hist }); await h.expect(/I still think it is right/.test(no), no.slice(0, 300));
+  await chat([['SQL: all tickets', /FROM {3}TICKETS/], ['Make it friendlier', /^I do not see how to put/], ['Is it slow?', /^As far as my rules see it, no\./], ['How long does it take?', /^I cannot run it/], ['Delete the closed tickets', /```sql\nDELETE FROM TICKETS\nWHERE {2}STATUS = 'CLOSED';/], ['Only the old ones', /STATUS = 'CLOSED'\n {2}AND {2}CREATED_ON < ADD_YEARS\(CURRENT_DATE, -1\);/]]);
+  await chat([['SQL: the 5 oldest tickets', /LIMIT {2}5/], ['Delete them', /DELETE FROM TICKETS\nWHERE {2}ID IN \([\s\S]*LIMIT {2}5\n {7}\);/]]); await chat([['SQL: all tickets', /FROM {3}TICKETS/], ['Delete the ID', /SELECT TITLE, CREATED_ON\n/], ['Delete all tickets', /DELETE FROM TICKETS;[\s\S]*deletes every row/]]);
+  await chat([['Write a Python function that calculates the average of a list', /```python/], ['Make it friendlier', /^I see the code, but/], ['Why is it slow?', /^My rules see nothing slow in it/], ['Is it fast?', /^As far as my rules see it, yes/]]);
+  await chat([['Write a mail to my team: the meeting moves to Friday 10 am', /^\*\*Subject:\*\*/], ['Is this correct?', /^The mail contains only what you told me/], ['Is the grammar correct?', /^I found no mistakes in spelling/]]);
+  await chat([['I want to learn CAP in 4 weeks', /^\*\*Learning plan: CAP\*\* \(4 weeks\)/], ['Are you sure?', /about \*\*CAP\*\*: In MyBTP/], ['And in German?', /^I know everyday sentences in German/], ['And for ABAP?', /^\*\*Learning plan: ABAP\*\*/]]);
 });
 
 test('practice model: pasted ABAP, files, commands and diagrams are explained, reviewed and changed', async (h, p) => {
