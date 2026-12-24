@@ -336,6 +336,7 @@
     // greetings, "Can you help me?", "Can I trust you?", "Quiz me on SAP BTP" (fakellm-talk.js)
     const tk = F.chatTask ? F.chatTask(text, opt) : ''; if (tk) return done(tk, { inj });
     // "Improve my prompt: ...": the prompt behind the colon is the material, not a task for now (fakellm-help.js)
+    const tw = F.tableWork && !opt.grounded && !/json/i.test(sys) && !F.scopeOf(sys) ? F.tableWork(text) : ''; if (tw) return done(tw, { inj });
     const pt = F.promptTask && !opt.grounded && !/json/i.test(sys) && !F.scopeOf(sys) && text.length < 3000 ? F.promptTask(text) : ''; if (pt) return done(pt, { inj });
     if (/json/i.test(sys)) {
       const sch = F.jsonExample(sys) || F.jsonWords(sys) || F.jsonKeys(sys);
