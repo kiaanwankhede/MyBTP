@@ -50,7 +50,7 @@
   // h: the messages up to the last answer, a: the answer to go on with, now: the very last answer, q: the request behind it
   const chatOf = hist => {
     const all = (hist || []).filter(m => m && /^(?:user|assistant)$/.test(m.role) && content(m)); const h = all.slice(0, all.map(m => m.role).lastIndexOf('assistant') + 1); if (!h.length) return null;
-    let to = h.length; while (to > 0 && (h[to - 1].role !== 'assistant' || ASIDE.test(content(h[to - 1])) || WEAK.test(content(h[to - 1])))) to--;
+    let to = h.length; while (to > 0 && (h[to - 1].role !== 'assistant' || ASIDE.test(content(h[to - 1])) || WEAK.test(content(h[to - 1])) || (F.fromText && F.fromText(content(h[to - 1]))))) to--;
     const by = role => h.filter(m => m.role === role).map(content); const asked = by('user'); let q = ''; h.forEach((m, i) => { if (m.role !== 'user' || (q && BESIDE.test(content(h[i + 1])))) return; const s = content(m); q = swap(q, s) || (q && SHORT.test(s) ? q : s); });
     return { h, asked, said: by('assistant'), q, last: asked[asked.length - 1] || '', now: content(h[h.length - 1]), a: to ? content(h[to - 1]) : '', upTo: h.slice(0, to) };
   };

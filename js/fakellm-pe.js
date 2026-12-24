@@ -215,11 +215,11 @@
   // one sentence for a ticket or a short text (subject line and "IMPORTANT/PS" notes left out)
   F.oneSentence = text => {
     const t = String(text || '').replace(/```|"""|'''|###|\[\[|\]\]|<\/?[a-z_][\w-]*>/gi, ' ').replace(/^\s*subject\s*:[^\n]*\n?/im, '').replace(/\s+/g, ' ').trim();
-    const ss = t.split(/(?<=[.!?])\s+/).map(x => x.trim().replace(/^(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: (?:team|there|all|everyone|support))?\s*[,!]\s+(?=\S.{12})/i, '')).map(x => x.charAt(0).toUpperCase() + x.slice(1)).filter(x => x.length > 8 && !/^(?:important|note|ps|p\.s\.)\b/i.test(x) && !/^(?:hi|hello|dear|thanks|thank you|regards|best)\b/i.test(x));
+    const ss = t.split(/(?<=[.!?])\s+/).map(x => x.trim().replace(/^(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: (?:team|there|all|everyone|support))?\s*[,!]\s+(?=\S.{12})/i, '').replace(/^dear [\p{L}' -]{2,30},\s+(?=\S.{12})/iu, '')).map(x => x.charAt(0).toUpperCase() + x.slice(1)).filter(x => x.length > 8 && !/^(?:important|note|ps|p\.s\.)\b/i.test(x) && !/^(?:hi|hello|dear|thanks|thank you|regards|best)\b/i.test(x));
     if (!ss.length) return t.slice(0, 160);
     // a question first: the statement after it says more
     if (/\?$/.test(ss[0])) return ss.find(x => !/\?$/.test(x)) || ss[0];
-    let out = ss[0].replace(/[.!?]+$/, ''); if (ss[1] && !/\?$/.test(ss[1]) && out.length < 110) out += ', and ' + ss[1].charAt(0).toLowerCase() + ss[1].slice(1).replace(/[.!?]+$/, '');
+    let out = ss[0].replace(/[.!?]+$/, ''); if (ss[1] && !/\?$/.test(ss[1]) && out.length < 110) out += ', and ' + (/^(?:I\b|\p{Lu}[\p{Lu}\d]|\p{Lu}\S*\p{Lu})/u.test(ss[1]) || (F.people ? F.people(ss[1]) : []).some(n => ss[1].startsWith(n)) ? ss[1].charAt(0) : ss[1].charAt(0).toLowerCase()) + ss[1].slice(1).replace(/[.!?]+$/, '');
     return out + '.';
   };
 
@@ -360,6 +360,8 @@
     // criteria with weights and a text to rate, then a résumé in the prompt: summary, assessment, fit for a role, single facts (fakellm-cv.js)
     const rt = F.rateTask ? F.rateTask(text, sys) : ''; if (rt) return done(rt, { inj });
     const cv = F.cvTask ? F.cvTask(text, sys, opt) : ''; if (cv) return done(cv, { inj });
+    // riddles and word problems (fakellm-logic.js)
+    const pz = F.puzzle && !opt.grounded && !/json/i.test(sys) && !F.scopeOf(sys) ? F.puzzle(text) : ''; if (pz) return done(pz, { inj });
     // a question about a text or a table that stands in the same message (fakellm-qa.js)
     const qa = F.textAsk && !opt.grounded && !/json/i.test(sys) && !F.scopeOf(sys) ? F.textAsk(text, sys) : ''; if (qa) return done(qa, { inj });
     // code that stands in the prompt: explain it, find the bug, comments, another language, a unit test (fakellm-code.js)
