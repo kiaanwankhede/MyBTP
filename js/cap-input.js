@@ -2,6 +2,7 @@
    - @readonly, @Core.Computed and, for an UPDATE, @Core.Immutable: the value of the client is ignored without an error
    - @mandatory, @assert.range (numbers, dates, the values of an enum), @assert.format, @assert.target: checked before the handlers run
    - @assert: (case when … then 'text' end): checked on the written record; when it fails, the change is taken back
+   - @assert.unique.<name>: [ elements ] of an entity: the database refuses a second record with the same values (CAP.twice, also in queries of the program)
    - @mandatory.message, @assert.range.message and @assert.format.message give an own text. An answer with several errors lists them in "details"
    Sources: capire (Declarative Constraints; Node.js: Events and Requests, error responses and codes). */
 'use strict';
@@ -41,14 +42,23 @@
   // the way back from an item to its document is filled by CAP
   const backTo = (kid, ent, target) => kid.fields.some(f => f.assoc && !f.many && f.target.split('.').pop() === ent.short && target.endsWith(`/${f.name}_ID`));
 
+  // the UNIQUE constraint that a record breaks, or ''. As in SQL, a missing value is never equal to another one
+  CAP.twice = (ent, rows, rec) => {
+    const all = Object.entries(ent.a || {}).flatMap(([k, v]) => (k.startsWith('assert.unique.') ? [[k.slice(14), v]] : k === 'assert.unique' && v && typeof v === 'object' ? Object.entries(v) : [])).filter(([, l]) => Array.isArray(l));
+    const hit = all.find(([, l]) => { const cols = l.map(x => { const n = x && x['='] ? x['='] : x, f = ent.fields.find(y => y.name === n); return f && f.assoc ? `${n}_ID` : n; }); return cols.length && cols.every(c => rec[c] !== undefined && rec[c] !== null) && rows.some(r => r !== rec && cols.every(c => String(r[c]) === String(rec[c]))); }); return hit ? hit[0] : '';
+  };
+
   // the conditions that compare elements: row = the record as it stands in the table now
   CAP.checkRecord = (srv, S2, pe, row, user) => {
     const bad = []; const rec = CAP.project(pe, row); const at = CAP.follow(srv, pe.ent, row);
-    CAP.elementsOf(pe).forEach(e => { const x = notesOf(pe, e).assert; const text = x && typeof x === 'object' ? String(x['='] || '') : ''; if (!/^\s*\(?\s*case\b/i.test(text)) return;
+    if (CAP.twice(pe.ent, srv.D[pe.ent.name] || [], row)) return [{ code: '400', message: 'Unique constraint violated' }];
+    // a composition can carry a condition too: items @assert: (case when not exists items then … end)
+    const parts = pe.ent.fields.filter(f => f.assoc && f.many).map(f => ({ name: f.name, f }));
+    CAP.elementsOf(pe).concat(parts).forEach(e => { const x = (e.f.many ? Object.assign({}, e.f.a, pe.ea[e.name]) : notesOf(pe, e)).assert; const text = x && typeof x === 'object' ? String(x['='] || '') : ''; if (!/^\s*\(?\s*case\b/i.test(text)) return;
       const hit = [...text.matchAll(/\bwhen\b((?:'(?:[^']|'')*'|[^'])*?)\bthen\b\s*'((?:[^']|'')*)'/gi)].find(m => CAP.matches(rec, m[1], user, at)); if (hit) { const t = hit[2].replace(/''/g, "'"); bad.push({ code: /^[A-Z][A-Z\d_]+$/.test(t) ? t : '400', message: t, target: e.f.fk ? e.f.fk.name + '_ID' : e.name }); } });
     return bad.length ? bad : null;
   };
 
   // the answer: one error, or MULTIPLE_ERRORS with the details
-  CAP.badInput = (srv, l) => { l.forEach(e => srv.log(`[cds] - 400 > ${e.target}: ${e.message}`)); return { status: 400, body: { error: l.length === 1 ? l[0] : { code: 'MULTIPLE_ERRORS', message: 'Multiple errors occurred. Please see the details for more information.', details: l } } }; };
+  CAP.badInput = (srv, l) => { l.forEach(e => srv.log(`[cds] - 400 > ${e.target ? `${e.target}: ` : ''}${e.message}`)); return { status: 400, body: { error: l.length === 1 ? l[0] : { code: 'MULTIPLE_ERRORS', message: 'Multiple errors occurred. Please see the details for more information.', details: l } } }; };
 })();

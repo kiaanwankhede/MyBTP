@@ -48,25 +48,42 @@
   };
 
   /* ---------- conditions of @restrict.where ---------- */
-  // CDS conditions on one row: = <> != < > <= >= like in, is null, and / or / not, brackets, $user, $user.<attribute>, length(x) and other functions,
+  // CDS conditions on one row: = == <> != < > <= >= like in, between, is null, and / or / not, brackets, + - * / ||, $user, $user.<attribute>, $now and CAP's portable functions,
   // with "at" (CAP.follow) also paths along associations (employee.manager.email) and exists items[quantity > 5]
   const FUN = { length: v => (v === null ? null : String(v).length), trim: v => (v === null ? null : String(v).trim()), lower: v => (v === null ? null : String(v).toLowerCase()), tolower: v => (v === null ? null : String(v).toLowerCase()), upper: v => (v === null ? null : String(v).toUpperCase()), toupper: v => (v === null ? null : String(v).toUpperCase()), abs: v => (v === null ? null : Math.abs(v)), coalesce: (...l) => l.find(x => x !== null) ?? null };
+  const known = f => (...l) => (l.includes(null) || l.includes(undefined) ? null : f(...l)), text = f => known((...l) => f(...l.map(String))), num = f => known(v => f(Number(v)));
+  const day = v => new Date(/^\d{4}-\d\d-\d\d$/.test(v) ? `${v}T00:00:00Z` : v), part = f => text(v => { const d = day(v); return isNaN(d) ? null : f(d); }), clock = v => (/^\d\d:\d\d/.test(v) ? `1970-01-01T${v}Z` : v);
+  // whole months from a to b: the 31st is no month after the 30th
+  const months = (a, b) => { const [x, y] = [day(a), day(b)], n = (y.getUTCFullYear() - x.getUTCFullYear()) * 12 + y.getUTCMonth() - x.getUTCMonth(), rest = d => d.getUTCDate() * 864e5 + d % 864e5; return n > 0 && rest(y) < rest(x) ? n - 1 : n < 0 && rest(y) > rest(x) ? n + 1 : n; };
+  Object.assign(FUN, { concat: (...l) => l.map(v => (v === null ? '' : v)).join(''), contains: text((v, w) => v.includes(w)), startswith: text((v, w) => v.startsWith(w)), endswith: text((v, w) => v.endsWith(w)), indexof: text((v, w) => v.indexOf(w)),
+    substring: known((v, from, n) => { const s = String(v), i = from < 0 ? Math.max(0, s.length + from) : from; return n === undefined ? s.slice(i) : s.slice(i, i + n); }), matchespattern: text((v, p) => { try { return new RegExp(p, 'u').test(v); } catch (e) { return false; } }),
+    ceil: num(Math.ceil), ceiling: num(Math.ceil), floor: num(Math.floor), round: known((v, n = 0) => Math.round(v * 10 ** n) / 10 ** n), date: part(d => d.toISOString().slice(0, 10)), time: part(d => d.toISOString().slice(11, 19)), year: part(d => d.getUTCFullYear()), month: part(d => d.getUTCMonth() + 1), day: part(d => d.getUTCDate()),
+    hour: text(v => day(clock(v)).getUTCHours()), minute: text(v => day(clock(v)).getUTCMinutes()), second: text(v => day(clock(v)).getUTCSeconds()), years_between: text((a, b) => Math.trunc(months(a, b) / 12)), months_between: text(months), days_between: text((a, b) => Math.trunc((day(b) - day(a)) / 864e5)), seconds_between: text((a, b) => Math.trunc((day(b) - day(a)) / 1e3)) });
   CAP.matches = (row, where, user, at) => {
-    const T = (String(where || '').match(/'(?:[^']|'')*'|<=|>=|<>|!=|[=<>(),[\]]|-?\d+(?:\.\d+)?|[\w$.]+/g) || []); let i = 0; const NONE = {};
+    const T = (String(where || '').match(/'(?:[^']|'')*'|<=|>=|<>|!=|==|\|\||[=<>(),[\]+*/-]|\d+(?:\.\d+)?|[\w$.]+/g) || []); let i = 0; const NONE = {};
     const next = w => T[i] && T[i].toLowerCase() === w ? (i++, true) : false;
-    const val = () => { const t = T[i++]; if (t === undefined) return null; if (t[0] === "'") return t.slice(1, -1).replace(/''/g, "'"); if (/^-?\d/.test(t)) return Number(t); if (/^(true|false|null)$/i.test(t)) return JSON.parse(t.toLowerCase());
+    // a value, also a calculated one: price * quantity - discount
+    const calc = (f, signs, work) => () => { let l = f(); while (signs.includes(T[i])) { const s = T[i++], r = f(); l = l === NONE || r === NONE ? NONE : l === null || r === null ? null : work(s, l, r); } return l; };
+    const val0 = () => { const t = T[i++]; if (t === undefined) return null; if (t === '-') { const v = val0(); return v === null || v === NONE ? v : -v; } if (t[0] === "'") return t.slice(1, -1).replace(/''/g, "'"); if (/^\d/.test(t)) return Number(t); if (/^(true|false|null)$/i.test(t)) return JSON.parse(t.toLowerCase());
       if (t === '$user' || t === '$user.id') return user.id; if (t.startsWith('$user.')) { const a = (user.attr || {})[t.slice(6)]; return a === undefined || a === null ? NONE : a; } if (t === '$now') return new Date().toISOString();
       if (T[i] === '(' && FUN[t.toLowerCase()]) { i++; const l = []; while (i < T.length && T[i] !== ')') { l.push(val()); next(','); } next(')'); return FUN[t.toLowerCase()](...l); }
+      if (t === '(') { const v = val(); next(')'); return v; }
       const v = row[t] !== undefined ? row[t] : at ? at(t) : null; return v === undefined ? null : v; };
+    const val = calc(calc(val0, ['*', '/'], (s, l, r) => (s === '*' ? l * r : l / r)), ['+', '-', '||'], (s, l, r) => (s === '||' ? `${l}${r}` : s === '+' ? Number(l) + Number(r) : l - r));
     const eq = (a, b) => [].concat(b).some(x => String(x) === String(a)) || (a === null && b === null);
     const atom = () => {
-      if (next('not')) return !atom(); if (next('(')) { const r = or(); next(')'); return r; }
+      if (next('not')) return !atom();
+      // a bracket around a condition, or around a calculated value
+      if (T[i] === '(') { let end = i, d = 0; do { d += T[end] === '(' ? 1 : T[end] === ')' ? -1 : 0; end++; } while (end < T.length && d); if (!/^(?:=|==|<>|!=|<|>|<=|>=|\+|-|\*|\/|\|\||like|in|is|between)$/i.test(T[end] || '')) { i++; const r = or(); next(')'); return r; } }
       if (next('exists')) { const l = at ? at.all(T[i]) : []; i++; if (!next('[')) return l.length > 0; const from = i; let end = i, d = 1; for (; end < T.length && d; end++) d += T[end] === '[' ? 1 : T[end] === ']' ? -1 : 0; const [row0, at0] = [row, at]; const yes = l.some(x => { row = x.row; at = x.at; i = from; return or(); }); row = row0; at = at0; i = end; return yes; }
       const l = val(); if (next('is')) { const n = next('not'); next('null'); return n ? l !== null : l === null; }
-      const not = next('not'); if (next('in')) { const s = []; if (next('(')) { while (i < T.length && T[i] !== ')') { s.push(val()); next(','); } next(')'); } else s.push(val()); if (s.includes(NONE)) return true; const r = s.some(x => eq(l, x)); return not ? !r : r; }
+      const not = next('not'); if (next('between')) { const from = val(); next('and'); const to = val(); if ([l, from, to].includes(NONE)) return true; if ([l, from, to].includes(null)) return false; return not ? l < from || l > to : l >= from && l <= to; }
+      if (next('in')) { const s = []; if (next('(')) { while (i < T.length && T[i] !== ')') { s.push(val()); next(','); } next(')'); } else s.push(val()); if (s.includes(NONE)) return true; const r = s.some(x => eq(l, x)); return not ? !r : r; }
       if (next('like')) { const p = String(val()); const r = new RegExp('^' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.') + '$', 'i').test(String(l)); return not ? !r : r; }
+      // a function that answers yes or no stands alone: startswith(name, 'A')
+      if (T[i] === undefined || /^(?:and|or|\)|])$/i.test(T[i])) return l === true;
       const op = T[i++]; const r = val(); if (l === NONE || r === NONE) return true; // an attribute without a value means: not restricted
-      return op === '=' ? (Array.isArray(l) ? eq(r, l) : eq(l, r)) : op === '<>' || op === '!=' ? !eq(l, r) : l === null || r === null ? false : op === '<' ? l < r : op === '>' ? l > r : op === '<=' ? l <= r : op === '>=' ? l >= r : false; };
+      return op === '=' || op === '==' ? (Array.isArray(l) ? eq(r, l) : eq(l, r)) : op === '<>' || op === '!=' ? !eq(l, r) : l === null || r === null ? false : op === '<' ? l < r : op === '>' ? l > r : op === '<=' ? l <= r : op === '>=' ? l >= r : false; };
     const and = () => { let r = atom(); while (next('and')) { const x = atom(); r = r && x; } return r; };
     const or = () => { let r = and(); while (next('or')) { const x = and(); r = r || x; } return r; };
     return T.length ? or() : true;

@@ -94,13 +94,15 @@
   const parentsFirst = model => { const out = []; const put = (x, way) => { if (!x || out.includes(x) || way.includes(x)) return; x.f.forEach(f => f.to && f.to !== x.e && put(model.find(y => y.e === f.to), [...way, x])); out.push(x); }; model.forEach(x => put(x, [])); return out; };
 
   /* ---------- the ways to write it down ---------- */
-  const start = f => (f.n === 'priority' && f.list.includes('medium') ? 'medium' : f.list[0]);
+  const start = f => (f.def && f.list.includes(f.def) ? f.def : f.n === 'priority' && f.list.includes('medium') ? 'medium' : f.list[0]);
+  // a default value that somebody asked for: a number, a text in quotes, true or false, or the moment of the insert
+  const preset = (f, now) => (f.def === undefined || f.list ? '' : ` default ${f.def === '$now' ? now : /^(?:Integer|Decimal|Double|Boolean)/.test(f.t) ? f.def : `'${String(f.def).replace(/'/g, "''")}'`}`);
   const listed = f => `${f.t} enum { ${f.list.join('; ')} } default '${start(f)}'`;
   const cds = (model, ns) => {
     const uses = ['cuid', ...(model.some(x => x.log) ? ['managed'] : [])];
     const body = model.map(x => {
       const back = x.f.filter(f => f.kids).map(f => [f.n, `Composition of many ${f.kids} on ${f.n}.${(model.find(y => y.e === f.kids).f.find(k => k.to === x.e) || {}).n} = $self`]);
-      const rows = [...x.f.filter(f => !f.kids).map(f => [f.n, f.to ? `Association to ${f.to}${f.must ? ' @mandatory' : ''}` : f.list ? listed(f) : `${f.t}${f.must ? ' not null' : ''}`]), ...back]; const w = Math.max(...rows.map(r => r[0].length));
+      const rows = [...x.f.filter(f => !f.kids).map(f => [f.n, f.to ? `Association to ${f.to}${f.must ? ' @mandatory' : ''}` : f.list ? listed(f) : `${f.t}${f.must ? ' not null' : ''}${preset(f, '$now')}`]), ...back]; const w = Math.max(...rows.map(r => r[0].length));
       return `entity ${x.e} : cuid${x.log ? ', managed' : ''} {\n${rows.map(([n, t]) => `  ${n.padEnd(w)} : ${t};`).join('\n')}\n}`;
     });
     return `// db/schema.cds\nnamespace my.${ns};\n\nusing { ${uses.join(', ')} } from '@sap/cds/common';\n\n${body.join('\n\n')}`;
@@ -109,7 +111,7 @@
   const sqlType = t => t.replace(/^String\((\d+)\)$/, 'NVARCHAR($1)').replace(/^Integer$/, 'INTEGER').replace(/^Decimal/, 'DECIMAL').replace(/^Double$/, 'DOUBLE').replace(/^Date$/, 'DATE').replace(/^Timestamp$/, 'TIMESTAMP').replace(/^Boolean$/, 'BOOLEAN').replace(/^LargeString$/, 'NCLOB').replace(/^Vector/, 'REAL_VECTOR');
   const columns = x => x.f.filter(f => !f.kids).map(f => ({ ...f, c: f.to ? `${upper(f.n)}_ID` : upper(f.n) }));
   const sql = model => parentsFirst(model).map(x => { const cols = columns(x); const w = Math.max(2, ...cols.map(c => c.c.length));
-    return `CREATE TABLE ${upper(x.e)} (\n${[`${'ID'.padEnd(w)} INTEGER PRIMARY KEY`, ...cols.map(c => `${c.c.padEnd(w)} ${c.to ? `INTEGER${c.must ? ' NOT NULL' : ''} REFERENCES ${upper(c.to)} (ID)` : `${sqlType(c.t)}${c.list ? ` DEFAULT '${start(c)}'` : c.must ? ' NOT NULL' : ''}`}`)].map(l => `  ${l}`).join(',\n')}\n);`; }).join('\n\n');
+    return `CREATE TABLE ${upper(x.e)} (\n${[`${'ID'.padEnd(w)} INTEGER PRIMARY KEY`, ...cols.map(c => `${c.c.padEnd(w)} ${c.to ? `INTEGER${c.must ? ' NOT NULL' : ''} REFERENCES ${upper(c.to)} (ID)` : `${sqlType(c.t)}${c.list ? ` DEFAULT '${start(c)}'` : `${preset(c, c.t === 'Date' ? 'CURRENT_DATE' : 'CURRENT_TIMESTAMP').replace(' default ', ' DEFAULT ')}${c.must ? ' NOT NULL' : ''}`}`}`)].map(l => `  ${l}`).join(',\n')}\n);`; }).join('\n\n');
   const plain = t => (/^String|^Large/.test(t) ? 'string' : /^Integer/.test(t) ? 'int' : /^Dec/.test(t) ? 'decimal' : /^Double/.test(t) ? 'double' : t.replace(/\(.*$/, '').toLowerCase());
   const er = model => `erDiagram\n${model.flatMap(x => x.f.filter(f => f.to).map(f => `  ${upper(f.to)} ||--o{ ${upper(x.e)} : "${words(f.n)}"`)).join('\n')}\n${model.map(x => `  ${upper(x.e)} {\n    int ID PK\n${columns(x).map(c => `    ${c.to ? 'int' : plain(c.t)} ${c.c}${c.to ? ' FK' : ''}`).join('\n')}\n  }`).join('\n')}`;
   // tables of the ABAP dictionary, and a view on the entity that has the most associations

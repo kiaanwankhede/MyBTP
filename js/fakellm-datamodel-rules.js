@@ -219,7 +219,7 @@
   };
   F.dm.rules = (st, raw) => sentence(st, raw) || unknown(st, raw);
   const sentence = (st, raw) => {
-    const { model } = st, q = clean(raw).replace(/[“”]/g, '"'), p0 = q.toLowerCase(); if (!p0 || p0.length > 170 || /[\n{};=]/.test(p0)) return null; let m, t; const seen = ask(st, p0); if (seen) return seen;
+    const { model } = st, q = clean(raw).replace(/[“”]/g, '"'), p0 = q.toLowerCase(); if (!p0 || p0.length > 170 || /[\n{};=]|\bby default\b|\bas (?:the |a )?default\b/.test(p0)) return null; let m, t; const seen = ask(st, p0); if (seen) return seen;
     // "set the status to approved" is the same as "approve"
     const p = p0.replace(/\b(should|must|may|can) (only|just) be\b/, '$1 be $2').replace(/^(?:(?:it )?(?:should|must) be (?:possible|so) that|make sure(?: that)?|i want(?: that)?|we need that|the rule is(?: that)?|rule:|please) /, '').replace(/\b(?:set|change|move|switch|put) (?:the )?(?:status|state|stage)(?: of (?:the |an? )?([a-z ]+?))? (?:to|into) ["'`]?([a-z ]+?)["'`]?$/, (z, e, v) => { const d = DOES.find(([, r]) => r.test(F.camel(v))); return d ? `${/\(\?:([a-z]+)/.exec(String(d[0]))[1]}${e ? ` ${e}` : ''}` : z; });
     if (/^(?:who|what|which|how|why|when|where|is|are|does|do|did)\b/.test(p)) return null;
@@ -299,5 +299,5 @@
     const { model } = st, x = middle(model), f = link(model, x), g = { to: '', of: 'own' }, admin = { to: 'Admin', of: '' }, may = { READ: [g, admin], CREATE: [...anyone(), admin], UPDATE: [admin], DELETE: [admin] }, svc = put(svcOf(st), x, { may }), p = people(model);
     return reply(st, svc, 'Two questions: who may call the service, and which records may they see? A start that fits most applications:', x, [`Everybody who is signed in may create ${words(x.e)}, but reads only their own. ${f || x === mailed(model) ? '`$user` is the ID of the signed-in user, here the e-mail address.' : `\`createdBy\` is the user who created the record.${x.log ? '' : ` The field comes with \`managed\`: add it to **${x.e}** first.`}`}`, p ? `Mark personal data in **${p.e}** with \`@PersonalData\`, and decide when it is deleted.` : '', 'Change it in plain words: "Only managers may approve", "Nobody may delete orders", "Hide the email".']);
   };
-  Object.assign(F.dm, { serviceOf, handlerOf });
+  Object.assign(F.dm, { serviceOf, handlerOf, targetOf });
 })();
