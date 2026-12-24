@@ -40,6 +40,8 @@
   // "with the command line": all commands for the thing, with what they do
   const byCommand = ([, name, e]) => { if (e.cliText) return `## ${cap(name)}: without the cockpit\n\n${e.cliText}`; if (!e.cli) return ''; const w = Math.min(64, Math.max(...e.cli.map(([c]) => c.split('\n')[0].length))); return `## ${cap(name)} on the command line\n\n\`\`\`bash\n${e.sign}\n${e.cli.map(([c, t]) => (/\n/.test(c) || c.length > 64 ? `# ${t}\n${c}` : `${c.padEnd(w)}   # ${t}`)).join('\n')}\n\`\`\`\n\nThe names are examples. ${e.sign === CF ? '`cf help <command>` shows all options.' : e.sign === BTP ? '`btp help <command>` shows all options, and `btp list accounts/subaccount` the IDs.' : '`AI_API_URL` stands in the service key too.'}`; };
   F.life = t => {
+    // the credentials of a service have steps of their own (js/fakellm-btp.js)
+    if (/\b(?:rotate|renew|exchange|replace|change)\b.*\b(?:credentials?|service keys?|client secrets?)\b/i.test(t) && !/\b(?:generic|docker|registry|object store)\b/i.test(t)) return '';
     // the first thing that the question names: "remove a user from my subaccount" is about the user
     const e = /\b(?:from|to|out of) (?:an? |the |my |his |her |their |this )?role collections?\b/i.test(t) ? LIFE.find(x => x[1] === 'role collection') : first(LIFE, t); const cli = CLI.test(t); const kind = DEL.test(t) ? 'del' : EDIT.test(t) ? 'edit' : ''; if (!e || (!cli && !kind)) return ''; if (cli) { const r = byCommand(e); if (r) return r; } if (!kind || !e[2][kind]) return '';
     const s = e[2][kind]; return kind === 'del' ? `## ${e[2].verb || 'Delete'} ${a(e[1])}\n\n${steps(s)}${e[2].gone ? `\n\n${e[2].gone}` : ''}` : `## Change ${a(e[1])}\n\n${Array.isArray(s) ? steps(s) : s}`;
