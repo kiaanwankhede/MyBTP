@@ -444,8 +444,8 @@
   // drafts, tables and pros and cons come before the general rules (fakellm-pe.js calls F.askTask right after F.textTask)
   // day, time and place in a sentence such as "on Friday at 3 pm in the canteen"; rest: the sentence without them
   const DAY = /\b(?:on\s+)?((?:next\s+|this\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|tomorrow|(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december)|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2})\b/i;
-  const HOUR = /\b(?:at|from)\s+(\d{1,2}(?::\d\d)?\s*(?:am|pm|o'clock)?(?:\s+(?:to|until|till)\s+\d{1,2}(?::\d\d)?\s*(?:am|pm|o'clock)?)?)(?!\S)/i;
-  const PLACE = /\b(?:in|at)\s+((?:the\s+|our\s+)?(?:room\s+\w+|[\w ]{0,20}(?:room|office|canteen|park|garden|restaurant|caf[eé]|hall|building|kitchen|lobby)(?:\s+\d+)?))\b/i;
+  const HOUR = /(?:\b(?:at|from)\s+(?=\d)|,\s*(?=\d{1,2}(?::\d\d|\s*(?:am|pm|o'clock)\b)))(\d{1,2}(?::\d\d)?\s*(?:am|pm|o'clock)?(?:\s*(?:to|until|till|-|–)\s*\d{1,2}(?::\d\d)?\s*(?:am|pm|o'clock)?)?)(?![^\s,.;])/i;
+  const PLACE = /(?:\b(?:in|at)|,)\s+((?:the\s+|our\s+)?(?:room\s+\w+|[\w ]{0,20}(?:room|office|canteen|park|garden|restaurant|caf[eé]|hall|building|kitchen|lobby)(?:\s+\d+)?))\b/i;
   F.whenWhere = line => { const day = DAY.exec(line), a = day ? line.replace(DAY, ' ') : line; const hour = HOUR.exec(a), b = hour ? a.replace(HOUR, ' ') : a; const place = PLACE.exec(b); return { day: day ? cap(day[1].trim()) : '', hour: hour ? hour[1].trim() : '', place: place ? cap(place[1].trim()) : '', rest: place ? b.replace(PLACE, ' ') : b }; };
   F.askTask = (raw, opt = {}) => {
     // code for a named language, whatever the topic is: "Write a CDS entity for a leave request"
