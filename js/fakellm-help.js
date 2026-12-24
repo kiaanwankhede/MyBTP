@@ -77,6 +77,7 @@
   const tailOf = raw => { const p = String(raw || '').trim().replace(/\s+/g, ' ').replace(/[?.!\s]+$/, ''); for (const re of TAIL) { const m = re.exec(p); if (m) return plain(m[1]); } return ''; };
   F.tailOf = tailOf;
   const show = ([, title, list, more]) => { const code = /^```/.test(more || ''); const at = code ? list.findIndex(x => /:$/.test(x)) : -1; const l = list.map((x, i) => `${i + 1}. ${x}${i === at ? `\n\n${more}\n` : ''}`).join('\n'); return `## ${title}\n\n${l}${code && at < 0 ? `\n\n${more}` : !code && more ? `\n\n${more}` : ''}`; };
+  F.HOWS = HOW;
   const baseHow = F.howTo;
   F.howTo = raw => { const t = tailOf(raw); const e = t && HOW.find(([re, , , , no]) => re.test(t) && !(no && no.test(raw))); return e && !/\b(?:python|java ?script|node|typescript|abap|sql|regex|excel)\b.*\b(?:function|script|loop|list|string|array)\b/i.test(t) ? show(e) : baseHow(t ? `how to ${t}` : raw); };
 

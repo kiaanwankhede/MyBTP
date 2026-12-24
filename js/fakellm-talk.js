@@ -223,5 +223,6 @@
 
   // a system prompt that only gives a role leaves room for small talk; one with a task or rules comes first
   const plainRole = sys => !sys.trim() || (sys.length < 220 && !/\b(?:only|never|always|must|translate|classif|summar|json|refuse|do not|don't|answer (?:in|with)|reply|respond|return|extract|rewrite|label|sentiment|categor)/i.test(sys));
+  F.plainRole = plainRole;
   F.chatTask = (raw, opt = {}) => (opt.grounded || !plainRole(String(opt.system || '')) ? '' : F.quizTask(raw) || F.talk(raw, opt));
 })();

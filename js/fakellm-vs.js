@@ -203,6 +203,7 @@
   const temp = m => (m.temp === 'never' ? 'Not accepted' : m.temp === 'none' ? 'Only without reasoning' : 'Accepted'); const ends = m => (m.retired ? `Over${m.retire ? ` since ${day(m.retire)}` : ''}` : m.retire ? day(m.retire) : 'No date yet');
   const chat = m => m.caps.includes('Text Generation');
   const SRC = '*Numbers from the Model Library of MyBTP (state December 2026). They change, so look there before you decide.*';
+  F.modelKit = { day, size, table, SRC };
   const sideBySide = l => { const rows = [['Provider', ...l.map(m => m.provider)], ['Good at', ...l.map(m => m.desc ? m.desc.replace(/\.$/, '') : m.caps.join(', '))], ['Reads', ...l.map(reads)], ['Context window', ...l.map(m => size(m.ctx))]];
     if (l.every(m => m.outKnown)) rows.push(['Longest answer', ...l.map(m => size(m.maxOut))]); if (l.some(chat)) rows.push(['Reasoning effort', ...l.map(thinks)], ['Temperature', ...l.map(m => (chat(m) ? temp(m) : 'Not used'))]);
     rows.push(['Cost factor, input', ...l.map(m => m.inCost)], ['Cost factor, output', ...l.map(m => (m.outCost ? m.outCost : 'None'))], ['End date', ...l.map(ends)]);
