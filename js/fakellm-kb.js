@@ -48,7 +48,7 @@ Object.assign(FakeLLM, {
     [/hallucinat/, 'Hallucination', 'A hallucination is a fluent answer from a model that is not supported by facts. Grounding, clear instructions and asking for sources reduce it.', []],
     [/machine learning|\bml\b/, 'Machine learning', 'Machine learning is building models that learn patterns from data to make predictions, instead of following hand-written rules.', ['Supervised learning uses labelled examples.', 'Unsupervised learning finds structure in unlabelled data.', 'Models are trained, evaluated, deployed and monitored (MLOps).']],
     [/\bai agents?\b|\bagentic\b/, 'AI agents', 'An AI agent uses a language model to plan steps toward a goal and calls tools (APIs, searches, other agents) to complete them, checking results as it goes.', []],
-    [/cloud computing|\bcloud\b/, 'Cloud computing', 'Cloud computing is renting computing resources (servers, storage, databases, software) over the internet, paying for what you use instead of running your own data centre.', ['**IaaS:** virtual machines and storage.', '**PaaS:** a platform to run apps, like SAP BTP.', '**SaaS:** ready software, like SAP SuccessFactors.']],
+    [/cloud computing|\b(?:the|a|public|private|hybrid|multi|sovereign)[- ]cloud\b(?! \w+ (?:service|environment))|^cloud$|\bcloud (?:services?|migrations?|providers?|strategy|benefits|security|costs?|models?)\b/, 'Cloud computing', 'Cloud computing is renting computing resources (servers, storage, databases, software) over the internet, paying for what you use instead of running your own data centre.', ['**IaaS:** virtual machines and storage.', '**PaaS:** a platform to run apps, like SAP BTP.', '**SaaS:** ready software, like SAP SuccessFactors.']],
     [/s\/?4 ?hana/, 'SAP S/4HANA', 'SAP S/4HANA is SAP\'s ERP suite built on the SAP HANA database, covering finance, procurement, sales, manufacturing and supply chain.', []],
   ],
   kb(text) { const t = String(text || '').toLowerCase(); return FakeLLM.KB.find(k => k[0].test(t)); },
@@ -185,8 +185,8 @@ Object.assign(FakeLLM, {
     const fact = FakeLLM.fact(raw); if (fact) return fact;
     const q = raw.trim().replace(/\s+/g, ' '); const p = q.toLowerCase(); const k = FakeLLM.kb(q);
     if (/\b(should i|is it (better|worth)|which (one|is better)|recommend)\b/.test(p)) { const opts = (q.match(/(?:learn|use|choose|pick|start with|go with|between)\s+(.{2,30}?)\s+or\s+(.{2,30}?)(?:\s+first)?\s*\?*$/i) || []);
-      if (opts[1] && opts[2]) { const ka = FakeLLM.kb(opts[1]), kb2 = FakeLLM.kb(opts[2]);
-        return `Both are good choices; it depends on what you want to build.\n\n- **${opts[1]}:** ${ka ? ka[2] : 'a solid choice when its strengths match your use case.'}\n- **${opts[2]}:** ${kb2 ? kb2[2] : 'a solid choice when its strengths match your use case.'}\n\n**My suggestion:** start with the one your team or project already uses, so you can practise on real work, then learn the other. If you have no constraint, start with the simpler one and move on once you are comfortable.`; } }
+      const know = n => { const e = FakeLLM.termOf && FakeLLM.termOf(n), k2 = !e && FakeLLM.kb(n); return e ? e.text : k2 ? k2[2] : ''; }; const a = opts[1] && know(opts[1]), b = opts[2] && know(opts[2]);
+      if (a || b) return `It depends on what you want to build.\n\n- **${opts[1]}:** ${a || 'I have no reliable facts about it.'}\n- **${opts[2]}:** ${b || 'I have no reliable facts about it.'}\n\n**My suggestion:** start with the one that your team or project already uses, so you can practise on real work, and learn the other one later. If you are free to choose, build the same small example with both and compare the effort.`; }
     return k && !/^why\b/.test(p) ? FakeLLM.explain(`explain ${k[1]}`) : '';
   },
 });
