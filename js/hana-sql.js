@@ -89,6 +89,7 @@ const HSQL = (() => {
     and() { let l = this.not(); while (this.eat('AND')) l = { k: 'and', l, r: this.not() }; return l; }
     not() { if (this.eat('NOT')) return { k: 'not', e: this.not() }; return this.cmp(); }
     cmp() {
+      if (this.is('EXISTS') && this.is('(', 1)) { this.i += 2; const q = this.query(); this.need(')'); return { k: 'exists', q }; }
       const l = this.add();
       if (this.c.t === 'op' && ['=', '<>', '!=', '<', '>', '<=', '>='].includes(this.c.v)) { const op = this.next().v; return { k: 'cmp', op, l, r: this.add() }; }
       if (this.is('IS')) { this.next(); const neg = this.eat('NOT'); this.need('NULL'); return { k: 'isnull', e: l, neg }; }
@@ -244,7 +245,7 @@ const HSQL = (() => {
   /* ---------- expression evaluation ---------- */
   function colLookup(env, e) {
     const keyN = e.n;
-    if (e.t) { const scope = env.sc[e.t]; if (!scope) E(260, `invalid column name: ${e.t}.${e.n}: line 1 col ${(e.p || 0) + 1} (at pos ${e.p || 0})`, e.p); if (!(keyN in scope.row)) E(260, `invalid column name: ${e.t}.${e.n}: line 1 col ${(e.p || 0) + 1} (at pos ${e.p || 0})`, e.p); return scope.row[keyN]; }
+    if (e.t) { const scope = env.sc[e.t]; if (!scope && env.outer) return colLookup(env.outer, e); if (!scope) E(260, `invalid column name: ${e.t}.${e.n}: line 1 col ${(e.p || 0) + 1} (at pos ${e.p || 0})`, e.p); if (!(keyN in scope.row)) E(260, `invalid column name: ${e.t}.${e.n}: line 1 col ${(e.p || 0) + 1} (at pos ${e.p || 0})`, e.p); return scope.row[keyN]; }
     let found; let hits = 0;
     for (const s of Object.values(env.sc)) if (keyN in s.row) { found = s.row[keyN]; hits++; }
     if (!hits && env.alias && keyN in env.alias) return env.alias[keyN];
@@ -253,7 +254,8 @@ const HSQL = (() => {
     return found;
   }
   const AGG = ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'STRING_AGG'];
-  const hasAgg = e => !!e && typeof e === 'object' && ((e.k === 'fn' && AGG.includes(e.n) && !e.over) || Object.values(e).some(v => Array.isArray(v) ? v.some(hasAgg) : v && typeof v === 'object' && v.k && hasAgg(v)));
+  const isQuery = e => e.k === 'select' || e.k === 'union'; // an aggregate inside a sub-query does not group the outer one
+  const hasAgg = e => !!e && typeof e === 'object' && !isQuery(e) && ((e.k === 'fn' && AGG.includes(e.n) && !e.over) || Object.values(e).some(v => Array.isArray(v) ? v.some(hasAgg) : v && typeof v === 'object' && v.k && hasAgg(v)));
   function cmpVals(a, b) { if (a === null || b === null) return null; if (isVec(a) || isVec(b)) E(7, 'feature not supported: comparison of REAL_VECTOR values. There is no order defined on vector data types'); if (typeof a === 'number' && typeof b === 'string' && b.trim() !== '' && !isNaN(b)) b = Number(b); if (typeof b === 'number' && typeof a === 'string' && a.trim() !== '' && !isNaN(a)) a = Number(a); return a < b ? -1 : a > b ? 1 : 0; }
   const truthy = v => v === true || (typeof v === 'number' && v !== 0);
   function ev(cx, e, env) {
@@ -272,6 +274,7 @@ const HSQL = (() => {
       case 'between': { const v = ev(cx, e.e, env); const r = cmpVals(v, ev(cx, e.a, env)) >= 0 && cmpVals(v, ev(cx, e.b, env)) <= 0; return r !== e.neg; }
       case 'in': { const v = ev(cx, e.e, env); const r = e.list.some(x => cmpVals(v, ev(cx, x, env)) === 0); return r !== e.neg; }
       case 'insub': { const v = ev(cx, e.e, env); const rs = runQuery(cx, e.q, env); const r = rs.rows.some(x => cmpVals(v, x[0]) === 0); return r !== e.neg; }
+      case 'exists': return runQuery(cx, e.q, env).rows.length > 0;
       case 'sub': { const rs = runQuery(cx, e.q, env); if (rs.rows.length > 1) E(305, 'single-row query returns more than one row'); return rs.rows.length ? rs.rows[0][0] : null; }
       case 'case': { const b = e.base ? ev(cx, e.base, env) : undefined; for (const [w, t] of e.whens) { const wv = ev(cx, w, env); if (e.base ? cmpVals(b, wv) === 0 : truthy(wv)) return ev(cx, t, env); } return e.el ? ev(cx, e.el, env) : null; }
       case 'bin': {
@@ -344,7 +347,7 @@ const HSQL = (() => {
   const byFormat = (d, f) => String(f).replace(/YYYY|YY|MONTH|MON|MM|DDD|DD|DAY|HH24|HH|MI|SS|Q/gi, k => { const two = n => String(n).padStart(2, '0'); const u = k.toUpperCase(); return u === 'YYYY' ? String(d.getUTCFullYear()) : u === 'YY' ? two(d.getUTCFullYear() % 100) : u === 'MM' ? two(d.getUTCMonth() + 1) : u === 'MONTH' ? MONN[d.getUTCMonth()] : u === 'MON' ? MONN[d.getUTCMonth()].slice(0, 3) : u === 'DD' ? two(d.getUTCDate()) : u === 'DDD' ? String(dayOfYear(d)).padStart(3, '0') : u === 'DAY' ? DAYN[(d.getUTCDay() + 6) % 7] : /^HH/.test(u) ? two(d.getUTCHours()) : u === 'MI' ? two(d.getUTCMinutes()) : u === 'SS' ? two(d.getUTCSeconds()) : String(Math.floor(d.getUTCMonth() / 3) + 1); });
   const fromFormat = (s, f) => { const keys = []; const re = String(f).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/YYYY|MM|DD|HH24|MI|SS/gi, k => { keys.push(k.toUpperCase()); return `(\\d{${k.length === 4 && /y/i.test(k) ? 4 : '1,2'}})`; }); const m = new RegExp(`^${re}$`).exec(String(s).trim()); if (!m) E(303, `invalid DATE, TIME or TIMESTAMP value: '${s}' does not fit the format '${f}'`); const g = k => { const i = keys.indexOf(k); return i < 0 ? null : m[i + 1].padStart(2, '0'); }; return when(`${g('YYYY') || '1970'}-${g('MM') || '01'}-${g('DD') || '01'}${g('HH24') ? ` ${g('HH24')}:${g('MI') || '00'}:${g('SS') || '00'}` : ''}`); };
   const WINF = ['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'NTILE', 'LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE'];
-  const isWin = e => e.k === 'fn' && !!e.win && (WINF.includes(e.n) || AGG.includes(e.n)); const hasWin = e => !!e && typeof e === 'object' && (isWin(e) || Object.values(e).some(v => Array.isArray(v) ? v.some(hasWin) : v && typeof v === 'object' && v.k && hasWin(v)));
+  const isWin = e => e.k === 'fn' && !!e.win && (WINF.includes(e.n) || AGG.includes(e.n)); const hasWin = e => !!e && typeof e === 'object' && !isQuery(e) && (isWin(e) || Object.values(e).some(v => Array.isArray(v) ? v.some(hasWin) : v && typeof v === 'object' && v.k && hasWin(v)));
   // a value for each row, calculated once for all rows of the query
   function windowed(cx, e, env) {
     if (!env.all) E(257, `sql syntax error: the window function ${e.n} is only allowed in the SELECT list and in ORDER BY. To filter by it, put the query into brackets behind FROM`, e.p); if (WINF.includes(e.n) && !e.win.order.length && e.n !== 'ROW_NUMBER') E(257, `sql syntax error: ${e.n} needs ORDER BY inside OVER (...)`, e.p);
