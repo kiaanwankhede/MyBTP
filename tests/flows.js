@@ -324,36 +324,37 @@ test('launchpad model library: filters, leaderboard, chart, model card, deploy, 
   const count = async () => +(await p.locator('.mb-count').innerText()).match(/\d+/)[0];
   const all = await count(); await h.expect(all > 40, 'many models, got ' + all);
   await p.locator('.mb-opt', { hasText: 'Image Generation' }).locator('ui5-radio-button').click(); await h.wait(300);
-  await h.expect(await count() === 3, 'three image generation models');
+  await h.expect(await count() === 2, 'two image generation models');
   await p.locator('.mb-token', { hasText: 'Image Generation' }).locator('ui5-icon').click(); await h.wait(300);
   await h.expect(await count() === all, 'removing the token resets the filter');
   await p.locator('.mb-token', { hasText: 'Hide Deprecated' }).locator('ui5-icon').click(); await h.wait(300);
   await h.expect(await count() > all, 'deprecated models show');
   await p.locator('.mb-gh', { hasText: 'Model Provider' }).click(); await h.wait(200);
   await p.locator('.mb-opt', { hasText: 'Anthropic' }).locator('ui5-checkbox').click(); await h.wait(300);
-  await h.has('Claude 3.5 Sonnet'); await h.hasNot('GPT-4o');
+  await h.has('Claude 4.8 Opus'); await h.hasNot('GPT-5.5');
   await p.locator('.mb-mode ui5-segmented-button-item[data-m="Leaderboard"]').click(); await h.wait(300);
-  await h.has('AIRBench Refusal Rate'); await h.has('0.827');
+  await h.has('AIRBench Refusal Rate'); await h.has('0.898'); // Claude 4.5 Sonnet
   await p.locator('.mb-mode ui5-segmented-button-item[data-m="Chart"]').click(); await h.wait(300);
-  await h.expect(await p.locator('.mb-svg .pt').count() >= 1, 'chart should plot points');
+  await h.has('models have a value for both axes'); // new models have no HELM Lite value
   await p.locator('.mb-fhead ui5-button[tooltip="Reset All Filters"]').click(); await h.wait(300);
+  await h.expect(await p.locator('.mb-svg .pt').count() >= 1, 'chart should plot points');
   await p.locator('.mb-mode ui5-segmented-button-item[data-m="Catalog"]').click(); await h.wait(300);
-  await p.locator('.mb-search input').fill('gpt-4o'); await h.wait(600);
-  await p.locator('.mb-card', { hasText: '2024-11-20' }).click(); await h.wait(500);
-  await h.has('HELM Lite Accuracy Mean Win Rate'); await h.has('0.00175'); await h.has('Tenant Rate limit');
+  await p.locator('.mb-search input').fill('gpt-5-mini'); await h.wait(600);
+  await p.locator('.mb-card', { hasText: '2025-08-07' }).click(); await h.wait(500);
+  await h.has('AIRBench Refusal Rate'); await h.has('0.857'); await h.has('0.000175'); await h.has('Tenant Rate limit');
   await p.locator('a', { hasText: 'Fetch Deployments' }).click(); await h.wait(300); await h.has('No Deployments');
   await h.btn('Deploy'); await h.ok('Deploy'); await h.wait(300);
-  let s = await h.state(); await h.expect(s.ai.configs.some(c => c.params && c.params.modelName === 'gpt-4o' && c.rg === 'grounding'), 'deploy creates a configuration');
+  let s = await h.state(); await h.expect(s.ai.configs.some(c => c.params && c.params.modelName === 'gpt-5-mini' && c.rg === 'grounding'), 'deploy creates a configuration');
   await p.locator('a', { hasText: 'Request Quota' }).click(); await h.wait(300);
   await h.has('Create Rate Limit Request', 'dlg'); await h.expect(await h.dlg().locator('ui5-button', { hasText: 'Submit' }).evaluate(b => b.disabled), 'Submit waits for limit and reason');
   await h.fill('limit', '50'); await h.fill('reason', 'Load test for the leave chatbot'); await h.ok('Submit');
-  s = await h.state(); await h.expect(s.ai.rateLimits.some(r => r.model === 'gpt-4o' && r.requested === 50 && r.status === 'PENDING_APPROVAL' && r.scope === 'rg' && r.rg === 'grounding'), 'rate limit request saved');
+  s = await h.state(); await h.expect(s.ai.rateLimits.some(r => r.model === 'gpt-5-mini' && r.requested === 50 && r.status === 'PENDING_APPROVAL' && r.scope === 'rg' && r.rg === 'grounding'), 'rate limit request saved');
 });
 
 test('launchpad chat: send, context history, model switch, settings, template, attachments, download, clear', async (h, p) => {
   await h.fresh('#/launchpad');
   await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/chat');
-  await h.has('Start a chat with a model'); await h.has('Generic Disclaimer'); await h.has('GPT-4o Mini (2024-07-18)');
+  await h.has('Start a chat with a model'); await h.has('Generic Disclaimer'); await h.has('Claude 4.5 Haiku (1)');
   const send = async text => { await p.locator('#chatIn').fill(text); await p.locator('.lp-inrow .send').click(); await h.wait(2600); };
   await send('my name is Asha'); await h.has('Nice to meet you, Asha');
   await send('what is my name'); await h.has('Your name is Asha');
@@ -364,9 +365,9 @@ test('launchpad chat: send, context history, model switch, settings, template, a
   let s = await h.state(); await h.expect(s.ai.chats['aicore-conn/grounding'].history === 1, 'context history saved');
   await send('what is my name?'); await h.has("I don't know your name");
   // Use in Chat from a model card switches the model and shows a divider
-  await h.go('#/launchpad/models/' + encodeURIComponent('gemini-2.5-flash-lite@001'));
+  await h.go('#/launchpad/models/' + encodeURIComponent('gemini-3.5-flash-lite@001'));
   await p.locator('ui5-split-button.mc-use').click(); await h.wait(800);
-  await h.has('Model updated from GPT-4o Mini to Gemini 2.5 Flash Lite'); await h.has('Gemini 2.5 Flash Lite (001)');
+  await h.has('Model updated from Claude 4.5 Haiku to Gemini 3.5 Flash Lite'); await h.has('Gemini 3.5 Flash Lite (001)');
   // pick a model in Configure Chat Settings, then a template with variables
   await h.icon('Configure'); await p.locator('ui5-dialog[open] ui5-icon.vh').click(); await h.wait(500);
   await h.has('Model Selection', 'dlg'); await h.has('Orchestration Deployment ID', 'dlg');
@@ -390,8 +391,8 @@ test('launchpad chat: send, context history, model switch, settings, template, a
   const json = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
   await h.expect(dl.suggestedFilename().endsWith('.json') && json.messages.length >= 8 && json.model.name === 'anthropic--claude-4.5-haiku', 'chat downloads as JSON');
   // a text-only model starts a new chat after images
-  await p.evaluate(() => { LP.ui.chatModel = 'mistralai--mistral-large-instruct'; render(); }); await h.wait(500);
-  await h.has('Start a chat with a model'); await h.has('Mistral Large Instruct (2407)');
+  await p.evaluate(() => { LP.ui.chatModel = 'amazon--nova-micro'; render(); }); await h.wait(500);
+  await h.has('Start a chat with a model'); await h.has('Nova Micro (1)');
   await send('hello'); await h.has('Hello! I am your tour guide');
   await p.locator('.lp-chatbar .clr').click(); await h.wait(400); await h.has('Start a chat with a model');
   // without an orchestration deployment, chat offers to create one
@@ -403,13 +404,17 @@ test('launchpad chat: send, context history, model switch, settings, template, a
 test('launchpad prompt editor: model, blocks, run, variables, errors, save, revision, select template, deleted model', async (h, p) => {
   await h.fresh('#/launchpad');
   await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/prompt-editor');
-  await h.has('Untitled_Prompt'); await h.has('Run a query to display result'); await h.has('Parameters (5)'); await h.has('Message Blocks (1)');
+  await h.has('Untitled_Prompt'); await h.has('Run a query to display result'); await h.has('Parameters (3)'); await h.has('Message Blocks (1)');
   await h.expect(await p.locator('.pe-run').evaluate(b => b.disabled), 'Run waits for a message');
   // model value help: the orchestration deployment and the model cards
   await p.locator('.pe-model ui5-icon.vh').click(); await h.wait(600);
   await h.has('Model Selection', 'dlg'); await h.has('Orchestration Deployment ID', 'dlg');
+  await p.locator('ui5-dialog[open] .mb-card', { hasText: 'GPT-5.4' }).click(); await h.wait(500);
+  await h.expect(await p.locator('.pe-model').evaluate(e => e.value) === 'GPT-5.4 (2026-03-05)', 'the selected model shows as label (version)');
+  await h.has('Parameters (4)'); // the parameters follow the model: GPT-5.4 has a reasoning effort
+  await p.locator('.pe-model ui5-icon.vh').click(); await h.wait(600);
   await p.locator('ui5-dialog[open] .mb-card', { hasText: 'Claude 4.5 Haiku' }).click(); await h.wait(500);
-  await h.expect(await p.locator('.pe-model').evaluate(e => e.value) === 'Claude 4.5 Haiku (1)', 'the selected model shows as label (version)');
+  await h.expect(await p.locator('.pe-model').evaluate(e => e.value) === 'Claude 4.5 Haiku (1)', 'back to the first model');
   await h.has('Parameters (3)');
   // system block plus a user block, then run: the tour guide refuses an off-topic question
   await p.locator('.pe-blk[data-i="0"] ui5-segmented-button-item[data-r="system"]').click(); await h.wait(300);
@@ -484,7 +489,7 @@ test('launchpad prompt management: notice, filters, template details, revisions,
   await p.locator('.pm-ptab tr[data-pid]', { hasText: 'leave-summary' }).locator('ui5-checkbox').click(); await h.wait(300);
   const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('.pm-dl').click()]);
   const json = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-  await h.expect(json.length === 1 && json[0].name === 'leave-summary' && json[0].versions[0].model.name === 'gemini-2.5-flash', 'selected prompt downloads as JSON');
+  await h.expect(json.length === 1 && json[0].name === 'leave-summary' && json[0].versions[0].model.name === 'gemini-3.5-flash', 'selected prompt downloads as JSON');
   await p.locator('.pm-ptab tr[data-pid]', { hasText: 'leave-summary' }).locator('.pm-star').click(); await h.wait(300);
   await p.locator('.pm-fav ui5-segmented-button-item', { hasText: 'Favorites' }).click(); await h.wait(400); await h.has('Prompts (2)');
   await p.locator('.pm-fav ui5-segmented-button-item', { hasText: 'All' }).click(); await h.wait(400);
@@ -538,8 +543,8 @@ test('launchpad orchestration: list, create, template, run, masking, filters, sa
   await p.locator('.oe-mode [data-m="form"]').click(); await h.wait(500);
   // upload: a file with images is refused, a valid file loads
   const upl = async (obj, name) => { await p.locator('#oeUpl').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(obj)) }); await h.wait(700); };
-  await upl({ spec: { modules: { prompt_templating: { prompt: { template: [{ role: 'user', content: 'Hi {{?name}}' }], defaults: { name: 'Asha' } }, model: { name: 'gpt-4o-mini', params: { temperature: 0.2 }, version: 'latest' } } } } }, 'hello.json');
-  await h.expect((await p.locator('.oe-model').evaluate(e => e.value)).startsWith('GPT-4o Mini'), 'uploaded model selected'); await h.expect((await p.locator('.oe-blk[data-i="0"] .oe-text').evaluate(t => t.value)) === 'Hi {{?name}}', 'uploaded template loaded');
+  await upl({ spec: { modules: { prompt_templating: { prompt: { template: [{ role: 'user', content: 'Hi {{?name}}' }], defaults: { name: 'Asha' } }, model: { name: 'gpt-5-mini', params: { max_tokens: 800 }, version: 'latest' } } } } }, 'hello.json');
+  await h.expect((await p.locator('.oe-model').evaluate(e => e.value)).startsWith('GPT-5 mini'), 'uploaded model selected'); await h.expect((await p.locator('.oe-blk[data-i="0"] .oe-text').evaluate(t => t.value)) === 'Hi {{?name}}', 'uploaded template loaded');
   // delete: open the saved 0.0.1 from the list and delete one revision, then the list
   await h.go('#/launchpad/orchestration'); await h.wait(500); await h.has('Orchestration Configurations (9)');
   await p.locator('.oc-card', { hasText: 'btp_one_liner' }).first().click(); await h.wait(500);
@@ -623,7 +628,7 @@ test('launchpad administration: quota requests, view settings, scope, create and
   await h.dlg().locator('.rl-scope ui5-segmented-button-item[data-v="tenant"]').click(); await h.wait(300);
   await h.expect(await h.dlg().locator('ui5-button', { hasText: 'Submit' }).evaluate(b => b.disabled), 'Submit disabled while empty');
   await h.dlg().locator('.vh').click(); await h.wait(500); 
-  await p.locator('ui5-dialog[open] .mb-card', { hasText: 'GPT-4o Mini' }).filter({ visible: true }).first().click(); await h.wait(400);
+  await p.locator('ui5-dialog[open] .mb-card', { hasText: 'GPT-5 mini' }).filter({ visible: true }).first().click(); await h.wait(400);
   await h.expect((await h.dlg().locator('.rl-cur').innerText()).trim() !== '-', 'current tenant limit shows');
   await h.fill('limit', '0'); await h.fill('reason', 'Workshop with 60 learners'); await h.ok('Submit'); await h.has('Enter a whole number greater than 0', 'dlg');
   await h.fill('limit', '5000'); await h.ok('Submit'); await h.wait(300);
@@ -633,7 +638,7 @@ test('launchpad administration: quota requests, view settings, scope, create and
   await h.has('Partially approved via AI CORE Ops'); await h.has('APPROVED');
   await p.evaluate(id => { const r = S.ai.rateLimits.find(x => x.id === id); r.modified = new Date(Date.now() - 60000).toISOString(); save(); }, req.id); await h.wait(1500);
   s = await h.state(); await h.expect(s.ai.rateLimits.find(r => r.id === req.id).status === 'COMPLETED', 'request completed');
-  await p.evaluate(() => LP.rlEff('gpt-4o-mini', 'tenant')).then(v => h.expect(v === 3000, 'tenant limit is now 3000, got ' + v));
+  await p.evaluate(() => LP.rlEff('gpt-5-mini', 'tenant')).then(v => h.expect(v === 3000, 'tenant limit is now 3000, got ' + v));
   // user data
   await h.tab('User Data'); await h.wait(400); await h.has('Delete User Data'); await h.has('Storage used:');
   const uid = p.locator('.ad-uid input');
@@ -751,9 +756,9 @@ test('launchpad AI Core administration: git repositories, applications and sync,
 test('launchpad optimizations: runs, artifacts, metrics, jobs, evaluation and optimization wizards, comparison, job details, custom metric', async (h, p) => {
   await h.fresh('#/launchpad');
   await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/optimizations'); await h.wait(600);
-  await h.has('Evaluate foundation models and work flows for your use case.'); await h.has('Runs (5)'); await h.has('Run-ticket-triage-gpt-5-2025-08-07'); await h.has('4 Items');
+  await h.has('Evaluate foundation models and work flows for your use case.'); await h.has('Runs (5)'); await h.has('Run-ticket-triage-gpt-5.4-2026-03-05'); await h.has('4 Items');
   // optimization parent expands to its child run
-  await h.hasNot('gemini-2.5-pro:001'); await p.locator('.op-exp').first().click(); await h.wait(300); await h.has('gemini-2.5-pro:001');
+  await h.hasNot('gemini-3.5-flash:001'); await p.locator('.op-exp').first().click(); await h.wait(300); await h.has('gemini-3.5-flash:001');
   // run filter (exact match)
   await p.locator('.op-rfilter').click(); await h.wait(300); await p.locator('ui5-dialog[open] .f-n input').fill('rag-run'); await h.ok('Apply'); await h.wait(300);
   await h.has('Runs (1)'); await h.has('Run Name: rag-run'); await h.btn('Clear All Filters'); await h.wait(300); await h.has('Runs (5)');
@@ -780,22 +785,23 @@ test('launchpad optimizations: runs, artifacts, metrics, jobs, evaluation and op
   await p.locator('.mf-comp').click(); await h.wait(400); await h.has('Metric Evaluators (14)'); await h.hasNot('Pointwise Conciseness');
   await p.locator('.mf-rst').click(); await h.wait(300); await p.locator('.op-mq input').fill('rouge'); await h.wait(300); await h.has('Metric Evaluators (2)'); // one for evaluations, one for optimizations
   await p.locator('.op-mcard', { hasText: 'ROUGE' }).first().click(); await h.wait(500); await h.has('System Predefined'); await h.has('Recall-Oriented'); await h.hasNot('Model Configuration');
-  // custom metric wizard
+  // custom metric wizard; the judge is GPT-4.1 (SAP validated the system metrics with it) while the library has it, then GPT-5.4
+  const judge = await p.evaluate(() => { const m = MODELS.find(x => x.id === 'gpt-4.1') || model('gpt-5.4'); return { id: m.id, label: m.label, version: m.version }; });
   await h.go('#/launchpad/optimizations?tab=metrics'); await h.wait(400); await p.locator('.op-mcreate').click(); await h.wait(600); await h.has('General Information');
   await h.btn('Next'); await h.wait(300); await h.expect(await p.locator('.mt-name').getAttribute('value-state') === 'Negative', 'name required');
-  await p.locator('.mt-name input').fill('tone_check'); await h.btn('Next'); await h.wait(400); await h.has('Metric Configuration'); await h.expect((await p.locator('.mt-model').getAttribute('value')).includes('GPT-4.1'), 'judge model gpt-4.1');
+  await p.locator('.mt-name input').fill('tone_check'); await h.btn('Next'); await h.wait(400); await h.has('Metric Configuration'); await h.expect((await p.locator('.mt-model').getAttribute('value')).includes(judge.label), 'judge model ' + judge.id);
   await h.btn('Review'); await h.wait(300); await h.expect(await p.locator('.mt-task').getAttribute('value-state') === 'Negative', 'task required');
   await p.locator('.mt-task textarea').fill('Rate the tone of the reply.'); await p.locator('.mt-def textarea').fill('A friendly reply is warm and professional.');
   await p.locator('.mt-rule input').first().fill('Very friendly'); await h.btn('Review'); await h.wait(400); await h.has('metricName'); await h.has('tone_check');
-  await h.btn('Create'); await h.wait(700); await h.has('Custom'); await h.has('tone_check'); await h.tab('Model Configuration'); await h.has('2025-04-14');
+  await h.btn('Create'); await h.wait(700); await h.has('Custom'); await h.has('tone_check'); await h.tab('Model Configuration'); await h.has(judge.version);
   // evaluation wizard through the value helps
   await h.go('#/launchpad/optimizations'); await h.wait(400); await h.btn('Create'); await h.wait(500); await h.has('Select a task type', 'dlg');
   await p.locator('ui5-dialog[open] .op-tcard[data-k="evaluation"]').click(); await h.wait(700); await h.has('1. Select Test Input');
   await h.btn('Next'); await h.wait(300); await h.expect(await p.locator('.ev-tpl').getAttribute('value-state') === 'Negative', 'template required');
   await p.locator('.ev-tpl').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-tid]', { hasText: 'ticket-triage' }).first().click(); await h.wait(400);
   await p.locator('.ev-models').click(); await h.wait(500); await p.locator('ui5-dialog[open] .op-ptab input').count().catch(() => 0);
-  await p.locator('ui5-dialog[open] .lp-search input').fill('gpt-4o-mini'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click();
-  await p.locator('ui5-dialog[open] .lp-search input').fill('Gemini 2.5 Flash'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); await h.wait(200);
+  await p.locator('ui5-dialog[open] .lp-search input').fill('gpt-5-mini'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click();
+  await p.locator('ui5-dialog[open] .lp-search input').fill('Gemini 3.5 Flash'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); await h.wait(200);
   await p.locator('ui5-dialog[open] .ok').click(); await h.wait(400); await h.expect((await p.locator('.ev-models').getAttribute('value')).split(',').length === 2, 'two models selected');
   await p.locator('.ev-ds').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'genai-eval-test-data' }).click(); await h.wait(400);
   await p.locator('.ev-file input').fill('testdata/ticket_dataset.csv'); await p.locator('.ev-n input').fill('10'); await h.wait(200);
@@ -810,8 +816,8 @@ test('launchpad optimizations: runs, artifacts, metrics, jobs, evaluation and op
   await p.locator('.op-jtab tbody tr', { hasText: j.id }).click(); await h.wait(600); await h.has('Process Overview'); await h.has('evaluation_result'); await h.has('debug_files');
   await h.expect(await p.locator('.op-jstop1').evaluate(b => b.disabled), 'completed job cannot stop');
   await h.tab('Status'); await h.has('Execution completed successfully.'); await h.tab('Logs'); await h.has('completions evaluated'); await h.tab('Metric Resource'); await h.has('Exact Match/true_count');
-  await h.tab('Associated Runs'); await h.has('Run-ticket-triage-gpt-4o-mini');
-  await p.locator('.op-dcard tbody tr', { hasText: 'gpt-4o-mini' }).click(); await h.wait(600); await h.has('Aggregates'); await h.has('average_latency'); await h.has('Categorical Metrics');
+  await h.tab('Associated Runs'); await h.has('Run-ticket-triage-gpt-5-mini');
+  await p.locator('.op-dcard tbody tr', { hasText: 'gpt-5-mini' }).click(); await h.wait(600); await h.has('Aggregates'); await h.has('average_latency'); await h.has('Categorical Metrics');
   // tag edit on the run
   await p.locator('.op-tv input').last().fill('qa-2'); await h.wait(200); await p.locator('.op-tsave').last().click(); await h.wait(400); st = await h.state();
   await h.expect(st.ai.op.runs.some(r => r.tags.some(t => t.k === 'team' && t.v === 'qa-2')), 'tag saved');
@@ -2948,7 +2954,7 @@ test('practice: ML Ops tutorials, Hello World repository and app, house price tr
   await p.evaluate(dep => { const d = S.ai.deployments.find(x => x.id === dep[0]); d.status = 'STOPPED'; d.target = 'STOPPED'; save(); }, dep);
   r = await item('ai-core-deploy'); await h.expect([1, 2, 3, 4, 5, 6, 7].every(i => r.done[i]), 'deploy steps done: ' + Object.keys(r.done));
   // prompt LLMs: chat with an image, then a follow-up
-  await p.evaluate(() => { PR.start('ai-core-generative-ai'); PR.emit('chat-msg', { model: 'gpt-4o', files: 1, images: 1, text: 'What products do you see?', turn: 1 }); });
+  await p.evaluate(() => { PR.start('ai-core-generative-ai'); PR.emit('chat-msg', { model: 'gpt-5-mini', files: 1, images: 1, text: 'What products do you see?', turn: 1 }); });
   await h.go('#/launchpad/chat'); await h.wait(500);
   for (const q of ['What products do you see on the shelf?', 'Group the cereals by their primary ingredients']) { await p.locator('#chatIn').fill(q); await p.locator('#chatIn').press('Enter'); await h.wait(2500); }
   r = await item('ai-core-generative-ai'); await h.expect(r.done[18], 'follow-up chat step done: ' + Object.keys(r.done));
@@ -3190,14 +3196,14 @@ test('practice: HANA RAG tutorial in Python with SAP code, LangGraph agent chall
   await nbRun(h, p, "from ai_core_sdk.ai_core_v2_client import AICoreV2Client\nfrom ai_api_client_sdk.models.parameter_binding import ParameterBinding\nfrom ai_api_client_sdk.models.status import Status\nimport time\nc = AICoreV2Client.from_env()\ncf = c.configuration.create(name='emb', scenario_id='foundation-models', executable_id='azure-openai', parameter_bindings=[ParameterBinding('modelName','text-embedding-3-small'), ParameterBinding('modelVersion','latest')], resource_group='default')\nde = c.deployment.create(configuration_id=cf.id, resource_group='default')\nfor _ in range(30):\n    if c.deployment.get(de.id, resource_group='default').status == Status.RUNNING: break\n    time.sleep(1)\ndef get_embedding(input, model='text-embedding-3-small'):\n    return embeddings.create(model_name=model, input=input).data[0].embedding");
   const top = await nbRun(h, p, `cursor = cc.cursor()\ndef run_vector_search(query, metric="COSINE_SIMILARITY", k=4):\n    sort = 'ASC' if metric == 'L2DISTANCE' else 'DESC'\n    qv = get_embedding(query)\n    sql = '''SELECT TOP {k} "ID2", "TEXT" FROM "GRAPH_DOCU_2503" ORDER BY "{metric}"("VECTOR_STR", TO_REAL_VECTOR('{qv}')) {sort}'''.format(k=k, metric=metric, qv=qv, sort=sort)\n    cursor.execute(sql)\n    return cursor.fetchall()[:k]\nprint(run_vector_search("I want to calculate a shortest path")[0][1])`);
   await h.expect(/shortest path/i.test(top), 'vector search: ' + top.slice(0, 120));
-  const ans = await nbRun(h, p, `from langchain.prompts import PromptTemplate\nfrom gen_ai_hub.proxy.langchain.openai import ChatOpenAI\npromptTemplate = PromptTemplate.from_template("Use the following pieces of context to answer the question at the end.\\nContext:\\n{context}\\nQuestion:\\n{query}\\n")\ndef retrieve_and_query_llm(query, metric='COSINE_SIMILARITY', k=4):\n    context = run_vector_search(query, metric, k)\n    prompt = promptTemplate.format(query=query, context=' '.join(str(context)))\n    print(ChatOpenAI(proxy_model_name='gpt-4o-mini', max_tokens=8000).invoke(prompt).content)\nretrieve_and_query_llm("I want to calculate a shortest path. How do I do that?")`);
+  const ans = await nbRun(h, p, `from langchain.prompts import PromptTemplate\nfrom gen_ai_hub.proxy.langchain.openai import ChatOpenAI\npromptTemplate = PromptTemplate.from_template("Use the following pieces of context to answer the question at the end.\\nContext:\\n{context}\\nQuestion:\\n{query}\\n")\ndef retrieve_and_query_llm(query, metric='COSINE_SIMILARITY', k=4):\n    context = run_vector_search(query, metric, k)\n    prompt = promptTemplate.format(query=query, context=' '.join(str(context)))\n    print(ChatOpenAI(proxy_model_name='gpt-5-mini', max_tokens=8000).invoke(prompt).content)\nretrieve_and_query_llm("I want to calculate a shortest path. How do I do that?")`);
   await h.expect(/SHORTEST_PATH/.test(ans), 'RAG answer from the context: ' + ans.slice(0, 200));
   let open = await prOpen(p, 'ai-core-genai-hana-vector'); await h.expect(!open.length, 'hana vector steps done, open: ' + open);
   // LangGraph challenge: the model calls get_stock, then to_pallets with its result
   await p.evaluate(() => PR.start('py-langgraph-agent'));
   await nbOpen(h, p, 'agent.ipynb', {});
   await nbRun(h, p, 'pip install sap-ai-sdk-gen[langchain] langgraph');
-  const ag = await nbRun(h, p, `from gen_ai_hub.proxy.langchain.openai import ChatOpenAI\nfrom langchain_core.tools import tool\nfrom langgraph.prebuilt import create_react_agent\n@tool\ndef get_stock(material: str) -> int:\n    """Get the stock quantity of a material."""\n    return {"TG11": 1240}.get(material, 0)\n@tool\ndef to_pallets(quantity: int) -> int:\n    """Convert a quantity of pieces to pallets (40 pieces each)."""\n    return -(-quantity // 40)\nagent = create_react_agent(ChatOpenAI(proxy_model_name="gpt-4o-mini"), [get_stock, to_pallets])\nres = agent.invoke({"messages": [{"role": "user", "content": "How many pallets do I need for the stock of material TG11?"}]})\nprint(res["messages"][-1].content)`);
+  const ag = await nbRun(h, p, `from gen_ai_hub.proxy.langchain.openai import ChatOpenAI\nfrom langchain_core.tools import tool\nfrom langgraph.prebuilt import create_react_agent\n@tool\ndef get_stock(material: str) -> int:\n    """Get the stock quantity of a material."""\n    return {"TG11": 1240}.get(material, 0)\n@tool\ndef to_pallets(quantity: int) -> int:\n    """Convert a quantity of pieces to pallets (40 pieces each)."""\n    return -(-quantity // 40)\nagent = create_react_agent(ChatOpenAI(proxy_model_name="gpt-5-mini"), [get_stock, to_pallets])\nres = agent.invoke({"messages": [{"role": "user", "content": "How many pallets do I need for the stock of material TG11?"}]})\nprint(res["messages"][-1].content)`);
   await h.expect(/1240/.test(ag) && /31/.test(ag), 'agent used both tools: ' + ag.slice(0, 200));
   open = await prOpen(p, 'py-langgraph-agent'); await h.expect(!open.length, 'langgraph steps done, open: ' + open);
 });
@@ -3211,7 +3217,7 @@ test('bas: deno notebook and npx tsx with the SAP Cloud SDK for AI (practice jav
   const termOut = () => p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); const t = sp.terms.find(x => x.id === sp.curTerm); return t.lines.map(l => l.t).join('\n'); });
   await term('npm init -y', 800); await term('npm install @sap-ai-sdk/ai-api @sap-ai-sdk/orchestration dotenv');
   // a TypeScript file in the terminal
-  await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, '/home/user/projects/genai-practice/hello.ts', "import 'dotenv/config';\nimport { DeploymentApi } from '@sap-ai-sdk/ai-api';\nimport { OrchestrationClient } from '@sap-ai-sdk/orchestration';\nconst ds = await DeploymentApi.deploymentQuery({}, { 'AI-Resource-Group': 'default' }).execute();\nconsole.log('deployments:', ds.count > 0);\nconst client = new OrchestrationClient({ promptTemplating: { model: { name: 'gpt-4o-mini' }, prompt: { template: [{ role: 'user', content: 'What is SAP BTP? {{?x}}' }] } } }, { resourceGroup: 'default' });\nconst r = await client.chatCompletion({ placeholderValues: { x: 'In one line.' } });\nconsole.log('answer:', r.getContent().length > 10);"); save(); });
+  await p.evaluate(() => { const sp = S.build.devSpaces.find(s => s.name === 'MyDevSpace'); BAS.fs.write(sp, '/home/user/projects/genai-practice/hello.ts', "import 'dotenv/config';\nimport { DeploymentApi } from '@sap-ai-sdk/ai-api';\nimport { OrchestrationClient } from '@sap-ai-sdk/orchestration';\nconst ds = await DeploymentApi.deploymentQuery({}, { 'AI-Resource-Group': 'default' }).execute();\nconsole.log('deployments:', ds.count > 0);\nconst client = new OrchestrationClient({ promptTemplating: { model: { name: 'gpt-5-mini' }, prompt: { template: [{ role: 'user', content: 'What is SAP BTP? {{?x}}' }] } } }, { resourceGroup: 'default' });\nconst r = await client.chatCompletion({ placeholderValues: { x: 'In one line.' } });\nconsole.log('answer:', r.getContent().length > 10);"); save(); });
   await term('npx tsx hello.ts', 3000); await term('node hello.ts', 1200);
   const to = await termOut();
   await h.expect(/deployments: true/.test(to) && /answer: true/.test(to), 'npx tsx ran the SDK: ' + to.slice(-400));
@@ -3222,7 +3228,7 @@ test('bas: deno notebook and npx tsx with the SAP Cloud SDK for AI (practice jav
   await nbRun(h, p, "import { buildDpiMaskingProvider } from '@sap-ai-sdk/orchestration';\nconst maskingProvider = buildDpiMaskingProvider({ method: 'anonymization', entities: ['profile-person', 'profile-email', 'profile-phone'] });");
   await nbRun(h, p, "import { buildTranslationConfig } from '@sap-ai-sdk/orchestration';\nconst translationConfig = { input: buildTranslationConfig('input', { sourceLanguage: 'de-DE', targetLanguage: 'en-US' }), output: buildTranslationConfig('output', { sourceLanguage: 'en-US', targetLanguage: 'de-DE' }) };");
   await nbRun(h, p, "import { buildAzureContentSafetyFilter } from '@sap-ai-sdk/orchestration';\nconst inputFilter = buildAzureContentSafetyFilter('input', { hate: 'ALLOW_SAFE_LOW', violence: 'ALLOW_SAFE_LOW' });\nconst outputFilter = buildAzureContentSafetyFilter('output', { hate: 'ALLOW_SAFE', violence: 'ALLOW_SAFE' });");
-  const ans = await nbRun(h, p, "import { OrchestrationClient } from '@sap-ai-sdk/orchestration';\nconst orchestrationClient = new OrchestrationClient({\n  promptTemplating: { model: { name: 'gpt-4o', params: { temperature: 0 } }, prompt: { template: [\n    { role: 'system', content: 'You are a customer support assistant. Analyze the sentiment of the user request provided and return whether the sentiment is positive, neutral, or negative.' },\n    { role: 'user', content: 'Please analyze the sentiment of the following support request: {{ ?support_text }}' }] } },\n  translation: translationConfig, masking: { masking_providers: [maskingProvider] }, filtering: { input: { filters: [inputFilter] }, output: { filters: [outputFilter] } }\n}, { resourceGroup: 'default' });\nconst response = await orchestrationClient.chatCompletion({ placeholderValues: { support_text: txtContent } });\nconsole.log(response.getContent());");
+  const ans = await nbRun(h, p, "import { OrchestrationClient } from '@sap-ai-sdk/orchestration';\nconst orchestrationClient = new OrchestrationClient({\n  promptTemplating: { model: { name: 'gpt-5.4', params: { temperature: 0 } }, prompt: { template: [\n    { role: 'system', content: 'You are a customer support assistant. Analyze the sentiment of the user request provided and return whether the sentiment is positive, neutral, or negative.' },\n    { role: 'user', content: 'Please analyze the sentiment of the following support request: {{ ?support_text }}' }] } },\n  translation: translationConfig, masking: { masking_providers: [maskingProvider] }, filtering: { input: { filters: [inputFilter] }, output: { filters: [outputFilter] } }\n}, { resourceGroup: 'default' });\nconst response = await orchestrationClient.chatCompletion({ placeholderValues: { support_text: txtContent } });\nconsole.log(response.getContent());");
   await h.expect(/negativ\b/.test(ans), 'German sentiment answer: ' + ans.slice(0, 160));
   const err = await nbRun(h, p, "import { Nope } from '@sap-ai-sdk/langchain-nope';");
   await h.expect(/Cannot find module|not found|Could not find a matching package/i.test(err), 'missing package error: ' + err.slice(0, 160));
@@ -3262,7 +3268,7 @@ artifact_id = requests.post(f"{AICORE_BASE_URL}/v2/lm/artifacts", headers=_get_h
 spec = {"template": [{"role": "user", "content": "List the benefits and side effects of the drug in the following consumer health question: {{?question}}."}], "defaults": {}}
 prompt_template_id = requests.post(f"{AICORE_BASE_URL}/v2/lm/promptTemplates", headers=_get_headers(), data=json.dumps({"name": "prompt-registry-eval-demo", "version": "1.0.0", "scenario": "genai-evaluations", "spec": spec})).json()["id"]
 print(artifact_id, prompt_template_id)`);
-  const ex = await nbRun(h, p, `selected_models_str = "gemini-2.5-pro:001,gpt-4o:2024-08-06"
+  const ex = await nbRun(h, p, `selected_models_str = "gemini-3.8-flash:001,gpt-5.4:2026-03-05"
 selected_metrics_str = "Pointwise Correctness,BLEU,ROUGE,Exact Match"
 test_datasets = json.dumps({"path": "testdata/medicalqna_dataset.csv", "type": "csv"})
 pb = [{"key": "repetitions", "value": "1"}, {"key": "orchestrationDeploymentURL", "value": DEPLOYMENT_URL}, {"key": "metrics", "value": selected_metrics_str}, {"key": "testDataset", "value": test_datasets}, {"key": "promptTemplate", "value": prompt_template_id}, {"key": "models", "value": selected_models_str}]
@@ -3312,7 +3318,7 @@ print([len(pd.read_sql_query(f"SELECT * FROM {t}", con)) for t in ['run', 'confi
   open = await prOpen(p, 'ai-core-genaihub-prompt-optimization'); await h.expect(!open.length, 'bruno optimization steps done, open: ' + open);
 });
 
-test('practice: multimodal input (gpt-4o images with curl in BAS, SAP Streamlit chatbot with Gemini: video, voice, image)', async (h, p) => {
+test('practice: multimodal input (GPT-5.4 images with curl in BAS, SAP Streamlit chatbot with Gemini: video, voice, image)', async (h, p) => {
   await h.fresh('#/'); const K = await PRAC_KEY(p);
   const D = '/home/user/projects/genai-practice'; const APP = D + '/aicore-genai-samples/genai-sample-apps/Multimodal Intelligent Response Assistant';
   const SPX = "S.build.devSpaces.find(s => s.name === 'MyDevSpace')";
@@ -3321,25 +3327,25 @@ test('practice: multimodal input (gpt-4o images with curl in BAS, SAP Streamlit 
   const deploy = model => p.evaluate(([K, model]) => { const t = AIC.request({ method: 'POST', url: K.url + '/oauth/token?grant_type=client_credentials', headers: { authorization: 'Basic ' + btoa(K.clientid + ':' + K.clientsecret) } }).body.access_token; const H = { authorization: 'Bearer ' + t, 'ai-resource-group': 'default' }; const A = K.serviceurls.AI_API_URL;
     const c = AIC.request({ method: 'POST', url: A + '/v2/lm/configurations', headers: H, body: { name: model, scenarioId: 'foundation-models', executableId: /gemini/.test(model) ? 'gcp-vertexai' : 'azure-openai', parameterBindings: [{ key: 'modelName', value: model }, { key: 'modelVersion', value: 'latest' }] } }).body;
     return AIC.request({ method: 'POST', url: A + '/v2/lm/deployments', headers: H, body: { configurationId: c.id } }).body.id; }, [K, model]);
-  // 1. GPT-4o with SAP's images, curl path
+  // 1. GPT-5.4 with SAP's images, curl path
   await p.evaluate(() => PR.start('ai-core-gpt4o-consumption', 'curl')); await h.go('#/cockpit/sa/sa-ai/instances');
-  const g4 = await deploy('gpt-4o'); await h.wait(6000);
+  const vis = await deploy('gpt-5.4'); await h.wait(6000);
   await h.go('#/bas/manager'); await h.wait(500); const spId = await p.evaluate(SPX => eval(SPX).id, SPX); await h.go('#/bas/' + spId); await h.wait(2000);
   await term(`curl -X POST '${K.url}/oauth/token?grant_type=client_credentials' -u '${K.clientid}:${K.clientsecret}'`, D);
   const tok = (/"access_token":"([^"]+)"/.exec(await termOut()) || [])[1]; await h.expect(!!tok, 'curl token');
   const IMG = f => 'https://raw.githubusercontent.com/SAP-samples/ai-core-samples/main/09_BusinessAIWeek/images/' + f;
   const T = [['describe the scene', 'sceneDetection.jpg', /office desk/], ['give me the bottle color and its count', 'objectDetection.jpg', /1 bottle/], ['what is this graph about', 'graph.jpg', /stock market index/], ['find x', 'math.jpg', /x = −1|x = -1/], ['extract text', 'handwrittenText.png', /Handwrytten/]];
-  for (const [q, f, re] of T) { await term(`curl -L '${K.serviceurls.AI_API_URL}/v2/inference/deployments/${g4}/chat/completions?api-version=2023-05-15' \\\n--header 'AI-Resource-Group: default' \\\n--header 'Content-Type: application/json' \\\n--header 'Authorization: Bearer ${tok}' \\\n--data '{\n  "messages": [ { "role": "user", "content": [ { "type": "text", "text": "${q}" },\n    { "type": "image_url", "image_url": { "url": "${IMG(f)}" } } ] } ], "max_tokens": 4096 }'`, D);
+  for (const [q, f, re] of T) { await term(`curl -L '${K.serviceurls.AI_API_URL}/v2/inference/deployments/${vis}/chat/completions?api-version=2024-10-21' \\\n--header 'AI-Resource-Group: default' \\\n--header 'Content-Type: application/json' \\\n--header 'Authorization: Bearer ${tok}' \\\n--data '{\n  "messages": [ { "role": "user", "content": [ { "type": "text", "text": "${q}" },\n    { "type": "image_url", "image_url": { "url": "${IMG(f)}" } } ] } ], "max_completion_tokens": 4096 }'`, D);
     const last = (await termOut()).split('\n').pop(); await h.expect(re.test(last), `${q}: ${last.slice(100, 260)}`); }
-  let open = await prOpen(p, 'ai-core-gpt4o-consumption'); await h.expect(!open.length, 'gpt-4o curl steps done, open: ' + open);
+  let open = await prOpen(p, 'ai-core-gpt4o-consumption'); await h.expect(!open.length, 'image steps with curl done, open: ' + open);
   // 2. SAP's Streamlit chatbot
   await p.evaluate(() => PR.start('ai-core-genaihub-multimodal-usage')); await h.go('#/cockpit/sa/sa-ai/instances'); await h.go('#/bas/' + spId); await h.wait(1500);
   await term('git clone https://github.com/SAP-samples/aicore-genai-samples.git', D);
   await h.expect(/Resolving deltas: 100%/.test(await termOut()), 'git clone output');
   await term('pip install -r requirements.txt', APP);
   await h.expect(/Successfully installed streamlit-1\.52\.0/.test(await termOut()), 'pip -r installs streamlit');
-  const gm = await deploy('gemini-2.5-flash'); await h.wait(6000);
-  await p.evaluate(([SPX, APP, gm, K]) => { const sp = eval(SPX); const f = APP + '/main.py'; sp.fs[f] = sp.fs[f].replace('Enter Your Model Deployement ID', gm).replace('gemini-2.0-flash', 'gemini-2.5-flash');
+  const gm = await deploy('gemini-3.5-flash'); await h.wait(6000);
+  await p.evaluate(([SPX, APP, gm, K]) => { const sp = eval(SPX); const f = APP + '/main.py'; sp.fs[f] = sp.fs[f].replace('Enter Your Model Deployement ID', gm).replace('gemini-2.0-flash', 'gemini-3.5-flash');
     sp.fs[APP + '/.env'] = `AICORE_AUTH_URL="${K.url}"\nAICORE_CLIENT_ID="${K.clientid}"\nAICORE_CLIENT_SECRET="${K.clientsecret}"\nAICORE_BASE_URL="${K.serviceurls.AI_API_URL}/v2"\nAICORE_RESOURCE_GROUP="default"\n`; save(); }, [SPX, APP, gm, K]);
   await p.evaluate(APP => BAS.termRun(S.build.devSpaces.find(s => s.name === 'MyDevSpace'), 'streamlit run main.py', APP), APP); await h.wait(4000);
   await h.expect(/Local URL: http:\/\/localhost:8501/.test(await termOut()), 'streamlit prints its URL');
@@ -3499,7 +3505,7 @@ test('practice: inference observability and batch consumption (SAP Bruno collect
   await send('Get Batch Details'); await send('List Batch Jobs'); await h.expect(/deleted/.test(await send('Delete Batch Job')), 'deleted');
   open = await prOpen(p, 'ai-core-genaihub-batch-consumption'); await h.expect(open.join() === 'Get the input files', 'batch steps done, open: ' + open);
 });
-test('practice: SAP RPT-1 (Bruno collection with a parquet file, Python notebook with the Excel file)', async (h, p) => {
+test('practice: SAP-RPT-1.6 (Bruno collection with a parquet file, Python notebook with the Excel file)', async (h, p) => {
   await h.fresh('#/'); const K = await PRAC_KEY(p);
   const ID = 'ai-core-genaihub-sap-rpt-model-usage';
   await h.go('#/cockpit/sa/sa-ai/instances'); await p.evaluate(id => PR.start(id, 'bruno'), ID); await h.wait(300); await h.go('#/api-client'); await h.wait(800);
@@ -3510,7 +3516,7 @@ test('practice: SAP RPT-1 (Bruno collection with a parquet file, Python notebook
   await p.locator('.ap-r[data-req="get_token"]').first().click(); await h.wait(300);
   await p.locator('#apEnvCfg').click(); await h.wait(500); await p.locator('#apEnvKey').click(); await h.wait(400); await h.dlg().locator('ui5-button', { hasText: 'Fill' }).click(); await h.wait(400); await p.locator('#apEnvUse').click(); await h.wait(500);
   await h.expect(/access_token/.test(await send('get_token')), 'token (camelCase variables filled)');
-  await send('create_configuration'); const cid = await p.evaluate(() => S.ai.configs.filter(c => /sap-rpt-1-small/.test(JSON.stringify(c))).pop().id);
+  await send('create_configuration'); const cid = await p.evaluate(() => S.ai.configs.filter(c => c.params && c.params.modelName === 'sap-rpt-1.6').pop().id);
   await setVar('configurationId', cid); await send('create_deployment'); const did = await p.evaluate(() => S.ai.deployments.slice(-1)[0].id); await setVar('deploymentId', did);
   await h.expect(/404|not running|RUNNING/i.test(await send('predict_parquet')), 'predict before the deployment runs is refused');
   await h.wait(12000);
@@ -3547,7 +3553,7 @@ from gen_ai_hub.proxy.native.sap.client import RPTClient
 from tabulate import tabulate
 all_rows = context_df.to_dict(orient='records') + predict_df.to_dict(orient='records')
 body = RPTRequest(prediction_config=PredictionConfig(target_columns=[TargetColumn(name=TARGET_REG, task_type='regression', prediction_placeholder=PREDICT_TOKEN), TargetColumn(name=TARGET_CLS, task_type='classification', prediction_placeholder=PREDICT_TOKEN)]), index_column=INDEX_COLUMN, rows=all_rows)
-response = RPTClient().predict(body=body, model_name='sap-rpt-1-small')
+response = RPTClient().predict(body=body, model_name='sap-rpt-1.6')
 results = [{INDEX_COLUMN: r[INDEX_COLUMN], 'Predicted Days Late': r[TARGET_REG][0].prediction, 'Predicted Risk Score': r[TARGET_CLS][0].prediction, 'Risk Score Confidence': round(r[TARGET_CLS][0].confidence, 4)} for r in response.predictions]
 print(len(results))
 print(tabulate(results[:2], headers='keys', tablefmt='grid'))
@@ -3618,7 +3624,7 @@ test('practice: tabular AI orchestration (data lake authorization, Context Regis
   await h.expect(/"status": "ACTIVE"/.test(await send('3b. Get Scenario Configuration status')), 'scenario configuration ACTIVE');
   // the model is a variable of the folder, shown and changed in its settings
   await p.locator('.ap-f', { hasText: '3. Tabular Orchestration' }).first().hover(); await p.locator('.ap-f', { hasText: '3. Tabular Orchestration' }).first().locator('.ap-more').click(); await h.wait(300); await h.menu('Settings'); await h.wait(400);
-  await h.expect(await p.locator('.fv-v').first().inputValue() === 'sap-rpt-1.5-large', 'folder variable modelName shown'); await p.locator('#apFolderNo').click(); await h.wait(300);
+  await h.expect(await p.locator('.fv-v').first().inputValue() === 'sap-rpt-1.6-large', 'folder variable modelName shown'); await p.locator('#apFolderNo').click(); await h.wait(300);
   // predictions with the context strategies
   const pj = async n => { const s = await send(n, 1800); try { return JSON.parse(s); } catch (e) { return { raw: s }; } };
   const r1 = await pj('1. Get predictions'); await h.expect(r1.predictions && r1.predictions.length === 3 && r1.metadata.num_rows === 8195 && r1.metadata.num_query_rows === 3, 'random with the default size: ' + JSON.stringify(r1).slice(0, 300));
@@ -3641,7 +3647,7 @@ test('practice: tabular AI orchestration with Python (registry, authorization, s
 import json, time, requests, pandas as pd
 cfg = json.load(open('aicore-config.json'))
 CLIENT_ID, CLIENT_SECRET, AUTH_URL = cfg['clientid'], cfg['clientsecret'], cfg['url']
-BASE_URL, RESOURCE_GROUP, MODEL_NAME = cfg['serviceurls']['AI_API_URL'], 'default', 'sap-rpt-1.5-large'
+BASE_URL, RESOURCE_GROUP, MODEL_NAME = cfg['serviceurls']['AI_API_URL'], 'default', 'sap-rpt-1.6-large'
 PREFIX = "genai-practice"
 def get_token():
     r = requests.post(AUTH_URL + "/oauth/token", data={"grant_type": "client_credentials"}, auth=(CLIENT_ID, CLIENT_SECRET)); r.raise_for_status(); return r.json()["access_token"]
@@ -4216,7 +4222,7 @@ test('joule studio: own agent (configuration and its errors, skill, document, to
   // tests: one fails after a change by hand, Joule repairs it
   await h.go(`${at}/testing`); await p.locator('#jwTestSol').click(); await k.till('the report', () => !S.js.solutions[0].busy && !!S.js.solutions[0].report); const rep = (await k.sol()).report; await h.expect(rep && JSON.stringify(rep).length > 20, 'a test report');
   // changes in words
-  await k.say('Set the temperature to 0.3'); await k.idle(); await k.say('Use gpt-5 and gemini-2.5-pro as fallback models'); await k.idle(); await k.say('It also needs supplier invoices'); await k.idle(); const s = await k.sol(); await h.expect(s.agent.temp === '0.3' || +s.agent.temp === 0.3, 'the temperature: ' + s.agent.temp); await h.expect(/gpt-5/.test(JSON.stringify(s.agent.fallback)), 'the fallback models'); await h.expect(s.assets.some(a => /supplierinvoice/.test(a.name)), 'one more MCP server');
+  await k.say('Set the temperature to 0.3'); await k.idle(); await k.say('Use gpt-5.5 and gemini-3.8-flash as fallback models'); await k.idle(); await k.say('It also needs supplier invoices'); await k.idle(); const s = await k.sol(); await h.expect(s.agent.temp === '0.3' || +s.agent.temp === 0.3, 'the temperature: ' + s.agent.temp); await h.expect(/gpt-5\.5.*gemini-3\.8-flash/.test(JSON.stringify(s.agent.fallback)), 'the fallback models: ' + JSON.stringify(s.agent.fallback)); await h.expect(s.assets.some(a => /supplierinvoice/.test(a.name)), 'one more MCP server');
   await k.say('Which points are open?'); await k.idle(); await h.expect(await p.evaluate(() => S.js.solutions[0].chat.filter(c => c.k === 'text').pop().md.length > 10), 'Joule answers a question about the solution');
 });
 test('joule studio: evaluations, monitoring, traces and access of an own agent (three scenarios fail, Joule repairs them, second run, practice traffic, 403 without access)', async (h, p) => {
@@ -4456,16 +4462,16 @@ test('practice: challenge Capstone 1 robot help in Cloud Foundry (crash of the f
   // the documentation system delivers, twice
   await b.run(1, `${K.KEY}\n${K.JOB}`); o = await b.run(1, K.LOAD); await h.expect(/200 OK/.test(o) && /"value":20/.test(o), 'first delivery: ' + o); await k.steps(I, '0,1,2', 'first delivery'); await live(3, /sent 20 texts to the embedding model/, 'what the delivery cost'); o = await b.run(1, K.LOAD); await h.expect(/"value":0/.test(o), 'second delivery: ' + o); await k.steps(I, '0,1,2,3', 'second delivery');
   // the template: first only for the resource group, then for the tenant
-  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); await k.setEd([['system', K.SYS1], ['user', K.USR]], 'gpt-4o-mini'); await k.saveAs('robot-answer', '1.0.0', 'robot-help');
+  await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); await k.setEd([['system', K.SYS1], ['user', K.USR]], 'gpt-5-mini'); await k.saveAs('robot-answer', '1.0.0', 'robot-help');
   // my own token, without and with the role
   await h.go('#/cockpit/sa/sa-ai/users'); await h.wait(600); o = await b.run(1, `${K.MINE}\n${K.DOORTEST.split('\n').pop()}`); await h.expect(/403 Forbidden/.test(o), 'without the role: ' + o); await p.locator('ui5-table-row', { hasText: 'learner@example.com' }).first().click(); await h.wait(600); await assignRc(h, p, 'Technician (robot-help');
   o = await b.run(1, `${K.MINE}\n${K.DOORTEST.split('\n').pop()}`); await h.expect(/500 Internal Server Error/.test(o) && !/robot-answer/.test(o), 'the caller gets no details: ' + o); o = await b.run(1, 'cf logs robot-help-srv --recent'); await h.expect(/robot-answer/.test(o), 'the log has the details: ' + o.slice(-900));
-  await p.evaluate(() => { S.ai.templates = S.ai.templates.filter(t => t.name !== 'robot-answer'); save(); }); await k.setEd([['system', K.SYS1], ['user', K.USR]], 'gpt-4o-mini'); await k.saveAs('robot-answer', '1.0.0', 'robot-help', 'Tenant'); await b.open(); o = await b.run(1, K.DOORTEST); await h.expect((o.match(/HTTP\/1\.1 \d+/g) || []).join() === 'HTTP/1.1 401,HTTP/1.1 403,HTTP/1.1 403,HTTP/1.1 200' && /10 hours/.test(o), 'four doors: ' + o); await k.steps(I, '0,1,2,3,4', 'the doors');
+  await p.evaluate(() => { S.ai.templates = S.ai.templates.filter(t => t.name !== 'robot-answer'); save(); }); await k.setEd([['system', K.SYS1], ['user', K.USR]], 'gpt-5-mini'); await k.saveAs('robot-answer', '1.0.0', 'robot-help', 'Tenant'); await b.open(); o = await b.run(1, K.DOORTEST); await h.expect((o.match(/HTTP\/1\.1 \d+/g) || []).join() === 'HTTP/1.1 401,HTTP/1.1 403,HTTP/1.1 403,HTTP/1.1 200' && /10 hours/.test(o), 'four doors: ' + o); await k.steps(I, '0,1,2,3,4', 'the doors');
   // the 12 questions, what they cost, a name
   await live(5, /1 of 12 answers are right/, 'one question so far'); o = await b.run(1, K.RUN); await h.expect(/12 of 12 right/.test(o), 'the test: ' + o); await k.steps(I, '0,1,2,3,4,5,6', '12 answers'); await h.expect(/about snow/.test(await k.ask(I, 7, '12')), 'not all 12'); await h.expect(!(await k.ask(I, 7, '10')), '10 of 12');
   o = await b.run(1, `curl -s -X POST $APP/ask -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '${JSON.stringify(await p.evaluate(() => PR.KCS.NAMED))}'`); await h.expect(/10 hours/.test(o), 'the question with a name: ' + o); await k.steps(I, '0,1,2,3,4,5,6,7,8', 'no name');
   // new instructions and a new text, both without a deployment
-  await live(9, /has a new revision since the last deployment/, 'the template'); const at = await p.evaluate(() => Object.values(BAS.store().cfApps).find(a => a.name === 'robot-help-srv').deployed); await k.setEd([['system', K.SYS2], ['user', K.USR]], 'gpt-4o-mini'); await k.saveAs('robot-answer', '1.0.0', 'robot-help', 'Tenant'); await h.expect(await p.evaluate(() => S.ai.templates.filter(t => t.name === 'robot-answer').map(t => t.revs.length).join()) === '2', 'a second revision');
+  await live(9, /has a new revision since the last deployment/, 'the template'); const at = await p.evaluate(() => Object.values(BAS.store().cfApps).find(a => a.name === 'robot-help-srv').deployed); await k.setEd([['system', K.SYS2], ['user', K.USR]], 'gpt-5-mini'); await k.saveAs('robot-answer', '1.0.0', 'robot-help', 'Tenant'); await h.expect(await p.evaluate(() => S.ai.templates.filter(t => t.name === 'robot-answer').map(t => t.revs.length).join()) === '2', 'a second revision');
   await b.open(); o = await b.run(1, K.RUN); await h.expect(/Questions\? Call 0800 555 0147\./.test(o) && /1[12] of 12 right/.test(o), 'the new instructions: ' + o); await k.steps(I, '0,1,2,3,4,5,6,7,8,9', 'new instructions'); o = await b.run(1, K.BATTERY); await h.expect(/"value":1/.test(o) && /12 hours/.test(o), 'the bigger battery: ' + o); await k.done(I);
   await h.expect(at === await p.evaluate(() => Object.values(BAS.store().cfApps).find(a => a.name === 'robot-help-srv').deployed), 'no further deployment'); await h.go('#/practice/path/capstones'); await h.has('1 of 4 done');
 });
@@ -5645,7 +5651,7 @@ const CLS_FOOT = '  ENDMETHOD.\nENDCLASS.\n';
 test('practice: ABAP ISLM simple scenario (INTS, deploy, ADT console class)', async (h, p) => {
   await h.fresh('#/'); await s4prepare(h, p); await s4oauth(h, p); await h.ok('OK');
   await p.evaluate(() => PR.start('abap-islm-simple-genai-scenario'));
-  await islmScenario(h, p, { ints: 'ZDEMO_INTS', desc: 'Simple ABAP AI demo', intm: 'ZDEMO_INTM', prov: 'Azure OpenAI', model: 'gpt-4.1-mini' });
+  await islmScenario(h, p, { ints: 'ZDEMO_INTS', desc: 'Simple ABAP AI demo', intm: 'ZDEMO_INTM', prov: 'Azure OpenAI', model: 'gpt-5-mini' });
   const out = await adtClass(h, p, 'zdemo_islm_simple', CLS_HEAD('zdemo_islm_simple') + `    TRY.
         FINAL(api) = cl_aic_islm_compl_api_factory=>get( )->create_instance( islm_scenario = 'ZDEMO_INTS' ).
         FINAL(msgs) = api->create_message_container( ).
@@ -5665,7 +5671,7 @@ const APPLICANT = 'Name: Jordan Smith, e-mail jordan.smith@example.com. Five yea
 test('practice: ABAP ISLM orchestration (EFT, masking, translation to Spanish)', async (h, p) => {
   await h.fresh('#/'); await s4prepare(h, p); await s4oauth(h, p); await h.ok('OK');
   await p.evaluate(() => PR.start('abap-islm-orchestration-service-consumption'));
-  await islmScenario(h, p, { ints: 'ZDEMO_INTS_ORCH', desc: 'ABAP AI with orchestration', intm: 'ZDEMO_INTM_ORCH', prov: 'AWS Bedrock', model: 'anthropic--claude-4-sonnet', eft: 'execution_flow_template_orchestration.json', tgt: 'Spanish',
+  await islmScenario(h, p, { ints: 'ZDEMO_INTS_ORCH', desc: 'ABAP AI with orchestration', intm: 'ZDEMO_INTM_ORCH', prov: 'AWS Bedrock', model: 'anthropic--claude-4.6-sonnet', eft: 'execution_flow_template_orchestration.json', tgt: 'Spanish',
     tpls: [['prompt', 'ISLM_SYSTEMPROMPT', 'You are a recruiter. Summarise the application in three short bullet points and give a score from 1 to 5.'], ['prompt', 'ISLM_USERINPUT', 'Application: {ISLM_Applicant}']] });
   const out = await adtClass(h, p, 'zdemo_islm_orch', CLS_HEAD('zdemo_islm_orch') + `    TRY.
         FINAL(api) = cl_aic_islm_orch_api_factory=>get( )->create_instance( islm_scenario = 'ZDEMO_INTS_ORCH' ).
@@ -5685,7 +5691,7 @@ test('practice: ABAP ISLM orchestration (EFT, masking, translation to Spanish)',
 test('practice: ABAP ISLM grounding (documents, vector repository, grounding template)', async (h, p) => {
   await h.fresh('#/'); await s4prepare(h, p); await s4oauth(h, p); await h.ok('OK');
   await p.evaluate(() => PR.start('abap-islm-orchestration-grounding-consumption'));
-  await islmScenario(h, p, { ints: 'ZDEMO_INTS_GROUNDING', desc: 'ABAP AI with grounding', intm: 'ZDEMO_INTM_GROUNDING', prov: 'AWS Bedrock', model: 'anthropic--claude-4-sonnet', eft: 'execution_flow_template_grounding.json', repo: 1,
+  await islmScenario(h, p, { ints: 'ZDEMO_INTS_GROUNDING', desc: 'ABAP AI with grounding', intm: 'ZDEMO_INTM_GROUNDING', prov: 'AWS Bedrock', model: 'anthropic--claude-4.6-sonnet', eft: 'execution_flow_template_grounding.json', repo: 1,
     docs: ['SW_DEV_CONSULTING', 'CONTROLLING', 'HR', 'SW_DEV_AI', 'SW_DEV'],
     tpls: [['prompt', 'USERPROMPT', 'Applicant profile: {ISLM_UserInput}'], ['prompt', 'SYSTEMPROMPT', 'You screen applicants. Rate the applicant against this guideline and use its weights: {ISLM_GROUNDING_OUTPUT}'], ['grounding', 'GROUNDING_QUERY', 'Hiring guideline for the organization type {ISLM_OrgType}']] });
   const out = await adtClass(h, p, 'zdemo_islm_grounding', CLS_HEAD('zdemo_islm_grounding') + `    TRY.
@@ -5785,7 +5791,7 @@ test('practice: evaluation quickstart in AI Launchpad (genai-data secret, datase
   await h.go('#/launchpad/optimizations'); await h.wait(400); await h.btn('Create'); await h.wait(500); await p.locator('ui5-dialog[open] .op-tcard[data-k="evaluation"]').click(); await h.wait(700);
   await p.locator('.ev-tpl').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-tid]', { hasText: 'prompt-registry-eval-acc-test' }).first().click(); await h.wait(400);
   await p.locator('.ev-models').click(); await h.wait(500);
-  for (const q of ['GPT-4o mini', 'Gemini 2.5 Flash']) { await p.locator('ui5-dialog[open] .lp-search input').fill(q); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); }
+  for (const q of ['GPT-5 mini', 'Gemini 3.5 Flash']) { await p.locator('ui5-dialog[open] .lp-search input').fill(q); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); }
   await p.locator('ui5-dialog[open] .ok').click(); await h.wait(400);
   await p.locator('.ev-ds').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'genai-eval-test-data' }).click(); await h.wait(400);
   await p.locator('.ev-file input').fill('testdata/medicalqna_dataset.csv'); await p.locator('.ev-file input').press('Tab'); await p.locator('.ev-n input').fill('20'); await h.wait(300); await shot('ev-wiz1');
@@ -5977,20 +5983,20 @@ test('practice: prompt optimization in AI Launchpad (uploaded dataset, template,
   // the job
   await h.go('#/launchpad/optimizations/new/optimization'); await h.wait(600);
   await p.locator('.op-tpl').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-tid]', { has: p.locator('.pm-nm', { hasText: /^facility-json-template$/ }) }).first().click(); await h.wait(400);
-  await p.locator('.op-origin').click(); await h.wait(600); await p.locator('ui5-dialog[open] .mb-card').filter({ hasText: 'GPT-4o' }).filter({ hasNotText: /mini/i }).first().click(); await h.wait(500);
+  await p.locator('.op-origin').click(); await h.wait(600); await p.locator('ui5-dialog[open] .mb-card').filter({ hasText: '(gpt-5.4)' }).first().click(); await h.wait(500);
   await p.locator('.op-targets').evaluate(el => el.dispatchEvent(new CustomEvent('value-help-trigger'))); await h.wait(500);
-  await p.locator('ui5-dialog[open] .lp-search input').fill('Gemini 2.5 Pro'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); await p.locator('ui5-dialog[open] .ok').click(); await h.wait(400);
+  await p.locator('ui5-dialog[open] .lp-search input').fill('Gemini 3.8 Flash'); await h.wait(300); await p.locator('ui5-dialog[open] tr[data-id]').first().click(); await p.locator('ui5-dialog[open] .ok').click(); await h.wait(400);
   await p.locator('.op-ds').click(); await h.wait(500); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'facility-train' }).first().click(); await h.wait(400);
   await p.locator('.op-file input').fill('facility-train.json'); await h.wait(200);
   await h.btn('Next'); await h.wait(500); await p.locator('.op-mcards.pick .op-mcard', { hasText: 'JSON_Match' }).click(); await h.wait(300);
-  await h.btn('Next'); await h.wait(500); await h.expect((await p.locator('.op-mn').getAttribute('value')) === 'facility-json-template-gemini-2_5-pro', 'adapted name');
+  await h.btn('Next'); await h.wait(500); await h.expect((await p.locator('.op-mn').getAttribute('value')) === 'facility-json-template-gemini-3_8-flash', 'adapted name');
   await h.btn('Review'); await h.wait(400); await h.btn('Create'); await h.wait(800);
   let st = await h.state(); const jj = st.ai.op.jobs.filter(x => x.kind === 'optimization' && x.cfg.tpl === 'facility-json-template').pop();
   o = await open(); await h.expect(o[0] === 'Follow the execution and its logs', 'job created, open: ' + o.join('|') + ' ' + JSON.stringify(jj && [jj.cfg.origin, jj.cfg.targets, jj.cfg.metric, jj.cfg.file, jj.rg]));
   await h.wait(17500); st = await h.state(); const j = st.ai.op.jobs.find(x => x.id === jj.id); await h.expect(j.status === 'COMPLETED', 'job completed: ' + j.status);
   await h.go('#/launchpad/executions/' + j.id); await h.wait(600); await h.tab('Logs'); await h.wait(500);
   o = await open(); await h.expect(o[0] === 'Find the adapted prompt template', 'logs seen, open: ' + o.join('|'));
-  const t = st.ai.templates.find(x => x.name === 'facility-json-template-gemini-2_5-pro'); await h.expect(!!t, 'adapted template saved');
+  const t = st.ai.templates.find(x => x.name === 'facility-json-template-gemini-3_8-flash'); await h.expect(!!t, 'adapted template saved');
   await h.go('#/launchpad/prompts/t/' + t.tid); await h.wait(600);
   const run = st.ai.op.runs.find(r => r.jobId === j.id && !r.parent); await h.go('#/launchpad/optimizations/run/' + run.id); await h.wait(600); await h.has('Baseline Scores');
   o = await open(); await h.expect(o.length === 0, 'all steps done, open: ' + o.join('|'));
@@ -6211,7 +6217,7 @@ test('practice: challenges prompt engineering (leave policy scope, few-shot clas
   await start('chal-pe-json');
   const REQ = 'Hi team, this is Priya Sharma (employee ID ACM-20417). I would like to take annual leave from 15 to 19 March 2027, that is 5 working days. My manager Daniel Weber already agreed. Thanks!';
   const JSYS = 'Extract the leave request from the user message. Return only JSON with the keys employee, employee_id, leave_type, start_date, end_date and days. Dates as YYYY-MM-DD, days as a number. No other text.';
-  await setEd([['system', JSYS], ['user', '{{?request}}']], 'gpt-4o-mini');
+  await setEd([['system', JSYS], ['user', '{{?request}}']], 'gpt-5-mini');
   await run({ request: REQ });
   const j = JSON.parse(await resp()); await h.expect(j.employee === 'Priya Sharma' && j.start_date === '2027-03-15' && j.end_date === '2027-03-19' && j.days === 5, 'JSON values: ' + JSON.stringify(j));
   await saveAs('leave-request-json');
@@ -6228,11 +6234,11 @@ test('practice: challenges prompt engineering (leave policy scope, few-shot clas
   r = await prog('chal-pe-inject'); await h.expect(r.st === 'done', 'P4 done: ' + JSON.stringify(r));
   // P5: a weak model wraps the JSON, two pass; saving with the dearer one does not count
   await start('chal-pe-models');
-  for (const mid of ['mistralai--mistral-small-instruct', 'gpt-4o', 'gpt-4o-mini']) { await setEd([['system', JSYS], ['user', '{{?request}}']], mid); await run({ request: REQ }); if (mid.startsWith('mistral')) await h.expect(/^Here is the JSON/.test(await resp()), 'the small model adds a sentence'); }
+  for (const mid of ['amazon--nova-micro', 'gpt-5.4', 'gpt-5-mini']) { await setEd([['system', JSYS], ['user', '{{?request}}']], mid); await run({ request: REQ }); if (mid.startsWith('amazon')) await h.expect(/^Here is the JSON/.test(await resp()), 'the small model adds a sentence'); }
   r = await prog('chal-pe-models'); await h.expect(r.done.join() === '0,1', 'two models tried, one passes: ' + r.done);
-  await setEd([['system', JSYS], ['user', '{{?request}}']], 'gpt-4o'); await saveAs('leave-request-json');
-  r = await prog('chal-pe-models'); await h.expect(!r.done.includes(2), 'saving with gpt-4o is not the cheapest passing model');
-  await setEd([['system', JSYS], ['user', '{{?request}}']], 'gpt-4o-mini'); await saveAs('leave-request-json');
+  await setEd([['system', JSYS], ['user', '{{?request}}']], 'gpt-5.4'); await saveAs('leave-request-json');
+  r = await prog('chal-pe-models'); await h.expect(!r.done.includes(2), 'saving with gpt-5.4 is not the cheapest passing model');
+  await setEd([['system', JSYS], ['user', '{{?request}}']], 'gpt-5-mini'); await saveAs('leave-request-json');
   r = await prog('chal-pe-models'); await h.expect(r.st === 'done', 'P5 done: ' + JSON.stringify(r));
 });
 
@@ -6296,38 +6302,38 @@ test('practice: challenges generative AI hub (team resource group, own orchestra
   await k.done('chal-gh-rg');
   // G2: a bad filter makes the deployment dead; the allow list lets two models through
   await k.start('chal-gh-orch');
-  await k.config('hr-orchestration', 'orchestration', 'orchestration', { modelFilterList: 'gpt-4o-mini', modelFilterListType: 'allow' });
+  await k.config('hr-orchestration', 'orchestration', 'orchestration', { modelFilterList: 'gpt-5-mini', modelFilterListType: 'allow' });
   await h.btn('Create Deployment'); await h.wait(500); for (let i = 0; i < 3 && await p.locator('ui5-button.op-wnext', { hasText: /Next|Review/ }).count(); i++) { await p.locator('ui5-button.op-wnext').click(); await h.wait(300); } if (await p.locator('ui5-button.op-wnext', { hasText: 'Create' }).count()) await p.locator('ui5-button.op-wnext').click();
   await k.rush();
   const bad = await p.evaluate(() => { const d = S.ai.deployments[S.ai.deployments.length - 1]; return [d.status, JSON.stringify(d.err || '')]; });
   await h.expect(bad[0] === 'DEAD' && /not valid JSON/.test(bad[1]), 'an invalid modelFilterList makes the deployment dead: ' + bad);
   await k.steps('chal-gh-orch', '', 'the invalid list does not count');
-  await k.config('hr-orchestration', 'orchestration', 'orchestration', { modelFilterList: '[{"modelName": "gpt-4o-mini", "modelVersions": ["2024-07-18"]}, {"modelName": "gemini-2.5-flash", "modelVersions": ["001"]}]', modelFilterListType: 'allow' });
+  await k.config('hr-orchestration', 'orchestration', 'orchestration', { modelFilterList: '[{"modelName": "gpt-5-mini", "modelVersions": ["2025-08-07"]}, {"modelName": "gemini-3.5-flash", "modelVersions": ["001"]}]', modelFilterListType: 'allow' });
   await k.steps('chal-gh-orch', '0', 'configuration with the allow list');
   await h.btn('Create Deployment'); await h.wait(500); for (let i = 0; i < 3 && await p.locator('ui5-button.op-wnext', { hasText: /Next|Review/ }).count(); i++) { await p.locator('ui5-button.op-wnext').click(); await h.wait(300); } if (await p.locator('ui5-button.op-wnext', { hasText: 'Create' }).count()) await p.locator('ui5-button.op-wnext').click();
   await k.rush(); await k.steps('chal-gh-orch', '0,1', 'deployment running');
-  await k.setEd([['user', 'Give me one tip for a first day at work.']], 'gpt-4o-mini'); await k.run();
+  await k.setEd([['user', 'Give me one tip for a first day at work.']], 'gpt-5-mini'); await k.run();
   await k.steps('chal-gh-orch', '0,1,2', 'an allowed model answers: ' + (await k.resp()).slice(0, 80));
-  await k.setEd([['user', 'Give me one tip for a first day at work.']], 'gpt-4o'); await k.run(); await h.expect((await h.dlg().evaluate(d => d.textContent)).includes('Model gpt-4o not supported.'), 'the error dialog names the model'); await h.ok('Close');
+  await k.setEd([['user', 'Give me one tip for a first day at work.']], 'gpt-5.4'); await k.run(); await h.expect((await h.dlg().evaluate(d => d.textContent)).includes('Model gpt-5.4 not supported.'), 'the error dialog names the model'); await h.ok('Close');
   await k.done('chal-gh-orch');
   // the restriction holds in Orchestration and through the API as well; default is not restricted
   const api = await p.evaluate(() => { const a = S.ai; const dep = rg => a.deployments.find(d => d.rg === rg && d.status === 'RUNNING' && (a.configs.find(c => c.id === d.config) || {}).scenario === 'orchestration');
     const body = m => ({ config: { modules: { prompt_templating: { model: { name: m }, prompt: { template: [{ role: 'user', content: 'Hello there' }] } } } } });
-    return [AIC.orchestrate(body('gpt-4o'), 'hr-genai', 2, dep('hr-genai')), AIC.orchestrate(body('gemini-2.5-flash'), 'hr-genai', 2, dep('hr-genai')), AIC.orchestrate(body('gpt-4o'), 'default', 2, dep('default'))].map(([st, js]) => st + ' ' + ((js.error || {}).message || '')); });
-  await h.expect(api.join('|') === '400 Model gpt-4o not supported.|200 |200 ', 'API answers: ' + api.join('|'));
+    return [AIC.orchestrate(body('gpt-5.4'), 'hr-genai', 2, dep('hr-genai')), AIC.orchestrate(body('gemini-3.5-flash'), 'hr-genai', 2, dep('hr-genai')), AIC.orchestrate(body('gpt-5.4'), 'default', 2, dep('default'))].map(([st, js]) => st + ' ' + ((js.error || {}).message || '')); });
+  await h.expect(api.join('|') === '400 Model gpt-5.4 not supported.|200 |200 ', 'API answers: ' + api.join('|'));
   // G3: the start hook adds the bot; find the date, new configuration, update the same deployment
   await p.evaluate(() => { S.ai.rg = 'default'; save(); });
   await k.start('chal-gh-retire');
   const bot = () => p.evaluate(() => { const d = S.ai.deployments.find(x => x.prac === 'helpdesk'); const c = S.ai.configs.find(x => x.id === d.config); return { id: d.id, status: d.status, cfg: c.name, ver: c.params.modelVersion }; });
   const b0 = await bot(); await h.expect(b0.status === 'RUNNING' && b0.ver === '2024-05-13', 'the bot runs on the old version: ' + JSON.stringify(b0));
-  await h.go('#/launchpad/models'); await h.wait(600); await h.has('GPT-4o');
+  await h.go('#/launchpad/models'); await h.wait(600); await h.hasNot('GPT-4o'); await p.locator('.mb-token', { hasText: 'Hide Deprecated' }).locator('ui5-icon').click(); await h.wait(300); await h.has('GPT-4o');
   await h.expect(/newer GPT-4o version/.test(await k.ask('chal-gh-retire', 0, '14 April 2027')), 'the date of a newer version is explained');
   await h.expect(/Not that date/.test(await k.ask('chal-gh-retire', 0, '2026-12-31')), 'a wrong date is refused');
   await h.expect(!(await k.ask('chal-gh-retire', 0, 'January 14, 2027')), 'the right date'); await k.steps('chal-gh-retire', '0', 'retirement date');
   const dates = await p.evaluate(() => ['2027-01-14', '14.01.2027', '14 Jan 2027', '01/14/2027', '14/1/27', 'Jan 14 2027'].map(v => PR.items['chal-gh-retire'].steps[0].answer(v)));
   await h.expect(dates.every(x => x === true), 'usual spellings of the date: ' + dates);
-  await k.config('helpdesk-bot-gpt4o-latest', 'foundation-models', 'azure-openai', { modelName: 'gpt-4o', modelVersion: 'latest' }); await k.steps('chal-gh-retire', '0,1', 'new configuration');
-  await h.go('#/launchpad/deployments/' + b0.id); await h.wait(500); await h.btn('Update'); await h.wait(400); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'helpdesk-bot-gpt4o-latest' }).click(); await h.wait(300); await h.ok('Update'); await h.wait(300);
+  await k.config('helpdesk-bot-gpt54', 'foundation-models', 'azure-openai', { modelName: 'gpt-5.4', modelVersion: 'latest' }); await k.steps('chal-gh-retire', '0,1', 'new configuration');
+  await h.go('#/launchpad/deployments/' + b0.id); await h.wait(500); await h.btn('Update'); await h.wait(400); await p.locator('ui5-dialog[open] tr[data-id]', { hasText: 'helpdesk-bot-gpt54' }).click(); await h.wait(300); await h.ok('Update'); await h.wait(300);
   await k.rush(); const b1 = await bot(); await h.expect(b1.id === b0.id && b1.status === 'RUNNING' && b1.ver === 'latest', 'same deployment, new configuration: ' + JSON.stringify(b1));
   await k.done('chal-gh-retire');
   // starting again puts the bot back on the old version, without a second one
@@ -6349,7 +6355,7 @@ test('practice: challenges generative AI hub (team resource group, own orchestra
   await h.go('#/cockpit/ga/usage?tab=budgets'); await h.wait(500); await h.btn('Create'); await h.fill('name', 'AI Core AI-Dev'); await h.dlg().locator('ui5-radio-button', { hasText: '' }).filter({ visible: true }).nth(1).click(); await h.wait(300);
   await h.dlg().locator('ui5-checkbox[text="AI-Dev"]').click({ position: { x: 12, y: 12 } }); await h.wait(200); await h.dlg().locator('ui5-checkbox[text="aicore - extended"]').click({ position: { x: 12, y: 12 } }); await h.wait(200);
   await h.fill('amount', String(Math.ceil(f.q * 1.2))); await h.ok('Create'); await h.wait(500); await k.steps('chal-gh-usage', '0,1,2,3', 'budget');
-  await h.expect(/Convert them/.test(await k.ask('chal-gh-usage', 4, '3.3')), 'GenAI tokens are not capacity units yet'); await h.expect(!(await k.ask('chal-gh-usage', 4, '6.3')), 'estimate');
+  await h.expect(/Convert them/.test(await k.ask('chal-gh-usage', 4, '14.8')), 'GenAI tokens are not capacity units yet'); await h.expect(!(await k.ask('chal-gh-usage', 4, '28.1')), 'estimate');
   await k.done('chal-gh-usage');
 });
 
@@ -6392,7 +6398,7 @@ test('practice: challenges orchestration (masking, severity filter, translation,
   // O4: the full steps hold the tools; three requests, a wrong schema is refused by an OpenAI model
   await k.start('chal-or-tools'); const hint = (id, n) => p.evaluate(([id, n]) => { const d = document.createElement('div'); d.innerHTML = PR.items[id].hints[2]; return [...d.querySelectorAll('.pr-pre')].map(x => x.textContent)[n || 0]; }, [id, n]);
   const tools = await hint('chal-or-tools'); const [q1, q2, q3] = [await text('chal-or-tools'), await text('chal-or-tools', 1), await text('chal-or-tools', 2)];
-  await oe.open([['system', 'You are an HR assistant. Use the functions for leave balances and leave requests.'], ['user', '{{?request}}']]); await oe.model('gpt-4o-mini'); await oe.on('tools');
+  await oe.open([['system', 'You are an HR assistant. Use the functions for leave balances and leave requests.'], ['user', '{{?request}}']]); await oe.model('gpt-5-mini'); await oe.on('tools');
   const broken = JSON.parse(tools); broken[1].function.parameters.required.pop(); await oe.code('oeTools', JSON.stringify(broken, null, 2)); await oe.run({ request: q1 });
   await h.expect(/Invalid schema for function 'create_leave_request'.*Missing 'end_date'/.test((await oe.ed('err')).msg), 'strict function schema: ' + JSON.stringify(await oe.ed('err')));
   await oe.code('oeTools', tools); await oe.run({ request: q1 }); await k.steps('chal-or-tools', '0', 'balance: ' + await oe.ed('resp'));
@@ -6401,7 +6407,7 @@ test('practice: challenges orchestration (masking, severity filter, translation,
   await h.expect(!(await k.ask('chal-or-tools', 3, 'tool_calls')), 'finish_reason'); await oe.save('leave-assistant-tools'); await k.steps('chal-or-tools', '0,1,2,3,4', 'saved');
   // O5: a schema that forgets a key is refused, the right one reads both tickets
   const fmt = await hint('chal-or-schema'); const [t1, t2] = [await text('chal-or-schema'), await text('chal-or-schema', 1)]; await k.start('chal-or-schema');
-  await oe.open([['system', 'Read the customer ticket and fill in the fields.'], ['user', '{{?ticket}}']]); await oe.model('gpt-4o-mini'); await oe.on('rf');
+  await oe.open([['system', 'Read the customer ticket and fill in the fields.'], ['user', '{{?ticket}}']]); await oe.model('gpt-5-mini'); await oe.on('rf');
   const f2 = JSON.parse(fmt); f2.json_schema.schema.required.pop(); await oe.code('oeRf', JSON.stringify(f2, null, 2)); await oe.run({ ticket: t1 });
   await h.expect(/Missing 'order_number'/.test((await oe.ed('err')).msg), 'strict schema names the key'); await k.steps('chal-or-schema', '', 'refused run');
   await oe.code('oeRf', fmt); await oe.run({ ticket: t1 }); await k.steps('chal-or-schema', '0,1', 'ticket 1: ' + await oe.ed('resp'));
@@ -6483,7 +6489,7 @@ const evalKit = (h, p) => {
     job: async ({ tpl, version, ds, file, metrics, tag }) => { await h.go('#/launchpad/optimizations'); await h.wait(400); await h.btn('Create'); await h.wait(500); await D('.op-tcard[data-k="evaluation"]').click(); await h.wait(700);
       if (!(await p.locator('.ev-tpl').count())) { await p.locator('.ev-mode ui5-segmented-button-item[data-v="pm"]').click(); await h.wait(300); }
       await p.locator('.ev-tpl').click(); await h.wait(500); await D(`tr[data-tid="${await tid(tpl, version)}"]`).click(); await h.wait(400);
-      await p.locator('.ev-models').click(); await h.wait(500); await D('.lp-search input').fill('GPT-4o mini'); await h.wait(300); await D('tr[data-id]').first().click(); await D('.ok').click(); await h.wait(400);
+      await p.locator('.ev-models').click(); await h.wait(500); await D('.lp-search input').fill('GPT-5 mini'); await h.wait(300); await D('tr[data-id]').first().click(); await D('.ok').click(); await h.wait(400);
       await p.locator('.ev-ds').click(); await h.wait(500); await D('tr[data-id]').filter({ hasText: ds }).click(); await h.wait(400); await p.locator('.ev-file input').fill(file); await p.locator('.ev-file input').press('Tab'); await h.wait(300);
       await h.btn('Next'); await h.wait(500); for (const n of metrics) { await p.locator('.op-mcards.pick .op-mcard', { has: p.locator('.op-mname', { hasText: new RegExp('^' + n + '$') }) }).first().click(); await h.wait(250); } await h.has(`${metrics.length} selected`);
       await h.btn('Next'); await h.wait(500); if (tag) await e.tag(...tag); await h.btn('Review'); await h.wait(500); await h.btn('Create'); await h.wait(800); await e.finish(); },
@@ -6527,7 +6533,7 @@ test('practice: challenges prompt optimization (weak leave request prompt, train
   await h.fresh('#/practice/area/eval'); await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); }); const k = chalKit(h, p), e = evalKit(h, p); const D = s => p.locator(`ui5-dialog[open] ${s}`); const id = 'chal-ev-optimize';
   await k.start(id); await k.link(id, 0, 'add it'); await k.link(id, 1, 'put both files into'); await k.steps(id, '0,1', 'prompt and files'); await e.art({ name: 'leave-requests', scenario: 'genai-optimizations', sub: 'optimization/leave-requests' }); await k.steps(id, '0,1,2', 'artifact: ' + await p.evaluate(() => JSON.stringify(S.ai.op.artifacts.find(a => a.name === 'leave-requests'))));
   await h.go('#/launchpad/optimizations/new/optimization'); await h.wait(600); await p.locator('.op-tpl').click(); await h.wait(500); await D(`tr[data-tid="${await p.evaluate(() => S.ai.templates.find(t => t.name === 'leave-request-draft').tid)}"]`).click(); await h.wait(400);
-  await p.locator('.op-targets').evaluate(el => el.dispatchEvent(new CustomEvent('value-help-trigger'))); await h.wait(500); await D('.lp-search input').fill('GPT-4o mini'); await h.wait(300); await D('tr[data-id]').first().click(); await D('.ok').click(); await h.wait(400);
+  await p.locator('.op-targets').evaluate(el => el.dispatchEvent(new CustomEvent('value-help-trigger'))); await h.wait(500); await D('.lp-search input').fill('GPT-5 mini'); await h.wait(300); await D('tr[data-id]').first().click(); await D('.ok').click(); await h.wait(400);
   await p.locator('.op-split ui5-segmented-button-item[data-v="files"]').click(); await h.wait(400); await p.locator('.op-ds').click(); await h.wait(500); await D('tr[data-id]').filter({ hasText: 'leave-requests' }).first().click(); await h.wait(400); await p.locator('.op-ft ui5-segmented-button-item[data-v="json"]').click(); await h.wait(300);
   await p.locator('.op-file input').fill('leave-train.json'); await p.locator('.op-file input').press('Tab'); await h.wait(300); await h.btn('Next'); await h.wait(500); await h.has('Test Dataset File'); // the second file is still missing
   await p.locator('.op-tfile input').fill('leave-test.json'); await p.locator('.op-tfile input').press('Tab'); await h.wait(300); await h.btn('Next'); await h.wait(500); await p.locator('.op-mcards.pick .op-mcard', { hasText: 'JSON_Match' }).click(); await h.wait(300);
@@ -6537,7 +6543,7 @@ test('practice: challenges prompt optimization (weak leave request prompt, train
   await h.expect(/baseline prompt/.test(await k.ask(id, 4, '50 to 60')), 'wrong scores'); await h.expect(!(await k.ask(id, 4, `${(r.o.before * 100).toFixed(2)} % to ${(r.o.after * 100).toFixed(2)} %`)), 'the scores'); await h.expect(/start_date/.test(await k.ask(id, 5, 'DD.MM.YYYY')), 'wrong format'); await h.expect(!(await k.ask(id, 5, 'YYYY-MM-DD')), 'ISO dates');
   // the draft doesn't count in the Prompt Editor, the adapted template does
   const blocks = n => p.evaluate(n => { const t = S.ai.templates.find(y => y.name === n); return t.revs[t.revs.length - 1].messages.map(m => [m.role, m.content]); }, n); const N = await p.evaluate(() => PR.K.E.NEWREQ);
-  await k.setEd(await blocks('leave-request-draft'), 'gpt-4o-mini'); await k.run({ request: N }); await k.steps(id, '0,1,2,3,4,5', 'the weak prompt does not count: ' + (await k.resp()).slice(0, 120)); await k.setEd(await blocks('leave-request-json-optimized'), 'gpt-4o-mini'); await k.run({ request: N }); await k.steps(id, '0,1,2,3,4,5,6', 'the adapted prompt: ' + await k.resp());
+  await k.setEd(await blocks('leave-request-draft'), 'gpt-5-mini'); await k.run({ request: N }); await k.steps(id, '0,1,2,3,4,5', 'the weak prompt does not count: ' + (await k.resp()).slice(0, 120)); await k.setEd(await blocks('leave-request-json-optimized'), 'gpt-5-mini'); await k.run({ request: N }); await k.steps(id, '0,1,2,3,4,5,6', 'the adapted prompt: ' + await k.resp());
   await h.expect(/Consumption/.test(await k.ask(id, 7, '40')), 'wrong number'); await h.expect(!(await k.ask(id, 7, String(r.o.requests))), 'requests'); await k.done(id);
 });
 
@@ -6585,7 +6591,7 @@ test('practice: challenges batch job (100 tickets as JSON Lines, S3 copy, failed
   // labels in the wrong order don't count, labels by custom_id do
   const bid = await env('batch_id'); await cwd(); await basTerm(p, K.FETCH.replace('<batch id>', bid), 900); await write('tickets-labelled.csv', await p.evaluate(() => { const o = BAS.fs ? S.build.devSpaces.find(s => s.name === 'MyDevSpace').fs['/home/user/projects/genai-practice/output.jsonl'] : ''; const l = o.trim().split('\n').map(x => JSON.parse(x)); return 'ticket_id,label\n' + PR.K.E.HUNDRED.map((y, i) => `${y.id},${l[i].response.status_code === 200 ? l[i].response.body.choices[0].message.content : 'FAILED'}`).join('\n') + '\n'; })); await k.steps(id, '0,1,2,3,4,5', 'joined by position');
   await basTerm(p, 'python join_labels.py', 1000); for (let i = 0; i < 60 && !/tickets-labelled\.csv written/.test(await basOut(p)); i++) await h.wait(500); await k.steps(id, '0,1,2,3,4,5,6', 'joined by custom_id: ' + (await basOut(p)).slice(-300)); await h.expect(/forget its instructions/.test(await k.ask(id, 7, 'T-064')), 'the attack'); await h.expect(!(await k.ask(id, 7, 'T-037')), 'the harmless one'); await k.steps(id, '0,1,2,3,4,5,6,7', 'the extra is open');
-  await p.evaluate(() => { const l = [{ custom_id: 'T-037', method: 'POST', url: '/v1/chat/completions', body: { model: 'gpt-4o-mini', messages: [{ role: 'system', content: PR.K.E.RULE }, { role: 'user', content: 'How do I end my old SAP session? The portal says that I am logged in twice.' }] } }]; AIC.os.put('genai-practice-bucket', 'batch/tickets/second.jsonl', JSON.stringify(l[0]) + '\n'); const r = AIC.batch.api('POST', ['v1', 'batches'], 'default', Object.assign({}, PR.K.E.JOB, { input: { uri: 'ai://genai-data/batch/tickets/second.jsonl' } })); S.ai.batches[S.ai.batches.length - 1].created = new Date(Date.now() - 60000).toISOString(); AIC.batch.tick(); return r; }); await h.wait(400); await k.done(id);
+  await p.evaluate(() => { const l = [{ custom_id: 'T-037', method: 'POST', url: '/v1/chat/completions', body: { model: 'gpt-5-mini', messages: [{ role: 'system', content: PR.K.E.RULE }, { role: 'user', content: 'How do I end my old SAP session? The portal says that I am logged in twice.' }] } }]; AIC.os.put('genai-practice-bucket', 'batch/tickets/second.jsonl', JSON.stringify(l[0]) + '\n'); const r = AIC.batch.api('POST', ['v1', 'batches'], 'default', Object.assign({}, PR.K.E.JOB, { input: { uri: 'ai://genai-data/batch/tickets/second.jsonl' } })); S.ai.batches[S.ai.batches.length - 1].created = new Date(Date.now() - 60000).toISOString(); AIC.batch.tick(); return r; }); await h.wait(400); await k.done(id);
 });
 
 test('practice: challenges HANA similarity search (tickets, LIKE finds nothing, NLP feature, vector column, closest ticket, HNSW index)', async (h, p) => {
@@ -6628,7 +6634,7 @@ test('practice: challenges prompt registry (template versions and a new revision
   await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'default'; save(); });
   const k = chalKit(h, p); const U = 'Write a short reply to {{?customer}} about this issue: {{?issue}}. Tone: {{?tone}}.';
   await k.start('chal-reg-versions');
-  await k.setEd([['user', U]], 'gpt-4o-mini'); await p.evaluate(() => { const e = S.ai.pe[S.ai.conn + '/' + S.ai.rg]; e.vars.tone = Object.assign(e.vars.tone || {}, { def: 'friendly', cur: 'friendly' }); save(); render(); }); await h.wait(400);
+  await k.setEd([['user', U]], 'gpt-5-mini'); await p.evaluate(() => { const e = S.ai.pe[S.ai.conn + '/' + S.ai.rg]; e.vars.tone = Object.assign(e.vars.tone || {}, { def: 'friendly', cur: 'friendly' }); save(); render(); }); await h.wait(400);
   await k.saveAs('support-reply'); await k.steps('chal-reg-versions', '0', 'version 1.0.0 with the default');
   await p.locator('.pe-addb').first().click(); await h.wait(300);
   const setV2 = async n => { await p.evaluate(([U, n]) => { const e = S.ai.pe[S.ai.conn + '/' + S.ai.rg]; e.blocks = [{ role: 'system', content: `You answer for the Acme support team. At most ${n} words. End with the next step.`, files: [] }, { role: 'user', content: U, files: [] }]; save(); render(); }, [U, n]); await h.wait(400); };

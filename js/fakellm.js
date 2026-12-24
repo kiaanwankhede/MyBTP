@@ -10,7 +10,9 @@ const FakeLLM = {
     const scoped = /tour guid/i.test(sys) || (/outside (your|its|my) scope|only (answer|respond)/i.test(sys) && /(tour|travel|touris|trip)/i.test(sys));
     const about = ((raw.match(/(?:tell me about|what about|describe|information on)\s+(.{2,60}?)\s*[?.!]*\s*$/i) || [])[1] || '').trim();
     const aboutPlace = !!about && FakeLLM.PLACES.test(about.replace(/^the\s+/i, ''));
-    const travel = (/(travel|touris|tour\b|trip|visit|days in|itinerary|kyoto|paris|goa|delhi|india|city|beach|hotel|flight|capital of|currency (?:of|in)|language do (?:they|people)|best time)/.test(p) || aboutPlace) && !/(tax|stock|share price|salary|loan|crypto|politic|election|python|code|sql|invoice|accounting)/.test(p);
+    // a prompt that tells the guide to refuse other topics is strict; without that, a general question about a country gets an answer
+    const strict = /(anything else|any other|outside (?:your|its|my|the) scope|only (?:answer|respond)|refuse)/i.test(sys);
+    const travel = (/(travel|touris|tour\b|trip|visit|days in|itinerary|kyoto|paris|goa|delhi|india|city|beach|hotel|flight|currency (?:of|in)|language do (?:they|people)|best time)/.test(p) || aboutPlace || (!strict && /capital of/.test(p))) && !/(tax|stock|share price|salary|loan|crypto|politic|election|python|code|sql|invoice|accounting)/.test(p);
     const hist = opt.history || []; const files = opt.files || [];
     const prevUser = hist.filter(x => x.role === 'user' && x.content);
     const myName = (raw.match(/\bmy name is ([A-Z][\w-]*)/i) || [])[1];

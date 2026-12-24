@@ -16,7 +16,7 @@
                 "defaults": {}
             },
             "model": {
-                "name": "anthropic--claude-4-sonnet",
+                "name": "anthropic--claude-4.6-sonnet",
                 "params": {
                     "max_tokens": 32000,
                     "temperature": 1
