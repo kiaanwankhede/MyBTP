@@ -117,7 +117,7 @@ const TG = 'Text Generation', IR = 'Image Recognition', RS = 'Reasoning', EM = '
 const DAY_TODAY = new Date().toISOString().slice(0, 10), DAY_SOON = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
 /* x: v version · p [input, output] price in USD per million tokens · mo longest answer · dep retirement date of a deprecated version, ret the
    announced date of a supported one, gone: retired, the day is not known, repl its replacement · keep: stays in the library after its
-   date, because exercises use it ·
+   date, because exercises or the agents of Joule Studio use it ·
    latest: the version that "latest" means · weak: a small model that makes more mistakes ·
    tier: requests with more than 272,000 input tokens cost twice the input and one and a half times the output price ·
    eff reasoning efforts, the first letter of each (n none, m minimal, l low, M medium, h high, x xhigh, X max), eff0 the default one ·
@@ -147,7 +147,7 @@ const GPT5 = { mo: 128000, eff: 'mlMh', eff0: 'M', temp: 'never' }; // GPT-5, GP
 const ALL_MODELS = [
   // Anthropic, through Amazon Bedrock
   MX('anthropic--claude-4.5-haiku', 'Claude 4.5 Haiku', 'Anthropic', 'aws-bedrock', [TG, IR], IPT, 200000, { p: [1, 5], air: .932, eff: 'lMh', d: 'Fast, low-cost Claude model for high-volume tasks.' }),
-  MX('anthropic--claude-4.5-sonnet', 'Claude 4.5 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR], IPT, 200000, { p: [3, 15], air: .898, eff: 'lMh', ret: '2027-04-08', repl: 'anthropic--claude-4.6-sonnet', d: 'Balanced Claude 4.5 model with strong coding and agent skills.' }),
+  MX('anthropic--claude-4.5-sonnet', 'Claude 4.5 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR], IPT, 200000, { p: [3, 15], air: .898, eff: 'lMh', ret: '2027-04-08', repl: 'anthropic--claude-4.6-sonnet', keep: true, d: 'Balanced Claude 4.5 model with strong coding and agent skills.' }),
   MX('anthropic--claude-4.5-opus', 'Claude 4.5 Opus', 'Anthropic', 'aws-bedrock', [TG, IR], IPT, 200000, { p: [5, 25], eff: 'lMh', ret: '2027-05-23', repl: 'anthropic--claude-4.8-opus', d: 'The large Claude 4.5 model for complex tasks.' }),
   MX('anthropic--claude-4.6-sonnet', 'Claude 4.6 Sonnet', 'Anthropic', 'aws-bedrock', [TG, IR, RS], IPT, 1000000, { p: [3, 15], mo: 128000, eff: 'lMhX', eff0: 'h', d: 'Balanced Claude model for agents, coding and long documents.' }),
   MX('anthropic--claude-4.6-opus', 'Claude 4.6 Opus', 'Anthropic', 'aws-bedrock', [TG, IR, RS], IPT, 1000000, { p: [5, 25], mo: 128000, arena: 1496, eff: 'lMhX', eff0: 'h', d: 'Large Claude model for complex, long-running tasks.' }),
