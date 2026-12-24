@@ -8,18 +8,23 @@ Companion to the study notes in [MyNotes](https://github.com/kiaanwankhede/MyNot
 
 **Nothing is real.** There is no backend: the data is made up, Joule and the models answer with canned rules,
 and everything you create is saved only in your browser (localStorage). Use *Reset all dummy data* on the start page to start over.
-It uses a neutral look on purpose: no SAP logos, colours or fonts.
+The screens use SAP's open-source Fiori controls (see "How it is built"), but no SAP logos.
 
 ## What is in it
 
 | Area | Screens |
 |---|---|
-| **BTP Cockpit** | Account Explorer (tree and tiles), create subaccount / directory, Resource Providers, Boosters (the generative AI hub booster really sets things up), System Landscape (Systems, Formations, Consent Requests), Entity and Service Assignments, global account Users / Role Collections / Trust, Usage and Budgets. Subaccount: Overview (General, Cloud Foundry, Kyma), Service Marketplace, service detail, New Instance or Subscription wizard, Instances and Subscriptions (with "need at least the Viewer role" error until you assign a role collection), instance detail with service keys and bindings, Cloud Foundry spaces and Deploy Application, HTML5 Applications, Destinations (with Check Connection), Cloud Connectors, Users, Role Collections, Roles, Trust Configuration (Establish Trust wizard, role collection mappings), Settings (token validity), Entitlements editor with Add Service Plans, Usage Analytics. Joule panel that can list subaccounts and add users with a Confirm Action card. |
-| **SAP AI Launchpad** | Workspaces (connections from a service key, resource groups), Model Library (Catalog / Leaderboard / Chart), Grounding Management (data repositories), Chat, Prompt Editor (message blocks, variables, save template with versions), Orchestration (modules, Advanced switch, filtering, masking, grounding, translation, test run with module trace), Prompt Management, Optimizations, Administration (rate limit requests). SAP AI Core Administration (Git repositories, applications, Docker / object store / generic secrets, resource groups). ML Operations (scenarios, configurations wizard, deployments with UNKNOWN → PENDING → RUNNING, datasets and the rest). |
-| **SAP AI Core API console** | Get a token, then call `/v2/lm/scenarios`, configurations, deployments, `/chat/completions`, orchestration `/v2/completion`, resource groups and prompt templates. Shares data with AI Launchpad. Shows the curl and Python equivalent. |
-| **SAP Build** | Lobby with Create Project wizard (Application, Automated Process, Joule Agent and Skill, Business Site), project overview with Release and Deploy (Choose an Environment), process editor, SAP Build Apps editor (UI CANVAS, DATA, AUTH, THEME, LAUNCH, logic canvas, preview), Joule Studio classic skill editor (trigger, skill inputs/outputs, Call Action, Send Message, test panel with key steps) and agent editor (Expertise and Instructions, Model Settings, MCP Servers, Tools, Agent Output), Actions (from an OData destination, add actions, test, release, publish), Store, Monitoring, Control Tower (Environments, Destinations, Joule Assistants, Document Grounding). |
-| **SAP Build Work Zone** | Site Directory, site settings (enable Joule), Content Manager (apps, catalogs, groups, roles), Content Explorer, Channel Manager, and the site itself with tiles and Joule. |
-| **Joule / Joule Studio (new)** | Joule chat page; new Joule Studio: Agent / n8n Workflow (coming soon) / Extension, Create Agent with Quick Create, Solution Progress (intent → requirements → specification → artifacts → test → deploy), Design and Code views, Try now. |
+| **Practice** | Every SAP tutorial for AI and Joule, done on the MyBTP screens, plus challenges that only name a goal. A panel shows the steps, and a step turns green when it is really done. "Show me" plays a tutorial step by step. Eleven learning paths, hints, step pictures, sync of your progress to a private repository of your own. |
+| **BTP Cockpit** | Account Explorer, directories, subaccounts, Boosters, System Landscape, Entitlements, Service Marketplace, Instances and Subscriptions with service keys and bindings, Cloud Foundry (spaces, apps, routes, events, logs), HTML5 Applications, Destinations, Cloud Connectors, Users, Role Collections, Roles, Trust Configuration, Costs and Usage. |
+| **SAP AI Launchpad** | Workspaces, Model Library (Catalog, Leaderboard, Chart, model cards with end dates), Grounding Management, Chat, Prompt Editor, Orchestration with all modules, Prompt Management, Optimizations (evaluation and prompt optimization), Administration, SAP AI Core Administration, ML Operations. |
+| **SAP AI Core API, API client** | Get a token and call the REST API: configurations, deployments, orchestration, grounding, prompt registry, batch jobs, and the models directly. An API client opens Bruno collections. |
+| **SAP Build** | Lobby, SAP Build Apps, Process Automation (processes, forms, decisions, automations), Joule Studio classic (skills and agents), Actions, Store, Monitoring, Control Tower. SAP Build Work Zone with a site and Joule in it. |
+| **Joule, Joule Studio** | The Joule chat, and Joule Studio: describe an agent, let Joule write requirements, code and tests, deploy it, evaluate and monitor it. Workflows with n8n. |
+| **SAP Business Application Studio** | Editor and terminal with a CAP runtime, `cds`, `cf`, `btp`, `npm`, `git` and Jupyter notebooks (Python runs in the browser). MDK projects with Cline. |
+| **SAP HANA Cloud** | HANA Cloud Central, Database Explorer with SQL, vector engine, data lake. |
+| **SAP Integration Suite** | Integration flows, monitoring, API Management, MCP servers with Developer Hub, Inspect, Analyze. |
+| **SAP Document AI** | Workspace, schemas, templates, channels, REST API with its Swagger UI. |
+| **Around it** | SAP Task Center, a practice company in SAP S/4HANA Cloud, GitHub, SAP Continuous Integration and Delivery, ABAP screens for the ISLM tutorials. |
 
 The start page lists four learning paths that walk through these screens in a sensible order.
 
@@ -33,10 +38,13 @@ Every blue learning note says whether it comes from your notes or is **partly gu
 ## Files
 
 - `index.html` – loads the scripts
-- `styles.css` – neutral styling
+- `styles.css` – layout and styles on top of the Fiori theme
 - `js/core.js` – router, state, dialogs and helpers
 - `js/data.js` – dummy data and the service and model catalogues
-- `js/cockpit.js`, `js/launchpad.js`, `js/aicore.js`, `js/build.js`, `js/workzone.js`, `js/joule.js` – one file per product
+- `js/cockpit*.js`, `js/lp-*.js`, `js/aic-*.js`, `js/sb-*.js`, `js/jw-*.js`, `js/bas-*.js`, `js/hana-*.js`, `js/is-*.js`, `js/dai-*.js`, `js/dox-*.js` – the products (cockpit, AI Launchpad, AI Core, SAP Build, Joule Studio, Business Application Studio, HANA Cloud, Integration Suite, Document AI)
+- `js/fakellm*.js` – the rules behind the answers of the practice model
+- `js/pr-*.js` – the practice exercises, their checks and the "Show me" demos
+- `tests/flows.js` – click-through tests (Playwright): `node tests/flows.js "<part of a test name>"`
 - `js/app.js` – start page and boot
 - `.github/workflows/pages.yml` – publishes the site on every push to `main`
 
