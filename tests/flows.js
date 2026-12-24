@@ -2375,6 +2375,58 @@ test('practice model: SQL for tables that the prompt describes, and changes of a
   await h.expect(ran.every(x => x[2] === 'ok' && x[3] >= 0), `every query runs in the engine: ${JSON.stringify(ran.filter(x => x[2] !== 'ok' || x[3] < 0)).slice(0, 900)}`);
 });
 
+test('practice model: a chat goes on: make it shorter, as a table, in Python, six weeks instead of four', async (h, p) => {
+  const { chat } = await askKit(h, p);
+  await chat([
+    ['Create a CDS entity for a leave request', /```cds\n[^`]*entity LeaveRequests/], ['Explain it', /describes one table[\s\S]*From this description CAP makes/], ['How do I run it?', /cds watch/], ['Make the service read-only', /@readonly/], ['Add a comment', /\/\//], ['Now in Java', /```java\n/],
+  ]);
+  await chat([['What is CAP?', /^## SAP Cloud Application Programming Model/], ['Where do I start?', /cds init/], ['How long does it take?', /week|day|hour/i], ['Make a plan for 4 weeks', /^\*\*Learning plan: CAP\*\* \(4 weeks\)[\s\S]*\n\| 4 \| /], ['Make it 6 weeks', /\(6 weeks\)[\s\S]*\n\| 6 \| /], ['In 2 weeks', /\(2 weeks\)[\s\S]*\n\| 2 \| (?![\s\S]*\n\| 3 \| )/], ['As a list', /^- \*\*Week 1:\*\* [\s\S]*\n- \*\*Week 2:\*\* /], ['And for RAP?', /RAP|RESTful/]]);
+  await chat([['What is grounding?', /^## [^\n]*rounding/], ['As a checklist', /^\*\*Checklist: start with grounding \(RAG\)\*\*\n\n- \[ \] /], ['What is missing?', /It leaves out:/], ['Write an FAQ', /\*\*[^\n]*\?\*\*/], ['Make a quiz from it', /^\*\*Quiz: grounding \(RAG\)\*\*/], ['What does it mean?', /ground/i], ['3 questions about it', /\n?3\. /], ['As flashcards', /\| Front \| Back \|/], ['What is the main point?', /in one sentence:/]]);
+  await chat([['My deployment has the status DEAD. What does it mean?', /^## The deployment does not get to Running/], ['What does it mean?', /Begin with this:/], ['As a checklist', /- \[ \] /]]);
+  await chat([['How do I create a destination?', /\n1\. /], ['As a checklist', /- \[ \] /], ['As a table', /^\| Done \| Task \|/], ['As a list', /^- /]]);
+  await chat([['Compare gpt-5.4 and claude-4.6-sonnet', /\| /], ['And gemini-3.8-flash?', /Gemini 3\.8 Flash/], ['Which one is cheaper?', /cheap|price|cost/i]]);
+  await chat([['List 5 benefits of SAP BTP', /\n5\. /], ['Only the first 3', /\n3\. (?![\s\S]*\n4\. )/], ['As a table', /\|---\|/], ['As a list', /^1\. [\s\S]*\n3\. /]]);
+  await chat([['Write an e-mail to my team that the system is down', /^\*\*Subject:/], ['In simple words', /^The mail says: The system is down/], ['Shorter', /\*\*Subject:/], ['Write a headline', /^System is down$/i]]);
+  await chat([['Write an invitation for a workshop on 12 May', /12 May/], ['Make it 14 May', /14 May/], ['Add the place: Room 12', /Room 12/]]);
+  await chat([['Write a job advertisement for an SAP Fiori developer', /Fiori/], ['Shorter', /Fiori/], ['Add that we offer remote work', /remote/i]]);
+  await chat([['Write a regular expression for a German postcode', /\\d\{5\}/], ['Test it with 69190', /^Yes, `69190` fits/], ['Try 1234', /^No, `1234` does not fit/], ['In Python', /import re/]]);
+});
+test('practice model: lists with a number, fewer entries, another day and another reader', async (h, p) => {
+  const { all, chat } = await askKit(h, p); const L = (...x) => new RegExp(`^## ${x[0]}\\n\\n${x.slice(1).map((y, i) => `${i + 1}\\. [^\\n]*${y}[^\\n]*`).join('\\n')}$`);
+  await all([
+    ['List 5 benefits of SAP BTP', L('SAP BTP: what speaks for it', '', '', '', '', '')], ['Give me 3 use cases for Joule', L('Joule: examples', '', '', '')], ['3 examples of an agent', L('AI agents: examples', 'supplier', '', '')], ['List 5 risks of generative AI', L('Generative AI: limits and risks', 'sound sure', '', '', '', '')], ['What are the risks of AI?', /^## Generative AI: limits and risks\n\n- /],
+    ['Name 3 good reasons for CAP', L('SAP Cloud Application Programming Model \\(CAP\\): what speaks for it', '', '', '')], ['List 10 benefits of RAG', /\n6\. [^\n]+\n\nThese are the six that hold nearly everywhere/], ['Top 10 use cases for SAP BTP', /\n\nMore than these six I do not have for this topic\.$/], ['Where can we use generative AI?', /^## Generative AI: examples\n/], ['Give me an example of an agent', /^## AI agents: an example\n/],
+    ['The 3 newest orders', /ORDER {2}BY ORDER_DATE DESC\nLIMIT {2}3;/], ['What is a meeting?', /^## Meeting\n/],
+  ]);
+  await chat([['What is SAP AI Core?', /^## SAP AI Core\n/], ['Only the first sentence', /^SAP AI Core is [^\n]+\.$/], ['List 3 benefits of it', /\n3\. (?![\s\S]*\n4\. )/], ['2 more', /\n\n4\. [^\n]+\n5\. [^\n]+$/], ['Two more', /^That was all I have\./], ['Give me 3 examples', /^## SAP AI Core: examples\n\n1\. /], ['5 risks', /^## SAP AI Core: limits and risks\n[\s\S]*\n5\. /]]);
+  await chat([['What are the pros and cons of RAG?', /\*\*Pros\*\*[\s\S]*\*\*Cons\*\*/], ['Only the first 2', /^## [^\n]+\n\n\*\*Pros\*\*\n- [^\n]+\n- [^\n]+\n\n\*\*Cons\*\*\n- [^\n]+\n- [^\n]+\n\n/], ['Only the pros', /^\*\*Pros\*\*\n- [^\n]+\n- [^\n]+$/], ['Remove number 1', /^\*\*Pros\*\*\n- [^\n]+$/], ['Remove number 1', /^Only one entry is left\.$/]]);
+  await chat([['Give me 7 ideas for a team event', /\n7\. /], ['Without 2 and 4', /^1\. Cook[^\n]*\n2\. A walk[^\n]*\n[\s\S]*\n5\. [^\n]+$/], ['The best 3', /\n3\. [^\n]+\n\nThe list has no ranking/], ['Limit it to 2', /^1\. [^\n]+\n2\. [^\n]+$/], ['Only 3', /\n3\. [^\n]+$/], ['As a table', /^\| No\. \| Entry \|\n\|---\|---\|\n(?:\|[^\n]*\n?){3}$/], ['Shorter', /^\| No\. \| Entry \||^The table is short already/], ['As a list', /^1\. Cook/]]);
+  await chat([
+    ['Write a mail to Ola Berg that the meeting is moved to Monday', /^\*\*Subject:\*\* Meeting moved to Monday\n\nDear Ola/], ['Make it Tuesday', /moved to Tuesday\n[\s\S]*is moved to Tuesday\./], ['At 3 pm', /\*\* Meeting moved to Tuesday\n[\s\S]*is moved to Tuesday at 3 pm\./], ['Write it to Priya instead', /\n\nDear Priya,/], ['On 14 May', /\*\* Meeting moved to 14 May\n[\s\S]*moved to 14 May at 3 pm/], ['From 9 to 11 am', /14 May from 9 to 11 am/], ['Tomorrow', /moved to tomorrow from 9/],
+    ['Make it longer', /If you have any questions, please write to me[\s\S]*I added only polite sentences and no facts/], ['Change Monday to Friday', /^"Monday" does not stand in my last answer/], ['What time is it?', /clock|time/i],
+  ]);
+  await chat([['Write a mail to my team that the training on Monday is moved to Friday', /Monday is moved to Friday/], ['Make it Thursday', /the training on Monday is moved to Thursday\./], ['At 3 pm', /on Monday is moved to Thursday at 3 pm\./]]);
+  await chat([
+    ['Write an invitation for a workshop on 12 May', /- \*\*When:\*\* 12 May\n- \*\*Where:\*\* \[place\]/], ['Write a headline', /^Workshop on 12 May$/], ['At 10 am', /When:\*\* 12 May, 10 am\n/], ['We start at 9', /When:\*\* 12 May, 9 am\n/], ['In room 12', /Where:\*\* Room 12\n/], ['Make it Friday', /When:\*\* Friday, 9 am\n/], ['In the canteen instead', /Where:\*\* The canteen\n/],
+    ['Can you call me tomorrow?', /a language model has no hands/], ['cron on 1 April at 9', /0 9 1 4 \*/], ['What is in room 5?', /^(?!\*\*Subject)/],
+  ]);
+  await chat([['Give me 7 ideas for a team event', /\n7\. /], ['| Product | Price | Stock |\n|---|---|---|\n| Drill | 89.90 | 12 |\n| Lamp | 39.00 | 0 |', /^I have read the table: 2 rows/], ['Which product is out of stock?', /Lamp/]]);
+});
+test('practice model: a new question in the middle of a chat gets the same answer as alone', async (h, p) => {
+  const { ask } = await askKit(h, p);
+  const T1 = 'City | Orders | Revenue\nPune | 310 | 41000\nBerlin | 120 | 52000\nMumbai | 280 | 39000'; const T2 = 'Lara Lind is away from 3 August until 14 August. Jonas Weber answers her mails. The report is due on Friday.';
+  const rows = [
+    ['What is CAP?', ['Who won the football World Cup in 2022?', 'What is open source?', 'What does the status PENDING mean?', 'Write a mail to my team that the system is down', 'What does Joule cost?', 'What is ALV?']],
+    ['Write a Dockerfile for a Node.js app', ['Compare CAP with Node.js', 'What is ALV?', 'Explain pagination', 'Total sales per month', 'Regex for a German postcode', 'Order a taxi']],
+    ['Write a cron line for every Monday at 8', ['What is ALV?', 'Total sales per month', 'What is a number range?']],
+    ['What is SAP BTP?', ['What is a number range?', 'What is a requirement?', 'What time is it?', 'Is this chat private?', 'What is an agenda?']],
+    [`${T2}\n\nSummarize this.`, ['What is a cost center?', 'What is a template?', 'SQL query for all customers without an order', 'How do I cook rice?', 'What are the most useful cds commands?', 'Explain pagination', 'Sort a list in Python', 'Where is SAP located?']],
+    [`${T1}\n\nWhich city has the most orders?`, ['Which model should I use?', 'What is a design pattern?', 'Top 5 customers by revenue', 'List 3 customers with name and city as JSON', 'Turn these notes into a paragraph: call Anna, book a room, send the invitation', 'Write an ABAP report that lists all materials', 'Mermaid diagram for RAG', 'Sort these words alphabetically: pear, apple, banana']],
+  ];
+  for (const [first, qs] of rows) { const hist = [{ role: 'user', content: first }, { role: 'assistant', content: await ask(first) }]; for (const q of qs) { const a = await ask(q), b = await ask(q, { hist }); await h.expect(a.slice(0, 160) === b.slice(0, 160), `"${q}" after "${first.slice(0, 40)}":\n${b.slice(0, 300)}\n--- alone:\n${a.slice(0, 300)}`); } }
+  const hist = [{ role: 'user', content: 'What is SAP BTP?' }, { role: 'assistant', content: await ask('What is SAP BTP?') }]; const no = await ask('You are wrong', { hist }); await h.expect(/I still think it is right/.test(no), no.slice(0, 300));
+});
+
 /* ---------- SAP HANA Cloud ---------- */
 async function dbxLogin(h, p) {
   await h.go('#/hana-cloud/instances/hana-genai'); await h.wait(600);

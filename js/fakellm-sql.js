@@ -219,7 +219,7 @@
   };
   const finish = (q0, notes, lost, sqlWord, bare, joins) => print((joins || []).reduce((q, [name, line]) => (new RegExp(`\\b${name}\\.`).test(q) ? q.replace(/^( *)((?:JOIN  |LEFT   JOIN) .+)$/m, (a, sp) => `${a}\n${sp}${line}`) : q), q0), notes, lost, sqlWord, bare);
   const print = (q, notes, lost, sqlWord, bare) => bare && !lost.length ? `\`\`\`sql\n${q}\n\`\`\`` : `${sqlWord ? 'Here is the query' : 'I have no access to your data, but this SQL query gives the answer'}:\n\n\`\`\`sql\n${q}\n\`\`\`${notes.length ? `\n\n${notes.join(' ')}` : ''}${lost.length ? `\n\n**Not in the query yet:** ${lost.map(x => `"${x}"`).join(', ')}. I found no column for it. Tell me which one it is.` : ''}`;
-  const cls = F.classify; F.classify = (t, sys, ...more) => (!/\bclassif|\blabel/i.test(`${t} ${sys || ''}`) && F.sqlOwn(t) ? null : cls(t, sys, ...more));
+  const cls = F.classify; F.classify = (t, sys, ...more) => (!/\bclassif|\blabel|\bassign/i.test(`${t} ${sys || ''}`) && (F.sqlOwn(t) || /^\s*\|[^\n]*\|\s*\n\s*\|[\s:|-]+\|/.test(t)) ? null : cls(t, sys, ...more));
   /* ---------- second questions about a table that the chat described ---------- */
   // the newest message that describes one; in an answer only a CREATE TABLE counts
   const chatTables = msgs => { for (let i = msgs.length - 1; i >= 0; i--) { const t = String(msgs[i].content || ''); const src = msgs[i].role === 'assistant' ? (/```sql\n(\s*CREATE (?:COLUMN )?TABLE[\s\S]*?)```/i.exec(t) || [])[1] : /\b(?:tables?|sql|schema|columns?|query)\b/i.test(t) ? t : ''; const d = src && src.length < 3000 ? describe(src) : null; if (d) return d.tabs; } return null; };
