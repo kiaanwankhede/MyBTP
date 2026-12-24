@@ -1,12 +1,13 @@
 /* SAP HANA Cloud, SAP HANA database: a small SQL engine for practice (catalog, DDL, DML, queries, vector engine).
    Supports: CREATE/DROP/SET SCHEMA; CREATE [COLUMN|ROW] TABLE (types, PRIMARY KEY, NOT NULL, DEFAULT, COMMENT, HIDDEN,
-   GENERATED ALWAYS AS IDENTITY | expression); ALTER TABLE ADD/DROP; DROP TABLE; INSERT (VALUES, SELECT); UPDATE; DELETE;
-   TRUNCATE; SELECT (TOP, DISTINCT, joins, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT/OFFSET, UNION [ALL], subqueries);
+   GENERATED ALWAYS AS IDENTITY | expression); ALTER TABLE ADD/DROP; DROP TABLE; RENAME TABLE/COLUMN/INDEX; CREATE [OR REPLACE]/DROP VIEW; CREATE [UNIQUE]/DROP INDEX;
+   INSERT (VALUES, SELECT); UPDATE; DELETE; TRUNCATE; SELECT (TOP, DISTINCT, joins, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT/OFFSET,
+   UNION [ALL], EXCEPT, INTERSECT, WITH name AS (...), subqueries, window functions with PARTITION BY, ORDER BY and ROWS); date, number and text functions, CAST, EXTRACT;
    vector types REAL_VECTOR/HALF_VECTOR and functions (TO_REAL_VECTOR, TO_HALF_VECTOR, TO_NVARCHAR, TO_ARRAY, CARDINALITY,
    MEMBER_AT, SUBVECTOR, L2NORM, L2NORMALIZE, COSINE_SIMILARITY, L2DISTANCE, VECTOR_EMBEDDING, CROSS_ENCODE ... OVER ());
    CREATE/ALTER/DROP/RENAME HNSW VECTOR INDEX; CREATE/ALTER/DROP PSE; CREATE/DROP REMOTE SOURCE (sapgenaihub);
    AI_TEXT_COMPLETION; CALL CREATE_VECTOR_EMBEDDINGS, GET_REMOTE_SOURCE_AI_MODELS; system views DUMMY, SCHEMAS, TABLES,
-   TABLE_COLUMNS, M_TABLES, VECTOR_INDEXES, NLP_VECTOR_EMBEDDING_MODELS, NLP_CROSS_ENCODE_MODELS, REMOTE_SOURCES, PSES.
+   TABLE_COLUMNS, VIEWS, INDEXES, M_TABLES, VECTOR_INDEXES, NLP_VECTOR_EMBEDDING_MODELS, NLP_CROSS_ENCODE_MODELS, REMOTE_SOURCES, PSES.
    Sources: SAP HANA Cloud Vector Engine Guide (2026 QRC3), SQL Reference Guide (system views), AI Development Guide
    (AI_TEXT_COMPLETION, CREATE_VECTOR_EMBEDDINGS, GET_REMOTE_SOURCE_AI_MODELS), Data Access Guide ("Create a Generative
    AI Hub Remote Source"). Error numbers follow SAP HANA (257 syntax, 259 table, 260 column, 288 duplicate, 301 unique, ...). */
@@ -67,7 +68,7 @@ const HSQL = (() => {
   }
 
   /* ---------- parser ---------- */
-  const RESERVED = new Set('SELECT FROM WHERE GROUP ORDER BY HAVING LIMIT OFFSET UNION ALL JOIN INNER LEFT RIGHT OUTER CROSS ON AS AND OR NOT IN IS NULL LIKE BETWEEN ASC DESC TOP DISTINCT INTO VALUES SET WITH CASE WHEN THEN ELSE END OVER'.split(' '));
+  const RESERVED = new Set('SELECT FROM WHERE GROUP ORDER BY HAVING LIMIT OFFSET UNION EXCEPT INTERSECT MINUS ALL JOIN INNER LEFT RIGHT OUTER CROSS ON AS AND OR NOT IN IS NULL LIKE BETWEEN ASC DESC TOP DISTINCT INTO VALUES SET WITH CASE WHEN THEN ELSE END OVER'.split(' '));
   class P {
     constructor(sql) { this.sql = sql; this.k = lex(sql); this.i = 0; }
     get c() { return this.k[this.i]; }
@@ -109,28 +110,37 @@ const HSQL = (() => {
       if (this.is('NULL')) { this.i++; return { k: 'lit', v: null }; }
       if (this.is('TRUE') || this.is('FALSE')) { this.i++; return { k: 'lit', v: t.v === 'TRUE' }; }
       if (this.is('CASE')) return this.caseExpr();
+      if (this.is('CAST') && this.is('(', 1)) { this.i += 2; const e = this.expr(); this.need('AS'); const ty = this.ident(); let len, dec; if (this.eat('(')) { len = this.next().v; if (this.eat(',')) dec = this.next().v; this.need(')'); } this.need(')'); return { k: 'cast', e, ty, len, dec }; }
+      if (this.is('EXTRACT') && this.is('(', 1)) { this.i += 2; const p = this.c; const part = { YEAR: 'YEAR', MONTH: 'MONTH', DAY: 'DAYOFMONTH', HOUR: 'HOUR', MINUTE: 'MINUTE', SECOND: 'SECOND' }[this.ident()]; if (!part) this.err(p); this.need('FROM'); const e = this.expr(); this.need(')'); return { k: 'fn', n: part, args: [e], p: p.p }; }
       if (t.t === 'id') {
         this.i++;
         if (this.is('(')) { // quoted names call functions too: "COSINE_SIMILARITY"(...)
           this.i++; const args = []; let star = false, distinct = false;
           if (this.eat('*')) star = true; else if (!this.is(')')) { distinct = this.eat('DISTINCT'); args.push(this.expr()); while (this.eat(',')) args.push(this.expr()); }
           this.need(')');
-          let over = false; if (this.eat('OVER')) { this.need('('); let d = 1; while (d && this.c.t !== 'eof') { if (this.is('(')) d++; if (this.is(')')) d--; if (d) this.i++; } this.need(')'); over = true; }
-          return { k: 'fn', n: t.v, args, star, distinct, over, p: t.p };
+          let over = false, win; if (this.eat('OVER')) { win = this.window(); over = true; }
+          return { k: 'fn', n: t.v, args, star, distinct, over, win, p: t.p };
         }
         if (this.is('.') && this.peek(1).t === 'id') { this.i++; const c = this.next(); if (this.is('.') && this.peek(1).t === 'id') { this.i++; const c2 = this.next(); return { k: 'col', t: c.v, n: c2.v, s: t.v, p: c2.p }; } return { k: 'col', t: t.v, n: c.v, p: c.p }; }
         if (this.is('.') && this.is('*', 1)) { this.i += 2; return { k: 'tstar', t: t.v }; }
-        if (!t.q && ['CURRENT_SCHEMA', 'CURRENT_USER', 'CURRENT_TIMESTAMP', 'CURRENT_DATE', 'CURRENT_UTCTIMESTAMP'].includes(t.v)) return { k: 'fn', n: t.v, args: [] };
+        if (!t.q && ['CURRENT_SCHEMA', 'CURRENT_USER', 'CURRENT_TIMESTAMP', 'CURRENT_DATE', 'CURRENT_UTCTIMESTAMP', 'CURRENT_UTCDATE', 'CURRENT_TIME', 'CURRENT_UTCTIME'].includes(t.v)) return { k: 'fn', n: t.v, args: [] };
         return { k: 'col', t: null, n: t.v, p: t.p };
       }
       this.err();
+    }
+    // OVER (PARTITION BY a ORDER BY b DESC ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)
+    window() {
+      this.need('('); const w = { part: [], order: [], rows: null }; if (this.eat('PARTITION')) { this.need('BY'); do w.part.push(this.expr()); while (this.eat(',')); } if (this.eat('ORDER')) { this.need('BY'); do { const e = this.expr(); let desc = false; if (this.eat('DESC')) desc = true; else this.eat('ASC'); w.order.push({ e, desc }); } while (this.eat(',')); }
+      const edge = () => { if (this.eat('CURRENT')) { this.need('ROW'); return 0; } const n = this.eat('UNBOUNDED') ? Infinity : this.c.t === 'num' ? this.next().v : this.err(); return this.eat('PRECEDING') ? -n : (this.need('FOLLOWING'), n); };
+      if (this.eat('ROWS')) { if (this.eat('BETWEEN')) { const a = edge(); this.need('AND'); w.rows = [a, edge()]; } else w.rows = [edge(), 0]; } this.need(')'); return w;
     }
     caseExpr() { this.need('CASE'); let base = null; if (!this.is('WHEN')) base = this.expr(); const whens = []; while (this.eat('WHEN')) { const w = this.expr(); this.need('THEN'); whens.push([w, this.expr()]); } let el = null; if (this.eat('ELSE')) el = this.expr(); this.need('END'); return { k: 'case', base, whens, el }; }
     // queries
     query() {
       let q = this.select();
-      while (this.is('UNION')) { this.next(); const all = this.eat('ALL'); q = { k: 'union', l: q, r: this.select(), all }; }
-      if (q.k === 'union') { this.tail(q); }
+      while (['UNION', 'EXCEPT', 'INTERSECT', 'MINUS'].some(w => this.is(w))) { const op = this.next().v; const all = op === 'UNION' && this.eat('ALL'); q = { k: 'union', op, l: q, r: this.select(), all }; }
+      // ORDER BY and LIMIT behind the last SELECT belong to the whole result, unless brackets say something else
+      if (q.k === 'union') { if (!q.r.par) ['order', 'limit', 'offset'].forEach(k => { if (q.r[k]) { q[k] = q.r[k]; q.r[k] = undefined; } }); this.tail(q); }
       return q;
     }
     tail(q) {
@@ -139,7 +149,7 @@ const HSQL = (() => {
       if (this.is('WITH') && this.is('HINT', 1)) { this.i += 2; this.need('('); q.hints = []; while (!this.is(')')) { q.hints.push(this.c.v); this.i++; this.eat(','); } this.need(')'); }
     }
     select() {
-      if (this.is('(')) { this.i++; const q = this.query(); this.need(')'); return q; }
+      if (this.is('(')) { this.i++; const q = this.query(); this.need(')'); q.par = true; return q; }
       this.need('SELECT'); const q = { k: 'select', cols: [], from: [] };
       if (this.eat('TOP')) { const t = this.c; if (t.t !== 'num' && !(t.t === 'op' && t.v === '?')) this.err(); q.top = this.prim(); }
       q.distinct = this.eat('DISTINCT'); this.eat('ALL');
@@ -186,7 +196,7 @@ const HSQL = (() => {
   }
 
   /* ---------- catalog ---------- */
-  const SYSV = ['DUMMY', 'SCHEMAS', 'TABLES', 'TABLE_COLUMNS', 'M_TABLES', 'VECTOR_INDEXES', 'NLP_VECTOR_EMBEDDING_MODELS', 'NLP_CROSS_ENCODE_MODELS', 'REMOTE_SOURCES', 'PSES', 'USERS', 'M_DATABASE'];
+  const SYSV = ['DUMMY', 'SCHEMAS', 'TABLES', 'TABLE_COLUMNS', 'VIEWS', 'INDEXES', 'M_TABLES', 'VECTOR_INDEXES', 'NLP_VECTOR_EMBEDDING_MODELS', 'NLP_CROSS_ENCODE_MODELS', 'REMOTE_SOURCES', 'PSES', 'USERS', 'M_DATABASE'];
   const NLP_MODELS = [['SAP_GXY', '20250407', 512, 1024, 'de, en, es, fr, it, ja, pt, zh', 768, 'SAP GXY Model'], ['SAP_NEB', '20240715', 256, 1024, 'de, en, es, fr, pt', 768, 'SAP NEB Model']];
   const CER_MODELS = [['SAP_CER', '20250701', 512, 'de, en, es, fr, it, ja, pt, zh', 'SAP cross-encoder model']];
   function newDb(user) { const t = new Date().toISOString(); return { v: 1, user, cur: user, schemas: { [user]: { owner: user, created: t, tables: {} } }, idx: [], rs: {}, pse: {}, oid: 140000 }; }
@@ -199,9 +209,14 @@ const HSQL = (() => {
   function findTable(cx, ref, p, noErr) {
     if ((!ref.schema || ref.schema === 'SYS' || ref.schema === 'PUBLIC') && SYSV.includes(ref.name)) return { sys: ref.name };
     const sc = cx.db.schemas[ref.schema || cx.db.cur];
-    const t = sc && sc.tables[ref.name];
+    const t = sc && sc.tables[ref.name]; const v = !t && sc && sc.views && sc.views[ref.name]; if (v) return { sys: ref.name, view: v, schema: ref.schema || cx.db.cur };
     if (!t) { if (noErr) return null; E(259, `invalid table name:  Could not find table/view ${ref.name} in schema ${ref.schema || cx.db.cur}: line 1 col ${(p || 0) + 1} (at pos ${p || 0})`, p); }
     return t;
+  }
+  // a view runs its query again each time, in the schema in which it stands
+  function viewRows(cx, t) {
+    if ((cx.deep || 0) > 20) E(7, `feature not supported: the view ${t.sys} reads itself`); const cur = cx.db.cur; cx.deep = (cx.deep || 0) + 1; cx.db.cur = t.schema;
+    try { const r = runQuery(cx, new P(t.view.sql).query(), null); return { cols: t.view.cols || r.cols, rows: r.rows, types: r.types }; } finally { cx.db.cur = cur; cx.deep--; }
   }
   function sysRows(cx, n) {
     const db = cx.db; const T = (cols, rows) => ({ cols, rows });
@@ -211,6 +226,8 @@ const HSQL = (() => {
       case 'SCHEMAS': return T(['SCHEMA_NAME', 'SCHEMA_OWNER', 'HAS_PRIVILEGES', 'CREATE_TIME'], [...Object.entries(db.schemas).map(([n, s]) => [n, s.owner, 'TRUE', s.created]), ['SYS', 'SYS', 'TRUE', '2026-01-01 00:00:00.0'], ['PUBLIC', 'SYS', 'TRUE', '2026-01-01 00:00:00.0']]);
       case 'TABLES': return T(['SCHEMA_NAME', 'TABLE_NAME', 'TABLE_OID', 'COMMENTS', 'IS_COLUMN_TABLE', 'TABLE_TYPE', 'HAS_PRIMARY_KEY', 'CREATE_TIME'], all.map(([s, t]) => [s, t.name, t.oid, t.comment || null, t.kind === 'COLUMN' ? 'TRUE' : 'FALSE', t.kind, t.cols.some(c => c.pk) ? 'TRUE' : 'FALSE', t.created]));
       case 'TABLE_COLUMNS': return T(['SCHEMA_NAME', 'TABLE_NAME', 'TABLE_OID', 'COLUMN_NAME', 'POSITION', 'DATA_TYPE_NAME', 'LENGTH', 'SCALE', 'IS_NULLABLE', 'DEFAULT_VALUE', 'COMMENTS', 'GENERATION_TYPE', 'IS_HIDDEN'], all.flatMap(([s, t]) => t.cols.map((c, i) => [s, t.name, t.oid, c.name, i + 1, c.type, c.len ?? null, c.scale ?? null, c.nn || c.pk ? 'FALSE' : 'TRUE', c.def === undefined ? null : show(c.def), c.comment || null, c.ident ? 'ALWAYS AS IDENTITY' : c.gen ? 'ALWAYS AS' : null, c.hidden ? 'TRUE' : 'FALSE'])));
+      case 'VIEWS': return T(['SCHEMA_NAME', 'VIEW_NAME', 'DEFINITION', 'CREATE_TIME'], Object.entries(db.schemas).flatMap(([sn, sc]) => Object.values(sc.views || {}).map(v => [sn, v.name, v.sql, v.created])));
+      case 'INDEXES': return T(['SCHEMA_NAME', 'TABLE_NAME', 'INDEX_NAME', 'INDEX_TYPE', 'CONSTRAINT', 'CREATE_TIME'], all.flatMap(([s, t]) => [...(t.cols.some(c => c.pk) ? [[s, t.name, `_SYS_TREE_CS_#${t.oid}_#0_#P0`, 'CPBTREE', 'PRIMARY KEY', t.created]] : []), ...(t.ix || []).map(x => [s, t.name, x.name, 'CPBTREE', x.unique ? 'UNIQUE' : null, x.created])]));
       case 'M_TABLES': return T(['SCHEMA_NAME', 'TABLE_NAME', 'RECORD_COUNT', 'TABLE_SIZE', 'IS_COLUMN_TABLE'], all.map(([s, t]) => [s, t.name, t.rows.length, tableSize(t), t.kind === 'COLUMN' ? 'TRUE' : 'FALSE']));
       case 'VECTOR_INDEXES': return T(['SCHEMA_NAME', 'TABLE_NAME', 'COLUMN_NAME', 'INDEX_TYPE', 'INDEX_NAME', 'SIMILARITY_FUNCTION', 'BUILD_CONFIGURATION', 'SEARCH_CONFIGURATION', 'CREATE_TIME'], db.idx.map(x => [x.schema, x.table, x.col, 'HNSW', x.name, x.sim, x.build, x.search, x.created]));
       case 'NLP_VECTOR_EMBEDDING_MODELS': return T(['MODEL_NAME', 'MODEL_VERSION', 'DEFAULT_TOKEN_LIMIT', 'MAX_TOKEN_LIMIT', 'SUPPORTED_LANGUAGES', 'VECTOR_DIMENSION', 'DESCRIPTION'], cx.inst.nlp ? NLP_MODELS.map(r => [r[0] + '.' + r[1], ...r.slice(1)]) : []);
@@ -265,6 +282,7 @@ const HSQL = (() => {
         return e.op === '+' ? x + y : e.op === '-' ? x - y : e.op === '*' ? x * y : (y === 0 ? E(307, 'numeric value out of range: division by zero') : x / y);
       }
       case 'fn': return fn(cx, e, env);
+      case 'cast': { const v = ev(cx, e.e, env); if (v === null || v === undefined) return null; const t = e.ty; if (/^(?:TINYINT|SMALLINT|INTEGER|INT|BIGINT)$/.test(t)) { const n = Number(v); if (isNaN(n)) E(339, `invalid number: not a valid number string '${v}'`); return Math.trunc(n); } if (/^(?:DECIMAL|SMALLDECIMAL|DOUBLE|REAL|FLOAT)$/.test(t)) { const n = Number(v); if (isNaN(n)) E(339, `invalid number: not a valid number string '${v}'`); return e.dec === undefined ? n : Math.round(n * 10 ** e.dec) / 10 ** e.dec; } if (t === 'DATE') return dayText(when(v).d); if (/^(?:TIMESTAMP|SECONDDATE)$/.test(t)) return stamp(when(v).d); if (/^N?(?:VARCHAR|CLOB)$|^STRING$/.test(t)) { const s = show(v); return e.len ? s.slice(0, e.len) : s; } return E(264, `invalid datatype: ${t}`); }
       case 'tstar': E(257, 'sql syntax error: incorrect syntax near "*"');
     }
     E(257, 'sql syntax error');
@@ -313,14 +331,44 @@ const HSQL = (() => {
     cx.calls = (cx.calls || 0) + 1;
     return { $v: 'R', e: { t: String(text), m, ty }, d: EMB.dim(m) };
   }
+  // dates are texts such as 2026-12-24, timestamps have a time behind it
+  const when = v => { const s = String(v).trim(); const m = /^(\d{4})-?(\d{2})-?(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?Z?)?$/.exec(s); const d = m && new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0), +(m[7] || '0').padEnd(3, '0'))); if (!m || isNaN(d) || d.getUTCDate() !== +m[3] || d.getUTCMonth() !== m[2] - 1) E(303, `invalid DATE, TIME or TIMESTAMP value: '${s}'`); return { d, time: !!m[4] }; };
+  const dayText = d => d.toISOString().slice(0, 10), stamp = d => d.toISOString().replace('T', ' ').replace('Z', '');
+  const DAYN = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'], MONN = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
+  const addMonths = (d, n) => { const x = new Date(d); const day = x.getUTCDate(); x.setUTCDate(1); x.setUTCMonth(x.getUTCMonth() + n); const last = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate(); x.setUTCDate(Math.min(day, last)); return x; };
+  const monthsBetween = (a, b) => { const sign = b < a ? -1 : 1; const [x, y] = sign < 0 ? [b, a] : [a, b]; let n = (y.getUTCFullYear() - x.getUTCFullYear()) * 12 + y.getUTCMonth() - x.getUTCMonth(); if (addMonths(x, n) > y) n--; return sign * n; };
+  const isoWeek = d => { const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); x.setUTCDate(x.getUTCDate() + 4 - (x.getUTCDay() || 7)); return [x.getUTCFullYear(), Math.ceil(((x - Date.UTC(x.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7)]; };
+  const dayOfYear = d => Math.floor((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 0)) / 864e5);
+  // TO_VARCHAR(d, 'DD.MM.YYYY') and TO_DATE('24.12.2026', 'DD.MM.YYYY')
+  const byFormat = (d, f) => String(f).replace(/YYYY|YY|MONTH|MON|MM|DDD|DD|DAY|HH24|HH|MI|SS|Q/gi, k => { const two = n => String(n).padStart(2, '0'); const u = k.toUpperCase(); return u === 'YYYY' ? String(d.getUTCFullYear()) : u === 'YY' ? two(d.getUTCFullYear() % 100) : u === 'MM' ? two(d.getUTCMonth() + 1) : u === 'MONTH' ? MONN[d.getUTCMonth()] : u === 'MON' ? MONN[d.getUTCMonth()].slice(0, 3) : u === 'DD' ? two(d.getUTCDate()) : u === 'DDD' ? String(dayOfYear(d)).padStart(3, '0') : u === 'DAY' ? DAYN[(d.getUTCDay() + 6) % 7] : /^HH/.test(u) ? two(d.getUTCHours()) : u === 'MI' ? two(d.getUTCMinutes()) : u === 'SS' ? two(d.getUTCSeconds()) : String(Math.floor(d.getUTCMonth() / 3) + 1); });
+  const fromFormat = (s, f) => { const keys = []; const re = String(f).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/YYYY|MM|DD|HH24|MI|SS/gi, k => { keys.push(k.toUpperCase()); return `(\\d{${k.length === 4 && /y/i.test(k) ? 4 : '1,2'}})`; }); const m = new RegExp(`^${re}$`).exec(String(s).trim()); if (!m) E(303, `invalid DATE, TIME or TIMESTAMP value: '${s}' does not fit the format '${f}'`); const g = k => { const i = keys.indexOf(k); return i < 0 ? null : m[i + 1].padStart(2, '0'); }; return when(`${g('YYYY') || '1970'}-${g('MM') || '01'}-${g('DD') || '01'}${g('HH24') ? ` ${g('HH24')}:${g('MI') || '00'}:${g('SS') || '00'}` : ''}`); };
+  const WINF = ['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'NTILE', 'LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE'];
+  const isWin = e => e.k === 'fn' && !!e.win && (WINF.includes(e.n) || AGG.includes(e.n)); const hasWin = e => !!e && typeof e === 'object' && (isWin(e) || Object.values(e).some(v => Array.isArray(v) ? v.some(hasWin) : v && typeof v === 'object' && v.k && hasWin(v)));
+  // a value for each row, calculated once for all rows of the query
+  function windowed(cx, e, env) {
+    if (!env.all) E(257, `sql syntax error: the window function ${e.n} is only allowed in the SELECT list and in ORDER BY. To filter by it, put the query into brackets behind FROM`, e.p); if (WINF.includes(e.n) && !e.win.order.length && e.n !== 'ROW_NUMBER') E(257, `sql syntax error: ${e.n} needs ORDER BY inside OVER (...)`, e.p);
+    if (!e.cache || e.cache.all !== env.all) {
+      const all = env.all, val = [], parts = new Map(); all.forEach((en, i) => { const k = e.win.part.map(p => show(ev(cx, p, en))).join('\u0001'); if (!parts.has(k)) parts.set(k, []); parts.get(k).push(i); }); const arg = (i, j) => (e.args[j] ? ev(cx, e.args[j], all[i]) : undefined);
+      parts.forEach(ixs => {
+        const key = new Map(ixs.map(i => [i, e.win.order.map(o => ev(cx, o.e, all[i]))])); const cmp = (a, b) => { const x = key.get(a), y = key.get(b); for (let i = 0; i < x.length; i++) { if (x[i] === y[i]) continue; const d = e.win.order[i].desc ? -1 : 1; if (x[i] === null) return -d; if (y[i] === null) return d; const c = cmpVals(x[i], y[i]); if (c) return c * d; } return 0; };
+        const s = ixs.slice().sort((a, b) => cmp(a, b) || a - b); let rank = 0, dense = 0; s.forEach((i, pos) => {
+          if (!pos || cmp(s[pos - 1], i)) { rank = pos + 1; dense++; } const frame = () => { if (e.win.rows) return s.slice(Math.max(0, pos + e.win.rows[0]), Math.max(0, pos + e.win.rows[1] + 1)); if (!e.win.order.length) return s; let end = pos; while (end + 1 < s.length && !cmp(s[end + 1], i)) end++; return s.slice(0, end + 1); };
+          const step = () => { const v = arg(i, 1); return v === undefined ? 1 : Number(v); }, other = at => { const v = at >= 0 && at < s.length ? arg(s[at], 0) : arg(i, 2); return v === undefined ? null : v; };
+          val[i] = e.n === 'ROW_NUMBER' ? pos + 1 : e.n === 'RANK' ? rank : e.n === 'DENSE_RANK' ? dense : e.n === 'NTILE' ? Math.floor(pos * Number(arg(i, 0)) / s.length) + 1 : e.n === 'LAG' ? other(pos - step()) : e.n === 'LEAD' ? other(pos + step()) : e.n === 'FIRST_VALUE' ? arg(frame()[0], 0) : e.n === 'LAST_VALUE' ? arg(frame().slice(-1)[0], 0) : aggregate(cx, e, { group: frame().map(x => all[x]) });
+        });
+      });
+      Object.defineProperty(e, 'cache', { value: { all, val }, enumerable: false, configurable: true });
+    }
+    return e.cache.val[env.ix];
+  }
   function fn(cx, e, env) {
-    const n = e.n; const A = i => e.args[i] ? ev(cx, e.args[i], env) : undefined;
+    const n = e.n; const A = i => e.args[i] ? ev(cx, e.args[i], env) : undefined; if (isWin(e)) return windowed(cx, e, env);
     if (AGG.includes(n) && !e.over) { if (!env.group) E(257, `sql syntax error: aggregate function ${n} is not allowed here`); return aggregate(cx, e, env); }
     switch (n) {
       case 'TO_REAL_VECTOR': case 'TO_HALF_VECTOR': { const v = A(0); const k = n === 'TO_REAL_VECTOR' ? 'R' : 'H'; if (v === null) return null; if (isVec(v)) return mkVec(vArr(v), k); if (v && v.$hex) return parseVecHex(v.$hex, k); if (Array.isArray(v)) return mkVec(v.map(Number), k); return parseVecText(v, k); }
       case 'ARRAY': return e.args.map((x, i) => Number(A(i)));
       case 'TO_ARRAY': { const v = A(0); return v === null ? null : isVec(v) ? vArr(v).map(x => +fnum(x)) : v; }
-      case 'TO_NVARCHAR': case 'TO_VARCHAR': case 'TO_NCLOB': case 'TO_CLOB': { const v = A(0); return v === null ? null : Array.isArray(v) ? '[' + v.join(', ') + ']' : show(v); }
+      case 'TO_NVARCHAR': case 'TO_VARCHAR': case 'TO_NCLOB': case 'TO_CLOB': { const v = A(0); return v === null ? null : e.args[1] && /^\d{4}-\d{2}-\d{2}/.test(String(v)) ? byFormat(when(v).d, A(1)) : Array.isArray(v) ? '[' + v.join(', ') + ']' : show(v); }
       case 'TO_VARBINARY': case 'TO_BINARY': case 'TO_BLOB': { const v = A(0); if (!isVec(v)) return v === null ? null : show(v); const a = vArr(v); const h = v.$v === 'H'; const b = new DataView(new ArrayBuffer(4 + a.length * (h ? 2 : 4))); b.setUint32(0, a.length, true); a.forEach((x, i) => h ? b.setUint16(4 + i * 2, toF16(x), true) : b.setFloat32(4 + i * 4, x, true)); return [...new Uint8Array(b.buffer)].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase(); }
       case 'CARDINALITY': { const v = A(0); if (v === null) return null; return isVec(v) ? vDim(v) : Array.isArray(v) ? v.length : E(266, 'inconsistent datatype: CARDINALITY expects a vector or an array'); }
       case 'MEMBER_AT': { const v = needVec(A(0), n); if (!v) return null; const i = Number(A(1)); const a = vArr(v); if (i < 1 || i > a.length) return null; return +fnum(a[i - 1]); }
@@ -356,6 +404,23 @@ const HSQL = (() => {
       case 'LOCATE': { const v = A(0); return v === null ? null : String(v).indexOf(String(A(1))) + 1; }
       case 'COALESCE': case 'IFNULL': case 'NVL': { for (let i = 0; i < e.args.length; i++) { const v = A(i); if (v !== null && v !== undefined) return v; } return null; }
       case 'ROUND': { const v = A(0); if (v === null) return null; const d = Number(A(1) || 0); return Math.round(Number(v) * 10 ** d) / 10 ** d; }
+      case 'CEIL': case 'CEILING': case 'FLOOR': case 'SQRT': case 'EXP': case 'LN': case 'SIGN': { const v = A(0); if (v === null) return null; const x = Number(v); if (isNaN(x)) E(339, `invalid number: not a valid number string '${v}'`); if ((n === 'SQRT' && x < 0) || (n === 'LN' && x <= 0)) E(304, `division by zero undefined: the domain error in function ${n}`); return { CEIL: Math.ceil, CEILING: Math.ceil, FLOOR: Math.floor, SQRT: Math.sqrt, EXP: Math.exp, LN: Math.log, SIGN: Math.sign }[n](x); }
+      case 'MOD': case 'POWER': { const a = A(0), b = A(1); if (a === null || b === null) return null; if (n === 'MOD' && !Number(b)) return Number(a); return n === 'MOD' ? Number(a) % Number(b) : Number(a) ** Number(b); }
+      case 'GREATEST': case 'LEAST': { const l = e.args.map((x, i) => A(i)); return l.some(v => v === null) ? null : l.reduce((a, b) => ((cmpVals(a, b) >= 0) === (n === 'GREATEST') ? a : b)); }
+      case 'NULLIF': { const a = A(0), b = A(1); return a !== null && b !== null && cmpVals(a, b) === 0 ? null : a; }
+      case 'RAND': return Math.random();
+      case 'LPAD': case 'RPAD': { const v = A(0); if (v === null) return null; const w = Number(A(1)), c = e.args[2] ? String(A(2)) : ' '; const s = String(show(v)).slice(0, w); return n === 'LPAD' ? s.padStart(w, c) : s.padEnd(w, c); }
+      case 'LTRIM': { const v = A(0); return v === null ? null : String(v).trimStart(); }
+      case 'RTRIM': { const v = A(0); return v === null ? null : String(v).trimEnd(); }
+      case 'INITCAP': { const v = A(0); return v === null ? null : String(v).toLowerCase().replace(/(^|[^\p{L}\p{N}'])(\p{L})/gu, (a, b, c) => b + c.toUpperCase()); }
+      case 'SUBSTR_BEFORE': case 'SUBSTR_AFTER': { const v = A(0), p = A(1); if (v === null || p === null) return null; const i = String(v).indexOf(String(p)); return i < 0 ? '' : n === 'SUBSTR_BEFORE' ? String(v).slice(0, i) : String(v).slice(i + String(p).length); }
+      case 'ADD_DAYS': case 'ADD_MONTHS': case 'ADD_YEARS': case 'ADD_SECONDS': { const v = A(0), k = A(1); if (v === null || k === null) return null; const w = when(v), i = Number(k); if (isNaN(i)) E(339, `invalid number: not a valid number string '${k}'`); const d = n === 'ADD_DAYS' ? new Date(+w.d + Math.trunc(i) * 864e5) : n === 'ADD_SECONDS' ? new Date(+w.d + i * 1000) : addMonths(w.d, Math.trunc(i) * (n === 'ADD_YEARS' ? 12 : 1)); return w.time || n === 'ADD_SECONDS' ? stamp(d) : dayText(d); }
+      case 'DAYS_BETWEEN': case 'SECONDS_BETWEEN': case 'MONTHS_BETWEEN': case 'YEARS_BETWEEN': { const a = A(0), b = A(1); if (a === null || b === null) return null; const x = when(a).d, y = when(b).d; return n === 'DAYS_BETWEEN' ? Math.trunc((y - x) / 864e5) : n === 'SECONDS_BETWEEN' ? Math.trunc((y - x) / 1000) : Math.trunc(monthsBetween(x, y) / (n === 'YEARS_BETWEEN' ? 12 : 1)); }
+      case 'YEAR': case 'MONTH': case 'DAYOFMONTH': case 'DAYOFYEAR': case 'HOUR': case 'MINUTE': case 'SECOND': case 'WEEK': case 'WEEKDAY': case 'ISOWEEK': case 'QUARTER': case 'DAYNAME': case 'MONTHNAME': case 'LAST_DAY': case 'TO_DATS': {
+        const v = A(0); if (v === null) return null; const d = when(v).d; const wd = (d.getUTCDay() + 6) % 7; if (n === 'ISOWEEK') { const [y, w] = isoWeek(d); return `${y}-W${String(w).padStart(2, '0')}`; }
+        return { YEAR: d.getUTCFullYear(), MONTH: d.getUTCMonth() + 1, DAYOFMONTH: d.getUTCDate(), DAYOFYEAR: dayOfYear(d), HOUR: d.getUTCHours(), MINUTE: d.getUTCMinutes(), SECOND: d.getUTCSeconds(), WEEK: Math.ceil((dayOfYear(d) + (new Date(Date.UTC(d.getUTCFullYear(), 0, 1)).getUTCDay() + 6) % 7) / 7), WEEKDAY: wd, QUARTER: `${d.getUTCFullYear()}-Q${Math.floor(d.getUTCMonth() / 3) + 1}`, DAYNAME: DAYN[wd], MONTHNAME: MONN[d.getUTCMonth()], LAST_DAY: dayText(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0))), TO_DATS: dayText(d).replace(/-/g, '') }[n];
+      }
+      case 'TO_DATE': case 'TO_TIMESTAMP': case 'TO_SECONDDATE': { const v = A(0); if (v === null) return null; const w = e.args[1] ? fromFormat(v, A(1)) : when(v); return n === 'TO_DATE' ? dayText(w.d) : stamp(w.d); }
       case 'ABS': { const v = A(0); return v === null ? null : Math.abs(Number(v)); }
       case 'TO_INTEGER': case 'TO_INT': case 'TO_BIGINT': { const v = A(0); return v === null ? null : Math.trunc(Number(v)); }
       case 'TO_DOUBLE': case 'TO_DECIMAL': case 'TO_REAL': { const v = A(0); return v === null ? null : Number(v); }
@@ -363,7 +428,8 @@ const HSQL = (() => {
       case 'CURRENT_SCHEMA': return cx.db.cur;
       case 'CURRENT_USER': return cx.db.user;
       case 'CURRENT_TIMESTAMP': case 'CURRENT_UTCTIMESTAMP': case 'NOW': return new Date().toISOString().replace('T', ' ').replace('Z', '');
-      case 'CURRENT_DATE': return new Date().toISOString().slice(0, 10);
+      case 'CURRENT_DATE': case 'CURRENT_UTCDATE': return new Date().toISOString().slice(0, 10);
+      case 'CURRENT_TIME': case 'CURRENT_UTCTIME': return new Date().toISOString().slice(11, 19);
       case 'JSON_VALUE': { const v = A(0); if (v === null) return null; try { let o = JSON.parse(v); String(A(1)).replace(/^\$\.?/, '').split('.').filter(Boolean).forEach(k => { o = o == null ? o : o[k]; }); return o == null ? null : typeof o === 'object' ? JSON.stringify(o) : o; } catch (x) { return null; } }
     }
     E(328, `invalid name of function or procedure: ${n}: line 1 col ${(e.p || 0) + 1} (at pos ${e.p || 0})`, e.p);
@@ -386,15 +452,16 @@ const HSQL = (() => {
   /* ---------- queries ---------- */
   function sourceRows(cx, s, outer) {
     if (s.sub) { const rs = runQuery(cx, s.sub, outer); return { name: s.alias || 'SUBQUERY', cols: rs.cols, rows: rs.rows, types: rs.types }; }
+    const w = !s.ref.schema && cx.cte && cx.cte[s.ref.name]; if (w) return { name: s.alias || s.ref.name, cols: w.cols, rows: w.rows, types: w.types };
     const t = findTable(cx, s.ref, s.p);
-    if (t.sys) { const r = sysRows(cx, t.sys); return { name: s.alias || t.sys, cols: r.cols, rows: r.rows }; }
+    if (t.sys) { const r = t.view ? viewRows(cx, t) : sysRows(cx, t.sys); return { name: s.alias || t.sys, cols: r.cols, rows: r.rows, types: r.types }; }
     return { name: s.alias || s.ref.name, cols: t.cols.map(c => c.name), hidden: t.cols.filter(c => c.hidden).map(c => c.name), rows: t.rows, types: t.cols.map(typeName), tab: t, schema: s.ref.schema || cx.db.cur };
   }
   function runQuery(cx, q, outer) {
     if (q.k === 'union') {
       const a = runQuery(cx, q.l, outer), b = runQuery(cx, q.r, outer);
-      if (a.cols.length !== b.cols.length) E(257, 'sql syntax error: the number of columns in a UNION must be the same');
-      let rows = a.rows.concat(b.rows); if (!q.all) { const seen = new Set(); rows = rows.filter(r => { const k = r.map(show).join('\u0001'); if (seen.has(k)) return false; seen.add(k); return true; }); }
+      if (a.cols.length !== b.cols.length) E(257, `sql syntax error: the number of columns in ${q.op === 'UNION' ? 'a UNION' : q.op} must be the same`);
+      const inB = q.op === 'UNION' ? null : new Set(b.rows.map(r => r.map(show).join('\u0001'))); let rows = inB ? a.rows.filter(r => inB.has(r.map(show).join('\u0001')) === (q.op === 'INTERSECT')) : a.rows.concat(b.rows); if (!q.all) { const seen = new Set(); rows = rows.filter(r => { const k = r.map(show).join('\u0001'); if (seen.has(k)) return false; seen.add(k); return true; }); }
       const res = { cols: a.cols, types: a.types, rows };
       if (q.order) { const envs = rows.map(r => ({ sc: { U: { row: Object.fromEntries(a.cols.map((c, i) => [c, r[i]])) } } })); sortRows(cx, res, envs, q.order, a.cols); }
       return limitRows(cx, q, res);
@@ -428,6 +495,7 @@ const HSQL = (() => {
         srcs.filter(s => !c.tstar || s.name === c.tstar).forEach(s => s.cols.forEach((cn, i) => { if (!(s.hidden || []).includes(cn)) items.push({ name: cn, type: s.types ? s.types[i] : '', e: { k: 'col', t: s.name, n: cn } }); }));
       } else items.push({ name: c.alias || (c.e.k === 'col' ? c.e.n : exprText(c.e)), e: c.e });
     });
+    if (q.where && hasWin(q.where)) E(257, 'sql syntax error: a window function is not allowed in WHERE. Put the query into brackets behind FROM and filter outside');
     const grouped = q.group || items.some(it => hasAgg(it.e)) || (q.having && hasAgg(q.having));
     let outEnvs, rows;
     if (grouped) {
@@ -437,6 +505,7 @@ const HSQL = (() => {
       outEnvs = [...groups.values()].map(g => Object.assign({}, g[0] || { sc: {} }, { group: g, outer }));
       if (q.having) outEnvs = outEnvs.filter(en => truthy(ev(cx, q.having, en)));
     } else outEnvs = envs;
+    if (items.some(it => hasWin(it.e)) || (q.order || []).some(o => hasWin(o.e))) { const all = outEnvs = outEnvs.map(en => Object.assign({}, en)); all.forEach((en, i) => { en.all = all; en.ix = i; }); }
     rows = outEnvs.map(en => items.map(it => { const v = ev(cx, it.e, en); return v === undefined ? null : v; }));
     const res = { cols: items.map(i => i.name), types: items.map(i => i.type || ''), rows };
     // ORDER BY may use select aliases
@@ -458,7 +527,7 @@ const HSQL = (() => {
     res.rows = keyed.map(x => x.r);
   }
   function exprText(e) {
-    switch (e.k) { case 'lit': return e.v === null ? 'NULL' : typeof e.v === 'string' ? `'${e.v}'` : String(e.v); case 'col': return (e.t ? e.t + '.' : '') + e.n; case 'fn': return `${e.n}(${e.star ? '*' : e.args.map(exprText).join(',')})`; case 'bin': return exprText(e.l) + e.op + exprText(e.r); case 'neg': return '-' + exprText(e.e); case 'param': return '?'; default: return 'EXPR'; }
+    switch (e.k) { case 'lit': return e.v === null ? 'NULL' : typeof e.v === 'string' ? `'${e.v}'` : String(e.v); case 'col': return (e.t ? e.t + '.' : '') + e.n; case 'fn': return `${e.n}(${e.star ? '*' : e.args.map(exprText).join(',')})`; case 'bin': return exprText(e.l) + e.op + exprText(e.r); case 'neg': return '-' + exprText(e.e); case 'param': return '?'; case 'cast': return `CAST(${exprText(e.e)} AS ${e.ty})`; default: return 'EXPR'; }
   }
 
   /* ---------- values into columns ---------- */
@@ -492,13 +561,19 @@ const HSQL = (() => {
     return row;
   }
   function computeGen(cx, t, row) { t.cols.forEach((c, i) => { if (c.gen) { const env = { sc: { [t.name]: { row: Object.fromEntries(t.cols.map((cc, j) => [cc.name, row[j]])) } } }; row[i] = coerce(c, ev(cx, c.gen, env), t.name); } }); }
-  function checkPk(t, rows) { const pk = t.cols.map((c, i) => c.pk ? i : -1).filter(i => i >= 0); if (!pk.length) return; const seen = new Set(); rows.forEach(r => { const k = pk.map(i => show(r[i])).join('\u0001'); if (seen.has(k)) E(301, `unique constraint violated: Table(${t.name}), Index(_SYS_TREE_CS_#${t.oid}_#0_#P0) with key (${pk.map(i => t.cols[i].name + '=' + show(r[i])).join(', ')})`); seen.add(k); }); }
+  function checkUnique(t, ix, rows) { const at = ix.cols.map(c => t.cols.findIndex(x => x.name === c)); const seen = new Set(); rows.forEach(r => { if (at.some(i => r[i] === null)) return; const k = at.map(i => show(r[i])).join('\u0001'); if (seen.has(k)) E(301, `unique constraint violated: Table(${t.name}), Index(${ix.name}) with key (${at.map(i => t.cols[i].name + '=' + show(r[i])).join(', ')})`); seen.add(k); }); }
+  function checkPk(t, rows) { (t.ix || []).filter(x => x.unique).forEach(x => checkUnique(t, x, rows)); const pk = t.cols.map((c, i) => c.pk ? i : -1).filter(i => i >= 0); if (!pk.length) return; const seen = new Set(); rows.forEach(r => { const k = pk.map(i => show(r[i])).join('\u0001'); if (seen.has(k)) E(301, `unique constraint violated: Table(${t.name}), Index(_SYS_TREE_CS_#${t.oid}_#0_#P0) with key (${pk.map(i => t.cols[i].name + '=' + show(r[i])).join(', ')})`); seen.add(k); }); }
 
   /* ---------- statements ---------- */
   function stmt(cx, sql) {
     const p = new P(sql); const t = p.c;
     if (t.t === 'eof') return null;
     if (p.is('SELECT') || p.is('(')) { const q = p.query(); p.end(); const r = runQuery(cx, q); return { type: 'rs', cols: r.cols, types: r.types, rows: r.rows }; }
+    if (p.eat('WITH')) {
+      cx.cte = {};
+      do { const n = p.ident(); let cols = null; if (p.eat('(')) { cols = [p.ident()]; while (p.eat(',')) cols.push(p.ident()); p.need(')'); } p.need('AS'); p.need('('); const w = p.query(); p.need(')'); const r = runQuery(cx, w); if (cols && cols.length !== r.cols.length) E(257, `sql syntax error: ${n} has ${cols.length} column names, but its query returns ${r.cols.length} columns`); cx.cte[n] = { cols: cols || r.cols, rows: r.rows, types: r.types }; } while (p.eat(','));
+      const q = p.query(); p.end(); const r = runQuery(cx, q); return { type: 'rs', cols: r.cols, types: r.types, rows: r.rows };
+    }
     if (p.eat('CREATE')) return create(cx, p);
     if (p.eat('DROP')) return drop(cx, p);
     if (p.eat('ALTER')) return alter(cx, p);
@@ -506,9 +581,12 @@ const HSQL = (() => {
     if (p.eat('UPDATE')) return update(cx, p);
     if (p.eat('DELETE')) return del(cx, p);
     if (p.eat('UPSERT')) return insert(cx, p, true);
-    if (p.eat('TRUNCATE')) { p.need('TABLE'); const r = p.name(); const tb = findTable(cx, r); if (tb.sys) E(7, 'feature not supported: TRUNCATE on a system view'); const n = tb.rows.length; tb.rows = []; p.end(); return ok(0, `${n} rows removed`); }
+    if (p.eat('TRUNCATE')) { p.need('TABLE'); const r = p.name(); const tb = findTable(cx, r); if (tb.sys) E(7, `feature not supported: TRUNCATE on a ${tb.view ? 'view' : 'system view'}`); const n = tb.rows.length; tb.rows = []; p.end(); return ok(0, `${n} rows removed`); }
     if (p.eat('SET')) { if (p.eat('SCHEMA')) { const s = p.ident(); p.end(); if (!cx.db.schemas[s]) E(362, `invalid schema name: ${s}`); cx.db.cur = s; return ok(); } p.err(); }
-    if (p.eat('RENAME')) { if (p.eat('TABLE')) { const r = p.name(); p.need('TO'); const nn = p.ident(); p.end(); const tb = findTable(cx, r); const sc = schemaOf(cx, r.schema); if (sc.tables[nn]) E(288, `cannot use duplicate table name: ${nn}`); delete sc.tables[r.name]; tb.name = nn; sc.tables[nn] = tb; cx.db.idx.filter(x => x.table === r.name).forEach(x => { x.table = nn; }); return ok(); } if (p.eat('VECTOR')) { p.need('INDEX'); const o = p.name(); p.need('TO'); const nn = p.ident(); p.end(); const ix = cx.db.idx.find(x => x.name === o.name); if (!ix) E(261, `invalid index name: ${o.name}`); ix.name = nn; return ok(); } p.err(); }
+    if (p.eat('RENAME')) { if (p.eat('TABLE')) { const r = p.name(); p.need('TO'); const nn = p.ident(); p.end(); const tb = findTable(cx, r); const sc = schemaOf(cx, r.schema); if (sc.tables[nn]) E(288, `cannot use duplicate table name: ${nn}`); delete sc.tables[r.name]; tb.name = nn; sc.tables[nn] = tb; cx.db.idx.filter(x => x.table === r.name).forEach(x => { x.table = nn; }); return ok(); }
+      if (p.eat('COLUMN')) { const at = [p.ident()]; while (p.eat('.')) at.push(p.ident()); p.need('TO'); const nn = p.ident(); p.end(); const cn = at.pop(); if (!at.length) E(257, `sql syntax error: write the table in front of the column: RENAME COLUMN <table>.${cn} TO ${nn}`); const tb = findTable(cx, { name: at.pop(), schema: at.pop() || null }); if (tb.sys) E(7, 'feature not supported: RENAME COLUMN on a view'); const c = tb.cols.find(x => x.name === cn); if (!c) E(260, `invalid column name: ${cn}`); if (tb.cols.some(x => x.name === nn)) E(261, `invalid column name: ${nn} already exists`); c.name = nn; (tb.ix || []).forEach(x => { x.cols = x.cols.map(y => (y === cn ? nn : y)); }); cx.db.idx.filter(x => x.table === tb.name && x.col === cn).forEach(x => { x.col = nn; }); return ok(); }
+      if (p.eat('INDEX')) { const o = p.name().name; p.need('TO'); const nn = p.ident(); p.end(); const all = Object.values(cx.db.schemas).flatMap(s => Object.values(s.tables)).flatMap(x => x.ix || []); const ix = all.find(x => x.name === o); if (!ix) E(261, `invalid index name: ${o}`); if (all.some(x => x.name === nn)) E(289, `cannot use duplicate index name: ${nn}`); ix.name = nn; return ok(); }
+      if (p.eat('VECTOR')) { p.need('INDEX'); const o = p.name(); p.need('TO'); const nn = p.ident(); p.end(); const ix = cx.db.idx.find(x => x.name === o.name); if (!ix) E(261, `invalid index name: ${o.name}`); ix.name = nn; return ok(); } p.err(); }
     if (p.eat('CALL')) return call(cx, p);
     if (p.eat('GRANT') || p.eat('REVOKE')) { while (p.c.t !== 'eof' && !p.is(';')) p.i++; return ok(); }
     if (p.eat('COMMIT') || p.eat('ROLLBACK')) return ok();
@@ -516,9 +594,21 @@ const HSQL = (() => {
     if (p.eat('EXPLAIN')) { p.need('PLAN'); while (!p.is('SELECT') && p.c.t !== 'eof') p.i++; const q = p.query(); const r = runQuery(cx, q); return { type: 'rs', cols: ['OPERATOR_NAME', 'OPERATOR_DETAILS', 'OUTPUT_SIZE'], rows: [['COLUMN SEARCH', cx.idxUsed[0] || 'full scan', r.rows.length], ['  TABLE SCAN', (q.from || []).map(f => f.ref ? f.ref.name : 'SUBQUERY').join(', ') || 'DUMMY', r.rows.length]] }; }
     p.err();
   }
+  const noDml = n => [7, `feature not supported: this practice database changes data in tables only. Change the table behind the view ${n}`];
   const ok = (rows, msg) => ({ type: 'msg', rows: rows ?? null, msg: msg || '' });
   function create(cx, p) {
     if (p.eat('SCHEMA')) { const s = p.ident(); p.end(); if (cx.db.schemas[s]) E(386, `cannot use duplicate schema name: ${s}`); cx.db.schemas[s] = { owner: cx.db.user, created: new Date().toISOString(), tables: {} }; return ok(); }
+    const again = p.is('OR') && p.is('REPLACE', 1) && p.is('VIEW', 2); if (again) p.i += 2;
+    if (p.eat('VIEW')) {
+      const r = p.name(); let cols = null; if (p.eat('(')) { cols = [p.ident()]; while (p.eat(',')) cols.push(p.ident()); p.need(')'); } p.need('AS'); const from = p.c.p; const q = p.query(); const to = p.c.t === 'eof' ? p.sql.length : p.c.p; if (p.eat('WITH')) { p.need('READ'); p.need('ONLY'); } p.end();
+      const sc = schemaOf(cx, r.schema); if (sc.tables[r.name] || (!again && (sc.views || {})[r.name])) E(288, `cannot use duplicate table name: ${r.name}`); const rs = runQuery(cx, q, null); if (cols && cols.length !== rs.cols.length) E(257, `sql syntax error: the view has ${cols.length} column names, but the query returns ${rs.cols.length} columns`);
+      const twice = (cols || rs.cols).find((c, i, l) => l.indexOf(c) !== i); if (twice) E(268, `column ambiguously defined: ${twice}. Give each column of a view a name of its own with AS`); sc.views = sc.views || {}; sc.views[r.name] = { name: r.name, sql: p.sql.slice(from, to).trim(), cols, created: new Date().toISOString() }; return ok();
+    }
+    if (p.is('INDEX') || (p.is('UNIQUE') && p.is('INDEX', 1))) {
+      const unique = p.eat('UNIQUE'); p.need('INDEX'); const n = p.name().name; p.need('ON'); const r = p.name(); p.need('('); const cols = []; do { cols.push(p.ident()); if (!p.eat('DESC')) p.eat('ASC'); } while (p.eat(',')); p.need(')'); p.end(); const t = findTable(cx, r); if (t.sys) E(7, 'feature not supported: index on a view');
+      cols.forEach(c => { const x = t.cols.find(y => y.name === c); if (!x) E(260, `invalid column name: ${c}`); if (/VECTOR$/.test(x.type)) E(7, `feature not supported: ${c} is a vector column. Use CREATE HNSW VECTOR INDEX`); }); if (cx.db.idx.some(x => x.name === n) || Object.values(cx.db.schemas).some(s => Object.values(s.tables).some(y => (y.ix || []).some(z => z.name === n)))) E(289, `cannot use duplicate index name: ${n}`);
+      const ix = { name: n, cols, unique, created: new Date().toISOString() }; if (unique) checkUnique(t, ix, t.rows); t.ix = [...(t.ix || []), ix]; return ok();
+    }
     if (p.eat('PSE')) { const n = p.ident(); p.end(); if (cx.db.pse[n]) E(5634, `PSE ${n} already exists`); cx.db.pse[n] = { created: new Date().toISOString(), own: '' }; return ok(); }
     if (p.eat('REMOTE')) {
       p.need('SOURCE'); const n = p.ident(); p.need('ADAPTER'); const ad = p.ident(); let cfg = ''; let ctype = '', pse = '';
@@ -542,7 +632,7 @@ const HSQL = (() => {
     if (p.is('HNSW') || p.is('VECTOR')) return createIndex(cx, p);
     if (p.eat('TABLE')) {
       const r = p.name(); const sc = schemaOf(cx, r.schema);
-      if (sc.tables[r.name] || SYSV.includes(r.name)) E(288, `cannot use duplicate table name: ${r.name}`);
+      if (sc.tables[r.name] || (sc.views || {})[r.name] || SYSV.includes(r.name)) E(288, `cannot use duplicate table name: ${r.name}`);
       if (p.eat('AS')) { p.need('('); const q = p.query(); p.need(')'); const withData = !p.eat('WITH') || !p.eat('NO'); if (p.is('DATA')) p.i++; p.end(); const rs = runQuery(cx, q); const cols = rs.cols.map((c, i) => { const v = rs.rows.find(rr => rr[i] !== null); const vv = v ? v[i] : null; return { name: c, type: isVec(vv) ? (vv.$v === 'H' ? 'HALF_VECTOR' : 'REAL_VECTOR') : typeof vv === 'number' ? (Number.isInteger(vv) ? 'INTEGER' : 'DOUBLE') : 'NVARCHAR', len: typeof vv === 'string' || vv === null ? 5000 : undefined }; }); sc.tables[r.name] = { name: r.name, kind, cols, rows: withData ? rs.rows.map(x => x.slice()) : [], oid: ++cx.db.oid, created: new Date().toISOString() }; return ok(withData ? rs.rows.length : 0); }
       p.need('('); const cols = []; let tpk = null;
       do {
@@ -578,7 +668,7 @@ const HSQL = (() => {
     p.need('SIMILARITY'); p.need('FUNCTION'); const sim = p.ident(); let build = '', search = '', online = false;
     for (;;) { if (p.eat('BUILD')) { p.need('CONFIGURATION'); build = p.str(); continue; } if (p.eat('SEARCH')) { p.need('CONFIGURATION'); search = p.str(); continue; } if (p.eat('ONLINE')) { online = true; continue; } break; }
     p.end();
-    const t = findTable(cx, r); if (t.sys) E(7, 'feature not supported: index on a system view');
+    const t = findTable(cx, r); if (t.sys) E(7, 'feature not supported: index on a view');
     const c = t.cols.find(x => x.name === col); if (!c) E(260, `invalid column name: ${col}`);
     if (!/VECTOR$/.test(c.type)) E(7, `feature not supported: vector indexes can only be created on REAL_VECTOR or HALF_VECTOR columns; ${col} is ${c.type}`);
     if (!['COSINE_SIMILARITY', 'L2DISTANCE'].includes(sim)) E(257, `sql syntax error: similarity function must be COSINE_SIMILARITY or L2DISTANCE, not ${sim}`);
@@ -592,8 +682,10 @@ const HSQL = (() => {
     return ok(null, online ? '' : 'The table was locked exclusively while the index was built (no ONLINE keyword)');
   }
   function drop(cx, p) {
-    if (p.eat('TABLE')) { const r = p.name(); p.eat('CASCADE'); p.eat('RESTRICT'); p.end(); const t = findTable(cx, r); if (t.sys) E(7, 'feature not supported: cannot drop a system view'); const s = r.schema || cx.db.cur; delete cx.db.schemas[s].tables[r.name]; cx.db.idx = cx.db.idx.filter(x => !(x.schema === s && x.table === r.name)); return ok(); }
-    if (p.eat('SCHEMA')) { const s = p.ident(); const cas = p.eat('CASCADE'); p.end(); const sc = cx.db.schemas[s]; if (!sc) E(362, `invalid schema name: ${s}`); if (Object.keys(sc.tables).length && !cas) E(417, `can't drop without CASCADE specification: schema ${s} is not empty`); delete cx.db.schemas[s]; cx.db.idx = cx.db.idx.filter(x => x.schema !== s); if (cx.db.cur === s) cx.db.cur = cx.db.user; return ok(); }
+    if (p.eat('VIEW')) { const r = p.name(); p.eat('CASCADE'); p.eat('RESTRICT'); p.end(); const sc = schemaOf(cx, r.schema); if (!(sc.views || {})[r.name]) E(321, `invalid view name: ${r.name}`); delete sc.views[r.name]; return ok(); }
+    if (p.eat('INDEX')) { const n = p.name().name; p.end(); const t = Object.values(cx.db.schemas).flatMap(s => Object.values(s.tables)).find(x => (x.ix || []).some(y => y.name === n)); if (!t) E(261, `invalid index name: ${n}`); t.ix = t.ix.filter(x => x.name !== n); return ok(); }
+    if (p.eat('TABLE')) { const r = p.name(); p.eat('CASCADE'); p.eat('RESTRICT'); p.end(); const t = findTable(cx, r); if (t.view) E(259, `invalid table name: ${r.name} is a view. Use DROP VIEW`); if (t.sys) E(7, 'feature not supported: cannot drop a system view'); const s = r.schema || cx.db.cur; delete cx.db.schemas[s].tables[r.name]; cx.db.idx = cx.db.idx.filter(x => !(x.schema === s && x.table === r.name)); return ok(); }
+    if (p.eat('SCHEMA')) { const s = p.ident(); const cas = p.eat('CASCADE'); p.end(); const sc = cx.db.schemas[s]; if (!sc) E(362, `invalid schema name: ${s}`); if (Object.keys(sc.tables).length + Object.keys(sc.views || {}).length && !cas) E(417, `can't drop without CASCADE specification: schema ${s} is not empty`); delete cx.db.schemas[s]; cx.db.idx = cx.db.idx.filter(x => x.schema !== s); if (cx.db.cur === s) cx.db.cur = cx.db.user; return ok(); }
     if (p.eat('VECTOR')) { p.need('INDEX'); const r = p.name(); p.end(); const i = cx.db.idx.findIndex(x => x.name === r.name); if (i < 0) E(261, `invalid index name: ${r.name}`); cx.db.idx.splice(i, 1); return ok(); }
     if (p.eat('PSE')) { const n = p.ident(); p.eat('CASCADE'); p.end(); if (!cx.db.pse[n]) E(2583, `PSE ${n} not found`); if (Object.values(cx.db.rs).some(r => r.pse === n)) E(403, `internal error: PSE ${n} is used by a remote source; drop the remote source first or use CASCADE`); delete cx.db.pse[n]; return ok(); }
     if (p.eat('REMOTE')) { p.need('SOURCE'); const n = p.ident(); p.eat('CASCADE'); p.end(); if (!cx.db.rs[n]) E(471, `invalid data source name: ${n}`); delete cx.db.rs[n]; return ok(); }
@@ -602,19 +694,19 @@ const HSQL = (() => {
   function alter(cx, p) {
     if (p.eat('PSE')) { const n = p.ident(); if (!cx.db.pse[n]) E(2583, `PSE ${n} not found`); p.need('SET'); p.need('OWN'); p.need('CERTIFICATE'); const c = p.str(); p.end(); if (!/BEGIN (RSA |EC )?PRIVATE KEY/.test(c) || !/BEGIN CERTIFICATE/.test(c)) E(5635, 'the own certificate must contain the private key followed by the certificate (-----BEGIN RSA PRIVATE KEY----- ... -----BEGIN CERTIFICATE----- ...). Copy both from the SAP AI Core service key (X.509) and replace \\n by line breaks'); if (/\\n/.test(c)) E(5635, 'the certificate text contains "\\n" sequences. Unescape it first: replace \\n with real line breaks'); cx.db.pse[n].own = c.slice(0, 60) + '…'; return ok(); }
     if (p.eat('VECTOR')) { p.need('INDEX'); const n = p.ident(); const ix = cx.db.idx.find(x => x.name === n); if (!ix) E(261, `invalid index name: ${n}`); if (p.eat('SEARCH')) { p.need('CONFIGURATION'); const s = p.str(); try { JSON.parse(s); } catch (e) { E(257, 'sql syntax error: search configuration is not JSON'); } ix.search = s; } else if (p.eat('REBUILD')) { p.eat('ONLINE'); } p.end(); return ok(); }
-    p.need('TABLE'); const r = p.name(); const t = findTable(cx, r); if (t.sys) E(7, 'feature not supported');
+    p.need('TABLE'); const r = p.name(); const t = findTable(cx, r); if (t.sys) E(7, `feature not supported: ALTER TABLE on a ${t.view ? 'view' : 'system view'}`);
     if (p.eat('ADD')) {
       p.need('('); const added = [];
       do { const c = Object.assign({ name: p.ident() }, p.typeDef()); for (;;) { if (p.eat('COMMENT')) { c.comment = p.str(); continue; } if (p.eat('DEFAULT')) { c.def = ev(cx, p.prim(), { sc: {} }); continue; } if (p.eat('NOT')) { p.need('NULL'); c.nn = true; continue; } if (p.eat('HIDDEN')) { c.hidden = true; continue; } if (p.eat('GENERATED')) { p.need('ALWAYS'); p.need('AS'); c.gen = p.expr(); continue; } break; } if (t.cols.some(x => x.name === c.name)) E(260, `invalid column name: ${c.name}: column already exists`); if (t.kind === 'ROW' && /VECTOR$/.test(c.type)) E(7, 'feature not supported: vector columns are not supported in row tables'); added.push(c); } while (p.eat(','));
       p.need(')'); p.end();
       added.forEach(c => { t.cols.push(c); t.rows.forEach(row => row.push(c.def !== undefined ? c.def : null)); if (c.gen) t.rows.forEach(row => computeGen(cx, t, row)); }); return ok();
     }
-    if (p.eat('DROP')) { p.need('('); const names = [p.ident()]; while (p.eat(',')) names.push(p.ident()); p.need(')'); p.end(); names.forEach(n => { const i = t.cols.findIndex(c => c.name === n); if (i < 0) E(260, `invalid column name: ${n}`); t.cols.splice(i, 1); t.rows.forEach(row => row.splice(i, 1)); cx.db.idx = cx.db.idx.filter(x => !(x.table === t.name && x.col === n)); }); return ok(); }
+    if (p.eat('DROP')) { p.need('('); const names = [p.ident()]; while (p.eat(',')) names.push(p.ident()); p.need(')'); p.end(); names.forEach(n => { const i = t.cols.findIndex(c => c.name === n); if (i < 0) E(260, `invalid column name: ${n}`); t.cols.splice(i, 1); t.rows.forEach(row => row.splice(i, 1)); if (t.ix) t.ix = t.ix.filter(x => !x.cols.includes(n)); cx.db.idx = cx.db.idx.filter(x => !(x.table === t.name && x.col === n)); }); return ok(); }
     if (p.eat('ALTER')) { p.need('('); const n = p.ident(); const d = p.typeDef(); p.need(')'); p.end(); const c = t.cols.find(x => x.name === n); if (!c) E(260, `invalid column name: ${n}`); const i = t.cols.indexOf(c); const nc = Object.assign({}, c, d); t.rows.forEach(row => { row[i] = coerce(nc, row[i], t.name); }); Object.assign(c, d); return ok(); }
     p.err();
   }
   function insert(cx, p, upsert) {
-    p.eat('INTO'); const r = p.name(); const t = findTable(cx, r); if (t.sys) E(259, `invalid table name: cannot insert into system view ${r.name}`);
+    p.eat('INTO'); const r = p.name(); const t = findTable(cx, r); if (t.sys) E(...(t.view ? noDml(r.name) : [259, `invalid table name: cannot insert into system view ${r.name}`]));
     let cols = null; if (p.is('(') && !p.is('SELECT', 1)) { p.need('('); cols = [p.ident()]; while (p.eat(',')) cols.push(p.ident()); p.need(')'); }
     const idx = (cols || t.cols.filter(c => !c.ident && !c.gen && !c.hidden).map(c => c.name)).map(n => { const i = t.cols.findIndex(c => c.name === n); if (i < 0) E(260, `invalid column name: ${n}`); return i; });
     let rowsIn = [];
@@ -629,7 +721,7 @@ const HSQL = (() => {
     checkPk(t, t.rows.concat(newRows)); t.rows.push(...newRows); return ok(newRows.length);
   }
   function update(cx, p) {
-    const r = p.name(); let alias = null; if (p.c.t === 'id' && !p.is('SET')) alias = p.ident(); const t = findTable(cx, r); if (t.sys) E(259, 'invalid table name: cannot update a system view');
+    const r = p.name(); let alias = null; if (p.c.t === 'id' && !p.is('SET')) alias = p.ident(); const t = findTable(cx, r); if (t.sys) E(...(t.view ? noDml(r.name) : [259, 'invalid table name: cannot update a system view']));
     p.need('SET'); const sets = []; do { const n = p.ident(); p.need('='); sets.push([n, p.expr()]); } while (p.eat(','));
     let where = null; if (p.eat('WHERE')) where = p.expr(); p.end();
     const name = alias || t.name; let n = 0; const copy = t.rows.map(x => x.slice());
@@ -637,7 +729,7 @@ const HSQL = (() => {
     checkPk(t, copy); t.rows = copy; return ok(n);
   }
   function del(cx, p) {
-    p.eat('FROM'); const r = p.name(); let alias = null; if (p.c.t === 'id' && !p.is('WHERE')) alias = p.ident(); const t = findTable(cx, r); if (t.sys) E(259, 'invalid table name: cannot delete from a system view');
+    p.eat('FROM'); const r = p.name(); let alias = null; if (p.c.t === 'id' && !p.is('WHERE')) alias = p.ident(); const t = findTable(cx, r); if (t.sys) E(...(t.view ? noDml(r.name) : [259, 'invalid table name: cannot delete from a system view']));
     let where = null; if (p.eat('WHERE')) where = p.expr(); p.end();
     const name = alias || t.name; const keep = t.rows.filter(row => where && !truthy(ev(cx, where, { sc: { [name]: { row: Object.fromEntries(t.cols.map((c, i) => [c.name, row[i]])) } } })));
     const n = t.rows.length - keep.length; t.rows = keep; return ok(n);

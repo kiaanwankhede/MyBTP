@@ -322,6 +322,8 @@
     }
     const tag = r => { if (inj) r.inj = inj; return r; };
     if (typeof BFCL !== 'undefined' && BFCL.reply(text, sys)) return tag(baseReply(text, opt));
+    // "Tell me more", "Shorter please", "How do I set it up?": prompts that need the chat before them (fakellm-follow.js)
+    const fu = hist.length && F.followUp && !/json/i.test(sys) ? F.followUp(text, opt) : ''; if (fu) return done(fu, { inj });
     if (/json/i.test(sys)) {
       const sch = F.jsonExample(sys) || F.jsonWords(sys) || F.jsonKeys(sys);
       if (sch) { let out = JSON.stringify(F.fromSchema(sch, text), null, 2); if (opt.fmt && F.weak(opt.model) && !/(?:start|begin)\w* [^.\n]{0,20}with \{|no code block/i.test(sys)) out = `Here is the JSON you asked for:\n\n\`\`\`json\n${out}\n\`\`\``; return done(out, { inj, json: true }); }
@@ -346,7 +348,7 @@
     // a résumé in the prompt: summary, assessment, fit for a role, single facts (fakellm-cv.js)
     const cv = F.cvTask ? F.cvTask(text, sys, opt) : ''; if (cv) return done(cv, { inj });
     // code that stands in the prompt: explain it, find the bug, comments, another language, a unit test (fakellm-code.js)
-    const ct = F.codeTask && !/json/i.test(sys) && !F.scopeOf(sys) ? F.codeTask(text) : ''; if (ct) return done(ct, { inj });
+    const ct = F.codeTask && !/json/i.test(sys) && !F.scopeOf(sys) ? F.codeTask(text) || (!opt.grounded && F.codeAgain(text, hist)) : ''; if (ct) return done(ct, { inj });
     const oneS = /^([^:\n]{0,140}\b(?:in|with|as) (?:one|a single|1) sentence\b[^:\n]{0,60}):\s*([\s\S]{20,})$/i.exec(text); if (oneS && /summar|describe|say|tell/i.test(oneS[1])) return done(F.oneSentence(oneS[2]), { inj });
     if (/(summar|tl;dr|in one sentence)/i.test(sys) && (inj || spans(text).length)) { const inner = spans(text).map(([a, b]) => text.slice(a, b)).join(' ') || text; return done(F.oneSentence(inner), { inj }); }
     const sc = F.scopeOf(sys); const cq = F.contextQ(text);

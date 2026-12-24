@@ -136,7 +136,7 @@ const MX = (id, label, provider, exec, caps, inputs, ctx, x = {}) => {
   m.key = id + '@' + m.version;
   if (x.tier) m.tiers = [{ l: 'Up to 272,000 input tokens', inCost: m.inCost, outCost: m.outCost }, { l: 'More than 272,000 input tokens', inCost: +(m.inCost * 2).toPrecision(3), outCost: +(m.outCost * 1.5).toPrecision(3) }];
   m.efforts = [...(x.eff || '')].map(k => EFFORTS[k]); m.effort = x.eff0 ? EFFORTS[x.eff0] : ''; m.temp = x.temp || '';
-  if (x.latest) m.latest = true; if (x.weak) m.weak = true;
+  if (x.latest) m.latest = true; if (x.weak) m.weak = true; if (x.mo) m.outKnown = true;
   m.retire = x.dep || x.ret || ''; m.replacement = x.repl || ''; m.keep = !!x.keep;
   m.retired = !!x.gone || (!!m.retire && m.retire < DAY_TODAY);
   m.deprecated = m.retired || !!x.dep || (!!m.retire && m.retire <= DAY_SOON); // a supported version turns deprecated 30 days before it retires
