@@ -7,7 +7,7 @@
   const LP = window.LP; const L = LP.L; const ai = LP.ai; const U = LP.ui; const P = LP.op;
   const STEPS = { evaluation: ['Select Test Input', 'Select Metrics', 'Additional Configurations', 'Review'], optimization: ['Select Test Input', 'Select Metric', 'Additional Configurations', 'Review'], metric: ['General Information', 'Metric Configuration', 'Review'] };
   const TITLE = { evaluation: 'Create Evaluation Job', optimization: 'Create a new Optimization Job', metric: 'Create Metric Evaluator' };
-  const usable = m => m.provider !== '?' && m.orch && m.caps.includes('Text Generation') && !m.deprecated;
+  const usable = m => m.provider !== '?' && m.orch && m.caps.includes('Text Generation') && !m.old;
   const optOk = m => !/mistral|deepseek/i.test(m.id);
   const W = () => U.ow;
 

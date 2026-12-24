@@ -8,7 +8,7 @@
   N.host = { envOf: () => null, agents: () => [], callAgent: async () => N.fail('No agent is available', ''), mcpServers: () => [], callTool: async () => N.fail('No MCP server is available', ''), createTask: () => '', send: () => '' };
 
   /* ---------- the model ---------- */
-  N.models = () => [...new Map(MODELS.filter(m => !m.deprecated && m.orch && m.caps.includes('Text Generation')).map(m => [m.id, [m.id, m.id, m.provider]])).values()];
+  N.models = () => [...new Map(MODELS.filter(m => !m.old && m.orch && m.caps.includes('Text Generation')).map(m => [m.id, [m.id, m.id, m.provider]])).values()];
   const DEFAULT_MODEL = 'gpt-5.4';
   const LEVELS = [['ALLOW_SAFE', 'ALLOW_SAFE', 'Only clean content'], ['ALLOW_SAFE_LOW', 'ALLOW_SAFE_LOW', 'Clean and mildly sensitive content'], ['ALLOW_SAFE_LOW_MEDIUM', 'ALLOW_SAFE_LOW_MEDIUM', 'Up to moderately sensitive content'], ['ALLOW_ALL', 'ALLOW_ALL', 'No filter']];
   const LEVEL = { ALLOW_SAFE: 0, ALLOW_SAFE_LOW: 2, ALLOW_SAFE_LOW_MEDIUM: 4, ALLOW_ALL: 6 };

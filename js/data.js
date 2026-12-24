@@ -117,7 +117,7 @@ const TG = 'Text Generation', IR = 'Image Recognition', RS = 'Reasoning', EM = '
 const DAY_TODAY = new Date().toISOString().slice(0, 10), DAY_SOON = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
 /* x: v version · p [input, output] price in USD per million tokens · mo longest answer · dep retirement date of a deprecated version, ret the
    announced date of a supported one, gone: retired, the day is not known, repl its replacement · keep: stays in the library after its
-   date, because exercises or the agents of Joule Studio use it ·
+   date, and in every list of models for new work, because exercises or the agents of Joule Studio use it ·
    latest: the version that "latest" means · weak: a small model that makes more mistakes ·
    tier: requests with more than 272,000 input tokens cost twice the input and one and a half times the output price ·
    eff reasoning efforts, the first letter of each (n none, m minimal, l low, M medium, h high, x xhigh, X max), eff0 the default one ·
@@ -140,6 +140,7 @@ const MX = (id, label, provider, exec, caps, inputs, ctx, x = {}) => {
   m.retire = x.dep || x.ret || ''; m.replacement = x.repl || ''; m.keep = !!x.keep;
   m.retired = !!x.gone || (!!m.retire && m.retire < DAY_TODAY);
   m.deprecated = m.retired || !!x.dep || (!!m.retire && m.retire <= DAY_SOON); // a supported version turns deprecated 30 days before it retires
+  m.old = m.deprecated && (!m.keep || !!x.dep); // no longer in the lists of models for new work
   return m;
 };
 const IT = ['Image', 'Text'], IPT = ['Image', 'PDF', 'Text'], AIPTV = ['Audio', 'Image', 'PDF', 'Text', 'Video'];
@@ -174,8 +175,8 @@ const ALL_MODELS = [
   MX('gpt-4o', 'GPT-4o', 'OpenAI', 'azure-openai', [TG, IR], IT, 128000, { v: '2024-05-13', helm: .938, arena: 1301, air: .528, bias: .519, inc: .00312, outc: .0092, c: 3, mo: 4096, dep: '2027-01-14', repl: 'gpt-5.4', keep: true }),
   MX('gpt-4o-mini', 'GPT-4o Mini', 'OpenAI', 'azure-openai', [TG, IR], IT, 128000, { v: '2024-07-18', p: [.15, .6], helm: .701, arena: 1285, air: .563, dep: '2027-04-14', repl: 'gpt-5-mini' }),
   MX('gpt-realtime', 'GPT Realtime', 'OpenAI', 'azure-openai', [STS], ['Audio', 'Text'], 32000, { v: '2025-08-28', p: [4, 16], mo: 4096, orch: false, ret: '2027-03-02', d: 'Listens and answers in a synthetic voice.' }),
-  MX('text-embedding-3-small', 'Text Embedding 3 Small', 'OpenAI', 'azure-openai', [EM], ['Text'], 8191, { p: [.02, 0], mo: 1536, orch: false, ret: '2028-02-09' }),
-  MX('text-embedding-3-large', 'Text Embedding 3 Large', 'OpenAI', 'azure-openai', [EM], ['Text'], 8191, { p: [.13, 0], mo: 3072, orch: false, ret: '2028-02-09' }),
+  MX('text-embedding-3-small', 'Text Embedding 3 Small', 'OpenAI', 'azure-openai', [EM], ['Text'], 8191, { p: [.02, 0], mo: 1536, orch: false, ret: '2028-02-09', keep: true }),
+  MX('text-embedding-3-large', 'Text Embedding 3 Large', 'OpenAI', 'azure-openai', [EM], ['Text'], 8191, { p: [.13, 0], mo: 3072, orch: false, ret: '2028-02-09', keep: true }),
   MX('text-embedding-ada-002', 'Text Embedding Ada 002', 'OpenAI', 'azure-openai', [EM], ['Text'], 8191, { v: '2', p: [.1, 0], mo: 1536, orch: false, ret: '2028-02-09' }),
   // Google, through Vertex AI
   MX('gemini-3.1-flash-lite', 'Gemini 3.1 Flash Lite', 'Google', 'gcp-vertexai', [TG, IR, RS, STT], AIPTV, 1000000, { p: [.25, 1.5], eff: 'mlMh', eff0: 'm', ret: '2027-05-07', repl: 'gemini-3.5-flash-lite', d: 'Small and fast Gemini model.' }),
@@ -311,7 +312,7 @@ const ModelParams = (() => {
   const usage = (pt, ct, think) => Object.assign({ completion_tokens: ct + (think || 0), prompt_tokens: pt, total_tokens: pt + ct + (think || 0) }, think ? { completion_tokens_details: { reasoning_tokens: think } } : {});
   return { reasons, effort, thinks, sampling, tokens, error, drop, limit, usage };
 })();
-const chatModels = () => MODELS.filter(m => m.caps.includes('Text Generation') && !m.deprecated && m.orch).filter((m, i, all) => all.findIndex(x => x.id === m.id) === i);
+const chatModels = () => MODELS.filter(m => m.caps.includes('Text Generation') && !m.old && m.orch).filter((m, i, all) => all.findIndex(x => x.id === m.id) === i);
 
 /* a running deployment of the small OpenAI model in the resource group default: every state has one. States that were saved
    before December 2026 get it once, next to their deployment of GPT-4o mini (see AFTER_LOAD in aicore.js). */

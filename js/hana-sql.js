@@ -663,7 +663,7 @@ const HSQL = (() => {
     }
     if (r.name === 'GET_REMOTE_SOURCE_AI_MODELS') {
       const n = pos[0] ? ev(cx, pos[0], { sc: {} }) : V('REMOTE_SOURCE_NAME'); remote(cx, n);
-      const rows = (typeof MODELS !== 'undefined' ? MODELS : []).filter(m => !m.deprecated).map(m => ['RUNNING', m.id, m.version, m.caps.map(c => c.toLowerCase().replace(/ /g, '-')).join(',')]);
+      const rows = (typeof MODELS !== 'undefined' ? MODELS : []).filter(m => !m.old).map(m => ['RUNNING', m.id, m.version, m.caps.map(c => c.toLowerCase().replace(/ /g, '-')).join(',')]);
       return { type: 'rs', cols: ['DEPLOYMENT_STATUS', 'MODEL_NAME', 'MODEL_VERSION', 'MODEL_CAPABILITIES'], rows };
     }
     E(328, `invalid name of function or procedure: ${r.name}`);

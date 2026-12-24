@@ -62,8 +62,8 @@ window.JWN = (function () {
   }
 
   /* ---------- LLM Models ---------- */
-  const COST = ['Very low', 'Low', 'Medium', 'High', 'Very high']; const label = id => (MODELS.find(m => m.id === id && !m.deprecated) || { label: id }).label;
-  const cost = id => { const v = Math.max(...MODELS.filter(m => m.id === id && !m.deprecated).map(m => m.outCost)); return v <= 0.0005 ? 1 : v <= 0.002 ? 2 : v <= 0.0065 ? 3 : v <= 0.0125 ? 4 : 5; };
+  const COST = ['Very low', 'Low', 'Medium', 'High', 'Very high']; const label = id => (MODELS.find(m => m.id === id && !m.old) || { label: id }).label;
+  const cost = id => { const v = Math.max(...MODELS.filter(m => m.id === id && !m.old).map(m => m.outCost)); return v <= 0.0005 ? 1 : v <= 0.002 ? 2 : v <= 0.0065 ? 3 : v <= 0.0125 ? 4 : 5; };
   const costHtml = id => { const n = cost(id); return `<span class="jwn-co" role="img" aria-label="Cost: ${COST[n - 1]}, ${n} of 5" title="${n} of 5">${COST.map((q, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span><small>${COST[n - 1]}</small>`; };
   const off = () => (ui.llm = ui.llm || new Set(JWR.llm().off)); const agentsWith = id => st().solutions.filter(s => s.ga && s.assets.some(a => a.kind === 'AI Agent')).filter(s => { const c = JWR.conf(s); return [c.model, ...String(c.fallback || '').split(','), c.sumModel].map(JWR.bare).includes(id); });
   const LLM = {

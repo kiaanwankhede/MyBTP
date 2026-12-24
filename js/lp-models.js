@@ -33,7 +33,7 @@
   const capOf = st => st.cap === 'All' && st.mode !== 'Catalog' ? 'Text Generation' : st.cap;
   function filtered(st, base) {
     const cap = capOf(st);
-    let list = (base || MODELS).filter(m => (!st.hideDep || !m.deprecated) && (cap === 'All' || m.caps.includes(cap))
+    let list = (base || MODELS).filter(m => (!st.hideDep || !m.old) && (cap === 'All' || m.caps.includes(cap))
       && (!st.inputs.length || st.inputs.every(i => m.inputs.includes(i))) && (!st.hosting.length || st.hosting.includes(m.hosting))
       && (!st.provs.length || st.provs.includes(m.provider)) && (!st.access.length || st.access.every(a => a === 'Orchestration' ? m.orch : m.llm))
       && (!st.stream || m.stream) && (!st.q || (m.label + ' ' + m.id).toLowerCase().includes(st.q.toLowerCase())));

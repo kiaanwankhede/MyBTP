@@ -30,7 +30,7 @@
     ['gcp-vertexai', 'AI Core executable for GCP Vertex AI', '2024-04-08T12:22:40Z'], ['perplexity-ai', 'AI Core executable for Perplexity LLMs with online search', '2025-10-16T16:31:57Z'],
     ['prior-labs', 'AI Core executable for Prior Labs tabular foundation models', '2026-09-14T15:50:21Z']];
   const fmModels = ex => MODELS.filter(m => m.exec === ex);
-  const fmDefault = ex => ex === 'azure-openai' ? 'gpt-5-mini' : ((fmModels(ex).find(m => !m.deprecated) || {}).id || '');
+  const fmDefault = ex => ex === 'azure-openai' ? 'gpt-5-mini' : ((fmModels(ex).find(m => !m.old) || {}).id || '');
   const fmExec = ([id, desc, created]) => {
     const ms = [...new Set(fmModels(id).map(m => m.id))];
     return { id, name: id, desc, ver: '0.0.1', kind: 'serving', created, global: true,
