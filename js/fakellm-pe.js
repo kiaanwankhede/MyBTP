@@ -239,7 +239,7 @@
     const re4 = new RegExp(`\\b${MON}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'); while ((m = re4.exec(t))) out.push([m.index, iso(m[3], mi(m[1]), m[2])]);
     return [...new Set(out.sort((a, b) => a[0] - b[0]).map(x => x[1]))];
   };
-  F.person = text => { const t = String(text || ''); const mk = t.match(/\bMASKED_PERSON(?:_\d+)?\b/); if (mk) return mk[0]; const m = t.match(/\b(?:this is|i am|i'm|my name is|name\s*:|employee\s*:|from\s*:)\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i) || t.match(/(?:regards|thanks|best|cheers),?\s*\n\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i); return m ? m[1] : undefined; };
+  F.person = text => { const t = String(text || ''); const mk = t.match(/\bMASKED_PERSON(?:_\d+)?\b/); if (mk) return mk[0]; const m = t.match(/\b(?:this is|i am|i'm|my name is|name\s*:|employee\s*:|from\s*:)\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i) || t.match(/(?:regards|thanks|best|cheers),?\s*\n\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i) || t.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2}),?\s+(?:is\s+)?(?:aged\s+\d{1,3}\b|\d{1,3}\s+years\s+old\b)/); return m ? m[1] : undefined; };
   const leaveType = t => !/\b(?:leave|vacation|holiday|absence|off)\b/i.test(t) ? undefined : /\b(?:annual|vacation|holiday)\b/i.test(t) ? 'annual' : /\bsick\b|\bill\b/i.test(t) ? 'sick' : /parental|maternity|paternity/i.test(t) ? 'parental' : /unpaid/i.test(t) ? 'unpaid' : undefined;
   const FIELDS = [
     [/^(?:employee_?id|staff_?id|personnel_?(?:no|number|id)|emp_?id)$/i, t => (t.match(/\b[A-Z]{2,5}-\d{3,8}\b/) || [])[0]],

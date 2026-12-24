@@ -98,7 +98,8 @@
       if (next) { message = { role: 'assistant', content: null, tool_calls: next }; finish = 'tool_calls'; }
       else message = { role: 'assistant', content: (window.TABAI && TABAI.report && TABAI.report(done, userQ, sys)) || (FakeLLM.toolAnswer && FakeLLM.toolAnswer(userQ, done)) || `Here is what I found for "${userQ.slice(0, 120)}":\n\n${done.map(d => `- ${d.n}: ${d.r.slice(0, 600)}`).join('\n')}` };
     }
-    const lastU = [...msgs].reverse().find(m => m.role === 'user'); const media = lastU && FakeLLM.mediaParts ? FakeLLM.mediaParts(lastU.content) : [];
+    // pictures, sound and video of the last question; a follow-up question is about the ones that came before
+    const seenIn = m => (FakeLLM.mediaParts ? FakeLLM.mediaParts(m.content) : []); const asks = msgs.filter(m => m.role === 'user'); const media = asks.length ? (l => (l.length ? l : asks.flatMap(seenIn)))(seenIn(asks[asks.length - 1])) : [];
     if (!message && media.length) { const seen = FakeLLM.media(media, userQ, mname); if (seen) message = { role: 'assistant', content: seen }; }
     if (!message) { const rg0 = AIC.rag(userQ, sys); if (rg0) message = { role: 'assistant', content: rg0 }; }
     if (!message) message = { role: 'assistant', content: FakeLLM.reply(userQ, { model: mname, system: sys, history: msgs.slice(0, -1).filter(m => m.role !== 'system') }).text };
@@ -195,27 +196,6 @@
       if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);
       const c = ai().configs.find(x => x.id === d.config) || {}; if (c.scenario !== 'orchestration') return err(404, 'This is not an orchestration deployment');
       return AIC.orchestrate(body, rg, /\/v2\/completion$/.test(p) ? 2 : 1, d);
-    }
-    /* Gemini models through the Vertex AI route: models/<model>:generateContent (text, images, audio, video as inline_data) */
-    if (seg[1] === 'inference' && seg[2] === 'deployments' && /\/models\/[^/]+:(generateContent|streamGenerateContent)$/.test(p)) {
-      const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return err(404, 'No deployment with this ID in this resource group. Check the AI-Resource-Group header.');
-      if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);
-      const c = ai().configs.find(x => x.id === d.config) || {}; const mname = (c.params || {}).modelName || '';
-      if (!/gemini/i.test(mname)) return err(400, `The deployment serves ${mname || c.scenario}: generateContent is the route of Gemini models (use /chat/completions)`);
-      const cont = Array.isArray(body.contents) ? body.contents : body.contents ? [body.contents] : []; if (!cont.length) return [400, { error: { code: 400, message: '* GenerateContentRequest.contents: contents is not specified', status: 'INVALID_ARGUMENT' } }];
-      const parts = m => Array.isArray(m.parts) ? m.parts : m.parts ? [m.parts] : [];
-      const lastU = [...cont].reverse().find(m => (m.role || 'user') === 'user') || cont[cont.length - 1];
-      const q = parts(lastU).map(x => x.text || '').filter(Boolean).join(' ');
-      const media = cont.filter(m => (m.role || 'user') === 'user').flatMap(m => FakeLLM.mediaParts(parts(m)));
-      const sys = body.system_instruction || body.systemInstruction; const sysT = sys ? parts(sys).map(x => x.text || '').join(' ') : '';
-      const hist = cont.slice(0, -1).map(m => ({ role: m.role === 'model' ? 'assistant' : 'user', content: parts(m).map(x => x.text || '').join(' ') })).filter(m => m.content);
-      const gc = body.generationConfig || body.generation_config || {}; const lv = (gc.thinkingConfig || gc.thinking_config || {}); const level = lv.thinkingLevel || lv.thinking_level;
-      const gp = { temperature: gc.temperature, top_p: gc.topP ?? gc.top_p, max_output_tokens: gc.maxOutputTokens ?? gc.max_output_tokens, reasoning_effort: level ? String(level).toLowerCase() : undefined };
-      const no = ModelParams.error(model(mname), gp, true); if (no) return [400, { error: { code: 400, message: no.message, status: 'INVALID_ARGUMENT' } }];
-      const res = ModelParams.limit(model(mname), gp, (media.length && FakeLLM.media(media, q, mname)) || FakeLLM.reply(q, { model: mname, system: sysT, history: hist }).text, q); const text = res.text;
-      const pt = Math.max(1, Math.round(J(cont).length / 4)); const ct = Math.max(res.think ? 0 : 1, Math.round(text.length / 4));
-      if (window.PR) PR.emit('fm-chat', { rg, model: mname, tools: 0, toolCalls: false, media: media.map(x => FakeLLM.mediaOf(x)).map(x => (x.known ? x.known.id : x.kind)), q: q.slice(0, 200), route: 'gemini', via: AIC._via || 'api' });
-      return [200, { candidates: [{ content: { role: 'model', parts: text ? [{ text }] : [] }, finishReason: res.cut ? 'MAX_TOKENS' : 'STOP', avgLogprobs: -0.21 }], usageMetadata: Object.assign({ promptTokenCount: pt, candidatesTokenCount: ct }, res.think ? { thoughtsTokenCount: res.think } : {}, { totalTokenCount: pt + ct + res.think }), modelVersion: mname }];
     }
     /* foundation-model deployments: chat completions (with tool calling) and embeddings */
     /* your own Ollama server (serving template ollama): SAP's nginx routes in front of Ollama */

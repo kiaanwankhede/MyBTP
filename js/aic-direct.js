@@ -1,10 +1,10 @@
-/* SAP AI Core: the providers' own formats on a foundation-models deployment. /chat/completions and Gemini's generateContent are in
-   aic-api.js; here are
+/* SAP AI Core: the providers' own formats on a foundation-models deployment. /chat/completions is in aic-api.js; here are
+   - Gemini on Vertex AI: /models/<model>:generateContent and :streamGenerateContent (text, pictures, sound, video, functions, JSON)
    - AWS Bedrock (executable aws-bedrock: Claude, Amazon Nova, Titan embeddings): /invoke with the body of the model family, /converse with
      one body for every chat model, and both as a stream (/invoke-with-response-stream, /converse-stream)
    - the Responses API of OpenAI: /responses
    A request is turned into the chat format, the practice model answers (AIC.chat), and the answer is turned back.
-   Sources: Amazon Bedrock user guide (Claude Messages request and response, adaptive thinking), Bedrock API reference (Converse), Amazon Nova
+   Sources: Gemini API reference (GenerateContent), Amazon Bedrock user guide (Claude Messages request and response, adaptive thinking), Bedrock API reference (Converse), Amazon Nova
    user guide, OpenAI API reference (Responses). What SAP AI Core adds to the error texts of Bedrock is a guess. */
 'use strict';
 (function () {
@@ -28,7 +28,7 @@
   function thinking(m, b) {
     const t = b.thinking; const e = (b.output_config || {}).effort;
     if (e != null && !['low', 'medium', 'high', 'xhigh', 'max'].includes(e)) return { error: "output_config.effort: Input should be 'low', 'medium', 'high', 'xhigh' or 'max'" };
-    if (e != null && !m.efforts.includes(e)) return { error: `output_config.effort: ${e} is not supported by this model` };
+    if (e != null && !(m.efforts || []).includes(e)) return { error: `output_config.effort: ${e} is not supported by this model` };
     if (!t || t.type === 'disabled') return {};
     if (t.type === 'adaptive') {
       if (!adaptive(m)) return { error: 'adaptive thinking is not supported on this model' };
@@ -103,6 +103,37 @@
       usage: { inputTokens: u.prompt_tokens, outputTokens: u.completion_tokens, totalTokens: u.total_tokens } }];
   }
 
+  /* ---------- Gemini: generateContent ---------- */
+  const field = (o, camel) => { const x = o || {}; return x[camel] !== undefined ? x[camel] : x[camel.replace(/[A-Z]/g, c => '_' + c.toLowerCase())]; }; // both spellings are allowed
+  // Gemini writes types in capitals ("STRING"); JSON schema has small letters
+  const schemaOf = s => (Array.isArray(s) ? s.map(schemaOf) : s && typeof s === 'object' ? Object.fromEntries(Object.entries(s).map(([k, v]) => [k, k === 'type' && typeof v === 'string' ? v.toLowerCase() : schemaOf(v)])) : s);
+  function gemini(m, b, rg) {
+    const no = (message, status) => [400, { error: { code: 400, message, status: status || 'INVALID_ARGUMENT' } }]; const cont = list(b.contents); if (!cont.length) return no('* GenerateContentRequest.contents: contents is not specified');
+    const sys = field(b, 'systemInstruction'); const sysT = sys ? (typeof sys === 'string' ? sys : list(sys.parts).map(x => x.text || '').join(' ')) : ''; const msgs = sysT ? [{ role: 'system', content: sysT }] : [];
+    let n = 0; const ids = {}; // the calls have no id in this format: an answer names the function
+    cont.forEach(x => {
+      const p = list(x.parts); const back = p.map(y => field(y, 'functionResponse')).filter(Boolean); const calls = p.map(y => field(y, 'functionCall')).filter(Boolean);
+      if (back.length) { back.forEach(r => msgs.push({ role: 'tool', tool_call_id: ids[r.name] || r.name, content: JSON.stringify(r.response) })); return; }
+      if (calls.length) { msgs.push({ role: 'assistant', content: null, tool_calls: calls.map(c => ({ id: ids[c.name] = `call_${++n}`, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args || {}) } })) }); return; }
+      const only = p.every(y => y.text != null); msgs.push({ role: x.role === 'model' ? 'assistant' : 'user', content: only ? p.map(y => y.text).join(' ') : p.filter(y => !y.thought) });
+    });
+    const gc = field(b, 'generationConfig') || {}; const tc = field(gc, 'thinkingConfig') || {}; const level = field(tc, 'thinkingLevel'); const budget = field(tc, 'thinkingBudget');
+    const effort = level ? String(level).toLowerCase() : budget === 0 ? (m.efforts || [])[0] : undefined;
+    const tools = list(b.tools).flatMap(t => list(field(t, 'functionDeclarations'))).map(t => ({ type: 'function', function: { name: t.name, description: t.description || '', parameters: schemaOf(t.parameters || t.parametersJsonSchema) || { type: 'object', properties: {} } } }));
+    const [st, js] = AIC.chat(m.id, params({ messages: msgs, tools: tools.length ? tools : null, temperature: gc.temperature, top_p: field(gc, 'topP'), max_output_tokens: field(gc, 'maxOutputTokens'), reasoning_effort: effort }), rg, 'gemini');
+    if (st !== 200) return no((js.error || {}).message || 'The request was refused');
+    const ch = js.choices[0]; const ans = ch.message; const u = js.usage; const think = (u.completion_tokens_details || {}).reasoning_tokens || 0; const last = [...msgs].reverse().find(x => x.role === 'user'); let text = ans.content || '';
+    const sch = schemaOf(field(gc, 'responseSchema') || field(gc, 'responseJsonSchema')); if (text && sch && /json/.test(field(gc, 'responseMimeType') || '') && FakeLLM.fromSchema) text = JSON.stringify(FakeLLM.fromSchema(sch, textOf(last && last.content), sysT));
+    const parts = [].concat(think && field(tc, 'includeThoughts') ? [{ text: FakeLLM.think(textOf(last && last.content), text, sysT), thought: true }] : [], (ans.tool_calls || []).map(t => ({ functionCall: { name: t.function.name, args: parse(t.function.arguments) } })), text ? [{ text }] : []);
+    return [200, { candidates: [{ content: { role: 'model', parts }, finishReason: ch.finish_reason === 'length' ? 'MAX_TOKENS' : 'STOP', avgLogprobs: -0.21 }],
+      usageMetadata: Object.assign({ promptTokenCount: u.prompt_tokens, candidatesTokenCount: u.completion_tokens - think }, think ? { thoughtsTokenCount: think } : {}, { totalTokenCount: u.total_tokens }), modelVersion: m.id }];
+  }
+  // a stream sends the text in pieces, each one a complete answer object
+  function geminiStream(js) {
+    const c = js.candidates[0]; const out = []; c.content.parts.forEach(p => (p.text ? pieces(p.text).map(text => Object.assign({}, p, { text })) : [p]).forEach(x => out.push({ candidates: [{ content: { role: 'model', parts: [x] } }], modelVersion: js.modelVersion })));
+    if (!out.length) out.push({ candidates: [{ content: { role: 'model', parts: [] } }], modelVersion: js.modelVersion }); const e = out[out.length - 1]; e.candidates[0].finishReason = c.finishReason; e.usageMetadata = js.usageMetadata; return out;
+  }
+
   /* ---------- Titan: embeddings through /invoke ---------- */
   function titan(m, b) {
     const t = b.inputText; if (!t || typeof t !== 'string') return bad('Malformed input request: #: required key [inputText] not found, please reformat your input and try again.');
@@ -162,9 +193,13 @@
   AIC.infer = AIC.infer || [];
   AIC.infer.push((d, c, method, path, body) => {
     if (c.scenario !== 'foundation-models') return null; const m = model((c.params || {}).modelName || ''); const p = path.replace(/\/$/, '');
-    const bedrock = /^\/(invoke|converse)(-with-response-stream|-stream)?$/.exec(p); const resp = p === '/responses'; if (!bedrock && !resp) return null;
+    const bedrock = /^\/(invoke|converse)(-with-response-stream|-stream)?$/.exec(p); const gen = /^\/models\/([^/]+):(generateContent|streamGenerateContent)$/.exec(p); const resp = p === '/responses'; if (!bedrock && !resp && !gen) return null;
     if (method !== 'POST') return [405, { error: { code: '405', message: 'Use POST for this route' } }];
     if (d.status !== 'RUNNING') return [503, { error: { code: '503', message: `Deployment is ${d.status}, not RUNNING` } }];
+    if (gen) {
+      if (c.executable !== 'gcp-vertexai') return [400, { error: { code: '400', message: `The deployment serves ${m.id || c.scenario}: generateContent is the route of Gemini models (use ${AIC.routeOf(c)})` } }];
+      const r = gemini(m, body || {}, d.rg); return r[0] === 200 && gen[2] !== 'generateContent' ? [200, events(geminiStream(r[1])), { 'content-type': 'text/event-stream' }] : r;
+    }
     if (resp) return c.executable === 'azure-openai' && !/embed|realtime/.test(m.id) ? responses(m, body || {}, d.rg) : [404, { error: { code: '404', message: `The deployment serves ${m.id}: /responses is a route of OpenAI's chat models` } }];
     if (c.executable !== 'aws-bedrock') return [404, { error: { code: '404', message: `The deployment serves ${m.id}: ${p} is a route of the models on AWS Bedrock (use ${AIC.routeOf(c)})` } }];
     if (/titan/.test(m.id)) return bedrock[1] === 'invoke' ? titan(m, body || {}) : bad("This action doesn't support the model that you provided. Try again with a supported text or chat model.");
