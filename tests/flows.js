@@ -514,6 +514,19 @@ test('launchpad prompt management: notice, filters, template details, revisions,
   await h.btn('Open In Prompt Editor'); await h.wait(600); await h.has('paris-one-shot');
 });
 
+test('launchpad orchestration: with all modules on, every section fits into its column (laptop, wide screen, phone)', async (h, p) => {
+  await h.fresh('#/launchpad'); await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/grounding'); await h.wait(500);
+  await h.go('#/launchpad/orchestration'); await h.wait(300); await h.btn('Create'); await h.wait(600); await p.locator('.oe-adv').click(); await h.wait(400);
+  const off = () => p.evaluate(() => { const r = [...document.querySelectorAll('.oe-mi.sw')].find(x => !x.querySelector('ui5-switch').checked); return r ? r.dataset.k : ''; });
+  for (let i = 0, k = await off(); k && i < 12; i++, k = await off()) { await p.locator(`.oe-mi[data-k="${k}"] ui5-switch`).click(); await h.wait(250); }
+  await h.expect(!await off(), 'all modules on, still off: ' + await off());
+  await p.locator('.oe-radd').click(); await h.wait(500); const cb = h.dlg().locator('ui5-checkbox'); for (let i = 0, n = await cb.count(); i < n; i++) await cb.nth(i).click(); await h.ok('Select'); await h.has('Data Repositories (2)');
+  const size = p.viewportSize();
+  for (const width of [1280, 1440, 1920, 390]) { await p.setViewportSize({ width, height: 900 }); await h.wait(350);
+    const out = await p.evaluate(() => { const R = document.querySelector('.oe-cfg').getBoundingClientRect(); return [...document.querySelectorAll('.oe-cfgb *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.height && (r.right > R.right + 1 || r.left < R.left - 1); }).map(e => `${e.tagName}.${e.className}`).slice(0, 5); });
+    await h.expect(!out.length, `outside of the column at ${width}: ${out}`); }
+  await p.setViewportSize(size);
+});
 test('launchpad orchestration: list, create, template, run, masking, filters, save, version, revisions, JSON, upload, delete', async (h, p) => {
   await h.fresh('#/launchpad');
   await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/orchestration'); await h.wait(500);

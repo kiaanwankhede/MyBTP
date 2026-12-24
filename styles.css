@@ -925,8 +925,9 @@ ui5-dialog.pe-savedlg .lpf{margin-bottom:1.25rem}
 .oe-sh{display:flex;align-items:center;gap:.5rem;font-family:var(--sapFontBoldFamily,"72-Bold","72",Arial,sans-serif);font-weight:700;font-size:.875rem;min-height:2rem;border-bottom:1px solid #d9d9d9;padding-bottom:.25rem}
 .oe-sh ui5-icon{width:1rem;height:1rem;color:var(--ink)}
 .oe-desc,.oe-hint{color:var(--muted);font-size:.875rem;line-height:1.4;margin:.5rem 0 1rem}
-.oe-sub{display:flex;align-items:center;gap:.5rem;font-family:var(--sapFontBoldFamily,"72-Bold","72",Arial,sans-serif);font-weight:700;font-size:.875rem;min-height:2.25rem;border-bottom:1px solid #d9d9d9;margin-top:1.75rem;padding-bottom:.125rem}
-.oe-sub .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.oe-sub{container-type:inline-size;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:.25rem .5rem;font-family:var(--sapFontBoldFamily,"72-Bold","72",Arial,sans-serif);font-weight:700;font-size:.875rem;min-height:2.25rem;border-bottom:1px solid #d9d9d9;margin-top:1.75rem;padding-bottom:.125rem}
+.oe-sub .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.oe-acts{display:inline-flex;align-items:center;gap:.375rem;flex:none}@container (max-width:24rem){.oe-acts>.pe-vsep:first-child{display:none}}
 .oe-sub ui5-button{margin:-.125rem 0}
 .oe-swl{display:inline-flex;align-items:center;gap:.25rem;font-family:var(--sapFontFamily,"72",Arial,sans-serif);font-weight:400;color:var(--muted);white-space:nowrap}
 .oe-swl ui5-icon{width:.875rem;height:.875rem;color:var(--muted)}
@@ -974,7 +975,10 @@ ui5-dialog.pe-savedlg .lpf{margin-bottom:1.25rem}
 .oe-ftab td.b{font-family:var(--sapFontBoldFamily,"72-Bold","72",Arial,sans-serif);font-weight:700}
 .oe-ftab .ck{width:2rem;padding-left:0}
 .oe-ftab ui5-slider{width:8rem}
-.oe-flbl{color:var(--sapContent_LabelColor,#556b82);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:45%}
+/* the sections of the editor stand in a narrow column: tables there turn into two lines per row */
+.oe-cq{container-type:inline-size}
+.oe-flbl{color:var(--sapContent_LabelColor,#556b82);line-height:1.25;width:45%}
+@container (max-width:36rem){.oe-ftab,.oe-ftab thead,.oe-ftab tbody{display:block}.oe-ftab tr{display:grid;grid-template-columns:2.5rem 6rem minmax(0,1fr);align-items:center;border-bottom:1px solid #e5e5e5;padding:.125rem 0 .375rem}.oe-ftab th,.oe-ftab td{border:0;padding:.125rem .5rem;width:auto}.oe-ftab .ck{padding-left:0}.oe-ftab .oe-flbl{grid-area:2/2/auto/-1}.oe-ftab th:last-child{display:none}.oe-ftab ui5-slider{width:100%;max-width:14rem}}
 .oe-lgl{display:flex;flex-direction:column;align-items:flex-start}
 .oe-code{position:relative;border:1px solid #d9d9d9;border-radius:.25rem;margin-top:.75rem;font-family:"72Mono",Consolas,"Courier New",monospace;font-size:.8125rem;line-height:1.25rem;background:linear-gradient(to right,#f5f6f7 3.25rem,#d9d9d9 3.25rem,#d9d9d9 calc(3.25rem + 1px),#fff calc(3.25rem + 1px))}
 .oe-code pre,.oe-code textarea{margin:0;padding:.375rem .75rem .375rem 4rem;font:inherit;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;tab-size:2}
@@ -5380,7 +5384,14 @@ mark.prg-mark { background: #fff3a8; padding: 0 .1rem; border-radius: .15rem; cu
 .bs-ok .bs-okh ui5-icon { color: var(--sapPositiveColor, #256f3a); }
 
 /* orchestration grounding: search limit per data repository */
-.oe-rlim { display: flex; align-items: center; gap: .5rem; }
+/* data repositories of the grounding module: in a narrow column the limit stands below the name */
+.oe-rlim { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; } .oe-rlim .oe-rlk, .oe-rlim .oe-rln { flex: none; }
+@container (max-width: 23rem) { .oe-rlim > span { display: none; } }
+.oe-rtab td { overflow-wrap: anywhere; }
+@container (max-width: 44rem) {
+  .oe-rtab, .oe-rtab thead, .oe-rtab tbody { display: block; } .oe-rtab tr { display: grid; grid-template-columns: minmax(0, 1fr) 2.5rem; align-items: center; border-bottom: 1px solid #e5e5e5; padding: .375rem 0; }
+  .oe-rtab th, .oe-rtab td { border: 0; padding: .125rem 1rem; min-width: 0; } .oe-rtab td:first-child { padding-right: 0; white-space: normal; } .oe-rtab th:nth-child(2) { display: none; } .oe-rtab td:nth-child(2) { grid-area: 2 / 1 / auto / -1; padding: .25rem 1rem; } .oe-rtab td.x { grid-area: 1 / 2; } .oe-rtab td.cs-novars { grid-column: 1 / -1; }
+}
 .oe-rlim .oe-rln { width: 7rem; }
 .oe-rtab .muted.mono-ish { font-size: .75rem; }
 
