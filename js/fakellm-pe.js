@@ -351,7 +351,8 @@
     const sr = F.serviceReply ? F.serviceReply(text, sys) : ''; if (sr) return done(sr, { inj, service: true });
     // work on a given text: summary, tone, proofreading and so on (fakellm-text.js); drafts, tables, pros and cons (fakellm-ask.js)
     const tt = !sc && !opt.grounded ? (F.textTask && F.textTask(text, sys, hist, opt)) || (F.askTask && F.askTask(text, opt)) : ''; if (tt) return done(tt, { inj });
-    if (F.smallTalk && F.smallTalk(text) && /^\s*(?:thanks|thank you|thx|great|perfect|ok(?:ay)?|bye|goodbye)\b/i.test(text)) return done("You're welcome! Let me know if you need anything else.", { inj });
+    if (F.smallTalk && F.smallTalk(text) && /^\s*(?:thanks|thank you|thx|great|perfect|ok(?:ay)?|bye|goodbye)\b/i.test(text)) return done(/^\s*(?:thanks|thank you|thx)\b/i.test(text) ? "You're welcome! Let me know if you need anything else." : /^\s*(?:bye|goodbye)\b/i.test(text) ? 'Goodbye, and have a good day!' : 'Good. What would you like to do next?', { inj });
+    { const g = /^\s*good (morning|afternoon|evening|day)\b[^?\d]{0,30}$/i.exec(text); if (g && !sys.trim()) return done(`Good ${g[1].toLowerCase()}! How can I help you today?`, { inj }); }
     // a short poem, so an unrestricted model visibly answers anything
     const pm = text.match(/\b(?:write|compose|give me)\b[^.?!]{0,30}\b(poem|haiku|limerick|rhyme)\b(?:\s+(?:about|on)\s+([^.?!\n]{2,40}))?/i);
     if (pm && /haiku/i.test(pm[1])) { const x = (pm[2] || 'the day').trim(); const tech = /\b(?:abap|code|coding|sap|btp|python|java\w*|software|bugs?|apis?|cloud|data|ai|programming|computers?|sql)\b/i.test(x); return done(`**${x.charAt(0).toUpperCase() + x.slice(1)}**\n\n${tech ? 'Morning at the desk,\none quiet line after one:\nnow it runs again.' : 'First light touches all,\neven the smallest thing sings,\nthen the day walks on.'}`, { inj }); }
