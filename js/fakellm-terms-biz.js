@@ -112,7 +112,7 @@
   V('jobs?', 'positions?', 'Job', 'Position', ['What it is|A general description of work|One concrete place in the company', 'Example|Payroll specialist|Payroll specialist in Pune, team 2', 'Who holds it|Nobody directly|A person, or it is vacant', 'Object type in SAP HCM|`C`|`S`'], 'you describe the tasks once for many places', 'you hire or move a person');
   V('company codes?', 'cost cent(?:er|re)s?', 'Company code', 'Cost center', ['Stands for|A legal company with its own books|A department or a team inside the company', 'Reports|Balance sheet, profit and loss statement|Costs against the plan', 'Link|Holds many cost centers|Belongs to one company code'], 'the numbers go to the tax office or to the owners', 'the numbers help a manager');
 
-  F.TERMS.push(...T.map(([w, t, text, ex, kid]) => [new RegExp(`^(?:${w})${IN}$`), t, text, kid || '', ex || '', true]));
+  F.TERMS.push(...T.map(([w, t, text, ex, kid]) => [new RegExp(`^(?:${w})${IN}$`), t, text, kid || '', ex || '', true, true]));
 
   const G = [
     ['(?:departments?|teams?)', 'Department and team', 'A department is a part of a company with a task of its own, for example purchasing, HR or IT. It consists of teams, and each team has a manager. In SAP HCM both are organizational units; for the costs there is usually a cost center for each.', ''],

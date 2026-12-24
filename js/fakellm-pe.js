@@ -374,6 +374,8 @@
     if (!sc) { const a = (cq && F.fromGiven(cq, sys, text)) || F.fromContext(sys, text, null); if (a) return done(a, { inj }); }
     const kf = F.factAnswer(sys, text); if (kf) return done(kf, { inj });
     const sr = F.serviceReply ? F.serviceReply(text, sys) : ''; if (sr) return done(sr, { inj, service: true });
+    // one certain record, "What is the status of sales order 12345?": the model has no data about it (fakellm-help.js)
+    const rec = !sc && !opt.grounded && !/json/i.test(sys) && F.recordTask ? F.recordTask(text, `${sys} ${hist.map(h => (h && (h.content || h.text)) || '').join(' ')}`) : ''; if (rec) return done(rec, { inj });
     // "Take {{ ?user_input }} from here", SAP's sample template: the system prompt holds the task
     const from = /^\s*take\s+(\S[\s\S]*?)\s+from here\W*$/i.exec(text); if (from && !sc) { const topic = (/\b(?:explanation|overview|description|introduction|summary)\s+(?:of|about|to)\s+(.+?)(?:\s+and\s+(?:its|their|the)\b[^.]*)?[.!]?\s*$/i.exec(sys) || /^\s*(?:please\s+)?(?:explain|describe)\s+(.+?)(?:\s+(?:in|to|for|with)\s[^.]*)?[.!]?\s*$/i.exec(sys) || [])[1]; const a = (topic && F.explain(`explain ${topic}`)) || (/\S\s+\S/.test(from[1]) && F.reply(from[1], Object.assign({}, opt, { history: [] })).text) || ''; if (a) return done(a, { inj }); }
     // work on a given text: summary, tone, proofreading and so on (fakellm-text.js); drafts, tables, pros and cons (fakellm-ask.js)
