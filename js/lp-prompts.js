@@ -685,7 +685,7 @@
     const { d, close } = dialogShell('Information notice', 'xl'); d.classList.add('pm-notice', 'lp-cozy'); d.setAttribute('state', 'Information');
     d.setAttribute('initial-focus', 'pmNoticeTxt');
     d.innerHTML = `<div class="dlg-content" id="pmNoticeTxt" tabindex="-1"><p>For an improved and uninterrupted user experience, migrating your data from prompts to templates is strongly recommended. Templates can be leveraged further through tools such as prompt editor and orchestration.</p>
-        <p>To migrate, use the <b>Download All</b> button to download your prompts locally by <b>29th November, 2026</b>. You can then use your prompt data to create templates in the prompt editor.</p></div>
+        <p>To migrate, use the <b>Download All</b> button to download your prompts locally by <b>29th November, 2026</b>. You can then use your prompt data to create templates in the prompt editor.</p>${Date.now() > Date.UTC(2026, 10, 30) ? '<p class="muted small">Note from MyBTP: SAP’s date is over. Save your prompts as templates, as all exercises here do it.</p>' : ''}</div>
       <div slot="footer" class="dlg-foot pm-nfoot"><ui5-checkbox class="nomore" text="Don't show this again" ${a.pmNoticeOff ? 'checked' : ''}></ui5-checkbox><span class="grow"></span><ui5-button icon="download" class="dla">Download All</ui5-button><ui5-button class="dis">Dismiss</ui5-button></div>`;
     $('.nomore', d).addEventListener('change', ev => { a.pmNoticeOff = ev.target.checked; save(); });
     $('.dla', d).addEventListener('click', () => downloadPrompts(prompts(), 'all'));

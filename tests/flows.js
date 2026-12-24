@@ -477,7 +477,7 @@ test('launchpad prompt editor: model, blocks, run, variables, errors, save, revi
 test('launchpad prompt management: notice, filters, template details, revisions, prompts tab, download, favorites, delete', async (h, p) => {
   await h.fresh('#/launchpad');
   await p.evaluate(() => { S.ai.conn = 'aicore-conn'; S.ai.rg = 'grounding'; save(); }); await h.go('#/launchpad/prompts');
-  await h.has('Information notice', 'dlg'); await h.has('29th November, 2026', 'dlg');
+  await h.has('Information notice', 'dlg'); await h.has('29th November, 2026', 'dlg'); await h.has('date is over. Save your prompts as templates', 'dlg');
   await p.locator('ui5-dialog[open] ui5-checkbox.nomore').click(); await h.wait(200); await h.ok('Dismiss');
   let s = await h.state(); await h.expect(s.ai.pmNoticeOff === true, "Don't show this again is saved");
   await h.has('Templates (13)'); await h.has('[ 10 / 13 ]');
