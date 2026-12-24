@@ -32,10 +32,6 @@ class HanaDB(VectorStore):
             length = f"({vector_column_length})" if vector_column_length and vector_column_length > 0 else ""
             cur.execute(f"CREATE TABLE {_q(table_name)} ({_q(content_column)} NCLOB, {_q(metadata_column)} NCLOB, {_q(vector_column)} {vector_column_type}{length})")
 
-    @property
-    def embeddings(self):
-        return self.embedding
-
     def add_texts(self, texts, metadatas=None, embeddings=None, **kw):
         texts = list(texts)
         vecs = embeddings or self.embedding.embed_documents(texts)
@@ -66,8 +62,12 @@ class HanaDB(VectorStore):
     def similarity_search_by_vector(self, embedding, k=4, filter=None, **kw):
         return [d for d, _ in self.similarity_search_with_score_by_vector(embedding, k, filter)]
 
-    def max_marginal_relevance_search(self, query, k=4, fetch_k=20, lambda_mult=0.5, filter=None, **kw):
-        return self.similarity_search(query, k=k, filter=filter)
+    def _candidates(self, embedding, k, filter=None):
+        found, cur, out = self.similarity_search_by_vector(embedding, k, filter), self.connection.cursor(), []
+        for d in found:
+            cur.execute(f"SELECT TO_NVARCHAR({_q(self.vector_column)}) FROM {_q(self.table_name)} WHERE TO_NVARCHAR({_q(self.content_column)}) = ?", (d.page_content,))
+            out.append((d, json.loads(cur.fetchone()[0])))
+        return out
 
     def delete(self, ids=None, filter=None, **kw):
         if ids:

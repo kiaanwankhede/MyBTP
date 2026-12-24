@@ -264,8 +264,8 @@
     const b = mine.find(y => y.id === s[2]); if (!b) return err(404, `Batch job ${s[2]} not found in resource group ${rg}`);
     if (s[3] === 'status' && method === 'GET') { if (window.PR) PR.emit('batch-status', { id: b.id, status: b.status }); return [200, stOut(b)]; }
     if (s[3] === 'cancel' && (method === 'PATCH' || method === 'POST')) {
-      if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(b.status)) return err(400, `Batch job ${b.id} is ${b.status} and cannot be cancelled`);
-      b.cancelAt = Date.now() + 2500; b.target = 'CANCELLED'; b.msg = 'Cancelling: in-flight provider requests are terminated'; b.updated = nowIso(); save();
+      if (['COMPLETED', 'FAILED', 'CANCELLED', 'CANCELLING'].includes(b.status)) return err(400, `Batch job ${b.id} is ${b.status} and cannot be cancelled`);
+      b.cancelAt = Date.now() + 2500; b.status = 'CANCELLING'; b.target = 'CANCELLED'; b.msg = 'Cancelling: in-flight provider requests are terminated'; b.updated = nowIso(); save();
       if (window.PR) PR.emit('batch-cancel', { id: b.id }); return [202, { id: b.id, message: 'Batch job cancellation scheduled' }];
     }
     if (!s[3] && method === 'GET') return [200, bOut(b)];

@@ -82,7 +82,8 @@ def wrap(v, cls=Obj):
 
 
 class Async:
-    """The same calls for await: methods become coroutines and generators async generators."""
+    """The same calls for await: methods become coroutines and generators async generators. Calls that a class names in _opens
+    are for "async with"."""
 
     def __init__(self, target):
         self._target = target
@@ -91,17 +92,35 @@ class Async:
         x = getattr(self._target, name)
         if not callable(x):
             return x if x is None or isinstance(x, (str, int, float, list, dict)) else Async(x)
+        if name in (getattr(self._target, "_opens", None) or ()):
+            return lambda *args, **kw: AsyncManager(x(*args, **kw))
 
         async def call(*args, **kw):
             r = x(*args, **kw)
             return each_async(r) if hasattr(r, "__next__") else r
         return call
 
+    def __aiter__(self):
+        return each_async(self._target)
+
     async def __aenter__(self):
         return self
 
     async def __aexit__(self, *exc):
         return False
+
+
+class AsyncManager:
+    """A with statement of the library as "async with"."""
+
+    def __init__(self, manager):
+        self._manager = manager
+
+    async def __aenter__(self):
+        return Async(self._manager.__enter__())
+
+    async def __aexit__(self, *exc):
+        return self._manager.__exit__(*exc)
 
 
 async def each_async(items):

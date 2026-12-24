@@ -126,5 +126,7 @@ class AsyncClientWrapper:
 
 
 class AsyncSession(Session):
-    def async_client(self, *args, **kw):
+    """client = await AsyncSession().async_client(model_name=...), or: async with await session.async_client(...) as client:"""
+
+    async def async_client(self, *args, **kw):
         return AsyncClientWrapper(self.client(*args, **kw))

@@ -1,2 +1,2 @@
-"""OpenAI-style clients on the generative AI hub: chat, responses, completions, embeddings and OpenAI()."""
+"""The openai package on the generative AI hub: chat, responses, embeddings, completions, OpenAI() and AsyncOpenAI()."""
 from .clients import AsyncOpenAI, OpenAI, chat, completions, embeddings, responses  # noqa: F401

@@ -54,7 +54,8 @@ class RestClient:
         self._token = "Bearer " + json.loads(r["text"])["access_token"]
         return self._token
 
-    def request(self, method, path, body=None, params=None, resource_group=None, raw=False, headers=None):
+    def request(self, method, path, body=None, params=None, resource_group=None, headers=None, with_headers=False):
+        """The JSON of the answer (or its text). with_headers=True: the headers of the answer, too."""
         url = self.base_url + path
         if params:
             params = {k: (",".join(v) if isinstance(v, (list, tuple)) else v) for k, v in params.items() if v is not None}
@@ -87,7 +88,7 @@ class RestClient:
             cls = {400: AIAPIInvalidRequestException, 401: AIAPIAuthorizationException, 403: AIAPIAuthorizationException,
                    404: AIAPINotFoundException, 412: AIAPIPreconditionFailedException}.get(st, AIAPIServerException)
             raise cls(f"Failed to {method.lower()} {path}", str(msg), st)
-        return js
+        return (js, r.get("headers") or {}) if with_headers else js
 
     # SAP's tutorials call custom routes of a deployment: ai_core_client.rest_client.post(path="/inference/deployments/<id>/v1/predict", body=..., resource_group=...)
     def post(self, path, body=None, params=None, resource_group=None):

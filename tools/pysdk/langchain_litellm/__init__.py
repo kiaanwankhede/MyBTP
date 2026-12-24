@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage
 
 class ChatLiteLLM(BaseChatModel):
     def __init__(self, model="gpt-3.5-turbo", temperature=None, max_tokens=None, **kw):
-        self.model, self.temperature, self.max_tokens, self.extra = model, temperature, max_tokens, kw
+        self.model, self.temperature, self.max_tokens, self.model_kwargs = model, temperature, max_tokens, kw
 
     @property
     def model_name(self):
@@ -15,7 +15,8 @@ class ChatLiteLLM(BaseChatModel):
 
     def _chat(self, messages):
         import litellm
-        r = litellm.completion(self.model, [m.to_openai() for m in messages], tools=self.tools, temperature=self.temperature, max_tokens=self.max_tokens)
+        r = litellm.completion(self.model, [m.to_openai() for m in messages], tools=self.tools, tool_choice=self.tool_choice, temperature=self.temperature,
+                               max_tokens=self.max_tokens, **self.model_kwargs)
         msg = r.choices[0].message
         calls = [{"name": c["function"]["name"], "args": json.loads(c["function"].get("arguments") or "{}"), "id": c.get("id"), "type": "tool_call"}
                  for c in (msg.get("tool_calls") or [])]

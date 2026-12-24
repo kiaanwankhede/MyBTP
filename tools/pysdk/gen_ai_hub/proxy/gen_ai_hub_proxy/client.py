@@ -1,6 +1,7 @@
 """GenAIHubProxyClient: credentials (ai_core_sdk.config), token, and the RUNNING deployments of the resource group
 (foundation models and orchestration) that the native, LangChain and orchestration clients send requests to."""
 import json
+from urllib.parse import urlencode
 
 import _mybtp
 from ai_core_sdk import config as _config
@@ -157,13 +158,14 @@ class GenAIHubProxyClient:
         return self.select_deployment(scenario_id="orchestration")
 
     # http
-    def request(self, method, url, body=None, params=None):
-        from urllib.parse import urlencode
+    def send(self, method, url, text=None, params=None, headers=None):
+        """One request with the token, the resource group and the headers of this client: status (0 = no connection), headers, text."""
         if params:
             url += ("&" if "?" in url else "?") + urlencode(params)
-        h = self.request_header
-        h["Content-Type"] = "application/json"
-        r = _mybtp.http(method, url, h, json.dumps(body) if body is not None else None, via="python-sdk")
+        return _mybtp.http(method, url, {**self.get_request_header(), "Content-Type": "application/json", **(headers or {})}, text, via="python-sdk")
+
+    def request(self, method, url, body=None, params=None):
+        r = self.send(method, url, json.dumps(body) if body is not None else None, params)
         if r["status"] == 0:
             raise ConnectionError(r.get("error") or "host not found")
         try:

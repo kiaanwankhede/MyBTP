@@ -538,29 +538,8 @@
     r.docs = r.vdocs.map(docName); r.lastSync = nowIso(); return made; };
   function grounding(method, s, rg, body, q) {
     if (!gOk(rg)) return err(400, `Document grounding is not enabled for resource group ${rg}. Create the resource group with the label ext.ai.sap.com/document-grounding: true.`);
-    /* pipelines */
-    if (s[0] === 'pipelines') {
-      const pl = () => repos(rg).filter(r => r.pid && !r.vector);
-      const out = r => ({ id: r.pid, type: r.store, configuration: { destination: r.secret, ...(r.store === 'MSSharePoint' ? { sharePoint: { site: { name: r.site || '', includePaths: r.paths || [] } } } : r.store === 'S3' || r.store === 'SFTP' ? { [r.store.toLowerCase()]: { includePaths: r.paths || [] } } : {}) }, metadata: { destination: '' } });
-      if (!s[1] && method === 'GET') return [200, { count: pl().length, resources: pl().map(out) }];
-      if (!s[1] && method === 'POST') {
-        const type = body.type; const dest = (body.configuration || {}).destination;
-        if (!(LP.gr || { TYPES: [] }).TYPES.includes(type)) return err(400, `type must be one of ${(LP.gr || { TYPES: [] }).TYPES.join(', ')}`);
-        const sec = ai().genericSecrets.find(x => x.name === dest && x.rg === rg); if (!sec) return err(400, `Generic secret ${dest} not found in resource group ${rg}`);
-        if (!sec.grounding) return err(400, `Generic secret ${dest} has no label ext.ai.sap.com/document-grounding: true`);
-        const pid = guid(); const cf = body.configuration || {}; const sp = (cf.sharePoint || {}).site || cf[String(type).toLowerCase()] || {};
-        const r = { id: guid(), pid, name: `pipeline-${pid}-collection`, store: type, secret: dest, embed: LP.gr.EMBED, meta: false, site: sp.name || '', paths: sp.includePaths || [], metaKV: [], status: 'NEW', docs: [], dst: {}, syncs: [], rg, created: nowIso(), lastSync: null };
-        ai().repos.push(r); save(); LP.gr.start(r);
-        return [201, { pipelineId: pid }];
-      }
-      // starts the pipeline now instead of waiting for the daily run
-      if (s[1] === 'trigger' && method === 'POST') { const t = pl().find(x => x.pid === body.pipelineId); if (!t) return err(404, `Pipeline ${body.pipelineId || ''} not found`); if (!['NEW', 'INPROGRESS'].includes(t.status)) LP.gr.runSync(t, null, false); return [202, '']; }
-      const r = pl().find(x => x.pid === s[1]); if (!r) return err(404, `Pipeline ${s[1]} not found`);
-      if (s[2] === 'status') return [200, { lastStarted: (r.syncs.at(-1) || {}).start || r.created, status: r.status === 'NEW' ? 'NEW' : r.status }];
-      if (s[2] === 'executions') return [200, { count: r.syncs.length, resources: r.syncs.map(x => ({ id: x.id, status: x.status, createdAt: x.start, modifiedAt: x.end })) }];
-      if (method === 'GET') return [200, out(r)];
-      if (method === 'DELETE') { ai().repos = ai().repos.filter(x => x !== r); save(); return [204, '']; }
-    }
+    /* pipelines (aic-pipelines.js) */
+    if (s[0] === 'pipelines') return AIC.pipelines(method, s.slice(1), rg, body, q);
     /* vector API: collections, documents, search */
     if (s[0] === 'vector') {
       const cols = () => repos(rg).filter(r => r.vector);
@@ -572,24 +551,26 @@
         return [200, { results: found.map(x => ({ filterId: x.id, results: [...new Set(x.hits.map(h => h.repo))].map(r => ({ id: r.id, title: r.title, metadata: r.colMeta || [], documents: docsOut(x.hits.filter(h => h.repo === r)) })) })) }];
       }
       if (s[1] !== 'collections') return err(404, 'Not found');
-      if (!s[2] && method === 'GET') return [200, { count: cols().length, resources: cols().map(cOut) }];
+      if (!s[2] && method === 'GET') return [200, AIC.page(cols(), q, cOut)];
       if (!s[2] && method === 'POST') {
         if (!body.title) return err(400, 'title is required');
         const r = AIC.collection(rg, body); save();
         return [202, '', { location: `/v2/lm/document-grounding/vector/collections/${r.id}/creationStatus` }];
       }
+      const gone = ai().goneCols || []; const colUrl = `/v2/lm/document-grounding/vector/collections/${s[2]}`;
+      if (s[3] === 'deletionStatus' && gone.includes(s[2])) return [200, { collectionURL: colUrl, status: 'DELETED' }];
       const r = cols().find(x => x.id === s[2]); if (!r) return err(404, `Collection ${s[2]} not found`);
-      if (s[3] === 'creationStatus') return [200, { status: 'CREATED', id: r.id }];
-      if (s[3] === 'deletionStatus') return [200, { status: 'DELETED', id: r.id }];
+      if (s[3] === 'creationStatus') return [200, { collectionURL: colUrl, status: 'CREATED' }];
+      if (s[3] === 'deletionStatus') return err(404, `Collection ${s[2]} is not being deleted`);
       if (!s[3] && method === 'GET') return [200, cOut(r)];
-      if (!s[3] && method === 'DELETE') { ai().repos = ai().repos.filter(x => x !== r); save(); return [202, '', { location: `/v2/lm/document-grounding/vector/collections/${r.id}/deletionStatus` }]; }
+      if (!s[3] && method === 'DELETE') { ai().repos = ai().repos.filter(x => x !== r); ai().goneCols = gone.concat(r.id).slice(-30); save(); return [202, '', { location: `${colUrl}/deletionStatus` }]; }
       if (s[3] === 'documents') {
-        if (!s[4] && method === 'GET') return [200, { count: r.vdocs.length, resources: r.vdocs.map(d => ({ id: d.id, metadata: d.metadata })) }];
+        if (!s[4] && method === 'GET') return [200, AIC.page(r.vdocs, q, d => ({ id: d.id, metadata: d.metadata }))];
         if (!s[4] && (method === 'POST' || method === 'PATCH')) {
           const ds = body.documents || []; if (!ds.length) return err(400, 'documents is required');
           if (ds.some(d => !(d.chunks || []).length)) return err(400, 'Every document needs at least one chunk');
           const made = AIC.addDocs(r, ds, method === 'PATCH'); save();
-          return [method === 'POST' ? 201 : 200, { documents: made.map(d => ({ id: d.id })) }];
+          return [method === 'POST' ? 201 : 200, { documents: made.map(d => ({ id: d.id, metadata: d.metadata })) }];
         }
         const d = r.vdocs.find(x => x.id === s[4]); if (!d) return err(404, `Document ${s[4]} not found`);
         if (method === 'GET') return [200, d];
@@ -599,7 +580,7 @@
     /* retrieval: data repositories (pipelines and vector collections) and search across them */
     if (s[0] === 'retrieval') {
       const all = repos(rg).filter(r => r.vector || r.pid); const rOut = r => ({ id: r.id, title: r.vector ? r.title : r.name, metadata: r.vector ? (r.colMeta || []) : [{ key: 'pipeline', value: [r.pid] }, { key: 'type', value: [r.store] }], type: 'vector' });
-      if (s[1] === 'dataRepositories' && !s[2]) return [200, { count: all.length, resources: all.map(rOut) }];
+      if (s[1] === 'dataRepositories' && !s[2]) return [200, AIC.page(all, q, rOut)];
       if (s[1] === 'dataRepositories') { const r = all.find(x => x.id === s[2]); return r ? [200, rOut(r)] : err(404, `Data repository ${s[2]} not found`); }
       if (s[1] === 'search' && method === 'POST') {
         const query = String(body.query || ''); const bad = badSearch(query, body.filters); if (bad) return err(400, bad);

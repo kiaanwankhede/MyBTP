@@ -1,5 +1,6 @@
 """The Client of Google's Gen AI SDK, with the deployments of SAP AI Core behind it: models.generate_content (Python functions as
 tools are called by themselves), generate_content_stream, embed_content, and chats that remember the conversation."""
+import inspect
 import json
 
 from _mybtp import Async
@@ -78,7 +79,8 @@ class Models:
             response.parsed = schema(**data) if isinstance(schema, type) else data
         return response
 
-    def generate_content(self, *, model, contents, config=None):
+    def _talk(self, model, contents, config):
+        """The answer of the model. Python functions as tools: the caller gets the calls to run, and sends back the results."""
         config = types.GenerateContentConfig(**config) if isinstance(config, dict) else config or types.GenerateContentConfig()
         history = _contents(contents)
         body = self._body(history, config)
@@ -89,19 +91,28 @@ class Models:
         rounds = 0 if auto and auto.disable else (auto and auto.maximum_remote_calls) or MAX_REMOTE_CALLS
         response = types.GenerateContentResponse.make(self._send(model, "generateContent", body))
         while functions and rounds > 0 and response.function_calls and all(c.name in functions for c in response.function_calls):
-            results = []
-            for call in response.function_calls:
-                try:
-                    result = {"result": functions[call.name](**(call.args or {}))}
-                except Exception as e:  # the model gets the error and can react to it
-                    result = {"error": str(e)}
-                results.append(types.Part.from_function_response(name=call.name, response=result))
-            history += [response.candidates[0].content, types.Content(role="user", parts=results)]
+            results = yield [(functions[c.name], c.args or {}) for c in response.function_calls]
+            parts = [types.Part.from_function_response(name=c.name, response=r) for c, r in zip(response.function_calls, results)]
+            history += [response.candidates[0].content, types.Content(role="user", parts=parts)]
             body["contents"] = [c.to_dict() for c in history]
             response = types.GenerateContentResponse.make(self._send(model, "generateContent", body))
             response.automatic_function_calling_history = list(history)
             rounds -= 1
         return self._parsed(response, config)
+
+    def generate_content(self, *, model, contents, config=None):
+        talk, results = self._talk(model, contents, config), None
+        while True:
+            try:
+                calls = talk.send(results)
+            except StopIteration as done:
+                return done.value
+            results = []
+            for function, args in calls:
+                try:
+                    results.append({"result": function(**args)})
+                except Exception as e:  # the model gets the error and can react to it
+                    results.append({"error": str(e)})
 
     def generate_content_stream(self, *, model, contents, config=None):
         config = types.GenerateContentConfig(**config) if isinstance(config, dict) else config or types.GenerateContentConfig()
@@ -156,6 +167,25 @@ class Chats:
         return Chat(self._models, model, config, history)
 
 
+class AsyncModels(Async):
+    """The same calls for await. The functions among the tools may be asynchronous."""
+
+    async def generate_content(self, *, model, contents, config=None):
+        talk, results = self._target._talk(model, contents, config), None
+        while True:
+            try:
+                calls = talk.send(results)
+            except StopIteration as done:
+                return done.value
+            results = []
+            for function, args in calls:
+                try:
+                    result = function(**args)
+                    results.append({"result": await result if inspect.isawaitable(result) else result})
+                except Exception as e:  # the model gets the error and can react to it
+                    results.append({"error": str(e)})
+
+
 class AsyncChats:
     def __init__(self, chats):
         self._chats = chats
@@ -165,9 +195,20 @@ class AsyncChats:
 
 
 class AsyncClient:
+    """client.aio, also as "async with client.aio as aclient:" """
+
     def __init__(self, client):
-        self.models = Async(client.models)
+        self.models = AsyncModels(client.models)
         self.chats = AsyncChats(client.chats)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.aclose()
+
+    async def aclose(self):
+        """Nothing to close in the practice kernel."""
 
 
 class Client:
@@ -175,3 +216,12 @@ class Client:
         self.models = Models(proxy_client or get_proxy_client())
         self.chats = Chats(self.models)
         self.aio = AsyncClient(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        """Nothing to close in the practice kernel."""

@@ -333,5 +333,5 @@
     return `<div class="lp-card gr-res"><div class="gr-ctop"><h2>Search Result</h2>${s.res.length > 1 ? `<span class="grow"></span><span class="muted">Filter Configuration:</span>${s.res.map((x, i) => `<ui5-button design="${i === (s.rsel || 0) ? 'Emphasized' : 'Transparent'}" class="gs-rf" data-i="${i}">${esc(x.id)}</ui5-button>`).join('')}` : ''}</div>
       ${list.length ? docPanes(null, list, list, sel, 'Documents', false, true) : `<div class="oc-empty">${illus('NoSearchResults', 'No matching chunks', 'Try other words, more data repositories, or fewer metadata filters.', '', 'Spot')}</div>`}</div>`;
   }
-  LP.grounding = { docs, repos };
+  LP.grounding = { docs, repos, docId, docMeta };
 })();

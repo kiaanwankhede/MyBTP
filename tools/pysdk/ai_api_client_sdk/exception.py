@@ -16,19 +16,19 @@ class AIAPIAuthenticatorException(AIAPIBaseException):
     pass
 
 
-class AIAPIAuthorizationException(AIAPIBaseException):
+class AIAPIAuthorizationException(AIAPIServerException):
     pass
 
 
-class AIAPIInvalidRequestException(AIAPIBaseException):
+class AIAPIInvalidRequestException(AIAPIServerException):
     pass
 
 
-class AIAPINotFoundException(AIAPIBaseException):
+class AIAPINotFoundException(AIAPIServerException):
     pass
 
 
-class AIAPIPreconditionFailedException(AIAPIBaseException):
+class AIAPIPreconditionFailedException(AIAPIServerException):
     pass
 
 

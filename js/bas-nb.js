@@ -20,23 +20,23 @@
   const AMAZON = ['boto3', 'langchain-aws']; const GOOGLE = ['google-genai', 'langchain-google-genai'];
   const DISTS = {
     'sap-ai-sdk-gen': { v: '7.6.0', mods: ['gen_ai_hub'], deps: ['ai-core-sdk', 'requests', 'python-dotenv', 'pydantic', 'openai', 'httpx', 'langchain', 'langchain-classic', 'langchain-openai'], extras: { amazon: AMAZON, google: GOOGLE, all: AMAZON.concat(GOOGLE, LC), langchain: LC } },
-    'generative-ai-hub-sdk': { v: '4.12.4', mods: ['gen_ai_hub'], deps: ['ai-core-sdk', 'requests', 'python-dotenv', 'pydantic', 'openai', 'httpx'], extras: { all: LC, langchain: LC } },
+    'generative-ai-hub-sdk': { v: '4.12.4', mods: ['gen_ai_hub'], deps: ['ai-core-sdk', 'requests', 'python-dotenv', 'pydantic', 'openai', 'httpx'], extras: { all: LC.concat('langchain-openai'), langchain: LC.concat('langchain-openai') } },
     'ai-core-sdk': { v: '2.6.2', mods: ['ai_core_sdk'], deps: ['ai-api-client-sdk'] },
     'ai-api-client-sdk': { v: '2.6.1', mods: ['ai_api_client_sdk'], deps: ['requests'] },
     requests: { v: '2.34.2', mods: ['requests'], deps: ['urllib3', 'idna', 'certifi', 'charset-normalizer'] }, 'requests-oauthlib': { v: '1.3.1', mods: ['requests_oauthlib'], deps: ['oauthlib', 'requests'] }, oauthlib: { v: '4.0.1', mods: ['oauthlib'] },
     'python-dotenv': { v: '1.2.4', mods: ['dotenv'] },
     hdbcli: { v: '2.30.32', mods: ['hdbcli'] },
     'hana-ml': { v: '2.30.26091800', mods: ['hana_ml'], deps: ['hdbcli', 'pandas', 'numpy'] },
-    'langchain-core': { v: '1.9.4', mods: ['langchain_core'], deps: ['pydantic'] },
-    langchain: { v: '1.6.0', mods: ['langchain'], deps: ['langchain-core', 'langgraph', 'langchain-text-splitters'] },
+    'langchain-core': { v: '1.9.6', mods: ['langchain_core'], deps: ['pydantic'] },
+    langchain: { v: '1.5.3', mods: ['langchain'], deps: ['langchain-core', 'langgraph', 'langchain-text-splitters'] },
     'langchain-community': { v: '0.4.2', mods: ['langchain_community'], deps: ['langchain-core', 'langchain-hana'] },
     'langchain-text-splitters': { v: '1.2.0', mods: ['langchain_text_splitters'], deps: ['langchain-core'] },
     'langchain-hana': { v: '1.2.0', mods: ['langchain_hana'], deps: ['langchain-core', 'hdbcli'] },
-    'langchain-classic': { v: '1.1.0', mods: [], deps: ['langchain-core'] }, 'langchain-openai': { v: '1.8.5', mods: [], deps: ['langchain-core', 'openai', 'tiktoken'] },
-    'langchain-aws': { v: '1.10.0', mods: ['langchain_aws'], deps: ['langchain-core', 'boto3'] }, 'google-genai': { v: '2.34.0', mods: ['google'], deps: ['httpx', 'pydantic', 'requests'] }, 'langchain-google-genai': { v: '4.4.0', mods: ['langchain_google_genai'], deps: ['langchain-core', 'google-genai'] },
-    langgraph: { v: '1.3.3', mods: ['langgraph'], deps: ['langchain-core'] },
+    'langchain-classic': { v: '1.1.0', mods: ['langchain_classic'], deps: ['langchain-core', 'langchain-text-splitters'] }, 'langchain-openai': { v: '1.8.11', mods: ['langchain_openai'], deps: ['langchain-core', 'openai', 'tiktoken'] },
+    'langchain-aws': { v: '1.10.4', mods: ['langchain_aws'], deps: ['langchain-core', 'boto3'] }, 'google-genai': { v: '2.34.0', mods: ['google'], deps: ['httpx', 'pydantic', 'requests'] }, 'langchain-google-genai': { v: '4.4.4', mods: ['langchain_google_genai'], deps: ['langchain-core', 'google-genai'] },
+    langgraph: { v: '1.3.6', mods: ['langgraph'], deps: ['langchain-core'] },
     'langchain-litellm': { v: '0.3.5', mods: ['langchain_litellm'], deps: ['langchain-core', 'litellm'] }, litellm: { v: '1.80.0', mods: ['litellm'], deps: ['requests', 'python-dotenv', 'openai', 'httpx', 'pydantic'] },
-    tiktoken: { v: '0.12.0', mods: ['tiktoken'] },
+    tiktoken: { v: '0.14.0', mods: ['tiktoken'] },
     boto3: { v: '1.37.4', mods: ['boto3'], deps: ['botocore', 's3transfer', 'jmespath'] }, botocore: { v: '1.37.4', mods: ['botocore'] }, s3transfer: { v: '0.11.3', mods: [] }, jmespath: { v: '1.0.1', mods: [] },
     json2html: { v: '1.3.0', mods: ['json2html'] }, ipywidgets: { v: '8.1.0', mods: [] },
     streamlit: { v: '1.52.0', mods: ['streamlit'], deps: ['pandas', 'numpy', 'pillow', 'altair', 'protobuf', 'tornado', 'pyarrow'] }, 'streamlit-mic-recorder': { v: '0.0.8', mods: ['streamlit_mic_recorder'], deps: ['streamlit'] },
@@ -47,7 +47,7 @@
     'sap-business-document-processing': { v: '0.4.1', pypi: ['sap-business-document-processing==0.4.1'], deps: ['requests-oauthlib', 'requests', 'urllib3'] },
     pandas: { v: '3.0.2', real: ['pandas'], deps: ['numpy'] }, numpy: { v: '2.4.6', real: ['numpy'] }, matplotlib: { v: '3.10.8', real: ['matplotlib'], deps: ['numpy'] },
     'scikit-learn': { v: '1.8.0', real: ['scikit-learn'], deps: ['numpy', 'scipy'] }, scipy: { v: '1.18.0', real: ['scipy'], deps: ['numpy'] },
-    pydantic: { v: '2.12.5', mods: [] }, openai: { v: '1.99.9', mods: [] }, httpx: { v: '0.28.1', mods: [] },
+    pydantic: { v: '2.12.5', mods: [] }, openai: { v: '2.54.0', mods: ['openai'], deps: ['httpx', 'pydantic'] }, httpx: { v: '0.29.0', mods: ['httpx', 'requests'] },
     // only "installed" (nothing to import in a notebook)
     urllib3: { v: '1.26.20', mods: ['urllib3'] }, idna: { v: '3.10', mods: [] }, certifi: { v: '2025.10.5', mods: [] }, 'charset-normalizer': { v: '3.4.3', mods: [] },
     'sap-ai-core-metaflow': { v: '1.1.20', mods: ['metaflow'], deps: ['metaflow', 'boto3', 'kubernetes'] }, metaflow: { v: '2.12.36', mods: ['metaflow'], deps: ['requests', 'boto3'] }, kubernetes: { v: '31.0.0', mods: [] },
@@ -106,6 +106,13 @@ def _mybtp_sleep(s):
     while _time.time() < end:
         pass
 _time.sleep = _mybtp_sleep
+# asyncio.sleep: up to two seconds as given, longer ones shorter but in the same order (30 s take about 3 s)
+import asyncio as _asyncio
+_mybtp_real_asleep = _asyncio.sleep
+async def _mybtp_asleep(delay, result=None):
+    s = 0 if getattr(_time, '_mybtp_fast', False) else max(float(delay), 0.0)
+    return await _mybtp_real_asleep(s if s <= 2 else 2 + min((s - 2) / 30, 2), result)
+_asyncio.sleep = _mybtp_asleep
 # whole lines arrive at once, an open line (print(x, end='')) with flush or at the end of the run
 _mybtp_std = (sys.stdout, sys.stderr)
 for _s in _mybtp_std:

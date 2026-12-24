@@ -1,7 +1,7 @@
 """tiktoken (practice build): token counts close to cl100k_base for English text (about 4 characters a token)."""
 import re
 
-__version__ = "0.12.0"
+__version__ = "0.14.0"
 
 
 class Encoding:

@@ -209,7 +209,7 @@ def plain(v, **how):
 
 class Model:
     """A class whose annotations are its fields."""
-    extra = "forbid"  # names without a field: refused, or kept with "allow"
+    extra = "forbid"  # names without a field: refused, kept with "allow", or left out with "ignore"
 
     def __init__(self, *args, **data):
         if args:
@@ -257,7 +257,7 @@ class Model:
             if key not in used:
                 if self.extra == "allow":
                     out[key] = given[key]
-                else:
+                elif self.extra == "forbid":
                     _problem(problems, "extra_forbidden", loc + (key,), "Extra inputs are not permitted", given[key])
         self.__dict__.update(out)
         if len(problems) == before:
