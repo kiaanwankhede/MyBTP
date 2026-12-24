@@ -19,6 +19,9 @@
   const inside = (v, [from, to]) => { const cmp = x => (typeof v === 'number' || (v !== '' && !isNaN(v) && !isNaN(x)) ? Number(v) - Number(x) : String(v) < String(x) ? -1 : String(v) > String(x) ? 1 : 0); const a = end(from), b = end(to); return (a.v === '_' || (a.open ? cmp(a.v) > 0 : cmp(a.v) >= 0)) && (b.v === '_' || (b.open ? cmp(b.v) < 0 : cmp(b.v) <= 0)); };
   const shown = x => (x && typeof x === 'object' ? (String(x['=']).trim() === '_' ? '_' : `(${x['=']})`) : x);
 
+  // the items of a composition: with the annotations of the service, where it shows them
+  const partOf = (srv, S2, f) => { const to = CAP.entOf(srv.M, f.target); return to && (Object.values(S2.entities).find(x => x.ent === to) || { name: to.short, ent: to, ea: {}, excl: [], cols: null }); };
+
   // d = the data of the request; read-only values are taken out of it. Returns the list of errors, or null
   CAP.checkInput = (srv, S2, pe, ev, d, row, user, path = '') => {
     if (!pe || !pe.ent || !d || typeof d !== 'object') return null; const bad = []; const rec = Object.assign({}, row, d); const at = CAP.follow(srv, pe.ent, rec);
@@ -36,7 +39,7 @@
       if (f.fk && holds(a['assert.target'], rec, user, at) && CAP.follow(srv, pe.ent, Object.assign({}, rec, { [n]: v })).all(f.fk.name).length === 0) say('ASSERT_TARGET', target, 'Value doesn\'t exist');
     });
     // the items of a document that come with it
-    pe.ent.fields.filter(f => f.assoc === 'Composition' && f.many && Array.isArray(d[f.name])).forEach(f => { const to = CAP.entOf(srv.M, f.target); const kid = to && (Object.values(S2.entities).find(x => x.ent === to) || { name: to.short, ent: to, ea: {}, excl: [], cols: null }); if (kid) d[f.name].forEach((x, i) => { const l = CAP.checkInput(srv, S2, kid, 'CREATE', x, null, user, `${path}${f.name}(${i + 1})/`); if (l) bad.push(...l.filter(e => !(e.code === 'ASSERT_MANDATORY' && backTo(kid.ent, pe.ent, e.target)))); }); });
+    pe.ent.fields.filter(f => f.assoc === 'Composition' && f.many && Array.isArray(d[f.name])).forEach(f => { const kid = partOf(srv, S2, f); if (kid) d[f.name].forEach((x, i) => { const l = CAP.checkInput(srv, S2, kid, 'CREATE', x, null, user, `${path}${f.name}(${i + 1})/`); if (l) bad.push(...l.filter(e => !(e.code === 'ASSERT_MANDATORY' && backTo(kid.ent, pe.ent, e.target)))); }); });
     return bad.length ? bad : null;
   };
   // the way back from an item to its document is filled by CAP
@@ -48,14 +51,18 @@
     const hit = all.find(([, l]) => { const cols = l.map(x => { const n = x && x['='] ? x['='] : x, f = ent.fields.find(y => y.name === n); return f && f.assoc ? `${n}_ID` : n; }); return cols.length && cols.every(c => rec[c] !== undefined && rec[c] !== null) && rows.some(r => r !== rec && cols.every(c => String(r[c]) === String(rec[c]))); }); return hit ? hit[0] : '';
   };
 
-  // the conditions that compare elements: row = the record as it stands in the table now
-  CAP.checkRecord = (srv, S2, pe, row, user) => {
+  // `not null` is a matter of the database: it refuses the record, and the service has no text of its own for that (@mandatory has one)
+  CAP.missing = (ent, row) => { const f = CAP.columns(ent).find(c => c.nn && !c.key && (row[c.name] === undefined || row[c.name] === null)); return f ? new Error(`NOT NULL constraint failed: ${ent.name.replace(/\./g, '_')}.${f.name}`) : null; };
+
+  // the conditions that compare elements: row = the record as it stands in the table now; deep = its items came with it and are checked too
+  CAP.checkRecord = (srv, S2, pe, row, user, deep) => {
     const bad = []; const rec = CAP.project(pe, row); const at = CAP.follow(srv, pe.ent, row);
     if (CAP.twice(pe.ent, srv.D[pe.ent.name] || [], row)) return [{ code: '400', message: 'Unique constraint violated' }];
     // a composition can carry a condition too: items @assert: (case when not exists items then … end)
     const parts = pe.ent.fields.filter(f => f.assoc && f.many).map(f => ({ name: f.name, f }));
     CAP.elementsOf(pe).concat(parts).forEach(e => { const x = (e.f.many ? Object.assign({}, e.f.a, pe.ea[e.name]) : notesOf(pe, e)).assert; const text = x && typeof x === 'object' ? String(x['='] || '') : ''; if (!/^\s*\(?\s*case\b/i.test(text)) return;
       const hit = [...text.matchAll(/\bwhen\b((?:'(?:[^']|'')*'|[^'])*?)\bthen\b\s*'((?:[^']|'')*)'/gi)].find(m => CAP.matches(rec, m[1], user, at)); if (hit) { const t = hit[2].replace(/''/g, "'"); bad.push({ code: /^[A-Z][A-Z\d_]+$/.test(t) ? t : '400', message: t, target: e.f.fk ? e.f.fk.name + '_ID' : e.name }); } });
+    if (deep) pe.ent.fields.filter(f => f.assoc === 'Composition' && f.many).forEach(f => { const kid = partOf(srv, S2, f); if (kid) at.all(f.name).forEach((k, i) => bad.push(...(CAP.checkRecord(srv, S2, kid, k.row, user, true) || []).map(e => (e.target ? Object.assign(e, { target: `${f.name}(${i + 1})/${e.target}` }) : e)))); });
     return bad.length ? bad : null;
   };
 
