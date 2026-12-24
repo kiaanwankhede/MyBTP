@@ -7209,6 +7209,49 @@ test('practice model: everyday prompts (given texts, e-mail, translation, code, 
     await h.expect(yes.test(a), `${t} does not fit`); await h.expect(!no || !no.test(a), `${t} has words it should not have`); await h.expect(n >= (o.min || 1) && n <= (o.max || 900), `${t} has ${n} words`); }
 });
 
+test('practice model: JSON in plain words (tables, lists, samples, schema, repair, other formats, fields by schema), the mood of a review, terms of AI and IT', async (h, p) => {
+  await h.fresh('#/');
+  const ask = (q, o) => p.evaluate(([q, o]) => FakeLLM.reply(q, { model: 'gpt-5-mini', system: o.sys || '', history: [] }).text, [q, o || {}]);
+  const json = a => JSON.parse((/```json\n([\s\S]*?)\n```/.exec(a) || ['', a])[1]);
+  const inv = 'Invoice INV-2204 from Hansa Paper GmbH, dated 12 March 2026, due on 11 April 2026, total 1,190.00 EUR.';
+  // prompt and the JSON that has to come back
+  const DATA = [
+    ['Extract name, city and phone as JSON: Lara Brandt lives in Vienna, phone +43 1 5551234.', { name: 'Lara Brandt', city: 'Vienna', phone: '+43 1 5551234' }],
+    [`Extract the invoice as JSON: ${inv}`, { invoice_number: 'INV-2204', supplier: 'Hansa Paper GmbH', invoice_date: '2026-03-12', due_date: '2026-04-11', total: 1190, currency: 'EUR' }],
+    ['Convert this to JSON: Name: Anna Weber, Age: 34, City: Hamburg, Skills: SQL, Python', { name: 'Anna Weber', age: 34, city: 'Hamburg', skills: ['SQL', 'Python'] }],
+    ['Turn this CSV into JSON:\nid,name,city\n1,Anna,Hamburg\n2,"Haddad, Omar",Berlin', [{ id: 1, name: 'Anna', city: 'Hamburg' }, { id: 2, name: 'Haddad, Omar', city: 'Berlin' }]],
+    ['Convert this table to JSON:\n| Material | Stock |\n|---|---|\n| Pump | 12 |\n| Valve | 7 |', [{ material: 'Pump', stock: 12 }, { material: 'Valve', stock: 7 }]],
+    ['Convert this list to JSON: apples, pears, plums', ['apples', 'pears', 'plums']],
+    ['Give me a JSON object with the name, capital and population of Germany.', { name: 'Germany', capital: 'Berlin', population: 84000000 }],
+    ['Return only JSON: the capital of France.', { capital: 'Paris' }],
+    ['What is 17 * 23? Answer as JSON.', { answer: 391 }],
+    ['Return the sentiment of this review as JSON: "Great phone, but the battery is weak."', { sentiment: 'mixed' }],
+    ['Fix this JSON: {name: \'Lara\', "age": 34, "active": True, "tags": ["a", "b",], }', { name: 'Lara', age: 34, active: true, tags: ['a', 'b'] }],
+    ['What is wrong with this JSON? {"items": [1, 2, 3}', { items: [1, 2, 3] }],
+    ['Translate the values of this JSON to German: {"greeting": "Good morning"}', { greeting: 'Guten Morgen' }],
+    ['Translate this to French and answer as JSON with the keys language and translation: Good morning', { language: 'French', translation: 'Bonjour' }],
+    ['My laptop screen flickers since Monday.', { category: 'Hardware', priority: 'medium' }, 'Classify the ticket. Reply with JSON only: {"category": "Hardware|Software|Access", "priority": "low|medium|high"}'],
+    ['Invoice 90012345 dated 12.03.2026, supplier Hansa Paper GmbH, gross amount 1,190.00 EUR, due in 30 days.', { invoice_number: '90012345', supplier: 'Hansa Paper GmbH', date: '2026-03-12', gross_amount: 1190, currency: 'EUR', payment_terms: '30 days' }, 'You extract invoice data. Answer as JSON: {"invoice_number": "", "supplier": "", "date": "YYYY-MM-DD", "gross_amount": 0, "currency": "", "payment_terms": ""}'],
+  ];
+  for (const [q, want, sys] of DATA) { const a = await ask(q, { sys }); let got; try { got = json(a); } catch (e) { got = 'no JSON'; } await h.expect(JSON.stringify(got) === JSON.stringify(want), `"${q.slice(0, 60)}": ${a.slice(0, 260)}`); }
+  // prompt and what the answer must contain
+  const TEXT = [
+    ['Validate this JSON: {"a": 1, "b": [1, 2,]}', /not valid[\s\S]*comma behind the last entry/], ['Is this valid JSON? {"name": "Lara", "age": 34}', /is \*\*valid\*\*/],
+    ['Convert this JSON to a table: [{"id":1,"name":"Lara"},{"id":2,"name":"Omar"}]', /\| id \| name \|\n\|---\|---\|\n\| 1 \| Lara \|/], ['Convert this JSON to YAML: {"id":1,"address":{"city":"Pune"}}', /id: 1\naddress:\n {2}city: Pune/],
+    ['Write a JSON schema for a leave request with employee, start date, end date and type.', /"start_date": \{\s*"type": "string",\s*"format": "date"[\s\S]*"parental"[\s\S]*"additionalProperties": false/],
+    ['How do I parse JSON in ABAP?', /xco_cp_json/], ['Why does my JSON not parse?', /comma behind the last entry/], ['Return as JSON', /Name the fields/],
+    ['What is the sentiment of this review? "Great phone, but the battery is weak."', /\*\*mixed\*\*/], ['Analyze the sentiment: The hotel room was cold and the staff was rude.', /\*\*negative\*\*/], ['Is this message positive or negative? "Thanks, the invoice arrived on time."', /\*\*positive\*\*/],
+    ['What is precision and recall?', /8 of 16 = 50 %/], ['Explain overfitting to a child', /by heart/], ['What is SSE?', /Server-sent events/], ['What is a booster?', /wizard in the SAP BTP cockpit/], ['I want to know what an org is', /Cloud Foundry side of a subaccount/], ['What is the difference between JSON and XML?', /\| What it is \|/],
+  ];
+  for (const [q, yes] of TEXT) { const a = await ask(q); await h.expect(yes.test(a), `"${q.slice(0, 60)}": ${a.slice(0, 260)}`); }
+  const rows = json(await ask('Generate three sample customers as JSON with id, name and city.')); await h.expect(rows.length === 3 && rows.every(r => Object.keys(r).join() === 'id,name,city' && r.name && r.city), 'sample customers: ' + JSON.stringify(rows));
+  // answers by schema take their values from the text
+  const by = (props, q) => p.evaluate(([props, q]) => FakeLLM.fromSchema({ type: 'object', properties: props, required: Object.keys(props), additionalProperties: false }, q), [props, q]); const S = { type: 'string' }, N = { type: 'number' };
+  const po = await by({ po_number: S, supplier: S, lines: { type: 'array', items: { type: 'object', properties: { material: S, quantity: { type: 'integer' }, net_price: N } } } }, 'PO 4500017845 for supplier Nordwind Logistics AG. 1. 20 pumps at 340.00 EUR 2. 5 valves at 88.50 EUR');
+  await h.expect(JSON.stringify(po) === JSON.stringify({ po_number: '4500017845', supplier: 'Nordwind Logistics AG', lines: [{ material: 'pumps', quantity: 20, net_price: 340 }, { material: 'valves', quantity: 5, net_price: 88.5 }] }), 'purchase order by schema: ' + JSON.stringify(po));
+  const tr = await by({ language: S, translation: S }, 'Translate to German: Good morning'); await h.expect(tr.language === 'German' && tr.translation === 'Guten Morgen', 'translation by schema: ' + JSON.stringify(tr));
+});
+
 test('bas: JavaScript clients of the SAP Cloud SDK for AI (listModels, URLs, reasoning, streams, fallback model, Granite Guardian, embeddings)', async (h, p) => {
   await coreKit(h, p, '#/'); const K = await PRAC_KEY(p); const b = basKit(h, p, '/home/user/projects/sdk-clients'); await b.open();
   await b.write({ 'package.json': JSON.stringify({ name: 'sdk-clients', version: '1.0.0', type: 'module' }, null, 2), '.env': `AICORE_SERVICE_KEY=${JSON.stringify(K)}\n`, 'clients.js': `import 'dotenv/config';

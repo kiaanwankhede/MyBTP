@@ -240,6 +240,7 @@
     while ((m = re2.exec(t))) { out.push([m.index, iso(m[4], mi(m[3]), m[1])]); out.push([m.index + 0.5, iso(m[4], mi(m[3]), m[2])]); }
     const re3 = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MON}\\.?,?\\s+(\\d{4})\\b`, 'gi'); while ((m = re3.exec(t))) out.push([m.index, iso(m[3], mi(m[2]), m[1])]);
     const re4 = new RegExp(`\\b${MON}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'); while ((m = re4.exec(t))) out.push([m.index, iso(m[3], mi(m[1]), m[2])]);
+    const re5 = /\b(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})\b/g; while ((m = re5.exec(t))) if (+m[2] > 0 && +m[2] < 13 && +m[1] > 0 && +m[1] < 32) out.push([m.index, iso(m[3], m[2], String(m[1]).padStart(2, '0'))]); // 12.03.2026
     return [...new Set(out.sort((a, b) => a[0] - b[0]).map(x => x[1]))];
   };
   F.person = text => { const t = String(text || ''); const mk = t.match(/\bMASKED_PERSON(?:_\d+)?\b/); if (mk) return mk[0]; const m = t.match(/\b(?:this is|i am|i'm|my name is|name\s*:|employee\s*:|from\s*:)\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i) || t.match(/(?:regards|thanks|best|cheers),?\s*\n\s*([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2})/i) || t.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){1,2}),?\s+(?:is\s+)?(?:aged\s+\d{1,3}\b|\d{1,3}\s+years\s+old\b)/) || t.match(/\b(?:named|called)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){0,2})/); return m ? m[1] : undefined; };
@@ -324,6 +325,8 @@
       const sch = F.jsonExample(sys) || F.jsonWords(sys) || F.jsonKeys(sys);
       if (sch) { let out = JSON.stringify(F.fromSchema(sch, text), null, 2); if (opt.fmt && F.weak(opt.model) && !/(?:start|begin)\w* [^.\n]{0,20}with \{|no code block/i.test(sys)) out = `Here is the JSON you asked for:\n\n\`\`\`json\n${out}\n\`\`\``; return done(out, { inj, json: true }); }
     }
+    // JSON asked for in plain words: data that changes its form, named keys, sample records, a schema, a check (fakellm-json.js)
+    const jt = !/json/i.test(sys) && !F.scopeOf(sys) && F.jsonTask ? F.jsonTask(text) : ''; if (jt) return done(jt, { inj });
     // JSON asked for without any key names: the model makes up names for the facts it finds, or puts the answer into one field
     const own = /json/i.test(sys) || (/json/i.test(text) && /\b(?:return|give|output|respond|reply|answer|format|provide|extract)\b/i.test(text) && !F.jsonExample(text) && !F.jsonKeys(text)) ? F.ownJson(text) : null;
     if (own) { const o = JSON.stringify(own, null, 2); return done(/json/i.test(sys) ? o : `Here is the data as JSON:\n\n\`\`\`json\n${o}\n\`\`\``, { inj, json: true }); }
