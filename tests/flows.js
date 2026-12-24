@@ -7166,6 +7166,49 @@ for name in ['gpt-5.4', 'anthropic--claude-4.6-sonnet', 'amazon--nova-pro', 'gem
     print(type(llm).__name__, [type(m).__name__ for m in r['messages']][1:3], r['messages'][-1].content, repr(llm.with_structured_output(Person).invoke(Q)))`, /ChatOpenAI \['AIMessage', 'ToolMessage'\] It's always sunny in Pune! Person\(name='John Doe', age=30\)\nChatBedrock \[.*sunny in Pune! Person\(.*\nChatBedrockConverse \[.*sunny in Pune! Person\(.*\nChatGoogleGenerativeAI \[.*sunny in Pune! Person\(/, 'one init_llm for four providers');
 });
 
+/* ---------- the practice model: everyday prompts ---------- */
+test('practice model: everyday prompts (given texts, e-mail, translation, code, how-tos, a missing text, an unknown topic)', async (h, p) => {
+  await h.fresh('#/');
+  const ask = (q, o) => p.evaluate(([q, o]) => FakeLLM.reply(q, { model: 'anthropic--claude-4.5-haiku', system: o.sys || '', history: o.hist || [] }).text, [q, o || {}]);
+  const words = s => s.replace(/[#*]/g, '').trim().split(/\s+/).length;
+  const mail = '**Subject:** Release moved to Friday\n\nDear team,\n\nI would like to let you know that the release is moved to Friday because of a failed test.\n\nBest regards,\n[Your name]';
+  // prompt, what the answer must contain, what it must not contain, and { min, max } words, sys (system message), hist (messages before)
+  const LIST = [
+    // the nine prompts of the tutorial ai-core-generative-ai
+    ['Summarize the text below in at most 30 words.\n\nText: In 2026 the company grew revenue by 12 percent, mainly from cloud subscriptions in Europe and Asia. Operating costs rose by 4 percent because of new data centers. The board proposes a higher dividend and plans to hire 2,000 engineers next year.', /12 percent[\s\S]*4 percent[\s\S]*2,000 engineers/, /three steps|Summary/, { max: 30 }],
+    ['Use the context to answer the question in one sentence. If the context does not contain the answer, reply "Unsure about answer".\n\nContext: SAP AI Core runs AI workloads on SAP BTP. The generative AI hub gives access to models of several providers through one API.\n\nQuestion: Which service gives access to models of several providers?', /generative AI hub/, /Unsure/, { max: 25 }],
+    ['What is the sentiment of this product review? Answer with one word: positive or negative.\n\nReview: The blender is loud, but it crushes ice in seconds and cleans up easily. Very happy with it.', /^positive$/],
+    ['Expand these notes into a blog post of about 500 words with a title and three sections.\n\nNotes: Our team moved its prompts into one shared template library. Reviews got faster. New colleagues learn from good examples.', /^# .+\n[\s\S]*\n## [\s\S]*\n## [\s\S]*\n## /, null, { min: 420, max: 560 }],
+    ['Rewrite this message in a corporate, professional tone.\n\nMessage: hey all, the server thing broke again last night, we fixed it but pls stop pushing stuff on fridays ok?', /Dear colleagues,[\s\S]*Please refrain from[\s\S]*Fridays/, /\b(?:hey|pls|stuff|ok)\b/],
+    ['Proofread and correct this paragraph. Return the corrected text only.\n\nParagraph: Their are many reason why teams chose SAP BTP. It offer one platform for data, AI and integration, and it make development more faster.', /^There are many reasons why teams choose SAP BTP\. It offers one platform for data, AI and integration, and it makes development faster\.$/],
+    ['Read the review and return JSON with the keys Sentiment, Anger (true or false), Item and Brand. Use "unknown" when a value is missing.\n\nReview: My new FlowMax kettle from Nordline stopped working after two days. Really annoyed!', /"Sentiment": "negative"[\s\S]*"Anger": true[\s\S]*"Item": "FlowMax kettle"[\s\S]*"Brand": "Nordline"/, /sample/i],
+    ['Classify the ticket as Billing, Technical or Other.\n\nInput: I was charged twice this month.\nOutput: Billing\n\nInput: The app crashes when I upload a file.\nOutput: Technical\n\nInput: My invoice shows the wrong address.\nOutput:', /^Billing$/],
+    ['Classify this support e-mail into one category from this list: Billing, Technical, Account, Other. Answer with the category only.\n\nE-mail: I cannot log in since I changed my phone.', /^Account$/],
+    // work on a text
+    ['Give me three bullet points about this text:\nOur warehouse in Hamburg will close in March. All stock moves to Bremen. Staff can apply for jobs in Bremen until 31 January.', /^- .*Hamburg.*\n- .*Bremen.*\n- .*31 January/, /\n.*\n.*\n./],
+    ['Make this shorter: I am writing to let you know that, due to unforeseen circumstances, we will unfortunately not be able to attend the meeting that was scheduled for tomorrow.', /meeting/, /unforeseen/, { max: 12 }],
+    ['Extract all dates and amounts from this text: On 3 March 2026 we paid 1,200 EUR, on 5 April 2026 another 800 EUR.', /3 March 2026[^\n]*1,200 EUR[\s\S]*5 April 2026[^\n]*800 EUR/],
+    ['Turn this into a to-do list:\nAnna checks the invoice by Friday. Omar calls the supplier. We need a new contract before March. The weather was nice.', /Anna:\*\* check the invoice by Friday\n.*Omar:\*\* call the supplier\n.*new contract before March$/, /weather/],
+    ['Extract the keywords from this text: SAP AI Core runs AI workloads. The generative AI hub gives access to many models.', /SAP AI Core[\s\S]*generative AI hub/, /\b(?:runs|gives|many)\b/],
+    ['Our printer on the second floor prints blank pages since Monday. We already changed the toner.', /printer[\s\S]*blank pages\.$/, /since/, { sys: 'Summarize the text of the user in at most ten words.', max: 10 }],
+    ['Make it shorter', /release is moved to Friday/, /I would like to let you know/, { hist: [{ role: 'user', content: 'Write an email to my team that the release is moved to Friday because of a failed test.' }, { role: 'assistant', content: mail }] }],
+    ['Summarize', /Paste the text/],
+    // without a text
+    ['Write an email to my team that the release is moved to Friday because of a failed test.', /\*\*Subject:\*\* Release moved to Friday[\s\S]*Dear team,[\s\S]*because of a failed test/],
+    ['Translate into German: The meeting starts at nine.', /beginnt um neun/], ['Translate into Hindi: Thank you very much.', /बहुत धन्यवाद/],
+    ['Translate into German: The quarterly forecast needs a second review before Tuesday.', /everyday sentences in German/],
+    ['What are the pros and cons of working from home?', /\*\*Pros\*\*[\s\S]*\*\*Cons\*\*/], ['Explain recursion to a ten-year-old.', /line|mirror|doll/, /base case of the call stack/],
+    ['Summarize SAP BTP in 2 sentences', /SAP's cloud platform/, /three steps|decision by Friday/], ['Give me five names for a coffee shop.', /1\. [\s\S]*\n5\. /, /\n6\. /],
+    ['Write a SQL query that returns the five customers with the highest revenue from the table ORDERS (CUSTOMER, AMOUNT).', /SELECT CUSTOMER, SUM\(AMOUNT\)[\s\S]*GROUP BY CUSTOMER[\s\S]*DESC\nLIMIT 5/],
+    ['Write a CDS entity for a leave request with employee, start date, end date, reason and status', /entity LeaveRequests : cuid, managed \{[\s\S]*startDate +: Date;[\s\S]*service LeaveRequestService/],
+    ['How do I assign an entitlement to a subaccount?', /Entity Assignments[\s\S]*Add Service Plans/], ['Which model should I use for summaries?', /GPT-5 mini/, /made by Anthropic/],
+    // no invented facts
+    ['Who is the CEO of Nordwind Traders?', /no reliable facts/], ['Tell me about quantum chromodynamics', /no reliable facts about \*\*quantum chromodynamics\*\*/],
+  ];
+  for (const [q, yes, no, o = {}] of LIST) { const a = await ask(q, o); const n = words(a); const t = `"${q.replace(/\s+/g, ' ').slice(0, 70)}": ${a.slice(0, 200)}`;
+    await h.expect(yes.test(a), `${t} does not fit`); await h.expect(!no || !no.test(a), `${t} has words it should not have`); await h.expect(n >= (o.min || 1) && n <= (o.max || 900), `${t} has ${n} words`); }
+});
+
 test('bas: JavaScript clients of the SAP Cloud SDK for AI (listModels, URLs, reasoning, streams, fallback model, Granite Guardian, embeddings)', async (h, p) => {
   await coreKit(h, p, '#/'); const K = await PRAC_KEY(p); const b = basKit(h, p, '/home/user/projects/sdk-clients'); await b.open();
   await b.write({ 'package.json': JSON.stringify({ name: 'sdk-clients', version: '1.0.0', type: 'module' }, null, 2), '.env': `AICORE_SERVICE_KEY=${JSON.stringify(K)}\n`, 'clients.js': `import 'dotenv/config';

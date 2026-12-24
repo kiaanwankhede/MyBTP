@@ -80,12 +80,15 @@
   };
   const best = (ss, n) => rank(ss).sort((a, b) => b.v - a.v || a.i - b.i).slice(0, n).sort((a, b) => a.i - b.i).map(x => x.s);
   const body = t => { const all = sentences(plain(t)); const ss = all.filter(s => !POLITE.test(s) && !/^subject:/i.test(s)); return ss.length ? ss : all; };
-  const LOOSE = /\s+(?:and|or|but|of|to|in|on|for|with|by|at|the|a|an|from|as|that|which|is|are|was|were|will|its|their|our)$/i;
+  const LOOSE = /\s+(?:and|or|but|of|to|in|into|on|for|with|by|at|the|a|an|from|as|that|which|is|are|was|were|will|be|been|has|have|had|its|their|our|this|these|since|because|after|before|when|while|until|about|than|not|very|so|if|we|they|it|he|she|i)$/i;
   F.sumUp = (text, lim = {}) => {
     const ss = body(text); if (!ss.length) return tidy(String(text));
     if (lim.words) {
       for (let n = ss.length; n > 0; n--) for (const lv of [1, 2]) { const out = best(ss, n).map(s => end(tight(s, lv))).join(' '); if (count(out) <= lim.words) return out; }
-      let w = tight(best(ss, 1)[0], 2).split(/\s+/).slice(0, lim.words).join(' '); while (LOOSE.test(w)) w = w.replace(LOOSE, ''); return end(w);
+      const all = tight(best(ss, 1)[0], 2).split(/\s+/); let w = all.slice(0, lim.words).join(' ');
+      // cut in front of a half clause ("… blank pages since"), then drop small words at the end
+      const half = all.length > lim.words && /^((?:\S+\s+){3,}\S+?),?\s+(?:since|after|before|when|while|until|although|unless|because)(?:\s.*)?$/i.exec(w); if (half) w = half[1];
+      while (LOOSE.test(w)) w = w.replace(LOOSE, ''); return end(w);
     }
     if (lim.sents === 1) return F.oneSentence(ss.map(s => tight(s, 1)).join(' '));
     const n = lim.sents || (ss.length < 3 ? ss.length : ss.length < 6 ? 2 : ss.length < 10 ? 3 : 4);
@@ -156,7 +159,8 @@
     [/\b(?:kind|best) regards\b|\bsincerely(?: yours)?\b|\byours (?:sincerely|faithfully)\b/gi, 'Cheers'], [/\bcannot\b/gi, "can't"], [/\bwill not\b/gi, "won't"], [/\b(do|does|did|is|are|was|were|has|have|had|could|should|would) not\b/gi, "$1n't"], [/\bI am\b/g, "I'm"], [/\b(we|you|they) are\b/gi, "$1're"], [/\b(I|we|you|they) have (?=\w+(?:ed|en|t|ne)\b)/g, "$1've "],
     [/\b(I|we|you|they|it) will\b/g, "$1'll"], [/\b(it|that) is\b/gi, "$1's"], [/\bcould you please\b/gi, 'can you'], [/\bassistance\b/gi, 'help'], [/\binquire\b/gi, 'ask'], [/\bpurchase\b/gi, 'buy'], [/\bcommence\b/gi, 'start'], [/\breceive\b/gi, 'get'], [/\brequire\b/gi, 'need'], [/\brequest\b/gi, 'ask'], [/\bwe apologi[sz]e for the inconvenience\b/gi, 'sorry for the trouble'], [/\bas soon as possible\b/gi, 'as soon as you can'],
     [/\bthank you(?: very much)?\b/gi, 'thanks a lot'], [/\bconcerning\b|\bregarding\b/gi, 'about']];
-  F.friendly = text => { const src = plain(text); const t = CASUAL.reduce((s, [re, to]) => s.replace(re, to), src).replace(/(^|[.!?]\s+|\n\s*)(\p{Ll})/gu, (a, b, c) => b + c.toUpperCase()); return /^(?:hi|hey|hello)\b/i.test(t) || /\n/.test(t) ? t : `Hi! ${t}${/\b(?:please|can you|could you)\b/i.test(t) && !/\bthanks\b/i.test(t) ? ' Thanks a lot!' : ''}`; };
+  // a short order turns into a question: "Send me the numbers." gives "Can you send me the numbers?"
+  F.friendly = (text, polite) => { let src = plain(text); if (!/\n/.test(src) && count(src) < 30) src = sentences(src).map(s => askFor(s, true) || s).join(' '); const t = CASUAL.filter(([re]) => !polite || !/could you please/.test(re.source)).reduce((s, [re, to]) => s.replace(re, to), src).replace(/(^|[.!?]\s+|\n\s*)(\p{Ll})/gu, (a, b, c) => b + c.toUpperCase()); return /^(?:hi|hey|hello)\b/i.test(t) || /\n/.test(t) ? t : `Hi! ${t}${/\b(?:please|can you|could you)\b/i.test(t) && !/\bthanks\b/i.test(t) ? ' Thanks a lot!' : ''}`; };
   const EASY = { utilize: 'use', utilise: 'use', utilizes: 'uses', utilization: 'use', commence: 'start', commences: 'starts', terminate: 'end', terminates: 'ends', approximately: 'about', facilitate: 'help with', facilitates: 'helps with', necessitate: 'need', necessitates: 'needs', necessary: 'needed', numerous: 'many', assistance: 'help', subsequently: 'then', additional: 'more', sufficient: 'enough', demonstrate: 'show', demonstrates: 'shows', require: 'need', requires: 'needs', obtain: 'get', obtains: 'gets',
     purchase: 'buy', purchases: 'buys', inform: 'tell', initiate: 'start', initiates: 'starts', implement: 'set up', implements: 'sets up', implementation: 'setup', methodology: 'method', regarding: 'about', concerning: 'about', therefore: 'so', consequently: 'so', nevertheless: 'still', optimal: 'best', modification: 'change', modifications: 'changes', acquire: 'get', ascertain: 'find out', endeavor: 'try', endeavour: 'try', leverage: 'use', leverages: 'uses', remuneration: 'pay', prior: 'before', select: 'choose', component: 'part', components: 'parts', objective: 'goal', objectives: 'goals' };
   F.simplify = text => {
@@ -292,14 +296,17 @@
     if (got.length === 1) return got[0][1].length ? got[0][1].map(x => `- ${x.v}`).join('\n') : none(got[0][0]);
     return got.map(([n, l]) => `**${n}**\n${l.length ? l.map(x => `- ${x.v}`).join('\n') : `- none`}`).join('\n\n');
   };
+  const DOES = new RegExp(`^((?:[A-Z][\\p{L}'-]+)(?: [A-Z][\\p{L}'-]+)?|(?:The|Our) \\w+(?: team)?)\\s+((?:${VERB}|write|test|fix|contact|plan|organi[sz]e|collect|buy|meet|invite|translate|document|inform|set|draft|upload|print|find|present|publish|train|repair|replace|complete|clarify|define|discuss|compare|analy[sz]e|build|configure|migrate|record|report|verify|order|follow))(?:s|es)\\s+(.{3,}?)[.!]*$`, 'u');
   F.todos = text => {
-    const L = body(text).map(s => { const m = /^((?:[A-Z][\p{L}'-]+)(?: [A-Z][\p{L}'-]+)?|We|I|You|The \w+(?: team)?)\s+(?:will|should|must|has to|have to|needs? to|is going to|takes? care of|to)\s+(.{4,}?)[.!]*$/u.exec(s) || /^((?:[A-Z][\p{L}'-]+)(?: [A-Z][\p{L}'-]+)?)\s*:\s*(.{4,}?)[.!]*$/u.exec(s); return m ? `- [ ] **${m[1]}:** ${m[2]}` : ''; }).filter(Boolean);
+    const L = body(text).map(s => { const m = /^((?:[A-Z][\p{L}'-]+)(?: [A-Z][\p{L}'-]+)?|We|I|You|The \w+(?: team)?)\s+(?:will|should|must|has to|have to|needs? to|is going to|takes? care of|to)\s+(.{4,}?)[.!]*$/u.exec(s) || /^((?:[A-Z][\p{L}'-]+)(?: [A-Z][\p{L}'-]+)?)\s*:\s*(.{4,}?)[.!]*$/u.exec(s); if (m) return `- [ ] **${m[1]}:** ${m[2].replace(/^be\b/, 'to be')}`; const d = DOES.exec(s); if (d) return `- [ ] **${d[1]}:** ${d[2]} ${d[3]}`; const need = /^(?:we|i)\s+(?:still\s+|also\s+)?need\s+(?!to\b)(.{3,}?)[.!]*$/i.exec(s); if (need) return `- [ ] Get ${need[1]}`; return new RegExp(`^(?:please\\s+)?(?:${VERB})\\s`, 'i').test(s) && !/\?$/.test(s) ? `- [ ] ${cap(s.replace(/^please\s+/i, '').replace(/[.!]+$/, ''))}` : ''; }).filter(Boolean);
     return L.length ? L.join('\n') : 'The text names no action items. A useful action item has an owner, a task and a date, for example: "Anna sends the report by Friday."';
   };
   F.keywordsOf = (text, n, hash) => {
     // names of several words count most, then the words that come back
-    const t = plain(text); const seen = {}; const put = (w, k, v, i) => { const e = seen[k] || (seen[k] = { w, n: 0, i }); e.n += v; }; const DULL = /^(?:without|start\w*|make\w*|give\w*|good|great|better|best|need\w*|want\w*|used?|using|should|every|each|many|much|other|first|last|next|well|still|even|again|around|between|within|below|above|part|kind|thing\w*|people|clear|small|large|hard|result|bring\w*|together|must|may|cost|grew|book|months?|years?|weeks?|days?|today)$/i; let rest = t;
-    (t.match(/\b\p{Lu}[\p{L}\p{N}]+(?: \p{Lu}[\p{L}\p{N}]+)+\b|\b\p{Lu}{2,}\b/gu) || []).forEach(w => { put(w, w.toLowerCase(), 3, t.indexOf(w)); rest = rest.replace(w, ' '); });
+    const t = plain(text); const seen = {}; const put = (w, k, v, i) => { const e = seen[k] || (seen[k] = { w, n: 0, i }); e.n += v; }; const DULL = /^(?:access|available|runs?|running|gives?|makes?|takes?|moved?|gets?|asks?|says?|works?|several|various|different|easy|easily|simple|generative|without|start\w*|make\w*|give\w*|good|great|better|best|need\w*|want\w*|used?|using|should|every|each|many|much|other|first|last|next|well|still|even|again|around|between|within|below|above|part|kind|thing\w*|people|clear|small|large|hard|result|bring\w*|together|must|may|cost|grew|book|months?|years?|weeks?|days?|today)$/i; let rest = t;
+    // "generative AI hub", "AI workloads": an abbreviation with the words around it that belong to it
+    (rest.match(/\b(?:generative |digital |external |internal |open )?(?<!\p{Lu}[\p{L}\p{N}]* )\p{Lu}{2,}(?: (?!(?:and|or|is|are|was|were|has|have|had|can|will|may|must|should|does|do|did|not|the|a|an|in|on|of|to|for|from|with|by|at|as|that|which|who|runs?|needs?|gives?|uses?|makes?|helps?|wants?|offers?|shows?|takes?|gets?|works?|goes|comes?|brings?|lets?|keeps?|also|only)\b)\p{Ll}{3,}\b)(?! \p{Lu})/gu) || []).forEach(w => { put(w, w.toLowerCase(), 2.5, t.indexOf(w)); rest = rest.replace(w, ' '); });
+    (rest.match(/\b\p{Lu}[\p{L}\p{N}]+(?: \p{Lu}[\p{L}\p{N}]+)+\b|\b\p{Lu}{2,}\b/gu) || []).forEach(w => { put(w, w.toLowerCase(), 3, t.indexOf(w)); rest = rest.replace(w, ' '); });
     (rest.match(/[\p{L}][\p{L}\p{N}'-]{3,}/gu) || []).forEach(w => { const k = keyw(w)[0]; if (k && !DULL.test(w)) put(w.toLowerCase(), k, 1 + Math.min(w.length, 12) / 20, t.indexOf(w)); });
     const top = Object.values(seen).sort((a, b) => b.n - a.n).slice(0, n || 6).sort((a, b) => a.i - b.i).map(x => x.w); return hash ? top.map(w => `#${cap(w).replace(/[^\p{L}\p{N}]/gu, '')}`).join(' ') : top.map(w => `- ${w}`).join('\n');
   };
@@ -346,7 +353,7 @@
       case 'sum': if (!lim.words && !lim.sents && (/MASKED_|@[\w-]+\./.test(text) || /\b(?:Dr\.|Mr\.|Ms\.|Mrs\.)\s[A-Z]/.test(text))) return F.summarize(text); return F.sumUp(text, lim);
       case 'short': return lim.words ? F.sumUp(text, lim) : F.shorten(text);
       case 'simple': return F.simplify(text);
-      case 'friendly': return F.friendly(text);
+      case 'friendly': return F.friendly(text, /\bpolite/i.test(ins));
       case 'polite': return F.formal(text, true);
       case 'formal': return F.formal(text, false);
       case 'mail': return F.mailFrom(text, ins);
