@@ -221,7 +221,10 @@
   F.fit = (text, ask) => {
     const m = /\b(?:in|with|use|using|at most|no more than|up to|max(?:imum)?(?: of)?|exactly)\s+(one|a single|two|three|four|five|[1-5])\s+(?:(?:short|simple|brief|full|clear)\s+)?sentences?\b/i.exec(String(ask || '')); if (!m || !(/^#{1,3} /.test(text) || F.FACTS.some(x => x[1] === text)) || /```/.test(text)) return text;
     const n = COUNT[m[1].toLowerCase().split(' ')[0]] || +m[1]; const lines = text.split('\n').filter(x => x.trim() && !/^#/.test(x)).map(x => x.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\*\*/g, '').trim().replace(/([^.!?:])$/, '$1.'));
-    const l = lines.join(' ').match(/(?:[^.!?]|[.!?](?=\S))+[.!?]+(?=\s|$)/g); return l ? l.slice(0, n).map(x => x.trim()).join(' ') : text;
+    const l = lines.join(' ').match(/(?:[^.!?]|[.!?](?=\S))+[.!?]+(?=\s|$)/g); if (!l) return text;
+    // the heading goes, so the long name moves into the first sentence: "SAP Business Technology Platform (SAP BTP) is …"
+    const h = /^#{1,3}\s+(.+?)\s+\(([^)]+)\)\s*$/m.exec(text); if (h) { const [, a, b] = h; const first = b.split(/[\s-]+/).map(w => w[0]).join('').toUpperCase(); if (/[A-Z]{2}/.test(b) && l[0].startsWith(`${b} `)) l[0] = `${a} (${b})${l[0].slice(b.length)}`; else if (first === a.toUpperCase() && l[0].startsWith(`${a} `)) l[0] = `${b} (${a})${l[0].slice(a.length)}`; }
+    return l.slice(0, n).map(x => x.trim()).join(' ');
   };
   // "… translates English to pirate": the instruction of SAP's LangChain sample
   const PIRATE = { hello: 'ahoy', hi: 'ahoy', hey: 'ahoy', yes: 'aye', my: 'me', you: 'ye', your: 'yer', friend: 'matey', friends: 'mateys', is: 'be', are: 'be', am: 'be', the: 'th\'', of: 'o\'', and: 'an\'', to: 't\'', money: 'doubloons', stop: 'avast', food: 'grub', drink: 'grog', boss: 'cap\'n', team: 'crew' };

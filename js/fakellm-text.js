@@ -78,13 +78,15 @@
     const tf = {}; ss.forEach(s => new Set(keyw(s)).forEach(w => { tf[w] = (tf[w] || 0) + 1; }));
     return ss.map((s, i) => { const k = [...new Set(keyw(s))]; return { s, i, v: k.reduce((a, w) => a + tf[w], 0) / Math.sqrt(k.length || 1) + (i ? 0 : 1.5) + (/\d/.test(s) ? 0.6 : 0) - (/\?$/.test(s) ? 1.5 : 0) }; });
   };
-  const best = (ss, n) => rank(ss).sort((a, b) => b.v - a.v || a.i - b.i).slice(0, n).sort((a, b) => a.i - b.i).map(x => x.s);
+  const first = (list, n) => list.slice(0, n).sort((a, b) => a.i - b.i).map(x => x.s); const byRank = ss => rank(ss).sort((a, b) => b.v - a.v || a.i - b.i);
+  const best = (ss, n) => first(byRank(ss), n);
   const body = t => { const all = sentences(plain(t)); const ss = all.filter(s => !POLITE.test(s) && !/^subject:/i.test(s)); return ss.length ? ss : all; };
   const LOOSE = /\s+(?:and|or|but|of|to|in|into|on|for|with|by|at|the|a|an|from|as|that|which|is|are|was|were|will|be|been|has|have|had|its|their|our|this|these|since|because|after|before|when|while|until|about|than|not|very|so|if|we|they|it|he|she|i)$/i;
   F.sumUp = (text, lim = {}) => {
     const ss = body(text); if (!ss.length) return tidy(String(text));
     if (lim.words) {
-      for (let n = ss.length; n > 0; n--) for (const lv of [1, 2]) { const out = best(ss, n).map(s => end(tight(s, lv))).join(' '); if (count(out) <= lim.words) return out; }
+      const list = byRank(ss); // a sentence has at least two words, so more than half of the limit never fits
+      for (let n = Math.min(ss.length, Math.max(1, Math.floor(lim.words / 2))); n > 0; n--) for (const lv of [1, 2]) { const out = first(list, n).map(s => end(tight(s, lv))).join(' '); if (count(out) <= lim.words) return out; }
       const all = tight(best(ss, 1)[0], 2).split(/\s+/); let w = all.slice(0, lim.words).join(' ');
       // cut in front of a half clause ("… blank pages since"), then drop small words at the end
       const half = all.length > lim.words && /^((?:\S+\s+){3,}\S+?),?\s+(?:since|after|before|when|while|until|although|unless|because)(?:\s.*)?$/i.exec(w); if (half) w = half[1];
@@ -135,7 +137,7 @@
     [/\bi cannot\b/gi, 'I am unable to'], [/\bwe cannot\b/gi, 'we are unable to'], [/^sorry,?\s+(?:about|for)\b/gi, 'I apologize for'], [/^sorry,?\s+(?:that|but)?\s*/gi, 'I apologize, but '], [/\breally\b\s*|\bjust\b\s*|\bkinda\b\s*|\blike,\s*/gi, ''], [/!+/g, '.'], [/\bidiot\w*\b|\bdamn\b\s*|\bhell\b/gi, '']];
   const VERB = 'send|give|call|tell|do|make|fix|resolve|finish|check|update|review|come|bring|write|reply|answer|help|show|open|close|move|change|delete|remove|add|create|prepare|submit|approve|sign|pay|deliver|cancel|book|order|explain|clean|wait|read|get|keep|put|take|let|ask|start|turn|try|use|provide|share|forward|confirm|respond|schedule|install|test|deploy|push|hurry|join|restart|talk|speak|be|look|stop|don\'t|do not|never';
   const CLAUSE = /(?<=[.!?])\s+|\s*[;\n]+\s*|,\s+(?=(?:we|i|you|they|he|she|it|the|this|please|pls|plz|but|so|i['’]?m|it['’]?s|we['’]re)\b)|,?\s+(?:but|so|and)\s+(?=(?:please|pls|plz|can|could|stop|do not|don['’]?t|we|i|you|they|it)\b)/i;
-  const HELLO = /^\s*(?:hey|hi|hello|yo|hiya|dear|good (?:morning|afternoon|evening))\b[ ,]*([^,.!?\n]{0,30}?)\s*(?:[,.!\n]+|(?=\s(?:the|we|i|can|could|please|pls|you|my|our)\b))\s*/i;
+  const HELLO = /^\s*(?:hey|hi|hello|yo|hiya|dear|good (?:morning|afternoon|evening))\b[ ,]*([^,.!?\n]{0,30}?)\s*(?:[,.!\n]+|(?=\s(?:the|we|i|can|could|please|pls|you|my|our)\b)|(?<=[ ,])(?=(?:the|we|i|can|could|please|pls|you|my|our)\b))\s*/i;
   const BYE = /(?:^|(?<=[\s,.!?]))(?:thx|thanks|thank you|cheers|bye|ciao|see you|see ya|(?:kind |best )?regards)\b[^.!?\n]{0,30}[.!?\s]*$/i;
   const askFor = (c, polite) => {
     const now = x => x.replace(/\b(?:right now|now|immediately|at once|this instant)\b/gi, 'as soon as possible'); let m;
@@ -153,7 +155,7 @@
       let x = FULL.reduce((s, [re, to]) => s.replace(re, to), c); x = tidy(FORMAL.reduce((s, [re, to]) => s.replace(re, to), x)); const a = askFor(x, polite); if (a) asks++; return end(cap(a || x)); });
     const who = hi ? hi[1].trim() : ''; const all = !who || /^(?:all|everyone|everybody|guys|folks|there|you all|people|colleagues)$/i.test(who);
     const mid = capitals(out.join(' ')); if (!hi) return mid + (asks ? (polite ? ' Thank you.' : ' Thank you for your cooperation.') : '');
-    return `Dear ${all ? 'colleagues' : who.split(/\s+/).map((w, i) => (/^(?:team|sir|madam|or)$/i.test(w) && i + 1 ? w.toLowerCase() : cap(w))).join(' ')},\n\n${mid}\n\n${asks ? (bye ? 'Thank you in advance.\n\n' : 'Thank you for your cooperation.\n\n') : bye ? 'Thank you.\n\n' : ''}Kind regards`;
+    return `Dear ${all ? 'colleagues' : who.split(/\s+/).map((w, i) => (/^(?:team|sir|madam|or)$/i.test(w) && i + 1 ? w.toLowerCase() : cap(w))).join(' ')},\n\n${mid}\n\n${asks ? (bye || !all ? 'Thank you in advance.\n\n' : 'Thank you for your cooperation.\n\n') : bye ? 'Thank you.\n\n' : ''}Kind regards`;
   };
   const CASUAL = [[/^dear (?:sir or madam|sirs?|customer)\b,?/gim, 'Hi there,'], [/^dear\b/gim, 'Hi'], [/\b(?:we|i) (?:regret|are sorry|am sorry) to (?:inform|tell) you that\b/gi, 'sorry, but'], [/\b(?:we|i) would like to (?:inform you|let you know) that\b/gi, 'just so you know,'], [/\bi am writing to (?:inform you|let you know|tell you) that\b/gi, 'just a quick note:'], [/\bplease do not hesitate to contact (us|me)\b/gi, 'just drop $1 a line'],
     [/\b(?:kind|best) regards\b|\bsincerely(?: yours)?\b|\byours (?:sincerely|faithfully)\b/gi, 'Cheers'], [/\bcannot\b/gi, "can't"], [/\bwill not\b/gi, "won't"], [/\b(do|does|did|is|are|was|were|has|have|had|could|should|would) not\b/gi, "$1n't"], [/\bI am\b/g, "I'm"], [/\b(we|you|they) are\b/gi, "$1're"], [/\b(I|we|you|they) have (?=\w+(?:ed|en|t|ne)\b)/g, "$1've "],
