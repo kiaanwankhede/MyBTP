@@ -332,6 +332,8 @@
     const call = typeof BFCL !== 'undefined' && BFCL.reply(text, sys); if (call && !(/\bjson\b/i.test(text) && /^I'm sorry/.test(call))) return tag(baseReply(text, opt));
     // "Tell me more", "Shorter please", "How do I set it up?": prompts that need the chat before them (fakellm-follow.js)
     const fu = hist.length && F.followUp && !/json/i.test(sys) ? F.followUp(text, opt) : ''; if (fu) return done(fu, { inj });
+    // greetings, "Can you help me?", "Can I trust you?", "Quiz me on SAP BTP" (fakellm-talk.js)
+    const tk = F.chatTask ? F.chatTask(text, opt) : ''; if (tk) return done(tk, { inj });
     // "Improve my prompt: ...": the prompt behind the colon is the material, not a task for now (fakellm-help.js)
     const pt = F.promptTask && !opt.grounded && !/json/i.test(sys) && !F.scopeOf(sys) && text.length < 3000 ? F.promptTask(text) : ''; if (pt) return done(pt, { inj });
     if (/json/i.test(sys)) {
