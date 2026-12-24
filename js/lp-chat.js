@@ -171,14 +171,14 @@
     if (!text && !fl.length) return;
     if (sizeNow() > LIMIT) { toast('The request is larger than 5.00 MB. Remove files or lower the Context History.'); return; }
     const m = cur();
-    const hist = historyFor(c, c.history - 1).map(x => ({ role: x.t, content: x.text }));
+    const past = historyFor(c, c.history - 1); const hist = past.map(x => ({ role: x.t, content: x.text })); const withUrl = f => Object.assign({ url: FILES[f.id] }, f); const filesOf = a => a.flatMap(x => (x.files || []).map(withUrl)); const older = turns(c).slice(0, turns(c).length - past.length);
     c.log.push({ t: 'user', text, files: fl.map(f => ({ id: f.id, name: f.name, type: f.type, size: f.size })), at: now() });
     if (window.PR) PR.emit('chat-msg', { rg: ai().rg, model: m.key, files: fl.length, images: fl.filter(f => /^image\//.test(f.type)).length, text: text.slice(0, 300), turn: c.log.filter(x => x.t === 'user').length });
     U.pending = []; U.chatDraft = ''; ta.value = ''; ta.style.height = 'auto'; drawPending();
     const refused = LP.modelRefused(LP.orchDeployment(), m.id, m.version);
     if (refused) { c.log.push({ t: 'error', text: `400 - Request Body: ${refused} The orchestration deployment of this resource group restricts the models (modelFilterList).`, at: now() }); save(); drawLog(); return; }
     const sys = ctxMsgs(c).filter(x => x.role === 'system').map(x => x.content).join('\n');
-    const r = FakeLLM.reply(text, { model: m.key, system: sys, history: hist, files: fl.map(f => Object.assign({ url: FILES[f.id] }, f)), context: ctxMsgs(c) });
+    const r = FakeLLM.reply(text, { model: m.key, system: sys, history: hist, files: fl.map(withUrl), seen: filesOf(past), lost: filesOf(older), size: c.history, context: ctxMsgs(c) });
     const l = ModelParams.limit(m, paramVals(c.params, m), r.text, [sys, ...hist.map(x => x.content), text].join('\n'));
     const a = { t: 'assistant', text: l.text, at: now(), model: m.key, usage: ModelParams.usage(r.promptTokens, l.cut ? Math.round(l.text.length / 4) : r.responseTokens, l.think) }; if (l.cut) a.cut = true;
     busy = true; c.log.push(a); save();

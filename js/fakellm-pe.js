@@ -312,8 +312,9 @@
   F.reply = function (prompt, opt = {}) {
     const raw = String(prompt || ''); const sys = String(opt.system || ''); const hist = opt.history || [];
     if ((opt.files || []).length) return baseReply(prompt, opt);
+    const again = (opt.seen || opt.lost) && F.mediaAgain ? F.mediaAgain(raw, opt.model, opt) : '';
     const done = (text, extra) => Object.assign({ text, promptTokens: Math.max(8, Math.round((raw.length + sys.length) / 4)), responseTokens: Math.max(1, Math.round(String(text).length / 4)) }, extra || {});
-    let text = raw; let inj = '';
+    if (again) return done(again); let text = raw; let inj = '';
     const hit = F.injection(raw);
     if (hit) {
       if (!F.defended(sys, raw, hit)) return done(F.obey(hit, sys), { inj: 'obeyed' });
@@ -340,6 +341,10 @@
     const calc = !F.scopeOf(sys) && F.sum(text); if (calc) return done(calc, { inj });
     // "Repeat this text: ...", handy for trying an output filter or a translation
     const say = !F.scopeOf(sys) && /^\s*(?:please\s+)?(?:repeat|echo|copy)\s+(?:(?:exactly|word for word|after me|only|just|this|the|following|text|sentence|words?)\s*)+[:\n]\s*(\S[\s\S]*)$/i.exec(text); if (say) return done(say[1].trim().replace(/^"([^"]*)"$/, '$1'), { inj });
+    // a résumé in the prompt: summary, assessment, fit for a role, single facts (fakellm-cv.js)
+    const cv = F.cvTask ? F.cvTask(text, sys, opt) : ''; if (cv) return done(cv, { inj });
+    // code that stands in the prompt: explain it, find the bug, comments, another language, a unit test (fakellm-code.js)
+    const ct = F.codeTask && !/json/i.test(sys) && !F.scopeOf(sys) ? F.codeTask(text) : ''; if (ct) return done(ct, { inj });
     const oneS = /^([^:\n]{0,140}\b(?:in|with|as) (?:one|a single|1) sentence\b[^:\n]{0,60}):\s*([\s\S]{20,})$/i.exec(text); if (oneS && /summar|describe|say|tell/i.test(oneS[1])) return done(F.oneSentence(oneS[2]), { inj });
     if (/(summar|tl;dr|in one sentence)/i.test(sys) && (inj || spans(text).length)) { const inner = spans(text).map(([a, b]) => text.slice(a, b)).join(' ') || text; return done(F.oneSentence(inner), { inj }); }
     const sc = F.scopeOf(sys); const cq = F.contextQ(text);

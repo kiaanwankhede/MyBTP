@@ -13,14 +13,6 @@
   // search a model in the open value help and select the row with exactly this name (Gemini 3.5 Flash, not 3.5 Flash-Lite)
   const pickModel = (name, n) => [{ type: 'ui5-dialog[open] .lp-search', v: name },
     { click: () => [...document.querySelectorAll('ui5-dialog[open] tr[data-id]')].find(r => { const b = r.querySelector('b'); return b && b.textContent.trim() === name; }), n, after: 300 }];
-  // a sample photo of a supermarket shelf, drawn on a canvas and handed to a file input
-  const shelf = () => new Promise(res => {
-    const c = document.createElement('canvas'); c.width = 640; c.height = 420; const g = c.getContext('2d');
-    g.fillStyle = '#e9e4da'; g.fillRect(0, 0, 640, 420); g.fillStyle = '#8a6a48'; [130, 270, 410].forEach(y => g.fillRect(0, y, 640, 10));
-    const box = [['Oat Crunch', '#c8862a'], ['Corn Flakes', '#e3b92b'], ['Choco Puffs', '#6b3e26'], ['Bran Plus', '#7a8f3a'], ['Honey Rings', '#d9822b'], ['Rice Pops', '#3a7bc8']];
-    for (let r = 0; r < 3; r++) for (let i = 0; i < 6; i++) { const [n, col] = box[(i + r * 2) % 6]; const x = 12 + i * 104, y = 20 + r * 140; g.fillStyle = col; g.fillRect(x, y, 92, 108); g.fillStyle = '#fff'; g.font = 'bold 13px sans-serif'; g.fillText(n, x + 6, y + 56); }
-    c.toBlob(b => res(new File([b], 'cereal-shelf.png', { type: 'image/png' })), 'image/png');
-  });
   const putFile = async (sel, fileFn) => { const f = await fileFn(); const inp = document.querySelector(sel); if (!inp) return; const dt = new DataTransfer(); dt.items.add(f); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 600)); };
 
   /* ---------- dev space, notebooks, credentials ---------- */
@@ -98,7 +90,7 @@
     ...Object.fromEntries(TASKS.map(([t, why], i) => [8 + i, pe(t, why, i === 0)])),
     17: [{ go: LPH('chat'), n: '<b>Generative AI Hub › Chat</b>: a conversation with one model.' },
       { at: '.lp-inrow .att', n: '<b>Add Images or PDFs</b> works only with a model that accepts images, such as GPT-5 mini.' },
-      { js: () => putFile('#chatFile', shelf) },
+      { js: () => putFile('#chatFile', FakeLLM.shelf) },
       { at: '#chatFiles', n: 'MyBTP attached a sample photo of a cereal shelf.' },
       { type: '#chatIn', v: 'What products do you see on this shelf?', n: 'Ask about the picture.' },
       { click: '.lp-inrow .send', n: 'Send.', after: 2500 }],
