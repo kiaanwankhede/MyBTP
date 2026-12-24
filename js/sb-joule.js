@@ -1012,7 +1012,9 @@
         results.length = 0; results.push(`Carrier options from ${src || 'the document'}:`, tbl); if (fx) results.push(`Converted with 1 ${fx.base} = ${fx.rate} ${fx.target} (rate of ${fx.date} from the currency MCP server).`); keep.forEach(x => results.push(x)); } }
     let ans = results.filter(Boolean).join('\n');
     if (!ans && R.closed && !FakeLLM.smallTalk(text)) ans = 'None of my tools fits this request, and I answer only with them.';
-    if (!ans) ans = typeof FakeLLM !== 'undefined' ? FakeLLM.reply(text, { model: m.base }).text : 'I could not find a tool for this request.';
+    if (!ans) { ans = typeof FakeLLM !== 'undefined' ? FakeLLM.reply(text, { model: m.base }).text : 'I could not find a tool for this request.';
+      // the practice model knows nothing about it either: the agent says what it can do instead
+      if (/^(?:I have no reliable facts|I am not sure what the result should be|This is beyond the practice model)/.test(ans)) { const can = (a.tools || []).map(t => t.name).filter(Boolean).slice(0, 5); ans = `I have no tool for this request, and I would rather not guess.${can.length ? ` I can use: ${can.join(', ')}.` : ''}`; } }
     const fin = ev(ag.kids, 'Final answer', 'accept', { outputs: { model: m.base } }); if (m.post !== false) ev(ag.kids, 'Refinement', 'edit');
     const fmt = (a.output || {}).format || 'Text'; let html;
     if (fmt === 'JSON' || fmt === 'Data Type') html = `<pre class="js-json">${esc(JSON.stringify({ answer: ans.split('\n'), agent: a.name }, null, 2))}</pre>`;
