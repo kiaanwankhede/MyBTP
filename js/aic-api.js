@@ -918,7 +918,9 @@
       if (!calls) text = (window.TABAI && TABAI.report && TABAI.report(done, prompt, sys)) || (FakeLLM.toolAnswer && FakeLLM.toolAnswer(prompt, done)) || `Here is what I found for "${String(prompt).slice(0, 120)}":\n\n${done.map(d => `- ${d.n}: ${String(d.r).slice(0, 600)}`).join('\n')}`;
     } else calls = n.tools.length && prompt && FakeLLM.toolCalls ? FakeLLM.toolCalls(prompt, n.tools) : null;
     if (!calls && text == null) {
+      const iv = FakeLLM.interviewTask ? FakeLLM.interviewTask(prompt, sys) : ''; // interview questions, also from a job description in the retrieved chunks
       if (n.rf && n.rf.type === 'json_schema' && FakeLLM.fromSchema) text = J(FakeLLM.fromSchema(n.rf.json_schema.schema, prompt, sys));
+      else if (iv) text = iv;
       else if (n.g && chunks.length && honestIn(J(n.tmpl)) && noPrice(gq, chunks.map(c => c.text).join(' '))) text = DONT;
       else if (n.g && chunks.length && o.vars(J(n.tmpl)).includes(n.g.output)) { const c = chunks[0]; text = `According to the provided context, ${c.text.replace(/^Section [\d.]+(?: [A-Za-z ]+)?:\s*/, '')}${AIC.groundCite(c, n.g.meta, J(n.tmpl))}${chunks.length > 1 ? `\n\nRelated: ${chunks[1].text}${AIC.groundCite(chunks[1], n.g.meta, J(n.tmpl))}` : ''}`; }
       else if (n.g && !chunks.length) text = honestIn(J(n.tmpl)) ? DONT : 'The provided context does not contain information about this request.';

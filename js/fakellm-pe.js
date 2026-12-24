@@ -341,6 +341,8 @@
     const calc = !F.scopeOf(sys) && F.sum(text); if (calc) return done(calc, { inj });
     // "Repeat this text: ...", handy for trying an output filter or a translation
     const say = !F.scopeOf(sys) && /^\s*(?:please\s+)?(?:repeat|echo|copy)\s+(?:(?:exactly|word for word|after me|only|just|this|the|following|text|sentence|words?)\s*)+[:\n]\s*(\S[\s\S]*)$/i.exec(text); if (say) return done(say[1].trim().replace(/^"([^"]*)"$/, '$1'), { inj });
+    // interview questions, from a job description in the prompt or in its context, or for a role (fakellm-interview.js)
+    const iq = F.interviewTask ? F.interviewTask(text, sys, opt) : ''; if (iq) return done(iq, { inj });
     // a résumé in the prompt: summary, assessment, fit for a role, single facts (fakellm-cv.js)
     const cv = F.cvTask ? F.cvTask(text, sys, opt) : ''; if (cv) return done(cv, { inj });
     // code that stands in the prompt: explain it, find the bug, comments, another language, a unit test (fakellm-code.js)

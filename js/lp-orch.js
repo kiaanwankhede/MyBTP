@@ -768,7 +768,7 @@
       let text; let json = false;
       if (rf && rf.type === 'json_schema' && rf.json_schema) { text = J(FakeLLM.fromSchema(rf.json_schema.schema, prompt, sys)); json = true; }
       else if (rf && rf.type === 'json_object') { text = J(FakeLLM.fromSchema(FakeLLM.jsonWords(sys + ' ' + prompt) || FakeLLM.jsonExample(sys) || { type: 'object', properties: { answer: { type: 'string' } } }, prompt)); json = true; }
-      else if (e.on.grounding && O.vars(tplText(e)).includes(e.g.output)) text = grounded(prompt, chunks);
+      else if (e.on.grounding && O.vars(tplText(e)).includes(e.g.output)) text = (FakeLLM.interviewTask && FakeLLM.interviewTask(prompt, sys)) || grounded(prompt, chunks);
       else text = FakeLLM.reply(prompt, { model: m.key, system: sys, history, grounded: e.on.grounding }).text;
       text = vary(text, i);
       const l = ModelParams.limit(m, eff, text, sys + prompt); if (json && l.text) l.text = text; else if (l.cut) cut = true; think += l.think;

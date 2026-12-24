@@ -434,7 +434,7 @@
   const b64 = t => btoa(t);
   const SP = { url: b64('https://acme.sharepoint.com'), clientId: b64('practice-client-id'), clientSecret: b64('practice-client-secret'), tokenServiceURL: b64('https://login.microsoftonline.com/practice/oauth2/v2.0/token'), user: b64('hr.bot@acme.example'), password: b64('practice-password') };
   const spRepo = () => (S.ai.repos || []).find(r => r.secret === L.gsec && r.rg === GRG);
-  const jdTpl = 'Generate five interview questions for this job description: {{?grounding_input_variable_1}} Use only this context: {{?grounding_output_variable}}';
+  const jdTpl = 'You are a helpful assistant for HR. Fulfil the request with the context.\n\nRequest: {{?grounding_input_variable_1}}\n\nContext: {{?grounding_output_variable}}';
   PR.SHOW['ai-core-orchestration-grounding-jd'] = {
     intro: ['', 'Grounding needs its own labelled resource group.', '', 'Orchestration runs per resource group.', 'The secret tells the pipeline how to reach SharePoint.', 'The pipeline embeds the documents.', '', '', '', 'First without grounding...', '...then with it.'],
     0: ws('aicore-conn', L.rg), 1: rgCreate, 2: selGrg, 3: orchDep,
@@ -447,21 +447,21 @@
     5: [{ go: LPH('grounding'), n: '<b>Grounding Management</b>.' }, { click: '.gr-create', n: '<b>Create</b>.', after: 600 },
       { pick: 'ui5-dialog[open] .g-type', v: 'MSSharePoint', n: 'Document Store Type <b>MSSharePoint</b>.' },
       { pick: 'ui5-dialog[open] .g-sec', v: L.gsec, n: `Generic secret <b>${L.gsec}</b>.` },
-      { type: 'ui5-dialog[open] .g-site', v: 'HR_job_descriptions', n: 'Document Store Name: the SharePoint site with the job descriptions, <b>HR_job_descriptions</b>.' },
+      { type: 'ui5-dialog[open] .g-site', v: PR.JD.site, n: `Document Store Name: the SharePoint site with the job descriptions, <b>${PR.JD.site}</b>.` },
       { click: { btn: 'Create', dlg: true }, n: 'Create starts the pipeline.', after: 1000 }],
     6: [{ until: () => { const r = spRepo(); return !!r && /COMPLETED|Completed|FINISHED/.test(r.status || ''); } }, { go: LPH('grounding') },
       { at: () => { const r = spRepo(); return r && [...document.querySelectorAll('tr, .gr-card, .lp-tile')].find(e => e.textContent.includes(r.id)); }, n: 'Completed: all documents are indexed.' }],
     7: oeOpen,
     8: [{ type: '.oe-blk[data-i="0"] .oe-text', v: jdTpl, n: 'The user message uses both default grounding variables: the question goes in <b>grounding_input_variable_1</b>, the chunks come back in <b>grounding_output_variable</b>.' },
-      { type: '.oe-vtab ui5-input[data-v="grounding_input_variable_1"]', v: 'Data Scientist', n: 'The question: the job title.' },
+      { type: '.oe-vtab ui5-input[data-v="grounding_input_variable_1"]', v: PR.JD.q, n: 'The request. It names the job title, so the search finds the right job description.' },
       advOn, modOn('grounding', '<b>Grounding</b> ON.'),
       { pick: '.oe-gin[data-i="0"] .oe-gsel', v: 'grounding_input_variable_1', opt: true },
       { click: '.oe-radd', n: '<b>Add Data Repository</b>.', after: 600 },
       { click: () => { const r = spRepo(); return r && [...document.querySelectorAll('ui5-dialog[open] .oe-rcard')].find(c => c.textContent.includes(r.id)); }, n: 'Your SharePoint collection.', after: 300 },
       { click: 'ui5-dialog[open] .ok', after: 600 }],
     9: [modOn('grounding', 'Switch <b>Grounding</b> OFF for a moment.'),
-      { type: '.oe-ival[data-v="grounding_output_variable"]', v: 'no context', n: 'With grounding off, nothing fills <b>grounding_output_variable</b>, so it becomes a normal required input. Type <b>no context</b>.' }, ...runOe, { at: '.oe-test', n: 'Without grounding the model only knows the job title: generic questions.' }],
-    10: [modOn('grounding', 'Grounding ON again.'), ...runOe, { at: '.oe-test', n: 'Now the questions come from the job description in your documents; <b>Trace</b> shows the retrieved chunks.' }],
+      { type: '.oe-ival[data-v="grounding_output_variable"]', v: 'no context', n: 'With grounding off, nothing fills <b>grounding_output_variable</b>, so it becomes a normal required input. Type <b>no context</b>.' }, ...runOe, { at: '.oe-test', n: 'Without grounding the model only knows the title: it describes such a position in general and asks general questions.' }],
+    10: [modOn('grounding', 'Grounding ON again.'), ...runOe, { at: '.oe-test', n: 'Now the summary has the facts of your document, and each question names the task or requirement behind it. <b>Trace</b> shows the retrieved chunks.' }],
   };
 
   /* ---------- evaluation (quickstart, comprehensive, with grounding) ---------- */
