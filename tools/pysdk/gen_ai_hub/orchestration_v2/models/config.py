@@ -1,21 +1,58 @@
-from .base import JSONSerializable, ser
+"""The configuration of a request: one set of modules, or a list of them in the order of preference (fallbacks)."""
+from .base import ABCBaseModel
+from .content_filtering import FilteringModuleConfig
+from .data_masking import MaskingModuleConfig
+from .document_grounding import GroundingModuleConfig
+from .llm_model_details import LLMModelDetails
+from .streaming import GlobalStreamOptions
+from .template import PromptTemplatingModuleConfig, Template, by_reference
+from .template_ref import TemplateRef
+from .translation import TranslationModuleConfig
 
 
-class ModuleConfig(JSONSerializable):
-    def __init__(self, prompt_templating, grounding=None, masking=None, filtering=None, translation=None):
-        self.prompt_templating, self.grounding, self.masking, self.filtering, self.translation = prompt_templating, grounding, masking, filtering, translation
-
-    def to_dict(self):
-        d = {"prompt_templating": ser(self.prompt_templating)}
-        for k in ("grounding", "masking", "filtering", "translation"):
-            if getattr(self, k):
-                d[k] = ser(getattr(self, k))
-        return d
+class ModuleConfig(ABCBaseModel):
+    prompt_templating: PromptTemplatingModuleConfig
+    grounding: GroundingModuleConfig | None = None
+    masking: MaskingModuleConfig | None = None
+    filtering: FilteringModuleConfig | None = None
+    translation: TranslationModuleConfig | None = None
 
 
-class OrchestrationConfig(JSONSerializable):
-    def __init__(self, modules, stream=None):
-        self.modules, self.stream = modules, stream
+class OrchestrationConfig(ABCBaseModel):
+    modules: ModuleConfig | list[ModuleConfig]
+    stream: GlobalStreamOptions | None = None
 
-    def to_dict(self):
-        return {"modules": ser(self.modules)}
+
+class CompletionRequestConfigurationReferenceByIdConfigRef(ABCBaseModel):
+    """A configuration that is saved in the prompt registry, by its ID."""
+    id: str
+
+
+class CompletionRequestConfigurationReferenceByNameScenarioVersionConfigRef(ABCBaseModel):
+    """A saved configuration by scenario, name and version."""
+    scenario: str
+    name: str
+    version: str
+
+
+class PartialPromptTemplatingModuleConfig(ABCBaseModel):
+    """Another prompt, another model, or both."""
+    prompt: Template | TemplateRef | None = None
+    model: LLMModelDetails | None = None
+
+    def prepare(self, data):
+        return by_reference(data)
+
+
+class PartialModuleConfigs(ABCBaseModel):
+    prompt_templating: PartialPromptTemplatingModuleConfig | None = None
+    grounding: GroundingModuleConfig | None = None
+    masking: MaskingModuleConfig | None = None
+    filtering: FilteringModuleConfig | None = None
+    translation: TranslationModuleConfig | None = None
+
+
+class PartialOrchestrationConfig(ABCBaseModel):
+    """Only what is different from the saved configuration of config_ref. The rest stays as it is saved."""
+    modules: PartialModuleConfigs | None = None
+    stream: GlobalStreamOptions | None = None

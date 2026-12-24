@@ -1,33 +1,50 @@
-from .base import JSONSerializable, ser
+"""The translation module: SAP Document Translation before the prompt goes to the model (input) and after the answer (output)."""
+from enum import Enum
+
+from .base import ABCBaseModel, Field
 
 
-class TranslationConfig(JSONSerializable):
-    def __init__(self, target_language, source_language=None, apply_to=None):
-        self.target_language, self.source_language = target_language, source_language
-
-    def to_dict(self):
-        d = {"target_language": self.target_language}
-        if self.source_language:
-            d["source_language"] = self.source_language
-        return d
+class TranslationType(str, Enum):
+    SAP_DOCUMENT_TRANSLATION = "sap_document_translation"
 
 
-class SAPDocumentTranslation(JSONSerializable):
-    def __init__(self, config, type="sap_document_translation"):
-        self.config, self.type = config, type
+class SAPDocumentTranslationApplyToSelector(ABCBaseModel):
+    """Which parts are translated: category "placeholders" with the names in items, or "template_roles" with roles in items."""
+    category: str
+    items: list[str]
+    source_language: str | None = None
 
-    def to_dict(self):
-        return {"type": self.type, "config": ser(self.config)}
+
+class TranslationConfig(ABCBaseModel):
+    source_language: str | None = None
+    target_language: str
 
 
-class TranslationModuleConfig(JSONSerializable):
-    def __init__(self, input=None, output=None):
-        self.input, self.output = input, output
+class InputTranslationConfig(TranslationConfig):
+    apply_to: list[SAPDocumentTranslationApplyToSelector] | None = None
 
-    def to_dict(self):
-        d = {}
-        if self.input:
-            d["input"] = ser(self.input)
-        if self.output:
-            d["output"] = ser(self.output)
-        return d
+
+class OutputTranslationConfig(ABCBaseModel):
+    source_language: str | None = None
+    target_language: str | SAPDocumentTranslationApplyToSelector
+
+
+class SAPDocumentTranslation(ABCBaseModel):
+    type_: TranslationType = Field(TranslationType.SAP_DOCUMENT_TRANSLATION, alias="type")
+    config: TranslationConfig
+
+
+class SAPDocumentTranslationInput(ABCBaseModel):
+    type_: TranslationType = Field(TranslationType.SAP_DOCUMENT_TRANSLATION, alias="type")
+    translate_messages_history: bool | None = None
+    config: InputTranslationConfig
+
+
+class SAPDocumentTranslationOutput(ABCBaseModel):
+    type_: TranslationType = Field(TranslationType.SAP_DOCUMENT_TRANSLATION, alias="type")
+    config: OutputTranslationConfig
+
+
+class TranslationModuleConfig(ABCBaseModel):
+    input: SAPDocumentTranslationInput | SAPDocumentTranslation | None = None
+    output: SAPDocumentTranslationOutput | SAPDocumentTranslation | None = None

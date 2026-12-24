@@ -3,12 +3,12 @@ from enum import Enum
 from .base import JSONSerializable, ser
 
 
-class DataRepositoryType(Enum):
+class DataRepositoryType(str, Enum):
     VECTOR = "vector"
     HELP_SAP_COM = "help.sap.com"
 
 
-class GroundingType(Enum):
+class GroundingType(str, Enum):
     DOCUMENT_GROUNDING_SERVICE = "document_grounding_service"
 
 

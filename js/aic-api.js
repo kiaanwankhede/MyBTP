@@ -222,7 +222,8 @@
       const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return err(404, 'No deployment with this ID in this resource group. Check the AI-Resource-Group header.');
       if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);
       const c = ai().configs.find(x => x.id === d.config) || {}; if (c.scenario !== 'orchestration') return err(404, 'This is not an orchestration deployment');
-      return AIC.orchestrate(body, rg, /\/v2\/completion$/.test(p) ? 2 : 1, d);
+      const v = /\/v2\/completion$/.test(p) ? 2 : 1; const st = AIC.streamOf(body || {}, v); if (st.error) { const e = { request_id: guid(), code: 400, message: st.error, location: 'Request Body' }; return [400, v === 1 ? e : { error: e }]; }
+      const r = AIC.orchestrate(body, rg, v, d); return st.on && r[0] === 200 ? [200, AIC.orchEvents(r[1], st.options, st.params), Object.assign({}, r[2], { 'content-type': 'text/event-stream' })] : r;
     }
     if (seg[1] === 'inference' && seg[2] === 'deployments' && /\/v2\/embeddings$/.test(p)) {
       const d = ai().deployments.find(x => x.id === seg[3] && x.rg === rg); if (!d) return err(404, 'No deployment with this ID in this resource group. Check the AI-Resource-Group header.'); if (d.status !== 'RUNNING') return err(503, `Deployment is ${d.status}, not RUNNING`);
@@ -735,7 +736,7 @@
   };
   // texts for an embedding model, masked like a prompt; with pseudonymization a name has the same placeholder in all of them
   AIC.maskTexts = (texts, mp) => {
-    const cfg = { types: (mp.entities || []).map(e => (typeof e === 'string' ? e : e.type)), method: mp.method || 'anonymization', allow: mp.allowlist || [] }; const st = { n: {}, map: [] }; const hits = {};
+    const cfg = AIC.maskCfg(mp); if (cfg.error) return cfg; const st = { n: {}, map: [] }; const hits = {};
     return { texts: texts.map(t => { const r = O().mask(String(t), cfg, st); Object.entries(r.hits).forEach(([k, n]) => { hits[k] = (hits[k] || 0) + n; }); return r.text; }), hits };
   };
   const content = c => typeof c === 'string' ? c : Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join('\n') : String(c || '');
@@ -744,25 +745,28 @@
   const byRef = (list, ref, rg, id) => (list || []).find(t => (ref.id ? id(t, ref.id) : t.name === ref.name && t.scenario === ref.scenario && t.version === ref.version) && ((ref.scope || 'tenant') === 'resource_group' ? t.rg === rg : t.access === 'Tenant' || t.managedBy === 'declarative' || (!ref.scope && ref.id && t.rg === rg)));
   AIC.templateByRef = (ref, rg) => byRef(((typeof S !== 'undefined' && S.ai) || {}).templates, ref || {}, rg, (t, i) => t.id === i || (t.revs || []).some(r => r.id === i));
   const refName = r => r.id ? r.id : `${r.scenario || '-'}/${r.name || '-'}:${r.version || '-'}`;
+  // the modules of a saved orchestration configuration, null when there is none
+  AIC.savedModules = ref => {
+    const c = (ai().orchCfgs || []).find(x => ref.id ? x.cid === ref.id || x.revs.some(r => r.id === ref.id) : x.name === ref.name && x.scenario === ref.scenario && x.version === ref.version); if (!c) return null;
+    const r = c.revs.find(x => x.id === ref.id) || c.revs[c.revs.length - 1]; const spec = (r.spec || {}).spec || r.spec || {}; return spec.modules || {};
+  };
   /* v2 with fallbacks (SAP Help "Orchestration with Fallbacks"): config.modules can be a list of module sets in order of preference.
      The next set runs when the model of the one before is not supported here (region, model restriction), or after 408, 429 and
      5xx errors; any other error fails the request. The answer lists the skipped sets in intermediate_failures. */
   AIC.orchestrate = (body, rg, v, dep) => {
-    seeded(); body = body || {};
-    if (v === 2 && body.config_ref && !body.config) {
-      const c = (ai().orchCfgs || []).find(x => body.config_ref.id ? x.cid === body.config_ref.id || x.revs.some(r => r.id === body.config_ref.id) : x.name === body.config_ref.name && x.scenario === body.config_ref.scenario && x.version === body.config_ref.version);
-      if (!c) return [404, { error: { request_id: guid(), code: 404, message: `Orchestration config ${refName(body.config_ref)} not found.`, location: 'Request Body' } }];
-      const r = c.revs.find(x => x.id === body.config_ref.id) || c.revs[c.revs.length - 1]; const spec = (r.spec || {}).spec || r.spec || {};
-      return one(Object.assign({}, body, { config: { modules: spec.modules || {} } }), rg, v, dep, { ref: refName(body.config_ref) });
+    seeded(); body = body || {}; let extra;
+    if (v === 2 && body.config_ref) {
+      const saved = AIC.savedModules(body.config_ref); if (!saved) return [404, { error: { request_id: guid(), code: 404, message: `Orchestration config ${refName(body.config_ref)} not found.`, location: 'Request Body' } }];
+      const parts = (body.config || {}).modules; extra = { ref: refName(body.config_ref), changed: Object.keys(parts || {}) }; body = Object.assign({}, body, { config: { modules: AIC.withParts(saved, parts) } });
     }
     const list = v === 2 && body.config && Array.isArray(body.config.modules) ? body.config.modules : null;
-    if (!list) return one(body, rg, v, dep);
+    if (!list) return one(body, rg, v, dep, extra);
     if (!list.length) return [400, { error: { request_id: guid(), code: 400, message: 'config.modules is empty: add at least one set of modules.', location: 'Request Body' } }];
     const failures = []; let last = 400;
     for (const mods of list) {
       const tried = failures.map(f => f.model);
-      const [st, js] = one(Object.assign({}, body, { config: Object.assign({}, body.config, { modules: mods || {} }) }), rg, v, dep, { fallback: failures.length, tried });
-      if (st === 200) { if (failures.length) js.intermediate_failures = failures.map(f => f.out); return [st, js]; }
+      const [st, js, head] = one(Object.assign({}, body, { config: Object.assign({}, body.config, { modules: mods || {} }) }), rg, v, dep, Object.assign({ fallback: failures.length, tried }, extra));
+      if (st === 200) { if (failures.length) js.intermediate_failures = failures.map(f => f.out); return head ? [st, js, head] : [st, js]; }
       const e = js.error || js; last = st;
       failures.push({ model: (((mods || {}).prompt_templating || {}).model || {}).name || '', out: { code: e.code, message: e.message, location: e.location, headers: { 'Content-Type': 'application/json' } }, rid: e.request_id });
       if (!(/ not supported\.$/.test(e.message) || st === 408 || st === 429 || st >= 500)) break;
@@ -842,7 +846,7 @@
     const m = [...MODELS, ...ALL_MODELS].find(x => x.id === mc.name || x.key === mc.name); if (!m || !m.caps.includes('Embedding')) return fail(400, 'Request Body', `Model ${mc.name} not supported.`);
     const inp = [].concat((body.input || {}).text ?? []).map(String); if (!inp.length || inp.some(t => !t)) return fail(400, 'Request Body', "'input.text' must be a non-empty string or a list of them");
     const no = badDims(m.id, (mc.params || {}).dimensions); if (no) return fail(400, 'LLM Module', no);
-    const mk = (mods.masking || {}).providers || (mods.masking || {}).masking_providers; const mask = mk && mk.length ? AIC.maskTexts(inp, mk[0]) : null; const sent = mask ? mask.texts : inp; const n = tokensOf(sent);
+    const mk = (mods.masking || {}).providers || (mods.masking || {}).masking_providers; const mask = mk && mk.length ? AIC.maskTexts(inp, mk[0]) : null; if (mask && mask.error) return fail(400, 'Request Body', mask.error); const sent = mask ? mask.texts : inp; const n = tokensOf(sent);
     if (window.PR) PR.emit('embed', { rg, model: m.id, n: inp.length, orch: true, masked: !!mask, via: AIC._via || 'api' });
     return [200, Object.assign({ request_id: rid }, mask ? { intermediate_results: { input_masking: { message: 'Embedding input is masked successfully.', data: { masked_input: J(sent), entities_masked: mask.hits } } } } : {},
       { final_result: { object: 'list', data: vectors(sent, m.id, (body.input || {}).type, mc.params || {}).map((embedding, index) => ({ object: 'embedding', index, embedding })), model: m.id, usage: { prompt_tokens: n, total_tokens: n } } })];
@@ -869,11 +873,14 @@
     if (!mod) return fail(400, 'Request Body', `Model ${n.model} not supported.`);
     const refused = window.LP && LP.modelRefused && dep ? LP.modelRefused(dep, (mod || {}).id || n.model, n.version || (mod || {}).version) : ''; if (refused) return fail(400, 'Request Body', refused);
     const vals = Object.assign({}, n.defaults, n.vals);
+    const mp = n.mask && (n.mask.masking_providers || n.mask.providers || [])[0]; const mcfg = mp ? AIC.maskCfg(mp) : null; if (mcfg && mcfg.error) return fail(400, 'Request Body', mcfg.error);
+    const mst = mp ? { n: {}, map: [], method: mcfg.method } : null; const files = AIC.filesOf(n.hist.concat(n.tmpl));
+    if (mp && files.length && !/^(anonymization|skip)$/.test(mp.mask_file_input_method || '')) return fail(400, 'Request Body', 'The prompt has a file and masking is on: set mask_file_input_method of the masking provider to "anonymization" or "skip".');
     // grounding
     let chunks = []; let gq = '';
     if (n.g) {
       if (!gOk(rg)) return fail(400, 'Grounding Module', `Document grounding is not enabled for resource group ${rg}.`);
-      const qtext = n.g.input.map(k => vals[k] ?? '').join(' '); gq = qtext;
+      const asks = n.g.input.map(k => vals[k] ?? '').join(' '); const qtext = mst && (mp.mask_grounding_input || {}).enabled ? o.mask(asks, mcfg, mst).text : asks; gq = qtext;
       if (n.g.input.some(k => vals[k] == null)) return fail(400, 'Grounding Module', `Missing value for grounding input ${n.g.input.find(k => vals[k] == null)}`);
       const found = AIC.ground(qtext, n.g.filters, rg); chunks = found.flatMap(x => x.chunks);
       vals[n.g.output] = AIC.groundText(found, n.g.meta);
@@ -891,11 +898,12 @@
       if (/^en/i.test(tin.target_language) && o.toEnglish) msgs = msgs.map(m => ({ role: m.role, content: o.toEnglish(m.content, src) }));
       inter.input_translation = { message: `Input to LLM is translated successfully from ${src} to ${tin.target_language}.`, data: { source_language: src, target_language: tin.target_language } }; }
     // masking
-    let mst = null;
-    const mp = n.mask && (n.mask.masking_providers || n.mask.providers || [])[0];
-    if (mp) { const cfg = { types: (mp.entities || []).map(e => e.type), method: mp.method || 'anonymization', allow: (mp.allowlist || []) }; mst = { n: {}, map: [] }; const hits = {};
-      msgs = msgs.map(m => { const r = o.mask(m.content, cfg, mst); Object.entries(r.hits).forEach(([k, x]) => { hits[k] = (hits[k] || 0) + x; }); return { role: m.role, content: r.text }; });
-      inter.input_masking = { message: 'Input to LLM is masked successfully.', data: { masked_template: J(msgs), entities_masked: hits } }; mst.method = cfg.method; }
+    if (mp) { const hits = {};
+      msgs = msgs.map(m => { const r = o.mask(m.content, mcfg, mst); Object.entries(r.hits).forEach(([k, x]) => { hits[k] = (hits[k] || 0) + x; }); return { role: m.role, content: r.text }; });
+      inter.input_masking = { message: 'Input to LLM is masked successfully.', data: { masked_template: J(msgs), entities_masked: hits } }; }
+    // the content of a text file follows the message, masked when that is wanted
+    const read = files.filter(f => f.text); const closed = files.filter(f => !f.text); const asker = [...msgs].reverse().find(x => x.role === 'user');
+    if (asker) read.forEach(f => { asker.content += `\n\n${read.length > 1 ? `${f.name}:\n` : ''}${mst && mp.mask_file_input_method === 'anonymization' ? o.mask(f.text, mcfg, mst).text : f.text}`; });
     // input filtering
     const BLOCKED = 'Filtering module blocked content: content violated a configured category.'; const flist = dir => ((n.filt || {})[dir] || {}).filters || [];
     const fi = flist('input').length > 0; const fo = flist('output').length > 0;
@@ -906,7 +914,7 @@
     const sys = msgs.filter((m, i) => m.role === 'system' && i !== li).map(m => m.content).join('\n');
     const prompt = li >= 0 ? msgs[li].content : ''; const history = msgs.filter((m, i) => i !== li && m.role !== 'system');
     const bad = FakeLLM.strictErrs(n.tools, n.rf && n.rf.json_schema, n.model); if (bad) return fail(400, 'LLM Module', bad);
-    const mdl = mod; const refusedP = ModelParams.error(mdl, n.params); if (refusedP && !n.drop) return fail(400, 'LLM Module', refusedP.message); if (refusedP) n.params = ModelParams.drop(mdl, n.params);
+    const mdl = mod; const refusedP = ModelParams.error(mdl, n.params); if (refusedP && !n.drop) return fail(400, 'LLM Module', refusedP.message); const gave = Object.keys(n.params); if (refusedP) n.params = ModelParams.drop(mdl, n.params); const dropped = gave.filter(k => !(k in n.params));
     let text; let calls = null; const lastRaw = rawAll[rawAll.length - 1] || {};
     const plan = n.tools.length && prompt ? FakeLLM.agent.turn(msgs.map((m, i) => Object.assign({}, rawAll[i], { content: m.content })), n.tools) : null; // tools of a data service: planned over several turns
     if (plan) { calls = plan.calls || null; if (!calls) text = n.rf && n.rf.type === 'json_schema' && FakeLLM.fromSchema ? J(FakeLLM.fromSchema(n.rf.json_schema.schema, plan.text, sys)) : plan.text; }
@@ -925,7 +933,7 @@
       else if (n.g && chunks.length && o.vars(J(n.tmpl)).includes(n.g.output)) { const c = chunks[0]; text = `According to the provided context, ${c.text.replace(/^Section [\d.]+(?: [A-Za-z ]+)?:\s*/, '')}${AIC.groundCite(c, n.g.meta, J(n.tmpl))}${chunks.length > 1 ? `\n\nRelated: ${chunks[1].text}${AIC.groundCite(chunks[1], n.g.meta, J(n.tmpl))}` : ''}`; }
       else if (n.g && !chunks.length) text = honestIn(J(n.tmpl)) ? DONT : 'The provided context does not contain information about this request.';
       else if (omedia.length && FakeLLM.media(omedia, prompt, n.model)) text = FakeLLM.media(omedia, prompt, n.model);
-      else text = AIC.rag(prompt, sys) || FakeLLM.reply(prompt, { model: (mod || {}).key || n.model, system: sys, history, fmt: !!AIC._quiet }).text;
+      else text = AIC.rag(prompt, sys) || FakeLLM.reply(prompt, { model: (mod || {}).key || n.model, system: sys, history, fmt: !!AIC._quiet, files: closed.length ? closed : undefined }).text;
     }
     const asked = msgs.map(m => m.content).join('\n'); let finish = calls ? 'tool_calls' : 'stop'; let think = calls ? ModelParams.tokens(mdl, n.params, asked) : 0;
     if (!calls) { const r = ModelParams.limit(mdl, n.params, text, asked); text = r.text; think = r.think; if (r.cut) finish = 'length'; }
@@ -934,17 +942,19 @@
     if (calls) calls = calls.map(c => Object.assign({ id: `call_${uid()}${uid()}`.slice(0, 29), type: 'function' }, c));
     // intermediate_results shows the model's own answer, final_result what is left after filtering, unmasking and translation
     const msgOf = (t, th) => Object.assign(th ? { reasoning_content: th } : {}, { role: 'assistant', content: calls ? '' : t }, calls ? { tool_calls: calls } : {});
-    const full = text; const own = { index: 0, message: msgOf(text, thoughts), finish_reason: finish };
+    const full = text; const own = { index: 0, message: msgOf(text, thoughts), finish_reason: finish }; const raw = v === 2 ? AIC.ownFinish(mdl, finish) : null;
     if (fo && text) { const r = o.screen([{ role: 'assistant', content: text }], flist('output'), 'output'); if (r.err) return fail(400, 'Request Body', r.err); if (r.blocked) { text = ''; finish = 'content_filter'; } inter.output_filtering = { message: r.blocked ? `Choice 0: ${BLOCKED}` : 'Choice 0: Output filter passed successfully.', data: { choices: [Object.assign({ index: 0 }, r.data)] } }; }
-    if (mst && mst.method === 'pseudonymization' && text) text = o.unmask(text, mst);
+    if (mst && mst.method === 'pseudonymization' && text) { text = o.unmask(text, mst); inter.output_unmasking = [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: finish }]; }
     if (mst && mst.method === 'pseudonymization' && calls) calls = calls.map(c => Object.assign({}, c, { function: Object.assign({}, c.function, { arguments: o.unmask((c.function || {}).arguments, mst) }) }));
     if (tout && tout.target_language && text && o.translateOut) { const r = o.translateOut(text, tout.target_language); text = r.text; inter.output_translation = { message: r.ok ? `Output of LLM is translated successfully to ${tout.target_language}.` : `Output kept in its language: no ${tout.target_language} translation for this text in the practice tenant.` }; }
     const msg = msgOf(text, finish !== 'content_filter' && thoughts);
     // tokens: the definitions of the tools and the earlier calls count too
     const ptoks = Math.max(1, Math.round((J(msgs).length + (n.tools.length ? J(n.tools).length + rawAll.reduce((s, m) => s + (m.tool_calls ? J(m.tool_calls).length : 0), 0) : 0)) / 4)); const ctoks = Math.max(think ? 0 : 1, Math.round((full || callText(calls)).length / 4));
-    const llm = { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mod ? mod.id : n.model, system_fingerprint: 'fp_' + uid(), choices: [{ index: 0, message: msg, finish_reason: finish }], usage: ModelParams.usage(ptoks, ctoks, think) };
+    const llm = { id: `chatcmpl-${uid()}${uid()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: mod ? mod.id : n.model, system_fingerprint: 'fp_' + uid(), choices: [Object.assign({ index: 0, message: msg, finish_reason: finish }, raw ? { provider_specific_fields: raw } : {})], usage: ModelParams.usage(ptoks, ctoks, think) };
+    const cache = AIC._quiet ? null : AIC.promptCache(mdl, rg, AIC.cacheParts(n.tools, rawAll, t => o.fill(t, vals))); if (cache) llm.usage.prompt_tokens_details = Object.fromEntries(Object.entries(cache).map(([k, x]) => [k, Math.min(x, ptoks)]));
     inter.llm = Object.assign({}, llm, { choices: [own] });
     if (window.PR && !AIC._quiet) PR.emit('orch-api', { ...(extra || {}), tpl: n.ref ? refName(n.ref) : '', answer: String(text || '').slice(0, 600), calls: (calls || []).map(c => (c.function || {}).name), via: AIC._via || 'api', vars: Object.keys(n.vals || {}), method: mp ? mp.method : '', translation: !!((body.config && body.config.modules && body.config.modules.translation) || ((body.orchestration_config || {}).module_configurations || {}).input_translation_module_config), v, rg, model: n.model, grounding: !!n.g, gr: n.g ? AIC.groundEvt(n.g.filters, n.g.meta, chunks) : null, masking: !!mp, filtering: !!(fi || fo), text: J(n.tmpl).slice(0, 2000), rf: (n.rf || {}).type || '', effort: n.params.reasoning_effort || '', drop: !!n.drop, filters: flist('input').concat(flist('output')).map(f => f.type), toolPrompt: !!(window.BFCL && BFCL.MARK.test(sys)), json: (() => { try { const v = JSON.parse(String(text || '').trim().replace(/^```\w*\n?|```$/g, '')); return !!v && typeof v === 'object'; } catch (e) { return false; } })(), ok: true });
-    return v === 1 ? [200, { request_id: rid, module_results: inter, orchestration_result: llm }] : [200, { request_id: rid, intermediate_results: inter, final_result: llm }];
+    const head = dropped.length ? { 'x-orchestration-dropped-model-params': dropped.join(', ') } : undefined;
+    return v === 1 ? [200, { request_id: rid, module_results: inter, orchestration_result: llm }, head] : [200, { request_id: rid, intermediate_results: inter, final_result: llm }, head];
   };
 })();

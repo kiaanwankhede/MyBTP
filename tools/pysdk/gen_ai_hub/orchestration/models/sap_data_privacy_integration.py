@@ -3,12 +3,12 @@ from enum import Enum
 from .base import JSONSerializable, ser
 
 
-class MaskingMethod(Enum):
+class MaskingMethod(str, Enum):
     ANONYMIZATION = "anonymization"
     PSEUDONYMIZATION = "pseudonymization"
 
 
-class ProfileEntity(Enum):
+class ProfileEntity(str, Enum):
     PERSON = "profile-person"
     ORG = "profile-org"
     UNIVERSITY = "profile-university"

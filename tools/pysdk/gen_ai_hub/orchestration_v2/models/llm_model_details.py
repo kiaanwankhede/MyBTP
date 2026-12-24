@@ -1,10 +1,21 @@
-from .base import JSONSerializable
+"""The model of the prompt: its name in the generative AI hub, a version and the parameters."""
+from typing import Any
+
+from .base import ABCBaseModel
 
 
-class LLMModelDetails(JSONSerializable):
-    def __init__(self, name, version="latest", params=None, parameters=None, timeout=None, max_retries=None):
-        self.name, self.version = name, version
-        self.params = params if params is not None else (parameters or {})
+class LLMModelDetails(ABCBaseModel):
+    """No deployment of the model is needed: the orchestration service calls it itself.
 
-    def to_dict(self):
-        return {"name": self.name, "version": self.version, "params": self.params}
+    drop_unsupported_params=False answers 400 when a parameter does not fit the model. By default it is left out silently."""
+    name: str
+    version: str = "latest"
+    params: dict[str, Any] | None = None
+    timeout: int | None = None
+    max_retries: int | None = None
+    drop_unsupported_params: bool | None = None
+
+    def prepare(self, data):
+        if "parameters" in data and "params" not in data:  # the word in SAP's tutorial for the optional modules
+            data["params"] = data.pop("parameters")
+        return data

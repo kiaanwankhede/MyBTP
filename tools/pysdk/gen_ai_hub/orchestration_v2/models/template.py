@@ -1,25 +1,33 @@
-from .base import JSONSerializable, ser
-from .message import SystemMessage, UserMessage, AssistantMessage  # noqa: F401
+"""The prompt: messages with placeholders like {{?name}}, their defaults, the form of the answer and the tools."""
+from typing import Any
+
+from .base import ABCBaseModel
+from .llm_model_details import LLMModelDetails
+from .message import AssistantMessage, ChatMessage, SystemMessage, UserMessage  # noqa: F401
+from .response_format import ResponseFormatJsonObject, ResponseFormatJsonSchema, ResponseFormatText
+from .template_ref import TemplateRef, TemplateRefByID, TemplateRefByScenarioNameVersion
+from .tools import ChatCompletionTool, FunctionTool
 
 
-class Template(JSONSerializable):
-    def __init__(self, template=None, defaults=None, response_format=None, tools=None, messages=None):
-        self.template = template if template is not None else (messages or [])
-        self.defaults = defaults or {}
-        self.response_format, self.tools = response_format, tools
-
-    def to_dict(self):
-        d = {"template": [ser(m) for m in self.template], "defaults": dict(self.defaults)}
-        if self.response_format is not None:
-            d["response_format"] = ser(self.response_format)
-        if self.tools:
-            d["tools"] = ser(self.tools)
-        return d
+class Template(ABCBaseModel):
+    """tools takes FunctionTool objects, functions with the decorator @function_tool(), or dictionaries with a JSON Schema."""
+    template: list[ChatMessage]
+    defaults: dict[str, Any] | None = None
+    response_format: ResponseFormatText | ResponseFormatJsonObject | ResponseFormatJsonSchema | None = None
+    tools: list[FunctionTool | ChatCompletionTool | dict[str, Any]] | None = None
 
 
-class PromptTemplatingModuleConfig(JSONSerializable):
-    def __init__(self, prompt, model):
-        self.prompt, self.model = prompt, model
+def by_reference(data):
+    """A reference to a saved template goes into the JSON as prompt.template_ref."""
+    if isinstance(data.get("prompt"), (TemplateRefByID, TemplateRefByScenarioNameVersion)):
+        data["prompt"] = TemplateRef(template_ref=data["prompt"])
+    return data
 
-    def to_dict(self):
-        return {"prompt": ser(self.prompt), "model": ser(self.model)}
+
+class PromptTemplatingModuleConfig(ABCBaseModel):
+    """prompt can be missing when all messages come with history=... in run()."""
+    prompt: Template | TemplateRef | None = None
+    model: LLMModelDetails
+
+    def prepare(self, data):
+        return by_reference(data)

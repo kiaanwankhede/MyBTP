@@ -1,27 +1,22 @@
-from .base import JSONSerializable, ser
+"""The filtering module: filters for the prompt (input) and for the answer (output)."""
+from .base import ABCBaseModel
+from .content_filter import (AzureContentSafetyInputFilterConfig, AzureContentSafetyOutputFilterConfig, ContentFilter, FilteringStreamOptions,
+                             GraniteGuardian41FilterConfig, LlamaGuard38bFilterConfig)
 
 
-class InputFiltering(JSONSerializable):
-    def __init__(self, filters):
-        self.filters = filters
-
-    def to_dict(self):
-        return {"filters": [ser(f) for f in self.filters]}
+class InputFiltering(ABCBaseModel):
+    filters: list[AzureContentSafetyInputFilterConfig | LlamaGuard38bFilterConfig | GraniteGuardian41FilterConfig | ContentFilter]
 
 
-class OutputFiltering(InputFiltering):
-    def __init__(self, filters, stream_options=None):
-        super().__init__(filters)
+class OutputFiltering(ABCBaseModel):
+    filters: list[AzureContentSafetyOutputFilterConfig | LlamaGuard38bFilterConfig | GraniteGuardian41FilterConfig | ContentFilter]
+    stream_options: FilteringStreamOptions | None = None
 
 
-class FilteringModuleConfig(JSONSerializable):
-    def __init__(self, input=None, output=None):
-        self.input, self.output = input, output
+class FilteringModuleConfig(ABCBaseModel):
+    input: InputFiltering | None = None
+    output: OutputFiltering | None = None
 
-    def to_dict(self):
-        d = {}
-        if self.input:
-            d["input"] = ser(self.input)
-        if self.output:
-            d["output"] = ser(self.output)
-        return d
+    def check(self):
+        if not self.input and not self.output:
+            raise ValueError("set input, output or both: a filtering module without filters has nothing to do")

@@ -1,37 +1,63 @@
+"""The masking module: SAP Data Privacy Integration replaces personal data before the prompt goes to the model."""
+from enum import Enum
+from typing import Literal
+
 from gen_ai_hub.orchestration.models.sap_data_privacy_integration import MaskingMethod, ProfileEntity  # noqa: F401
-from .base import JSONSerializable, ser
+from .base import ABCBaseModel, Field
 
 
-class DPIStandardEntity(JSONSerializable):
-    def __init__(self, type, replacement_strategy=None):
-        self.type, self.replacement_strategy = type, replacement_strategy
-
-    def to_dict(self):
-        d = {"type": ser(self.type)}
-        if self.replacement_strategy:
-            d["replacement_strategy"] = ser(self.replacement_strategy)
-        return d
+class DataMaskingProviderName(str, Enum):
+    SAP_DATA_PRIVACY_INTEGRATION = "sap_data_privacy_integration"
 
 
-class DPICustomEntity(JSONSerializable):
-    def __init__(self, regex, replacement_strategy=None):
-        self.regex, self.replacement_strategy = regex, replacement_strategy
-
-    def to_dict(self):
-        return {"regex": self.regex, "replacement_strategy": ser(self.replacement_strategy)}
+class MaskFileInputMethod(str, Enum):
+    """What happens to a file in the prompt: masked like the text, or left as it is."""
+    ANONYMIZATION = "anonymization"
+    SKIP = "skip"
 
 
-class MaskingProviderConfig(JSONSerializable):
-    def __init__(self, method, entities, allowlist=None, mask_grounding_input=None, type="sap_data_privacy_integration"):
-        self.method, self.entities, self.allowlist, self.type = method, entities, allowlist or [], type
-
-    def to_dict(self):
-        return {"type": self.type, "method": ser(self.method), "entities": [ser(e) if not hasattr(e, "value") else {"type": e.value} for e in self.entities], "allowlist": self.allowlist}
+class DPIMethodConstant(ABCBaseModel):
+    """Always the same text in place of the value. With pseudonymization a number follows it."""
+    method: Literal["constant"] = "constant"
+    value: str
 
 
-class MaskingModuleConfig(JSONSerializable):
-    def __init__(self, masking_providers=None, providers=None):
-        self.masking_providers = masking_providers or providers or []
+class DPIMethodFabricatedData(ABCBaseModel):
+    """A made-up value of the same kind, for example another name."""
+    method: Literal["fabricated_data"] = "fabricated_data"
 
-    def to_dict(self):
-        return {"masking_providers": [ser(p) for p in self.masking_providers]}
+
+class DPIStandardEntity(ABCBaseModel):
+    """Something that the service knows, for example names or e-mail addresses."""
+    type_: ProfileEntity = Field(alias="type")
+    replacement_strategy: DPIMethodConstant | DPIMethodFabricatedData | None = None
+
+
+class DPICustomEntity(ABCBaseModel):
+    """Something of your own, found with a regular expression."""
+    regex: str
+    replacement_strategy: DPIMethodConstant
+
+
+class MaskGroundingInput(ABCBaseModel):
+    """enabled=True masks the question before the grounding module searches with it."""
+    enabled: bool = False
+
+
+class MaskingProviderConfig(ABCBaseModel):
+    type_: DataMaskingProviderName = Field(DataMaskingProviderName.SAP_DATA_PRIVACY_INTEGRATION, alias="type")
+    method: MaskingMethod
+    entities: list[DPIStandardEntity | DPICustomEntity]
+    allowlist: list[str] | None = None
+    mask_grounding_input: MaskGroundingInput | None = None
+    mask_file_input_method: MaskFileInputMethod | None = None
+
+
+class MaskingModuleConfig(ABCBaseModel):
+    """providers is the name of today, masking_providers the older one. Use one of them."""
+    masking_providers: list[MaskingProviderConfig] | None = None
+    providers: list[MaskingProviderConfig] | None = None
+
+    def check(self):
+        if bool(self.masking_providers) == bool(self.providers):
+            raise ValueError("set exactly one of 'providers' and 'masking_providers'")

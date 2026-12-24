@@ -3,7 +3,7 @@ from enum import Enum
 from .base import JSONSerializable
 
 
-class AzureThreshold(Enum):
+class AzureThreshold(int, Enum):
     ALLOW_SAFE = 0
     ALLOW_SAFE_LOW = 2
     ALLOW_SAFE_LOW_MEDIUM = 4
@@ -21,6 +21,8 @@ class AzureContentFilter(JSONSerializable):
         d = {"hate": v(self.hate), "sexual": v(self.sexual), "self_harm": v(self.self_harm), "violence": v(self.violence)}
         if self.prompt_shield:
             d["prompt_shield"] = True
+        if self.protected_material_code:
+            d["protected_material_code"] = True
         return d
 
     def to_dict(self):

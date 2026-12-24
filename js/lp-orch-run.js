@@ -76,23 +76,36 @@
     'profile-sapids-public', 'profile-sapids-internal', 'profile-phone', 'profile-address', 'profile-university', 'profile-org', 'profile-person', 'profile-location', 'profile-nationality', 'profile-sensitive-data',
     'profile-ethnicity', 'profile-religious-group', 'profile-political-group', 'profile-trade-union', 'profile-pronouns-gender', 'profile-gender', 'profile-sexual-orientation'];
 
-  // returns { text, map: [{ph, value}], hits: {entity: n} }
+  // made-up values for the replacement method fabricated_data: names and words from a list, numbers with other digits
+  const MADE = { 'profile-person': ['Alex Morgan', 'Robin Keller', 'Sam Okafor', 'Kim Larsen', 'Noa Petit', 'Jamie Costa'], 'profile-org': ['Northfield Ltd', 'Bluewater GmbH', 'Oakline Inc', 'Silverton AG'], 'profile-location': ['Lisbon', 'Oslo', 'Toronto', 'Nairobi', 'Vienna'],
+    'profile-university': ['University of Westbridge', 'Harlow University'], 'profile-address': ['12 Maple Street', '480 Cedar Avenue', '7 Hill Road'], 'profile-email': ['contact1@example.org', 'contact2@example.org', 'contact3@example.org', 'contact4@example.org'], 'profile-url': ['https://example.org/a', 'https://example.org/b'] };
+  const madeUp = (k, val, used) => { const l = MADE[k]; if (l) return l.find(x => x !== val && !used.includes(x)) || l[0]; return val.replace(/\d/g, () => Math.floor(Math.random() * 10)).replace(/[A-Z]/g, () => 'ABCDEFGHKLMNPRSTVWXYZ'[Math.floor(Math.random() * 21)]); };
+
+  /* returns { text, map: [{ph, value}], hits: {entity: n} }. cfg.custom: own patterns [{ re, value }]; cfg.how: another replacement for a known
+     entity, { 'profile-person': { method: 'constant', value: 'PERSON_REDACTED' } } or { method: 'fabricated_data' } */
   O.mask = function (text, cfg, state) {
     const st = state || { n: {}, map: [] }; const allow = (cfg.allow || []).filter(Boolean); const hits = {};
-    let out = String(text || '');
+    let out = String(text || ''); const how = cfg.how || {}; const pseudo = cfg.method === 'pseudonymization'; const seen = st.made || (st.made = {});
+    const constants = [...(cfg.custom || []).map(c => c.value), ...Object.values(how).map(x => x.value)].filter(Boolean);
+    const isMasked = v => /MASKED_/.test(v) || constants.some(c => v.includes(c)) || Object.values(seen).includes(v);
+    // the same value has the same placeholder in all messages, and with pseudonymization a number of its own
+    const place = (k, val, base, made) => {
+      const id = `${k}|${val}`;
+      if (made) { const x = seen[id] || (seen[id] = madeUp(k, val, Object.values(seen))); if (pseudo && !st.map.some(m => m.ph === x)) st.map.push({ k, ph: x, value: val }); return x; }
+      if (!pseudo) return base;
+      const known = st.map.find(m => m.value === val && m.k === k); if (known) return known.ph;
+      st.n[k] = (st.n[k] || 0) + 1; const ph = `${base}_${st.n[k]}`; st.map.push({ k, ph, value: val }); return ph;
+    };
+    (cfg.custom || []).forEach(c => { out = out.replace(c.re, val => { if (!val || isMasked(val) || allow.includes(val)) return val; hits.custom = (hits.custom || 0) + 1; return place(c.value, val, c.value); }); });
     MASK_ORDER.filter(k => cfg.types.includes(k)).forEach(k => {
       const e = O.MASK.find(x => x.k === k);
       out = out.replace(e.re, (all, g1) => {
         let val = e.grp ? g1 : all;
-        if (!val || /MASKED_/.test(val) || (e.chk && !e.chk(val)) || allow.some(a => val.includes(a) || a.includes(val))) return all;
+        if (!val || isMasked(val) || (e.chk && !e.chk(val)) || allow.some(a => val.includes(a) || a.includes(val))) return all;
         // a title stays in front of a masked name: "Dr. MASKED_PERSON"
         const tm = k === 'profile-person' && val.match(/^((?:Mr|Ms|Mrs|Dr)\.? )(.+)$/); if (tm) val = tm[2];
         hits[k] = (hits[k] || 0) + 1;
-        let ph = 'MASKED_' + e.ph;
-        if (cfg.method === 'pseudonymization') {
-          const known = st.map.find(m => m.value === val && m.k === k);
-          if (known) ph = known.ph; else { st.n[k] = (st.n[k] || 0) + 1; ph = `${ph}_${st.n[k]}`; st.map.push({ k, ph, value: val }); }
-        }
+        const r = how[k] || {}; const ph = place(k, val, r.value || 'MASKED_' + e.ph, r.method === 'fabricated_data');
         return tm ? tm[1] + ph : e.grp ? all.replace(val, ph) : ph;
       });
     });

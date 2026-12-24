@@ -1,53 +1,60 @@
-from gen_ai_hub.orchestration.models.document_grounding import DataRepositoryType, GroundingType  # noqa: F401
-from .base import JSONSerializable, ser
+"""The grounding module: finds passages in your documents and puts them into a placeholder of the template."""
+from enum import Enum
+
+from .base import ABCBaseModel
 
 
-class GroundingSearchConfig(JSONSerializable):
-    def __init__(self, max_chunk_count=None, max_document_count=None):
-        self.max_chunk_count, self.max_document_count = max_chunk_count, max_document_count
-
-    def to_dict(self):
-        return {k: v for k, v in {"max_chunk_count": self.max_chunk_count, "max_document_count": self.max_document_count}.items() if v is not None}
+class GroundingType(str, Enum):
+    DOCUMENT_GROUNDING_SERVICE = "document_grounding_service"
 
 
-class DocumentGroundingFilter(JSONSerializable):
-    def __init__(self, id=None, data_repository_type="vector", search_config=None, data_repositories=None,
-                 data_repository_metadata=None, document_metadata=None, chunk_metadata=None):
-        self.id, self.data_repository_type, self.search_config, self.data_repositories = id, data_repository_type, search_config, data_repositories
-
-    def to_dict(self):
-        d = {"data_repository_type": ser(self.data_repository_type)}
-        if self.id:
-            d["id"] = self.id
-        if self.search_config:
-            d["search_config"] = ser(self.search_config)
-        if self.data_repositories:
-            d["data_repositories"] = self.data_repositories
-        return d
+class DataRepositoryType(str, Enum):
+    VECTOR = "vector"
+    URL = "help.sap.com"
 
 
-class DocumentGroundingPlaceholders(JSONSerializable):
-    def __init__(self, input, output):
-        self.input, self.output = input, output
+class GroundingSearchConfig(ABCBaseModel):
+    """How many passages (chunks) or documents a search brings back."""
+    max_chunk_count: int | None = None
+    max_document_count: int | None = None
 
-    def to_dict(self):
-        return {"input": self.input, "output": self.output}
-
-
-class DocumentGroundingConfig(JSONSerializable):
-    def __init__(self, placeholders, filters=None, metadata_params=None):
-        self.placeholders, self.filters, self.metadata_params = placeholders, filters or [], metadata_params
-
-    def to_dict(self):
-        d = {"placeholders": ser(self.placeholders), "filters": [ser(f) for f in self.filters]}
-        if self.metadata_params:
-            d["metadata_params"] = self.metadata_params
-        return d
+    def check(self):
+        if self.max_chunk_count is not None and self.max_document_count is not None:
+            raise ValueError("set max_chunk_count or max_document_count, not both")
 
 
-class GroundingModuleConfig(JSONSerializable):
-    def __init__(self, type, config):
-        self.type, self.config = type, config
+class KeyValueListPair(ABCBaseModel):
+    key: str
+    value: list[str] | str
 
-    def to_dict(self):
-        return {"type": ser(self.type), "config": ser(self.config)}
+
+class DocumentMetadataKeyValueListPairs(KeyValueListPair):
+    """select_mode ["ignoreIfKeyAbsent"] also takes documents that do not have the key."""
+    select_mode: list[str] | None = None
+
+
+class DocumentGroundingFilter(ABCBaseModel):
+    id: str | None = None
+    data_repository_type: DataRepositoryType
+    search_config: GroundingSearchConfig | None = None
+    data_repositories: list[str] | None = None
+    data_repository_metadata: list[KeyValueListPair] | None = None
+    document_metadata: list[DocumentMetadataKeyValueListPairs] | None = None
+    chunk_metadata: list[KeyValueListPair] | None = None
+
+
+class DocumentGroundingPlaceholders(ABCBaseModel):
+    """input: the placeholders that make up the question. output: the placeholder that gets the passages."""
+    input: list[str]
+    output: str
+
+
+class DocumentGroundingConfig(ABCBaseModel):
+    filters: list[DocumentGroundingFilter] | None = None
+    placeholders: DocumentGroundingPlaceholders
+    metadata_params: list[str] | None = None
+
+
+class GroundingModuleConfig(ABCBaseModel):
+    type: GroundingType = GroundingType.DOCUMENT_GROUNDING_SERVICE
+    config: DocumentGroundingConfig
