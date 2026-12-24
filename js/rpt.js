@@ -66,7 +66,7 @@
       for (const k of ['name', 'prediction_placeholder']) if (t[k] == null) return bad(at(k), 'Field required', 'missing');
       if (t.task_type != null && !['regression', 'classification'].includes(t.task_type)) return bad(at('task_type'), "Input should be 'classification' or 'regression'", 'literal_error');
       if (t.top_k != null && !(Number.isInteger(t.top_k) && t.top_k > 0)) return bad(at('top_k'), 'Input should be an integer greater than 0', 'greater_than'); }
-    const ex = pc.explanations; if (ex) { if (!lim.explain) return bad(['prediction_config', 'explanations'], `Explanations are not available for ${model}. Use sap-rpt-1.5 or sap-rpt-1.6.`);
+    const ex = pc.explanations; if (ex) { if (!lim.explain) return bad(['prediction_config', 'explanations'], `Explanations are not available for ${model}. Use sap-rpt-1.6 or sap-rpt-1.6-large.`);
       for (const k of ['top_column_scores', 'top_relevant_context_rows']) if (ex[k] != null && !(Number.isInteger(ex[k]) && ex[k] >= 0 && ex[k] <= 20)) return bad(['prediction_config', 'explanations', k], 'Input should be an integer from 0 to 20', 'less_than_equal'); }
     const mode = pc.context_mode; if (mode != null && mode !== 'default') { if (mode !== 'deep') return bad(['prediction_config', 'context_mode'], "Input should be 'default' or 'deep'", 'literal_error'); if (!lim.deep) return bad(['prediction_config', 'context_mode'], `The context mode deep is available only for sap-rpt-1.6-large, not for ${model}`); }
     if (!b.rows && !b.columns) return bad([], "Provide the table as either 'rows' or 'columns'."); if (b.rows && b.columns) return bad([], "Provide either 'rows' or 'columns', not both.");

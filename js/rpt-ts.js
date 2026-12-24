@@ -1,7 +1,7 @@
 /* SAP-RPT-TS (model sap-rpt-ts): forecasts of time series on a foundation-models deployment of executable aicore-sap.
    POST <deployment>/forecast   { horizon, data: [{ target, timestamp, past_covariates, future_covariates }], options }
    Fields, limits and the shapes of the answer follow SAP Help (SAP-RPT-TS) and the API pages of SAP's RPT playground; the path on SAP AI Core
-   is not published there (see docs/GUESSES.md).
+   is not published there (see GUESSES.md).
    The real model is a pretrained transformer. This stand-in is trained on nothing either: for every series it tries a few classic
    forecasts (exponential smoothing, damped trend, theta, straight line; each with and without seasons, also on the logarithm), lets them
    predict the end of the history that they have not seen, and mixes the best ones. Those errors give the width of the distribution.
