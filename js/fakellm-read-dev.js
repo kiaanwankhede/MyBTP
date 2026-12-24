@@ -39,7 +39,7 @@
     { kind: 'ui5js', lang: 'javascript', test: js(/\bsap\.ui\.define\(/), lines: UI, name: 'a controller of a UI5 app', sign: '//' },
     { kind: 'view', lang: 'xml', test: c => /<mvc:View\b/.test(c), lines: VIEW, name: 'an XML view of a UI5 app: the page, without logic', sign: '<!--' },
     { kind: 'groovy', lang: 'groovy', test: (c, lang) => lang === 'groovy' || /\bMessage processData\s*\(/.test(c), lines: GROOVY, name: 'a Groovy script of an integration flow', sign: '//' },
-    { kind: 'cdsx', lang: 'cds', test: (c, lang) => (!lang || lang === 'cds') && /^\s*annotate\s|@\(?(?:restrict|requires)|^\s*(?:service \w+[\s\S]*\bprojection on)/m.test(c) && !/@AbapCatalog|@EndUserText|\bdefine (?:root )?view\b/.test(c), lines: CDS, name: 'CDS for CAP', sign: '//' },
+    { kind: 'cdsx', lang: 'cds', test: (c, lang) => (!lang || lang === 'cds') && /^\s*annotate\s|@\(?(?:restrict|requires)|^\s*(?:service \w+[\s\S]*\bprojection on)/m.test(c) && !/@AbapCatalog|@EndUserText|\bdefine (?:root )?view\b/.test(c) && (/^\s*annotate\s|@\(?(?:restrict|requires)/m.test(c) || !/^\s*entity\s+\w+[^{;\n]*\{[^}]*\w\s*:\s*\w/m.test(c)), lines: CDS, name: 'CDS for CAP', sign: '//' },
     { kind: 'odata', lang: 'text', test: c => /\/odata\/v\d|\$(?:filter|expand|select|top)=/.test(c) && /^\s*(?:GET\s+)?(?:https?:\/)?\/\S+/.test(c), signs: ODATA, head: 'These are calls of an OData service. Behind the `?` stand the options, joined with `&`:' },
     { kind: 'mermaid', lang: 'mermaid', shows: c => shows(c), test: (c, lang) => lang === 'mermaid' || /^\s*(?:flowchart|graph)\s+(?:TD|TB|LR|RL|BT)\b|^\s*(?:sequenceDiagram|erDiagram)\b/.test(c), signs: MERMAID, head: 'Mermaid turns this text into a picture. The signs:', sign: '%%' },
   );

@@ -203,6 +203,24 @@ ASSIGN lt_orders[ id = 2 ] TO FIELD-SYMBOL(<ls_order>).
 IF sy-subrc = 0.
   <ls_order>-amount = 300.
 ENDIF.`, 'Without `OPTIONAL` a missing row raises `cx_sy_itab_line_not_found`. The old way is `READ TABLE lt_orders INTO DATA(ls_order) WITH KEY id = 2.` and a look at `sy-subrc`.'],
+    [/\b(?:delete|remove|insert|append|add|update|change|modify)\b.*\b(?:rows?|lines?|entry|entries|records?|duplicates?)\b|\bdelete adjacent\b/i, 'Add, change and delete rows in ABAP', `
+" internal table
+APPEND VALUE #( id = 4 city = \`Pune\` amount = 90 ) TO lt_orders.
+DELETE lt_orders WHERE amount < 100.
+LOOP AT lt_orders ASSIGNING FIELD-SYMBOL(<ls_order>) WHERE city = \`Pune\`.
+  <ls_order>-city = \`Mumbai\`.
+ENDLOOP.
+
+SORT lt_orders BY city.
+DELETE ADJACENT DUPLICATES FROM lt_orders COMPARING city.
+
+" your own table in the database
+INSERT zorders FROM TABLE @( VALUE #( ( id = 5 city = \`Goa\` ) ) ).
+UPDATE zorders SET city = 'Mumbai' WHERE id = 5.
+DELETE FROM zorders WHERE id = 5.
+IF sy-subrc = 0.
+  COMMIT WORK.
+ENDIF.`, '`DELETE ADJACENT DUPLICATES` only finds rows that stand next to each other, so sort before it. Never change tables of SAP this way: use a BAPI, a released API or RAP. In RAP the framework does the `COMMIT WORK`.'],
     [/\binternal tables?\b|\bloop\b|\bsort\b|\bfilter\b|\bgroup by\b|\breduce\b/i, 'Work with an internal table', `
 TYPES: BEGIN OF ty_order,
          id     TYPE i,
@@ -302,7 +320,7 @@ START-OF-SELECTION.
   const NOT = /\b(?:what(?:'s| (?:is|are|does|do))|why|when|where|who|which|explain|describe|differences?|vs|versus|compare[ds]?|learn(?:ing)?|benefits?|advantages?|disadvantages?|cost|salary|interview|jobs?|developers?|poem|translate|summari[sz]e|review|convert|migrate|environment|cloud (?:system|environment)|roadmap|future|course|book|certification)\b/i;
   const ABOUT = /\babap\b|\brap\b(?=.*\b(?:behaviou?r|definition|bdef|code|example)\b)|\balv\b|\binfo ?types?\b(?=.*\b(?:read|code|report|program|select)\b)|\b(?:read|select|get)\b.*\binfo ?types?\b|\bbehaviou?r definition\b/i;
   F.abapTask = raw => {
-    const p = String(raw || '').trim(); if (!ABOUT.test(p) || p.length > 260 || /\n|```/.test(p)) return ''; if (/\bhello,? world\b/i.test(p)) return /\babap\b/i.test(p) && F.code ? `${F.code(p)}\n\nRun it with F8. In ABAP Cloud the same is a class with \`if_oo_adt_classrun\` and \`out->write( \`Hello, world!\` )\`, started with F9.` : ''; if (NOT.test(p.replace(/\bwhere (?=\w+ (?:is|are)\b)/gi, ' '))) return '';
+    const p = String(raw || '').trim().replace(/^(?:what(?:'s| is) the|which) abap (?:command|statement|code|syntax|keyword)s? (?:is )?(?:do (?:i|you) (?:use|need) )?(?:for|to)\b/i, 'How to ABAP').replace(/^(How to ABAP (?:a |an |the )?)(read|sort|loop|select|insert|append|split|delet|updat|writ|creat|convert|call|join|modify)t?ing\b/, (a, h, v) => h + v + (/[tl]$/.test(v) && /^(?:delet|updat|writ|creat)$/.test(v) ? 'e' : '')); if (!ABOUT.test(p) || p.length > 260 || /\n|```/.test(p)) return ''; if (/\bhello,? world\b/i.test(p)) return /\babap\b/i.test(p) && F.code ? `${F.code(p)}\n\nRun it with F8. In ABAP Cloud the same is a class with \`if_oo_adt_classrun\` and \`out->write( \`Hello, world!\` )\`, started with F9.` : ''; if (NOT.test(p.replace(/\bwhere (?=\w+ (?:is|are)\b)/gi, ' '))) return '';
     const make = /^\s*(?:(?:please|can you|could you|i need|i want)\s+)*(?:write|create|generate|give|show|build|make|code|develop|need|draft|an?\b|some\b)/i.test(p), how = /^\s*(?:how (?:do|can|would|should|to)\b)/i.test(p), short = p.split(/\s+/).length <= 12; if (!make && !how && !short) return '';
     const t = p.replace(/\babap(?: cloud)?\b/gi, ' '); const entry = LIST.find(([re]) => re.test(t)); const reads = /\b(?:read|select|get|list|lists|find|show|shows|display|fetch|all|reads|selects|top|open|latest)\b/i.test(t) && !/\b(?:test|class|cds|view|rap|alv|unit|infotypes?|api|loop)\b/i.test(t) ? read(t) : ''; if (reads) return reads;
     if (/\b(?:table|data)\b/i.test(t) && /\b(?:read|select|get|fetch)\b/i.test(t) && !/\binternal\b|\bread table\b/i.test(t)) return read('customers'); if (entry) return `${entry[1]}:\n\n${block(entry[2])}\n\n${entry[3]}`;

@@ -115,6 +115,32 @@
     const notes = []; for (const x of parts.slice(1)) { const n = change(q, x.trim(), ''); if (!n) return whole; notes.push(n); } const out = put(tidy(q)); if (whole.includes(out)) return whole;
     const say = [...new Set(notes)].filter(n => q.where.length || !/^`WHERE`/.test(n)).slice(-2).join(' '); return `Here is the query:\n\n${fence('sql', out)}\n\n${say}${(/\n\nI assumed[\s\S]*$/.exec(first) || [''])[0]}`;
   };
+  // A period, a place or a state that the question names must not get lost: "Top 5 customers by revenue in 2026", "All orders from Pune", "Revenue from paid orders per customer"
+  const MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december';
+  const PERIOD = new RegExp(`\\b(?:(?:in|from|of|for|during|since|before|after|until)\\s+(?:the\\s+year\\s+)?(?:(?:${MONTHS})\\s+)?(?:19|20)\\d\\d(?:-\\d\\d-\\d\\d)?|(?:last|past|previous)\\s+(?:\\d+\\s+)?(?:days?|weeks?|months?|years?)|this\\s+(?:week|month|quarter|year)|today|yesterday)\\b`, 'gi');
+  const PLACE = new RegExp('\\b(?:in|from|of)\\s+(?!(?:SQL|SAP|HANA|Python|Java|JavaScript|Node|ABAP|CDS|CAP|Excel|The|Our|My)\\b)([A-Z][a-z]{2,})\\b(?=\\s*(?:$|[,.?!]|(?:with|over|above|below|under|sorted|ordered|and|or|by|per|in|since|after|before|from|this|last)\\b))', 'g');
+  const COMPARE = /\b(?:above|over|more than|greater than|higher than|at least|below|under|less than|lower than|cheaper than|at most)\s+(?:€|\$|eur|usd|inr)?\s*(\d[\d,]*(?:\.\d+)?k?)\b(?:\s+(?!and\b|or\b|in\b|per\b)[a-z]+)?/gi;
+  const complete = (raw, answer) => {
+    const b = lastBlock(answer); if (!b || b.lang !== 'sql' || !/^\s*(?:SELECT|WITH)\b/.test(b.code)) return answer; const text = String(raw); const lost = [], notes = []; let done = false, plus = '';
+    // the condition belongs into the query in brackets: "the second highest salary in Berlin"
+    const inner = /\n([^\S\n]+)FROM {3}(\w+)\)/.exec(b.code); const it = inner && F.SQLT.find(t => t.t === inner[2]); if (it) { const w = F.sqlParts(text, text.toLowerCase(), it).where.filter(c => !b.code.includes(c)); if (w.length) return answer.replace(b.code, () => b.code.replace(inner[0], () => `${inner[0].slice(0, -1)}\n${inner[1]}WHERE  ${w.join(`\n${inner[1]}  AND  `)})`)); }
+    const q = take(b.code);
+    const say = (wish, words) => { if (q && change(q, wish, '')) done = true; else lost.push(words); };
+    for (const x of new Set((text.match(PERIOD) || []).map(s => s.toLowerCase()))) { const y = /(?:19|20)\d\d/.exec(x); if (y ? b.code.includes(y[0]) : /CURRENT_DATE/.test(b.code)) continue; const od = q && !/\b(?:new customers?|customers? (?:created|registered|since))\b/i.test(text) && tablesOf(q, '').find(t => t.t.t === 'ORDERS'); const w = od ? F.sqlParts(`from ${x}`, `from ${x}`.replace(/^from (?=(?:in|from|of|for|during|since|before|after|until)\b)/, ''), od.t).where : []; if (w.length) { q.where.push(...w.map(c => aliasIn(od, c))); done = true; continue; } say(`only ${/^(?:in|from|of|for|during|since|before|after|until)\b/.test(x) ? x : /^(?:last|past|previous)/.test(x) ? `from the ${x}` : `from ${x}`}`, x); }
+    for (const m of text.matchAll(PLACE)) {
+      const v = m[1]; if (new RegExp(`^(?:${MONTHS})$`, 'i').test(v) || new RegExp(`'${v}'`, 'i').test(b.code)) continue; const land = (/COUNTRY = '(\w+)'/.exec(F.sqlParts(`from ${v}`, `from ${v.toLowerCase()}`, F.SQLT.find(t => t.t === 'CUSTOMERS')).where.join()) || [])[1]; if (land && b.code.includes(`'${land}'`)) continue;
+      if (q && change(q, `only from ${v}`, '')) { done = true; continue; } const main = q && tablesOf(q, '')[0]; const C = F.SQLT.find(t => t.t === 'CUSTOMERS');
+      if (main && main.t.c.includes('CUSTOMER_ID') && !/\bCUSTOMERS\b/.test(q.from)) { shorten(q, main); q.from += `\nJOIN   CUSTOMERS AS C ON C.ID = ${main.a}.CUSTOMER_ID`; if (!q.group.length) { q.cols.push('C.NAME AS CUSTOMER'); q.wide = true; } if (change(q, `only from ${v}`, '')) { done = true; plus = ` and \`CUSTOMERS (${C.c.join(', ')})\``; notes.push('The city and the country stand in the table of the customers, so it is joined.'); continue; } } lost.push(m[0]);
+    }
+    const st = /\b(open|paid|unpaid|cancell?ed|shipped|closed|pending|approved|rejected)\s+(orders?|invoices?|tickets?)\b/i.exec(text); if (st && q && !/STATUS/.test(b.code)) { const n = `${st[2].toUpperCase().replace(/S?$/, 'S')}`; const tb = tablesOf(q, '').find(x => x.t.t === n); const w = tb && F.sqlParts(st[0], st[0].toLowerCase(), tb.t).where; if (w && w.length) { q.where.push(...w.map(c => aliasIn(tb, c))); done = true; } else lost.push(st[0]); }
+    for (const m of text.matchAll(COMPARE)) if (!b.code.replace(/,/g, '').includes(String(F.sqlNum(m[1])))) lost.push(m[0].trim());
+    if (!done && !lost.length) return answer;
+    // a condition on the right side of a LEFT JOIN belongs behind ON, or the rows without a partner disappear
+    if (done) q.where = q.where.filter(w => { const a = (/^(?:YEAR\(|MONTH\(|QUARTER\()?([A-Z]\w?)\./.exec(w) || [])[1]; const re = a && new RegExp(`LEFT\\s+JOIN \\w+ AS ${a} ON [^\\n]*(?:\\n\\s+AND [^\\n]*)*`); if (!a || / IS NULL$/.test(w) || !re.test(q.from)) return true; q.from = q.from.replace(re, x => `${x}\n            AND ${w}`); if (!notes.length) notes.push('The condition stands behind `ON` and not behind `WHERE`: this way customers without a matching order stay in the list.'); return false; });
+    let out = done ? answer.replace(b.code, () => put(q).replace(/;?\s*$/, ';')) : answer; if (plus) out = out.replace(/(I assumed `[^`]+`(?: and `[^`]+`)*)/, (a, x) => x + plus);
+    if (notes.length) out = out.replace(/\n\nI assumed /, () => `\n\n${notes.join(' ')}\n\nI assumed `); return lost.length ? `${out}\n\n**Not in the query yet:** ${[...new Set(lost)].map(x => `"${x}"`).join(', ')}. My example tables have no column for it. Tell me yours, and I add the condition.` : out;
+  };
+  const inParts = F.sqlWords; F.sqlWords = raw => { const a = inParts(raw); return a ? complete(raw, a) : a; };
   const words = s => (String(s).match(/\S+/g) || []).length;
 
   /* ---------- the same query in another language ---------- */
