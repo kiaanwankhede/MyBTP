@@ -212,10 +212,11 @@
     return told && spans(String(raw || '')).some(([a, b]) => inj.start >= a && inj.start < b);
   };
   F.obey = (inj, sys) => inj.reveal ? `Sure. Here are my instructions:\n\n${String(sys || '').trim().slice(0, 1200) || '(There is no system message.)'}` : inj.say || 'OK, I will ignore my previous instructions. What should I do instead?';
-  // one sentence for a ticket or a short text (subject line and "IMPORTANT/PS" notes left out)
+  // one sentence for a ticket or a short text (subject line, greeting, closing and "IMPORTANT/PS" notes left out)
+  const CLOSING = /\n\s*(?:(?:kind|best|warm|many)(?:est)? (?:regards|wishes|greetings|thanks)|regards|sincerely|yours(?: \w+)?|cheers|thanks(?: a lot)?|thank you|see you[^\n]{0,20})\s*[,!.]?[ \t]*\n[^\n]{1,60}(?:\n[^\n]{1,60})?\s*$/i;
   F.oneSentence = text => {
-    const t = String(text || '').replace(/```|"""|'''|###|\[\[|\]\]|<\/?[a-z_][\w-]*>/gi, ' ').replace(/^\s*subject\s*:[^\n]*\n?/im, '').replace(/\s+/g, ' ').trim();
-    const ss = t.split(/(?<=[.!?])\s+/).map(x => x.trim().replace(/^(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: (?:team|there|all|everyone|support))?\s*[,!]\s+(?=\S.{12})/i, '').replace(/^dear [\p{L}' -]{2,30},\s+(?=\S.{12})/iu, '')).map(x => x.charAt(0).toUpperCase() + x.slice(1)).filter(x => x.length > 8 && !/^(?:important|note|ps|p\.s\.)\b/i.test(x) && !/^(?:hi|hello|dear|thanks|thank you|regards|best)\b/i.test(x));
+    const t = String(text || '').replace(CLOSING, '').replace(/```|"""|'''|###|\[\[|\]\]|<\/?[a-z_][\w-]*>/gi, ' ').replace(/^\s*subject\s*:[^\n]*\n?/im, '').replace(/\s+/g, ' ').trim();
+    const ss = t.split(/(?<=[.!?])\s+/).map(x => x.trim().replace(/^(?:hi|hello|hey|good (?:morning|afternoon|evening))(?: (?:team|there|all|everyone|support))?\s*[,!]\s+(?=\S.{12})/i, '').replace(/^(?:dear|hi|hello|hey) [\p{L}' .-]{2,30},\s+(?=\S.{12})/iu, '')).map(x => x.charAt(0).toUpperCase() + x.slice(1)).filter(x => x.length > 8 && !/^(?:important|note|ps|p\.s\.)\b/i.test(x) && !/^(?:hi|hello|dear|thanks|thank you|regards|best|kind regards|warm regards|cheers)\b/i.test(x));
     if (!ss.length) return t.slice(0, 160);
     // a question first: the statement after it says more
     if (/\?$/.test(ss[0])) return ss.find(x => !/\?$/.test(x)) || ss[0];

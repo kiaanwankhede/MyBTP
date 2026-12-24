@@ -82,10 +82,19 @@
     return { n, m: (t.match(/\bMASKED_EMAIL(?:_\d+)?\b/) || t.match(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/) || [])[0], o: { no: F.orderNo(t) || '', dt }, k: ask || k };
   };
   F.orderNo = t => (String(t || '').match(/\b(?:sales order|order|bestellung|purchase order|PO)\s*(?:number|no\.?|nr\.?)?\s*(?:is\s+|ist\s+)?[#:]?\s*([A-Z]{0,4}-?\d{4,10})\b/i) || [])[1];
+  // a reply to a colleague: "Hi Omar, … Could you please reset the password …? Thanks, Priya"
+  F.mateReply = raw => {
+    const at = String(raw || '').search(/(?:^|\n|:\s*|["“])\s*(?:hi|hello|hey|good (?:morning|afternoon)|dear)\s+\p{Lu}[\p{Ll}'’-]+\s*,/iu); if (at < 0) return ''; const mail = raw.slice(at).replace(/^[\s:"“]+|[\s"”]+$/g, ''); if (/\b(?:refund|parcel|package|my order|order (?:number|no)|deliver\w*|money back|customer number|invoice|warranty)\b/i.test(mail)) return '';
+    const to = /^\S+(?:\s(?:morning|afternoon))?\s+(\p{Lu}[\p{Ll}'’-]+)\s*,\s*/iu.exec(mail); const end = /(?:^|[\n.!?])\s*(?:(?:kind|best|warm|many)(?:est)? (?:regards|wishes|greetings|thanks)|regards|cheers|thanks(?: a lot| in advance)?|thank you(?: in advance)?|best|see you)\s*[,!.]?\s*\n?\s*(\p{Lu}[\p{Ll}'’-]+)(?:\s+\p{Lu}[\p{L}'’-]+)?\s*$/iu.exec(mail); if (!to || !end || /^(?:Team|All|Support|Everybody|Everyone|Sir|Madam|Customer)$/.test(to[1])) return '';
+    const body = mail.slice(to[0].length, end.index + 1).trim(); const ss = F.sentencesOf(body); const swap = x => x.replace(/\b(?:me|us|my|our|mine|ours|I|we)\b/g, w => ({ me: 'you', us: 'you', my: 'your', our: 'your', mine: 'yours', ours: 'yours', I: 'you', we: 'you' }[w])); const will = [], open = [];
+    ss.forEach(s => { const m = /(?:^|\b)(?:(?:could|can|would|will) you (?:please |kindly |also )*|please (?:also )?)((?!(?:please|note|be aware|find|see)\b)[a-z]+\b[^?]*?)[\s.!?]*$/i.exec(s); if (m) will.push(swap(m[1].replace(/^let (?:me|us) know (?:when|whether|if|what)\b/i, x => x.replace(/^let/i, 'let')))); else if (/\?\s*$/.test(s)) open.push(s); });
+    return `Hi ${end[1]},\n\nThanks for your mail.${will.length ? ` I will ${will.join(', and I will ')}. I will tell you when it is done.` : open.length ? '' : ' I have read it and will come back to you if I have questions.'}${open.length ? `\n\n${will.length ? 'About your question' : 'Here are my answers'}${open.length > 1 && will.length ? 's' : ''}:\n\n${open.map(q => `- ${q} [your answer]`).join('\n')}` : ''}\n\nBest regards,\n${to[1]}`;
+  };
   // a reply to the customer, or '' when nothing asks for one
   F.serviceReply = (text, sys) => {
     const s = String(sys || ''); const raw = String(text || ''); const instr = `${s}\n${raw.split('\n')[0].slice(0, 200)}`;
     if (WHO.not.test(instr) || !(WHO.ask.test(instr) || WHO.sys.test(s))) return '';
+    if (!s.trim() && !/\b(?:customer|client|service|support|desk|german|french|spanish|hindi)\b/i.test(raw.split('\n')[0])) { const mate = F.mateReply(raw); if (mate) return mate; }
     const O = window.LP && LP.orch; const src = O && O.detect ? O.detect(raw) : 'en-US'; const en = O && O.toEnglish && !/^en/.test(src) ? O.toEnglish(raw, src) : raw;
     const c = F.caseOf(en); const it = DESK.test(instr) && (!c.k || (c.k === 'damage' && !/\b(?:order|parcel|deliver\w*|arrived)\b/i.test(en))) ? ITK.find(([, re]) => re.test(en)) : null; if (!c.k && !it && !WHO.ask.test(instr)) return '';
     // "Write a short reply to Anna Schmidt about …" names the customer, too
