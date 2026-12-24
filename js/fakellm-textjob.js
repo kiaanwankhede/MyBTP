@@ -42,7 +42,7 @@
   const FREE = /^(?:please )?(?:explain|simplify|summari[sz]e|proofread|improve|summary|sum up|tl;?dr|what (?:should|must|do) i (?:have to |need to )?do(?: now)?|do i (?:have|need) to do (?:anything|something)|what are the next steps|(?:until|till|by) when (?:do|must|should) (?:i|we) (?:have to |need to )?(?:answer|reply|respond|decide)|who (?:does|has to do|must do|should do|is doing) what|do (?:i|we) (?:have to|need to|must) (?:answer|reply|respond))(?: please| in (?:simple|plain|easy) (?:words|language|english|terms))?$/i;
   const jobOf = (ins, colon) => {
     const t = ins.trim(); const own = colon && count(t) < 13 && !/\b(?:for|about|on|of) (?!(?:the|this|my|an?|every|each|all|it|children|beginners|kids|\d+)\b)\S/i.test(t); if (count(t) > 32 || t.length > 220 || !START.test(t) || OTHER.test(t.replace(WITH, ' ').replace(/\b(?:do|must|should) (?:i|we) (?:have to |need to )?answer\b/i, ' ')) || !(REF.test(t) || own || FREE.test(bare(t).replace(/[:?]+$/, '')))) return '';
-    if (/\bjson\b/i.test(t) && /\b(?:keys?|fields?|properties|with|schema|format:)\b/i.test(t.replace(/\bwith (?:the )?(?:key )?facts\b/i, ''))) return ''; const j = JOBS.find(([, re]) => re.test(t)); return j && (!own || REF.test(t) || OWN.test(j[0])) ? j[0] : '';
+    if (/\bjson\b/i.test(t) && /\b(?:keys?|fields?|properties|with|schema|format:)\b/i.test(t.replace(/\bwith (?:the )?(?:key )?facts\b/i, ''))) return ''; if (/\bjson\b/i.test(t) && F.jsonNamed && F.jsonNamed(t).length > 1) return ''; const j = JOBS.find(([, re]) => re.test(t)); return j && (!own || REF.test(t) || OWN.test(j[0])) ? j[0] : '';
   };
   // sentences of everyday language: no code, no table, no log, no query
   const prose = t => {
