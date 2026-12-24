@@ -5,6 +5,7 @@
   const C = { token: null, method: 'GET', path: '/v2/lm/scenarios', rg: 'default', body: '', resp: null, preset: 0 };
   const PRESETS = [
     { l: 'List scenarios', m: 'GET', p: '/v2/lm/scenarios' },
+    { l: 'List the models of the generative AI hub', m: 'GET', p: '/v2/lm/scenarios/foundation-models/models' },
     { l: 'List executables of foundation-models', m: 'GET', p: '/v2/lm/scenarios/foundation-models/executables' },
     { l: 'List configurations', m: 'GET', p: '/v2/lm/configurations' },
     { l: 'Create configuration (gpt-5-mini)', m: 'POST', p: '/v2/lm/configurations', b: { name: 'my-gpt-config', executableId: 'azure-openai', scenarioId: 'foundation-models', parameterBindings: [{ key: 'modelName', value: 'gpt-5-mini' }, { key: 'modelVersion', value: 'latest' }], inputArtifactBindings: [] } },
@@ -14,6 +15,9 @@
     { l: 'Stop a deployment', m: 'PATCH', p: '/v2/lm/deployments/<id>', b: { targetStatus: 'STOPPED' } },
     { l: 'Delete a deployment', m: 'DELETE', p: '/v2/lm/deployments/<id>' },
     { l: 'Chat completion on a foundation-models deployment', m: 'POST', p: '/v2/inference/deployments/<id>/chat/completions?api-version=2024-10-21', b: { messages: [{ role: 'user', content: 'Hello, who are you?' }], max_completion_tokens: 2000 } },
+    { l: 'Claude on AWS Bedrock: invoke', m: 'POST', p: '/v2/inference/deployments/<id>/invoke', b: { anthropic_version: 'bedrock-2023-05-31', max_tokens: 1000, system: 'Answer in one sentence.', messages: [{ role: 'user', content: 'What is SAP AI Core?' }] } },
+    { l: 'Any model on AWS Bedrock: converse', m: 'POST', p: '/v2/inference/deployments/<id>/converse', b: { system: [{ text: 'Answer in one sentence.' }], messages: [{ role: 'user', content: [{ text: 'What is SAP AI Core?' }] }], inferenceConfig: { maxTokens: 1000 } } },
+    { l: 'Gemini: generateContent', m: 'POST', p: '/v2/inference/deployments/<id>/models/gemini-3.5-flash:generateContent', b: { contents: [{ role: 'user', parts: [{ text: 'What is SAP AI Core?' }] }], generationConfig: { maxOutputTokens: 4000 } } },
     { l: 'Orchestration v2 completion', m: 'POST', p: '/v2/inference/deployments/<orchestration id>/v2/completion', b: { config: { modules: { prompt_templating: { prompt: { template: [{ role: 'system', content: 'You are a tour guide.' }, { role: 'user', content: 'Plan {{?days}} days in {{?dest}}' }] }, model: { name: 'anthropic--claude-4.5-haiku', params: { max_tokens: 500 } } } } }, placeholder_values: { days: '3', dest: 'Kyoto' } } },
     { l: 'House price prediction (server-pipeline deployment)', m: 'POST', p: '/v2/inference/deployments/<id>/v2/predict', b: { MedInc: 8.3252, HouseAge: 41, AveRooms: 6.984126984, AveBedrms: 1.023809524, Population: 322, AveOccup: 2.555555556, Latitude: 37.88, Longitude: -122.23 } },
     { l: 'List resource groups', m: 'GET', p: '/v2/admin/resourceGroups' },

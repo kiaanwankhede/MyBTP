@@ -25,8 +25,8 @@
     });
     const R = (model, scope, rg, requested, reason, status, created, reviewer, approved) => ({ id: guid(), model, scope, rg, requested, reason, status, created, modified: created, by: 'alex.admin@example.com', approved: approved || '', reviewer: reviewer || '' });
     a.rateLimits.push(
-      R('nvidia--llama-3.2-nv-embedqa', 'tenant', '', 138, 'Test the rate limit functionality', 'COMPLETED', ago(4, 6, 0, 34), OKC),
-      R('nvidia--llama-3.2-nv-embedqa', 'tenant', '', 138, 'Testing rate limit functionality', 'COMPLETED', ago(7, 10, 0, 18), OKC),
+      R('nvidia--llama-3.2-nv-embedqa-1b', 'tenant', '', 138, 'Test the rate limit functionality', 'COMPLETED', ago(4, 6, 0, 34), OKC),
+      R('nvidia--llama-3.2-nv-embedqa-1b', 'tenant', '', 138, 'Testing rate limit functionality', 'COMPLETED', ago(7, 10, 0, 18), OKC),
       R('gpt-5.4', 'tenant', '', 200, 'Testing rate limit functionality', 'COMPLETED', ago(25, 9, 30, 15), OKC),
       R('gpt-5.4', 'tenant', '', 200, 'Testing rate limit functionality', 'COMPLETED', ago(28, 20, 45, 14), OKC),
       R('gpt-5-mini', 'rg', 'grounding', 600, 'Class of 40 learners runs the grounding exercises at the same time', 'COMPLETED', ago(3, 11, 12, 5), OKC),

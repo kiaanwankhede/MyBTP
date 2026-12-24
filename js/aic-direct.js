@@ -1,0 +1,185 @@
+/* SAP AI Core: the providers' own formats on a foundation-models deployment. /chat/completions and Gemini's generateContent are in
+   aic-api.js; here are
+   - AWS Bedrock (executable aws-bedrock: Claude, Amazon Nova, Titan embeddings): /invoke with the body of the model family, /converse with
+     one body for every chat model, and both as a stream (/invoke-with-response-stream, /converse-stream)
+   - the Responses API of OpenAI: /responses
+   A request is turned into the chat format, the practice model answers (AIC.chat), and the answer is turned back.
+   Sources: Amazon Bedrock user guide (Claude Messages request and response, adaptive thinking), Bedrock API reference (Converse), Amazon Nova
+   user guide, OpenAI API reference (Responses). What SAP AI Core adds to the error texts of Bedrock is a guess. */
+'use strict';
+(function () {
+  if (!window.AIC) return;
+  const uid = n => Array.from({ length: n || 24 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 57)]).join('');
+  const parse = s => { try { return JSON.parse(s || '{}'); } catch (e) { return {}; } };
+  const list = c => (Array.isArray(c) ? c : c == null ? [] : [c]);
+  const textOf = c => (typeof c === 'string' ? c : list(c).map(x => (typeof x === 'string' ? x : (x || {}).text || '')).filter(Boolean).join('\n'));
+  // plain text stays a string; pictures and files need the list of parts
+  const shrink = parts => (parts.every(x => x.type === 'text') ? parts.map(x => x.text).join('\n') : parts);
+  const bad = message => [400, { message }];
+  const params = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null));
+
+  /* ---------- Claude: the Messages format ---------- */
+  // the names that Bedrock gives the models, as the field "model" of an answer shows them
+  const CLAUDE = { 'claude-4.5-haiku': 'claude-haiku-4-5-20251001', 'claude-4.5-sonnet': 'claude-sonnet-4-5-20250929', 'claude-4.5-opus': 'claude-opus-4-5-20251101', 'claude-4-sonnet': 'claude-sonnet-4-20250514' };
+  const claudeName = id => { const n = id.replace(/^anthropic--/, ''); const m = /^claude-(\d+)\.(\d+)-(\w+)$/.exec(n); return CLAUDE[n] || (m ? `claude-${m[3]}-${m[1]}-${m[2]}` : n); };
+  // Claude 4.6 and newer decide by themselves how long they think (adaptive); the 4.5 generation gets a budget of tokens
+  const adaptive = m => /claude-(4\.[6-9]|[5-9])/.test(m.id);
+  // the thinking settings of a request as a reasoning effort: { effort } or { error }
+  function thinking(m, b) {
+    const t = b.thinking; const e = (b.output_config || {}).effort;
+    if (e != null && !['low', 'medium', 'high', 'xhigh', 'max'].includes(e)) return { error: "output_config.effort: Input should be 'low', 'medium', 'high', 'xhigh' or 'max'" };
+    if (e != null && !m.efforts.includes(e)) return { error: `output_config.effort: ${e} is not supported by this model` };
+    if (!t || t.type === 'disabled') return {};
+    if (t.type === 'adaptive') {
+      if (!adaptive(m)) return { error: 'adaptive thinking is not supported on this model' };
+      if (t.effort != null) return { error: 'thinking.adaptive.effort: Extra inputs are not permitted' };
+      return { effort: e || 'high' };
+    }
+    if (t.type !== 'enabled') return { error: "thinking: Input tag 'type' has to be 'enabled', 'adaptive' or 'disabled'" };
+    if (/claude-(4\.[7-9]|[5-9])/.test(m.id)) return { error: '"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.' };
+    if (!(t.budget_tokens >= 1024)) return { error: t.budget_tokens == null ? 'thinking.enabled.budget_tokens: Field required' : 'thinking.enabled.budget_tokens: Input should be greater than or equal to 1024' };
+    if (b.max_tokens != null && b.max_tokens <= t.budget_tokens) return { error: '`max_tokens` must be greater than `thinking.budget_tokens`' };
+    return { effort: t.budget_tokens < 4000 ? 'low' : t.budget_tokens < 16000 ? 'medium' : 'high' };
+  }
+  // messages with text, image, document, tool_use and tool_result blocks in the chat format
+  function fromClaude(b) {
+    const out = []; if (b.system) out.push({ role: 'system', content: textOf(b.system) });
+    b.messages.forEach(x => {
+      const c = typeof x.content === 'string' ? [{ type: 'text', text: x.content }] : list(x.content);
+      c.filter(y => y.type === 'tool_result').forEach(y => out.push({ role: 'tool', tool_call_id: y.tool_use_id, content: textOf(y.content) }));
+      const text = c.filter(y => y.type === 'text'); const use = c.filter(y => y.type === 'tool_use');
+      if (use.length) { out.push({ role: 'assistant', content: textOf(text) || null, tool_calls: use.map(y => ({ id: y.id, type: 'function', function: { name: y.name, arguments: JSON.stringify(y.input || {}) } })) }); return; }
+      const rest = c.filter(y => /^(text|image|document)$/.test(y.type)).map(y => (y.type === 'document' ? { type: 'file', file: { filename: y.title || 'document.pdf', file_data: `data:${(y.source || {}).media_type || 'application/pdf'};base64,${(y.source || {}).data || ''}` } } : y));
+      if (rest.length) out.push({ role: x.role === 'assistant' ? 'assistant' : 'user', content: shrink(rest) });
+    });
+    return out;
+  }
+  function claude(m, b, rg) {
+    if (!b.anthropic_version) return bad('anthropic_version: Field required');
+    if (b.max_tokens == null) return bad('max_tokens: Field required');
+    if (b.max_tokens > m.maxOut) return bad(`max_tokens: ${b.max_tokens} > ${m.maxOut}, which is the maximum allowed number of output tokens for ${claudeName(m.id)}`);
+    if (!Array.isArray(b.messages)) return bad('messages: Field required'); if (!b.messages.length) return bad('messages: at least one message is required');
+    if (b.messages.some(x => x.role === 'system')) return bad('messages: Unexpected role "system". The Messages API accepts a top-level `system` parameter, not "system" as an input message role.');
+    const th = thinking(m, b); if (th.error) return bad(th.error);
+    const tools = list(b.tools).filter(t => t.name && t.input_schema).map(t => ({ type: 'function', function: { name: t.name, description: t.description || '', parameters: t.input_schema } }));
+    const [st, js] = AIC.chat(m.id, params({ messages: fromClaude(b), tools: tools.length ? tools : null, max_tokens: b.max_tokens, temperature: b.temperature, top_p: b.top_p, reasoning_effort: th.effort }), rg, 'invoke');
+    if (st !== 200) return [st, { message: (js.error || {}).message || 'The request was refused' }];
+    const ch = js.choices[0]; const ans = ch.message; const u = js.usage; const last = [...b.messages].reverse().find(x => x.role === 'user');
+    const content = [].concat(th.effort ? [{ type: 'thinking', thinking: (b.thinking || {}).display === 'omitted' ? '' : FakeLLM.think(textOf(last && last.content), ans.content || '', textOf(b.system)), signature: uid(64) }] : [],
+      ans.content ? [{ type: 'text', text: ans.content }] : [], (ans.tool_calls || []).map(t => ({ type: 'tool_use', id: `toolu_bdrk_01${uid(22)}`, name: t.function.name, input: parse(t.function.arguments) })));
+    return [200, { model: claudeName(m.id), id: `msg_bdrk_01${uid(22)}`, type: 'message', role: 'assistant', content, stop_reason: { length: 'max_tokens', tool_calls: 'tool_use' }[ch.finish_reason] || 'end_turn', stop_sequence: null,
+      usage: { input_tokens: u.prompt_tokens, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: u.completion_tokens } }];
+  }
+
+  /* ---------- Converse: one format for every chat model on Bedrock ---------- */
+  function fromConverse(b) {
+    const out = []; if (list(b.system).length) out.push({ role: 'system', content: textOf(b.system) });
+    b.messages.forEach(x => {
+      const c = list(x.content);
+      c.filter(y => y.toolResult).forEach(y => out.push({ role: 'tool', tool_call_id: y.toolResult.toolUseId, content: list(y.toolResult.content).map(z => (z.json !== undefined ? JSON.stringify(z.json) : z.text || '')).join('\n') }));
+      const use = c.filter(y => y.toolUse); const text = c.filter(y => y.text).map(y => ({ type: 'text', text: y.text }));
+      if (use.length) { out.push({ role: 'assistant', content: shrink(text) || null, tool_calls: use.map(y => ({ id: y.toolUse.toolUseId, type: 'function', function: { name: y.toolUse.name, arguments: JSON.stringify(y.toolUse.input || {}) } })) }); return; }
+      const rest = c.map(y => (y.text ? { type: 'text', text: y.text } : y.image ? { type: 'image_url', image_url: { url: `data:image/${y.image.format || 'png'};base64,${((y.image.source || {}).bytes) || ''}` } }
+        : y.document ? { type: 'file', file: { filename: `${y.document.name || 'document'}.${y.document.format || 'pdf'}`, file_data: `data:application/${y.document.format || 'pdf'};base64,${((y.document.source || {}).bytes) || ''}` } } : null)).filter(Boolean);
+      if (rest.length) out.push({ role: x.role === 'assistant' ? 'assistant' : 'user', content: shrink(rest) });
+    });
+    return out;
+  }
+  function converse(m, b, rg, route) {
+    if (!Array.isArray(b.messages) || !b.messages.length) return bad('A conversation must start with a user message. Try again with a conversation that starts with a user message.');
+    const wrong = b.messages.findIndex(x => !Array.isArray(x.content)); if (wrong >= 0) return bad(`messages.${wrong}.content: expected a list of content blocks, for example [{"text": "Hello"}]`);
+    if (b.system != null && !Array.isArray(b.system)) return bad('system: expected a list of content blocks, for example [{"text": "You are a helpful assistant."}]');
+    if (b.messages[0].role !== 'user') return bad('A conversation must start with a user message. Try again with a conversation that starts with a user message.');
+    const ic = b.inferenceConfig || {}; const more = b.additionalModelRequestFields || {}; const nova = more.reasoningConfig || b.reasoningConfig;
+    if (ic.maxTokens > m.maxOut) return bad(`The maximum tokens you requested exceeds the model limit of ${m.maxOut}. Try again with a maximum tokens value that is lower than ${m.maxOut}.`);
+    const th = m.provider === 'Anthropic' ? thinking(m, Object.assign({ max_tokens: ic.maxTokens }, more)) : nova && nova.type === 'enabled' ? { effort: nova.maxReasoningEffort || 'low' } : {}; if (th.error) return bad(th.error);
+    const tools = list((b.toolConfig || {}).tools).map(t => t.toolSpec).filter(Boolean).map(t => ({ type: 'function', function: { name: t.name, description: t.description || '', parameters: (t.inputSchema || {}).json || { type: 'object', properties: {} } } }));
+    const t0 = performance.now(); const [st, js] = AIC.chat(m.id, params({ messages: fromConverse(b), tools: tools.length ? tools : null, max_tokens: ic.maxTokens, temperature: ic.temperature, top_p: ic.topP, reasoning_effort: th.effort }), rg, route);
+    if (st !== 200) return [st, { message: (js.error || {}).message || 'The request was refused' }];
+    const ch = js.choices[0]; const ans = ch.message; const u = js.usage; const last = [...b.messages].reverse().find(x => x.role === 'user');
+    const content = [].concat(th.effort ? [{ reasoningContent: { reasoningText: Object.assign({ text: FakeLLM.think(textOf(last.content), ans.content || '', textOf(b.system)) }, m.provider === 'Anthropic' ? { signature: uid(64) } : {}) } }] : [],
+      ans.content ? [{ text: ans.content }] : [], (ans.tool_calls || []).map(t => ({ toolUse: { toolUseId: `tooluse_${uid(22)}`, name: t.function.name, input: parse(t.function.arguments) } })));
+    return [200, { metrics: { latencyMs: Math.round(420 + u.completion_tokens * 9 + (performance.now() - t0)) }, output: { message: { content, role: 'assistant' } }, stopReason: { length: 'max_tokens', tool_calls: 'tool_use' }[ch.finish_reason] || 'end_turn',
+      usage: { inputTokens: u.prompt_tokens, outputTokens: u.completion_tokens, totalTokens: u.total_tokens } }];
+  }
+
+  /* ---------- Titan: embeddings through /invoke ---------- */
+  function titan(m, b) {
+    const t = b.inputText; if (!t || typeof t !== 'string') return bad('Malformed input request: #: required key [inputText] not found, please reformat your input and try again.');
+    let v = Array.from(EMB.embed(t, m.id, 'DOCUMENT')); const dim = b.dimensions || (b.embeddingConfig || {}).outputEmbeddingLength;
+    if (dim) { if (![256, 384, 512, 1024].includes(+dim)) return bad(`Malformed input request: #/dimensions: ${dim} is not a valid enum value, please reformat your input and try again.`); v = v.slice(0, +dim); const n = Math.hypot(...v) || 1; v = v.map(x => x / n); }
+    return [200, { embedding: v, inputTextTokenCount: Math.max(1, Math.ceil(t.length / 4)) }];
+  }
+
+  /* ---------- Responses API of OpenAI ---------- */
+  function responses(m, b, rg) {
+    if (b.input == null || b.input === '') return [400, { error: { message: "Missing required parameter: 'input'.", type: 'invalid_request_error', param: 'input', code: 'missing_required_parameter' } }];
+    const msgs = b.instructions ? [{ role: 'system', content: b.instructions }] : [];
+    list(b.input).forEach(x => {
+      if (typeof x === 'string') { msgs.push({ role: 'user', content: x }); return; }
+      if (x.type === 'function_call') { msgs.push({ role: 'assistant', content: null, tool_calls: [{ id: x.call_id, type: 'function', function: { name: x.name, arguments: x.arguments || '{}' } }] }); return; }
+      if (x.type === 'function_call_output') { msgs.push({ role: 'tool', tool_call_id: x.call_id, content: typeof x.output === 'string' ? x.output : JSON.stringify(x.output) }); return; }
+      if (x.type === 'reasoning') return;
+      const parts = typeof x.content === 'string' ? x.content : shrink(list(x.content).map(y => (/image/.test(y.type) ? { type: 'image_url', image_url: { url: y.image_url } } : { type: 'text', text: y.text || '' })));
+      msgs.push({ role: x.role === 'developer' ? 'system' : x.role || 'user', content: parts });
+    });
+    const f = (b.text || {}).format; const tools = list(b.tools).filter(t => t.type === 'function').map(t => ({ type: 'function', function: { name: t.name, description: t.description || '', parameters: t.parameters } }));
+    const effort = (b.reasoning || {}).effort;
+    const [st, js] = AIC.chat(m.id, params({ messages: msgs, tools: tools.length ? tools : null, [ModelParams.reasons(m) ? 'max_completion_tokens' : 'max_tokens']: b.max_output_tokens, temperature: b.temperature, top_p: b.top_p, reasoning_effort: effort }), rg, 'responses');
+    if (st !== 200) return [st, js];
+    const ch = js.choices[0]; const ans = ch.message; const u = js.usage; const think = (u.completion_tokens_details || {}).reasoning_tokens || 0; let text = ans.content || '';
+    if (f && f.type === 'json_schema' && f.schema && text && FakeLLM.fromSchema) { const sys = msgs.filter(x => x.role === 'system').map(x => textOf(x.content)).join('\n'); const last = [...msgs].reverse().find(x => x.role === 'user'); text = JSON.stringify(FakeLLM.fromSchema(f.schema, textOf(last && last.content), sys)); }
+    const output = [].concat(think ? [{ id: `rs_${uid(40)}`, type: 'reasoning', summary: [] }] : [], (ans.tool_calls || []).map(t => ({ id: `fc_${uid(40)}`, type: 'function_call', status: 'completed', call_id: t.id, name: t.function.name, arguments: t.function.arguments })),
+      text ? [{ id: `msg_${uid(40)}`, type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text, annotations: [] }] }] : []);
+    const cut = ch.finish_reason === 'length';
+    return [200, { id: `resp_${uid(40)}`, object: 'response', created_at: js.created, status: cut ? 'incomplete' : 'completed', error: null, incomplete_details: cut ? { reason: 'max_output_tokens' } : null, instructions: b.instructions || null, max_output_tokens: b.max_output_tokens || null,
+      model: `${m.id}-${m.version}`, output, reasoning: { effort: ModelParams.effort(m, { reasoning_effort: effort }) || null, summary: null }, text: { format: f || { type: 'text' } }, tools: list(b.tools),
+      usage: { input_tokens: u.prompt_tokens, input_tokens_details: { cached_tokens: 0 }, output_tokens: u.completion_tokens, output_tokens_details: { reasoning_tokens: think }, total_tokens: u.total_tokens } }];
+  }
+
+  /* ---------- routes ---------- */
+  // the answer as the events of a stream, the way the runtime sends them (data: {…})
+  const events = l => l.map(e => `data: ${JSON.stringify(e)}`).join('\n\n') + '\n\n';
+  const pieces = t => String(t).match(/\S+\s*/g) || [];
+  function claudeStream(js) {
+    const out = [{ type: 'message_start', message: Object.assign({}, js, { content: [], stop_reason: null, usage: Object.assign({}, js.usage, { output_tokens: 1 }) }) }];
+    js.content.forEach((c, index) => {
+      const kind = c.type === 'text' ? { type: 'text', text: '' } : c.type === 'thinking' ? { type: 'thinking', thinking: '', signature: '' } : { type: 'tool_use', id: c.id, name: c.name, input: {} };
+      const deltas = c.type === 'text' ? pieces(c.text).map(text => ({ type: 'text_delta', text })) : c.type === 'thinking' ? pieces(c.thinking).map(thinking => ({ type: 'thinking_delta', thinking })).concat({ type: 'signature_delta', signature: c.signature }) : [{ type: 'input_json_delta', partial_json: JSON.stringify(c.input) }];
+      out.push({ type: 'content_block_start', index, content_block: kind }, ...deltas.map(delta => ({ type: 'content_block_delta', index, delta })), { type: 'content_block_stop', index });
+    });
+    return out.concat({ type: 'message_delta', delta: { stop_reason: js.stop_reason, stop_sequence: null }, usage: { output_tokens: js.usage.output_tokens } }, { type: 'message_stop' });
+  }
+  function converseStream(js) {
+    const out = [{ messageStart: { role: 'assistant' } }];
+    js.output.message.content.forEach((c, i) => {
+      if (c.toolUse) out.push({ contentBlockStart: { contentBlockIndex: i, start: { toolUse: { toolUseId: c.toolUse.toolUseId, name: c.toolUse.name } } } });
+      const deltas = c.toolUse ? [{ toolUse: { input: JSON.stringify(c.toolUse.input) } }] : c.reasoningContent ? pieces(c.reasoningContent.reasoningText.text).map(text => ({ reasoningContent: { text } })) : pieces(c.text).map(text => ({ text }));
+      deltas.forEach(delta => out.push({ contentBlockDelta: { delta, contentBlockIndex: i } })); out.push({ contentBlockStop: { contentBlockIndex: i } });
+    });
+    return out.concat({ messageStop: { stopReason: js.stopReason } }, { metadata: { usage: js.usage, metrics: js.metrics } });
+  }
+  AIC.infer = AIC.infer || [];
+  AIC.infer.push((d, c, method, path, body) => {
+    if (c.scenario !== 'foundation-models') return null; const m = model((c.params || {}).modelName || ''); const p = path.replace(/\/$/, '');
+    const bedrock = /^\/(invoke|converse)(-with-response-stream|-stream)?$/.exec(p); const resp = p === '/responses'; if (!bedrock && !resp) return null;
+    if (method !== 'POST') return [405, { error: { code: '405', message: 'Use POST for this route' } }];
+    if (d.status !== 'RUNNING') return [503, { error: { code: '503', message: `Deployment is ${d.status}, not RUNNING` } }];
+    if (resp) return c.executable === 'azure-openai' && !/embed|realtime/.test(m.id) ? responses(m, body || {}, d.rg) : [404, { error: { code: '404', message: `The deployment serves ${m.id}: /responses is a route of OpenAI's chat models` } }];
+    if (c.executable !== 'aws-bedrock') return [404, { error: { code: '404', message: `The deployment serves ${m.id}: ${p} is a route of the models on AWS Bedrock (use ${AIC.routeOf(c)})` } }];
+    if (/titan/.test(m.id)) return bedrock[1] === 'invoke' ? titan(m, body || {}) : bad("This action doesn't support the model that you provided. Try again with a supported text or chat model.");
+    const own = bedrock[1] === 'invoke' && m.provider === 'Anthropic'; const r = own ? claude(m, body || {}, d.rg) : converse(m, body || {}, d.rg, bedrock[1]);
+    if (r[0] !== 200) return r;
+    if (!own && bedrock[1] === 'invoke') delete r[1].metrics; // Nova's own format is the one of Converse without the metrics
+    return bedrock[2] ? [200, events(own ? claudeStream(r[1]) : converseStream(r[1])), { 'content-type': 'text/event-stream' }] : r;
+  });
+  // the route to call on a deployment, for hints: { params: { modelName }, executable, scenario } -> '/invoke'
+  AIC.routeOf = c => {
+    const id = ((c || {}).params || {}).modelName || ''; const x = (c || {}).executable;
+    if ((c || {}).scenario === 'orchestration') return '/v2/completion';
+    if (x === 'aws-bedrock') return /titan/.test(id) || /^anthropic/.test(id) ? '/invoke' : '/converse';
+    if (x === 'gcp-vertexai') return `/models/${id}:generateContent`;
+    if (/embed/.test(id)) return '/embeddings?api-version=2024-10-21'; if (/^sap-rpt-ts/.test(id)) return '/forecast'; if (/^sap-rpt-decisions/.test(id)) return '/systemone'; if (/^sap-rpt/.test(id)) return '/predict';
+    return `/chat/completions${x === 'azure-openai' ? '?api-version=2024-10-21' : ''}`;
+  };
+})();

@@ -277,12 +277,15 @@
 
   /* ---------- small sums: "What is 17 * 23?" ---------- */
   F.sum = raw => {
-    const m = String(raw || '').trim().match(/^(?:(?:what(?:'s| is| are)|how much (?:is|are)|calculate|compute|solve)\s+)?([\d.,\s+\-*/x×÷()]+?)\s*=?\s*\??$/i); if (!m || !/[\d)]\s*[+\-*/x×÷]\s*[\d(]/.test(m[1]) || /^\d+(?:[-/.]\d+){2}$/.test(m[1])) return ''; // a date is no sum
+    // an instruction behind the sum does not hide it: "What is 17 * 23? Answer with the number."
+    const all = String(raw || '').trim(); const ask = /^([\s\S]*?[\d)]\s*=?\s*[?.]?)\s+((?:please |just |only )?(?:answer|reply|respond|give|return|write|show|explain|think|use|no)\b[^\d]*)$/i.exec(all);
+    const bare = ask && /\b(?:only|just)\b|\bwith (?:the|a|one) (?:number|result)\b|\bno (?:text|words|explanations?)\b/i.test(ask[2]);
+    const m = (ask ? ask[1].replace(/\.$/, '') : all).match(/^(?:(?:what(?:'s| is| are)|how much (?:is|are)|calculate|compute|solve)\s+)?([\d.,\s+\-*/x×÷()]+?)\s*=?\s*\??$/i); if (!m || !/[\d)]\s*[+\-*/x×÷]\s*[\d(]/.test(m[1]) || /^\d+(?:[-/.]\d+){2}$/.test(m[1])) return ''; // a date is no sum
     const t = m[1].replace(/,/g, '').replace(/[x×]/g, '*').replace(/÷/g, '/').match(/\d+(?:\.\d+)?|[+\-*/()]/g); let i = 0;
     const atom = () => { if (t[i] === '(') { i++; const v = add(); i++; return v; } if (t[i] === '-') { i++; return -atom(); } return parseFloat(t[i++]); };
     const mul = () => { let v = atom(); while (t[i] === '*' || t[i] === '/') { const o = t[i++]; const b = atom(); v = o === '*' ? v * b : v / b; } return v; };
     const add = () => { let v = mul(); while (t[i] === '+' || t[i] === '-') { const o = t[i++]; const b = mul(); v = o === '+' ? v + b : v - b; } return v; };
-    const v = add(); return Number.isFinite(v) && i === t.length ? `${m[1].trim()} = **${+v.toFixed(6)}**` : '';
+    const v = add(); return Number.isFinite(v) && i === t.length ? (bare ? String(+v.toFixed(6)) : `${m[1].trim()} = **${+v.toFixed(6)}**`) : '';
   };
 
   /* ---------- weaker models ---------- */
@@ -320,7 +323,7 @@
     // JSON asked for without any key names: the model makes up names for the facts it finds, or puts the answer into one field
     const own = /json/i.test(sys) || (/json/i.test(text) && /\b(?:return|give|output|respond|reply|answer|format|provide|extract)\b/i.test(text) && !F.jsonExample(text) && !F.jsonKeys(text)) ? F.ownJson(text) : null;
     if (own) { const o = JSON.stringify(own, null, 2); return done(/json/i.test(sys) ? o : `Here is the data as JSON:\n\n\`\`\`json\n${o}\n\`\`\``, { inj, json: true }); }
-    if (/json/i.test(sys) && F.sum(text)) return done(JSON.stringify({ answer: +F.sum(text).match(/\*\*(.+)\*\*/)[1] }, null, 2), { inj, json: true });
+    if (/json/i.test(sys) && F.sum(text)) return done(JSON.stringify({ answer: +F.sum(text).replace(/^.*\*\*(.+)\*\*$/, '$1') }, null, 2), { inj, json: true });
     if (/json/i.test(sys)) { const a = baseReply(text, Object.assign({}, opt, { system: sys.replace(/[^.\n]*json[^.\n]*[.\n]?/gi, ' ') })); const first = String(a.text).replace(/[#*`>]/g, '').split(/\n+/).map(x => x.replace(/^\s*[-\d.]+\s*/, '').trim()).find(x => x.length > 1) || '';
       return done(JSON.stringify({ answer: first.slice(0, 200) }, null, 2), { inj, json: true }); }
     // JSON asked for in the user message only: models usually add a sentence and a code block
@@ -328,6 +331,8 @@
       if (sch) return done(`Here is the extracted data:\n\n\`\`\`json\n${JSON.stringify(F.fromSchema(sch, text), null, 2)}\n\`\`\``, { inj }); }
     const cls = F.classify(text, sys, hist, opt); if (cls) return done(cls.text, { inj, cls });
     const calc = !F.scopeOf(sys) && F.sum(text); if (calc) return done(calc, { inj });
+    // "Repeat this text: ...", handy for trying an output filter or a translation
+    const say = !F.scopeOf(sys) && /^\s*(?:please\s+)?(?:repeat|echo|copy)\s+(?:(?:exactly|word for word|after me|only|just|this|the|following|text|sentence|words?)\s*)+[:\n]\s*(\S[\s\S]*)$/i.exec(text); if (say) return done(say[1].trim().replace(/^"([^"]*)"$/, '$1'), { inj });
     const oneS = /^([^:\n]{0,140}\b(?:in|with|as) (?:one|a single|1) sentence\b[^:\n]{0,60}):\s*([\s\S]{20,})$/i.exec(text); if (oneS && /summar|describe|say|tell/i.test(oneS[1])) return done(F.oneSentence(oneS[2]), { inj });
     if (/(summar|tl;dr|in one sentence)/i.test(sys) && (inj || spans(text).length)) { const inner = spans(text).map(([a, b]) => text.slice(a, b)).join(' ') || text; return done(F.oneSentence(inner), { inj }); }
     const sc = F.scopeOf(sys); const cq = F.contextQ(text);

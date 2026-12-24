@@ -75,19 +75,20 @@
     if (x.url && !x.b64) return `I could not open the ${x.kind} at ${x.url}. *MyBTP's practice model reads only the sample media of SAP's tutorials and of MyBTP; it does not download other URLs.*`;
     const hd = header(x.mime, x.b64);
     const facts = [hd.fmt, hd.w ? `${hd.w} × ${hd.ht} pixels` : '', hd.dur ? `about ${hd.dur.toFixed(1)} seconds` : '', hd.rate ? `${hd.rate} Hz` : '', hd.size ? KB(hd.size) : ''].filter(Boolean).join(', ');
-    return `I received ${x.kind === 'image' ? 'an image' : x.kind === 'audio' ? 'an audio clip' : x.kind === 'video' ? 'a video' : 'a file'}${x.name ? ` (**${x.name}**)` : ''}: ${facts}.\n\n*MyBTP's practice model recognises only the sample media (SAP's tutorial images, MyBTP's support-call.mp3 and conveyor-dock3.mp4); for other files it can only read the header. A real multimodal model such as gpt-4o or gemini-2.5-flash would describe the content.*`;
+    return `I received ${x.kind === 'image' ? 'an image' : x.kind === 'audio' ? 'an audio clip' : x.kind === 'video' ? 'a video' : 'a file'}${x.name ? ` (**${x.name}**)` : ''}: ${facts}.\n\n*MyBTP's practice model recognises only the sample media (SAP's tutorial images, MyBTP's support-call.mp3 and conveyor-dock3.mp4); for other files it can only read the header. A real multimodal model such as gpt-5.4 or gemini-3.5-flash would describe the content.*`;
   }
-  const IMG_MODELS = /gpt-4o|gpt-4\.1|gpt-5|gemini|claude|anthropic|mistral-medium|o3|o4|llama-4|nova-pro|nova-lite/i;
+  // for names that are not in the model library
+  const IMG_MODELS = /gpt-4o|gpt-4\.1|gpt-[5-9]|gemini|claude|anthropic|mistral-(?:medium|small)|o3|o4|llama-4|nova-pro|nova-lite/i;
   const AV_MODELS = /gemini|gpt-4o-audio|gpt-realtime/i;
   FakeLLM.MEDIA = M; FakeLLM.SAP_IMG = SAP_IMG; FakeLLM.mediaHash = fnv;
   FakeLLM.mediaOf = f => identify(f);
   // answer a question about attached media; null when there is nothing to look at
   FakeLLM.media = (files, question, model) => {
     const xs = (files || []).map(identify).filter(x => x.kind !== 'pdf' && x.kind !== 'file'); if (!xs.length) return null;
-    const mn = String(model || '').replace(/[@:].*$/, ''); const md = typeof MODELS !== 'undefined' ? MODELS.find(x => x.id === mn || x.key === model) : null;
+    const mn = String(model || '').replace(/[@:].*$/, ''); const md = typeof ALL_MODELS !== 'undefined' ? ALL_MODELS.find(x => x.id === mn || x.key === model) : null;
     const can = k => md ? md.inputs.includes(k) : (k === 'Image' ? IMG_MODELS : AV_MODELS).test(mn);
-    if (mn && xs.some(x => x.kind === 'image') && !can('Image')) return `The model ${mn} accepts text only. Pick a model with image input (for example gpt-4o or gemini-2.5-flash).`;
-    const av = xs.find(x => x.kind === 'audio' || x.kind === 'video'); if (mn && av && !can(av.kind === 'audio' ? 'Audio' : 'Video')) return `The model ${mn} does not accept ${av.kind} input. Use a Gemini model (for example gemini-2.5-flash) for audio and video.`;
+    if (mn && xs.some(x => x.kind === 'image') && !can('Image')) return `The model ${mn} accepts text only. Pick a model with image input (for example gpt-5.4 or gemini-3.5-flash).`;
+    const av = xs.find(x => x.kind === 'audio' || x.kind === 'video'); if (mn && av && !can(av.kind === 'audio' ? 'Audio' : 'Video')) return `The model ${mn} does not accept ${av.kind} input. Use a Gemini model (for example gemini-3.5-flash) for audio and video.`;
     const q = String(question || '').trim() || 'Describe this.';
     if (xs.length === 1) return answerOne(xs[0], q);
     return xs.map((x, i) => `**${x.kind === 'image' ? 'Image' : x.kind === 'audio' ? 'Audio' : 'Video'} ${i + 1}${x.name ? ` (${x.name})` : ''}:** ${answerOne(x, q)}`).join('\n\n');

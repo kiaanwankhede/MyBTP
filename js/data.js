@@ -294,6 +294,7 @@ const ModelParams = (() => {
     if (direct && openai && reasons(m) && p.max_tokens != null) return { param: 'max_tokens', message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead." };
     const s = ['temperature', 'top_p'].find(k => p[k] != null && !sampling(m, p) && !(+p[k] === 1 && !(m.temp && !openai)));
     if (s) return { param: s, message: openai ? `Unsupported value: '${s}' does not support ${p[s]} with this model. Only the default (1) value is supported.` : m.temp ? `\`${s}\` is not supported with this model.` : `\`${s}\` may only be set to 1 when thinking is enabled.` };
+    if (/claude-4\.[5-9]/.test(m.id) && p.temperature != null && p.top_p != null) return { param: 'top_p', message: '`temperature` and `top_p` cannot both be specified for this model. Please use only one.' };
     const f = openai && reasons(m) && ['frequency_penalty', 'presence_penalty'].find(k => +p[k]); if (f) return { param: f, message: `Unsupported parameter: '${f}' is not supported with this model.` };
     return null;
   };

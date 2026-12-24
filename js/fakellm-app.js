@@ -186,6 +186,13 @@
     const out = []; for (const x of m[3].split(/(?<=[.!?])\s+/)) { if (out.length && /^(?:answer|use|do|don't|if|when|never|always|keep|write|reply|be|say|return|only|give|start|end|the (?:answer|context))\b/i.test(x)) break; out.push(x); } return out.join(' ').trim();
   };
   F.closed = (text, sys) => { const e = F.closing(sys); return !e || !text || /^\s*[{[]/.test(text) || String(text).includes(e) ? text : `${String(text).trim()} ${e}`; };
+  // "Answer in two sentences": an article with a heading and key points is cut to as many sentences as the prompt allows
+  const COUNT = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5 };
+  F.fit = (text, ask) => {
+    const m = /\b(?:in|with|use|using|at most|no more than|up to|max(?:imum)?(?: of)?|exactly)\s+(one|a single|two|three|four|five|[1-5])\s+(?:(?:short|simple|brief|full|clear)\s+)?sentences?\b/i.exec(String(ask || '')); if (!m || !/^#{1,3} /.test(text) || /```/.test(text)) return text;
+    const n = COUNT[m[1].toLowerCase().split(' ')[0]] || +m[1]; const lines = text.split('\n').filter(x => x.trim() && !/^#/.test(x)).map(x => x.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\*\*/g, '').trim().replace(/([^.!?:])$/, '$1.'));
+    const l = lines.join(' ').match(/(?:[^.!?]|[.!?](?=\S))+[.!?]+(?=\s|$)/g); return l ? l.slice(0, n).map(x => x.trim()).join(' ') : text;
+  };
   const reply1 = F.reply.bind(F);
-  F.reply = function (prompt, opt = {}) { const r = reply1(prompt, opt); return r && r.text ? Object.assign(r, { text: F.closed(r.text, opt.system) }) : r; };
+  F.reply = function (prompt, opt = {}) { const r = reply1(prompt, opt); return r && r.text ? Object.assign(r, { text: F.closed(F.fit(r.text, `${opt.system || ''}\n${prompt}`), opt.system) }) : r; };
 })();
