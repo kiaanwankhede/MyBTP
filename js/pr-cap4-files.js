@@ -249,7 +249,7 @@ async function main() {
   // the model: it knows each tool by its name, its description and its input
   const model = new OrchestrationClient({
     promptTemplating: {
-      model: { name: 'gpt-4.1' },
+      model: { name: 'gpt-5.4' },
       prompt: {
         tools: tools.map(t => ({
           type: 'function',

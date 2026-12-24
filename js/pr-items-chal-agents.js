@@ -214,7 +214,7 @@ const { OrchestrationClient } = require('@sap-ai-sdk/orchestration');
 
 const client = new OrchestrationClient({
   promptTemplating: {
-    model: { name: 'gpt-4o-mini' },
+    model: { name: 'gpt-5-mini' },
     prompt: {
       template_ref: { scenario: '${PRJ2}', name: '${TPL}', version: '1.1.0' }
     }
@@ -250,7 +250,7 @@ module.exports = class HrService extends cds.ApplicationService {
   PR.chal('chal-reg-cap', { area: 'orch', title: 'R3 · A CAP service that asks for its prompt by name', level: 'Intermediate', book: note('SAP AI book: Prompt Registry', 'sap-ai-tutorial-ai-core-genaihub-prompt-registry'), docs: [{ t: 'SAP Cloud SDK for AI, orchestration', url: 'https://sap.github.io/ai-sdk/docs/js/orchestration/chat-completion' }], mins: 35, go: BASD,
     goal: `Give the project ${m(PRJ2)} its service: ${m('HrService')} answers questions about sick days with the template ${m(TPL)} from the Prompt Registry. No prompt stands in the code. Then the HR team changes the policy in Git, and your service gives the new answer while it runs.`,
     about: `Skipped R2? ${link('PR_R2()', 'Put its result there')} (project, repository, application). With ${code('template_ref')} a request names a template instead of sending one, and the orchestration service fetches the text. The project gets SAP AI Core through a binding, as in C3, so that no key lies in a file.`,
-    use: [['Dev space', `${m(L.devSpace)} in SAP Business Application Studio`], ['Project', m(ROOT2)], ['Service', `${m('HrService')} (${m('/odata/v4/hr')}) with the action ${m('ask(question)')}`], ['Template', `${m(TPL)} ${m('1.1.0')}, scenario ${m(PRJ2)}, managed in Git`], ['File of the template', m(TPLF)], ['Application', `${m(APP2)} in SAP AI Launchpad`], ['Model', `${m('gpt-4o-mini')}, resource group ${m('default')}`], ['Binding', `${m('cds bind -2 aicore')}, profile ${m('hybrid')}`]],
+    use: [['Dev space', `${m(L.devSpace)} in SAP Business Application Studio`], ['Project', m(ROOT2)], ['Service', `${m('HrService')} (${m('/odata/v4/hr')}) with the action ${m('ask(question)')}`], ['Template', `${m(TPL)} ${m('1.1.0')}, scenario ${m(PRJ2)}, managed in Git`], ['File of the template', m(TPLF)], ['Application', `${m(APP2)} in SAP AI Launchpad`], ['Model', `${m('gpt-5-mini')}, resource group ${m('default')}`], ['Binding', `${m('cds bind -2 aicore')}, profile ${m('hybrid')}`]],
     hints: ['Look at the handler of C1. The model stays, the masking goes, and the list of messages is replaced by a name. The variable that has no default value still comes from you.',
       `${code('promptTemplating.prompt')} takes ${code('template_ref')} with ${code('scenario')}, ${code('name')} and ${code('version')}. The question goes into ${code('placeholderValues')}, the policy comes from the template. After a push, the application ${m(APP2)} (SAP AI Launchpad › SAP AI Core Administration › Applications) syncs on its own every few minutes, or at once with <b>Sync</b>.`,
       `Prepare the project:${pre(HRSET)}${code('srv/hr-service.cds')}:${pre(HR_CDS)}${code('srv/hr-service.js')}:${pre(HR_JS)}Bind and start (the login asks for the passcode):${pre(HRSTART)}Ask in a second terminal, in the project folder:${pre(HRASK)}Now you are the HR team:${pre(HRPUSH)}Open ${`<a href="${LPH('apps')}">Applications</a>`} › ${m(APP2)} › Sync, and ask again with the same command.`],

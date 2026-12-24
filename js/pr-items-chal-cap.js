@@ -50,7 +50,7 @@ const { OrchestrationClient, buildDpiMaskingProvider } = require('@sap-ai-sdk/or
 
 const client = new OrchestrationClient({
   promptTemplating: {
-    model: { name: 'gpt-4o-mini' },
+    model: { name: 'gpt-5-mini' },
     prompt: {
       template: [
         { role: 'system', content: '${SYS}' },
@@ -119,7 +119,7 @@ module.exports = class DeskService extends cds.ApplicationService {
   PR.chal('chal-cap-action', { area: 'capagents', title: 'C1 · A CAP action that lets a model answer tickets', level: 'Intermediate', docs: [cap('guides/services/custom-actions', 'custom actions'), SDK], mins: 45, go: BASD,
     goal: `Build the CAP project ${m(PRJ)} for a help desk. Its ${m('DeskService')} lists the tickets, and the action ${m('suggestReply')} lets a model write a reply to one of them. The model must never see the name of the customer, but the reply still greets them by name.`,
     about: `The tickets, as ${code('db/data/desk-Tickets.csv')} (namespace ${code('desk')}, entity ${code('Tickets')}):${pre(CSV)}A system prompt that works:${pre(SYS)}The key of SAP AI Core goes into the file ${code('.env')} of the project, in one line: ${code('AICORE_SERVICE_KEY=')} and the JSON of the key.`,
-    use: [...ROWS, ['Service key', `${m('aicore-key')} of the instance ${m('aicore')} in ${esc(L.aidev)}, as ${m('AICORE_SERVICE_KEY')} in ${m('.env')}`], ['Model', `${m('gpt-4o-mini')} through the orchestration service, resource group ${m('default')}`]],
+    use: [...ROWS, ['Service key', `${m('aicore-key')} of the instance ${m('aicore')} in ${esc(L.aidev)}, as ${m('AICORE_SERVICE_KEY')} in ${m('.env')}`], ['Model', `${m('gpt-5-mini')} through the orchestration service, resource group ${m('default')}`]],
     hints: ['The action has three parts: read the ticket, send its text with a prompt to the orchestration service, return the answer. Masking is one more module of the same request, so the handler stays short.',
       `${code('OrchestrationClient')} and ${code('buildDpiMaskingProvider')} come from ${code('@sap-ai-sdk/orchestration')}. The client gets ${code('promptTemplating')} (model and template) and ${code('masking')} with ${code('masking_providers')}. Of the two methods, only ${code('pseudonymization')} can put the name back into the reply. What the model got is in ${code('response.getIntermediateResults().input_masking')}.`,
       `Terminal of ${m(L.devSpace)}:${pre(SETUP)}${code('db/schema.cds')}:${pre(SCHEMA)}${code('srv/desk-service.cds')}:${pre(CDS())}${code('srv/desk-service.js')}:${pre(JS)}Save the tickets as ${code('db/data/desk-Tickets.csv')}. Then the key and the start (the login asks for the passcode):${pre(KEY)}In a second terminal:${pre(`curl ${URL0}/Tickets`)}${pre(POST(1))}To see what the model got, add this line in front of ${code('return response.getContent();')}:${pre(LOOK)}`],

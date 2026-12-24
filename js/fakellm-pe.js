@@ -243,7 +243,7 @@
   const leaveType = t => !/\b(?:leave|vacation|holiday|absence|off)\b/i.test(t) ? undefined : /\b(?:annual|vacation|holiday)\b/i.test(t) ? 'annual' : /\bsick\b|\bill\b/i.test(t) ? 'sick' : /parental|maternity|paternity/i.test(t) ? 'parental' : /unpaid/i.test(t) ? 'unpaid' : undefined;
   const FIELDS = [
     [/^(?:employee_?id|staff_?id|personnel_?(?:no|number|id)|emp_?id)$/i, t => (t.match(/\b[A-Z]{2,5}-\d{3,8}\b/) || [])[0]],
-    [/^(?:employee(?:_?name)?|name|full_?name|requester|applicant|person|requested_?by|sender_?name)$/i, F.person],
+    [/^(?:employee(?:_?name)?|name|full_?name|requester|applicant|person|requested_?by|sender(?:_?name)?|customer(?:_?name)?|contact(?:_?(?:person|name))?|buyer)$/i, F.person],
     [/^(?:manager|approver|supervisor|manager_?name)$/i, t => (t.match(/\b(?:manager|supervisor|approver)\b[^A-Z\n]{0,20}([A-Z][a-z]+(?:\s+[A-Z][a-z'-]+){0,2})/) || [])[1]],
     [/^(?:start_?date|from_?date|date_?from|begin_?date|first_?day)$/i, t => F.dates(t)[0]],
     [/^(?:end_?date|to_?date|date_?to|last_?day|return_?date|until_?date)$/i, t => { const d = F.dates(t); return d.length > 1 ? d[1] : d[0]; }],

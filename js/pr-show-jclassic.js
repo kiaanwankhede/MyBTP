@@ -806,7 +806,7 @@
       { type: '#ja_context', v: LCTX, n: '...and <b>Additional Context</b>: the tone, and how to show carrier options.' }, jaSave()],
     2: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` },
       { pick: '#jaProv', v: 'OpenAI', n: '<b>Model Settings</b>: LLM Provider <b>OpenAI</b>...' },
-      { pick: '#jaBase', v: 'GPT-41', n: '...Response model: the CodeJam uses GPT-4o, which is no longer offered; <b>GPT-41</b> is the closest...' }, { pick: '#jaAdv', v: 'GPT-41', n: '...and the same for the Planning model.' },
+      { pick: '#jaBase', v: 'GPT-54 Auto', n: '...Response model: the CodeJam used GPT-4o, an older model; today <b>GPT-54 Auto</b> (GPT-5.4) takes its place...' }, { pick: '#jaAdv', v: 'GPT-54 Auto', n: '...and the same for the Planning model.' },
       { at: '#jaBk', n: '<b>Enable Backup LLM Provider</b> stays <b>off</b>. The Agent Execution Steps keep their defaults.' }, jaSave()],
     3: [{ go: cjArt(LOG), n: `The agent <b>${LOG}</b>.` }, { click: '#jaAddTool', n: 'Tools › <b>Add Tool</b>...', after: 500 }, { click: { menu: 'Joule Skill' }, n: '...<b>Joule Skill</b>...', after: 700 },
       ...[0, 1, 2].map(i => ({ click: skillCk(i), n: i ? undefined : '...select all three skills...', after: 250 })), ok('Add', '...<b>Add</b>.', 700),
