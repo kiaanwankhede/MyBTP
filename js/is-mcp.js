@@ -502,7 +502,7 @@
   function send(method, url, body, h) {
     let u; try { u = new URL(url); } catch (e) { return { status: 502, body: { error: 'bad_gateway', error_description: `${url} is not a valid URL.` } }; }
     const b = BACKENDS.find(x => x[0] === u.host.toLowerCase()); if (b) return b[1](method, decodeURIComponent(u.pathname), Object.fromEntries(u.searchParams), body, h);
-    const app = window.BAS && BAS.findCfApp(u.host); if (app) { let o = body; try { o = body ? JSON.parse(body) : undefined; } catch (e) { /* text */ } return BAS.cfRequest(app, method, u.pathname + u.search, o, h); }
+    const app = window.BAS && BAS.findCfApp(u.host, u.pathname); if (app) { let o = body; try { o = body ? JSON.parse(body) : undefined; } catch (e) { /* text */ } return BAS.cfRequest(app, method, u.pathname + u.search, o, h, u.host); }
     return { status: 502, body: { error: 'bad_gateway', error_description: `The gateway could not reach ${u.host}.` } };
   }
   // compares a path or URI with a template such as /employees/{employeeId}; returns the values of its parameters or null

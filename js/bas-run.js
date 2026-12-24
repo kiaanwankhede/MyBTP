@@ -160,8 +160,8 @@
       return s.handle ? s.handle(method, u.path, data, headers) : CAP.handle(s, verb, u.path, data, headers);
     }
     // deployed apps
-    const app = BAS.findCfApp(u.host);
-    if (app) return BAS.cfRequest(app, verb, u.path, data, headers);
+    const app = !/\.apps\.internal$/i.test(u.host) && BAS.findCfApp(u.host, u.path); /* internal routes are for apps in Cloud Foundry only */ if (app) return BAS.cfRequest(app, verb, u.path, data, headers, u.host);
+    const none = BAS.cfNoApp(u.host); if (none) return none;
     throw new Error(`curl: (6) Could not resolve host: ${u.host}`);
   };
 
@@ -203,7 +203,25 @@
   /* ---------- MTA deploy (cf deploy) ---------- */
   const yamlBlocks = (y, section) => { const s = y.indexOf('\n' + section + ':'); if (s < 0) return []; const rest = y.slice(s + section.length + 2); const end = rest.search(/\n[A-Za-z_-]+:/); const body = end < 0 ? rest : rest.slice(0, end); return body.split(/\n\s{2}-\s+name:\s*/).slice(1).map(b => { const name = b.split('\n')[0].trim(); const g = k => (new RegExp(`\\n\\s*${k}:\\s*([^\\n]+)`).exec(b) || [])[1]; const req = [...b.matchAll(/requires:[ \t]*\n((?:[ \t]+-[ \t]*name:[ \t]*\S+[^\n]*(?:\n|$))+)/g)].flatMap(m => [...m[1].matchAll(/name:\s*(\S+)/g)].map(x => x[1])); return { name, type: g('type'), path: g('path'), service: g('service'), plan: g('service-plan'), serviceName: g('service-name'), memory: g('memory'), requires: req }; }); };
   BAS.memMB = s => { const x = /^\s*(\d+(?:\.\d+)?)\s*([MG])B?\s*$/i.exec(String(s || '').replace(/['"]/g, '')); return x ? Math.round(x[1] * (/g/i.test(x[2]) ? 1024 : 1)) : 0; }; // '512M', '1G' in MB
-  BAS.findCfApp = host => { const st = BAS.store(); return Object.values(st.cfApps).find(a => a.host === host.split('.')[0]); };
+  // the app behind an address: the routes of the spaces decide, not the name of the app. The longest path wins. With several apps on one route
+  // the requests (they come with a path) take turns between the running ones, as the router of Cloud Foundry does it
+  const TURN = {};
+  BAS.findCfApp = (host, path) => {
+    const [h, ...d] = String(host || '').toLowerCase().split('.'); const dom = d.join('.'); const p = String(path || '').split('?')[0]; const st = BAS.store(); let hit = null;
+    S.subaccounts.forEach(sa => ((sa.cf || {}).spaces || []).forEach(sp => (sp.routes || []).forEach(r => {
+      const rp = r.path || ''; if (r.host !== h || (dom && r.domain !== dom) || (rp && p && p !== rp && !p.startsWith(rp + '/'))) return;
+      if (!hit || (p ? rp.length > (hit.r.path || '').length : rp.length < (hit.r.path || '').length)) hit = { r, sp };
+    })));
+    const apps = hit ? hit.r.apps.map(n => hit.sp.apps.find(a => a.name === n)).filter(a => a && st.cfApps[a.id]) : []; if (!apps.length) return undefined;
+    const on = apps.filter(a => a.state === 'Started' && !a.crash && a.n !== 0); const n = p && on.length > 1 ? (TURN[hit.r.id] = (TURN[hit.r.id] || 0) + 1) - 1 : 0;
+    return st.cfApps[(on.length ? on[n % on.length] : apps[0]).id];
+  };
+  // the address that is kept for an app is one of its routes, also after somebody unmapped or deleted the first one
+  BAS.cfRouteSync = sp => sp.apps.forEach(a => { const rec = BAS.store().cfApps[a.id]; const mine = rec ? (sp.routes || []).filter(r => r.apps.includes(a.name)) : []; if (!mine.length || mine.some(r => r.host === rec.host)) return; const r = mine[0]; rec.host = r.host; rec.url = `https://${r.host}.${r.domain}${r.path || ''}`; });
+  // the router knows every address of its domain: without a route 404, with an app that MyBTP cannot run (uploaded in the cockpit) 502
+  const CF_HOST = /^[\w-]+\.(cert\.)?cfapps\.[\w-]+\.hana\.ondemand\.com$/i; const plain = (status, why, body) => ({ status, headers: { 'content-type': 'text/plain; charset=utf-8', 'x-cf-routererror': why }, body });
+  BAS.cfNoApp = host => { if (!CF_HOST.test(host)) return null; const [h, ...d] = host.toLowerCase().split('.'); const at = C.cfRouteAt && C.cfRouteAt(h, d.join('.')); const up = at && at.sp.apps.some(a => at.r.apps.includes(a.name) && a.state === 'Started');
+    return up ? plain(502, 'endpoint_failure', '502 Bad Gateway: Registered endpoint failed to handle the request.') : plain(404, 'unknown_route', `404 Not Found: Requested route ('${host}') does not exist.`); };
   // the security descriptor of an xsuaa resource: the file of parameters.path merged with parameters.config (config wins)
   function xsDescriptor(meta, name) {
     let Y = null; try { Y = IS.yaml(meta.mta); } catch (e) { throw new Error(`Error: Error parsing the deployment descriptor mta.yaml: ${e.message}`); }
@@ -223,7 +241,10 @@
     if (!FS.isFile(sp, p)) { err(`Error: Could not find file ${file}: no such file or directory\nFAILED`); return fin(false); }
     if (!meta) { err(`Error: ${file} is not a valid MTA archive. Build it with mbt build.\nFAILED`); return fin(false); }
     const { c, sa, space } = BAS.cfTarget(sp); t.busy = { name: 'cf deploy' };
-    T.stream(sp, t, BAS.mtaSteps({ meta, file, path: p, c, sa, space, id }), () => { save(); fin(); }, 260, () => { ops[id] = p; save(); fin(false); });
+    // cf dmol gets the log of the last deployments
+    const log = []; sp.mtaLogs = Object.fromEntries(Object.entries(sp.mtaLogs || {}).slice(-3)); const keep = state => { sp.mtaLogs[id] = { mta: meta.id, type: 'DEPLOY', state, at: now(), space: c.space, org: c.org, log }; save(); };
+    const logged = BAS.mtaSteps({ meta, file, path: p, c, sa, space, id }).map(s => () => { try { const r = typeof s === 'function' ? s() : s; if (r) log.push(r); return r || (s === '' ? ' ' : r); } catch (e) { log.push(e.message); throw e; } });
+    T.stream(sp, t, logged, () => { keep('FINISHED'); fin(); }, 260, () => { ops[id] = p; keep('ERROR'); fin(false); });
   };
   // the steps of a deployment: texts, or functions that do something and return their output (or throw). With idle (blue-green) the
   // version that is live keeps running when the new one crashes
@@ -250,7 +271,7 @@
       const cfName = m.name; const host = slug(`${c.org}-${c.space}-${cfName}`).slice(0, 63);
       steps.push(() => {
         let ap = space.apps.find(x => x.name === cfName); const mem = BAS.memMB(m.memory) || 256; if (ap && m.memory) ap.mem = mem;
-        if (!ap) { ap = { id: guid(), name: cfName, state: 'Stopped', mem, disk: 1024, n: 1, buildpack: 'nodejs_buildpack', created: ts(), env: {}, logs: [], events: [] }; space.apps.push(ap); }
+        if (!ap) { ap = { id: guid(), name: cfName, state: 'Stopped', mem, disk: 1024, n: 1, buildpack: 'nodejs_buildpack', created: ts(), env: {}, logs: [], events: [] }; space.apps.push(ap); C.cfEv(space, 'audit.app.create', cfName, 'app', ap, `instances: 1, memory: ${mem}, state: STOPPED`); }
         return `${BAS.store().cfApps[ap.id] ? 'Updating' : 'Creating'} application "${cfName}" from MTA module "${m.name}"...`;
       });
       m.requires.filter(n => res.some(r => r.name === n)).forEach(n => steps.push(() => { const inst = created[n]; const ap = space.apps.find(x => x.name === cfName); inst.bindings = inst.bindings || []; if (!inst.bindings.some(b => b.app === cfName)) inst.bindings.push({ app: cfName, name: `${cfName}-${inst.name}`, created: now() }); return `Binding service instance "${inst.name}" to application "${cfName}"...`; }));
@@ -258,12 +279,12 @@
       if (m.type === 'hdb') steps.push(`Executing task "deploy" on application "${cfName}"...`, () => { const db = created[m.requires.find(n => created[n] && created[n].svc === 'hana')]; if (!db) return 'Warning: no HDI container bound'; const lines = []; const M = CAP.model(meta.snapshot); hdiDeploy(sa, HC.inst(db.hana), db.schema, M, meta.snapshot, meta.root, l => lines.push('   ' + l)); return lines.join('\n'); }, () => { const ap = space.apps.find(x => x.name === cfName); ap.state = 'Stopped'; ap.logs.push({ t: ts(), type: 'STDOUT', src: '[APP/TASK/deploy/0]', msg: 'Deployment to container done' }); return `Application "${cfName}" stopped`; });
       else steps.push(() => {
         const ap = space.apps.find(x => x.name === cfName); const used = space.apps.filter(x => x.state === 'Started' && x !== ap).reduce((n, x) => n + x.mem * x.n, 0); const limit = (sa.ents.find(e => e.svc === 'cloudfoundry' && e.plan === 'MEMORY') || { qty: 0 }).qty * 1024;
-        if (used + ap.mem > limit) throw new Error(`Error staging application "${cfName}": memory quota exceeded. The org has ${limit} MB, ${used} MB are in use. Add Cloud Foundry Runtime (MEMORY) entitlement in the cockpit.\nProcess failed.`);
-        if (!(space.routes || []).some(r => r.host === host)) space.routes.push({ id: guid(), host, domain: dom, path: '', apps: [cfName] });
+        if (used + ap.mem * (ap.n || 1) > limit) throw new Error(`Error staging application "${cfName}": memory quota exceeded. The org has ${limit} MB, ${used} MB are in use. Add Cloud Foundry Runtime (MEMORY) entitlement in the cockpit.\nProcess failed.`);
+        const rt = (space.routes || []).find(r => r.host === host && !r.path); if (!rt) { space.routes.push({ id: guid(), host, domain: dom, path: '', apps: [cfName] }); C.cfEv(space, 'audit.route.create', `${host}.${dom}`, 'route'); } else if (!rt.apps.includes(cfName)) rt.apps.push(cfName);
         const all = BAS.store().cfApps; const live = idle && ap.state === 'Started' && !ap.crash ? all[ap.id] : null; ap.state = 'Started'; ap.started = now();
         const reqNames = m.requires; const vcap = vcapOf(reqNames);
         all[ap.id] = { id: ap.id, name: cfName, sa: sa.id, org: c.org, space: c.space, host, url: `https://${host}.${dom}`, root: meta.root, files: meta.snapshot, vcap, auth: !!vcap.xsuaa, commit: meta.commit || '', ai: vcap.aicore ? vcap.aicore[0].credentials : null, hana: vcap.hana ? { inst: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].hana, schema: created[reqNames.find(n => created[n] && created[n].svc === 'hana')].schema } : null, deployed: now() };
-        BAS.cfBoot(ap);
+        C.cfEv(space, 'audit.app.start', cfName, 'app', ap); BAS.cfBoot(ap);
         if (ap.crash) {
           if (live) { all[ap.id] = live; BAS.cfBoot(ap); }
           throw new Error(`Starting application "${cfName}"...\nError starting application "${cfName}": it crashed right after its start. The reason is in its log: cf logs ${cfName} --recent${live ? '\nThe version that was live before keeps running.' : ''}\nProcess failed.\nUse "cf deploy -i ${procId} -a abort" to abort the process.\nUse "cf deploy -i ${procId} -a retry" to retry the process.`);
@@ -271,13 +292,13 @@
         return `Starting application "${cfName}"...\nApplication "${cfName}" started and available at "${host}.${dom}"`;
       });
     });
-    steps.push(() => { const st = BAS.store(); st.mtas = st.mtas.filter(x => !(x.id === meta.id && x.org === c.org && x.space === c.space)); st.mtas.push({ id: meta.id, version: meta.ver, org: c.org, space: c.space, at: now() }); return `Process finished.\nUse "cf dmol -i ${procId}" to download the logs of the process.`; });
+    steps.push(() => { const st = BAS.store(); st.mtas = st.mtas.filter(x => !(x.id === meta.id && x.org === c.org && x.space === c.space)); st.mtas.push({ id: meta.id, version: meta.ver, org: c.org, space: c.space, at: now(), apps: mods.map(m => m.name), services: res.filter(r => r.type !== 'org.cloudfoundry.existing-service').map(r => r.name) }); return `Process finished.\nUse "cf dmol -i ${procId}" to download the logs of the process.`; });
     return steps;
   };
   // what the router answers for an app without a running instance: a stopped app has no route any more, a crashed one has no endpoint
-  BAS.cfOff = (rec, sa, ap) => {
-    const at = `Requested route ('${rec.host}.cfapps.${sa.region}.hana.ondemand.com')`; const no = (st, why, text) => ({ status: st, headers: { 'content-type': 'text/plain; charset=utf-8', 'x-cf-routererror': why }, body: text });
-    return ap.state !== 'Started' ? no(404, 'unknown_route', `404 Not Found: ${at} does not exist.`) : ap.crash ? no(503, 'no_endpoints', `503 Service Unavailable: ${at} has no available endpoints.`) : null;
+  BAS.cfOff = (rec, sa, ap, host) => {
+    const at = `Requested route ('${host || `${rec.host}.cfapps.${sa.region}.hana.ondemand.com`}')`; const no = plain;
+    return ap.state !== 'Started' || ap.n === 0 ? no(404, 'unknown_route', `404 Not Found: ${at} does not exist.`) : ap.crash ? no(503, 'no_endpoints', `503 Service Unavailable: ${at} has no available endpoints.`) : null;
   };
   // starts a deployed CAP app from its archive, with the files that the build ships (srv.built). A missing module, an error in a handler file or in init()
   // ends the process: the app has crashed until it is started or deployed again. The part up to srv.ready runs at once, so a deployment sees the crash
@@ -294,12 +315,12 @@
     try { await srv.ready; log("[cds] - server listening on { url: 'http://localhost:8080' }"); } catch (e) { crash(e, true); }
   };
   // a request to a deployed app: after a reload of the page its runtime starts again on the first request
-  BAS.cfRequest = async (rec, method, path, data, headers) => {
+  BAS.cfRequest = async (rec, method, path, data, headers, host) => {
     const sa = S.subaccounts.find(x => x.id === rec.sa); const space = sa && sa.cf.spaces.find(s => s.name === rec.space); const ap = space && space.apps.find(a => a.id === rec.id);
-    if (!ap) return { status: 404, headers: { 'content-type': 'text/plain' }, body: `404 Not Found: Requested route ('${rec.host}') does not exist.` };
-    const off = BAS.cfOff(rec, sa, ap); if (off) return off; const id = 'cf:' + rec.id;
+    if (!ap) return { status: 404, headers: { 'content-type': 'text/plain' }, body: `404 Not Found: Requested route ('${host || rec.host}') does not exist.` };
+    const off = BAS.cfOff(rec, sa, ap, host); if (off) return off; const id = 'cf:' + rec.id;
     if (!RT[id]) await BAS.cfBoot(ap); else await RT[id].ready.catch(() => {});
-    if (ap.crash) { save(); return BAS.cfOff(rec, sa, ap); }
+    if (ap.crash) { save(); return BAS.cfOff(rec, sa, ap, host); }
     const r = await CAP.handle(RT[id], method, path, data, headers); save(); return r;
   };
 })();

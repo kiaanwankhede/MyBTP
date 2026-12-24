@@ -14,8 +14,8 @@
     let u; try { u = new URL(/^https?:\/\//i.test(url) ? url : 'https://' + url); } catch (e) { return { kind: 'err', msg: 'This site can’t be reached', det: 'ERR_INVALID_URL' }; }
     const isTok = /\/oauth\/token\/?$/.test(u.pathname); const shown = (status, b) => typeof b === 'string' ? { kind: 'text', status, body: b } : { kind: 'json', status, body: b };
     // an app in Cloud Foundry: it answers a moment later; CAP has no index page there
-    const app = /\.cfapps\./.test(u.host) && BAS.findCfApp(u.host);
-    if (app) { BAS.cfRequest(app, 'GET', u.pathname + u.search, null, { accept: 'text/html' }).then(r => { VIEW[url] = shown(r.status, r.body); emit('web-open', { kind: 'app', app: app.name, url: u.href, st: r.status }); if (CTX && CTX.product === 'web' && (CTX.q.u || '') === url) render(); }); return { kind: 'blank' }; }
+    const app = /\.cfapps\./.test(u.host) && BAS.findCfApp(u.host, u.pathname);
+    if (app) { BAS.cfRequest(app, 'GET', u.pathname + u.search, null, { accept: 'text/html' }, u.host).then(r => { VIEW[url] = shown(r.status, r.body); emit('web-open', { kind: 'app', app: app.name, url: u.href, st: r.status }); if (CTX && CTX.product === 'web' && (CTX.q.u || '') === url) render(); }); return { kind: 'blank' }; }
     // a page that a server of a dev space shows, for example the MCP Inspector
     const dev = /^port(\d+)-workspaces-(.+?)\.eu10\.applicationstudio\.cloud\.sap$/i.exec(u.host); if (dev) return { kind: 'app', key: Object.keys(BAS.RT).find(k => k.toLowerCase() === `${dev[2]}:${dev[1]}`.toLowerCase()) || '' };
     const sw = X.keys().find(k => host(k.j.tenantuiurl) === u.host.toLowerCase() && u.pathname.replace(/\/?$/, '/') === (k.j.swagger || X.BASE + '/'));
@@ -26,6 +26,7 @@
       if (!r.status) return { kind: 'err', msg: 'This site can’t be reached', det: r.error };
       return { kind: 'json', status: r.status, body: r.body }; }
     const r = AIC.request({ method: 'GET', url: u.href, headers: {}, via: 'browser' });
+    const none = !r.status && window.BAS && BAS.cfNoApp && BAS.cfNoApp(u.host); if (none) return shown(none.status, none.body);
     if (!r.status) return { kind: 'err', msg: 'This site can’t be reached', det: (r.error || '').replace(/^getaddrinfo /, '') || 'DNS_PROBE_FINISHED_NXDOMAIN' };
     return shown(r.status, r.body);
   }
