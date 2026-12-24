@@ -480,7 +480,7 @@ jobs:
 }`, 'It tells UI5 which service, which models and which first view the app has. The model without a name (`""`) is the default: in the view `{status}` reads from it. SAP Fiori tools write the whole file for you.'],
 
     /* ---------- calls ---------- */
-    [/\bcurl\b(?=.*\b(?:tokens?|oauth|log ?in|sign ?in|authenticat\w*)\b)/i, 'Get a token with `curl`', 'bash', `
+    [/\bcurl\b(?=.*\b(?:tokens?|oauth|log ?in|sign ?in|authenticat\w*)\b)|\b(?:get|fetch|request|need|for) (?:an? |the |my )?(?:access |bearer |oauth )?tokens?\b.*\bcurl\b/i, 'Get a token with `curl`', 'bash', `
 curl -s -X POST "$AUTH_URL/oauth/token" \\
   -u "$CLIENT_ID:$CLIENT_SECRET" \\
   -d "grant_type=client_credentials"`, 'The three values stand in the service key: `url`, `clientid` and `clientsecret`. The answer holds `access_token` and `expires_in`. Into a variable:\n\n```bash\nTOKEN=$(curl -s -X POST "$AUTH_URL/oauth/token" -u "$CLIENT_ID:$CLIENT_SECRET" -d "grant_type=client_credentials" | jq -r .access_token)\n```'],
