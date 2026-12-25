@@ -922,6 +922,13 @@ flowchart TD
     if (day.length) return [`${mi} ${h} * * ${day.map(d => d[1]).sort().join(',')}`, `every ${day.map(([d]) => d.replace(/^./, c => c.toUpperCase())).join(' and ')} at ${at}`, '']; if (/\bweekly\b|\bevery week\b|\bonce a week\b/.test(p)) return [`${mi} ${h} * * 1`, `every Monday at ${at}`, 'Another day? 0 is Sunday, 1 Monday, 6 Saturday.'];
     if (/\b(?:daily|every day|each day|every (?:night|morning|evening)|nightly|once a day|midnight|noon)\b/.test(p) || t) return [`${mi} ${h} * * *`, `every day at ${at}`, '']; return null;
   };
+  // "at 8 and 20", "at 9 am and 5 pm": two or more hours in one line, when the minute is the same
+  const TIMES = /\bat ((?:\d{1,2}(?::\d\d)?(?: ?(?:am|pm|o'?clock))?(?:, ?(?:and )?| and (?:at )?)){1,5}\d{1,2}(?::\d\d)?(?: ?(?:am|pm|o'?clock))?)(?![\w:])/; const onlyOne = F.cronFor;
+  F.cronFor = raw => {
+    const p = String(raw).toLowerCase(), m = TIMES.exec(p), l = m && m[1].split(/, ?(?:and )?| and (?:at )?/).map((x, i, a) => clock(`at ${/[ap]m/.test(x) || !/[ap]m/.test(a[a.length - 1]) ? x : `${x} ${/([ap]m)/.exec(a[a.length - 1])[1]}`}`)); if (!l || l.some(x => !x || x[1] !== l[0][1])) return onlyOne(raw);
+    const hours = [...new Set(l.map(x => x[0]))].sort((a, b) => a - b), c = onlyOne(p.replace(m[0], `at ${l[0][0]}:${two(l[0][1])}`)), f = c && c[0].split(' '); if (!f || f[1] !== String(l[0][0])) return onlyOne(raw); const at = hours.map(h => `${two(h)}:${two(l[0][1])}`);
+    return [[f[0], hours.join(','), ...f.slice(2)].join(' '), c[1].replace(/\bat \d\d:\d\d/, `at ${at.slice(0, -1).join(', ')} and ${at[at.length - 1]}`), c[2]];
+  };
   const cronTask = p => {
     if (!/\bcron\w*\b/i.test(p)) return ''; const c = F.cronFor(p.replace(/\bcron\w*(?:\s+(?:expressions?|jobs?|tabs?|schedules?|strings?))?\b/gi, ' ')); if (!c) return ''; const f = c[0].split(' ');
     return `${c[1].replace(/^./, x => x.toUpperCase())}:\n\n${block('text', c[0])}\n\n| Minute | Hour | Day | Month | Weekday |\n|---|---|---|---|---|\n| ${f.map(x => `\`${x}\``).join(' | ')} |\n\n${c[2] ? `${c[2]}\n\n` : ''}Look at the time zone: servers mostly count in UTC, and 08:00 in India is \`30 2\` there. SAP AI Core takes such an expression in the schedule of a configuration.`;
