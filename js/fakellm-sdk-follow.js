@@ -347,7 +347,7 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
   };
   // a name of the program itself: "What is config?", "What does chat do?"
   const stepOf = (word, p) => { const n = norm(word).replace(/\(.*$/, ''); if (!/^[a-z_][\w.]*$/.test(n) || /^(?:it|this|that|they|sap|python|code|program|line|what|cap|ai)$/.test(n)) return ''; const b = mainOf(p); const s = K.steps(b.code, K.KIND[b.lang]).find(x => x.head && new RegExp(`^(?:def |function |class |const )?${esc(n)}(?![\\w.])`, 'i').test(x.head)); return s ? `**${tick(s.head)}** (${lines(s.a, s.b)}): ${s.text}` : ''; };
-  K.about = about; K.nameOf = lookup; K.gloss = GLOSS;
+  K.about = about; K.nameOf = lookup; K.gloss = GLOSS; K.lineIn = lineIn; K.ask = { EXPLAIN, SIMPLE, TOPIC, TESTASK };
 
   /* ---------- the entrance ---------- */
   const NAMED = /\b(?:code|program|script|lines? \d+|function|handler)\b/i; const next = F.sdkNext; F.sdkNext = (raw, hist) => { const p = K.last(hist, about); if (!p) return next(raw, hist); if (!p.gap || NAMED.test(String(raw))) { const t = about(raw, p); if (t) return t; } return next(raw, hist, p); };
