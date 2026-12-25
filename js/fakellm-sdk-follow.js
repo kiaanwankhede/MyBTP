@@ -227,7 +227,7 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
   // answers of this file that hold code, but are not a program of their own
   const OURS = /^(?:Lines? \d+ |The model reads this|For example this|The answer of the model is this JSON|A test needs a function|The test replaces the call|New lines:|Changed lines:)/; const TEST = /^(?:A test needs a function|The test replaces the call)/;
   // answers that belong to the program without a word of the table above: how to run it, and why a change makes no sense
-  const SAME = /^(?:There is nothing to stream here|That does not fit |[A-Z][\w ]+ belongs? to the orchestration service, and a batch job|1\. (?:Copy the service key|SAP Business Application Studio: `cds init))/;
+  const SAME = /^(?:There is nothing to stream here|That does not fit |[A-Z][\w ]+ belongs? to the orchestration service, and a batch job|1\. (?:Copy the service key|Make a Maven project|SAP Business Application Studio: `cds init))/;
   // the last program that calls a model. gap = questions since then that were not about it; from the second one on "it" means something else
   const trouble = m => { const E = F.errorAsk; return !!(m && E && (E.isMessage(textOf(m)) || E.complaint(textOf(m)))); };
   K.last = (hist, about) => {
@@ -238,8 +238,8 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
       if (TEST.test(a)) { const all = K.blocksOf(a); if (n < 4 && !test) test = all[all.length - 1]; if (all.length < 2) continue; own = all.slice(0, -1); }
       const w = own ? K.read(fence(own[0].lang, own[0].code), true) : K.read(a);
       if (w) {
-        const p = { w, blocks: own || K.blocksOf(a), text: a, gap: 0, test: null }; if (odd.some(j => !about || !about(textOf(l[j - 1]), p))) return null; if (about) for (let j = i + 1; j < l.length; j++) { if (said(l[j]) || about(textOf(l[j]), p) || trouble(l[j])) continue; const r = textOf(l[j + 1]); if (!WEAK.test(r) && !SAME.test(r) && !(F.weakAnswer && F.weakAnswer(r))) p.gap++; }
-        if (p.gap > 1) return null; p.test = test; for (let j = i - 1; j >= 0 && i - j < 12; j--) if (said(l[j]) && K.read(textOf(l[j]))) { p.before = K.blocksOf(textOf(l[j])); break; } return p;
+        const before = j => textOf(l.slice(0, j).filter(m => !said(m)).pop()); const p = { w, blocks: own || K.blocksOf(a), text: a, gap: 0, test: null }; if (odd.some(j => { p.asked = before(j - 1); return !about || !about(textOf(l[j - 1]), p); })) return null; if (about) for (let j = i + 1; j < l.length; j++) { p.asked = before(j); if (said(l[j]) || about(textOf(l[j]), p) || trouble(l[j])) continue; const r = textOf(l[j + 1]); if (!WEAK.test(r) && !SAME.test(r) && !(F.weakAnswer && F.weakAnswer(r))) p.gap++; }
+        if (p.gap > 1) return null; p.test = test; p.asked = before(l.length); for (let j = i - 1; j >= 0 && i - j < 12; j--) if (said(l[j]) && K.read(textOf(l[j]))) { p.before = K.blocksOf(textOf(l[j])); break; } return p;
       }
       if (/```/.test(a) && !OURS.test(a) && !trouble(l[i - 1])) odd.push(i);
     }
@@ -341,6 +341,7 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
     if (SIMPLE.test(q) && (/^(?:explain|describe|say|tell|what|how|in |summari[sz]e|shorter|simpler|again|for |too |that is|this is|(?:make it )?eas)/.test(q)) && (TOPIC.test(q) || q.split(' ').length < 6) && !/^(?:make|write|rewrite|show me) (?:it|this|the|a)\b.*\b(?:short|simpl)/.test(q) && !/^(?:shorter|simpler)$/.test(q)) return `${K.shortly(w, code)}${/sentence|short|brief|nutshell/.test(q) ? '' : `\n\n${K.picture(w)}`}`;
     if (TESTASK.test(q)) return unitTest(p);
     if (/^(?:what (?:does|do|will|would|should) (?:it|this|that|the (?:program|code|script|function)|i|the output) (?:print|output|return|show|write|display|give(?: me| back)?|see|look like|get|answer)|what (?:is|will be|would be) (?:the|its) (?:output|result|answer)|(?:show|give) me (?:the|an?|some) (?:\w+ )?(?:output|result|answer)|(?:example|sample|expected) (?:output|result|answer)|what comes out)\b/.test(q)) { const o = output(p); if (o) return o; }
+    if (F.programPlace && (t = F.programPlace.written(String(raw), p))) return t;
     if ((t = whereAnswer(q, p))) return t; const has = k => k === null || w.parts.includes(k); const r = QA.find(x => has(x[0]) && x[1].test(q)); if (r && /^(?:why|what|who|which|where|when|how|is|are|does|do|can|could|will|would|may|should|must|and|for|show|deploy)\b/.test(q) && (t = r[2](w, code))) return t;
     const two = /\bdifference between (.+?) and (.+)$|^(.+?) (?:or|vs\.?|versus) (.+)$/i.exec(q0); if (two) { const a = lookup(two[1] || two[3]), b = lookup(two[2] || two[4]); if (a && b && a !== b) return `${nameText(a, two[1] || two[3])}\n\n${nameText(b, two[2] || two[4])}`; }
     const word = wordOf(q0); if (!word || word.split(' ').length > 4) return ''; const e = lookup(word); if (!e) return stepOf(word, p); if (/^(?:an?) /i.test((/^(?:what(?:'s| is| are)|explain|define)\s+(.*)$/i.exec(q0) || ['', ''])[1]) && !/^a (?:placeholder|docstring)$/i.test(word)) return ''; if (EVERYDAY.test(norm(word)) && !e.names.some(n => code.includes(n.replace(/^(?:a|the|role) /, ''))) && !ALONE.test(norm(word))) return '';
