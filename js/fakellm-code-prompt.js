@@ -192,9 +192,13 @@
   };
   const LIMIT = 64;
   const block = (t, js, p, pad = '') => { const l = rowsOf(t); return l.length < 2 ? quoted(t, js, p) : js ? l.map((x, i) => (i ? `${pad}  + ` : '') + quoted(x, js, p)).join('\n') : `(\n${l.map(x => `${pad}    ${quoted(x, js, p)}`).join('\n')}\n${pad})`; };
+  // behind the last import; a class or function has two empty lines around it
+  const atTop = (c, text, p) => {
+    const r = X.read(c, p.lang), last = r && r.rows.filter(x => x.imports).pop(), L = c.split('\n'), at = last ? last.b : 0, gap = /^(?:class|def) /.test(text) ? ['', ''] : ['']; let i = at; while (L[i] !== undefined && !L[i].trim()) i++;
+    L.splice(at, i - at, ...(last ? gap : []), text, ...gap); return L.join('\n');
+  };
   const constant = (c, name, t, p) => {
-    const js = jsCode(p), line = `${js ? 'const ' : ''}${name} = ${block(t, js, p)}${js && /;\s*$/m.test(p.code) ? ';' : ''}`, r = X.read(c, p.lang); const last = r && r.rows.filter(x => x.imports).pop(), L = c.split('\n'), at = last ? last.b : 0;
-    L.splice(at, 0, ...(last ? ['', line] : [line]), ...(L[at] && L[at].trim() ? [''] : [])); return L.join('\n');
+    const js = jsCode(p); return atTop(c, `${js ? 'const ' : ''}${name} = ${block(t, js, p)}${js && /;\s*$/m.test(p.code) ? ';' : ''}`, p);
   };
   // the text as it stands in the code: a long one gets a name of its own at the top
   const wordFor = (t, p, apart) => { if (t.length <= LIMIT && !apart) return { word: quoted(t, jsCode(p), p), at: c => c }; const name = ['SYSTEM', 'SYSTEM_MESSAGE', 'SYSTEM_TEXT'].find(n => !new RegExp(`\\b${n}\\b`).test(p.code)) || 'SYSTEM_RULES'; return { word: name, at: c => constant(c, name, t, p) }; };
@@ -270,6 +274,14 @@
     const stream = /write_stream\(\s*ask|for \w+ in ask\(/.test(p.code); return `${lead}\n\n${fence('python', `from gen_ai_hub.proxy.langchain import init_llm\n\nllm = init_llm("gpt-5.4")\n${long ? first.trimEnd() + '\n' : ''}\n\ndef ask(question):\n    messages = [("system", ${s}), ("user", question)]\n${stream ? '    for piece in llm.stream(messages):\n        yield piece.content' : '    return llm.invoke(messages).content'}`)}`;
   };
 
+  const asFirst = (t, p) => {
+    const js = jsCode(p), q = quoteIn(p.code) === '"' && !js ? '"' : js ? (/'/.test(p.code) || !/"/.test(p.code) ? "'" : '"') : "'";
+    for (const client of CLIENTS) {
+      let word = wordFor(t, p), r = client(p, word.word, js, q); if (!r) continue; if (wide(r.c, p)) { word = wordFor(t, p, true); r = client(p, word.word, js, q) || r; }
+      let c = word.at(r.c); if (r.system && !/\bimport\b.*\bSystemMessage\b/.test(c)) c = js ? c : addPy(c, 'from langchain_core.messages import SystemMessage'); return { c, r };
+    }
+    return null;
+  };
   // a program that translates gets the language as a value: `"language": "Italian"`
   const asValue = (t, p) => { const m = new RegExp(`^Answer in (${LANG})\\.$`, 'i').exec(t); return m && /\{\{?\??(?:\w+_)?lang(?:uage)?\}/i.test(p.code) ? change(`change the language to ${m[1]}`, p).replace(/^That stands there already, in line (\d+): (.+)$/, `The program gets the language as a value, and it is ${cap(m[1])} already, in line $1.`) : ''; };
   const withSystem = (w, p) => {
@@ -281,17 +293,116 @@
       const j = w.exact && !bare ? { text: t, out: [] } : joined(old.text, t); if (j.text.replace(/\s+/g, ' ').trim() === old.text.replace(/\s+/g, ' ').trim()) return `The system message says that already, ${place}`;
       return reply(NEW, p, rewritten(p, old, j.text), [j.out.length && `The new text takes the place of "${j.out.join(' ').replace(/\.$/, '')}".`, about(t, bare)]);
     }
-    const js = jsCode(p), q = quoteIn(p.code) === '"' && !js ? '"' : js ? (/'/.test(p.code) || !/"/.test(p.code) ? "'" : '"') : "'";
-    for (const client of CLIENTS) {
-      let word = wordFor(t, p), r = client(p, word.word, js, q); if (!r) continue; if (wide(r.c, p)) { word = wordFor(t, p, true); r = client(p, word.word, js, q) || r; } let c = word.at(r.c); if (r.system && !/\bimport\b.*\bSystemMessage\b/.test(c)) c = js ? c : addPy(c, 'from langchain_core.messages import SystemMessage');
-      const says = r.plain ? 'This prompt is one text without roles, so the sentence stands at its beginning.' : r.agent ? 'An agent gets its rules when it is made. They count for each step, also for the choice of a tool.' : r.chat ? `It is the first entry of ${tick(r.chat)}, so it counts for the whole conversation.` : r.list ? 'It goes in front of the messages with each call, so it does not have to stand in the list itself.' : `The system message goes to the model before the question${r.n > 1 ? `, in ${r.n === 2 ? 'both' : `all ${r.n}`} calls` : ''}. The model follows it more than the question.`;
+    const f = asFirst(t, p); if (f) {
+      const { c, r } = f; const says = r.plain ? 'This prompt is one text without roles, so the sentence stands at its beginning.' : r.agent ? 'An agent gets its rules when it is made. They count for each step, also for the choice of a tool.' : r.chat ? `It is the first entry of ${tick(r.chat)}, so it counts for the whole conversation.` : r.list ? 'It goes in front of the messages with each call, so it does not have to stand in the list itself.' : `The system message goes to the model before the question${r.n > 1 ? `, in ${r.n === 2 ? 'both' : `all ${r.n}`} calls` : ''}. The model follows it more than the question.`;
       return reply(r.plain ? 'Here is the program with this rule in the prompt' : HEAD, p, c, [says, about(t, bare)]);
     }
     return N.brain(p) === 'elsewhere' ? outside(t, p) : F.wishMisfit('change the system message to "x"', p);
   };
 
+  /* ---------- "Return the answer as JSON" ---------- */
+  const SENDS = '(?:answer|reply|respond|return|output|give|send|produce|write|print|speak)';
+  const JSONWISH = [rx(`(?:return|give|get|output|print|show|want|have|send|need|receive|make|turn|convert)(?: me| back)?(?: the| its| all| my)? (?:answers?|results?|repl(?:y|ies)|responses?|output)${OF}(?: back)? (?:to be )?(?:as|in|into|with) (?:valid |a |only )*json\\b.*`), rx('(?:use|turn on|switch on|activate|enable|add|set)(?: the| a)? (?:json[ -]?mode|json (?:output|answers?|format|schema)|structured (?:output|answers?|responses?)s?)(?: .*)?'),
+    rx(`(?:make|let|have|get|force|tell|ask|instruct|can|could)\\s+${WHO}\\s+(?:that it should |to )?(?:only |always )?${SENDS}\\b.*\\bjson\\b.*`), rx(`${WHO}\\s+(?:should|must|shall|has to|needs to)\\s+(?:only |always )?${SENDS}\\b.*\\bjson\\b.*`), rx(`${TEXT}\\s+(?:should|must|has to|have to) be (?:in |valid |as |a )*json\\b.*`), rx('(?:get|want|need|receive|return)(?: only| valid| back| a)* json\\b.*')];
+  const KEYS = [[/\bsummar/i, ['summary', 'topic']], [/\btranslat/i, ['translation', 'language']], [/\bclassif|\bcategor/i, ['category', 'reason']], [/\bsentiment|\breviews?\b/i, ['sentiment', 'reason']]];
+  const keysOf = (q, p) => {
+    const m = /\bjson\b(?: object| format)?,? (?:with|and|containing|that has|having)(?: only)?(?: the)?(?: (?:fields?|keys?|properties|entries|attributes))?:? (.+)$/i.exec(q);
+    const l = m ? m[1].split(/\s*,\s*(?:and )?|\s+and\s+/).map(x => x.replace(/^(?:an?|the) |["'`.]/gi, '').trim().replace(/\s+/g, '_').toLowerCase()).filter(x => /^[a-z]\w{0,30}$/.test(x)) : [];
+    return l.length ? l.slice(0, 8) : (KEYS.find(([r]) => r.test(p.code)) || [0, ['answer', 'topic']])[1];
+  };
+  const typeOf = n => (/^(?:is|has|was)_|^(?:open|urgent|done|active|paid|answered)$/.test(n) ? 'bool' : /price|amount|total|sum\b|cost|rate|score|confidence|temperature/.test(n) ? 'float' : /count|number|quantity|days|hours|(?:^|_)age$|year|stars/.test(n) ? 'int' : /^(?:keywords|tags|topics|items|sources|names|steps|points|examples|cities)$/.test(n) ? 'list[str]' : 'str');
+  const NAMES = { str: 'string', float: 'number', int: 'integer', bool: 'boolean', 'list[str]': 'array' };
+  const schemaOf = (keys, js, q) => {
+    const k = n => (js ? n : `${q}${n}${q}`), v = t => (t === 'list[str]' ? `{ ${k('type')}: ${q}array${q}, ${k('items')}: { ${k('type')}: ${q}string${q} } }` : `{ ${k('type')}: ${q}${NAMES[t]}${q} }`), s = js ? '  ' : '    ', fix = x => (js ? x : x.replace(/\{ /g, '{').replace(/ \}/g, '}'));
+    return `{\n${s}${k('type')}: ${q}object${q},\n${s}${k('properties')}: {\n${keys.map(n => `${s}${s}${k(n)}: ${fix(v(typeOf(n)))},`).join('\n')}\n${s}},\n${s}${k('required')}: [${keys.map(n => q + n + q).join(', ')}],\n${s}${k('additionalProperties')}: ${js ? 'false' : 'False'},\n}`;
+  };
+  // the text of the answer in the code of each client
+  const SAID = '(?:\\.choices\\[0\\]\\.message\\.content|\\.content\\[0\\]\\.text|\\.output_text|\\.getContent\\(\\))';
+  const LIVES = p => /["']assistant["']|\bAIMessage\b/.test(p.code) || /\bstream\s*[=:]\s*[tT]rue|\.a?stream\(|write_stream/.test(p.code);
+  // `return X`, `answer = X`, `print(X)`, `res.json({ answer: X })`: X is the text of the answer and becomes JSON
+  const parsed = (c, p) => {
+    const js = jsCode(p), load = js ? 'JSON.parse' : 'json.loads', rd1 = X.read(c, p.lang); if (!rd1) return null; const E = G.edit(c), end = new RegExp(`${SAID}(?:\\.strip\\(\\)|\\.trim\\(\\))?$`); let n = 0, fn = '', name = '';
+    rd1.rows.forEach((r, i) => {
+      if (!new RegExp(SAID).test(r.t) || /\.(?:append|push)\(/.test(r.t)) return; const t = E.raw(r); let m = /^(\s*(?:return\s+|(?:const |let |var )?\w+\s*=\s*))([\s\S]+?)(;?)$/.exec(t), out = '';
+      if (m && end.test(m[2]) && !/^[{[]/.test(m[2])) { out = `${m[1]}${load}(${m[2]})${m[3]}`; if (/^\s*return/.test(m[1])) { let j = i; while (j >= 0 && !(/^(?:async )?def |function |=>/.test(rd1.rows[j].t) && rd1.rows[j].deep < r.deep)) j--; fn = j >= 0 ? (/(?:def|function) (\w+)/.exec(rd1.rows[j].t) || [])[1] || '' : ''; } else name = /(\w+)\s*=\s*$/.exec(m[1])[1]; }
+      else if ((m = /^(\s*(?:return\s+)?(?:(?:jsonify|res\.(?:json|send)|res\.status\(\d+\)\.json)\())\{\s*["']?\w+["']?\s*:\s*([\s\S]+?)\s*,?\s*\}(\);?)$/.exec(t)) && end.test(m[2])) out = `${m[1]}${load}(${m[2]})${m[3]}`;
+      else if ((m = /^(\s*return\s+)\{\s*["']\w+["']\s*:\s*([\s\S]+?)\s*,?\s*\}(;?)$/.exec(t)) && end.test(m[2])) out = `${m[1]}${load}(${m[2]})${m[3]}`;
+      else if ((m = /^(\s*(?:print|console\.log)\()([\s\S]*)(\);?)$/.exec(t))) { const l = pieces(m[2]); if (l.some(x => end.test(x))) out = `${m[1]}${l.map(x => (end.test(x) ? `${load}(${x})` : x)).join(', ')}${m[3]}`; }
+      if (out) { E.put(r, out); n++; }
+    });
+    return n ? { c: E.done(), fn, name } : null;
+  };
+  const LEADJ = 'Here is the program with an answer as JSON';
+  // a program without a model: what it prints becomes JSON
+  const PANDAS = /\bpd\.(?:read_\w+|DataFrame|merge|concat)\(|\.(?:groupby|merge|pivot_table|sort_values|reset_index|agg|drop_duplicates|collect)\(|=\s*\w+\[\w+\[/;
+  const asTable = (a, p) => {
+    if (/^\w+\[\[/.test(a) || /\.(?:head|tail|reset_index|sort_values|nlargest|nsmallest)\([^()]*\)$/.test(a)) { const v = /^\w+/.exec(a)[0], t = asTable(v, p); return t || (/^\w+\[\[/.test(a) ? 'frame' : ''); }
+    if (/\.(?:describe|value_counts)\(\)$/.test(a)) return 'series'; if (!/^\w+$/.test(a)) return '';
+    const r = [...p.rd.rows].reverse().find(x => new RegExp(`^${esc(a)}\\s*=`).test(x.t)); return r && PANDAS.test(r.t) ? (/\.groupby\(/.test(r.t) && !/reset_index|as_index\s*=\s*False|\.agg\(/.test(r.t) ? 'series' : 'frame') : '';
+  };
+  const bareJson = p => {
+    const js = jsCode(p), k = X.kindOf(p), write = /\bjson\.dumps\(|\.to_json\(|JSON\.stringify\(/;
+    if (k === 'web') { const l = p.rd.rows.find(r => (js ? /\bres\.(?:status\(\d+\)\.)?json\(|c\.json\(|Response\.json\(/ : /\bjsonify\(/).test(r.t)); return l ? `The service answers with JSON already, in line ${l.a}: ${tick(l.t.replace(/\s+/g, ' ').slice(0, 100))}` : /\bFastAPI\b/.test(p.code) ? 'The service answers with JSON already: FastAPI makes JSON out of each dictionary, list or pydantic object that a route returns.' : ''; }
+    if (write.test(p.code)) return `The program writes JSON already, in line ${(p.rd.rows.find(r => write.test(r.t)) || { a: 1 }).a}.`; if (['mcp', 'test', 'page', 'ml', 'agent'].includes(k)) return '';
+    const E = G.edit(p.code), rows = p.rd.rows, pandas = /\bpandas\b/.test(p.code); let n = 0, table = false, plain = false, one = false; const run = !js && F.pyRun ? F.pyRun(p.code, {}) : null, printed = run && !run.unknown && !run.error ? run.out.split('\n') : [];
+    // one value alone gets a name: {"average": 2.0}
+    const dump = (a, i) => { const single = printed[i] && !/^[[{(]/.test(printed[i]) && !/^[[{]/.test(a); const key = (/^(\w+)\(/.exec(a) || /^(\w+)$/.exec(a) || [0, 'result'])[1]; one = one || single; plain = true; const v = single ? (js ? `{ ${key}: ${a} }` : `{"${/^(?:sum|len|max|min|round|sorted|str|int|float)$/.test(key) ? 'result' : key}": ${a}}`) : a; return js ? `JSON.stringify(${v}, null, 2)` : `json.dumps(${v}${single ? '' : ', indent=2'})`; };
+    let at = 0; rows.forEach((r, i) => {
+      const m = (js ? /^(\s*console\.log\()([\s\S]*)(\);?)$/ : /^(\s*print\()([\s\S]*)(\))$/).exec(E.raw(r)); if (!m) return; const l = pieces(m[2]).filter(x => !/^(?:sep|end|file|flush)\s*=/.test(x)), a = l[l.length - 1]; if (!a) return;
+      if (!r.deep) { const t = js ? '' : asTable(a, p); if (t) { table = table || t; E.put(r, `${m[1]}${[...l.slice(0, -1), `${a}.to_json(${t === 'frame' ? 'orient="records", ' : ''}indent=2)`].join(', ')}${m[3]}`); n++; } else if (l.length === 1 && !pandas && !/^[fr]?["'`]/.test(a) && (!js || /^[\w.]+(?:\(.*\))?$/.test(a))) { E.put(r, `${m[1]}${dump(a, at)}${m[3]}`); n++; } at++; return; }
+      // a loop that only prints: the whole list becomes JSON
+      const h = rows[i - 1]; if (js || pandas || !h || h.deep || (rows[i + 1] && rows[i + 1].deep)) return; const f = /^for (\w+)(?:,\s*(\w+))? in ([\s\S]+):$/.exec(h.t.trim()); if (!f || /^range\(|^enumerate\(/.test(f[3])) return; let list = '';
+      const items = /^(\w+)\.items\(\)$/.exec(f[3]), own = l.map(x => new RegExp(`^${f[1]}(?:\\["(\\w+)"\\]|\\['(\\w+)'\\]|\\.(\\w+))$`).exec(x)); const pad = E.pad(h);
+      if (f[2]) list = items && l.length === 2 && l[0] === f[1] && l[1] === f[2] ? items[1] : ''; else if (l.length === 1 && a === f[1]) list = /fetchall\(\)$/.test(f[3]) ? `[list(${f[1]}) for ${f[1]} in ${f[3]}]` : f[3]; else if (l.length === 1 && new RegExp(`\\b${f[1]}\\b`).test(a) && !/^f?["']/.test(a)) list = `[${a} for ${f[1]} in ${f[3]}]`; else if (l.length > 1 && own.every(Boolean)) list = `[{${own.map((x, c) => `"${x[1] || x[2] || x[3]}": ${l[c]}`).join(', ')}} for ${f[1]} in ${f[3]}]`;
+      if (!list) return; plain = true; E.cut(h); E.put(r, `${pad}print(json.dumps(${list}, indent=2))`); n++;
+    });
+    if (!n) return ''; const c = E.done(); return reply('Here is the program that prints its result as JSON', p, plain && !js ? addPy(c, 'import json') : c, [table === 'series' ? 'The names of the groups become the keys.' : table ? 'With `orient="records"` each row of the table becomes one object with the names of the columns.' : one ? 'A single value gets a name, so another program knows what it is.' : `${tick(js ? 'JSON.stringify' : 'json.dumps')} writes lists, ${js ? 'objects' : 'dictionaries'}, numbers and texts. ${js ? 'Functions and `undefined` are left out.' : 'Other objects, for example a date, must be made a text first.'}`]);
+  };
+  const KEEPS = '`Answer` describes the JSON; change the fields there. `with_structured_output` hands this form to the model and checks what comes back.';
+  // LangChain: the model gets a class as the form of its answer
+  const structured = (p, keys) => {
+    if (jsCode(p) || LIVES(p) || /\.bind_tools\(|_with_tools\b/.test(p.code)) return ''; const cls = `class Answer(BaseModel):\n${keys.map(k => `    ${k}: ${typeOf(k)}`).join('\n')}`; let c = p.code, dict = '', object = '';
+    if (AGENT.test(c)) { const a = AGENT.exec(c)[1]; const t = G.addArg(c, a, 'response_format=Answer', false).replace(/(\w+)\["messages"\]\[-1\]\.content/g, '$1["structured_response"].model_dump_json()'); return t && t !== c ? reply(LEADJ, p, atTop(addPy(t, 'from pydantic import BaseModel'), cls, p), ['`Answer` describes the JSON; change the fields there. When the agent has finished its work, the model fills this form, and it stands in `result["structured_response"]`.']) : ''; }
+    const names = models(p); if (!names.length) return ''; const all = names.map(esc).join('|'), form = '.with_structured_output(Answer)';
+    const chain = new RegExp(`(\\|\\s*)(${all})\\b(?!\\.)`).exec(c);
+    if (chain) {
+      c = c.replace(chain[0], `${chain[1]}${chain[2]}${form}`).replace(/\s*\|\s*StrOutputParser\(\)/, '').replace(/^from langchain_core\.output_parsers import StrOutputParser\n/m, ''); const who = (/^(\w+)\s*=\s*(?:\(|\w+\s*\|)/m.exec(c) || [])[1]; if (!who) return '';
+      const call = new RegExp(`(?<![\\w.])${esc(who)}\\.invoke\\(`, 'g'); for (const m of [...c.matchAll(call)].reverse()) { const j = close(c, m.index + m[0].length - 1), tail = c.slice(j + 1), was = /^\.content\b/.test(tail) ? 8 : 0; const back = /return\s+$/.test(c.slice(0, m.index)); if (back) dict = '1'; c = `${c.slice(0, j + 1)}${back ? '.model_dump()' : '.model_dump_json()'}${tail.slice(was)}`; }
+    } else {
+      const call = new RegExp(`(?<![\\w.])(${all})\\.(a?invoke)\\(`, 'g'); const l = [...c.matchAll(call)]; if (!l.length) return '';
+      for (const m of l.reverse()) {
+        const j = close(c, m.index + m[0].length - 1), head = c.slice(0, m.index), tail = c.slice(j + 1), back = /return\s+(?:await\s+)?$/.test(head), own = /(?:^|\n)[ \t]*(\w+)\s*=\s*(?:await\s+)?$/.exec(head); let rest = tail;
+        if (/^\.content\b/.test(tail)) { rest = `${back ? '.model_dump()' : '.model_dump_json()'}${tail.slice(8)}`; if (back) dict = '1'; }
+        else if (own) rest = tail.replace(new RegExp(`return \\{\\s*["']\\w+["']\\s*:\\s*${own[1]}\\.content\\s*\\}`, 'g'), () => { object = own[1]; return `return ${own[1]}`; }).replace(new RegExp(`return ${own[1]}\\.content\\b`, 'g'), () => { dict = '1'; return `return ${own[1]}.model_dump()`; }).replace(new RegExp(`(?<![\\w.])${own[1]}\\.content\\b`, 'g'), `${own[1]}.model_dump_json()`);
+        c = `${head}${m[1]}${form}.${m[2]}(${c.slice(m.index + m[0].length, j + 1)}${rest}`;
+      }
+    }
+    if (c === p.code) return '';
+    if (wide(c, p) && !chain) { const w = names.find(n => c.includes(`${n}${form}`)); if (w && !w.includes('.')) { const line = `structured_llm = ${w}${form}`, made = new RegExp(`^${esc(w)}\\s*=[^\\n]*$`, 'm').exec(c); c = c.split(`${w}${form}`).join('structured_llm'); const at = made ? c.replace(made[0], `${made[0]}\n${line}`) : ''; if (made && at !== c) c = at; else return reply(LEADJ, p, atTop(addPy(c, 'from pydantic import BaseModel'), `${cls}\n\n\n${line}`, p), [KEEPS]); } }
+    const fn = dict && M.ownFns(p).find(n => new RegExp(`def ${esc(n)}\\([^)]*\\)[^:]*:(?:(?!\\n\\S)[\\s\\S])*?(?:model_dump\\(\\))`).test(c));
+    return reply(LEADJ, p, atTop(addPy(c, 'from pydantic import BaseModel'), cls, p), [KEEPS, object ? `The service sends ${tick(object)} as JSON by itself.` : fn ? `${tick(fn)} returns a dictionary now: ${tick(`${fn}(…)["${keys[0]}"]`)} is the text.` : '']);
+  };
+  const asJson = (q0, p) => {
+    const js = jsCode(p), keys = keysOf(q0, p), list = keys.map(k => `"${k}"`), names = list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0], word = keys.length > 1 ? 'keys' : 'key'; const b = N.brain(p);
+    if (b === 'elsewhere' && !models(p).length && !/\.(?:completions|messages|responses)\.create\(|\.chatCompletion\(/.test(p.code)) return outside(`Answer only with a JSON object with the ${word} ${names}.`, p); const talks = systemOf(p) || models(p).length || AGENT.test(p.code) || /\.(?:completions|messages|responses)\.create\(|\.chatCompletion\(|\bgenerate_?[cC]ontent\(|orchestration_v2/.test(p.code);
+    if (b === 'test' || b === 'mcp' || (!talks && b !== 'text')) return /\b(?:mode|structured|schema)\b/i.test(q0) || new RegExp(`\\b(?:${MODEL})\\b`, 'i').test(q0) ? (['', 'ml'].includes(b) ? `${N.none(p)}, so there is no answer that could be JSON. ${N.offer(p)}` : '') : bareJson(p);
+    if (/\bresponse_format\b|with_structured_output|withStructuredOutput|\bjson\.loads\(|\bJSON\.parse\(/.test(p.code)) { const l = p.rd.rows.find(r => /\bresponse_format\b|with_structured_output|withStructuredOutput|\bjson\.loads\(|\bJSON\.parse\(/.test(r.t)); return `The program asks for JSON already, in line ${l ? l.a : 1}.`; }
+    const s = structured(p, keys); if (s) return s; const live = LIVES(p); const q = js ? "'" : '"';
+    const end = (c, n1, more) => { const r = live ? null : parsed(c, p); let x = r ? r.c : c; if (!js && (r || live)) x = r ? addPy(x, 'import json') : x; const how = js ? 'JSON.parse' : 'json.loads';
+      return reply(LEADJ, p, x, [n1, r && r.fn ? `${tick(r.fn)} returns ${js ? 'an object' : 'a dictionary'} now: ${tick(js ? `(await ${r.fn}(…)).${keys[0]}` : `${r.fn}(…)["${keys[0]}"]`)} is the text.` : live ? `The answer is still a text here${/["']assistant["']/.test(p.code) ? ', because the model gets it back in the next round' : ', because it comes in pieces'}. When it is complete, ${tick(`${how}(answer)`)} makes ${js ? 'an object' : 'a dictionary'} out of it.` : r ? '' : `${tick(`${how}(…)`)} makes ${js ? 'an object' : 'a dictionary'} out of the text of the answer.`, more]); };
+    // SAP's orchestration service takes a schema, so no sentence is needed
+    if (js && /\btemplate\s*:\s*\[/.test(p.code) && /\bOrchestrationClient\b/.test(p.code)) { const m = /\bprompt\s*:\s*\{/.exec(p.code); if (m) { const i = m.index + m[0].length - 1, j = close(p.code, i), pad = /^[ \t]*/.exec(p.code.slice(p.code.lastIndexOf('\n', i) + 1))[0]; const c = `${p.code.slice(0, i + 1)}\n${pieces(p.code.slice(i + 1, j)).map(x => `${pad}  ${x},`).join('\n')}\n${pad}  response_format: {\n${pad}    type: 'json_schema',\n${pad}    json_schema: { name: 'answer', strict: true, schema },\n${pad}  },\n${pad}${p.code.slice(j)}`; return end(atTop(c, `const schema = ${schemaOf(keys, true, q)};`, p), '`schema` describes the JSON; change the fields there. With `strict` the model keeps to it.'); } }
+    if (!js && /orchestration_v2/.test(p.code) && /\bTemplate\(/.test(p.code)) { let c = G.addArg(p.code, 'Template', 'response_format=ResponseFormatJsonSchema(\n    json_schema=JSONResponseSchema(name="answer", schema=schema, strict=True)\n)', false); if (c) { const at = c.indexOf('response_format=ResponseFormatJsonSchema('), i = close(c, c.lastIndexOf('Template(', at) + 8), a = c.lastIndexOf('Template(', at) + 9; c = `${c.slice(0, a)}\n${pieces(c.slice(a, i)).map(x => x.split('\n').map(l => `    ${l}`).join('\n')).join(',\n')},\n${c.slice(i)}`; c = M.importInto(c, 'gen_ai_hub.orchestration_v2', ['JSONResponseSchema', 'ResponseFormatJsonSchema']); return end(atTop(c, `schema = ${schemaOf(keys, false, '"')}`, p), '`schema` describes the JSON; change the fields there. With `strict` the model keeps to it.'); } }
+    const open = !isClaude(p.code) && /\.chat\.completions\.create\(/.test(p.code), t = open ? `Answer with a JSON object with the ${word} ${names}.` : `Answer only with a JSON object with the ${word} ${names}, without any other text.`;
+    const old = systemOf(p); let c = old ? (old.from < 0 ? '' : rewritten(p, old, joined(old.text, t).text)) : (asFirst(t, p) || {}).c; if (!c) return '';
+    if (open) { const l = [...c.matchAll(/(?<![\w.])([\w.]+\.chat\.completions\.create)\(/g)].reverse(); l.forEach(m => { const x = G.addArg(c.slice(m.index), m[1], js ? "response_format: { type: 'json_object' }" : /\*\*\w+\s*$/.test(c.slice(m.index + m[0].length, close(c, m.index + m[0].length - 1))) ? '' : 'response_format={"type": "json_object"}', js); if (x && !/, \)/.test(x.slice(0, 200))) c = c.slice(0, m.index) + x; }); }
+    return end(c, open ? 'With `response_format` the answer is always valid JSON. This works only when the word JSON stands in the messages, so the system message names it together with the keys.' : `The keys stand in the system message; change them there. This is only a request: when the model writes other words around the JSON, ${tick(js ? 'JSON.parse' : 'json.loads')} stops with an error.`, isClaude(p.code) ? 'Safer with Claude: describe the JSON as a tool with an `input_schema`, then the answer has this form.' : '');
+  };
+
   F.programChange = (q0, p) => {
-    if (!p.rd || p.rd.lang === 'java') return change(q0, p); const w = wish(q0); return (w && withSystem(w, p)) || change(q0, p);
+    if (!p.rd || p.rd.lang === 'java') return change(q0, p); const q = String(q0).replace(/[\s.?!]+$/, '').replace(LEAD, '').replace(HERE, '');
+    if (/\b(?:json|structured)\b/i.test(q) && q.length < 160 && !FILE.test(q) && JSONWISH.some(r => r.test(q))) { const t = asJson(q, p); if (t) return t; }
+    const w = wish(q0); return (w && withSystem(w, p)) || change(q0, p);
   };
   F.promptWish = wish;
 })();
