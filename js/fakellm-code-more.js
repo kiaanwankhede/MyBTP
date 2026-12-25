@@ -23,8 +23,32 @@
   };
   const askNotes = l => { const num = l.find(x => x.num), file = l.find(x => x.file), list = l.find(x => x.list); return [num && `\`input\` always gives a text. \`${num.num}(…)\` makes a number of it, and stops with a \`ValueError\` when somebody types a letter.`, list && `\`split\` cuts the line into its parts, so one line is enough for all ${list.list}.`, file && `Nobody types ${tick(file.file)} at a prompt, it has too many values. So it comes from the file ${tick(`${file.file}.json`)}.`]; };
   const asked = (p, E, l) => reply(`Here is the program that ${l.every(x => x.file) ? 'reads its values from a file' : 'asks the person'}`, p, l.some(x => x.file) ? addPy(E.done(), 'import json') : E.done(), askNotes(l));
+  // JavaScript: the values in the only call at the top come from the person
+  const askJs = p => {
+    if (serves(p) || /\brequire\(|\bdocument\.|\bwindow\.|\bcds\b|sap\.ui|readline|process\.argv/.test(p.code)) return '';
+    const fn = mainFn(p), uses = fn ? callsOf(fn, p) : [];
+    if (uses.length !== 1 || uses[0].r !== uses[0].x) return '';
+    const E = edit(p.code), { r } = uses[0], raw = E.raw(r), i = raw.search(new RegExp(`(?<![\\w.])${esc(fn)}\\(`)) + fn.length;
+    const args = pieces(raw.slice(i + 1, close(raw, i))).map(x => x.trim()), ps = paramsOf(fn, p).slice(0, args.length);
+    if (!args.length || args.length !== ps.length || args.length > 3 || !args.every(x => /^(?:-?\d[\d.]*|"[^"]*"|'[^']*')$/.test(x))) return '';
+    const number = args.some(x => /^-?\d/.test(x)), read = (x, k) => (/^-?\d/.test(x) ? `const ${ps[k].n} = Number(await rl.question('${label(ps[k].n)}: '));` : `const ${ps[k].n} = await rl.question('${label(ps[k].n)}: ');`);
+    if (ps.some(x => new RegExp(`\\b(?:const|let|var) ${esc(x.n)}\\b`).test(p.code))) return '';
+    const lines = ['const rl = createInterface({ input: process.stdin, output: process.stdout });', ...args.map(read), 'rl.close();'];
+    E.put(r, `${inStyle(p, lines.join('\n'))}\n${raw.slice(0, i + 1)}${ps.map(x => x.n).join(', ')}${raw.slice(close(raw, i))}`);
+    return reply('Here is the program that asks the person', p, addJs(E.done(), 'createInterface', 'node:readline/promises'), [
+      '`rl.question` waits until the person has pressed Enter. `rl.close()` is important: without it the program does not end.',
+      number && '`Number(…)` makes a number of the text. When somebody types letters, it gives `NaN`, and `Number.isNaN(value)` finds that.']);
+  };
+  // the values in the query of an HTTP call: params={"status": "open"}
+  const askParams = p => {
+    const r = top(p).find(x => /\brequests\.get\(/.test(x.t) && /\bparams\s*=\s*\{/.test(x.t)); if (!r) return '';
+    const E = edit(p.code), raw = E.raw(r), i = raw.indexOf('{', raw.search(/\bparams\s*=/)), inside = raw.slice(i + 1, close(raw, i));
+    const l = pieces(inside).map(x => /^\s*["'](\w+)["']\s*:\s*(["'][^"']*["']|-?\d[\d.]*)\s*$/.exec(x)); if (!l.length || l.length > 3 || l.some(x => !x || new RegExp(`(?<![\\w."'])${esc(x[1])}(?![\\w"'])`).test(p.code))) return '';
+    E.put(r, `${l.map(x => `${E.pad(r)}${x[1]} = input("${label(x[1])}: ")`).join('\n')}\n${raw.slice(0, i + 1)}${l.map(x => `"${x[1]}": ${x[1]}`).join(', ')}${raw.slice(close(raw, i))}`);
+    return reply('Here is the program that asks the person', p, E.done(), [`The address stays as it is. What a person wants to change is the search: ${and(l.map(x => tick(x[1])))}.`]);
+  };
   const withAsk = p => {
-    if (!py(p) || serves(p) || p.rd.C.cls.length || /\binput\(|sys\.argv|argparse/.test(p.code)) return ''; const fn = mainFn(p), E = edit(p.code); if (!fn) return askAtTop(p, E); const head = insideOf(fn, p); if (!head || /^async /.test(head.head.t)) return '';
+    if (!py(p)) return askJs(p); if (serves(p) || p.rd.C.cls.length || /\binput\(|sys\.argv|argparse/.test(p.code)) return ''; const fn = mainFn(p), E = edit(p.code); if (!fn) return askAtTop(p, E); const head = insideOf(fn, p); if (!head || /^async /.test(head.head.t)) return '';
     const ps = paramsOf(fn, p).filter(x => !x.value); if (!ps.length || ps.length > 3) return ''; const a = O.argsFor(fn, p); if (a && (a.error || /function|generator|coroutine/.test(a.type || ''))) return ''; const uses = callsOf(fn, p); if (uses.length > 1) return '';
     if (/client|session|conn|cursor|callback|func|\bfn\b/.test(ps.map(x => x.n).join(' '))) return ''; const l = ps.map((x, i) => reads(x.n, a && a.args ? a.args[i] : X.sample(x.n, x.type, false), /even|odd|prime|gcd|lcm|fib|fact|range|digit/i.test(fn) || /^int/.test(x.type))); if (l.some(x => !x)) return ''; const sorted = /binary/i.test(fn) && l.find(x => x.list); if (sorted) sorted.t = sorted.t.replace(/= \[([\s\S]*)\]$/, '= sorted($1)');
     if (!uses.length) { const call = `${fn}(${ps.map(x => x.n).join(', ')})`; const c = atEnd(E.done(), `${l.map(x => x.t).join('\n')}\n${a && a.value === 'None' ? call : `print(${call})`}`); return reply(`Here is the program that ${l.every(x => x.file) ? 'reads its values from a file' : 'asks the person'}`, p, l.some(x => x.file) ? addPy(c, 'import json') : c, askNotes(l)); }
@@ -39,8 +63,8 @@
   };
   // without a function: the end of the only range, or the only value that stands in the program
   const askAtTop = (p, E) => {
-    if (!['other', 'algo', 'sort'].includes(kindOf(p))) return ''; const ranges = [...p.code.matchAll(/\brange\(\s*(?:(\d+)\s*,\s*)?(\d+)\s*\)/g)]; const l = top(p).filter(r => !isDef(r) && /^\w+\s*=\s*(?:-?\d|["']|\[\s*[^\]\s])/.test(r.t) && !/\bfor\b/.test(r.t));
-    if (l.length === 1) { const n = target(l[0]), v = l[0].t.replace(/^\w+\s*=\s*/, ''); const y = reads(n, v); if (!y) return ''; E.put(block(l[0], p), y.t); return asked(p, E, [y]); } if (l.length || ranges.length !== 1) return '';
+    const calls = ['llm', 'rag'].includes(kindOf(p)); if (!calls && !['other', 'algo', 'sort'].includes(kindOf(p))) return ''; const ranges = [...p.code.matchAll(/\brange\(\s*(?:(\d+)\s*,\s*)?(\d+)\s*\)/g)]; const l = top(p).filter(r => !isDef(r) && /^\w+\s*=\s*(?:-?\d|["']|\[\s*[^\]\s])/.test(r.t) && !/\bfor\b/.test(r.t));
+    if (calls && !(l.length === 1 && /^\w+\s*=\s*["']/.test(l[0].t) && !/model|system|role|url|key|path|name/i.test(target(l[0])))) return ''; if (l.length === 1) { const n = target(l[0]), v = l[0].t.replace(/^\w+\s*=\s*/, ''); const y = reads(n, v); if (!y) return ''; E.put(block(l[0], p), y.t); return asked(p, E, [y]); } if (l.length || ranges.length !== 1) return '';
     const [all, from] = ranges[0], r = top(p).find(x => p.code.split('\n').slice(x.a - 1, block(x, p).b).join('\n').includes(all)); if (!r) return ''; const n = has(p.code, 'n') ? 'limit' : 'n', x = p.rd.rows.find(y => y.t.includes(all)); if (!x) return ''; const ask = `${n} = int(input("${from ? 'Up to which number? ' : 'How many? '}"))`; const text = E.raw(x).replace(all, () => (from ? `range(${from}, ${n} + 1)` : `range(${n})`));
     if (x === r) E.put(r, `${ask}\n${text}`); else { E.above(r, ask); E.put(x, text); } return reply('Here is the program that asks the person', p, E.done(), ['`input` always gives a text. `int(…)` makes a number of it, and stops with a `ValueError` when somebody types a letter.', from && `\`range\` stops before its end, so \`${n} + 1\` is needed for the last number.`]);
   };
@@ -50,14 +74,15 @@
     const fn = mainFn(p); if (!py(p) || !fn || serves(p) || p.rd.C.cls.length || callsOf(fn, p).length) return ''; const a = O.argsFor(fn, p); if (!a || a.error || !a.args || a.value === undefined || a.value === 'None' || /function|generator|coroutine/.test(a.type || '')) return '';
     const given = /[\w-]+\.\w{2,4}\b/.exec(q0), json = given ? /json$/.test(given[0]) : /json/i.test(q0) || /^[[{]/.test(a.value); const file = given ? given[0] : `result.${json ? 'json' : 'txt'}`; const ps = paramsOf(fn, p).filter(x => !x.value); const long = a.args.some(x => x.length > 40);
     if (/binary/i.test(fn)) a.args = a.args.map(x => (/^\[[-\d., ]+\]$/.test(x) ? `[${pieces(x.slice(1, -1)).map(Number).sort((y, z) => y - z).join(', ')}]` : x)); const wide = (n, v) => (n.length + v.length < 80 || !/^\[/.test(v) ? `${n} = ${v}` : `${n} = [\n${pieces(v.slice(1, -1)).map(x => `    ${x.trim()},`).join('\n')}\n]`); const lines = long ? `${ps.map((x, i) => wide(x.n, a.args[i])).join('\n')}\n` : ''; const c = atEnd(p.code, `${lines}result = ${fn}(${long ? ps.map(x => x.n).join(', ') : a.args.join(', ')})\n\nwith open("${file}", "w", encoding="utf-8") as f:\n    ${json ? 'json.dump(result, f, ensure_ascii=False, indent=2)' : 'print(result, file=f)'}`);
-    return reply(`${tick(fn)} only gives its result back. So the place for saving is behind the call`, p, json ? addPy(c, 'import json') : c, [`The value${a.args.length > 1 ? 's' : ''} in the call ${a.args.length > 1 ? 'are examples' : 'is an example'}: put in your own.`, `The function itself stays as it is. That is good, because another program may need the result without a file.`]);
+    return reply(`Here is the program with a call that saves its result in ${tick(file)}`, p, json ? addPy(c, 'import json') : c, [`${tick(fn)} only gives its result back, so the place for saving is behind the call.`, `The value${a.args.length > 1 ? 's' : ''} in the call ${a.args.length > 1 ? 'are examples' : 'is an example'}: put in your own.`, `The function itself stays as it is. That is good, because another program may need the result without a file.`]);
   };
 
   /* ---------- a check of what comes in ---------- */
   const SET = l => `{${l.map(x => `"${x}"`).join(', ')}}`;
   // the columns of a table that the program takes from its file. Columns that it makes itself do not count
   const columnsOf = p => {
-    const c = p.code, m = /^\s*(\w+)\s*=\s*(?:pd|pandas)\.read_(?:csv|excel|json|parquet)\(/m.exec(c); if (!m) return null; const v = m[1], out = [], made = [...c.matchAll(new RegExp(`\\b${v}\\[\\s*["']([^"']+)["']\\s*\\]\\s*=(?!=)`, 'g'))].map(x => x[1]);
+    // a chain over several lines counts as one line
+    const c = p.code.replace(/\n\s*(?=\.\w)/g, ''), m = /^\s*(\w+)\s*=\s*(?:pd|pandas)\.read_(?:csv|excel|json|parquet)\(/m.exec(c); if (!m) return null; const v = m[1], out = [], made = [...c.matchAll(new RegExp(`\\b${v}\\[\\s*["']([^"']+)["']\\s*\\]\\s*=(?!=)`, 'g'))].map(x => x[1]);
     [...c.matchAll(new RegExp(`\\b${v}\\[\\s*["']([^"']+)["']\\s*\\]`, 'g'))].forEach(x => out.push(x[1])); [...c.matchAll(new RegExp(`\\b${v}\\[\\s*\\[([^\\]]+)\\]\\s*\\]`, 'g'))].forEach(x => out.push(...[...x[1].matchAll(/["']([^"']+)["']/g)].map(y => y[1])));
     [...c.matchAll(new RegExp(`\\b${v}\\b[^\\n]*\\.groupby\\(([^)]*)\\)(?:\\[\\s*["']([^"']+)["']\\s*\\])?(?:\\.agg\\(([\\s\\S]*?)\\)(?=\\s*(?:\\.|\\n|$)))?`, 'g'))].forEach(x => { out.push(...[...x[1].matchAll(/["']([^"']+)["']/g)].map(y => y[1])); if (x[2]) out.push(x[2]); out.push(...[...String(x[3] || '').matchAll(/=\s*\(\s*["']([^"']+)["']/g)].map(y => y[1])); });
     const first = made.filter(n => !new RegExp(`\\b${v}\\[\\s*["']${esc(n)}["']\\s*\\]\\s*=[^\\n]*\\b${v}\\[\\s*["']${esc(n)}["']`).test(c)); const number = [...c.matchAll(/\)\[\s*["']([^"']+)["']\s*\]\.(?:sum|mean|median)\(|\(\s*["']([^"']+)["']\s*,\s*["'](?:sum|mean|median)["']/g)].map(x => x[1] || x[2]).find(n => !first.includes(n)); return { v, number, cols: uniq(out).filter(n => !first.includes(n)) };
@@ -85,6 +110,37 @@
     if (n) return reply('Here is the program with a check of the input', p, E.done(), [n === 1 ? 'The message shows the whole entry, so you find it at once. Without the check a `KeyError` names only the missing word.' : 'Without the check a text such as `"80"` stops the function with a message about `>=` that nobody understands.', 'The caller decides what happens then: `try: … except ValueError as error: …`'.replace('ValueError', n === 1 ? 'ValueError' : 'TypeError')]);
     return has2 ? `${tick(has2.fn)} checks its input already, in line ${has2.r.a}: ${tick(has2.r.head)}.` : '';
   };
+  // a question that goes to a model: an empty one costs tokens and brings nothing
+  const withTextCheck = p => {
+    if (!['llm', 'rag', 'agent'].includes(kindOf(p)) || serves(p) || p.rd.C.cls.length) return '';
+    const js = !py(p), E = edit(p.code); let n = '';
+    ownFns(p).slice(0, 3).forEach(fn => {
+      const f = insideOf(fn, p); if (!f || !f.body.length) return;
+      const body = f.body.map(r => r.t).join('\n'), x = paramsOf(fn, p).find(y => !y.value && /^(?:question|query|prompt|text|message|ticket|topic|content|review|email|letter|q|user_input|userInput)$/i.test(y.n));
+      if (!x || new RegExp(`\\b(?:not|len\\(|!)\\s*${esc(x.n)}\\b|\\b${esc(x.n)}\\.(?:strip|trim)\\(`).test(body)) return;
+      const lines = js ? `if (!${x.n}?.trim()) throw new Error('${x.n} must not be empty');\nif (${x.n}.length > 20000) throw new Error('${x.n} is too long');` : `if not ${x.n}.strip():\n    raise ValueError("${x.n} must not be empty")\nif len(${x.n}) > 20_000:\n    raise ValueError("${x.n} is too long")`;
+      const doc = p.rd.rows.find(r => r.note && r.a > f.head.a && r.b < f.body[0].a), t = shift(inStyle(p, lines), E.pad(f.body[0]));
+      if (doc) E.below(doc, t); else E.above(f.body[0], t); n = n || x.n;
+    });
+    return n && reply('Here is the program with a check of the input', p, E.done(), [
+      `An empty ${tick(n)} costs a call and brings nothing. A very long one costs much: 20,000 characters are about 5,000 tokens.`,
+      `The caller decides what happens then: ${tick(js ? 'try { … } catch (error) { … }' : 'try: … except ValueError as error: …')}`]);
+  };
+  // a web service with pydantic: the rule stands beside the type of the field
+  const withFieldCheck = p => {
+    if (!py(p) || kindOf(p) !== 'web' || !/\bBaseModel\b/.test(p.code)) return '';
+    const E = edit(p.code), notes = []; let n = 0;
+    p.rd.rows.forEach(r => {
+      const m = r.field && /^(\w+)\s*:\s*(str|int|float)$/.exec(r.t); if (!m) return;
+      const rule = m[2] === 'str' ? `min_length=1, max_length=${/text|question|prompt|content|message|description/.test(m[1]) ? 4000 : 200}` : /amount|price|quantity|count|size|stock|total|number|days|k$/.test(m[1]) ? 'gt=0' : '';
+      if (!rule) return; E.put(r, `${E.raw(r)} = Field(${rule})`); n++; notes.push(m[2]);
+    });
+    if (!n) return '';
+    let c = E.done(); c = /^from pydantic import [^\n(]*$/m.test(c) ? (/^from pydantic import[^\n]*\bField\b/m.test(c) ? c : c.replace(/^(from pydantic import [^\n]*)$/m, '$1, Field')) : addPy(c, 'from pydantic import Field');
+    return reply('Here is the service with checks of its input', p, c, [
+      'The rules stand beside the types, so no route needs an `if`. For wrong data FastAPI answers with **422** by itself and names the field.',
+      notes.includes('str') && '`min_length=1` refuses an empty text, `max_length` a very long one.', notes.some(x => x !== 'str') && '`gt=0` means greater than 0. `ge=0` would also allow the 0.']);
+  };
   const withInputCheck = p => (/\b(?:int|float)\(\s*input\(/.test(p.code) ? F.programChange('Add error handling', p) : withTableCheck(p) || withRowCheck(p));
 
   /* ---------- a table goes to SAP HANA ---------- */
@@ -93,8 +149,9 @@
     const c = p.code; if (!py(p) || kindOf(p) !== 'table' || /ConnectionContext\(|dbapi\.connect\(/.test(c)) return ''; const t = columnsOf(p), g = tableOf(p), r = g && p.rd.rows.find(x => /\.groupby\(/.test(x.t) && !/^print\(/.test(x.t)); const inPrint = g && !r && top(p).find(x => /^print\([\s\S]*\.groupby\(/.test(x.t)); if (!t && !r) return '';
     const E = edit(c); let v = r ? target(r) : t.v, series = Boolean(r) && g.how !== 'agg' && Boolean(g.col) && !/as_index\s*=\s*False|reset_index/.test(r.t); if (r && (r.deep || !v)) return '';
     if (inPrint) { const raw = E.raw(inPrint), i = raw.indexOf('('), j = close(raw, i); v = 'result'; if (has(c, v)) return ''; E.put(inPrint, `${v} = ${raw.slice(i + 1, j)}\nprint(${v})`); series = Boolean(g.col) && g.how !== 'agg'; }
-    const file = (filesOf(p)[0] || 'data').replace(/^.*\/|\.\w+$/g, ''); const name = (g ? `${g.col || file}_BY_${g.by.join('_')}` : file).replace(/\W+/g, '_').toUpperCase(); const done = atEnd(E.done(), `${HANA}\ndataframe.create_dataframe_from_pandas(\n    connection, ${v}${series ? '.reset_index()' : ''}, "${name}", force=True\n)`);
-    return reply(`Here is the program that also saves the table in SAP HANA, as ${tick(name)}`, p, addPy(addPy(done, 'import os'), 'from hana_ml import dataframe'), ['It needs one more package: `pip install hana-ml`.', '`force=True` replaces the table when it exists already. `append=True` adds the rows to it.', series && '`reset_index()` makes a normal column of the names of the groups.', 'The address and the user come from environment variables, so no password stands in the program.']);
+    const file = (filesOf(p)[0] || 'data').replace(/^.*\/|\.\w+$/g, ''); const name = (g ? `${g.col || file}_BY_${g.by.join('_')}` : file).replace(/\W+/g, '_').toUpperCase(); // a month such as 2026-12 is an object of pandas that SAP HANA does not know
+    const month = (/\[["'](\w+)["']\]\s*=[^\n]*\.to_period\(/.exec(c) || [])[1], asText = month && !series && g && g.by.includes(month); const done = atEnd(E.done(), `${asText ? `${v}["${month}"] = ${v}["${month}"].astype(str)\n` : ''}${HANA}\ndataframe.create_dataframe_from_pandas(\n    connection, ${v}${series ? '.reset_index()' : ''}, "${name}", force=True\n)`);
+    return reply(`Here is the program that also saves the table in SAP HANA, as ${tick(name)}`, p, addPy(addPy(done, 'import os'), 'from hana_ml import dataframe'), ['It needs one more package: `pip install hana-ml`.', '`force=True` replaces the table when it exists already. `append=True` adds the rows to it.', series && '`reset_index()` makes a normal column of the names of the groups.', asText && `SAP HANA has no type for the months of pandas, so ${tick(month)} becomes a text such as \`2026-12\`.`, 'The address and the user come from environment variables, so no password stands in the program.']);
   };
 
   /* ---------- a web service around a function ---------- */
@@ -172,8 +229,20 @@
   const withStreams = p => streamRag(p) || streamFunction(p) || streamJs(p);
 
   /* ---------- settings of SAP's orchestration client in JavaScript: model: { name: 'gpt-5.4', params: { … } } ---------- */
+  // the same in Python: LLMModelDetails(name="gpt-5.4", params={"temperature": 0.2}), older programs use LLM(…, parameters={…})
+  const pyParams = (m, p) => {
+    const E = edit(p.code), r = p.rd.rows.find(x => /\b(?:LLMModelDetails|LLM)\(\s*name\s*=/.test(x.t)); if (!r) return '';
+    const call = /\bLLMModelDetails\(/.test(r.t) ? 'LLMModelDetails' : 'LLM', word = call === 'LLM' ? 'parameters' : 'params';
+    const name = m[1].toLowerCase().replace(/ /g, '_'), value = /^-?\d/.test(m[2]) ? m[2] : `"${m[2].toLowerCase()}"`, raw = E.raw(r);
+    const model = (/name\s*=\s*["']([^"']+)/.exec(raw) || [])[1], row = ALL_MODELS.find(x => x.id === model);
+    if (row && row.temp === 'never' && /^(?:temperature|top_p)$/.test(name)) return `${tick(model)} accepts no ${tick(name)}: the call would end with an error (400). This model thinks before it answers, and ${tick(`${word}={"reasoning_effort": "low"}`)} is the setting that it has instead.`;
+    const at = raw.search(new RegExp(`\\b${word}\\s*=\\s*\\{`)); let t;
+    if (at >= 0) { const i = raw.indexOf('{', at), j = close(raw, i); t = `${raw.slice(0, j).replace(/,?\s*$/, '')}${/\{\s*$/.test(raw.slice(0, j)) ? '' : ', '}"${name}": ${value}${raw.slice(j)}`; } else t = addArg(raw, call, `${word}={"${name}": ${value}}`, false);
+    if (!t) return ''; E.put(r, t);
+    return reply(`${tick(name)} is now ${tick(value)}`, p, inStyle(p, E.done()), [`Settings of the model stand in ${tick(word)}, beside its name.`]);
+  };
   const withParams = (q0, p) => {
-    const m = /\b(temperature|top[_ ]p|max[_ ](?:completion[_ ])?tokens|reasoning[_ ]effort)\b.*?(?:to|at|of|=|:|is)?\s*[`"']?(-?\d[\d.]*|none|minimal|low|medium|high)[`"']?$/i.exec(q0.replace(/[.!?]+$/, '')); if (!m || py(p) || !/\bOrchestrationClient\b/.test(p.code)) return ''; const r = p.rd.rows.find(x => /\bmodel\s*:\s*\{/.test(x.t)); if (!r) return '';
+    const m = /\b(temperature|top[_ ]p|max[_ ](?:completion[_ ])?tokens|reasoning[_ ]effort)\b.*?(?:to|at|of|=|:|is)?\s*[`"']?(-?\d[\d.]*|none|minimal|low|medium|high)[`"']?$/i.exec(q0.replace(/[.!?]+$/, '')); if (!m) return ''; if (py(p)) return pyParams(m, p); if (!/\bOrchestrationClient\b/.test(p.code)) return ''; const r = p.rd.rows.find(x => /\bmodel\s*:\s*\{/.test(x.t)); if (!r) return '';
     const name = m[1].toLowerCase().replace(/ /g, '_'), value = /^-?\d/.test(m[2]) ? m[2] : `'${m[2].toLowerCase()}'`; const E = edit(p.code), raw = E.raw(r), i = raw.indexOf('{', raw.search(/\bmodel\s*:\s*\{/)), j = close(raw, i); if (j < 0) return ''; const model = (/name\s*:\s*["']([^"']+)/.exec(raw.slice(i, j)) || [])[1], row = ALL_MODELS.find(x => x.id === model);
     if (row && row.temp === 'never' && /^(?:temperature|top_p)$/.test(name)) return `${tick(model)} accepts no ${tick(name)}: the call would end with an error (400). This model thinks before it answers, and ${tick("reasoning_effort: 'low'")} is the setting that it has instead.`; if (/\bparams\s*:/.test(raw.slice(i, j))) return '';
     E.put(r, `${raw.slice(0, j).replace(/\s*$/, '')}, params: { ${name}: ${value} } ${raw.slice(j)}`); return reply(`${tick(name)} is now ${tick(value)}`, p, inStyle(p, E.done()), ['Settings of the model stand in `params`, beside its name.']);
@@ -185,11 +254,17 @@
   const SAVE = re('(?:save|write|store|export|put|print)\\b.*\\b(?:file|json|csv|txt)\\b.{0,30}'); const CHECK = re('(?:add |write |include |put in |do )?(?:an? |some |the |more )?(?:input )?(?:checks?|validation|input checks?|checks? (?:of|for) the (?:input|columns?|file|table|values?))(?: .{0,30})?', '(?:check|validate) (?:the |its |all )?(?:inputs?|columns?|file|table|values?|data|arguments?|parameters?|rows?)(?: .{0,20})?');
   const DB = /\b(?:hana|database|db)\b/; const SERVICE = re('(?:make|turn|convert|build|create|write|change|put|expose|offer|publish|provide|wrap|transform|use|run)\\b.*\\b(?:rest(?:ful)?(?: api| service)?|web ?(?:service|api|server)|http (?:service|api|server|endpoint)|api|micro ?service|endpoint|fastapi|flask|express)\\b.{0,30}', 'as (?:an? )?(?:rest(?:ful)? )?(?:web ?service|api|micro ?service|endpoint)', '(?:add|write|create) (?:an? |the )?(?:rest(?:ful)? )?(?:api|endpoint|web ?service)(?: .{0,30})?');
   const STREAM = re('(?:add |use |enable |with |support )?(?:the )?streaming(?: .{0,40})?', 'stream(?: (?:the|its|it|this|that|answers?|outputs?|responses?|results?|tokens?|text).{0,40})?', '(?:show|print|give|send|return|display|output|write) (?:me )?the (?:answer|output|response|result|text) (?:piece by piece|word by word|in pieces|step by step|while .{3,40}|as it (?:comes|arrives|is written).*|token by token|live)', 'make IT stream(?: .{0,30})?');
+  const small = q0 => q0.toLowerCase().replace(/[`"]/g, '').replace(/[?!.]+$/, '').trim();
+  // answers that are better than the general ones, so they are asked before all other rules
+  const early = (q0, p) => {
+    if (!p.rd || java(p)) return ''; const q = small(q0);
+    return CHECK.test(q) ? withTextCheck(p) || withFieldCheck(p) : ASK.test(q) && py(p) && !/\binput\(/.test(p.code) ? askParams(p) : '';
+  };
   const more = (q0, p) => {
-    if (!p.rd || p.rd.lang === 'java') return ''; const q = q0.toLowerCase().replace(/[`"]/g, '').replace(/[?!.]+$/, '').trim(); let t = '';
+    if (!p.rd || java(p)) return ''; const q = small(q0); let t = '';
     if (STREAM.test(q) && (t = withStreams(p))) return t; if (CHECK.test(q) && (t = withInputCheck(p))) return t; if (DB.test(q) && /^(?:please |can you |how (?:do|can) i |also |now )*(?:save|write|store|export|put|load|upload|insert|keep|send)\b/.test(q) && (t = withHanaTable(p))) return t;
     if (SAVE.test(q) && (t = withCallerSave(q0, p))) return t; if (ASK.test(q) && (t = withAsk(p))) return t; if (SERVICE.test(q) && (t = withService(q0, p))) return t; return withParams(q0, p);
   };
-  const change = F.programChange; F.programChange = (q0, p) => change(q0, p) || more(q0, p);
+  const change = F.programChange; F.programChange = (q0, p) => early(q0, p) || change(q0, p) || more(q0, p);
   F.moreKit = { SERVICE, STREAM, CHECK, ASK, SAVE };
 })();
