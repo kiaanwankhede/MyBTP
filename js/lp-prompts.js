@@ -253,9 +253,9 @@
     const bar = (label, dis) => `<div class="pe-rl"><span>${label}</span><span class="grow"></span><ui5-button design="Transparent" icon="copy" tooltip="Copy" class="pe-rcp" ${dis ? 'disabled' : ''} data-cb="${cb(() => copyResp())}"></ui5-button></div>`;
     if (!r) return `${bar('Text', true)}<div class="pe-rbox empty" id="peResp"><span>Run a query to display result</span></div>`;
     if (r.toolCalls) {
-      const f = r.toolCalls[0].function;
+      const l = r.toolCalls.map(c => `<b>${esc(c.function.name)}</b> with the arguments <span class="mono">${esc(c.function.arguments)}</span>`); const many = l.length > 1;
       return `${bar('Tool Calls')}<div class="pe-rbox code" id="peResp"><pre>${esc(J(r.toolCalls))}</pre></div>
-        ${learn(`The model did not answer in text. It asks your application to call <b>${esc(f.name)}</b> with the arguments <span class="mono">${esc(f.arguments)}</span>. The application runs the function and sends its result back to the model, which then writes the answer. The prompt editor stops here.`, 'guess')}`;
+        ${learn(`The model did not answer in text. It asks your application to call ${many ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0]}. The application runs the ${many ? 'functions and sends their results' : 'function and sends its result'} back to the model, which then writes the answer. The prompt editor stops here.`, 'guess')}`;
     }
     if (r.cut && !r.text) return `${bar('Text', true)}<div class="pe-rbox empty" id="peResp"><span>${LP.cutNote('', r.think)}</span></div>`;
     return `${bar('Text')}<div class="pe-rbox ${r.json ? 'code' : ''}" id="peResp">${r.json ? `<pre>${esc(r.text)}</pre>` : md(r.text)}</div>${r.cut ? `<div class="pe-cut">${LP.cutNote(r.text, r.think)}</div>` : ''}`;

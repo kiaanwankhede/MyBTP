@@ -176,7 +176,8 @@
     pairs.forEach(({ u, a }) => { const lab = labels.find(l => l.toLowerCase() === a.toLowerCase()); if (!lab) return; const us = [...new Set(content(u.replace(/\bTeams\b/g, 'msteams')))]; const plain = us.some(w => speaks(lab, w));
       toks.filter(t => us.some(w => near(w, t))).forEach(t => { const known = labels.filter(l => speaks(l, t)); score[lab] += known.includes(lab) ? 0.5 : known.length ? (plain ? 0 : 3) : GENERIC.has(t) ? 0 : 0.75; }); });
     let best = labels.reduce((b, l) => (score[l] > score[b] ? l : b), labels[0]);
-    if (!score[best]) best = labels.find(l => /^(other|general|misc)/i.test(l)) || best;
+    // no word of the topics above in it: the larger word lists of js/fakellm-labels.js
+    if (!score[best]) { const x = F.labelFor ? F.labelFor(labels, item, sys) : null; best = x && x.sure && (x.hits || []).length ? x.label : labels.find(l => /^(other|general|misc)/i.test(l)) || best; }
     const only = pairs.length > 0 || /(?:only|just)\s+(?:with\s+)?(?:the\s+|one\s+|a single\s+)?(?:label|category|class|word)\b|\b(?:label|category) only\b|\bno (?:explanation|other text|extra text|additional text)\b|\bone word\b|\bsingle word\b|\bnothing else\b|\bwithout (?:any )?(?:explanation|comment)/i.test(`${sys}\n${raw}`);
     const weak = opt.fmt && F.weak(opt.model);
     const text = only ? (weak && !pairs.length ? `Label: ${best}` : best)
