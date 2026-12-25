@@ -181,7 +181,7 @@
     ['==|double equals', '===|triple equals', '==', '===', ['Compares|The values, after changing the type|Value and type', '0 and "0"|Equal|Not equal', 'null and undefined|Equal|Not equal'], '', '', 'Take === as a rule.'],
   ].map(([a, b, ...r]) => [new RegExp(`^(?:${a})$`, 'i'), new RegExp(`^(?:${b})$`, 'i'), ...r]);
 
-  const norm = t => String(t || '').toLowerCase().replace(/["'“”*`?!]|\.$/g, '').replace(/\s*\([^)]*\)/g, '').replace(/^(?:(?:the|an?|using|use|to use|with|my|our|building|build|to build|a plain|sap's)\s+)+/, '').replace(/\s+/g, ' ').trim();
+  const norm = t => String(t || '').toLowerCase().replace(/["'“”*`?!]|\.$/g, '').replace(/\s*\([^)]*\)/g, '').replace(/^(?:(?:the|an?|using|use|to use|with|my|our|building|build|to build|a plain|plain|sap's)\s+)+/, '').replace(/\s+/g, ' ').trim();
   // the names as they stand in the table: "COUNT(*)" and "COUNT(column)", "A separate vector database"
   const name = t => String(t || '').toLowerCase().replace(/[`"'“”?!]|\.$/g, '').replace(/^(?:the|an?)\s+/, '').trim();
   const byName = (a, b) => { for (const e of VS) { if (name(e[2]) === name(a) && name(e[3]) === name(b)) return { e, turn: false }; if (name(e[2]) === name(b) && name(e[3]) === name(a)) return { e, turn: true }; } return null; };
@@ -193,6 +193,7 @@
     new RegExp(`\\b(?:compare|comparison (?:of|between)|table comparing)\\s+${NAME}\\s+(?:and|with|to|vs\\.?|versus|against)\\s+${NAME}${END}`, 'i'),
     new RegExp(`\\bhow\\s+(?:do|does|is|are)\\s+${NAME}\\s+(?:differ|different)\\s+from\\s+${NAME}${END}`, 'i'),
     new RegExp(`^\\s*(?:is|are)\\s+${NAME}\\s+(?:the same(?: thing)? as|better than|cheaper than|different from|worse than|safer than|faster than)\\s+${NAME}${END}`, 'i'),
+    new RegExp(`^\\s*(?:(?:and|so|but|then)\\s+)?(?:(?:why|when|how|in what way)\\s+)?(?:is|are)\\s+${NAME}\\s+(?:(?:so |very )?much |often |usually |always |really |even |a lot )?(?:better|worse|cheaper|faster|slower|safer|easier|simpler|shorter|(?:more|less) \\w+)\\s+than\\s+${NAME}${END}`, 'i'),
     new RegExp(`\\b(?:when|why|where)\\s+(?:should|do|would|shall|to|must)\\s+(?:(?:i|we|you|one)\\s+)?(?:better\\s+)?(?:use|choose|take|pick|prefer|need|build|go for|select)?\\s*${NAME}\\s+(?:instead of|rather than|and not|over|and when(?:\\s+(?:should|do|to)?\\s*(?:i|we|you)?\\s*(?:use|choose|take|pick|need|build)?)?|or)\\s+${NAME}${END}`, 'i'),
     new RegExp(`\\b(?:should|shall|can|must)\\s+(?:i|we|you|one)\\s+(?:better\\s+)?(?:use|choose|take|pick|prefer|learn|build|go for|go with|start with|select)\\s+${NAME}\\s+(?:or|instead of|rather than|over)\\s+${NAME}${END}`, 'i'),
     new RegExp(`\\b(?:which|what)\\s+(?:one\\s+)?is\\s+(?:better|cheaper|faster|safer|best|more \\w+)\\b[^:,?]{0,40}[:,]?\\s+${NAME}\\s+or\\s+${NAME}${END}`, 'i'),

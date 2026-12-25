@@ -285,13 +285,14 @@
   // a program that translates gets the language as a value: `"language": "Italian"`
   const asValue = (t, p) => { const m = new RegExp(`^Answer in (${LANG})\\.$`, 'i').exec(t); return m && /\{\{?\??(?:\w+_)?lang(?:uage)?\}/i.test(p.code) ? change(`change the language to ${m[1]}`, p).replace(/^That stands there already, in line (\d+): (.+)$/, `The program gets the language as a value, and it is ${cap(m[1])} already, in line $1.`) : ''; };
   const withSystem = (w, p) => {
-    const value = w.text && asValue(w.text, p); if (value) return value;
+    const value = w.text && !w.exact && asValue(w.text, p); if (value) return value;
     const bare = w.bare, t = w.text || (bare === 'role' ? SOMEONE : DEFAULT), old = systemOf(p);
     if (old) {
       if (old.from < 0) return `The system message comes from ${tick(old.name)}, in line ${old.line}. Put the sentence where this text is made: ${tick(t)}`;
       const place = `in line ${old.line}: ${tick(old.text.trim().replace(/\s+/g, ' ').slice(0, 160))}`; if (bare && (bare === 'message' || sentences(old.text).some(s => kindOf(s) === 0 && !/^you are a (?:helpful |friendly )?(?:ai )?assistant\.?$/i.test(s)))) return `The program has ${bare === 'role' ? 'a role' : 'a system message'} already, ${place}\n\nSay what should stand there, for example "Change the system message to: Answer in German."`;
-      const j = w.exact && !bare ? { text: t, out: [] } : joined(old.text, t); if (j.text.replace(/\s+/g, ' ').trim() === old.text.replace(/\s+/g, ' ').trim()) return `The system message says that already, ${place}`;
-      return reply(NEW, p, rewritten(p, old, j.text), [j.out.length && `The new text takes the place of "${j.out.join(' ').replace(/\.$/, '')}".`, about(t, bare)]);
+      // a text with a gap for the documents must keep it, otherwise the program stops
+      const gaps = [...old.text.matchAll(/\{\{?\??(\w+)\}?\}/g)].map(m => m[1]), needs = gaps.find(g => /context|documents?|docs|sources/.test(g)); const j = w.exact && !bare && !needs ? { text: t, out: [] } : joined(old.text, t); if (j.text.replace(/\s+/g, ' ').trim() === old.text.replace(/\s+/g, ' ').trim()) return `The system message says that already, ${place}`;
+      return reply(NEW, p, rewritten(p, old, j.text), [w.exact && needs && `The old sentence stays behind the new one, because it brings ${tick(`{${needs}}`)} to the model. The program needs that.`, w.exact && !needs && gaps.length && `The program still hands over ${gaps.map(tick).join(' and ')}, but no text uses ${gaps.length > 1 ? 'them' : 'it'} any more.`, j.out.length && `The new text takes the place of "${j.out.join(' ').replace(/\.$/, '')}".`, about(t, bare)]);
     }
     const f = asFirst(t, p); if (f) {
       const { c, r } = f; const says = r.plain ? 'This prompt is one text without roles, so the sentence stands at its beginning.' : r.agent ? 'An agent gets its rules when it is made. They count for each step, also for the choice of a tool.' : r.chat ? `It is the first entry of ${tick(r.chat)}, so it counts for the whole conversation.` : r.list ? 'It goes in front of the messages with each call, so it does not have to stand in the list itself.' : `The system message goes to the model before the question${r.n > 1 ? `, in ${r.n === 2 ? 'both' : `all ${r.n}`} calls` : ''}. The model follows it more than the question.`;
@@ -304,6 +305,7 @@
   const SENDS = '(?:answer|reply|respond|return|output|give|send|produce|write|print|speak)';
   const JSONWISH = [rx(`(?:return|give|get|output|print|show|want|have|send|need|receive|make|turn|convert)(?: me| back)?(?: the| its| all| my)? (?:answers?|results?|repl(?:y|ies)|responses?|output)${OF}(?: back)? (?:to be )?(?:as|in|into|with) (?:valid |a |only )*json\\b.*`), rx('(?:use|turn on|switch on|activate|enable|add|set)(?: the| a)? (?:json[ -]?mode|json (?:output|answers?|format|schema)|structured (?:output|answers?|responses?)s?)(?: .*)?'),
     rx(`(?:make|let|have|get|force|tell|ask|instruct|can|could)\\s+${WHO}\\s+(?:that it should |to )?(?:only |always )?${SENDS}\\b.*\\bjson\\b.*`), rx(`${WHO}\\s+(?:should|must|shall|has to|needs to)\\s+(?:only |always )?${SENDS}\\b.*\\bjson\\b.*`), rx(`${TEXT}\\s+(?:should|must|has to|have to) be (?:in |valid |as |a )*json\\b.*`), rx('(?:get|want|need|receive|return)(?: only| valid| back| a)* json\\b.*')];
+  const ASJSON = rx('(?:as|in|with)(?: valid| a)? json(?: format| object| output)?(?: please)?');
   const KEYS = [[/\bsummar/i, ['summary', 'topic']], [/\btranslat/i, ['translation', 'language']], [/\bclassif|\bcategor/i, ['category', 'reason']], [/\bsentiment|\breviews?\b/i, ['sentiment', 'reason']]];
   const keysOf = (q, p) => {
     const m = /\bjson\b(?: object| format)?,? (?:with|and|containing|that has|having)(?: only)?(?: the)?(?: (?:fields?|keys?|properties|entries|attributes))?:? (.+)$/i.exec(q);
@@ -391,7 +393,7 @@
     const end = (c, n1, more) => { const r = live ? null : parsed(c, p); let x = r ? r.c : c; if (!js && (r || live)) x = r ? addPy(x, 'import json') : x; const how = js ? 'JSON.parse' : 'json.loads';
       return reply(LEADJ, p, x, [n1, r && r.fn ? `${tick(r.fn)} returns ${js ? 'an object' : 'a dictionary'} now: ${tick(js ? `(await ${r.fn}(…)).${keys[0]}` : `${r.fn}(…)["${keys[0]}"]`)} is the text.` : live ? `The answer is still a text here${/["']assistant["']/.test(p.code) ? ', because the model gets it back in the next round' : ', because it comes in pieces'}. When it is complete, ${tick(`${how}(answer)`)} makes ${js ? 'an object' : 'a dictionary'} out of it.` : r ? '' : `${tick(`${how}(…)`)} makes ${js ? 'an object' : 'a dictionary'} out of the text of the answer.`, more]); };
     // SAP's orchestration service takes a schema, so no sentence is needed
-    if (js && /\btemplate\s*:\s*\[/.test(p.code) && /\bOrchestrationClient\b/.test(p.code)) { const m = /\bprompt\s*:\s*\{/.exec(p.code); if (m) { const i = m.index + m[0].length - 1, j = close(p.code, i), pad = /^[ \t]*/.exec(p.code.slice(p.code.lastIndexOf('\n', i) + 1))[0]; const c = `${p.code.slice(0, i + 1)}\n${pieces(p.code.slice(i + 1, j)).map(x => `${pad}  ${x},`).join('\n')}\n${pad}  response_format: {\n${pad}    type: 'json_schema',\n${pad}    json_schema: { name: 'answer', strict: true, schema },\n${pad}  },\n${pad}${p.code.slice(j)}`; return end(atTop(c, `const schema = ${schemaOf(keys, true, q)};`, p), '`schema` describes the JSON; change the fields there. With `strict` the model keeps to it.'); } }
+    if (js && /\btemplate\s*:\s*\[/.test(p.code) && /\bOrchestrationClient\b/.test(p.code)) { const m = /\bprompt\s*:\s*\{/.exec(p.code); if (m) { const i = m.index + m[0].length - 1, j = close(p.code, i), pad = /^[ \t]*/.exec(p.code.slice(p.code.lastIndexOf('\n', i) + 1))[0]; const inside = p.code.slice(i + 1, j), deeper = x => (/^[ \t]*\n/.test(inside) ? x : x.replace(/\n(?=[^\n])/g, '\n  ')); const c = `${p.code.slice(0, i + 1)}\n${pieces(inside).map(x => `${pad}  ${deeper(x)},`).join('\n')}\n${pad}  response_format: {\n${pad}    type: 'json_schema',\n${pad}    json_schema: { name: 'answer', strict: true, schema },\n${pad}  },\n${pad}${p.code.slice(j)}`; return end(atTop(c, `const schema = ${schemaOf(keys, true, q)};`, p), '`schema` describes the JSON; change the fields there. With `strict` the model keeps to it.'); } }
     if (!js && /orchestration_v2/.test(p.code) && /\bTemplate\(/.test(p.code)) { let c = G.addArg(p.code, 'Template', 'response_format=ResponseFormatJsonSchema(\n    json_schema=JSONResponseSchema(name="answer", schema=schema, strict=True)\n)', false); if (c) { const at = c.indexOf('response_format=ResponseFormatJsonSchema('), i = close(c, c.lastIndexOf('Template(', at) + 8), a = c.lastIndexOf('Template(', at) + 9; c = `${c.slice(0, a)}\n${pieces(c.slice(a, i)).map(x => x.split('\n').map(l => `    ${l}`).join('\n')).join(',\n')},\n${c.slice(i)}`; c = M.importInto(c, 'gen_ai_hub.orchestration_v2', ['JSONResponseSchema', 'ResponseFormatJsonSchema']); return end(atTop(c, `schema = ${schemaOf(keys, false, '"')}`, p), '`schema` describes the JSON; change the fields there. With `strict` the model keeps to it.'); } }
     const open = !isClaude(p.code) && /\.chat\.completions\.create\(/.test(p.code), t = open ? `Answer with a JSON object with the ${word} ${names}.` : `Answer only with a JSON object with the ${word} ${names}, without any other text.`;
     const old = systemOf(p); let c = old ? (old.from < 0 ? '' : rewritten(p, old, joined(old.text, t).text)) : (asFirst(t, p) || {}).c; if (!c) return '';
@@ -399,10 +401,104 @@
     return end(c, open ? 'With `response_format` the answer is always valid JSON. This works only when the word JSON stands in the messages, so the system message names it together with the keys.' : `The keys stand in the system message; change them there. This is only a request: when the model writes other words around the JSON, ${tick(js ? 'JSON.parse' : 'json.loads')} stops with an error.`, isClaude(p.code) ? 'Safer with Claude: describe the JSON as a tool with an `input_schema`, then the answer has this form.' : '');
   };
 
+  // the entries of the JSON that the model of a program gives back: from the class, the schema or the sentence for the model
+  F.answerKeys = p => {
+    const c = p.code; if (!/\bresponse_format\b|with_structured_output|withStructuredOutput|\bjson\.loads\(|\bJSON\.parse\(/.test(c)) return []; const cls = (/with_structured_output\((\w+)|response_format\s*=\s*([A-Z]\w+)\b(?!\()/.exec(c) || []).slice(1).find(Boolean);
+    const body = cls && new RegExp(`^class ${esc(cls)}\\([^)]*\\):\\n((?:[ \\t]+.*\\n?)+)`, 'm').exec(c); if (body) return [...body[1].matchAll(/^[ \t]+(\w+)\s*:/gm)].map(m => m[1]);
+    const need = /["']?required["']?\s*:\s*\[([^\]]*)\]/.exec(c); if (need) return [...need[1].matchAll(/["'](\w+)["']/g)].map(m => m[1]);
+    const said = /\bkeys? ((?:\\?["']\w+\\?["'](?:, and |, | and )?)+)/.exec(textsIn(c.replace(/`/g, '"')) || ''); return said ? [...said[1].matchAll(/["'](\w+)\\?["']/g)].map(m => m[1]) : [];
+  };
+  const READS = rx('(?:how (?:do|can|could|should|would) (?:i|we|you)|how to)\\s+(?:now )?(?:read|use|get|access|take|handle|work with|print|show|extract|reach|parse)\\s+(?:only |just |out |at )*(?:the |its |my |a |each |one |single )*(\\w+)(?:\\s+(?:now|then|out|separately|alone|again|of it|from it|(?:from|of|in|out of|with) (?:the |this |my )?(?:json|answer|result|response|object|dictionary|python|javascript|code|program)))*');
+  const readsJson = (q, p) => {
+    const m = READS.exec(q), keys = m ? F.answerKeys(p) : []; if (!keys.length) return ''; const w = m[1].toLowerCase(), all = /^(?:answers?|results?|json|fields?|keys?|values?|data|texts?|responses?|objects?|dictionary|repl(?:y|ies)|entries|entry)$/.test(w); if (!all && !keys.includes(w)) return '';
+    const js = jsCode(p), l = keys.includes(w) && w !== 'answer' ? [w] : keys, k = X.kindOf(p), show = v => (js ? `console.log(${v});` : `print(${v})`);
+    if (k === 'web') return `Whoever calls the service gets the entries by their names. In JavaScript:\n\n${fence('js', `const data = await response.json();\n${l.map(x => `console.log(data.${x});`).join('\n')}`)}\n\nIn Python:\n\n${fence('python', `data = response.json()\n${l.map(x => `print(data["${x}"])`).join('\n')}`)}`;
+    if (LIVES(p)) return `The answer is still a text. When it is complete, make ${js ? 'an object' : 'a dictionary'} out of it:\n\n${fence(p.tag, js ? `const data = JSON.parse(answer);\n${l.map(x => show(`data.${x}`)).join('\n')}` : `import json\n\ndata = json.loads(answer)\n${l.map(x => show(`data["${x}"]`)).join('\n')}`)}`;
+    const fn = M.ownFns(p).find(n => { const f = X.insideOf(n, p); return f && f.body.some(r => /\bjson\.loads\(|\bJSON\.parse\(|\.model_dump\(|with_structured_output|structured_llm/.test(r.t)); }), wait = fn && new RegExp(`async (?:def|function) ${fn}\\b|${fn}\\s*=\\s*async\\b`).test(p.code);
+    const has = fn && new RegExp(`(?<!def |function |[\\w.])${fn}\\((?:[^()]|\\([^()]*\\))*\\)`).exec(p.rd.rows.filter(r => !r.deep).map(r => r.t).join('\n')), call = has ? has[0] : fn ? X.callOf(fn, p) : ''; const get = wait ? (js ? `await ${call}` : `asyncio.run(${call})`) : call;
+    if (fn && js) return `${tick(fn)} gives back an object, and each entry has its name:\n\n${fence(p.tag, `const { ${l.join(', ')} } = ${get};\n${l.map(show).join('\n')}`)}\n\nOr only one of them: ${tick(wait ? `(${get}).${l[0]}` : `${get}.${l[0]}`)}`;
+    if (fn) return `${tick(fn)} gives back a dictionary, and each entry has its name:\n\n${fence('python', `result = ${get}\n${l.map(x => show(`result["${x}"]`)).join('\n')}`)}\n\n${tick(`result.get("${l[0]}", "")`)} gives an empty text instead of an error when the entry is missing.`;
+    return `Each entry has its name:\n\n${fence(p.tag, l.map(x => show(js ? `answer.${x}` : `answer["${x}"]`)).join('\n'))}`;
+  };
+
+  /* ---------- "Remove the system message" ---------- */
+  const REMOVE = [rx(`(?:remove|delete|drop|cut|take out|take away|leave out|throw out|get rid of|skip|undo)\\s+(?:the |its |my |this |that |again )*${PART}(?: again| completely)?`), rx(`(?:i |we )?(?:don't|do not) (?:want|need|use) (?:a |the |any )?${PART}(?: any ?more)?`), rx(`(?:make it |do it )?without (?:a |the |any )?${PART}`)];
+  const OPENS = { '{': '}', '(': ')', '[': ']' };
+  // from the bracket that opens before `at` to the one that closes, with the comma behind it
+  const entryAt = (c, at) => { let i = at; while (i >= 0 && !OPENS[c[i]]) i--; if (i < 0) return null; const j = close(c, i); if (j < 0) return null; const before = /(?:new )?SystemMessage$/.exec(c.slice(0, i)); return [before ? i - before[0].length : i, j + 1]; };
+  const cutOut = (c, a, b) => {
+    const comma = /^\s*,/.exec(c.slice(b)); let i = a, j = b + (comma ? comma[0].length : 0); const line = c.lastIndexOf('\n', a - 1) + 1, rest = /^[ \t]*(?:\n|$)/.exec(c.slice(j));
+    if (!c.slice(line, a).trim() && rest) { i = line; j += rest[0].length; } else if (comma) j += /^[ \t]*/.exec(c.slice(j))[0].length; else i -= (/,\s*$/.exec(c.slice(0, a)) || [''])[0].length;
+    return `${c.slice(0, i)}${c.slice(j)}`;
+  };
+  const without = p => {
+    const old = systemOf(p); if (!old) return N.brain(p) === 'text' ? 'The program has no system message: it sends only the question to the model.' : F.wishMisfit('change the system message to "x"', p); const c = p.code, js = jsCode(p); let at = null;
+    PLACES.some((re, k) => { const m = [...c.matchAll(re)].filter(x => !/^(?:None|null|undefined|true|false|str|string)$/i.test(x[1])).pop(); if (!m) return false; at = k < 3 ? entryAt(c, k === 0 ? m.index : m.index + m[0].length - m[1].length - 1) : [m.index + (/^\b(?:create)/i.test(m[0]) ? m[0].lastIndexOf('prompt') : 0), m.index + m[0].length]; return true; });
+    if (!at) return ''; if (old.call) return `The text stands in the call of ${tick(old.call)}, in line ${old.line}. It is easiest to put another one there: say "Change the system message to: Answer in German."`; let t = c;
+    // the constant with the text goes as well when nothing else needs it
+    const name = old.name && old.from >= 0 && (c.match(new RegExp(`(?<![\\w.])${esc(old.name)}\\b`, 'g')) || []).length === 2 ? old.name : ''; const first = name ? c.lastIndexOf('\n', old.from) + 1 : -1;
+    const gone = x => { let j = old.from + old.value.length; j += /^;?[ \t]*\n?\n?/.exec(x.slice(j))[0].length; return `${x.slice(0, first)}${x.slice(j)}`; };
+    if (name && first > at[0]) t = cutOut(gone(t), at[0], at[1]); else { t = cutOut(t, at[0], at[1]); if (name) t = gone(t); }
+    t = t.replace(/([=:([,]\s*)\[\s*\n\s*\]/g, '$1[]'); if (!/\bSystemMessage\(/.test(t)) t = t.replace(/^from [\w.]+ import SystemMessage\n/m, '').replace(/(\bimport\b[^\n]*(?:\([^)]*)?)\bSystemMessage,\s*/, '$1').replace(/,\s*SystemMessage\b(?=[^\n]*(?:\n|\)))/, '');
+    return reply('Here is the program without a system message', p, js ? t : t.replace(/^\n+/, ''), ['The model then answers as it was trained: in the language of the question, and mostly with more words.', name && `${tick(name)} is gone too, because nothing uses it any more.`]);
+  };
+
+  /* ---------- "Make it more creative", "Always the same answer" ---------- */
+  const ITS = `(?:(?:make|let|have) (?:${WHO}|${TEXTS})(?: be| sound| become)? |(?:${WHO}|${TEXTS}) (?:should|must) (?:be|become) |be |i (?:want|need|would like) )?(?:a bit |much |a little |far |even )?`;
+  const LIVELY = rx(`${ITS}(?:more (?:creative|random|varied|surprising|imaginative|original|diverse|inventive)|less (?:predictable|deterministic|repetitive|boring))(?: answers?)?`), STEADY = [rx(`${ITS}(?:less (?:creative|random|varied|imaginative)|(?:more )?(?:deterministic|predictable|stable|consistent|reproducible|repeatable))(?: answers?)?`),
+    rx(`(?:(?:${TEXTS}|${WHO}) .*|i (?:always )?(?:want|need|would like|expect) .*|always .*|give me .*|make .*)?\\b(?:always )?the same (?:answers?|results?|output|reply)(?: (?:each|every) time| always| for the same question)?`), rx(`${TEXTS} (?:are|is|look|change|differ|vary)(?: always)?(?: different| another one)? (?:every|each) time`)];
+  const heat = (q, p) => {
+    const up = LIVELY.test(q), down = !up && !/^(?:why|does|do|is|are|can|will|what|how)\b/i.test(q) && STEADY.some(r => r.test(q)); if (!up && !down) return ''; if (N.brain(p) !== 'text') return up || N.brain(p) === 'elsewhere' ? F.wishMisfit(`set the temperature to ${up ? '0.9' : '0'}`, p) : ''; const t = change(`set the temperature to ${up ? '0.9' : '0'}`, p); if (!t) return '';
+    const known = /says how freely the model|more varied and surprising/.test(t); return !/^`temperature` is now/.test(t) || (up ? /more varied and surprising/ : /same question nearly always/).test(t) ? t : `${t}\n\n${up ? (known ? 'So the answers bring more ideas, and also more mistakes.' : 'A high temperature lets the model choose rarer words more often: more ideas, and also more mistakes.') : `${known ? 'So' : 'With `0` the model nearly always takes the most likely word, so'} the same question gives nearly the same answer. A guarantee it is not.`}`;
+  };
+
+  /* ---------- "Change the question to …" when no question stands in the program ---------- */
+  const SAMPLE = /How many leave days do I have\?|The printer does not work\./g;
+  const noQuestion = (q0, p) => {
+    const w = P.wantedText(q0, p), kind = w && w.kind.trim().toLowerCase(); if (!w || !/^(?:(?:user |first )?(?:question|prompt|message|request))$/.test(kind) || P.textAt(kind, p)) return ''; const b = N.brain(p), k = X.kindOf(p), js = jsCode(p), c = p.code, lineOf = re => (p.rd.rows.find(r => re.test(r.t)) || {}).a;
+    if (b === 'vector') return `This program makes vectors and asks no question. ${N.offer(p)}`; if (['', 'ml', 'mcp', 'test'].includes(b)) return `${N.none(p)}, so there is no ${kind.split(' ').pop()} in it. ${N.offer(p)}`;
+    if (k === 'web') { const t = X.call(p).replace(SAMPLE, JSON.stringify(w.to).slice(1, -1).replace(/'/g, "'\\''")); return `The ${kind} comes with each request, it does not stand in the program. ${t}`; }
+    const field = lineOf(/\bst\.(?:chat_input|text_input|text_area)\(/), asks = lineOf(/\binput\(|\.question\(|\bprompt\(/); if (field) return `The ${kind} comes from the input field of the page, in line ${field}: type ${tick(w.to)} there.`;
+    if (asks) return `The program asks for the ${kind} while it runs, in line ${asks}. Type ${tick(w.to)} there.`;
+    // a text with a gap: the whole text is new, and the value for the gap is not needed any more
+    const g = new RegExp(`(?:["']?role["']?\\s*:\\s*["']user["']\\s*,\\s*["']?content["']?\\s*:\\s*|\\bUserMessage\\(\\s*(?:content\\s*=\\s*)?)(${STR})`).exec(c), names = g ? [...g[1].matchAll(/\{\{\??(\w+)\}\}/g)].map(m => m[1]) : [];
+    const v = /(?:\{\s*placeholderValues\s*:\s*\{([^{}]*)\}\s*,?\s*\}|\bplaceholder_values\s*=\s*\{([^{}]*)\}\s*,?\s*)/.exec(c), values = v ? pieces(v[1] || v[2] || '') : [];
+    if (names.length && v && values.length && values.every(x => new RegExp(`:\\s*(?:${STR}|-?[\\d.]+)$`).test(x.trim()))) {
+      const at = g.index + g[0].length - g[1].length; const parts = [[at, at + g[1].length, quoted(w.to, js, p)], [v.index, v.index + v[0].length, '']].sort((x, y) => y[0] - x[0]); const t = parts.reduce((s, [i, j, x]) => s.slice(0, i) + x + s.slice(j), c);
+      return reply(`Here is the program with the new ${kind}`, p, t, [`The old one had a gap for ${names.map(tick).join(' and ')}. The new one has none, so the value is gone too.`]);
+    }
+    // a prompt around a text of the program: "Classify this ticket …: {ticket}"
+    const inside = new RegExp(`(?:f|\\$)?(["'\`])(?:(?!\\1)[^\\\\\\n]|\\\\.)*\\{\\{?\\??(\\w+)\\}\\}?(?:(?!\\1)[^\\\\\\n]|\\\\.)*\\1`).exec(c), n = inside && inside[2];
+    const fn = X.mainFn(p); if (n && !/^(?:question|query|prompt|text|message|q)$/.test(n) && P.textAt(n.replace(/_/g, ' '), p)) return `The prompt of this program is made around ${tick(n)}, in line ${lineAt(c, inside.index)}: ${tick(inside[0].replace(/\s+/g, ' ').slice(0, 120))}. Say "Change the ${n.replace(/_/g, ' ')} to …", then it gets another text.`;
+    // the question is made from the data of the program: ask(book.title)
+    const made = p.rd.rows.map(r => [r, /(?<!def |function |[\w.])((?:llm\.(?:a?invoke|stream)|(?:client|chain|agent)\.\w+|ask)\()\s*([A-Za-z_][\w.[\]"']*)\s*\)/.exec(r.t)]).find(x => x[1] && !/^(?:question|query|prompt|text|message|messages|q)$/.test(x[1][2]));
+    if (made && !(fn && new RegExp(`(?:def|function) ${fn}\\b`).test(c))) return `The question comes from the data, in line ${made[0].a}: ${tick(made[1][0])}. With ${tick(`${made[1][1]}${quoted(w.to, js, p)})`)} there, the model gets the same question each time.`;
+    if (!fn || p.rd.rows.some(r => !r.deep && new RegExp(`(?<!def |function |[\\w.])${fn}\\(`).test(r.t))) return ''; const call = X.callOf(fn, p).replace(/(["'])(?:(?!\1)[^\\\n]|\\.)*\1/, () => quoted(w.to, js, p)); if (!call.includes(w.to)) return ''; const wait = new RegExp(`async (?:def|function) ${fn}\\b|${fn}\\s*=\\s*async\\b`).test(c);
+    const line = js ? `console.log(${wait ? 'await ' : ''}${call});` : wait ? `print(asyncio.run(${call}))` : `print(${call})`, t = `${c.trimEnd()}\n${js ? '' : '\n'}\n${line}`;
+    return reply(`Here is the program with this ${kind}`, p, wait && !js ? addPy(t, 'import asyncio') : t, [`The program had only the function ${tick(fn)}. The ${kind} stands where the function is called, in the last line.`]);
+  };
+
   F.programChange = (q0, p) => {
-    if (!p.rd || p.rd.lang === 'java') return change(q0, p); const q = String(q0).replace(/[\s.?!]+$/, '').replace(LEAD, '').replace(HERE, '');
-    if (/\b(?:json|structured)\b/i.test(q) && q.length < 160 && !FILE.test(q) && JSONWISH.some(r => r.test(q))) { const t = asJson(q, p); if (t) return t; }
-    const w = wish(q0); return (w && withSystem(w, p)) || change(q0, p);
+    if (!p.rd || p.rd.lang === 'java') return change(q0, p) || (p.rd ? noQuestion(q0, p) : ''); const q = String(q0).replace(/[\s.?!]+$/, '').replace(LEAD, '').replace(HERE, '');
+    if (/\b(?:json|structured)\b/i.test(q) && q.length < 160 && !FILE.test(q) && (JSONWISH.some(r => r.test(q)) || (ASJSON.test(q) && (N.brain(p) === 'text' || p.at >= p.all.length - 2)))) { const t = asJson(q, p); if (t) return t; }
+    const asks = String(q0).replace(/[\s.?!]+$/, '').replace(/^(?:and|so|but|then) /i, ''), t = readsJson(asks, p) || (REMOVE.some(r => r.test(q)) && without(p)) || heat(q, p); if (t) return t;
+    const w = wish(q0); return (w && withSystem(w, p)) || noQuestion(q0, p) || change(q0, p);
   };
   F.promptWish = wish;
+
+  // behind an answer about the system message the next message can be its text alone: "You are an HR assistant", "In German please"
+  const TOLD = /^(?:Here is the program with(?:out)? (?:a|the new) system message|Here is the program with this rule|The program has (?:a role|a system message|no system message)|The system message (?:says|comes))/;
+  const alone = raw => {
+    const q = String(raw).trim().replace(/^(?:and|but|now|then|also|please)\s+/i, '').replace(/[\s.!]+$/, ''); if (!q || q.length > 200 || /[?\n]/.test(raw)) return null; let m = /^you(?:'re| are) (.+)$/i.exec(q);
+    if (m) return isPerson(m[1]) ? { text: role(m[1]) } : null; m = rx(`(?:only |always )?in (${LANG})(?: only)?(?: please)?`).exec(q); if (m) return { text: `Answer in ${cap(m[1].toLowerCase())}.` };
+    const t = /^(?:answer|reply|respond|speak|be|never|always|do not|don't|only)\b/i.test(q) && rule(q.replace(/ please$/i, '')); return t ? { text: t } : null;
+  };
+  const next = F.programNext;
+  F.programNext = (raw, hist) => {
+    const said = (hist || []).filter(m => m && m.role === 'assistant').pop(), w = said && TOLD.test(String(said.content || said.text || '')) ? alone(raw) : null; const p = w && X.last(hist); if (!p) return next(raw, hist);
+    if (p.rd === undefined) p.rd = X.read(p.code, p.lang); return (p.rd && p.rd.lang !== 'java' && withSystem(w, p)) || next(raw, hist);
+  };
+
+  // the two ways to get short answers
+  if (F.VS) F.VS.unshift([/^(?:the |a )?(?:system (?:message|prompt)|(?:sentence|rule) (?:about the length|in the system message))$/, /^(?:the |a )?(?:small |low )?`?max[_ ]?(?:completion[_ ]|output[_ ])?tokens`?$/, 'A sentence in the system message', '`max_tokens`', ['What it does|the model plans a short answer|the answer stops when the number is reached', 'The end|a whole sentence|often in the middle of a word; `finish_reason` is then "length"', 'How exact|roughly: "at most two sentences" can become three|exact, counted in tokens', 'Good for|the length that people like to read|a lid on the costs'], 'the answers are too long for the reader', 'you want to be sure that no answer gets very expensive', 'Take both: the sentence for the length, and `max_tokens` well above it, so that it is reached only when something goes wrong.']);
 })();

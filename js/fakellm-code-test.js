@@ -109,7 +109,7 @@
   };
   // a long line of a test in several lines
   const broken = line => {
-    const m = /^(assert .+? == )(\[.+\]|\{.+\})$/.exec(line); if (line.length < 85 || !m) return line;
+    const m = /^((?:assert .+? == )|(?:[\w.[\]]+ = ))(\[.+\]|\{.+\})$/.exec(line); if (line.length < 85 || !m) return line;
     return `${m[1]}${m[2][0]}\n${pieces(m[2].slice(1, -1)).map(x => `    ${x},`).join('\n')}\n${m[2].slice(-1)}`;
   };
   const rowsText = v => `[\n${pieces(v.slice(1, -1)).map(x => `    ${x},`).join('\n')}\n]`;
@@ -347,10 +347,16 @@ class BaseModel:
   const WORD = /^(?:if|else|elif|for|in|not|and|or|is|return|try|except|finally|with|as|while|raise|yield|lambda|None|True|False|async|await|pass|break|continue|from|import|assert|del|global|def|class|self|cls)$/;
   const PATH = '((?:\\.\\w+|\\[(?:-?\\d+|["\']\\w+["\'])\\])*)';
   const word = v => `(?<![\\w."'])${esc(v)}`;
+  // a text as a line of Python: '{"answer": "30 days"}' reads better than one with \"
+  const lit = t => (/"/.test(t) && !/['\\\n]/.test(t) ? `'${t}'` : JSON.stringify(t));
+  // the entries of an answer that comes as JSON, as the program names them
+  const SAYS = { answer: '30 days', topic: 'leave', summary: 'The printer is broken.', translation: 'Der Drucker funktioniert nicht.', language: 'German', category: 'hardware', sentiment: 'negative', reason: 'It does not print.' };
+  const formOf = keys => `{${keys.map(k => `"${k}": ${SAYS[k] ? `"${SAYS[k]}"` : sample(k, '', false)}`).join(', ')}}`;
+  const keysOf = p => ((F.answerKeys && F.answerKeys(p)) || []);
   // what the last name of a path gives in the test: .content, .output_text, .status_code
   const valueAt = (path, text) => {
     const n = (/(\w+)["'\]]*$/.exec(path) || [])[1] || ''; const FIX = { id: '"d1"', name: '"Asha"', model: '"gpt-5-mini"', url: '"https://example.com"', status: '"RUNNING"', status_code: '200', ok: 'True', tool_calls: '[]', embedding: '[0.1, 0.2]' };
-    return FIX[n] || (/^(?:content|text|output_text|answer|output|page_content|summary|result)$/.test(n) ? JSON.stringify(text) : /tokens?$/.test(n) ? '100' : /reason$/.test(n) ? '"stop"' : '"test"');
+    return FIX[n] || (/^(?:content|text|output_text|answer|output|page_content|summary|result)$/.test(n) ? lit(text) : /tokens?$/.test(n) ? '100' : /reason$/.test(n) ? '"stop"' : '"test"');
   };
   // nested data from the keys that are read: data["main"]["temp"], data["weather"][0]["description"]
   const nested = (paths, give) => {
@@ -415,7 +421,7 @@ class BaseModel:
 
     // one entry of a list that comes back: d.page_content, chunk.choices[0].delta.content, row[0]
     const item = v => {
-      const paths = uniq([...all.matchAll(new RegExp(`${word(v)}((?:\\.\\w+|\\[(?:\\d+|["']\\w+["'])\\])+)(?![\\w(])`, 'g'))].map(m => m[1])); if (!paths.length) return JSON.stringify(text);
+      const paths = uniq([...all.matchAll(new RegExp(`${word(v)}((?:\\.\\w+|\\[(?:\\d+|["']\\w+["'])\\])+)(?![\\w(])`, 'g'))].map(m => m[1])); if (!paths.length) return lit(text);
       if (paths.every(x => /^\[\d\]$/.test(x))) return rowOfSql(S.sql || ''); if (paths.every(x => /^\[["']/.test(x))) return nested(paths.map(steps), k => sample(k, '', false));
       if (paths.every(x => /^\.\w+$|^\.metadata\[/.test(x))) {
         const meta = uniq(paths.map(x => (/^\.metadata\[["'](\w+)/.exec(x) || [])[1]).filter(Boolean)), simple = uniq(paths.filter(x => /^\.\w+$/.test(x) && x !== '.metadata'));
@@ -425,7 +431,7 @@ class BaseModel:
     };
     const names = uniq([...p.code.matchAll(new RegExp(`^[ \\t]*(\\w+)\\s*=\\s*${esc(fn)}\\(`, 'gm'))].map(m => m[1])), SUB = '((?:\\[(?:\\d+|["\']\\w+["\'])\\])+)';
     const keys = [`${esc(fn)}\\([^()]*\\)${SUB}`, ...names.map(n => `${word(n)}${SUB}`)].flatMap(x => [...p.rd.rows.filter(r => r.a > (insideOf(fn, p) || { end: 0 }).end).map(r => r.t).join('\n').matchAll(new RegExp(x, 'g'))].map(m => steps(m[1])));
-    const plainResult = (v, last) => (keys.length && !/embed/i.test(`${v} ${last}`) ? nested(keys, k => (/context|documents|sources/.test(k) ? `["${PAGE}"]` : JSON.stringify(text))) : TEXTS.test(`${v} ${last}`) ? `["${PAGE}"]` : /embed/i.test(`${v} ${last}`) ? '[0.1, 0.2]' : JSON.stringify(text));
+    const plainResult = (v, last) => (keys.length && !/embed/i.test(`${v} ${last}`) ? nested(keys, k => (/context|documents|sources/.test(k) ? `["${PAGE}"]` : lit(text))) : TEXTS.test(`${v} ${last}`) ? `["${PAGE}"]` : /embed/i.test(`${v} ${last}`) ? '[0.1, 0.2]' : lit(text));
     const later = (i, re) => new RegExp(re).test(rows.slice(i + 1).join('\n'));
 
     rows.forEach((t, i) => {
@@ -449,7 +455,7 @@ class BaseModel:
           if (/^\(/.test(after)) {
             // a method of the result: .json()["answer"], .content.strip(), .cursor()
             const y = /^(.*)\.(\w+)$/.exec(tail); if (!y) continue; const more = after.slice(close(after, 0) + 1), p2 = `${path}${tail}.return_value`;
-            if (y[2] === 'json') S.sets.push(`${p2} = ${dataFor(null, fn, p)}`); else if (/^fetch/.test(y[2])) put(p2, y[2] === 'fetchone' ? rowOfSql(t) : `[${rowOfSql(t)}]`); else if (/^(?:strip|lower|upper|split|replace|startswith|splitlines)$/.test(y[2]) && y[1]) put(`${path}${y[1]}`, JSON.stringify(text)); else { const t2 = new RegExp(`^${PATH}`).exec(more)[1]; if (t2) put(`${p2}${t2}`, valueAt(t2, text)); } continue;
+            if (y[2] === 'json') S.sets.push(`${p2} = ${dataFor(null, fn, p)}`); else if (/^fetch/.test(y[2])) put(p2, y[2] === 'fetchone' ? rowOfSql(t) : `[${rowOfSql(t)}]`); else if (y[2] === 'model_dump') put(p2, formOf(keysOf(p))); else if (/^(?:strip|lower|upper|split|replace|startswith|splitlines)$/.test(y[2]) && y[1]) put(`${path}${y[1]}`, lit(text)); else if (/^\.model_dump\(/.test(more)) put(`${p2}.model_dump.return_value`, formOf(keysOf(p))); else { const t2 = new RegExp(`^${PATH}`).exec(more)[1]; if (t2) put(`${p2}${t2}`, valueAt(t2, text)); } continue;
           }
           if (tail) { put(`${path}${tail}`, valueAt(tail, text)); continue; }
           if (as && !after.trim()) {
@@ -489,16 +495,16 @@ class BaseModel:
   // what the function hands back when it is the object of the call itself: llm.invoke.return_value
   const objectOf = (body, S) => { for (const n of S.names) { const v = S.http ? S.http : n === 'connect' ? 'dbapi.connect' : n, m = new RegExp(`${word(v)}((?:\\.\\w+)*)\\(`).exec(body); if (m) return `${n}${m[1]}.return_value`; } return ''; };
   // the text that the model answers: JSON when the function reads JSON
-  const answerFor = (body, fn) => {
+  const answerFor = (body, fn, p) => {
     if (!/json\.loads|model_validate_json/.test(body)) return /\b(?:int|float)\(/.test(body) ? '42' : (([[/transl/i, 'Der Drucker funktioniert nicht.'], [/summar|short/i, 'The printer is broken.'], [/sentiment|mood|feeling/i, 'negative'], [/classif|categor|label/i, 'hardware'], [/title|subject|headline/i, 'Broken printer']].find(x => x[0].test(fn)) || [])[1] || '30 days');
-    const keys = uniq([...body.matchAll(/json\.loads\([\s\S]*?\)(?:\[|\.get\()["'](\w+)["']|\b(?:data|result|parsed|answer|reply|info|out)(?:\[|\.get\()["'](\w+)["']/g)].map(m => m[1] || m[2])); return JSON.stringify(Object.fromEntries((keys.length ? keys : ['answer']).map(k => [k, '30 days'])));
+    const keys = uniq([...body.matchAll(/json\.loads\([\s\S]*?\)(?:\[|\.get\()["'](\w+)["']|\b(?:data|result|parsed|answer|reply|info|out)(?:\[|\.get\()["'](\w+)["']/g)].map(m => m[1] || m[2])); if (keys.length) return `{${keys.map(k => `"${k}": "30 days"`).join(', ')}}`; const named = keysOf(p); return formOf(named.length ? named : ['answer']).replace(/: True\b/g, ': true').replace(/: False\b/g, ': false');
   };
   const stateFor = (n, body) => { const keys = uniq([...body.matchAll(new RegExp(`\\b${esc(n)}(?:\\[|\\.get\\()["'](\\w+)["']`, 'g'))].map(m => m[1])); return `{${(keys.length ? keys : ['messages']).map(k => `"${k}": ${k === 'messages' ? '["What is 3 times 4?"]' : /context|docs|documents/.test(k) ? `["${PAGE}"]` : sample(k, '', false)}`).join(', ')}}`; };
 
   const outside = (fn, p, first) => {
     const f = insideOf(fn, p); if (!f || f.head.deep) return ''; const body = bodyOf(fn, p), isAsync = new RegExp(`async def ${fn}\\b`).test(p.code); if (isAsync && /\byield\b/.test(body)) return '';
     const params = paramsOf(fn, p).filter(x => !x.value), client = params.find(x => /^(?:client|llm|model|session|service|chain|conn|connection|cursor|retriever|db)$/.test(x.n)); if (isAsync && !client) return '';
-    const args = params.map(x => (x === client ? x.n : /^state$/.test(x.n) ? stateFor(x.n, body) : quoted(O.guess(fn, x, p)))); const S = standIns(fn, p, { text: answerFor(body, fn), params: client ? [client.n] : [] }); if (!S || S.names.length > 3) return '';
+    const args = params.map(x => (x === client ? x.n : /^state$/.test(x.n) ? stateFor(x.n, body) : quoted(O.guess(fn, x, p)))); const S = standIns(fn, p, { text: answerFor(body, fn, p), params: client ? [client.n] : [] }); if (!S || S.names.length > 3) return '';
     if (client && S.names.length > 1) return ''; const code = trialCode(fn, p, S), sets = S.sets, call0 = `${fn}(${args.join(', ')})`; let v = valueIn(code, sets, call0); if (!v || v.error) return '';
     const list = /^<generator/.test(v.value); if (list) { v = valueIn(code, sets, `list(${call0})`); if (!v || v.error) return ''; } const call = isAsync ? `asyncio.run(${call0})` : list ? `list(${call0})` : call0, lines = [], what = objectOf(body, S);
     // 1. the result
@@ -532,7 +538,7 @@ class BaseModel:
   /* ---------- a web service that calls a model ---------- */
   const service = p => {
     const w = K.webOf(p); if (!w || !(w.fast || w.flask)) return ''; const r = w.routes.find(x => x.fn && standIns(x.fn, p, { skip: ['request', 'jsonify', 'app', 'HTTPException', 'StreamingResponse', 'JSONResponse'] })); if (!r) return ''; const body = bodyOf(r.fn, p), stream = /StreamingResponse\(/.test(body);
-    const S = standIns(r.fn, p, { text: answerFor(body, r.fn), skip: ['request', 'jsonify', 'app', 'HTTPException', 'StreamingResponse', 'JSONResponse', 'Request', 'Response'] }); if (!S || S.names.length > 3) return ''; const params = paramsOf(r.fn, p).filter(x => !x.value); const byBody = params.find(x => p.rd.C.cls.includes(x.type)), fields = byBody ? X.fieldsOf(byBody.type, p) || [] : [];
+    const S = standIns(r.fn, p, { text: answerFor(body, r.fn, p), skip: ['request', 'jsonify', 'app', 'HTTPException', 'StreamingResponse', 'JSONResponse', 'Request', 'Response'] }); if (!S || S.names.length > 3) return ''; const params = paramsOf(r.fn, p).filter(x => !x.value); const byBody = params.find(x => p.rd.C.cls.includes(x.type)), fields = byBody ? X.fieldsOf(byBody.type, p) || [] : [];
     const keys = w.flask ? uniq([...body.matchAll(/(?:request\.(?:json|get_json\([^)]*\))|\b(?:data|body|payload))(?:\[|\.get\()\s*["'](\w+)["']/g)].map(m => m[1])).map(n => ({ n, type: '' })) : fields; const value = x => sample(x.n, x.type, false), json = keys.length ? `{${keys.map(x => `"${x.n}": ${value(x)}`).join(', ')}}` : '';
     const args = params.map(x => (x === byBody ? `${x.type}(${fields.map(y => `${y.n}=${value(y)}`).join(', ')})` : value(x))); const head = [`request = MagicMock()\nrequest.json = ${json || '{}'}\nrequest.get_json.return_value = ${json || '{}'}\ndef jsonify(*a, **k):\n    return a[0] if a else k`, DATA('HTTPException'), 'class StreamingResponse:\n    def __init__(self, content, media_type=""):\n        self.text = "".join(content)', 'def JSONResponse(content=None, status_code=200):\n    return content'].join('\n');
     const code = `${head}\n${trialCode(r.fn, p, S)}`, call = `${r.fn}(${args.join(', ')})`; const v = valueIn(code, S.sets, stream ? `${call}.text` : call); if (!v || v.error || /Magic|object at/.test(v.value)) return ''; const tuple = /^\((\{[\s\S]*\}), (\d{3})\)$/.exec(v.value), out = tuple ? tuple[1] : v.value, status = tuple ? tuple[2] : '200';
