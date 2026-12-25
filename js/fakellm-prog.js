@@ -335,7 +335,7 @@
   const SELECTASK = /^(\s*(?:please\s+)?(?:(?:can|could) you\s+)?(?:(?:write|give me|show me|create|build|i need)\s+(?:me\s+)?)?(?:an?\s+|the\s+)?)select(?:[- ](?:statement|query|command))?\s+(?=(?:for|that|which|to|with|of|on)\s+[a-z\d])/i;
   const own = (raw, sys, hist, opt) => {
     const free = !F.scopeOf(sys), said = hist.filter(m => role(m) === 'assistant').map(textOf); let m, x; const again = (q, o) => String(F.reply(q, Object.assign({}, opt, o)).text || ''); if (!free || opt.grounded) return '';
-    if ((x = sys.trim() ? F.sysTask(raw, sys, hist, opt) : F.oneTask(raw, opt) || F.unitAsk(raw)) || (x = echo(raw))) return x; if (!/\bjson\b/i.test(sys) && (x = F.mail(raw, { chat: hist.length > 0 }))) return x;
+    if (!/\bjson\b/i.test(sys) && (x = F.codeFirst(raw))) return x; if ((x = sys.trim() ? F.sysTask(raw, sys, hist, opt) : F.oneTask(raw, opt) || F.unitAsk(raw)) || (x = echo(raw))) return x; if (!/\bjson\b/i.test(sys) && (x = F.mail(raw, { chat: hist.length > 0 }))) return x;
     if (raw.length < 300 && SELECTASK.test(raw) && !/\b(?:abap|cap|cds|cql|python|excel)\b/i.test(raw)) return again(raw.replace(SELECTASK, '$1SQL query '), {});
     if (/^\s*(?:please\s+)?(?:describe|present) yourself[.!?\s]*$/i.test(raw)) return again('Introduce yourself', {});
     if (raw.length < 160 && /\bSAP for Me\b/.test(raw)) return again(raw.replace(/\bSAP for Me\b/g, 'SAP support portal'), {}); // "for me" reads like politeness
