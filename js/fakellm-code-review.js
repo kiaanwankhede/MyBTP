@@ -4,7 +4,7 @@
 (() => {
   const F = FakeLLM, X = F.programKit, O = F.programOut, K = F.changeKit;
   const { fence, esc, uniq, kindOf, insideOf, paramsOf, mend, read, onlyFunctions } = X;
-  const { tick, and, cut, cap } = F.codeKit;
+  const { tick, and, cut } = F.codeKit;
   const change = F.programChange;
 
   /* ---------- helpers ---------- */
@@ -127,7 +127,7 @@
   const about = p => { const s = p.rd.short || '', x = ABOUT.find(([re]) => re.test(p.code)); if (x) return x[1]; if (/^The program shows `[\w.()]+`\.$/.test(s) && /^(?:llm|agent|rag)$/.test(kindOf(p))) return 'The program asks a model and prints the answer.'; return s.length < 200 ? s : first(s); };
   const review = (p, q) => {
     const bad = wrong(p); let l = points(p); const big = l.filter(x => x.w >= 30); l = (big.length >= 2 ? big : l).slice(0, 5); const w = says(p, l), g = good(p, 3); const short = about(p);
-    const what = short ? `${short}\n\n` : ''; if (bad) { const rest = l.filter(x => x.w >= 30 && !/stops it|disappear/.test(x.t)).slice(0, 3); return `**First a mistake.** ${bad}${rest.length ? `\n\n**What I would change, too**\n\n${rest.map((x, i) => `${i + 1}. ${x.t}`).join('\n')}` : ''}`; }
+    const what = short ? `${short}\n\n` : ''; if (bad) { const rest = l.filter(x => x.w >= 30 && !/stops it|disappear/.test(x.t)).slice(0, 3); return `${/^\*\*(?:The mistake|\d+ mistakes)/.test(bad) ? '' : '**First a mistake.** '}${bad}${rest.length ? `\n\n**What I would change, too**\n\n${rest.map((x, i) => `${i + 1}. ${x.t}`).join('\n')}` : ''}`; }
     const yes = /^(?:is|does|do|are)\b/.test(q) ? (l.some(x => x.w >= 90) ? 'Not yet. ' : big.length ? 'For a first version, yes. ' : 'Yes. ') : ''; const lead = big.length ? `${what}**${yes ? `${yes}${COUNT[l.length]} would make it better` : 'What I would change'}**` : `${what}${yes}I found nothing that has to be changed.${l.length ? ' What could still come:' : ''}`;
     return `${lead}${l.length ? '\n\n' : ''}${l.map((x, i) => `${i + 1}. ${x.t}`).join('\n')}${g.length ? `\n\n**What is good already**\n\n${g.map(x => `- ${x}`).join('\n')}` : ''}${w.length === 1 && w[0] === 'Write a test for it' && !improve(p, true) ? '\n\nSay "Write a test for it", and I write one.' : w.length ? `\n\nSay ${and([...w.slice(0, 2).map(x => `"${x}"`)]).replace(' and ', ' or ')}${improve(p, true) ? ', or "Improve it" for everything that I can change without asking you' : ''}, and I change the program.` : improve(p, true) ? '\n\nSay "Improve it", and I change what I can change without asking you.' : ''}`;
   };

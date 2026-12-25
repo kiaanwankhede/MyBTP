@@ -9,7 +9,7 @@
    Pyodide packages. Files are shared both ways between the dev space and the kernel (/home/user). */
 'use strict';
 (function () {
-  const BAS = window.BAS; const FS = BAS.fs; const T = BAS.term; const HOME = BAS.HOME; const PROJ = BAS.PROJ;
+  const BAS = window.BAS; const FS = BAS.fs; const HOME = BAS.HOME; const PROJ = BAS.PROJ;
   const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/';
   const PYVER = '3.14.2';
   const I = (n, c = '') => `<ui5-icon name="${n}" class="${c}"></ui5-icon>`;

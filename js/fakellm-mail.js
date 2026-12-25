@@ -72,7 +72,7 @@
 
   /* ---------- what the mail says: { subj, main: sentences, more: further paragraphs, end: last sentence } ---------- */
   // c: { to, we, formal, casual, bad, one: only one thing to say, facts }
-  const I = c => (c.we ? 'we' : 'I'); const Me = c => (c.we ? 'us' : 'me'); const My = c => (c.we ? 'our' : 'my');
+  const I = c => (c.we ? 'we' : 'I'); const Me = c => (c.we ? 'us' : 'me');
   const say = (x, c) => {
     // "I want to ask for a day off", "I need a day off on Friday" are requests
     const wants = /^(?:that )?I (?:want|would like|['’]d like|need|have) to (.+)$/i.exec(strip(x)), need = /^(?:that )?I (?:need|want|would like) (?!to\b|that\b|you\b)(.+)$/i.exec(strip(x)), r = !c.next && ((wants && rule(wants[1], c)) || (need && askFor(need[1], c))); if (r) return r;

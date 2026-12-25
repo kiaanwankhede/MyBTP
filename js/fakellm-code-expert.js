@@ -3,7 +3,7 @@
    before the adding up … More points, praise and steps for js/fakellm-code-review.js. */
 (() => {
   const F = FakeLLM, X = F.programKit, O = F.programOut, K = F.changeKit, V = F.reviewKit;
-  const { esc, uniq, kindOf, insideOf, paramsOf } = X;
+  const { esc, uniq, insideOf, paramsOf } = X;
   const { tick, and, close, pieces } = F.codeKit;
   const { rows, owners, inLoop, python, web, POINTS, GOOD, STEPS } = V;
   const java = p => p.rd.lang === 'java', cds = p => /\bcds\b/.test(p.code) && !python(p), plain = t => t.replace(/"[^"]*"|'[^']*'|`[^`]*`/g, '""');

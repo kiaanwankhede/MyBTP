@@ -5,7 +5,7 @@
   const F = FakeLLM, X = F.programKit, O = F.programOut;
   const { fence, esc, target, insideOf, paramsOf } = X;
   const { tick, pieces, cut, close } = F.codeKit;
-  const { known, programOf, play, printed, prints, argsFor } = O;
+  const { known, programOf, play, prints, argsFor } = O;
 
   const pad = t => /^\s*/.exec(t)[0];
   const bodyRows = (rows, i) => { let j = i + 1; while (rows[j] && rows[j].deep > rows[i].deep) j++; return rows.slice(i + 1, j); };

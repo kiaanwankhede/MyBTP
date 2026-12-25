@@ -187,7 +187,6 @@
   const DU = 'learner01', DT = 'dckr_pat_practice'; // practice Docker Hub user and access token
   // the text of the first code box of a practice step (SAP's file, as the step shows it)
   const stepPre = (slug, i) => { const it = PR.items[slug]; const st = PR.stepsOf(it, PR.P.items[slug] || { done: {}, path: null })[i]; const d = document.createElement('div'); d.innerHTML = (st && st.d) || ''; const pr = d.querySelector('pre'); return pr ? pr.textContent.replace(/<YOUR_DOCKER_USER>/g, DU) : ''; };
-  const wsAdmin = p => [{ go: LPH(p) }];
   const cfgWiz = (name, sc, ex, params) => [
     { go: LPH('configs'), n: '<b>ML Operations › Configurations</b>.' },
     { click: { btn: 'Create' }, n: '<b>Create</b>.', after: 900 },

@@ -306,7 +306,7 @@
     ['space|moon|astronauts?|stars?|planets?', 'How does the moon cut its hair?', 'Eclipse it.', '"Eclipse it" sounds like "he clips it".'],
     ['christmas|santa|winter', 'What do you call an old snowman?', 'Water.', 'It has simply melted.'],
   ];
-  W.jokes = JOKES; const jokeRe = j => new RegExp(`\\b(?:${j[0]})\\b`, 'i'); const seed = s => [...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0);
+  W.jokes = JOKES; const jokeRe = j => new RegExp(`\\b(?:${j[0]})\\b`, 'i'); 
   // a joke about the topic that was not told yet; '' when no joke fits the topic
   W.joke = (topic, said = []) => { const fits = topic ? JOKES.filter(j => jokeRe(j).test(topic)) : JOKES; const free = fits.filter(j => !said.some(a => a.includes(j[1]))); return free[0] || (topic ? undefined : fits[0]); };
   // "Another one" and "Explain the joke" in a chat know the jokes of F.JOKES (js/fakellm-ask.js, js/fakellm-follow.js)

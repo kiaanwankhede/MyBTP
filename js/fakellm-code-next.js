@@ -7,7 +7,7 @@
 'use strict';
 (function () {
   if (typeof FakeLLM === 'undefined' || !FakeLLM.programRead || !FakeLLM.codeWords || !FakeLLM.codeKit) return;
-  const F = FakeLLM, K = F.sdk, W = F.codeWords; const { tick, and, cap, cut, code, close, pieces, lit, links, list, packOf, inRow } = F.codeKit;
+  const F = FakeLLM, K = F.sdk, W = F.codeWords; const { tick, and, cap, cut, code, close, pieces, list, packOf } = F.codeKit;
   const fence = (tag, t) => `\`\`\`${tag}\n${String(t).replace(/^\n+|\s+$/g, '')}\n\`\`\``; const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); const uniq = l => [...new Set(l)]; const low = s => s.charAt(0).toLowerCase() + s.slice(1);
   const lines = (a, b) => (a === b ? `line ${a}` : `lines ${a} to ${b}`); const textOf = m => (typeof m.content === 'string' ? m.content : '');
   const words = s => String(s).trim().split(/\s+/).filter(Boolean).length; const own = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null);

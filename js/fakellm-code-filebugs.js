@@ -3,8 +3,8 @@
    O.WHY   = rows [error text, (match, context) => { why, tip, code } or null]
    O.NOTES = rows (program, run) => { t, code, odd: true } for programs that run, but do something else than one thinks. */
 (() => {
-  const F = FakeLLM, O = F.programOut, X = F.programKit;
-  const { esc } = X, { tick, and, pieces, lit } = F.codeKit, { change, known } = O;
+  const F = FakeLLM, O = F.programOut;
+  const { tick, and, pieces, lit } = F.codeKit, { change, known } = O;
 
   /* ---------- the program as rows: which files are opened, where and how ---------- */
   const indentOf = line => /^\s*/.exec(line)[0];
@@ -116,7 +116,6 @@
   O.WHY.unshift(...ROWS);
 
   /* ---------- programs that run, but do something else than one thinks ---------- */
-  const loopsOver = (p, o) => p.rd.rows.map((r, i) => ({ r, i, m: new RegExp(`^for\\s+(\\w+)\\s+in\\s+(?:${o ? o.f : '\\w+'}|open\\([^)]*\\))\\s*:$`).exec(r.t) })).filter(x => x.m && (o || /\bopen\(/.test(x.r.t)));
   const lineLoops = p => { const l = opened(p), names = l.map(o => o.f); return p.rd.rows.map((r, i) => ({ r, i, m: /^for\s+(\w+)\s+in\s+(\w+|open\([^)]*\))\s*:$/.exec(r.t) })).filter(x => x.m && (/^open\(/.test(x.m[2]) || names.includes(x.m[2]))); };
   // names that hold the lines of a file: lines = f.readlines()
   const lineLists = p => { const names = opened(p).map(o => o.f); return p.rd.rows.map(r => ({ r, m: /^(\w+)\s*=\s*(?:(\w+)\.readlines\(\)|list\((\w+)\)|open\([^)]*\)\.readlines\(\))$/.exec(r.t) })).filter(x => x.m && (!(x.m[2] || x.m[3]) || names.includes(x.m[2] || x.m[3]))); };
@@ -134,7 +133,7 @@
     p => {
       const TEXT = '["\'](?![^"\']*\\\\n)[^"\']+["\']';
       for (const { r, m } of lineLists(p)) { const v = m[1]; const x = new RegExp(`(${TEXT})\\s+(?:not\\s+)?in\\s+${v}\\b|(?<![\\w.])${v}\\.(?:index|count|remove)\\((${TEXT})\\)|(?<![\\w.])${v}\\[-?\\w+\\]\\s*[!=]=\\s*(${TEXT})`).exec(p.code) || (new RegExp(`\\bin\\s+${v}\\b(?!\\s*:)`).test(p.code) && []); if (!x) continue; const s = (x[1] || x[2] || x[3] || '"Asha"').replace(/'/g, '"'); return { odd: true, t: `Each entry of ${tick(v)} still has its line break at the end: ${tick(`${s.slice(0, -1)}\\n"`)}. So none of them is equal to ${tick(s)}. ${tick('.read().splitlines()')} gives the lines without it.`, code: change(p, r.a, l => l.replace(/(\w+|open\([^)]*\))\.readlines\(\)|list\((\w+)\)/, (y, a, b) => `${a || b}.read().splitlines()`)) }; }
-      for (const { r, i, m } of lineLoops(p)) { const v = m[1], hit = blockOf(p.rd.rows, i).find(x => new RegExp(`(?<![\\w.])${v}\\s*[!=]=\\s*${TEXT}|(?<![\\w.])${v}\\s+(?:not\\s+)?in\\s+(?:\\[|\\{|\\()|${TEXT}\\s*[!=]=\\s*${v}\\b(?!\\.)`).test(x.t)), clean = blockOf(p.rd.rows, i).some(x => new RegExp(`^${v}\\s*=\\s*${v}\\.(?:r?strip|replace)`).test(x.t)); if (!hit || clean) continue; const s = (/["'][^"']+["']/.exec(hit.t) || ['"yes"'])[0].replace(/'/g, '"'); return { odd: true, t: `${tick(v)} still has its line break at the end: ${tick(`${s.slice(0, -1)}\\n"`)}. So it is never equal to ${tick(s)}. ${tick('.strip()')} cuts it off.`, code: change(p, hit.a, l => l.replace(new RegExp(`(?<![\\w.])${v}\\b(?!\\.)`), `${v}.strip()`)) }; }
+      for (const { i, m } of lineLoops(p)) { const v = m[1], hit = blockOf(p.rd.rows, i).find(x => new RegExp(`(?<![\\w.])${v}\\s*[!=]=\\s*${TEXT}|(?<![\\w.])${v}\\s+(?:not\\s+)?in\\s+(?:\\[|\\{|\\()|${TEXT}\\s*[!=]=\\s*${v}\\b(?!\\.)`).test(x.t)), clean = blockOf(p.rd.rows, i).some(x => new RegExp(`^${v}\\s*=\\s*${v}\\.(?:r?strip|replace)`).test(x.t)); if (!hit || clean) continue; const s = (/["'][^"']+["']/.exec(hit.t) || ['"yes"'])[0].replace(/'/g, '"'); return { odd: true, t: `${tick(v)} still has its line break at the end: ${tick(`${s.slice(0, -1)}\\n"`)}. So it is never equal to ${tick(s)}. ${tick('.strip()')} cuts it off.`, code: change(p, hit.a, l => l.replace(new RegExp(`(?<![\\w.])${v}\\b(?!\\.)`), `${v}.strip()`)) }; }
       return '';
     },
     // print adds a line break to a line that has one

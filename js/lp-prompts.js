@@ -703,7 +703,7 @@
     const t = visible().find(x => x.tid === tid); if (!t) return notFound('Template', L('prompts'));
     const r = t.revs.find(x => x.id === revId) || headRev(t); const revs = U.revAsc ? t.revs.slice() : t.revs.slice().reverse();
     const m = r.model ? model(r.model) : null; const mOk = usable(m); const dec = t.managedBy === 'declarative';
-    const vars = Object.entries(r.defaults || {}); const used = LP.vars((r.messages || []).map(x => x.content).join('\n'));
+    const used = LP.vars((r.messages || []).map(x => x.content).join('\n'));
     const ps = mOk ? LP.paramsFor(m, r.params) : []; const vals = mOk ? Object.fromEntries(ps.map(p => [p.k, (r.params || {})[p.k] != null ? r.params[p.k] : p.def])) : {};
     const actions = `<ui5-button design="Emphasized" class="pm-open" data-cb="${cb(() => openInEditor(t, r))}">Open In Prompt Editor</ui5-button><ui5-button icon="ai" class="pm-opt" data-cb="${cb(() => { U.optFrom = t.tid; go(L('optimizations')); })}">Optimize Prompt</ui5-button>`;
     const sub = `<div class="pm-attrs">${attr('Version', t.version)}${attr('Scenario', t.scenario)}${attr('Managed By', t.managedBy)}${attr('Access Level', t.access)}</div>`;

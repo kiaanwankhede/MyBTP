@@ -172,7 +172,6 @@
   const LEAD = /^\s*(?:answer the (?:user(?:['’]?s)? )?(?:query|question|questions|request)(?: as best (?:as )?(?:you can|possible))?[.:]?|answer the users? questions? as best as possible[.:]?|parse the (?:input|text)[.:]?|return a json object(?:\s+that .*)?[.:]?)\s*/i;
   const tidy = t => t.replace(/```(?:json|yaml|xml)?\s*```/g, '').replace(LEAD, '').replace(/^\s*(?:query|question|input|text|user query)\s*:\s*/i, '').replace(/\n{3,}/g, '\n\n').trim();
   const TYPES = { string: 'string', str: 'string', text: 'string', int: 'integer', integer: 'integer', number: 'number', float: 'number', bool: 'boolean', boolean: 'boolean', list: 'array', array: 'array', 'string[]': 'array', 'list[str]': 'array' };
-  const EG = '(?:e\\.?g\\.?|for example|example|such as)';
   F.formOf = text => {
     const t = String(text || ''); let m;
     // the enum of a parser: "Select one of the following options: red, green, blue"
@@ -336,7 +335,7 @@
   // "Write a mail about it to my manager" is the same as "Write a mail to my manager about it"
   const SWAP = /^(\s*(?:please\s+)?(?:(?:can|could) you\s+)?(?:write|draft|create|compose|prepare|make|send)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:\w+\s+){0,2}?(?:e-?mail|mail|message|letter|note|memo|update))\s+((?:about|on|with|for)\s+(?:it|this|that|these notes|the (?:results?|comparison|decision|differences?|choice)))\s+(to\s+(?:my|our|the|all|\p{Lu})[^.!?\n]{0,50}?)[\s.!?]*$/iu;
   const own = (raw, sys, hist, opt) => {
-    const free = !F.scopeOf(sys), said = hist.filter(m => role(m) === 'assistant').map(textOf); let m, x; const again = (q, o) => String(F.reply(q, Object.assign({}, opt, o)).text || ''); if (!free || opt.grounded) return '';
+    const free = !F.scopeOf(sys); let m, x; const again = (q, o) => String(F.reply(q, Object.assign({}, opt, o)).text || ''); if (!free || opt.grounded) return '';
     if (hist.length && raw.length < 200 && SWAP.test(raw)) return again(raw.replace(SWAP, '$1 $3 $2'), {});
     if (!/\bjson\b/i.test(sys) && (x = F.codeFirst(raw))) return x; if ((x = sys.trim() ? F.sysTask(raw, sys, hist, opt) : F.oneTask(raw, opt) || F.unitAsk(raw)) || (x = echo(raw))) return x; if (!/\bjson\b/i.test(sys) && (x = F.commandAsk(raw, hist) || F.codeTalk(raw, hist) || F.errorAlone(raw, hist))) return x; if (!/\bjson\b/i.test(sys) && (x = (hist.length && F.sendWish(raw) && F.programNext(raw, hist)) || F.mail(raw, { chat: hist.length > 0, hist }))) return x;
     if (raw.length < 300 && SELECTASK.test(raw) && !/\b(?:abap|cap|cds|cql|python|excel)\b/i.test(raw)) return again(raw.replace(SELECTASK, '$1SQL query '), {});

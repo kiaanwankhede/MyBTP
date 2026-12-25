@@ -342,8 +342,8 @@
   const RUNNERS = [[/^sudo$/, '`sudo` runs the rest with the rights of the administrator.'], [/^npx$/, '`npx` takes the tool from your project; if it is not there, it loads the package for this one call.'], [/^uvx$/, '`uvx` loads the Python tool for this one call.'], [/^nohup$/, '`nohup` lets the program go on after you close the terminal.'], [/^time$/, '`time` measures how long the rest takes.']];
   // one command: { row, parts, lead (what stands in front of it) }
   const commandOf = words => {
-    let w = [...words]; const lead = []; let m;
-    while (w.length > 1 && (m = /^([A-Za-z_]\w*)=(.*)$/.exec(w[0]))) { lead.push(`${tick(w[0])} sets this variable only for this one call.`); w = w.slice(1); }
+    let w = [...words]; const lead = [];
+    while (w.length > 1 && /^[A-Za-z_]\w*=/.test(w[0])) { lead.push(`${tick(w[0])} sets this variable only for this one call.`); w = w.slice(1); }
     for (let i = 0; i < 2 && w.length > 1; i++) { const r = RUNNERS.find(([re]) => re.test(w[0])); if (!r) break; let n = 1; while (/^(?:-y|--yes|-E)$/.test(w[n] || '')) n++; if (!rowOf(w.slice(n)) || w.length <= n) break; lead.push(r[1]); w = w.slice(n); }
     if (/^python3?$/.test(w[0]) && w[1] === '-m' && w.length > 2 && /^(?:pip|pytest|streamlit|uvicorn|flask|gunicorn)$/.test(w[2]) && rowOf(w.slice(2))) { lead.push('`python -m` starts the tool that belongs to exactly this Python.'); w = w.slice(2); }
     if (/^uv$/.test(w[0]) && w[1] === 'run' && w.length > 3 && rowOf(w.slice(2))) { lead.push('`uv run` takes the packages of the project.'); w = w.slice(2); }

@@ -7,7 +7,7 @@
 'use strict';
 (function () {
   if (typeof FakeLLM === 'undefined' || !FakeLLM.statements || !FakeLLM.chatTask) return;
-  const F = FakeLLM; const tick = s => `\`${s}\``; const cap = s => s.charAt(0).toUpperCase() + s.slice(1); const uniq = l => [...new Set(l)]; const and = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
+  const F = FakeLLM; const tick = s => `\`${s}\``; const uniq = l => [...new Set(l)]; const and = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
   const NUM = ['no', 'one', 'two', 'three', 'four', 'five', 'six']; const many = (n, w) => `${NUM[n] || n} ${w}${n === 1 ? '' : 's'}`; const cut = (s, n) => (s.length > n ? `${s.slice(0, n).trim()} …` : s); const fence = (lang, t) => `\`\`\`${lang}\n${t}\n\`\`\``;
 
   /* ---------- which code ---------- */

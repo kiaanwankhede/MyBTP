@@ -245,7 +245,7 @@
       return { i: m.index, t: `Only the first value is compared (line ${lineOf(code, m.index)}). \`${l[1]}\` alone always counts as true, so the condition is always true.`, code: put(code, m.index, m.index + m[0].length, to) };
     },
     (code, bare, js) => {
-      const OR = js ? '\\|\\|' : 'or'; const m = new RegExp(`(?<![\\w.])([\\w.]+(?:\\[[^\\]\\n]+\\])?)\\s*(!==?)\\s*('[^'\\n]*'|"[^"\\n]*"|-?\\d+)\\s*(${OR})\\s*\\1\\s*!==?\\s*(?!\\3)('[^'\\n]*'|"[^"\\n]*"|-?\\d+)`).exec(code); if (!m) return null; void bare; const i = m.index + m[0].indexOf(m[4], m[1].length + m[3].length);
+      const OR = js ? '\\|\\|' : 'or'; const m = new RegExp(`(?<![\\w.])([\\w.]+(?:\\[[^\\]\\n]+\\])?)\\s*(!==?)\\s*('[^'\\n]*'|"[^"\\n]*"|-?\\d+)\\s*(${OR})\\s*\\1\\s*!==?\\s*(?!\\3)('[^'\\n]*'|"[^"\\n]*"|-?\\d+)`).exec(code); if (!m) return null; const i = m.index + m[0].indexOf(m[4], m[1].length + m[3].length);
       return { i: m.index, t: `The condition is always true (line ${lineOf(code, m.index)}): \`${m[1]}\` cannot be ${m[3]} and ${m[5]} at the same time, so one of the two parts always holds. You mean \`${js ? '&&' : 'and'}\`.`, code: put(code, i, i + m[4].length, js ? '&&' : 'and') };
     },
     // decimal numbers are not exact

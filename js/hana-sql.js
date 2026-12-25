@@ -13,7 +13,7 @@
    (AI_TEXT_COMPLETION, CREATE_VECTOR_EMBEDDINGS, GET_REMOTE_SOURCE_AI_MODELS), Data Access Guide ("Create a Generative
    AI Hub Remote Source"). Error numbers follow SAP HANA (257 syntax, 259 table, 260 column, 288 duplicate, 301 unique, ...). */
 'use strict';
-var HSQL_orchIn, HSQL_ragAnswer;
+var HSQL_ragAnswer;
 const HSQL = (() => {
   class HErr extends Error { constructor(code, text, pos) { super(text); this.code = code; this.pos = pos; } }
   const E = (code, text, pos) => { throw new HErr(code, text, pos); };
@@ -207,7 +207,6 @@ const HSQL = (() => {
 
   /* ---------- execution context ---------- */
   function Ctx(db, inst, opt) { this.db = db; this.inst = inst || {}; this.opt = opt || {}; this.params = (opt && opt.params) || []; this.pi = 0; this.notes = []; this.idxUsed = []; }
-  const up = n => n;
   function schemaOf(cx, s, p) { const n = s || cx.db.cur; const sc = cx.db.schemas[n]; if (!sc) E(362, `invalid schema name: ${n}: line 1 col ${(p || 0) + 1} (at pos ${p || 0})`, p); return sc; }
   function findTable(cx, ref, p, noErr) {
     if ((!ref.schema || ref.schema === 'SYS' || ref.schema === 'PUBLIC') && SYSV.includes(ref.name)) return { sys: ref.name };
@@ -307,7 +306,7 @@ const HSQL = (() => {
     const ok = S.ai.deployments.filter(d => d.status === 'RUNNING' && (d.rg || 'default') === rg && (S.ai.configs || []).some(c => c.id === d.config && c.scenario === 'orchestration'));
     return ok.find(d => d.id === prefer) || ok[0] || null;
   }
-  HSQL_orchIn = orchIn; HSQL_ragAnswer = p => ragAnswer(p);
+  HSQL_ragAnswer = p => ragAnswer(p);
   // a prompt that carries context and a question (RAG): answer from the best matching context sentences only
   function ragAnswer(prompt) {
     const m = /context\s*[:\-]\s*([\s\S]+?)\s*(?:question|query)\s*:\s*([\s\S]+)$/i.exec(prompt); if (!m) return null;
@@ -620,7 +619,7 @@ const HSQL = (() => {
     if (p.eat('CALL')) return call(cx, p);
     if (p.eat('GRANT') || p.eat('REVOKE')) { while (p.c.t !== 'eof' && !p.is(';')) p.i++; return ok(); }
     if (p.eat('COMMIT') || p.eat('ROLLBACK')) return ok();
-    if (p.eat('COMMENT')) { p.need('ON'); const kind = p.ident(); const r = p.name(); let col = null; if (kind === 'COLUMN') { col = r.name; } p.need('IS'); const txt = p.str(); p.end(); if (kind === 'TABLE') { findTable(cx, r).comment = txt; } else if (kind === 'COLUMN') { const parts = sql.match(/ON\s+COLUMN\s+(.+?)\s+IS/i)[1].replace(/"/g, '').toUpperCase().split('.'); const cn = parts.pop(); const tn = parts.pop(); const tb = findTable(cx, { schema: parts.pop() || null, name: tn }); const c = tb.cols.find(x => x.name === cn); if (!c) E(260, `invalid column name: ${cn}`); c.comment = txt; } return ok(); }
+    if (p.eat('COMMENT')) { p.need('ON'); const kind = p.ident(); const r = p.name(); p.need('IS'); const txt = p.str(); p.end(); if (kind === 'TABLE') { findTable(cx, r).comment = txt; } else if (kind === 'COLUMN') { const parts = sql.match(/ON\s+COLUMN\s+(.+?)\s+IS/i)[1].replace(/"/g, '').toUpperCase().split('.'); const cn = parts.pop(); const tn = parts.pop(); const tb = findTable(cx, { schema: parts.pop() || null, name: tn }); const c = tb.cols.find(x => x.name === cn); if (!c) E(260, `invalid column name: ${cn}`); c.comment = txt; } return ok(); }
     if (p.eat('EXPLAIN')) { p.need('PLAN'); while (!p.is('SELECT') && p.c.t !== 'eof') p.i++; const q = p.query(); const r = runQuery(cx, q); return { type: 'rs', cols: ['OPERATOR_NAME', 'OPERATOR_DETAILS', 'OUTPUT_SIZE'], rows: [['COLUMN SEARCH', cx.idxUsed[0] || 'full scan', r.rows.length], ['  TABLE SCAN', (q.from || []).map(f => f.ref ? f.ref.name : 'SUBQUERY').join(', ') || 'DUMMY', r.rows.length]] }; }
     p.err();
   }
@@ -657,7 +656,7 @@ const HSQL = (() => {
       }
       cx.db.rs[n] = { adapter: ad, cfg: cfg.replace(/\s+/g, ' ').trim(), pse, ctype, oid: ++cx.db.oid, created: new Date().toISOString() }; return ok();
     }
-    let temp = false; if (p.eat('LOCAL') || p.eat('GLOBAL')) { p.need('TEMPORARY'); temp = true; } // temporary tables (#NAME): kept like ordinary tables in MyBTP
+    if (p.eat('LOCAL') || p.eat('GLOBAL')) p.need('TEMPORARY'); // temporary tables (#NAME): kept like ordinary tables in MyBTP
     let kind = 'COLUMN'; if (p.eat('ROW')) kind = 'ROW'; else p.eat('COLUMN');
     if (p.is('HNSW') || p.is('VECTOR')) return createIndex(cx, p);
     if (p.eat('TABLE')) {

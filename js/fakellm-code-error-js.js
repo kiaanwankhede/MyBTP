@@ -1,8 +1,8 @@
 /* Practice model: a program together with its error message, second part: JavaScript, CAP, SAPUI5 and Java,
    complaints without a message ("It logs undefined. Why?", "It forgets what I said"), and the answer itself. */
 (() => {
-  const F = FakeLLM, X = F.programKit, W = F.wrongKit, O = F.programOut, E = F.errorKit, { tick, close, pieces, and } = F.codeKit, { lineOf, put, esc, uniq, functionsOf, inner, endOf } = W;
-  const { kitOf, say, closest, callsModel, modelOf, MODELCALL, JS, CAP } = E;
+  const F = FakeLLM, X = F.programKit, W = F.wrongKit, O = F.programOut, E = F.errorKit, { tick, close } = F.codeKit, { lineOf, put, esc, uniq, functionsOf, inner, endOf } = W;
+  const { kitOf, say, closest, callsModel, MODELCALL, JS, CAP } = E;
   const CHAIN = '[A-Za-z_$][\\w$]*(?:\\??\\.[\\w$]+|\\([^()\\n]*\\)|\\[[^\\]\\n]*\\])*?';
   const LISTWORD = /^(?:push|map|filter|forEach|length|find|findIndex|some|every|reduce|slice|join|includes|sort|pop|flat|flatMap|concat|\d+)$/;
 
@@ -70,7 +70,7 @@
   /* ---------- JavaScript ---------- */
   const imports = code => code.replace(/^(?:const|let|var)\s+(\w+)\s*=\s*require\((["'][^"']+["'])\);?/gm, 'import $1 from $2;').replace(/^(?:const|let|var)\s+\{([^}]+)\}\s*=\s*require\((["'][^"']+["'])\);?/gm, (m, n, p) => `import {${n.replace(/(\w+)\s*:\s*(\w+)/g, '$1 as $2')}} from ${p};`).replace(/^require\((["'])dotenv\1\)\.config\(\);?/gm, "import 'dotenv/config';").replace(/^module\.exports\s*=\s*\{([\w\s,]+)\};?/gm, 'export {$1};').replace(/^module\.exports\s*=\s*/gm, 'export default ');
   const portOf = k => (/:{1,4}(\d{4,5})\b/.exec(k.q) || /\bport:?\s*(\d{4,5})/i.exec(k.q) || /\.listen\(\s*(\d{4,5})/.exec(k.code) || /\b(?:PORT|port)\s*(?:=|\|\||\?\?)\s*(?:[\w.]+\s*(?:\|\||\?\?)\s*)?(\d{4,5})/.exec(k.code) || [0, '3000'])[1];
-  const isBrowser = k => /\b(?:document|window|localStorage|alert)\b/.test(k.bare); const isReact = k => /\bfrom ['"]react['"]|\buse(?:State|Effect|Ref)\(|\breturn\s*\(?\s*</.test(k.code);
+  const isBrowser = k => /\b(?:document|window|localStorage|alert)\b/.test(k.bare);
   const debugged = (k, tag) => { const d = F.codeDebug(k.code, tag); return /^\*\*(?:The mistake|\d+ mistakes)/.test(d) ? d : ''; };
   // two answers to one request: `return` in front of the first one
   const oneAnswer = k => { const l = k.code.split('\n'), b = k.bare.split('\n'), pad = s => /^[ \t]*/.exec(s)[0].length; const hits = b.map((s, i) => [i, /^([ \t]*)((?:if\s*\(.*\)\s*)?(?:\{\s*)?)res\.\w+\(/.exec(s)]).filter(x => x[1]); const at = hits.filter(([i, m]) => (/^if/.test(m[2]) || (() => { let j = i; while (j > 0 && (!b[j].trim() || pad(b[j]) >= pad(b[i]))) j--; return /\b(?:if|catch)\b/.test(b[j]); })()) && hits.some(([j, n]) => j > i && (pad(b[j]) < pad(b[i]) || (/^if/.test(m[2]) && pad(b[j]) === pad(b[i]) && !/^if/.test(n[2])))) && !/\breturn\b/.test(b[i + 1] || '')); at.forEach(([i, m]) => { const p = m[1].length + m[2].length; l[i] = `${l[i].slice(0, p)}return ${l[i].slice(p)}`; }); return { code: at.length ? l.join('\n') : '', line: at.length ? at[0][0] + 1 : 0 }; };

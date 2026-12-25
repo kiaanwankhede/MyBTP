@@ -2,7 +2,7 @@
    instead" for values that stand in the code, the first rows and the order where js/fakellm-code-more.js has no way. */
 (() => {
   const F = FakeLLM, X = F.programKit, V = F.changeKit, M = F.moreKit;
-  const { tick, and, cap, pieces } = F.codeKit, { kindOf, filesOf, insideOf, uniq, esc } = X;
+  const { tick, and, cap } = F.codeKit, { kindOf, filesOf, insideOf, uniq, esc } = X;
   const { edit, addPy, addJs, block, inStyle, isDef, reply, shift, top } = V, { ownFns, small } = M;
 
   const py = p => p.lang === 'python', js = p => p.lang === 'javascript' && p.rd.lang !== 'java';

@@ -168,7 +168,9 @@
     then(res, rej) { return Promise.resolve().then(() => (this._exec || Query.exec || (() => { throw new Error('No database connection'); }))(this)).then(res, rej); }
   }
   const tgt = t => typeof t === 'string' ? t : t && t.name ? (t._svc ? `${t._svc}.${t.name}` : t.name) : String(t); // an entity of a service keeps its service: DeskService.Tickets
-  const byKey = (q, k, t) => (k === undefined ? (t && t.key && t.ref ? q.where(t.key) : q) : q.where(typeof k === 'object' && k !== null ? k : { ID: k })); // t: req.subject const isEnt = t => !!t && typeof t === 'object' && !!t.name && !Array.isArray(t);
+  // the third value is the entity: `req.subject` brings its own key along
+  const byKey = (q, k, t) => (k === undefined ? (t && t.key && t.ref ? q.where(t.key) : q) : q.where(typeof k === 'object' && k !== null ? k : { ID: k }));
+  const isEnt = t => !!t && typeof t === 'object' && !!t.name && !Array.isArray(t);
   const selFrom = (t, k, f) => { if (typeof k === 'function') { f = k; k = undefined; } const q = byKey(new Query('SELECT', tgt(t)), k, t); if (k !== undefined) q._one = true; return f === undefined ? q : q.columns(f); }; const oneFrom = (t, k, f) => { const q = selFrom(t, k, f); q._one = true; return q; };
   CAP.ql = {
     SELECT: Object.assign((...c) => isEnt(c[0]) ? selFrom(...c) : ({ from: (t, k) => selFrom(t, k).columns(...c) }), { from: selFrom, one: Object.assign((...c) => isEnt(c[0]) ? oneFrom(...c) : ({ from: (t, k) => oneFrom(t, k).columns(...c) }), { from: oneFrom }) }),
@@ -271,7 +273,7 @@
     for (const l of [M.views || {}, ...Object.values(M.services).map(x => x.entities)]) { const pe = l[t.slice(i + 1)] || Object.values(l).find(x => x.full && x.short === t); if (pe && pe.ent) return { ent: pe.ent, pe }; }
     return {};
   }
-  CAP.resolve = resolve; const entOf = CAP.entOf = (M, target) => resolve(M, target).ent;
+  CAP.resolve = resolve; CAP.entOf = (M, target) => resolve(M, target).ent;
   function hanaOf(srv) {
     const inst = typeof HC !== 'undefined' ? HC.inst(srv.hana.inst) : null;
     if (!inst) throw Object.assign(new Error(`Connection failed: the SAP HANA Cloud instance of binding ${srv.hana.name || 'db'} does not exist any more.`), { code: 'ECONNREFUSED' });

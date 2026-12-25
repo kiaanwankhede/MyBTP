@@ -3,7 +3,7 @@
    The program itself is read by js/fakellm-sdk-read.js. The names of the glossary are also explained without a chat (F.sdkName). */
 (function () {
   const F = FakeLLM, K = F.sdk; if (!K || !K.explain) return;
-  const and = (l, w = 'and') => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} ${w} ${l[l.length - 1]}`); const tick = s => (/`/.test(s) ? `\`\` ${s} \`\`` : `\`${s}\``); const cap = s => s.charAt(0).toUpperCase() + s.slice(1); const fence = (lang, s) => `\`\`\`${lang}\n${s}\n\`\`\``;
+  const and = (l, w = 'and') => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} ${w} ${l[l.length - 1]}`); const tick = s => (/`/.test(s) ? `\`\` ${s} \`\`` : `\`${s}\``); const fence = (lang, s) => `\`\`\`${lang}\n${s}\n\`\`\``;
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); const lines = (a, b) => (a === b ? `line ${a}` : `lines ${a} to ${b}`);
 
   /* ---------- names in such programs: names (with | between) :: what they are ---------- */

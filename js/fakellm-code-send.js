@@ -5,7 +5,7 @@
 (() => {
   const F = FakeLLM, X = F.programKit, V = F.changeKit, M = F.moreKit;
   const { tick, cap, pieces } = F.codeKit, { kindOf, insideOf, paramsOf, mainFn, routesOf, onlyFunctions, fence, esc } = X;
-  const { edit, addPy, addJs, block, isDef, reply } = V, { ownFns, re } = M;
+  const { edit, addPy, addJs, block, isDef, reply } = V, { re } = M;
 
   const py = p => p.lang === 'python', java = p => p.rd.lang === 'java', js = p => p.lang === 'javascript' && !java(p);
   const has = (p, r) => r.test(p.code);
@@ -146,7 +146,7 @@
   const free = p => ['lines', 'report', 'output', 'message_lines'].find(n => !new RegExp(`\\b${n}\\b`).test(p.code));
 
   const withFunction = (p, to, code) => {
-    const [name, libs, fn] = py(p) ? SENDER[to].py : ['', [], '']; let c = code; if (py(p)) for (const l of libs) c = addPy(c, l); else if (to === 'mail') c = addJs(c, 'nodemailer', 'nodemailer', true); return c;
+    let c = code; if (py(p)) for (const l of SENDER[to].py[1]) c = addPy(c, l); else if (to === 'mail') c = addJs(c, 'nodemailer', 'nodemailer', true); return c;
   };
   const senderOf = (p, to) => (py(p) ? { name: SENDER[to].py[0], fn: SENDER[to].py[2] } : { name: SENDER[to].js[0], fn: SENDER[to].js[1] });
   const first = p => p.rd.rows.find(r => !r.imports && !r.note);

@@ -157,7 +157,6 @@
     const p = full.split('?')[0]; const q = new URLSearchParams(full.split('?')[1] || ''); const seg = p.split('/').filter(Boolean);
     if (NEED_RG(p) && !rg && !(seg[1] === 'admin')) rg = 'default';
     if (rg && NEED_RG(p) && !ai().rgs.some(r => r.id === rg)) return err(404, `Resource group ${rg} not found`);
-    const inRg = l => l.filter(x => x.rg === rg);
     /* inference observability and batch consumption (aic-obs.js) */
     if (seg[1] === 'observability' && AIC.obs) return AIC.obs.api(method, seg.slice(2), rg, body, q);
     if (seg[1] === 'llm-batch-service' && AIC.batch) return AIC.batch.api(method, seg.slice(2), rg, body, q);

@@ -39,7 +39,6 @@
   BAS.pkgOf = pkgOf; BAS.setPkg = setPkg;
 
   /* ---------- CAP project templates (cds init / cds add) ---------- */
-  const camel = n => n.replace(/[^A-Za-z0-9]+(.)?/g, (m, c) => c ? c.toUpperCase() : '').replace(/^./, c => c.toUpperCase());
   BAS.capInit = (sp, root, name) => {
     FS.mkdir(sp, root); ['app', 'db', 'srv'].forEach(d => FS.mkdir(sp, root + '/' + d));
     setPkg(sp, root, { name, version: '1.0.0', description: 'A simple CAP project.', repository: '<Add your repository here>', license: 'UNLICENSED', private: true,
@@ -88,7 +87,6 @@
   /* ---------- Cloud Foundry ---------- */
   const orgs = () => S.subaccounts.filter(sa => sa.cf && sa.cf.org);
   const saOfOrg = o => orgs().find(sa => sa.cf.org === o);
-  const domainOf = sa => `cfapps.${sa.region}.hana.ondemand.com`;
   BAS.cfTarget = sp => { const c = sp.cf || {}; const sa = c.org && saOfOrg(c.org); const space = sa && c.space && sa.cf.spaces.find(s => s.name === c.space); return { c, sa, space }; };
   function ensureHdiEntitlement() {
     if (typeof CATALOG !== 'undefined' && !CATALOG.some(c => c.tech === 'hana')) CATALOG.push({ tech: 'hana', name: 'SAP HANA Schemas & HDI Containers', cat: 'Data', icon: 'HS', desc: 'HDI containers and schemas in an SAP HANA Cloud database, for CAP and other apps.', plans: [{ name: 'hdi-shared', kind: 'instance', desc: 'HDI container in a shared SAP HANA Cloud database.' }, { name: 'schema', kind: 'instance', desc: 'Plain schema.' }, { name: 'securestore', kind: 'instance', desc: 'Secure store.' }] });

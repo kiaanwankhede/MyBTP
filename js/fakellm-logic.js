@@ -11,7 +11,7 @@
   const W = 'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|twenty|thirty|forty|fifty|sixty|hundred', D = '\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?', N = `(?:${D}|${W})`;
   const toN = s => { const t = String(s).trim().toLowerCase(); return t in NUMS ? NUMS[t] : parseFloat(t.replace(/,/g, '')); };
   const f = n => (Math.round(n * 100) / 100).toLocaleString('en-US');
-  const CUR = '(?:€|\\$|£|₹|euros?|dollars?|pounds?|rupees|cents?|EUR|USD|GBP|INR)', MONEY = `(?:(€|\\$|£|₹)\\s?(${D})|(${N})\\s?(euros?|dollars?|pounds?|rupees|cents?|EUR|USD|GBP|INR|€|£)(?![a-z]))`;
+  const MONEY = `(?:(€|\\$|£|₹)\\s?(${D})|(${N})\\s?(euros?|dollars?|pounds?|rupees|cents?|EUR|USD|GBP|INR|€|£)(?![a-z]))`;
   const moneyOf = m => ({ v: toN(m[2] || m[3]), cur: m[1] || m[4] }); const pay = (n, cur) => (/^[€$£₹]$/.test(cur) ? `${cur}${n % 1 ? n.toFixed(2) : f(n)}` : `${n % 1 ? n.toFixed(2) : f(n)} ${/^[A-Z]+$/.test(cur) ? cur : `${cur.replace(/s$/, '')}${n === 1 || /^rupee/.test(cur) && n === 1 ? '' : 's'}`}`);
   const one = w => w.toLowerCase().replace(/ies$/, 'y').replace(/(?:(?<=x|ss|sh|ch)es|(?<!s)s)$/, '');
 
