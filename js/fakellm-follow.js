@@ -59,8 +59,8 @@
   // the chat without the questions about its code that stand at the end, or null if there are none
   const codeChat = hist => { if (!F.codeAside) return null; const l = (hist || []).filter(m => m && /^(?:user|assistant)$/.test(m.role) && content(m)).map(m => ({ role: m.role, content: content(m) })); const n = l.map(m => m.role).lastIndexOf('assistant') + 1; let to = n; while (to > 2 && F.codeAside(l, to - 1)) to -= 2; return to < n ? chatOf(l.slice(0, to)) : null; };
   // the name under which the practice model knows a topic, or ''
-  const nameOf = t => { if (!t || words(t) > 6 || /^(?:it|this|that|they|these|those|one)\b/i.test(t)) return ''; if ((F.sideTopic && F.sideTopic(t)) || F.termOf(t) || (F.modelsIn && F.modelsIn(t).length)) return t; const k = F.kb(t); return k ? k[1].replace(/\s*\([^)]*\)\s*$/, '') : ''; };
-  const known = t => { const e = t && F.termOf(t); if (e) return e.title; const k = t && words(t) < 7 && F.kb(t); return k ? k[1] : ''; };
+  const nameOf = (t, everyday) => { if (!t || words(t) > 6 || /^(?:it|this|that|they|these|those|one)\b/i.test(t)) return ''; if ((F.sideTopic && F.sideTopic(t)) || F.termOf(t, everyday) || (F.modelsIn && F.modelsIn(t).length)) return t; const k = F.kb(t); return k ? k[1].replace(/\s*\([^)]*\)\s*$/, '') : ''; };
+  const known = t => { const e = t && F.termOf(t, true); if (e) return e.title; const k = t && words(t) < 7 && F.kb(t); return k ? k[1] : ''; };
   const pairOf = a => { const m = /^##\s+(.{2,50}?) and (.{2,50}?)$/m.exec(a); return m && /^\|/m.test(a) ? [m[1], m[2]] : null; };
   const names = (s, x) => new RegExp(`(?<![\\p{L}\\p{N}])${esc(x)}(?![\\p{L}\\p{N}])`, 'iu').test(s);
   const pairIn = c => { const two = c.said.slice(-6).reverse().map(pairOf).find(Boolean); return two && two.filter(x => names(c.last, x)).length !== 1 && [c.now, c.a].some(a => two.every(x => names(a, x))) ? two : null; };
@@ -79,7 +79,7 @@
   const topicOf = c => {
     for (let i = c.h.length - 1; i >= 0 && c.h.length - i < 16; i--) {
       const s = content(c.h[i]); const user = c.h[i].role === 'user'; const side = user && F.sideAsked && F.sideAsked(s); const th = user && !side ? thingIn(s) : ''; const t = user ? (side ? side.t : th || QUESTION.test(s) || words(s) < 4 ? th || F.topicOf(s) : '') : titleOf(s);
-      const n = nameOf(String(t || '').replace(/^(?:an?|the|my|our)\s+/i, '').trim()); if (n && !user && i && c.h[i - 1].role === 'user') { const own = String(F.topicOf(content(c.h[i - 1])) || '').replace(/^(?:an?|the|my|our)\s+/i, '').trim(); if (own.length > 2 && own.length < n.length && names(n, own) && nameOf(own)) return own; } if (n) return n; if (user && (TASK.test(s) || th)) return '';
+      const n = nameOf(String(t || '').replace(/^(?:an?|the|my|our)\s+/i, '').trim(), !user); if (n && !user && i && c.h[i - 1].role === 'user') { const own = String(F.topicOf(content(c.h[i - 1])) || '').replace(/^(?:an?|the|my|our)\s+/i, '').trim(); if (own.length > 2 && own.length < n.length && names(n, own) && nameOf(own)) return own; } if (n) return n; if (user && (TASK.test(s) || th)) return '';
     }
     return '';
   };
@@ -182,7 +182,7 @@
     // two things that belong together, such as entitlement and quota: the first row of the table says what each of them is for
     const two = pairIn(c); if (two && !/^\*\*.+\*\* by |Numbers from the Model Library/.test(c.a)) { const a = [...c.said].reverse().find(x => pairOf(x)); const v = WHICH.exec(a); if (v) return `It depends on your case:\n\n${v[1].trim()}\n\nTell me what you want to build, and I will name one of the two.`; const rows = tableOf(a); const best = rows.find(x => /^(?:take it|good for|good with|matters when|for|needed for|used for|made for)$/i.test(x[0])); if (best) return `It depends on what you need:\n\n${list(two.map((x, i) => `**${x}:** ${best[i + 1]}`))}`; const row = rows[0]; if (row) return `They do different things, so the case decides${/^(?:what it is|means|does|job|you get|gives an app|contains|what happens|question)$/i.test(row[0]) ? '' : `. ${row[0]}`}:\n\n${list(two.map((x, i) => `**${x}:** ${row[i + 1]}`))}\n\nOften you need both.`; }
     // two topics, one after the other: "What is CAP?", "And RAP?"
-    const seen = c.said.slice(-2).map(x => nameOf(String(titleOf(x.replace(/^Yes\.\s+/, '')) || ''))); if (seen.length === 2 && seen[0] && seen[1] && seen[0] !== seen[1]) { const r = F.reply(`${seen[0].replace(/\s*\([^)]*\)$/, '')} or ${seen[1].replace(/\s*\([^)]*\)$/, '')}?`, { follow: true }).text; if (/\n\| /.test(r)) return r; }
+    const seen = c.said.slice(-2).map(x => nameOf(String(titleOf(x.replace(/^Yes\.\s+/, '')) || ''), true)); if (seen.length === 2 && seen[0] && seen[1] && seen[0] !== seen[1]) { const r = F.reply(`${seen[0].replace(/\s*\([^)]*\)$/, '')} or ${seen[1].replace(/\s*\([^)]*\)$/, '')}?`, { follow: true }).text; if (/\n\| /.test(r)) return r; }
     const l = listOf(c); return l.length && !taskOf(c) && !topicOf(c) && !/^\*\*.+\*\* by |Numbers from the Model Library/.test(c.a) ? `That depends on what matters to you: cost, time, or how many people take part. I would begin with **${nameIn(entry(c, 1))}**, because it needs the least preparation. Tell me your limits, and I will choose again.` : ''; };
   // a mail about a comparison: what the chat found out, and the suggestion if there is one
   const mailOn = (p, c) => {

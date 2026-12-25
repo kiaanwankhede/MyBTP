@@ -294,7 +294,7 @@
   /* ---------- the entrance ---------- */
   const textTask = F.textTask; F.textTask = (raw, sys, hist, opt) => voice(String(raw || '')) || textTask(raw, sys, hist, opt);
   const MEANS = /^(?:please\s+|can you\s+|could you\s+)*(?:(?:tell me\s+|explain\s+)?what\s+(?:does|do)\s+(?:the\s+)?(?:(?:word|term|abbreviation)\s+)?["'“”]?(.{2,50}?)["'“”]?\s+(?:mean|stand for|do)|what(?:'s|\s+is|\s+are)\s+(?:the\s+)?(?:purpose|point|use|idea|goal|job|meaning|definition)\s+(?:of|behind)\s+(?:using\s+|having\s+)?(.{2,50}?)|what(?:'s|\s+is|\s+are)\s+(.{2,50}?)\s+(?:used|good|needed|there)\s+for|why\s+(?:do|should|would|does)\s+(?:i|we|you|people|developers|one)\s+(?:need|use|want|have)\s+(?:to use\s+)?(.{2,50}?))(?:\s+in\s+(?:programming|coding|general|python|java ?script|software|sap(?: btp| hana| s\/?4 ?hana| erp)?|btp|s\/?4 ?hana|accounting|finance|business|purchasing|sales|hr|ai|sql|it))?\s*[?.!]*$/i;
-  const meansTask = p => { const m = MEANS.exec(p); const g = m && m.slice(1).find(Boolean); return g && F.termOf(g) ? F.explain(`explain ${g}`) : ''; };
+  const meansTask = p => { const m = MEANS.exec(p); const g = m && m.slice(1).find(Boolean); return g && F.termOf(g, !/^the\s/i.test(g)) ? F.explain(`explain ${g}`) : ''; };
   F.errorHelp = errorTask;
   // "Improve my prompt: Write a text about dogs": the same task with a role, readers, length, form and a rule for missing facts
   const KIND = [[/\b(?:code|function|script|program|sql|query|python|javascript|abap)\b/i, 'You are an experienced developer.', 'Form: only the code, then two sentences on how it works', 'If a detail is missing, for example the version or the names of the tables, ask me first.'], [/\be-?mail|\bmail\b|\bletter\b|\bmessage\b/i, 'You write short and polite business e-mails.', 'Form: a subject line, then at most 6 sentences', 'Put a [placeholder] where a name or a date is missing. Do not invent any.'],
@@ -310,7 +310,7 @@
   F.helpTask = raw => {
     const p = String(raw || '').trim(); const pt = p.length < 3000 && promptTask(p); if (pt) return pt; if (!p || p.length > 700) return '';
     // "Write one sentence about grounding"
-    const few = /^\s*(?:please\s+|can you\s+|could you\s+)*(?:write|give me|tell me|say|formulate)\s+(?:me\s+)?(?:just\s+|only\s+)?(an?|one|two|three|1|2|3)\s+(?:(?:short|simple|nice|good|complete|clear)\s+)*sentences?\s+(?:about|on)\s+(.{2,60}?)[.!?\s]*$/i.exec(p); if (few && (F.termOf(few[2]) || F.kb(few[2]))) { const r = F.textTask(`Summarize ${few[2]} in ${/^(?:an?|one|1)$/i.test(few[1]) ? 'one sentence' : `${few[1]} sentences`}`); if (r) return r; }
+    const few = /^\s*(?:please\s+|can you\s+|could you\s+)*(?:write|give me|tell me|say|formulate)\s+(?:me\s+)?(?:just\s+|only\s+)?(an?|one|two|three|1|2|3)\s+(?:(?:short|simple|nice|good|complete|clear)\s+)*sentences?\s+(?:about|on)\s+(.{2,60}?)[.!?\s]*$/i.exec(p); if (few && (F.termOf(few[2], true) || F.kb(few[2]))) { const r = F.textTask(`Summarize ${few[2]} in ${/^(?:an?|one|1)$/i.test(few[1]) ? 'one sentence' : `${few[1]} sentences`}`); if (r) return r; }
     const v = p.length < 400 && (wordTask(p) || (F.snipTask && F.snipTask(p))); if (v) return v;
     if (p.length > 260 || /\n/.test(p)) return ''; const plan = planTask(p); if (plan) return plan; if (F.taskParts(p).text) return '';
     // "What can the Cloud Connector do for us?", "What can Joule not do?"

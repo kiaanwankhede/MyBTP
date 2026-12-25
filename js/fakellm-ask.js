@@ -104,7 +104,8 @@
   const asked = raw => (/\b(?:know|understand|learn|tell me|explain(?: to me)?|wonder(?:ing)?|remind me)\s+what\s+(?:an?\s+|the\s+)?(.{2,50}?)\s+(?:is|are|means?|does|do)\b/i.exec(raw) || [])[1]; // "I want to know what an org is"
   const topic = raw => asked(raw) || F.topicOf(String(raw).replace(/[?.!]+\s*$/, '').replace(/\s+(?:in|with|using)\s+(?:simple|plain|easy|one|two|three|\d+|a few|your own|short)\b.*$/i, '').replace(/,?\s+(?:please|briefly|simply|shortly)$/i, '')).replace(AUD, '').replace(/\s+(?:and why|and how|and what|and give|with an? example|with examples|briefly|simply|in detail|in (?:sap )?(?:btp|ai|programming|computing|it))\b.*$/i, '').replace(/^["'“]|["'”?.!]+$/g, '').trim();
   const term = t => { const x = String(t || '').toLowerCase().replace(/^(?:the|a|an|term|concept of|idea of)\s+/, '').replace(/\s*\([^)]*\)$/, '').trim(); return x && T.find(e => e[0].test(x)); };
-  F.TERMS = T; F.termOf = t => { const e = term(t); return e ? { title: e[1], text: e[2] } : null; };
+  // everyday words (js/fakellm-terms-world.js) only on request: "the salary" in a question about a text is not the word "salary"
+  F.TERMS = T; F.termOf = (t, everyday) => { const e = term(t); return e && (everyday || !e.everyday) ? { title: e[1], text: e[2] } : null; };
   // the picture that explains a term to a child
   F.storyOf = t => { const e = term(t); if (e && e[3]) return e[3]; const k = !e && F.kb(t); const s = k && KID.find(([re]) => re.test(k[1])); return s ? s[1] : ''; };
   const first = s => s.split(/(?<=[.!?])\s/)[0];

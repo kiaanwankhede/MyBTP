@@ -324,7 +324,8 @@
   let depth = 0;
   const own = (raw, sys, hist, opt) => {
     const free = !F.scopeOf(sys), said = hist.filter(m => role(m) === 'assistant').map(textOf); let m, x; const again = (q, o) => String(F.reply(q, Object.assign({}, opt, o)).text || ''); if (!free || opt.grounded) return '';
-    if ((x = F.reactTurn(raw, opt)) || (x = F.oddSum(raw)) || (!/\bjson\b/i.test(sys) && (x = F.names(raw) || F.menu(raw) || F.tcode(raw) || W.table(raw)))) return x; if (raw.length < 6000 && (x = F.askStandalone(raw, sys, hist))) return x; if ((x = judged(raw, sys))) return x; if (raw.length < 12000 && (x = chain(raw, again))) return x;
+    if (raw.length < 160 && /\bSAP for Me\b/.test(raw)) return again(raw.replace(/\bSAP for Me\b/g, 'SAP support portal'), {}); // "for me" reads like politeness
+    if ((x = F.reactTurn(raw, opt)) || (x = F.oddSum(raw)) || (!/\bjson\b/i.test(sys) && (x = F.names(raw) || F.menu(raw) || F.fullForm(raw) || F.modules(raw) || F.tcode(raw) || W.kinds(raw) || W.who(raw) || (hist.length ? W.whichOne(raw) && W.fromNotes(raw, hist) : W.whichOne(raw)) || W.table(raw)))) return x; if (raw.length < 6000 && (x = F.askStandalone(raw, sys, hist))) return x; if ((x = judged(raw, sys))) return x; if (raw.length < 12000 && (x = chain(raw, again))) return x;
     if (raw.length < 2000 && (m = COT.exec(raw))) { const q = m[1].replace(/^\s*(?:question|q|problem|task)\s*:\s*/i, '').trim(); if (/\?|^(?:calculate|compute|solve|what|how|add|multiply|find)\b/i.test(q) && !/(?:^|\n)\s*(?:question|q)\s*:/i.test(q)) return F.stepwise(q) || F.oddSum(q) || F.solveWords(q, true) || again(q, {}); }
     // a whole conversation in one text, "Question: … Answer:" too
     if (/(?:^|\n)[ \t]*\**(?:ai|assistant|bot|chatbot|answer|a|response|helpful answer)\**[ \t]*:\**[ \t]*(?:let['’]?s think step by step\.?)?\s*$/i.test(raw)) {
@@ -369,8 +370,9 @@
         if (ab || li) { const q = ab ? ab.ask : li[1]; const a = String(F.reply(q, opt).text || ''); if (a && !F.weakAnswer(a)) return done(close(F.inLang(a, ab ? ab.lang : cap(li[2].toLowerCase()), q))); }
       }
       const fresh = !opt.grounded && !/\b(?:json|yaml|xml|csv)\b/i.test(`${sys}\n${raw}`) ? known(raw, sys, hist, true) : ''; if (fresh) return done(close(fresh)); const r = reply0(prompt, opt); let t = String((r && r.text) || ''); const put = x => Object.assign({}, r, { text: x, responseTokens: Math.max(1, Math.round(x.length / 4)) }); if (/^Hello! How can I help you today\?$/.test(t.trim()) && F.noted) { const n = F.noted(raw); if (n) return put(close(n)); } if (scoped && st && st.lang && !r.refused && t && !F.weakAnswer(t)) return put(F.inLang(t, st.lang, raw));
+      if (!opt.grounded && !scoped && /^I can only answer half of this/.test(t)) { const both = F.abbrAsk(raw); if (both) return put(close(both)); }
       if (!opt.grounded && !scoped && F.weakAnswer(t)) {
-        const k = known(raw, sys, hist, false) || (F.noted ? F.noted(raw) : ''); if (k) return put(close(k)); // a question that points back: complete it and ask again
+        const k = known(raw, sys, hist, false) || F.abbrAsk(raw) || W.topic(raw) || (F.noted ? F.noted(raw) : ''); if (k) return put(close(k)); // a question that points back: complete it and ask again
         const bare = raw.replace(/\b(?:is|was|does|would|makes?|can|be) it (?=(?:an?|the|possible|allowed|ok|okay|true|good|bad|better|normal|safe|make|take|mean|necessary|legal|worth|be)\b)/gi, ' '); const points = /^\s*(?:and|or|but|so|also|then|what about|how about|what if|why|how)\b[^.?!]{0,40}[.?!]*\s*$/i.test(bare) || /\b(?:its?|this|that|these|those|they|them|theirs?|he|she|his|hers?|him|there|ones?)\b/i.test(bare);
         if (points && hist.some(m => role(m) === 'user')) { const q = F.standalone(raw, hist); if (q && q.replace(/\W/g, '').toLowerCase() !== raw.replace(/\W/g, '').toLowerCase()) { const a = String(F.reply(q, Object.assign({}, opt, { history: [] })).text || ''); if (a && !F.weakAnswer(a)) return put(a); } }
       }

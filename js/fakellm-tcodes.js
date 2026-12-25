@@ -23,14 +23,14 @@
     SE39|ABAP|compares two programs side by side
     SE41|ABAP|Menu Painter: menus, buttons and function keys of a program
     SE51|ABAP|Screen Painter: designs classic screens (Dynpros)
-    SE54|ABAP|generates the maintenance dialog of a table
+    SE54|ABAP|generates maintenance dialogs, which SM30 then opens
     SE61|ABAP|writes documentation for programs, messages and data elements
     SE63|ABAP|translates texts into other languages
     SE71|ABAP|Form Painter for SAPscript forms|New forms are made with Adobe Forms.
     SE80|ABAP|Object Navigator: all objects of a package or program in one tree|${ADT}
     SE84|ABAP|Repository Information System: searches for objects by name, package or author
     SE91|ABAP|maintains message classes and their texts
-    SE93|ABAP|creates and changes transaction codes
+    SE93|ABAP|creates and changes transaction codes for your own programs
     SE95|ABAP|lists the modifications of SAP objects in your system
     SMARTFORMS|ABAP|designs Smart Forms for printed documents
     SFP|ABAP|designs Adobe Forms and their interface
@@ -55,7 +55,7 @@
     /IWFND/MAINT_SERVICE|ABAP|activates OData services and assigns them to systems
     /IWFND/ERROR_LOG|ABAP|shows the errors of OData calls in the hub system
     /IWFND/GW_CLIENT|ABAP|SAP Gateway Client: sends test requests to an OData service
-    SM30|ABAP|changes the rows of a table that has a maintenance dialog
+    SM30|ABAP|table maintenance: changes the rows of a table that has a maintenance dialog
     SM34|ABAP|changes data in view clusters, that means several related tables
     SM36|Basis|plans a background job
     SM37|Basis|lists background jobs with status, runtime and log
@@ -102,19 +102,19 @@
     SCOT|Basis|sets up the sending of mails and faxes
     SARA|Basis|archives old data
     SPRO|Customizing|opens the settings of SAP (Implementation Guide)
-    SCU3|Customizing|shows changes of customizing tables, if logging is on
+    SCU3|Customizing|change log: who changed which customizing table, if logging is on
     SU01|Security|maintains users: create, lock, reset the password, assign roles
     SU01D|Security|shows a user without changing it
     SU3|Security|changes your own defaults, for example the decimal format and the printer
     SU10|Security|changes many users at once
     SU21|Security|lists and creates authorization objects
     SU24|Security|sets which authorization objects a transaction proposes
-    SU53|Security|shows the last failed authorization check, ideal right after "You are not authorized"
+    SU53|Security|shows the last failed authorization check, so you see which authorization is missing
     SUIM|Security|reports about users, roles and authorizations
     PFCG|Security|creates roles with menu and authorizations
     STAUTHTRACE|Security|records authorization checks of a user
     RSAU_READ_LOG|Security|reads the security audit log
-    WE02|Integration|lists IDocs with their status and data
+    WE02|Integration|IDoc list: shows IDocs with their status and data
     WE05|Integration|lists IDocs, like WE02
     WE19|Integration|test tool: copies an IDoc and sends it again
     WE20|Integration|partner profiles: which IDocs a partner sends and receives
@@ -252,19 +252,26 @@
   const HOW = t => `You type it into the field at the top left of SAP GUI. \`/n${t}\` leaves the present function first, \`/o${t}\` opens a new window.`;
   const say = t => `**\`${t.code}\`** ${/^(?:[A-Z][\w ]+:|like|the old|tools|performance|size|load|balance|line items|stock|control|test tool|partner|ports|names|settings|features|functions|schemas|personnel|organization|time sheet|design time|system log|outbound|inbound|runtime|database|data browser|reports|workload|monitor|automatic|administration|fast|ABAP|Repository|Project|Asset|Object|Service|Transport|Data|Code|Business|BAPI|SAP|Workflow|Class|Function|Menu|Screen|Form)/.test(t.what) ? `(${t.area}): ${t.what}` : `(${t.area}) ${t.what}`}.${t.note ? ` ${t.note}` : ''}`;
   // words that carry the meaning, cut to their stem
-  const SAME = [[/\bvendors?\b/g, 'supplier'], [/\bjournal\b/g, 'g/l account document'], [/\bbills? of materials?\b|\bboms?\b/g, 'bill of material'], [/\bpo\b/g, 'purchase order'], [/\bpr\b/g, 'purchase requisition'], [/\bso\b/g, 'sales order'], [/\bdumps?\b/g, 'short dumps'], [/\bjobs?\b/g, 'background job'], [/\b(?:display|view|see|look at|check|watch|monitor|find|search)\b/g, 'shows'], [/\b(?:creat(?:e|es|ing|ion)|enter|add|new|make|record)\b/g, 'creates'], [/\b(?:chang(?:e|es|ing)|edit|modify|update|maintain(?:s|ing)?|maintenance of)\b/g, 'changes'], [/\bemployees?\b|\bpersonnel\b/g, 'employee'], [/\bsql trace\b/g, 'performance trace sql'], [/\bidocs?\b/g, 'idoc'], [/\bpasswords?\b/g, 'password users'], [/\blogs?\b/g, 'log'], [/\btcodes?\b|\bt-codes?\b/g, ' ']];
+  const SAME = [[/\bvendors?\b/g, 'supplier'], [/\bjournal\b/g, 'g/l account document'], [/\bbills? of materials?\b|\bboms?\b/g, 'bill of material'], [/\bpo\b/g, 'purchase order'], [/\bpr\b/g, 'purchase requisition'], [/\bso\b/g, 'sales order'], [/\bdumps?\b/g, 'short dumps'], [/\bjobs?\b/g, 'background job'], [/\b(?:display|view|see|look at|check|watch|monitor(?:ing)?|find(?: out)?|search)\b/g, 'shows'], [/\b(?:creat(?:e|es|ing|ion)|enter|add|new|make|record)\b/g, 'creates'], [/\b(?:chang(?:e|es|ing)|edit|modify|update|maintain(?:s|ing)?|maintenance of)\b/g, 'changes'], [/\bemployees?\b|\bpersonnel\b/g, 'employee'], [/\bsql trace\b/g, 'performance trace sql'], [/\bidocs?\b/g, 'idoc'], [/\bpasswords?\b/g, 'password users'], [/\blogs?\b/g, 'log'], [/\btcodes?\b|\bt-codes?\b/g, ' ']];
   const STOP = new Set('the a an of for to in on is are and or with which what how do does i can we my me sap transaction transactions code codes use used used used need open one that this it by from at be s your you their there system systems gui start call find some all any list show shows shown tell give'.split(' '));
   const norm = s => { let x = ` ${s.toLowerCase()} `; SAME.forEach(([re, to]) => { x = x.replace(re, to); }); return (x.match(/[a-z/]+/g) || []).filter(w => !STOP.has(w)).map(w => w.replace(/(?:ies)$/, 'y').replace(/([^s])s$/, '$1').slice(0, 7)); };
   const VERB = { create: /\bcreates?\b/, change: /\bchanges?\b|\bmaintains?\b/ };
   F.tcodeFor = q => {
-    const w = [...new Set(norm(q))]; if (!w.length) return []; const wantsNew = /\b(?:creat\w*|new|add|enter|make)\b/i.test(q), wantsChange = /\b(?:chang\w*|edit|modif\w*|maintain\w*|updat\w*)\b/i.test(q), wantsShow = /\b(?:display\w*|view|show\w*|see|look at|read)\b/i.test(q);
+    const w = [...new Set(norm(q))]; if (!w.length) return []; const wantsNew = /\b(?:creat\w*|new|add|enter|make)\b/i.test(q), wantsChange = /\b(?:chang\w*|edit|modif\w*|maintain\w*|updat\w*)\b/i.test(q), wantsShow = /\b(?:display\w*|view|show\w*|see|look at|read|monitor\w*|list|check|find)\b/i.test(q);
     const noun = w.filter(x => !/^(?:create|change|maintai|show)$/.test(x)); if (!noun.length) return [];
     return T.map(t => { const h = new Set(norm(`${t.what} ${t.area}`)); const hit = noun.filter(x => h.has(x)).length; if (hit < noun.length * 0.6) return [0, t]; let s = hit * 10 - h.size * 0.4; const c = VERB.create.test(t.what), g = VERB.change.test(t.what), sh = /\bshows?\b|\blists?\b/.test(t.what); if (wantsNew) s += c ? 6 : -4; if (wantsChange) s += g ? 6 : -4; if (wantsShow) s += sh && !g ? 6 : -4; if (!wantsNew && !wantsChange && !wantsShow && c) s += 1; return [s, t]; }).filter(x => x[0] > 4).sort((a, b) => b[0] - a[0]).map(x => x[1]);
   };
-  const CODE = '(\\/[A-Z]{3,5}\\/[A-Z_]{3,16}|[A-Z][A-Z_0-9]{1,13}(?:-\\d\\d)?)'; const TX = '(?:transactions?(?: codes?)?|t-?codes?|tx|tcodes?)';
+  const CODE = '(\\/[A-Z]{3,5}\\/[A-Z_]{3,16}|[A-Z][A-Z_0-9]{1,13}(?:-\\d\\d)?)'; const TX = '(?:transactions?(?: codes?)?(?! (?:data|logs?|tables?|volumes?|costs?|fees?|currency|currencies|amounts?|dates?|ids?|numbers?|isolation|history|processing|types?|managers?|management|handling|control|scopes?|limits?|rows?|records?)\\b)|t-?codes?|tcodes?)';
+  /* ---------- "Which SAP modules are there?" ---------- */
+  const MODULES = [['FI Financial Accounting', 'the books of the company: ledger, customers, suppliers, assets', 'FB50'], ['CO Controlling', 'costs and results inside the company', 'KSB1'], ['SD Sales and Distribution', 'from the quotation to the invoice', 'VA01'], ['MM Materials Management', 'purchasing and stocks', 'ME21N'], ['PP Production Planning', 'what is made when, and from which parts', 'CO01'], ['QM Quality Management', 'inspections and complaints', 'QA32'], ['PM Plant Maintenance', 'repairs and care of machines', 'IW31'], ['PS Project System', 'projects with budget and dates', 'CJ20N'], ['HCM Human Capital Management', 'people, organization, time and pay', 'PA30'], ['EWM Extended Warehouse Management', 'the inside of a large warehouse', '/SCWM/MON']];
+  F.modules = raw => {
+    const q = String(raw || '').trim().replace(/[?.!\s]+$/, ''); const m = /^(?:(?:please )?(?:list|name|show(?: me)?|give me|tell me)(?: (?:some|all|a list of|\d{1,2}|the))*|(?:which|what)|how many)\s+(?:(?:main|core|different|classic|functional|important|common|most|used)[, ]+)*(?:(?:sap|erp|sap erp|sap ecc) )?(?:(?:main|core|functional) )?modules(?:\s+(?:are there|exist|do you know|does sap (?:erp |ecc )?have|does (?:the )?(?:sap|erp)(?: erp)?(?: system)? have|are there in (?:sap|erp|sap erp|sap ecc)|of sap(?: erp| ecc)?|in sap(?: erp| ecc)?|with (?:their|a|an) \w+))*$/i.exec(q); if (!m || !/\b(?:sap|erp)\b/i.test(q)) return '';
+    const n = +(/\b(\d{1,2})\b/.exec(q) || [])[1] || 10; const l = MODULES.slice(0, Math.min(n, 10)); const head = /^how many/i.test(q) ? 'SAP names no fixed number, because modules have many parts and industries have their own. These ten come up in nearly every project:\n\n' : '';
+    return `${head}| Module | What it covers | Known transaction |\n|---|---|---|\n${l.map(x => `| **${x[0].split(' ')[0]}** ${x[0].split(' ').slice(1).join(' ')} | ${cap(x[1])} | \`${x[2]}\` |`).join('\n')}\n\nAll of them use the same data: a delivery in SD changes the stock in MM and posts to FI. SAP S/4HANA speaks of lines of business instead, for example Finance or Sourcing and Procurement.`;
+  };
   F.tcode = raw => {
-    const q = String(raw || '').trim().replace(/\s+/g, ' ').replace(/[?.!\s]+$/, ''); if (!q || q.length > 170 || /[{}<>]/.test(q)) return ''; const named = new RegExp(`\\b${TX}\\b`, 'i').test(q); let m;
-    const known = s => { const t = by[String(s).replace(/^\/[no]/i, '').toUpperCase()]; return t && (named || !t.shy) && (named || /\d|_|\//.test(t.code) || s === s.toUpperCase()) ? t : null; };
+    const q = String(raw || '').trim().replace(/\s+/g, ' ').replace(/[?.!\s]+$/, ''); if (!q || q.length > 170 || /[{}<>]/.test(q)) return ''; const named = new RegExp(`\\b${TX}\\b`, 'i').test(q), inSap = /\bin SAP\b/.test(q); let m;
+    const known = s => { const t = by[String(s).replace(/^\/[no]/i, '').toUpperCase()]; return t && (named || !t.shy || (inSap && s === s.toUpperCase())) && (named || /\d|_|\//.test(t.code) || s === s.toUpperCase()) ? t : null; };
     // two codes: "SE16 vs SE16N"
     const all = (q.match(new RegExp(CODE.replace('^', ''), 'gi')) || []).map(known).filter(Boolean).filter((x, i, l) => l.indexOf(x) === i);
     if (all.length > 1 && all.length < 7 && (/\b(?:vs|versus|differ\w*|compare\w*|or|and)\b/i.test(q) || named) && q.split(' ').length < 16) return `${table(all)}${all.some(t => t.note) ? `\n\n${[...new Set(all.map(t => t.note).filter(Boolean))].join(' ')}` : ''}`;
@@ -276,7 +283,8 @@
     const area = AREAS.find(([re]) => re.test(p)); const lots = new RegExp(`\\b(?:important|common|useful|main|typical|popular|top|best|frequent\\w*|most used|basic|list|which|what|some|all|\\d+)\\b.*\\b(?:transactions|transaction codes|t-?codes)\\b|\\b(?:transactions|transaction codes|t-?codes)\\b\\s+(?:for|in|of)\\b`).test(p); const asks = p.replace(new RegExp(TX, 'gi'), ' ').replace(/\b(?:important|common|useful|main|typical|popular|top|best|most used|basic|list|which|what|are|the|for|in|of|some|all|sap|give|me|show|an?|consultants?|developers?|people|beginners?|users?|module|\d+)\b/g, ' ').trim();
     if (lots && area && asks.split(/\s+/).filter(Boolean).length < 3 && !/\b(?:creat|chang|delet|display|post|lock|reset)\w*\b/.test(p)) { const l = area[1].flatMap(a => (TOP[a] || '').split(' ').filter(Boolean).map(c => by[c]).concat(TOP[a] ? [] : T.filter(t => t.area === a))).slice(0, 14); if (l.length) return `${table(l)}\n\n${HOW(l[0].code)}`; }
     if (lots && !area && /^(?:(?:give|show|tell|list)(?: me)? )?(?:the |some |an? )?(?:(?:list of|\d+|most|important|common|useful|main|typical|popular|top|best|used|basic|sap|all)\s+)*(?:transactions|transaction codes|t-?codes)(?: (?:in|of|for) sap)?$/.test(p)) return `${table('SE16N SE38 SE80 SM37 ST22 SU01 SU53 PFCG STMS SPRO VA01 ME21N FB50 PA30 BP'.split(' ').map(c => by[c]))}\n\n${HOW('SM37')}\n\nTell me your area, for example HR, sales, ABAP or administration, and I will list its codes.`;
-    // "Which transaction creates a sales order?"
+    // "Which transaction creates a sales order?" (not "Which transaction was the largest?")
+    if (!new RegExp(`(?:\\bt-?codes?\\b|\\btransaction codes?\\b|\\b(?:which|what)\\s+(?:sap\\s+)?${TX}\\s+(?:do|does|can|should|must|is (?:used|for|there|the one)|to|for|creates?|chang\\w+|shows?|displays?|lists?|posts?|runs?|opens?|starts?|releases?|deletes?|maintains?|plans?|copies|locks?|resets?)\\b|\\btransaction\\s+(?:for|to)\\b|\\bwhich transaction\\??$)`, 'i').test(q) || /\b(?:largest|biggest|smallest|highest|lowest|over|above|below|suspicious|fraud\w*|euros?|dollars?|usd|eur|customer \d|yesterday|last (?:week|month|year)|today)\b/.test(p)) return '';
     const l = F.tcodeFor(p); if (!l.length) return ''; const first = l[0]; const rest = l.slice(1, 4); return `${say(first)}${rest.length ? `\n\nNear it: ${rest.map(x => `\`${x.code}\` ${x.what}`).join('; ')}.` : ''}\n\n${HOW(first.code)}`;
   };
 })();
