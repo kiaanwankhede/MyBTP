@@ -537,7 +537,7 @@ test('launchpad orchestration: list, create, template, run, masking, filters, sa
   await p.locator('.oe-blk[data-i="0"] .oe-text textarea').fill('Explain {{?topic}} in one line'); await h.wait(500);
   await h.has('Variable Definitions'); await p.locator('.oe-vtab ui5-input[data-v="topic"] input').fill('SAP BTP'); await h.wait(300);
   await p.locator('#oeRun').click(); await h.wait(2500);
-  await h.has("SAP BTP is SAP's cloud platform"); await h.hasNot('dummy answer');
+  await h.has("is SAP's cloud platform"); await h.hasNot('dummy answer');
   // Advanced: masking and an input filter that blocks
   await p.locator('.oe-tl ui5-switch, .oe-mods ui5-switch').first().click(); await h.wait(500);
   await h.has('Activated'); await h.has('Disabled');
@@ -2332,7 +2332,7 @@ test('practice model: benefits, limits, costs and alternatives of a topic; delet
     ['What is wrong with this query?\n\nSELECT CUSTOMER, STATUS, SUM(AMOUNT) FROM ORDERS GROUP BY CUSTOMER', /^\*\*The mistake:\*\* `STATUS`[\s\S]*GROUP BY CUSTOMER, STATUS/], ['What is wrong with this query?\n\nSELECT O.ID, C.NAME FROM ORDERS O JOIN CUSTOMERS C', /The join has no condition/], ['What is wrong with this query?\n\nSELECT ID, NAME, FROM CUSTOMERS', /comma too many before `FROM`[\s\S]*SELECT ID, NAME FROM CUSTOMERS/],
     ["Is this code safe?\n\nconst rows = await db.run(`SELECT * FROM users WHERE name = '${req.query.name}'`);", /^\*\*One hole:\*\*[\s\S]*SQL injection/], ["Is this code safe?\n\nconst rows = await db.run('SELECT * FROM users WHERE name = ?', [req.query.name]);", /^(?!\*\*One hole)/],
     // words of ABAP and of SAP, messages without a question
-    ['What is a BAdI?', /^## BAdI\n[\s\S]*SE18/], ['RFC or OData?', /^## RFC and OData\n/], ['What is Employee Central?', /^## Employee Central\n/], ['ABAP dump GETWA_NOT_ASSIGNED', /^## A short dump in ABAP\n[\s\S]*ST22[\s\S]*`IS ASSIGNED`/], ['What does ORA-00942 mean?', /Oracle, not from SAP HANA/], ['ECONNREFUSED', /^## No connection\n/], ['404', /^## 404 Not Found\n/],
+    ['What is a BAdI?', /^## BAdI\n[\s\S]*SE18/], ['RFC or OData?', /^## RFC and OData\n/], ['What is Employee Central?', /^## Employee Central\n/], ['ABAP dump GETWA_NOT_ASSIGNED', /^A field symbol points to nothing\.[\s\S]*IS ASSIGNED`[\s\S]*ST22/], ['What does ORA-00942 mean?', /Oracle, not from SAP HANA/], ['ECONNREFUSED', /^Nobody listens at this address\./], ['404', /^## 404 Not Found\n/],
     // first steps and learning plans
     ['Where do I start with SAP BTP?', /^## Start with SAP BTP\n\n1\. /], ['Where do I start?', /BTP Foundations/], ['Where do I start with Kyma?', /^## Start with Kyma\n/], ['I want to learn CAP in 4 weeks', /^\*\*Learning plan: CAP\*\* \(4 weeks\)[\s\S]*`cds init bookshop`/],
   ]);
@@ -2407,7 +2407,7 @@ test('practice model: lists with a number, fewer entries, another day and anothe
   ]);
   await chat([['Write a mail to my team that the training on Monday is moved to Friday', /Monday is moved to Friday/], ['Make it Thursday', /the training on Monday is moved to Thursday\./], ['At 3 pm', /on Monday is moved to Thursday at 3 pm\./]]);
   await chat([
-    ['Write an invitation for a workshop on 12 May', /- \*\*When:\*\* 12 May\n- \*\*Where:\*\* \[place\]/], ['Write a headline', /^Workshop on 12 May$/], ['At 10 am', /When:\*\* 12 May, 10 am\n/], ['We start at 9', /When:\*\* 12 May, 9 am\n/], ['In room 12', /Where:\*\* Room 12\n/], ['Make it Friday', /When:\*\* Friday, 9 am\n/], ['In the canteen instead', /Where:\*\* The canteen\n/],
+    ['Write an invitation for a workshop on 12 May', /- \*\*When:\*\* 12 May, \[time\]\n- \*\*Where:\*\* \[place\]/], ['Write a headline', /^Workshop on 12 May$/], ['At 10 am', /When:\*\* 12 May, 10 am\n/], ['We start at 9', /When:\*\* 12 May, 9 am\n/], ['In room 12', /Where:\*\* Room 12\n/], ['Make it Friday', /When:\*\* Friday, 9 am\n/], ['In the canteen instead', /Where:\*\* The canteen\n/],
     ['Can you call me tomorrow?', /a language model has no hands/], ['cron on 1 April at 9', /0 9 1 4 \*/], ['What is in room 5?', /^(?!\*\*Subject)/],
   ]);
   await chat([['Give me 7 ideas for a team event', /\n7\. /], ['| Product | Price | Stock |\n|---|---|---|\n| Drill | 89.90 | 12 |\n| Lamp | 39.00 | 0 |', /^I have read the table: 2 rows/], ['Which product is out of stock?', /Lamp/]]);

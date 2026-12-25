@@ -13,13 +13,15 @@
   const LESS = /(?:at most|at maximum|at the most|no more than|not more than|up to|max(?:imum)?\.?(?: of)?|within|not exceed)\s*$/i, UNDER = /(?:under|less than|fewer than|below)\s*$/i, AFTER = /^\s*,?\s*(?:max(?:imum)?\b|at most|at the most|or (?:less|fewer|shorter)\b)/i;
   const ASKS = /(?:^|[:;,(\n]|[.!?]\s|\b(?:in|with|use|using|write|give|give me|exactly|precisely|only|just|about|around|roughly|as|to|be|is|than|only in|have|has|contain|contains))\s*$/i;
   const SOFT = /\b(?:briefly|in brief|in short|in a nutshell|concisely|(?:keep|make) (?:it|this|that|(?:the|your) (?:answers?|repl(?:y|ies)|responses?|explanation)) (?:very |as )?(?:short|brief|concise)|(?:a )?(?:short|brief|quick|concise) (?:answer|explanation|definition|overview)|be (?:very )?(?:brief|concise|succinct)|short and simple|tl;?dr)\b/i;
+  // "What is a line item?", "in a line of code": the word is no length
+  const NOLENGTH = /^[\s-]+(?:items?|charts?|breaks?|graphs?|diagrams?|feeds?|numbers?|managers?|heights?|spacing|transformers?|embeddings?|splitters?|tokenizers?|editors?|styles?|types?)\b|^\s+of (?:code|business|credit|defen[cs]e|products?)\b/i;
   // { unit: 's' sentences | 'b' bullet points | 'p' paragraphs, min, max, exact }, or null. A text that somebody gives in quotes sets no rule
   F.lengthOf = ask => {
     const t = String(ask || '').replace(/["“][^"”\n]{12,}["”]/g, x => ' '.repeat(x.length)); let r = null;
     if (/\ba (?:short |brief )?sentence or two\b/i.test(t)) return { unit: 's', min: 1, max: 2 };
     for (const m of t.matchAll(UNIT)) {
       const before = t.slice(Math.max(0, m.index - 40), m.index), after = t.slice(m.index + m[0].length, m.index + m[0].length + 24); const less = LESS.test(before) || AFTER.test(after), under = UNDER.test(before);
-      if (!less && !under && !ASKS.test(before)) continue; const unit = /^(?:sentence|line)/i.test(m[3]) ? 's' : /^para/i.test(m[3]) ? 'p' : 'b'; if (unit === 'b' && /^points?$/i.test(m[3]) && !/\b(?:in|as|with)\s*$/i.test(before)) continue;
+      if ((!less && !under && !ASKS.test(before)) || NOLENGTH.test(t.slice(m.index + m[0].length)) || (/^a$/i.test(m[1]) && /\bwhat(?:'s| is)\s*$/i.test(before))) continue; const unit = /^(?:sentence|line)/i.test(m[3]) ? 's' : /^para/i.test(m[3]) ? 'p' : 'b'; if (unit === 'b' && /^points?$/i.test(m[3]) && !/\b(?:in|as|with)\s*$/i.test(before)) continue;
       const a = num(m[1]), b = num(m[2]); if (!a) continue; r = b > a ? { unit, min: a, max: b } : under ? { unit, min: 1, max: Math.max(1, a - 1) } : less || /^a few$/i.test(m[1]) ? { unit, min: 1, max: a, fill: true } : { unit, min: a, max: a, exact: true }; break;
     }
     if (!r && /\b(?:in|as|with|use|using)\s+(?:short\s+|a\s+)?(?:bullet[- ]?points|bullets|bullet(?:ed)? list)\b/i.test(t)) r = { unit: 'b', min: 1, max: 0 };
