@@ -186,7 +186,7 @@
   // "What is wrong with this code?": certain mistakes, or nothing
   F.surelyWrong = p => {
     const lost = kindOf(p) === 'java' ? '' : F.lostNames(p), x = F.typicalMistakes(p); if (!lost && !x) return '';
-    if (lost && !x) return `**The mistake:** ${lost}`; let { code } = x; const l = x.found.map(y => y.t); if (lost) { const c = X.make ? '' : ''; void c; l.unshift(lost.split('\n\n**Corrected**')[0]); const q = { ...p, code: code || p.code }; q.rd = X.read(q.code, p.lang); const g = F.lostNames(q), m = /```\w*\n([\s\S]*?)\n```\s*$/.exec(g || ''); if (m) code = m[1]; }
+    if (lost && !x) return `**The mistake:** ${lost}`; let { code } = x; const l = x.found.map(y => y.t); if (lost) { l.unshift(lost.split('\n\n**Corrected**')[0]); const q = { ...p, code: code || p.code }; q.rd = X.read(q.code, p.lang); const g = F.lostNames(q), m = /```\w*\n([\s\S]*?)\n```\s*$/.exec(g || ''); if (m) code = m[1]; }
     const more = uniq(x.found.map(y => y.more).filter(Boolean)); return `${l.length > 1 ? `**${l.length} mistakes:**\n\n${listed(l)}` : `**The mistake:** ${l[0]}`}${code ? show(p, code) : ''}${more.length ? `\n\n${more.join(' ')}` : ''}`;
   };
   const CLOSING = 'Does it stop with a message? Copy it here, and I say what it means.';
@@ -201,10 +201,10 @@
   const FIX = new RegExp(`^(?:so |and |please |can you |could you |would you |now |then |help me |to )*(?:fix|repair|correct|mend|debug and fix|solve) (?:${IT}|(?:the |this |that |all |any |my )*${BUGWORD}(?: in ${IT})?)$`);
   const CAN = new RegExp(`^(?:so |and |but )*(?:what|which things) (?:can|could|may|might|will) (?:go wrong|fail|break|happen)(?: (?:here|in ${IT}|with ${IT}|when ${IT} runs|there))?$|^what (?:are|would be) the (?:risks|dangers|weak (?:points|spots)|weaknesses)(?: (?:here|in ${IT}|with ${IT}|of ${IT}))?$|^where (?:can|could|may|might) ${IT} (?:fail|break|go wrong|stop)$|^(?:how|when|why) (?:can|could|may|might) ${IT} (?:fail|break|go wrong|stop)$`);
   const wrong = (q0, p) => {
-    if (!p.rd) return ''; const q = q0.toLowerCase().replace(/[’‘]/g, "'").replace(/[`"]/g, '').replace(/[?!.\s]+$/, '').replace(/^\W+/, '').trim(); const [w, f, c] = [WRONG, FIX, CAN].map(re => re.test(q)); if (!w && !f && !c) return ''; const sure = F.surelyWrong(p); if (sure) return sure; if (c) return mayFail(p, true);
+    if (!p.rd) return ''; const q = q0.toLowerCase().replace(/[’‘]/g, "'").replace(/[`"]/g, '').replace(/[?!.\s]+$/, '').replace(/^\W+/, '').trim(); const [w, f, c] = [WRONG, FIX, CAN].map(re => re.test(q)); if (!w && !f && !c) return ''; if (f && /\b(?:safe|secure|security|holes?|risks?|attack\w*|injection)\b/i.test(p.asked || '') && X.mend(p).did.length) return ''; const sure = F.surelyWrong(p); if (sure) return sure; if (c) return mayFail(p, true);
     const tag = kindOf(p) === 'py' ? 'python' : kindOf(p) === 'js' ? 'javascript' : ''; const old = tag ? F.codeDebug(p.code, tag) : ''; if (/^\*\*(?:The mistake|\d+ mistakes)/.test(old)) return old; const java = points(p).find(y => y.w === 96); if (java) return `**The mistake:** ${java.t.replace(/^\*\*(.+?)\*\*/, '$1').replace(/^A/, 'a')}`;
     if (f) { const g = F.programReview.improve(p); if (g) return `${g}\n\nI found no mistake that stops the old version. If you mean a certain error, copy its message here.`; } return mayFail(p, false);
   };
-  F.wrongAsk = { is: q0 => { const q = String(q0).toLowerCase().replace(/[’‘]/g, "'").replace(/[`"]/g, '').replace(/[?!.\s]+$/, '').trim(); return WRONG.test(q) || FIX.test(q) || CAN.test(q); }, answer: wrong };
+  F.wrongAsk = { is: q0 => { const q = String(q0).toLowerCase().replace(/[’‘]/g, "'").replace(/[`"]/g, '').replace(/[?!.\s]+$/, '').trim(); return WRONG.test(q) || FIX.test(q) || CAN.test(q); }, answer: wrong, may: p => mayFail(p, false) };
   const change = F.programChange; F.programChange = (q0, p) => wrong(q0, p) || change(q0, p);
 })();

@@ -314,7 +314,7 @@
     if (p.lang === 'python' && F.programOut && !NOTRUN.test(q) && (t = F.programOut.later(q0, p))) return t; if (F.programChange && (t = F.programChange(q0, p))) return t; for (const [re, fn] of RULES) if ((typeof re === 'function' ? re(q) : re.test(q)) && (t = fn(q, p, q0))) return t;
     return whatIf(q, p) || placeAnswer(q, p) || inOtherWords(q, p) || aboutName(q0, p);
   };
-  const KIT = { fence, esc, uniq, lines, low, words, target, settingOf, valueOf, kindOf, steps, sentence, startOf, routesOf, fieldsOf, paramsOf, sample, jsonOf, pathOf, baseOf, callOf, mainFn, onlyFunctions, insideOf, keysOf, filesOf, shortly, tableOf, nameIn, uses, work, given, showOf, EXAMPLE, is, read, namesOf, pip, isVerb, mend };
+  const KIT = { fence, esc, uniq, lines, low, words, target, settingOf, valueOf, kindOf, steps, sentence, startOf, routesOf, fieldsOf, paramsOf, sample, jsonOf, pathOf, baseOf, callOf, mainFn, onlyFunctions, insideOf, keysOf, filesOf, shortly, tableOf, nameIn, uses, work, given, showOf, EXAMPLE, is, read, namesOf, pip, isVerb, mend, last: lastOne };
   F.programKit = KIT;
 
   // questions since the program that were about something else. From the second one on, "it" is no longer the program

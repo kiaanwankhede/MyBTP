@@ -401,7 +401,7 @@
   const EXPLAIN = /\bexplain (?:this|it|the|my) (?:code|program|script|function|snippet)?\b.*\band\b|\bwhat does (?:this|it|the \w+) do\b/i;
   F.codeOutput = raw => { const s = splitFirst(raw); if (!s) return ''; const q = s.ins.replace(/\s+/g, ' ').trim(); if (NOT.test(q) || EXPLAIN.test(q)) return ''; const p = programOf(s.code); return p.rd ? answer(q, p, raw) : ''; };
   const withOutput = (t, raw) => { const s = splitFirst(raw); const p = s && programOf(s.code); if (!p || !p.rd) return t; const r = play(p); if (!known(r) || r.error || !r.out || r.inputs.length || r.notes.includes('now')) return t; return `${t}\n\n**What it prints${r.notes.includes('random') ? ', for example' : ''}**\n\n${r.made ? prints(r) : printed(r.out)}`; };
-  const first = F.codeFirst; F.codeFirst = raw => { const t = F.codeOutput(raw) || F.codeWish(raw); if (t) return t; const a = first(raw); return a && /^\*\*In short:\*\*/.test(a) ? withOutput(a, raw) : a; };
+  const first = F.codeFirst; F.codeFirst = raw => { const t = F.codeOutput(raw) || F.codeWish(raw) || F.codeTrouble(raw); if (t) return t; const a = first(raw); return a && /^\*\*In short:\*\*/.test(a) ? withOutput(a, raw) : a; };
 
   F.programOut = { answer, later, whatIf, play, stepTable, because, output, result, mistakes, fine, argsFor, guess, table, reason, broken, known, programOf, printed, prints, show, bodyOf, rowsFor, close, same, examples, run, ran, wrote, IF, WHY, NOTES, change };
 })();
