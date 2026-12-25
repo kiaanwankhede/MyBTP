@@ -35,11 +35,11 @@
     return `The import runs the whole file, also line ${l[0].a} (${tick(shown)})${l.length === 1 ? '' : ' and what follows'}. Put ${it} below ${tick('if __name__ == "__main__":')}, then ${they} only when you start the program yourself.`;
   };
   // the same program with the work at its end below if __name__, null when it does no harm or stands elsewhere
-  const guarded = p => {
+  const guarded = (p, always) => {
     const L = p.code.replace(/\s+$/, '').split('\n'), top = p.rd.rows.filter(r => !r.deep); if (L.length > 45 || !p.rd.C.fns.length || top.some(r => /^if __name__/.test(r.t)) || /\bimport streamlit\b/.test(p.code)) return null;
     let i = top.length; const still = r => /^(?:import|from|def|async def|class)\b|^@/.test(r.t); while (i > 0 && !still(top[i - 1])) i--;
     const tail = top.slice(i), at = tail.findIndex(r => /^(?:print\(|for\b|while\b|with\b|if\b|try\b)/.test(r.t) || new RegExp(`(?<![\\w.])(?:${p.rd.C.fns.map(esc).join('|')})\\(|\\b(?:open|input)\\(|\\.(?:run|invoke|create|execute)\\(`).test(r.t)); if (at < 0) return null;
-    const alone1 = F.pyRun(p.code, { asModule: true, calls: [] }); if (known(alone1) && !alone1.error) return null; const from = tail[at].a - 1; if (L.slice(from).some(x => /^(?:def|class|async def|@)/.test(x))) return null;
+    const alone1 = F.pyRun(p.code, { asModule: true, calls: [] }); if (!always && known(alone1) && !alone1.error) return null; const from = tail[at].a - 1; if (L.slice(from).some(x => /^(?:def|class|async def|@)/.test(x))) return null;
     const code = `${L.slice(0, from).join('\n').replace(/\s+$/, '')}\n\n\nif __name__ == "__main__":\n${indent(L.slice(from))}`; const q = { ...programOf(code), tag: 'python' }; return q.rd ? q : null;
   };
   // a client that asks for a key as soon as it is made
@@ -647,5 +647,5 @@ class BaseModel:
     if (!p.rd || p.lang !== 'python') return ''; const g = guarded(p), t = g ? testFor(g) : ''; if (!t.startsWith('Here is a test:')) return testFor(p) || repairFirst(p);
     return t.replace('Here is a test:', () => `Here is a test. The last lines of the program would run each time the test imports it, so they go below ${tick('if __name__ == "__main__":')} first. Save this as ${tick('main.py')}:\n\n${fence('python', g.code)}\n\nThe test:`);
   };
-  F.testKit = { MOCK, answer, indent, quoted, partsOf, alone, results, passes, valueIn, standIns, trialCode, patchText, runsOnImport };
+  F.testKit = { MOCK, answer, indent, quoted, partsOf, alone, results, passes, valueIn, standIns, trialCode, patchText, runsOnImport, guarded };
 })();

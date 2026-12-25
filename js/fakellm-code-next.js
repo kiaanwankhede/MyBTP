@@ -19,7 +19,7 @@
     const l = blocks(t).sort((x, y) => y.code.length - x.code.length); if (l.length) return l[0]; if (!person || /```/.test(t) || !/\n/.test(t)) return null; const s = F.splitCode(t); const lang = s && s.code && LANG[F.codeKind(s.code)]; return lang ? { tag: lang === 'python' ? 'python' : 'javascript', code: s.code, lang } : null;
   };
   // our own answers: those with the whole program begin like this, all others show only a piece of it
-  const WHOLE = /^(?:Here is (?:the|your) (?:program|service|server|page|function|code)|Here is a shorter version|Here (?:it|all of it|the (?:call|loop|result)) |With `[^`\n]+`:|The program now uses|`\w+` is now)/;
+  const WHOLE = /^(?:Here is (?:the|your) (?:program|service|server|page|function|code)|Here is an improved version|Here is a shorter version|Here (?:it|all of it|the (?:call|loop|result)) |With `[^`\n]+`:|The program now uses|`\w+` is now)/;
   const SMALL = /^(?:Lines? \d|`|\*\*|\d+\. |It |No[.,: ]|Yes[.,: ]|There |Nothing |A test |Here is a test|These |The |That |Start |Only |You |Save |Put |With |This |For |Each |Your |In )/;
   const read = (() => { const seen = new Map(); return (c, lang) => { const k = `${lang}\n${c}`; if (!seen.has(k)) { if (seen.size > 12) seen.clear(); let r = null; try { r = F.programRead(c, lang); } catch (e) { r = null; } seen.set(k, r); } return seen.get(k); }; })();
   // the last program of the chat, when a person has pasted it (or when it is a changed version of a pasted one)
@@ -29,7 +29,7 @@
     const l = (hist || []).filter(m => m && (m.role === 'user' || m.role === 'assistant')); let changed = null, test = null;
     for (let i = l.length - 1, n = 0; i >= 0 && n < 24; i--, n++) {
       const t = textOf(l[i]); if (l[i].role === 'user') { const p = programIn(t, true); if (!p || p.code.length < 24) continue; const x = changed || Object.assign(p, { at: i }); const asked = l.filter(m => m.role === 'user').pop(); return Object.assign(x, { first: p, from: i, all: l, test, old: p.code, asked: asked && asked !== l[i] ? textOf(asked) : '' }); }
-      if (!/```/.test(t)) continue; const mended = MENDED.exec(t); if (mended) { if (!changed) { const p = programIn(mended[1]); if (p) changed = Object.assign(p, { at: i, mended: i === l.length - 1 }); } continue; } if (/^Here is a test/.test(t)) { test = test || programIn(t); continue; } if (WHOLE.test(t) && !changed) { const p = programIn(t); if (p) changed = Object.assign(p, { at: i }); continue; } if (blocks(t).length && !SMALL.test(t) && !changed) return null;
+      if (!/```/.test(t)) continue; const mended = MENDED.exec(t); if (mended) { if (!changed) { const p = programIn(mended[1]); if (p) changed = Object.assign(p, { at: i, mended: i === l.length - 1 }); } continue; } if (/^Here is a test/.test(t)) { test = test || programIn(t); continue; } if (WHOLE.test(t) && !changed) { const p = programIn(t); if (p) changed = Object.assign(p, { at: i }); continue; } if (blocks(t).some(b => b.tag && b.tag !== 'text') && !SMALL.test(t) && !changed) return null;
     }
     return null;
   };
