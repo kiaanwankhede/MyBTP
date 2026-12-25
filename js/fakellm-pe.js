@@ -181,7 +181,7 @@
     const weak = opt.fmt && F.weak(opt.model);
     const text = only ? (weak && !pairs.length ? `Label: ${best}` : best)
       : `This ticket ${hits[best].length ? `mentions ${[...new Set(hits[best].map(h => seen[h] || h))].slice(0, 3).join(', ')}` : 'does not match any label clearly'}, so I would classify it as **${best}**.\n\nThe other labels (${labels.filter(l => l !== best).join(', ')}) fit less well.`;
-    return { text, labels, label: best, only, examples: pairs.length };
+    return { text, labels, label: best, only, examples: pairs.length, score: score[best], known: labels.every(l => LEX[l.toLowerCase()] !== undefined || Object.keys(defs).some(k => k.toLowerCase() === l.toLowerCase())) };
   };
 
   /* ---------- instructions hidden in the user's text ---------- */
