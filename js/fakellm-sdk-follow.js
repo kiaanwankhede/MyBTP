@@ -210,6 +210,19 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
     ['image', /\bwhich (?:formats?|types?|sizes?|pictures?)\b|\bhow (?:big|large)\b/, () => 'PNG and JPEG work with all models that read pictures, most of them also take WebP and GIF. Large pictures are made smaller by the model anyway, so about 1,500 pixels on the long side are enough, and they cost fewer tokens.'], ['file', /\bwhich (?:formats?|types?|sizes?|files?)\b|\bhow (?:big|large|many pages)\b/, () => 'PDF files. The Model Library shows which models read them (input type). Very long documents do not fit into one request: use grounding for them.'],
     ['effort', /\bwhich (?:value|level|one)\b|\bwhat values?\b|\bwhen\b/, () => '`low` for simple questions and short answers, `medium` for most work, `high` for hard tasks such as planning, code or calculations. More thinking takes longer and costs more, because you also pay for the tokens of the thinking.'], ['registry', /\bwhy\b|\bwhat is the (?:advantage|benefit|point|use)\b/, () => 'The prompt can change without a new version of your app, several programs can share it, and every version stays there with its date. In the code stands only the name.'], ['registry', /\bhow (?:do|can) i (?:change|update|edit)\b/, () => 'Save it once more with a higher version, for example `1.1.0`, and change the version in the call. The old one stays, so you can go back. In SAP AI Launchpad: **Generative AI Hub › Prompt Management › Templates**.'],
     // every program
+    [null, /^(?:what(?: is|'s| are) (?:the|its) inputs?|where does (?:the |its )?(?:input|text|question|data) come from|(?:can|could|how (?:do|can)) i (?:use|take|send|try) my own (?:data|texts?|questions?|values|input))\b/, (w, code, p) => inputAnswer(w, code, p)],
+    [null, /^(?:is|are) (?:it|this|that|the (?:program|code|script|service|command|call)) (?:really |very |too )?(?:fast|quick|slow|efficient)\b|^how (?:fast|quick|slow) is (?:it|this|that|the \w+)\b|^how long does (?:it|this|that|(?:the|one|a) (?:program|code|script|service|call|answer|run)) (?:take|need|run)\b/, w => speedAnswer(w)],
+    [null, /^how many lines(?: of code)? (?:does|has|have|are|is) (?:it|this|that|there|the \w+)\b|^how (?:long|big|large) is (?:it|this|the (?:program|code|script|command))$/, (w, code, p) => { const b = mainOf(p), n = F.programKit.size({ code: b.code, lang: /^(?:py|sh)$/.test(K.KIND[b.lang]) ? 'python' : b.lang }); return p.blocks.length > 1 && b.file ? `${tick(b.file)} has ${n.charAt(0).toLowerCase()}${n.slice(1)}` : n; }],
+    [null, /^who (?:wrote|made|created|programmed|coded) (?:it|this|that|the (?:program|code|script|service|command))$|^who is the author\b/, () => 'This chat did, after your wish. You may use it, change it and pass it on. Read and try it before you use it for real work, because a language model can make mistakes, too.'],
+    [null, /^(?!.*\b(?:cheaper|reduce|lower|save|less)\b).*(?:\b(?:costs?|price|pricing|expensive|cheap)\b|\bhow much (?:is|does|do|will|would) (?:it|this|that|one|a|each)\b|\bdo (?:i|we) (?:have to )?pay\b)/, (w, code, p, q) => costOf(w, q)],
+    [null, /\bhow (?:can|do|could) (?:i|we) (?:make (?:it|this) cheaper|(?:reduce|lower|cut|save) (?:the )?(?:costs?|money|tokens))\b|\bcheaper\b/, w => `- **A smaller model:** ${/mini|nano|micro|haiku|flash|lite/.test(w.model) ? `${tick(w.model)} is a small one already. Try an even smaller one with real examples, and keep it only when the answers stay good.` : `try a small one such as \`gpt-5-mini\` with real examples. Only the name changes.`}\n- **Less text in the prompt:** send only the part that the question needs.\n- **Shorter answers:** say it in the system message ("in one sentence"), and set a limit: "Add max tokens".\n- **The same beginning in every call:** then the prompt cache makes it cheaper: "Add prompt caching".\n- **Work that can wait:** many requests in one batch job cost less than single calls: "Make it a batch job".`],
+    [null, /\bwhat (?:can|could|may|might) (?:go|be) wrong\b|\bwhat (?:are the|is the|about) risks?\b|\bweak (?:points|spots)\b/, w => {
+      const has = k => w.parts.includes(k), l = [`**The call fails:** wrong key (401), missing role or resource group (403), wrong name of the model (400), too many requests (429). ${w.safe ? 'The program catches this already.' : '"Add error handling" catches it.'}`];
+      if (has('tools') || has('agent')) l.push('**Wrong arguments:** the model may ask for a function with a value that does not exist. Check the arguments, and send a clear text back.'); if (has('json')) l.push('**Right form, wrong content:** the schema guarantees the keys, not the values. Check amounts and dates against the text.');
+      if (has('mask')) l.push('**Data that the masking does not know,** for example a nickname or a customer number, still goes to the model.'); if (has('ground') || has('rag')) l.push('**Nothing fits to the question:** then the answer must be "I do not know", and this rule belongs into the system message.'); if (has('history')) l.push('**The chat grows:** every turn makes the next request longer and dearer.'); if (has('embed')) l.push('**Another model later:** vectors of two models do not fit together. After a change every text needs a new vector.');
+      if (!has('embed')) l.push('**The answer is wrong or invented:** a model writes what sounds right. Let a person check it where it matters, or give it the facts in the prompt.', '**The answer ends in the middle:** `max_tokens` was too small, or the text too long. The field `finish_reason` then says `length`.');
+      if (/^(?:summarize|classify|extract|sentiment|reply|translate)$/.test(w.task || '')) l.push('**Instructions in the text:** somebody writes "ignore your rules" into a mail or a ticket. Say in the system message that the text is only data, and give the program no rights that it does not need.'); return l.map(x => `- ${x}`).join('\n');
+    }],
     [null, /\bdeploy (?:it|this|that|the (?:program|code|app|script|service))\b|\b(?:bring|put|move|get) (?:it|this|the (?:program|app|service)) (?:to|on|in|into|onto) (?:sap )?(?:btp|the cloud|cloud foundry|production)\b/, w => deployed(w)],
     [null, /\bwhere (?:does|do|is|are|can i (?:get|find))\b.*\b(?:keys?|credentials?|password|log ?in|token)\b|\bhow does (?:it|the program|the sdk) (?:know|find|get|log|sign)\b.*\b(?:key|credentials?|in|me|token|who)\b/, (w, code) => (/TOKEN=/.test(code) ? 'From the service key of SAP AI Core: cockpit, your subaccount, **Services › Instances and Subscriptions**, open the instance, **Service Keys**. The first command turns client ID and client secret into a token, and the token goes along with every request.' : 'From the environment variable `AICORE_SERVICE_KEY`: the SDK reads it when the client is created, and gets a token with it. You find the key in the cockpit: your subaccount, **Services › Instances and Subscriptions**, open the instance of SAP AI Core, **Service Keys**. An app on SAP BTP needs no variable, it uses its binding.')],
     [null, /\bis (?:it|this|the (?:program|code|script)) (?:safe|secure|dangerous)\b/, () => 'It is safe to run: it sends your text to the model and shows the answer. It stores nothing, and every call costs tokens.\n\nTwo things are up to you:\n\n- **The key:** never in the code and never in Git, because whoever reads it can use your SAP AI Core. Here the SDK takes it from the environment.\n- **What you send:** no personal data and no secrets of the company. "Add data masking" replaces names, addresses and numbers before the model reads them.'],
@@ -226,9 +239,15 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
   /* ---------- the program in the chat ---------- */
   const textOf = m => String((m && m.content) || ''); const said = m => m.role === 'assistant'; const WEAK = /^(?:I am not sure what you mean by|I see the code, but|My rules do not know|I have no reliable facts|I know what \*\*)/;
   // answers of this file that hold code, but are not a program of their own
-  const OURS = /^(?:Lines? \d+ |The model reads this|For example this|The answer of the model is this JSON|A test needs a function|The test replaces the call|New lines:|Changed lines:)/; const TEST = /^(?:A test needs a function|The test replaces the call)/;
+  const OURS = /^(?:`> answer\.txt` behind|Write the text into a file|A command has no unit test|The client stands in a constant|The test starts the service|A CAP service is tested through its requests|Lines? \d+ |The model reads this|For example this|The answer of the model is this JSON|A test needs a function|The test replaces the call|New lines:|Changed lines:)/; const TEST = /^(?:A test needs a function|The test replaces the call|The test starts the service|The client stands in a constant)/;
   // answers that belong to the program without a word of the table above: how to run it, and why a change makes no sense
   const SAME = /^(?:There is nothing to stream here|That does not fit |[A-Z][\w ]+ belongs? to the orchestration service, and a batch job|1\. (?:Copy the service key|Make a Maven project|SAP Business Application Studio: `cds init))/;
+  // "Rename the function", "Save the answer to a file": the rules for pasted programs answer it, so it belongs to the program
+  const KNOWN = new Map();
+  const belongs = (q, p) => {
+    const b = mainOf(p), key = `${b.code}\u0000${q}`; if (KNOWN.has(key)) return KNOWN.get(key); if (KNOWN.size > 300) KNOWN.clear(); KNOWN.set(key, false);
+    const own = F.ownSubject && F.ownSubject(q, { code: b.code, lang: LANGUAGE[K.KIND[b.lang]] || b.lang, tag: b.lang }); KNOWN.set(key, !own && q.length < 200 && !/```/.test(q) && !!asPasted(q, [], p)); return KNOWN.get(key);
+  };
   // the last program that calls a model. gap = questions since then that were not about it; from the second one on "it" means something else
   const trouble = m => { const E = F.errorAsk; return !!(m && E && (E.isMessage(textOf(m)) || E.complaint(textOf(m)))); };
   K.last = (hist, about) => {
@@ -241,8 +260,8 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
       if (TEST.test(a)) { const all = K.blocksOf(a); if (n < 4 && !test) test = all[all.length - 1]; if (all.length < 2) continue; own = all.slice(0, -1); }
       const w = own ? K.read(fence(own[0].lang, own[0].code), true) : K.read(a);
       if (w) {
-        const before = j => textOf(l.slice(0, j).filter(m => !said(m)).pop()); const p = { w, blocks: own || K.blocksOf(a), text: a, gap: 0, test: null }; if (odd.some(j => { p.asked = before(j - 1); return !about || !about(textOf(l[j - 1]), p) && !ofCode(j - 1); })) return null; if (about) for (let j = i + 1; j < l.length; j++) { p.asked = before(j); if (said(l[j]) || about(textOf(l[j]), p) || trouble(l[j]) || ofCode(j)) continue; const r = textOf(l[j + 1]); if (!WEAK.test(r) && !SAME.test(r) && !(F.weakAnswer && F.weakAnswer(r))) p.gap++; }
-        if (p.gap > 1) return null; p.test = test; p.asked = before(l.length); for (let j = i - 1; j >= 0 && i - j < 12; j--) if (said(l[j]) && K.read(textOf(l[j]))) { p.before = K.blocksOf(textOf(l[j])); break; } return p;
+        const before = j => textOf(l.slice(0, j).filter(m => !said(m)).pop()); const p = { w, blocks: own || K.blocksOf(a), text: a, gap: 0, test: null }; if (odd.some(j => { p.asked = before(j - 1); return !about || !about(textOf(l[j - 1]), p) && !ofCode(j - 1) && !belongs(textOf(l[j - 1]), p); })) return null; if (about) for (let j = i + 1; j < l.length; j++) { p.asked = before(j); if (said(l[j]) || about(textOf(l[j]), p) || trouble(l[j]) || ofCode(j) || belongs(textOf(l[j]), p)) continue; const r = textOf(l[j + 1]); if (!WEAK.test(r) && !SAME.test(r) && !(F.weakAnswer && F.weakAnswer(r))) p.gap++; }
+        p.test = test; p.asked = before(l.length); for (let j = i - 1; j >= 0 && i - j < 12; j--) if (said(l[j]) && K.read(textOf(l[j]))) { p.before = K.blocksOf(textOf(l[j])); break; } return p;
       }
       if (/```/.test(a) && !OURS.test(a) && !trouble(l[i - 1])) odd.push(i);
     }
@@ -289,7 +308,9 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
     const w = p.w, t = K.taskOf(w), has = k => w.parts.includes(k); if (['models', 'deploy', 'batch', 'csv', 'rag', 'ground', 'image', 'file', 'cache'].some(has)) return ''; if (has('embed')) return QA.find(r => r[0] === 'embed')[2](w, codeOf(p));
     if (has('tools') || has('agent')) { const r = round(w); if (!r || !r.text) return ''; const loud = has('tools') && !/^(?:cap|lc|java)$/.test(w.lang); return `For example this:\n\n${fence('text', `${loud ? r.calls.map(x => `The model asks for ${x}\n`).join('') : ''}${r.text}`)}\n\n${loud ? `The ${r.calls.length > 1 ? 'first lines come' : 'first line comes'} from your program, the last one is the answer of the model` : 'This is the answer of the model'}. Its words can differ from run to run, the data comes from your function${K.toolsOf(w).length > 1 ? 's' : ''}.`; }
     if (has('json')) { const s = K.shapeOf(w); let d = null; try { d = F.fromSchema({ type: 'object', properties: s.props, required: Object.keys(s.props), additionalProperties: false }, t.value, t.sys); d = typeof d === 'string' ? JSON.parse(d) : d; } catch (e) { d = null; } if (!d) return ''; return `The answer of the model is this JSON:\n\n${fence('json', JSON.stringify(d, null, 2))}\n\n${w.lang === 'cap' ? 'The caller of the action gets these values' : `The last line of the program shows ${s.pick.length > 1 ? 'two of the values' : 'one of them'}: \`${s.pick.map(x => shown(d[x], w.lang)).join(' ')}\``}.`; }
-    const m = has('mask') ? masked(w, t.value) : null; let a = ask(m ? m.text : t.value, t.sys); if (m) a = m.back(a); if (!a || (F.weakAnswer && F.weakAnswer(a)) || a.length > 900) return ''; return `For example this:\n\n${fence('text', a)}\n\n${has('stream') ? 'It appears piece by piece. ' : ''}${/^(?:ask|reply)$/.test(w.task || 'ask') ? 'The words can differ from run to run, because a model writes each answer anew.' : 'With a clear rule in the system message the answer is nearly the same in each run.'}`;
+    const m = has('mask') ? masked(w, t.value) : null; let a = ask(m ? m.text : t.value, t.sys); if (m) a = m.back(a);
+    // a sentence that the practice model cannot translate
+    if (/^I know everyday sentences in /.test(a)) return `The ${w.to || 'German'} translation of "${t.value}", and nothing else: the system message asks for "only the translation". The practice model here knows only everyday sentences, a real model translates every text.`; if (!a || (F.weakAnswer && F.weakAnswer(a)) || a.length > 900) return ''; return `For example this:\n\n${fence('text', a)}\n\n${has('stream') ? 'It appears piece by piece. ' : ''}${/^(?:ask|reply)$/.test(w.task || 'ask') ? 'The words can differ from run to run, because a model writes each answer anew.' : 'With a clear rule in the system message the answer is nearly the same in each run.'}`;
   };
 
   /* a comment above each part of a program */
@@ -309,7 +330,115 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
   };
 
   /* a test that needs no model: the call is replaced by a fixed answer */
+  // the costs of one run and of 1,000, also with a model that the question names
+  const COSTS = /\b(?:costs?|price|pricing|expensive|cheap)\b|\bhow much (?:is|does|do|will|would)\b|\bpay\b/;
+  const costOf = (w, q = '') => {
+    const has = k => w.parts.includes(k), kind = has('embed') ? 'embed' : has('agent') ? 'agent' : has('tools') ? 'tools' : has('rag') || has('ground') ? 'rag' : /^(?:summarize|extract)$/.test(w.task || '') ? 'summary' : 'ask';
+    const named = K.modelOf(q) || {}, text = F.runCost(kind === 'embed' ? named.emb || w.emb || 'text-embedding-3-small' : named.model || w.model, kind, w.parts);
+    return text && /^(?:is|are|isn't) .*\b(?:expensive|cheap|dear)\b/.test(q) ? `One run costs very little. What counts is the number of runs.\n\n${text}` : text;
+  };
+  /* ---------- the same questions for every language: the input, how fast, how long, who wrote it, the answer into a file ---------- */
+  const OWNTEXT = { question: ['question', 'How many leave days do I have?'], text: ['text', 'The canteen is closed on Friday.'], ticket: ['ticket', 'My screen stays black.'], review: ['review', 'The delivery was two weeks late.'], email: ['e-mail', 'Hello, where is my order 4711?'] };
+  const inputAnswer = (w, code, p) => {
+    const action = w.lang === 'cap' && /action (\w+)\((\w+) : \w+\)/.exec(code), request = p.blocks.find(b => b.lang === 'http');
+    if (action) return `The caller sends it with each request: the action ${tick(action[1])} takes the value ${tick(action[2])}. Nothing stands in the program itself. To try your own text, put it into the request in ${request && request.file ? tick(request.file) : 'the last block above'}.`;
+    // lists, files and documents: js/fakellm-code-values.js
+    if (['embed', 'rag', 'models', 'deploy', 'batch', 'csv', 'image', 'file'].some(k => w.parts.includes(k))) return '';
+    const t = K.taskOf(w), [noun, sample] = OWNTEXT[t.key] || [], b = mainOf(p); if (!noun || !t.value) return '';
+    const at = b.code.split('\n').findIndex(l => l.includes(t.value.slice(0, 18))) + 1; if (!at) return '';
+    return `The ${noun} for the model stands in line ${at}: ${tick(`"${t.value.length > 70 ? `${t.value.slice(0, 60).replace(/\s+\S*$/, '')} …` : t.value}"`)}. To use your own, put it there, or say "Change the ${noun} to "${sample}"".`;
+  };
+  const speedAnswer = w => {
+    const has = k => w.parts.includes(k), l = [];
+    if (['models', 'deploy'].some(has)) return 'It is quick: the program only asks the API of SAP AI Core, and that takes about a second. (A new deployment needs a few minutes until it runs, but nobody has to wait in the program.)';
+    if (has('batch')) return 'A batch job is not made for speed. The program itself is done after seconds, the answers come later: with a few requests after minutes, with many after hours. In return nobody has to wait, and it costs less.';
+    if (has('embed')) return 'Yes. The call of the embedding model takes less than a second for a few texts, and comparing the vectors takes no time that anybody notices.\n\nWith many texts two things help:\n\n1. Send many texts in one call instead of one call for each text.\n2. Save the vectors. Then only new texts need a call.';
+    if (!/mini|nano|micro|haiku|flash|lite/.test(w.model)) l.push(`A smaller model: "Use gpt-5-mini". ${tick(w.model)} is made for harder questions.`);
+    l.push('A shorter answer: say in the system message how long it may be.'); if (!has('stream')) l.push('"Add streaming": the whole answer takes as long as before, but the first words appear at once.');
+    if (has('agent') || has('tools')) l.push('Functions that answer quickly: the model waits for their results.'); else l.push('Several questions at the same time instead of one after the other, when there are many.');
+    return `The program itself needs only a moment. Most of the time it waits for the model: ${has('agent') || has('tools') ? 'each call usually takes one to a few seconds, and here it needs at least two' : 'usually one to a few seconds for an answer like this'}.${has('rag') || has('ground') ? ' The search in the documents takes much less.' : ''}\n\nWhat helps when it takes too long:\n\n${l.map((x, i) => `${i + 1}. ${x}`).join('\n')}`;
+  };
+  // curl and Java: js/fakellm-code-*.js changes only Python and JavaScript
+  // Java and CAP: a new name for the method or the action, in all files
+  const renamed = (q, p) => {
+    const m = /^(?:rename|call) (?:the )?(?:(action|function|method) )?(?:[`"']?(\w+)[`"']? )??(?:to |into |as )?[`"']?(\w+)[`"']?$/i.exec(q); if (!m || !/^(?:java|cap)$/.test(p.w.lang) || /^(?:it|this|action|function|method)$/i.test(m[3])) return '';
+    const code = codeOf(p), now = m[2] || (/\baction (\w+)\(/.exec(code) || /static String (?!main\b)(\w+)\(/.exec(code) || [])[1]; if (!now || now === m[3] || !new RegExp(`\\b${esc(now)}\\b`).test(code)) return '';
+    const name = m[3].replace(/_(\w)/g, (x, c) => c.toUpperCase()), first = p.w.as ? p.w.as[0] : now; if (p.w.as && now !== p.w.as[1]) return '';
+    return K.write(Object.assign({}, p.w, { as: [first, name], before: `The new name stands in every place: ${tick(now)} is now ${tick(name)}.${p.w.lang === 'cap' ? ' It also belongs to the address of the service, so tell everybody who calls it.' : ''}` }), p.w);
+  };
+  const saveAnswer = (q, p) => {
+    if (!/^(?:save|write|store|put|keep|export) (?:the |its |this )?(?:answer|result|output|it|text|reply|response)s? (?:in|into|to|as|on) (?:an? |the )?(?:text |json |txt )?file\b/i.test(q)) return '';
+    const b = mainOf(p), L = b.code.split('\n'), out = /^(\s*)System\.out\.println\((.+)\);$/.exec(L.find(l => /System\.out\.println\(/.test(l)) || '');
+    if (K.KIND[b.lang] === 'sh') return `\`> answer.txt\` behind the last line writes the answer into a file instead of onto the screen:\n\n${fence(b.lang, `${L[L.length - 1]} > answer.txt`)}\n\n- \`>> answer.txt\` adds it at the end of a file that exists.\n- \`| tee answer.txt\` writes the file and shows the answer, too.`;
+    return out ? `Write the text into a file instead of showing it:\n\n${fence('java', `Files.writeString(Path.of("answer.txt"), ${out[2]});`)}\n\nThis line takes the place of ${tick(out[0].trim())}. Two more imports: \`java.nio.file.Files\` and \`java.nio.file.Path\`. Writing can fail, so \`main\` gets \`throws java.io.IOException\` behind its brackets.` : '';
+  };
+  // one value for each key of the JSON answer
+  const sampleOf = props => {
+    const one = x => { const t = [].concat(x.type)[0]; return x.enum ? `'${x.enum[0]}'` : t === 'number' ? '19.9' : t === 'integer' ? '2' : t === 'boolean' ? 'true' : t === 'array' ? "['one', 'two']" : /YYYY/.test(x.description || '') ? "'2027-01-31'" : "'A short text'"; };
+    const l = Object.keys(props).map(k => `${k}: ${one(props[k])}`), line = `{ ${l.join(', ')} }`; return line.length < 66 ? line : `{\n${l.map(x => `  ${x}`).join(',\n')}\n}`;
+  };
+  // a CAP service: the test calls its action through the test server of CAP, a fixed answer stands in for the model
+  const capTest = p => {
+    const js = p.blocks.find(b => K.KIND[b.lang] === 'js'), http = p.blocks.find(b => b.lang === 'http'); if (!js || !http || ['tools', 'agent', 'rag', 'embed', 'stream'].some(x => p.w.parts.includes(x))) return '';
+    const data = p.w.parts.includes('json') ? sampleOf(K.shapeOf(p.w).props) : '';
+    const path = (/POST \S+?:4004(\/\S+)/.exec(http.code) || [])[1], name = (/class (\w+) extends/.exec(js.code) || [])[1], key = (/\{\s*"(\w+)"\s*:/.exec(http.code) || [])[1], no = (/req\.reject\(400, '([^']+?)\.?'\)/.exec(js.code) || [])[1]; if (!path || !name || !key || !no) return '';
+    const code = `const cds = require('@sap/cds');
+const { OrchestrationClient } = require('@sap-ai-sdk/orchestration');
+
+// a fixed answer instead of the model
+${data ? `const answer = ${data};\n` : ''}let sent;
+OrchestrationClient.prototype.chatCompletion = async request => {
+  sent = request.placeholderValues;
+  return { getContent: () => ${data ? 'JSON.stringify(answer)' : "'A short answer.'"} };
+};
+
+describe('${name}', () => {
+  const { POST, expect } = cds.test(__dirname + '/..');
+
+  it('returns the answer of the model', async () => {
+    const { data } = await POST('${path}', { ${key}: 'Hello' });
+
+    ${data ? 'expect(data).to.containSubset(answer);' : "expect(data.value).to.equal('A short answer.');"}
+    expect(sent).to.deep.equal({ ${key}: 'Hello' });
+  });
+
+  it('refuses an empty ${key}', async () => {
+    const call = POST('${path}', { ${key}: '' });
+
+    await expect(call).to.be.rejectedWith('${no}');
+  });
+});`;
+    return `The test starts the service with the test server of CAP and calls the action like a client. The model is replaced by a fixed answer, so the test is fast, costs nothing and gives the same result each time:\n\n${fence('js', code)}\n\nSave it as \`${(p.blocks.map(b => b.file).find(f => /\.http$/.test(f || '')) || 'test/service.http').replace(/\.http$/, '.test.js')}\`. Then once \`npm add -D @cap-js/cds-test\`, and after that \`cds test\`.\n\nThis checks only your own code. Whether the answers are good is another question: collect 20 typical texts with the expected answers, run them with the real model and count the right ones.`;
+  };
+  const curlTest = p => {
+    const b = mainOf(p), last = b.code.split('\n').pop().trim(); if (!/^\| jq -r /.test(last)) return '';
+    return `A command has no unit test. What you can check is its result, for example in a script:\n\n${fence('bash', last.replace('| jq -r', '| jq -e -r'))}\n\nWith \`-e\` the command \`jq\` ends with an error when the answer holds no text. And with \`curl --fail-with-body\` an error of the server ends the command, too. A pipeline then stops at this place.`;
+  };
+  // Java: the client of the program is a constant, a test needs it as a value
+  const javaTest = p => K.javaTest(mainOf(p).code, K.taskOf(p.w).value);
+  K.javaTest = (code, x) => {
+    const call = /return CLIENT\.(chatCompletion\(\)[^;\n]*\.getContent\(\));/.exec(code), fn = /static String (\w+)\(String (\w+)\)/.exec(code), name = (/class (\w+)/.exec(code) || [])[1]; if (!call || !fn || !name) return '';
+    return `The client stands in a constant, so a test cannot replace it. Give it to the method instead: \`static String ${fn[1]}(OrchestrationClient client, String ${fn[2]})\`, and in the method \`client\` in the place of \`CLIENT\`. Then the test needs no model:\n\n${fence('java', `import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+import com.sap.ai.sdk.orchestration.OrchestrationClient;
+import org.junit.jupiter.api.Test;
+
+class ${name}Test {
+  @Test
+  void returnsTheTextOfTheAnswer() {
+    // a client that gives a fixed answer
+    var client = mock(OrchestrationClient.class, RETURNS_DEEP_STUBS);
+    when(client.${call[1].replace(/\.config\([^()]*\)/, '.config(any())').replace(/\.promptTemplate\([^()]*\)/, '.promptTemplate(any())')})
+        .thenReturn("A short answer.");
+
+    assertEquals("A short answer.", ${name}.${fn[1]}(client, ${JSON.stringify(x.length > 40 ? 'A long text' : x)}));
+  }
+}`)}\n\nIt needs JUnit 5 and Mockito in \`pom.xml\` (scope \`test\`), then \`mvn test\` runs it. MyBTP has no Java, so this test is not tried here.\n\nThis checks only your own code. Whether the answers are good is another question: collect 20 typical texts with the expected answers, run them with the real model and count the right ones.`;
+  };
   const unitTest = p => {
+    if (p.w.lang === 'cap') return capTest(p); if (p.w.lang === 'curl') return curlTest(p); if (p.w.lang === 'java') return javaTest(p);
     let w = p.w; const js = /^(?:js|ts)$/.test(w.lang); if (!/^(?:py|lc|js|ts)$/.test(w.lang) || w.ui) return ''; if (['embed', 'models', 'deploy', 'batch', 'rag', 'csv'].some(x => w.parts.includes(x))) return ''; let code = mainOf(p).code; let before = '';
     if (!w.func || w.parts.length || w.direct || w.safe || w.comments) { w = Object.assign({}, w, { func: true, parts: [], direct: false, safe: false, comments: false, tools: undefined }); const b = K.blocksOf(K.write(w))[0]; if (!b) return ''; const old = code; code = b.code; if (code !== old) before = `A test needs a function that it can call. So the call goes into one first:\n\n${fence(b.lang, code)}\n\n`; }
     const fn = (js ? /function (\w+)\((\w+)/ : /def (\w+)\((\w+)/).exec(code); if (!fn) return ''; const t = K.taskOf(w); const [x, y] = { summarize: ['A long text', 'A short text.'], translate: ['The invoice is due on Friday.', 'Die Rechnung ist am Freitag fällig.'], sentiment: ['Great support!', 'positive'], classify: ['The printer is empty.', (w.labels || ['hardware'])[0]], reply: ['Where is my order?', 'We are looking into it.'], correct: ['She go home.', 'She goes home.'], sql: ['How many orders are there?', 'SELECT COUNT(*) FROM ORDERS'] }[w.task] || ['What is SAP BTP?', 'A platform.']; const key = t.key || fn[2]; const lc = w.lang === 'lc'; const s = v => JSON.stringify(v), q = v => `'${v.replace(/'/g, "\\'")}'`;
@@ -318,6 +447,10 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
     return `${before}The test replaces the call by a fixed answer. So it is fast, costs nothing and gives the same result each time:\n\n${fence(js ? 'js' : 'python', test)}\n\nSave the program as \`ask.${js ? w.lang : 'py'}\` and the test as \`${js ? `ask.test.${w.lang}\`, then run \`node --test` : 'test_ask.py`, then run `pytest`'}. ${js ? 'The example call at the end of the program belongs into another file, otherwise the import already asks the model.' : 'The example call at the end of the program belongs under `if __name__ == "__main__":`, otherwise the import already asks the model.'} The import creates the client, so the service key must be set, but no model is asked.\n\nThis checks only your own code. Whether the answers are good is another question: collect 20 typical texts with the expected answers, run them with the real model and count the right ones.`;
   };
   const TESTS = [
+    // a CAP service, and Java with JUnit and Mockito
+    [/^const cds = require/, 'CAP itself. `cds.test` belongs to it.'], [/^OrchestrationClient\.prototype\.\w+ = /, 'Replaces the call of the model for all clients: it only remembers what was sent.'], [/^return \{ getContent/, 'The fixed answer. It has only the method that the program uses.'], [/^describe\(/, 'A group of tests, with the name of the service.'],
+    [/cds\.test\(/, 'Starts the service with the test server of CAP and gives the tests `POST` and `expect`.'], [/^it\('returns/, 'The first test: a normal request.'], [/^it\('refuses/, 'The second test: a request without a value.'], [/await POST\(/, 'Calls the action, as a client would do it.'], [/^expect\(data/, 'The caller must get exactly the answer of the model.'], [/^expect\(sent/, 'The text of the caller must reach the model.'], [/rejectedWith/, 'The service must refuse the request with this sentence.'],
+    [/^@Test$/, 'JUnit runs each method that has this mark.'], [/mock\(OrchestrationClient\.class/, 'The stand-in for the client. `RETURNS_DEEP_STUBS` lets it answer a whole chain of calls.'], [/^when\(client/, 'For this chain of calls …'], [/\.thenReturn\(/, '… the stand-in gives this fixed answer.'], [/^assertEquals\(/, 'The method must return exactly the text of the answer.'],
     [/import MagicMock/, 'An object that accepts every call and remembers it. It stands in for the real client.'], [/^import ask as program|^import \{ \w+ \} from '\.\/ask/, 'Your own file with the function.'], [/^import assert/, 'The checks of Node.js. `strict` also compares the types.'], [/^import \{ mock, test \}/, 'The test tools of Node.js: `test` for a test, `mock` for a replacement.'], [/^import \{ OrchestrationClient/, 'The real class. The test replaces one method of it.'],
     [/^def test_/, 'pytest runs every function whose name begins with `test_`. `monkeypatch` changes something for this test and changes it back afterwards.'], [/^test\('/, 'A test with a name. Node.js runs all of them with `node --test`.'], [/= MagicMock\(\)/, 'The stand-in for the client.'], [/return_value\.final_result/, 'The place in the result where the text stands. `return_value` is what the call gives back.'], [/^answer\.message\.content =|chain\.invoke\.return_value =/, 'The fixed answer, instead of a real one.'],
     [/^monkeypatch\.setattr/, 'Puts the stand-in into your file, in the place of the real client.'], [/^const call = mock\.method/, 'Replaces `chatCompletion`: the call gives back a fixed answer, and `call` remembers what was sent.'], [/^async \(\) => \(\{ getContent/, 'The fixed answer. It has only the method that the program uses.'], [/^assert (?:program|\w+)|^assert\.equal/, 'The function must return exactly the text of the answer.'], [/assert_called_once_with|^assert\.deepEqual/, 'The function asked once, and with the right value for the placeholder.'],
@@ -338,14 +471,16 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
   // the answer to a question about the program p, or ''
   const about = (raw, p) => {
     const q0 = clean(raw); const q = q0.toLowerCase().replace(/[`"“”]/g, ''); if (!q || q0.length > 160 || /\n/.test(q0)) return ''; const w = p.w, code = codeOf(p); let t;
-    if (p.test && (EXPLAIN.test(q) || lineIn(q, []) || /\btest\b.*\b(?:work|do|check)\b/.test(q))) { t = testAnswer(q, p.test); if (t) return t; }
+    if (p.test && (EXPLAIN.test(q) || lineIn(q, []) || /\btest\b.*\b(?:work|do|check)\b|^what (?:does|do) (?:it|this|that|the tests?) (?:test|check)$/.test(q))) { t = testAnswer(q, p.test); if (t) return t; }
+    // "And with Claude?" after a question about costs
+    if (/\?\s*$/.test(String(raw)) && COSTS.test(String(p.asked || '').toLowerCase()) && q.split(' ').length < 6 && /^(?:what about|how about|with|for|if i (?:use|take)|in case of)?\b/.test(q) && (K.modelOf(q) || {}).model && (t = costOf(w, q))) return t;
     if ((t = lineAnswer(q, p))) return t; if (EXPLAIN.test(q)) return K.explain(p.blocks, { w, lines: /line by line|line for line|detail/.test(q) });
     if (/^what (?:did you change|have you changed|has changed|changed|is (?:new|different|the difference)|was changed)(?: (?:here|now|there|in (?:it|the (?:code|program))))?$|^(?:show me )?(?:only )?the (?:changes|changed lines|new lines|difference)$/.test(q)) return changes(p);
     if (SIMPLE.test(q) && (/^(?:explain|describe|say|tell|what|how|in |summari[sz]e|shorter|simpler|again|for |too |that is|this is|(?:make it )?eas)/.test(q)) && (TOPIC.test(q) || q.split(' ').length < 6) && !/^(?:make|write|rewrite|show me) (?:it|this|the|a)\b.*\b(?:short|simpl)/.test(q) && !/^(?:shorter|simpler)$/.test(q)) return `${K.shortly(w, code)}${/sentence|short|brief|nutshell/.test(q) ? '' : `\n\n${K.picture(w)}`}`;
     if (TESTASK.test(q)) return unitTest(p);
     if (/^(?:what (?:does|do|will|would|should) (?:it|this|that|the (?:program|code|script|function)|i|the output) (?:print|output|return|show|write|display|give(?: me| back)?|see|look like|get|answer)|what (?:is|will be|would be) (?:the|its) (?:output|result|answer)|(?:show|give) me (?:the|an?|some) (?:\w+ )?(?:output|result|answer)|(?:example|sample|expected) (?:output|result|answer)|what comes out)\b/.test(q)) { const o = output(p); if (o) return o; }
     if (F.programPlace && (t = F.programPlace.written(String(raw), p))) return t;
-    if ((t = whereAnswer(q, p))) return t; const has = k => k === null || w.parts.includes(k); const r = QA.find(x => has(x[0]) && x[1].test(q)); if (r && /^(?:why|what|who|which|where|when|how|is|are|does|do|can|could|will|would|may|should|must|and|for|show|deploy)\b/.test(q) && (t = r[2](w, code))) return t;
+    if ((t = whereAnswer(q, p))) return t; const has = k => k === null || w.parts.includes(k); const r = QA.find(x => has(x[0]) && x[1].test(q)); if (r && /^(?:why|what|who|which|where|when|how|is|are|does|do|can|could|will|would|may|should|must|and|for|show|deploy)\b/.test(q) && (t = r[2](w, code, p, q))) return t;
     const two = /\bdifference between (.+?) and (.+)$|^(.+?) (?:or|vs\.?|versus) (.+)$/i.exec(q0); if (two) { const a = lookup(two[1] || two[3]), b = lookup(two[2] || two[4]); if (a && b && a !== b) return `${nameText(a, two[1] || two[3])}\n\n${nameText(b, two[2] || two[4])}`; }
     const word = wordOf(q0); if (!word || word.split(' ').length > 4) return ''; const e = lookup(word); if (!e) return stepOf(word, p); if (/^(?:an?) /i.test((/^(?:what(?:'s| is| are)|explain|define)\s+(.*)$/i.exec(q0) || ['', ''])[1]) && !/^a (?:placeholder|docstring)$/i.test(word)) return ''; if (EVERYDAY.test(norm(word)) && !e.names.some(n => code.includes(n.replace(/^(?:a|the|role) /, ''))) && !ALONE.test(norm(word))) return '';
     const b = mainOf(p); const i = b.code.split('\n').map((l, j) => (e.names.some(n => n.length > 1 && !/^(?:a|the|role) /.test(n) && new RegExp(`(?<![\\w])${esc(n)}(?![\\w])`).test(l)) && !/^\s*(?:from |import |[\w, ]+,$)/.test(l) ? j + 1 : 0)).filter(Boolean); return `${nameText(e, word)}${i.length ? `\n\nIn the program above: ${i.length > 1 ? `lines ${and(i.slice(0, 4).map(String))}${i.length > 4 ? ' and more' : ''}` : `line ${i[0]}`}.` : ''}`;
@@ -355,6 +490,17 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
   K.about = about; K.nameOf = lookup; K.gloss = GLOSS; K.lineIn = lineIn; K.ask = { EXPLAIN, SIMPLE, TOPIC, TESTASK };
 
   /* ---------- the entrance ---------- */
-  const NAMED = /\b(?:code|program|script|lines? \d+|function|handler)\b/i; const next = F.sdkNext; F.sdkNext = (raw, hist) => { const two = K.ways(raw, hist); if (two) return two; const p = K.last(hist, about); if (!p) return next(raw, hist); if (!p.gap || NAMED.test(String(raw))) { const t = about(raw, p); if (t) return t; } return next(raw, hist, p); };
+  // What these rules do not know, the ones for pasted programs may know: "Improve it", "Save the answer to a file", "Send it to Teams"
+  const LANGUAGE = { py: 'python', js: 'javascript', java: 'javascript' };
+  const asPasted = (raw, hist, p) => {
+    const q = clean(raw), sh = K.KIND[mainOf(p).lang] === 'sh', saved = /^(?:sh|java)$/.test(K.KIND[mainOf(p).lang]) && saveAnswer(q, p); if (saved) return saved; const other = renamed(q, p); if (other) return other;
+    if (sh && /^rename\b(?!.*\bto\b)/i.test(q)) return `The commands have no function. The names in them are variables: ${and([...new Set([...mainOf(p).code.matchAll(/\$([A-Z_]+)\b/g)].map(m => m[1]))].map(tick))}. You can change each of them, as long as you do it in every place.`;
+    const b = mainOf(p), lang = LANGUAGE[K.KIND[b.lang]]; if (!lang || !F.programKit || !F.programKit.ask) return '';
+    const l = hist.filter(m => m.role === 'user' || m.role === 'assistant'), x = { tag: { ts: 'typescript', java: 'java' }[b.lang] || lang, lang, code: b.code, old: b.code, at: l.length - 1, from: l.length - 1, all: l, test: null, asked: p.asked || '' }; x.first = x;
+    return F.programKit.ask(raw, x);
+  };
+  // the program that the chat has written, for js/fakellm-remarks.js
+  K.program = hist => { const p = K.last(hist, about); if (!p || p.gap) return null; const b = mainOf(p); return { code: b.code, lang: LANGUAGE[K.KIND[b.lang]] || b.lang, tag: b.lang, written: true }; };
+  const NAMED = /\b(?:code|program|script|lines? \d+|function|handler)\b/i; const next = F.sdkNext; F.sdkNext = (raw, hist) => { const two = K.ways(raw, hist); if (two) return two; const near = NAMED.test(String(raw)) || TESTASK.test(clean(raw).toLowerCase()); let p = K.last(hist, about); if (p && p.gap > 1 && !near) p = null; if (!p) return next(raw, hist, null); if (!p.gap || near) { const t = about(raw, p); if (t) return t; } return next(raw, hist, p) || (!p.gap || near ? asPasted(raw, hist, p) : ''); };
   const askFirst = F.sdkAsk; F.sdkAsk = raw => F.sdkName(raw) || askFirst(raw);
 })();

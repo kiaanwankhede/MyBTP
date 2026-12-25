@@ -133,18 +133,26 @@
   // questions about the chat itself need the words of the person
   const SELF = /\b(?:did i|i (?:asked|said|wrote|told)|my (?:first|last|previous|earlier|question|message)|(?:first|last|previous|earlier) (?:question|message)|(?:this|our|the) (?:chat|conversation)|so far)\b/i;
   // the older messages of the person in the same form, so that "And Cloud Foundry?" finds its question
+  const textOf = m => (m && typeof m.content === 'string' ? m.content : '');
   const turned = l => {
-    if (!Array.isArray(l)) return l; let any = false;
-    const n = l.map(m => { const d = m && m.role === 'user' && typeof m.content === 'string' ? F.direct(m.content) : ''; if (!d) return m; any = true; return Object.assign({}, m, { content: d }); });
-    return any ? n : l;
+    if (!Array.isArray(l)) return l;
+    // a choice from a list ("The first one") stands for its question
+    const n = l.map((m, i) => { const d = m && m.role === 'user' && typeof m.content === 'string' ? (i && F.pickedFrom(textOf(l[i - 1]), m.content)) || F.direct(m.content) : ''; return d ? Object.assign({}, m, { content: d }) : m; });
+    return F.withoutRemarks(n);
   };
   const reply = F.reply;
   F.reply = function (prompt, opt = {}) {
     const raw = String(prompt || ''), sys = String((opt && opt.system) || '');
     if (!opt || opt.grounded || (sys.trim() && !ROLE.test(sys))) return reply.call(this, prompt, opt);
-    const q = F.direct(raw), o = SELF.test(raw) ? opt : Object.assign({}, opt, { history: turned(opt.history), older: turned(opt.older) });
+    // a small remark in the middle of a chat holds no task, but a request can stand behind it (js/fakellm-remarks.js)
+    const chat = (opt.history || []).length > 0 && !(opt.files || []).length, o = SELF.test(raw) ? opt : Object.assign({}, opt, { history: turned(opt.history), older: turned(opt.older) }), small = late => { const text = chat ? F.remark(raw, o, late) : ''; return text ? { text, promptTokens: Math.max(8, Math.round((raw.length + sys.length) / 4)), responseTokens: Math.max(1, Math.round(text.length / 4)) } : null; };
+    const pick = chat ? F.pickedFrom(textOf(opt.history[opt.history.length - 1]), raw) : ''; const remark = pick ? null : small(false); if (remark) return remark; const rest = pick || (chat ? F.afterRemark(raw) : '');
+    const q = F.direct(rest || raw) || rest;
     let r = reply.call(this, q || prompt, o);
     if (r && raw.length < 160 && F.weakAnswer(r.text)) for (const x of others(q || raw)) { const y = reply.call(this, x, o); if (y && y.text && !F.weakAnswer(y.text)) { r = y; break; } }
+    const own = r && F.weakAnswer(r.text) ? small(true) : null; if (own) r = own;
+    // a message about a pasted program that no rule understands: say so, and name what works (js/fakellm-code-values.js)
+    else { const stuck = r && chat ? F.programStuck(rest || raw, o.history, r.text) : ''; if (stuck) r = Object.assign({}, r, { text: stuck, responseTokens: Math.max(1, Math.round(stuck.length / 4)) }); }
     // the screen counts the words that the person has typed
     if (q && r && r.promptTokens) r.promptTokens = Math.max(8, r.promptTokens + Math.round((raw.length - q.length) / 4));
     return r;

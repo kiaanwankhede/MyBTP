@@ -79,6 +79,7 @@
     'The paper that started today\'s language models has eight authors and a title like a pop song: "Attention Is All You Need", 2017.',
     'The @ sign in e-mail addresses was chosen in 1971 by Ray Tomlinson, because it hardly ever appeared in names.',
   ];
+  F.funFacts = FACTS;
   const fact = () => `${FACTS[Math.floor(Date.now() / 1000) % FACTS.length]}\n\nDo you want another one, or something to do? Try "Quiz me on generative AI".`;
   ROWS.push([/^(?:tell me |say |give me |do you know )?(?:something (?:interesting|funny|new|cool|surprising)|something|an? (?:fun|interesting|funny|random) fact|(?:fun|interesting) facts?)(?: about (?:ai|computers|sap|you))?$|^(?:surprise|entertain) me$|^(?:i(?: am|'m) bored|let(?: us|'s) (?:talk|chat)|talk to me|say something)$/, fact]);
 

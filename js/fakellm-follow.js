@@ -103,14 +103,18 @@
   /* ---------- more about a topic ---------- */
   const ASKS = { how: (T, s) => `How ${s ? 'do' : 'does'} ${T} work?`, when: T => `When should I use ${T}?`, bad: T => `What are the limits of ${T}?`, good: T => `What are the benefits of ${T}?`, ex: T => `Give me an example of ${T}`, cost: (T, s) => `What ${s ? 'do' : 'does'} ${T} cost?` };
   const bodyOf = s => s.split('\n').slice(2).join('\n'); const had = (c, text) => c.said.join('\n').includes(String(text).slice(0, 45));
-  // the sides of a topic (js/fakellm-facts.js) that the chat has not shown yet
-  const sidesLeft = (t, c) => { const s = F.sideTopic && F.sideTopic(t); return s ? Object.keys(ASKS).filter(k => s.sides.includes(k) && !had(c, bodyOf(F.side(t, k)))) : []; };
+  // the sides of a topic (js/fakellm-facts.js) that the chat has not shown yet; one that the user has asked for in own words counts as shown, the answer may have come from another file
+  const SIDEWORDS = { when: /\bwhen (?:should|do|can|would) (?:i|we) use\b/i, bad: /\b(?:limits?|limitations?|risks?|disadvantages?|drawbacks?)\b/i, good: /\b(?:benefits?|advantages?)\b/i, ex: /\b(?:examples?|use cases?)\b/i, cost: /\b(?:costs?|price|expensive)\b/i };
+  const shown = (t, k, c) => had(c, bodyOf(F.side(t, k))) || !!(SIDEWORDS[k] && c.asked.some(q => SIDEWORDS[k].test(q) && names(q, t)));
+  const sidesLeft = (t, c) => { const s = F.sideTopic && F.sideTopic(t); return s ? Object.keys(ASKS).filter(k => s.sides.includes(k) && !shown(t, k, c)) : []; };
   const DANGER = /\b(?:injections?|hallucinations?|jailbreaks?|bias|data leaks?|overfitting|drift|phishing|attacks?|vulnerabilit(?:y|ies)|technical debt|deadlocks?)\b/i;
   // how-tos and comparisons of the topic that have a real answer here
   const nextFor = (t, opt) => { const T = low(t); const rows = (F.VS || []).filter(r => r[0].test(T) || r[1].test(T)).slice(0, 2); const bare = s => s.replace(/^(?:an?|the)\s+/i, ''); return [...(DANGER.test(T) ? [`How can I protect my app against ${T}?`, `How do I avoid ${T}?`].filter(q => real(q, opt)).slice(0, 1) : [`How do I use ${T}?`, `How do I set up ${T}?`].filter(q => real(q, opt))), ...rows.map(r => `${cap(bare(r[2]))} or ${bare(r[3])}?`)].slice(0, 3); };
   const manyOf = t => { const s = F.sideTopic && F.sideTopic(t); return s ? s.many && /s$/.test(t) : /[^s]s$/.test(t) && !/(?:analysis|status|kubernetes|sapui5|\.js|\bjs|address|access|process|business)$/i.test(t); };
   const nameFor = (t, s) => low(s && s.many ? s.title.replace(/\s*\([^)]*\)\s*$/, '') : t);
-  const offer = (t, opt, not, c) => { const s = F.sideTopic && F.sideTopic(t); const l = [...(s ? Object.keys(ASKS).filter(k => s.sides.includes(k) && !(c && had(c, bodyOf(F.side(t, k))))).slice(0, 3).map(k => ASKS[k](nameFor(t, s), s.many)) : []), ...nextFor(t, opt)].filter(q => q !== not).slice(0, 4); return l.length ? `I can say more to these questions:\n${quoted(l)}` : 'Ask for the steps ("How do I ...?"), for a comparison ("X or Y?"), or paste a text about it, and I can say more.'; };
+  // behind "My last answer was complete": more about the topic, or questions that fit next
+  const further = (c, opt) => { const x = more(c, opt), l = /^(?:Which one do you mean|What should I add|That was all I know)/.test(x) && F.goFurther ? F.goFurther(c.h) : ''; return l ? ` You can go on with:\n${l}` : `\n\n${x}`; };
+  const offer = (t, opt, not, c) => { const s = F.sideTopic && F.sideTopic(t); const l = [...(s ? Object.keys(ASKS).filter(k => s.sides.includes(k) && !(c && shown(t, k, c))).slice(0, 3).map(k => ASKS[k](nameFor(t, s), s.many)) : []), ...nextFor(t, opt)].filter(q => q !== not).slice(0, 4); return l.length ? `I can say more to these questions:\n${quoted(l)}` : 'Ask for the steps ("How do I ...?"), for a comparison ("X or Y?"), or paste a text about it, and I can say more.'; };
   const more = (c, opt) => {
     const two = pairIn(c); if (two) return `About which of the two? Say "${two[0]}" or "${two[1]}", or ask one of these:\n${quoted([...two.map(x => `When should I use ${low(x)}?`), `Give me an example of ${low(two[0])}`])}`;
     const t = topicOf(c); if (!t) return itemsOf(c.a).length ? 'Which one do you mean? Say the number, for example "Tell me more about number 2".' : 'What should I add? Name the part that you want to know more about, and I will go into it.';
@@ -393,7 +397,7 @@
     ({ q, t0, c, opt }) => {
       if (!/^(?:continue|go on|carry on|keep going|go ahead|and then|next|after (?:that|this|it)|afterwards|what(?:'s| is) next|what (?:do|should|can) (?:i|we) do (?:next|after (?:that|this)|afterwards)|what (?:comes|happens) (?:next|after (?:that|this)|afterwards)|(?:and )?then what|what|the next steps?|what are the next steps)$/.test(q) || (q === 'what' && !/^(?:and )?then\b/i.test(t0))) return ''; const full = c.last ? ask(c.last, opt) : ''; const cut = c.now.replace(/\s*(?:\.\.\.|…)$/, ''); if (full.length > cut.length + 3 && full.startsWith(cut)) return full.slice(cut.length).trimStart();
       if (STEPS.test(c.a) && /^## /.test(c.a)) { const title = titleOf(c.a); const l = ((AFTER.find(([re]) => re.test(title)) || [])[1] || []).filter(x => real(x, opt)); return `That was the last step. Now try whether it works, first with something small. If you get a message that you do not understand, copy it here.${l.length ? `\n\nYou can go on with:\n${quoted(l)}` : ''}`; }
-      return taskOf(c) && STEPS.test(c.a) ? 'That was the last step. Now try whether it works, first with something small. If you get a message that you do not understand, copy it here.' : `My last answer was complete.\n\n${more(c, opt)}`; },
+      return taskOf(c) && STEPS.test(c.a) ? 'That was the last step. Now try whether it works, first with something small. If you get a message that you do not understand, copy it here.' : `My last answer was complete.${further(c, opt)}`; },
     // the last answer with a change, in another form, in simpler words
     ({ q, c }) => (/^\*\*(?:German|French|Spanish|Hindi|Italian|Japanese):\*\* \S/.test(c.a) && new RegExp(`^${SAY}(?:in )?(?:(?:a (?:bit|little)|much|even|slightly|an?) )*(?:${STYLE})(?: (?:version|tone|style|way))?$`).test(q) ? 'This translation comes from a list of fixed sentences, so I cannot change its tone. Write the English sentence in the tone that you want, and I will look whether I know it.' : ''),
     x => (/```/.test(x.c.a) || words(x.c.a) < 4 ? '' : edit(x.p, x.c.a) || form(x) || (SIMPLER.test(x.q) || LOST.test(x.q) ? simple(x.c, x.opt) : '')),
@@ -499,6 +503,8 @@
   };
 
   F.chatTopic = hist => { const c = chatOf(hist); return c ? topicOf(c) || '' : ''; };
+  // the name of the chat's topic, and questions about it that nobody has asked yet and that have an answer here (for js/fakellm-remarks.js)
+  F.goOn = (hist, opt = {}) => { const c = chatOf(hist), t = c ? topicOf(c) : ''; if (!t) return { name: '', asks: [] }; const s = F.sideTopic && F.sideTopic(t); return { name: nameFor(t, s), asks: [...sidesLeft(t, c).map(k => ASKS[k](nameFor(t, s), s.many)), ...nextFor(t, opt)].slice(0, 5) }; };
   F.followUp = (raw, opt = {}) => {
     const c = chatOf(opt.history); const sys = String(opt.system || ''); const t0 = String(raw || '').trim(); if (!c || !t0 || opt.follow || opt.grounded || F.scopeOf(sys)) return '';
     const p = t0.replace(LEAD, '').replace(/[\s,]*(?:\b(?:please|thanks|thank you|instead|then|now)\b)?[\s?.!]*$/i, '').replace(/\s+/g, ' '); const x = { t0, p, q: p.toLowerCase(), c, sys, opt };

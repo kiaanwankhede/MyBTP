@@ -87,6 +87,16 @@
     const m = few(['gpt-5-mini']).concat(bySize(chats()))[0], one = gen(m, 3500, 300);
     return `You pay for the tokens of each call: those that you send, and those that the model writes. The model card names a cost factor for both.\n\nA question about your documents, 3,500 tokens in and 300 out, with ${m.label}: 3.5 × ${m.inCost} + 0.3 × ${m.outCost} = ${short(one)} GenAI tokens, and × ${UNIT} that is ${short(one * UNIT)} **capacity units**. So a single call costs nearly nothing. The number of calls and the model decide. For 25,000 requests a month, in capacity units:\n\n${month()}\n\nWhat a unit costs in money stands in your contract. A deployment of these models costs nothing while it waits.`;
   };
+  // One run of a program with this model, in capacity units. kind: ask, summary, rag, tools, agent or embed; parts: the modules of the orchestration that it uses.
+  // The sizes are the ones of SAP's example calculation, the one for functions is an estimate; the prices of the modules come from the table MODULES.
+  const RUNSIZE = { ask: ['A short question and its answer', 500, 100], summary: ['A document with about 3,700 words', 5000, 300], rag: ['A question with pieces of documents', 3500, 300], tools: ['Two calls: the question, then the result of your function', 1200, 200], agent: ['A question that needs five calls', 17500, 1500] };
+  const EXTRA = { mask: ['data masking', 66], filter: ['the content filter', 84], ground: ['the search in the documents', 30] };
+  F.runCost = (id, kind, parts = []) => {
+    const m = lib().find(x => x.id === id) || MODELS.find(x => x.id === id); if (!m) return ''; const count = x => x.toLocaleString('en-US');
+    if (kind === 'embed') return `You pay for the tokens of the texts, and an embedding model is cheap: 1,000 texts of about 200 tokens with ${m.label} cost ${short(gen(m, 200000, 0) * UNIT)} capacity units. Do it once and save the vectors, then only new texts cost something.`;
+    const [what, tin, tout] = RUNSIZE[kind] || RUNSIZE.ask, one = gen(m, tin, tout) * UNIT, extra = parts.map(x => EXTRA[x]).filter(Boolean);
+    return `You pay for the tokens of each run, not for the program. An estimate for **${m.label}**, in capacity units of SAP AI Core:\n\n${K.table(['Tokens in and out', 'One run', '1,000 runs'], [[what, `${count(tin)} and ${count(tout)}`, short(one), short(one * 1000)]])}\n\nThe way: tokens ÷ 1,000 × the cost factor on the model card (${m.inCost} in, ${m.outCost} out) × ${UNIT}. The real numbers of a run stand in \`usage\` of the answer.${extra.length ? `\n\nOn top, for 1,000 runs: ${and(extra.map(([n, x]) => `about ${short(x / 25)} for ${n}`))}. With a small model that is more than the model itself.` : ''}\n\nWhat a unit costs in money stands in your contract.`;
+  };
   // an agent calls the model several times for one question
   F.agentCall = () => {
     const l = few(['gpt-5-mini', 'gpt-5.4']).concat(bySize(chats())).slice(0, 2);

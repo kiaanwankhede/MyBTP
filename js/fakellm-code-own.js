@@ -43,7 +43,7 @@
 
   F.ownSubject = (raw, p) => {
     const q = String(raw || '').trim().toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, ' ').replace(LEAD, '').replace(/[.!? ]+$/, ''), how = /^(?:\W*\w+\W+){0,3}how (?:do|can|would|could|should) (?:i|you|we)\b/i.test(String(raw || '').trim());
-    if (!q || q.length > 200 || !p || F.sendWish && F.sendWish(raw)) return false; if (DATA.test(q) && !/\b(?:it|line \d+)\b/.test(q) && !/^(?:change|replace|turn|put|convert) (?:the )?(?:\d|[\w ]+ (?:to|by|with|into): )/.test(q)) return true; if (POINTS.test(q)) return false; const of = OFWHAT.exec(q);
+    if (!q || q.length > 200 || !p || F.sendWish && F.sendWish(raw)) return false; if (DATA.test(q) && !/\b(?:it|line \d+)\b/.test(q) && !/^(?:change|replace|turn|put|convert) (?:the )?(?:\d|[\w ]+ (?:to|by|with|into): )|^(?:change|replace|set|put) (?:the|its|this) (?:list|numbers?|values?|input|data|entries|array) (?:to|with|by) \[?-?\d|\binstead of\b|^what(?:'s| is) the (?:result|output|outcome|answer) (?:for|with|if)\b/.test(q)) return true; if (POINTS.test(q)) return false; const of = OFWHAT.exec(q);
     // "log in to …" has nothing to do with a log
     if (/^log (?:in|into|on|onto|off|out)\b/.test(q)) return true;
     // what stands in quotation marks is a value: Change the question to "What is SAP BTP?"

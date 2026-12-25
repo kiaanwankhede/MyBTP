@@ -87,6 +87,7 @@
   const DOES = new RegExp(`^(?:what|which)(?:'s| is| does| do| are)? (?:the )?(?:(?:button|switch|setting|slider|field|tab|table) )?(.+?)(?: (?:do|does|for|good for|mean|used for|setting|button|switch|slider))*${IN}$`), OWN = WORDS.map(([words, title]) => [new RegExp(`^(?:${words})$`), title]);
   const label = q => { const m = DOES.exec(q), t = m && OWN.find(([re]) => re.test(m[1])), row = t && F.TERMS.find(r => r[1] === t[1]); return row ? `## ${row[1]}\n\n${row[2]}${row[4] ? `\n\n**Example:** ${row[4]}` : ''}` : ''; };
   F.chatSelf = (raw, hist = []) => {
+    if (hist.length && F.jouleNext(raw, hist)) return ''; // "Is my data safe?" in a chat about Joule asks about Joule
     const t = String(raw || ''); if (!t.trim() || t.length > 160 || /\n|```/.test(t)) return ''; const q = clean(t); const n = last(hist);
     if (n && ASIDE.test(textOf(n))) { const a = afterNote(q); if (a) return a; }
     const e = SELF.find(([ok]) => ok(q)); return e ? e[1](q, hist) : label(q);
