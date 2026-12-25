@@ -277,8 +277,9 @@
     m = /^([\w-]+)(?: (.+))?$/.exec(s); const past = m && DONE[m[1].toLowerCase()]; return past ? `I have ${past}${m[2] ? ` ${toYou(cut(m[2]))}` : ''}.${tail}` : `Done.${tail}`;
   };
   // what a function gives, in the words of its name: get_order_status, 4711 → "the status of order 4711"
-  const called = (name, args, props) => {
-    const w = split(name).split(' ').filter(x => !/^(?:get|fetch|look|lookup|up|read|check|find|calculate|calc|compute|query|retrieve|show|load|return|tool|current)$/.test(x)); const e = Object.entries(args || {}).filter(([, v]) => simple(v) && v !== '')[0]; if (!w.length || !e) return ''; const noun = wordsOf(e[0]).filter(x => !x.light).map(x => x.w)[0] || ''; const v = String(e[1]); if (v.length > 40) return '';
+  const nounsOf = name => split(name).split(' ').filter(x => !/^(?:get|fetch|look|lookup|up|read|check|find|calculate|calc|compute|query|retrieve|show|load|return|tool|current)$/.test(x));
+  const called = (name, args) => {
+    const w = nounsOf(name); const e = Object.entries(args || {}).filter(([, v]) => simple(v) && v !== '')[0]; if (!w.length || !e) return ''; const noun = wordsOf(e[0]).filter(x => !x.light).map(x => x.w)[0] || ''; const v = String(e[1]); if (v.length > 40) return '';
     if (w.length > 1 && noun && stem(w[0]) === stem(noun)) return `the ${w.slice(1).join(' ')} of ${KEYS.person.test(noun) && /^[A-Z][a-z]/.test(v) ? '' : `${w[0]} `}${v}`; return `the ${w.join(' ')} ${KEYS.place.test(split(e[0])) && !/population|capital|name|area|distance|size/.test(name) ? 'in' : 'of'} ${v}`;
   };
   F.toolSays = (question, name, result, about = '', args = null) => {
@@ -352,7 +353,10 @@
     // everything is there: the answer
     const again = x => { const last = past[past.length - 1], prev = L.slice(0, at).filter(m => m.role === 'user').map(m => txt(m.content)).pop() || ''; return Object.keys(x.args).reduce((s, k) => (last.args[k] === undefined || last.args[k] === x.args[k] ? s : s.replace(String(last.args[k]), String(x.args[k]))), prev); };
     const chain = plan.some(x => x.wait && x.r !== undefined); const list = plan.filter(x => x.r !== undefined && !(chain && plan.some(y => y.wait && y.from === x && y.r !== undefined))); const groups = []; list.forEach(x => { const g = groups[groups.length - 1]; if (x.item && g && g[0].item && g[0].kit === x.kit) g.push(x); else groups.push([x]); }); // a comparison is one sentence
-    const says = groups.flatMap(g => { const w = winner(q, g.map(x => ({ item: x.item, value: open(x.r) }))); return w ? [w] : g.map(x => F.toolSays(x.again ? again(x) : x.part, x.kit.name, x.r, x.kit.about, x.args)); }); if (open1) says.push(askFor(open1));
+    const says = groups.flatMap(g => { const w = winner(q, g.map(x => ({ item: x.item, value: open(x.r) }))); return w ? [w] : g.map(x => {
+      const say = F.toolSays(x.again ? again(x) : x.part, x.kit.name, x.r, x.kit.about, x.args); const first = x.wait && x.from ? open(x.from.r) : undefined; // the number in between: "You need 31 pallets for the stock of TG11 (stock: 1240)."
+      return typeof first === 'number' && nounsOf(x.from.kit.name).length && !say.includes(nice(first)) && /\.$/.test(say) && !/\n/.test(say) ? `${say.slice(0, -1)} (${nounsOf(x.from.kit.name).join(' ')}: ${nice(first)}).` : say;
+    }); }); if (open1) says.push(askFor(open1));
     // an action that could not be done, because the step before it brought nothing
     const lost = plan.find(x => x.main && x.r === undefined && writes(x.kit.name)); if (lost && lost.from && lost.from.r !== undefined) { const who = namesIn(lost.part).map(x => x.v)[0]; return { text: broken(lost.from) || NOTHING.test(String(open(lost.from.r))) ? `I found nothing about ${who || lost.from.kit.name}, so I have not done it.` : `I found no ${/^(?:to|recipient|receiver|address)$/.test(split(lost.miss[0])) ? 'e-mail address' : split(lost.miss[0])}${who ? ` of ${who}` : ''}. Please tell me, then I can do it.` }; }
     const undone = plan.find(x => x.r === undefined && !x.wait && !x.miss.length && writes(x.kit.name)); if (undone && plan.some(broken)) says.push('I have not done the rest, because a step before it failed.');
