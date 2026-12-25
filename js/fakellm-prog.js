@@ -333,9 +333,12 @@
   };
   // "Write a SELECT for all orders" asks for a SQL query
   const SELECTASK = /^(\s*(?:please\s+)?(?:(?:can|could) you\s+)?(?:(?:write|give me|show me|create|build|i need)\s+(?:me\s+)?)?(?:an?\s+|the\s+)?)select(?:[- ](?:statement|query|command))?\s+(?=(?:for|that|which|to|with|of|on)\s+[a-z\d])/i;
+  // "Write a mail about it to my manager" is the same as "Write a mail to my manager about it"
+  const SWAP = /^(\s*(?:please\s+)?(?:(?:can|could) you\s+)?(?:write|draft|create|compose|prepare|make|send)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:\w+\s+){0,2}?(?:e-?mail|mail|message|letter|note|memo|update))\s+((?:about|on|with|for)\s+(?:it|this|that|these notes|the (?:results?|comparison|decision|differences?|choice)))\s+(to\s+(?:my|our|the|all|\p{Lu})[^.!?\n]{0,50}?)[\s.!?]*$/iu;
   const own = (raw, sys, hist, opt) => {
     const free = !F.scopeOf(sys), said = hist.filter(m => role(m) === 'assistant').map(textOf); let m, x; const again = (q, o) => String(F.reply(q, Object.assign({}, opt, o)).text || ''); if (!free || opt.grounded) return '';
-    if (!/\bjson\b/i.test(sys) && (x = F.codeFirst(raw))) return x; if ((x = sys.trim() ? F.sysTask(raw, sys, hist, opt) : F.oneTask(raw, opt) || F.unitAsk(raw)) || (x = echo(raw))) return x; if (!/\bjson\b/i.test(sys) && (x = F.commandAsk(raw, hist) || F.codeTalk(raw, hist) || F.errorAlone(raw, hist))) return x; if (!/\bjson\b/i.test(sys) && (x = (hist.length && F.sendWish(raw) && F.programNext(raw, hist)) || F.mail(raw, { chat: hist.length > 0 }))) return x;
+    if (hist.length && raw.length < 200 && SWAP.test(raw)) return again(raw.replace(SWAP, '$1 $3 $2'), {});
+    if (!/\bjson\b/i.test(sys) && (x = F.codeFirst(raw))) return x; if ((x = sys.trim() ? F.sysTask(raw, sys, hist, opt) : F.oneTask(raw, opt) || F.unitAsk(raw)) || (x = echo(raw))) return x; if (!/\bjson\b/i.test(sys) && (x = F.commandAsk(raw, hist) || F.codeTalk(raw, hist) || F.errorAlone(raw, hist))) return x; if (!/\bjson\b/i.test(sys) && (x = (hist.length && F.sendWish(raw) && F.programNext(raw, hist)) || F.mail(raw, { chat: hist.length > 0, hist }))) return x;
     if (raw.length < 300 && SELECTASK.test(raw) && !/\b(?:abap|cap|cds|cql|python|excel)\b/i.test(raw)) return again(raw.replace(SELECTASK, '$1SQL query '), {});
     if (/^\s*(?:please\s+)?(?:describe|present) yourself[.!?\s]*$/i.test(raw)) return again('Introduce yourself', {});
     if (raw.length < 160 && /\bSAP for Me\b/.test(raw)) return again(raw.replace(/\bSAP for Me\b/g, 'SAP support portal'), {}); // "for me" reads like politeness
