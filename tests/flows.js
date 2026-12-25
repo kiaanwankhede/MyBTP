@@ -3892,7 +3892,7 @@ test('practice: HANA RAG tutorial in Python with SAP code, LangGraph agent chall
   // LangGraph challenge: the model calls get_stock, then to_pallets with its result
   await p.evaluate(() => PR.start('py-langgraph-agent'));
   await nbOpen(h, p, 'agent.ipynb', {});
-  await nbRun(h, p, 'pip install sap-ai-sdk-gen[langchain] langgraph');
+  await nbRun(h, p, 'pip install sap-ai-sdk-gen langgraph');
   const ag = await nbRun(h, p, `from gen_ai_hub.proxy.langchain.openai import ChatOpenAI\nfrom langchain_core.tools import tool\nfrom langgraph.prebuilt import create_react_agent\n@tool\ndef get_stock(material: str) -> int:\n    """Get the stock quantity of a material."""\n    return {"TG11": 1240}.get(material, 0)\n@tool\ndef to_pallets(quantity: int) -> int:\n    """Convert a quantity of pieces to pallets (40 pieces each)."""\n    return -(-quantity // 40)\nagent = create_react_agent(ChatOpenAI(proxy_model_name="gpt-5-mini"), [get_stock, to_pallets])\nres = agent.invoke({"messages": [{"role": "user", "content": "How many pallets do I need for the stock of material TG11?"}]})\nprint(res["messages"][-1].content)`);
   await h.expect(/1240/.test(ag) && /31/.test(ag), 'agent used both tools: ' + ag.slice(0, 200));
   open = await prOpen(p, 'py-langgraph-agent'); await h.expect(!open.length, 'langgraph steps done, open: ' + open);
