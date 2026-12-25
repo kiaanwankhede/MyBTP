@@ -316,7 +316,7 @@
   const answer = (raw, p) => {
     if (p.rd === undefined) p.rd = read(p.code, p.lang); if (!p.rd) return ''; const q0 = clean(raw); const q = q0.toLowerCase().replace(/[`"]/g, ''); if (!q || q0.length > 200 || /\n/.test(q0)) return ''; let t = ''; p.said = String(raw || '');
     if (p.lang === 'python' && F.programOut && !NOTRUN.test(q) && (t = F.programOut.later(q0, p))) return t; if (F.programChange && (t = F.programChange(q0, p))) return t; for (const [re, fn] of RULES) if ((typeof re === 'function' ? re(q) : re.test(q)) && (t = fn(q, p, q0))) return t;
-    return whatIf(q, p) || placeAnswer(q, p) || inOtherWords(q, p) || aboutName(q0, p);
+    return whatIf(q, p) || placeAnswer(q, p) || inOtherWords(q, p) || aboutName(q0, p) || (F.wishMisfit ? F.wishMisfit(q0, p) : '');
   };
   const KIT = { fence, esc, uniq, lines, low, words, target, settingOf, valueOf, kindOf, steps, sentence, startOf, routesOf, fieldsOf, paramsOf, sample, jsonOf, pathOf, baseOf, callOf, mainFn, onlyFunctions, insideOf, keysOf, filesOf, shortly, tableOf, nameIn, uses, work, given, showOf, EXAMPLE, is, read, namesOf, pip, isVerb, mend, run: runAnswer, deploy: deployAnswer, last: lastOne };
   F.programKit = KIT;
