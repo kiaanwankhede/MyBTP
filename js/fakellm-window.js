@@ -69,9 +69,11 @@
     [q => /\b(?:chat ?bots?|bots?|assistants?|my (?:chat|app|program|agent)|a chat)\b/.test(q) && /\b(?:memory|remembers?|forgets?|earlier messages|history|conversation)\b/.test(q) && /^(?:how|what|can|why)\b/.test(q) && !/\b(?:joule|langgraph|langchain|cap|java ?script|java)\b/.test(q) || /^how (?:do|can|would|should) (?:i|you|we)\b.*\b(?:send|keep|pass|give|store|save)\b.*\b(?:earlier|older|previous|last|old) (?:messages?|questions?|turns?)|^how (?:do|can|would|should) (?:i|you|we)\b.*\b(?:keep|store|send|save) the (?:history|conversation)\b/.test(q), memory],
   ];
   // the answers of this file that say what the model no longer sees
+  const again = (what, rest = 'together with your question') => [what, `Paste ${what} again, ${rest}`];
   const WHAT = {
-    program: ['the program', 'Paste the program again, together with your question'], model: ['your data model', 'Ask for the data model again, then ask your question'], command: ['the command', 'Write the command again, together with your question'],
-    mail: ['the mail', 'Paste the mail again, together with your wish'], text: ['the text', 'Paste the text again, together with your question'], chat: ['what this is about', 'Ask with one complete sentence that needs no other message'],
+    program: again('the program'), query: again('the query'), diagram: again('the diagram', 'together with your wish'), file: again('the file'), pattern: again('the pattern'), command: again('the command'),
+    mail: again('the mail', 'together with your wish'), text: again('the text'), table: again('the table'), tables: ['your tables', 'Name the tables and their columns again, together with your question'],
+    model: ['your data model', 'Ask for the data model again, then ask your question'], list: ['the list', 'Paste the list again, or ask for a new one'], chat: ['what this is about', 'Ask with one complete sentence that needs no other message'],
   };
   const NOTE = new RegExp(`^I (?:still )?do not see (?:${Object.values(WHAT).map(x => x[0]).join('|')})(?: any more\\.|:) `);
   // these answers and the ones about the setting are talk about the chat, not a part of its topic
@@ -93,48 +95,117 @@
 
   /* ---------- a question about a message that the model no longer gets ---------- */
   // answers that show: the model does not know what the question is about
-  const LOST = /^(?:I do not see|I don't see|I see (?:only|the code, but)|I do not know your tables|Sure\. (?:Paste|Send|Who|What)|Show me the program|Feedback on what|Here is a starting point|I can only answer half)/;
-  const blindly = t => F.weakAnswer(t) || LOST.test(t) || /^(?:I checked the code for typical mistakes|The text does not say)/.test(t);
-  // words that point to something in the chat
-  const POINTS = /\b(?:it|its|this|that|these|those|they|them|here|the (?:program|code|script|function|line|loop|variable|mail|text|model|tables?|service|query|answer|result|first|second|third|last|other|same|whole)(?: one)?)\b|\blines? \d/i;
+  const LOST = new RegExp(`^(?:Hi! )?(?:${[
+    "I do not see|I don't see|I see (?:only|no )|I see the (?:code|model|query|text|program|file)\\b[^.]*?, but|I do not know your tables|I cannot run code, I only read it",
+    'Sure\\. (?:Paste|Send|Who|What)|With pleasure\\. About what|Show me the (?:program|query)|Here is a starting point|I can only answer half',
+    '(?:Feedback on|From|Missing in|An example of|A checklist for) what\\?|For which of the two\\?|What is it about\\? Paste|What should I add|My last answer was complete\\. What|Which one\\? Copy the exact',
+    'Only one entry is left|(?:My|The) list has only|The practice model translates|\\*\\*[^*]+\\*\\* is more than my rules can do|I checked the code for typical mistakes|The text does not say',
+    'Here is the code with comments:\\s*```\\w*\\n(?:pip|npm|cf|cds) ',
+  ].join('|')})`);
+  const blindly = t => F.weakAnswer(t) || LOST.test(t);
+  // "Write a reply", "Give me a headline": to what?
+  const REPLY = /^(?:please )?(?:write|draft|create|make|give me|prepare) (?:me )?(?:an? |the |some )?(?:\w+ )?(?:reply|answer|response|invitation|reminder|headline|title|summary|teaser|tweet|checklist|quiz|faq|flashcards?)(?: (?:for|to|about|from) (?:it|this|that|them))?[.!]?$/i;
+  // the question names the thing itself
+  const NAMES = {
+    program: 'program|code|script|function|class|handler|report', query: 'query|statement|code', diagram: 'diagram|chart', file: 'file', pattern: 'pattern|expression', command: 'command|call', mail: 'mail|e-?mail|message',
+    text: 'text|article|notes', table: 'table|rows|columns', tables: 'tables?', model: '(?:data )?model|entity|entities', list: 'list|entries|points',
+  };
+  const named = (kind, q) => !!NAMES[kind] && new RegExp(`\\b(?:the|this|that|my|your) (?:\\w+ )?(?:${NAMES[kind]})\\b`, 'i').test(q);
+  // words that point to something in the chat, and wishes that need the words of an older message
+  const POINTS = /^(?:and|now|but)\b|\b(?:it|its|this|that|these|those|they|them|here|the (?:program|code|script|function|line|loop|variable|mail|text|model|tables?|service|query|answer|result|first|second|third|last|other|same|whole)(?: one)?)\b|\blines? \d/i;
+  const CHANGES = new RegExp(`^(?:(?:please|now|and|then|ok),? )*(?:${[
+    'put|sort|order|rank|shorten|shorter|longer|summari[sz]e|translate|rewrite|rephrase|turn|convert|remove|delete|swap|rename|replace|group|list|keep|drop|merge|split|expand|extend|draw|make (?:it|them|that|this)',
+    'explain (?:number|point|step|line)|more about (?:number|point|step)|what about number|i like (?:number|the)|(?:step|number) \\d|the (?:top|best|first|last|other|worst)|only|without|with sample',
+    'more formal|more friendly|friendlier|as (?:an?|json|xml|csv|yaml|html|markdown|bullet|flash)|into|in (?:simple|one|two|three|\\d|plain|short|other)',
+  ].join('|')})\\b`, 'i');
   const quietly = f => { const K = F.sdk || {}, was = K.quiet; K.quiet = true; try { return f(); } finally { K.quiet = was; } };
   // such an answer and its question are no part of the conversation: after it the chat goes on where it was
   const rid = l => { const out = []; (l || []).forEach(m => { if (m && m.role === 'assistant' && ASIDE.test(textOf(m)) && out.length && out[out.length - 1].role === 'user') out.pop(); else out.push(m); }); return out; };
-  // which thing it is, and the number of the message where it stands
-  const kindOf = (q, older, hist, full) => {
-    const all = [...older, ...hist], says = (f, l) => { try { return (f && f(q, l)) || ''; } catch (e) { return ''; } }; const from = ok => { for (let i = older.length - 1; i > 0; i--) if (ok(i)) return i; return 0; };
-    const p = says(F.programNext, all) ? F.programKit.last(all) : null; if (p) return { kind: 'program', at: p.from }; if (says(F.sdkNext, all)) return { kind: 'program', at: from(i => all[i].role === 'assistant' && F.sdk.read(textOf(all[i]))) };
-    if (says(F.modelAgain, all)) return { kind: 'model', at: from(i => says(F.modelAgain, all.slice(i))) }; if (says(F.commandNext, all)) return { kind: 'command', at: from(i => says(F.commandNext, all.slice(i))) };
-    if (/^\*\*Subject:/.test(full)) return { kind: 'mail', at: from(i => /^\*\*Subject:/.test(textOf(all[i]))) };
-    let t = null; try { t = F.onText && F.onText(all); } catch (e) { t = null; } return t && t.at < older.length ? { kind: 'text', at: t.at } : { kind: 'chat', at: older.length - 1 };
+
+  // the words of a text without the everyday ones; plural and singular count as the same
+  const COMMON = new Set(('the and for are was were has have had not but you your with this that these those from into over then than when where what which who whom how why can could may might must shall should will would does did done one two its his her their them'
+    + ' they our out off too also only just more most less least very much many some any all each every both same other another such like yes no here there ask say says said text answer question questions example want need').split(' '));
+  const KEYWORDS = new Set(('select from where group order having count sum avg min max round year month day join left inner outer as and not null between distinct case when then else end insert into values update set delete create table view primary key integer nvarchar decimal'
+    + ' date with over partition row_number limit desc asc current_date add_days add_years add_months references default data type loop endloop write report inline class method endmethod endclass definition implementation public section interfaces final endif descending ascending'
+    + ' import const let var function return await async def print true false none self for while new string uuid entity namespace using service projection managed cuid association composition many').split(' '));
+  const TOKEN = /[A-Za-zÄÖÜäöüß_][\wÄÖÜäöüß-]{2,}|\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?/g;
+  const tokens = t => String(t).match(TOKEN) || [], isNumber = w => /^\d/.test(w);
+  const stem = w => w.toLowerCase().replace(/ies$/, 'y').replace(/(?:'s|es|s)$/, '').replace(/(\d),(?=\d{3})/g, '$1');
+  const words = t => new Set(tokens(t).filter(w => !COMMON.has(w.toLowerCase())).map(stem));
+  const flat = t => ` ${String(t).toLowerCase().replace(/(\d)[.,](?=\d)/g, '$1').replace(/[^a-zäöüß0-9_]+/g, ' ').trim()} `;
+  // the code of a message, without commands for a terminal, and the rest of it
+  const BLOCK = /(`{3,})([\w-]*)[^\n]*\n([\s\S]*?)\n[ \t]*\1/g, SHELL = /^(?:bash|sh|shell|powershell|console|cmd)$/i;
+  const codeIn = t => [...String(t).matchAll(BLOCK)].filter(m => !SHELL.test(m[2])).map(m => m[3]).join('\n');
+  // did the person paste something: a text, a table, a program, the names of tables?
+  const TABLES = /\b\w+ ?\(\w+(?:, \w+)+\)/;
+  const pasted = t => /\n/.test(t) || t.length > 160 || TABLES.test(t) || /["“][^"“”]*(?:\s[^"“”\s]+){4,}["”]/.test(t) || t.length > 100 && /[.:] ?["“]?[A-Z][^.]+\.\s[A-Z]/.test(t);
+
+  // where the thing stands that the answer needs: the shortest end of the chat with which the answer comes out
+  const anchorOf = (all, from, comes) => {
+    let bad = from, step = 2; while (from + step < all.length && !comes(all.slice(-(from + step)))) { bad = from + step; step *= 2; }
+    let good = Math.min(all.length, from + step); while (good - bad > 2) { const mid = bad + 2 * Math.floor((good - bad) / 4); if (comes(all.slice(-mid))) good = mid; else bad = mid; }
+    return all.length - good;
   };
-  const note = (kind, n, need, again) => {
+  // Is everything that this answer needs still to be seen? A topic is seen in the answers about it. What came from a text, a table or a program must stand there word for word.
+  const visible = (f, q, see, old, first) => {
+    const W = words(see), O = words(old), gone = w => { const s = stem(w); return O.has(s) && !W.has(s); };
+    const thing = pasted(first.q) || !!codeIn(first.a) || /^\*\*Subject:/.test(first.a), code = codeIn(f);
+    const from = /^\s*(\d+)\. /m.exec(f); if (from && +from[1] > 1 && !new RegExp(`(?:^|\\s)${+from[1] - 1}\\. `).test(see)) return false;
+    if (code) {
+      const names = [...new Set(tokens(code).filter(w => !isNumber(w) && !KEYWORDS.has(w.toLowerCase())))], lost = names.filter(gone);
+      const most = /\b(?:SELECT\b[\s\S]*?\bFROM|UPDATE \w+\s+SET|INSERT INTO|DELETE FROM)\b/.test(code) ? 1 : 3; return lost.length <= most && !(lost.length && names.length - lost.length < 3);
+    }
+    if (!thing && !CHANGES.test(q)) return true;
+    // five words in a row that only the older messages have
+    const prose = String(f).replace(BLOCK, '\n'), p = flat(prose).trim().split(' '), now = flat(see), before = flat(old);
+    for (let i = 0; i + 5 <= p.length; i++) { const five = ` ${p.slice(i, i + 5).join(' ')} `; if (before.includes(five) && !now.includes(five)) return false; }
+    if (!thing) return true;
+    if (tokens(prose).some(w => isNumber(w) && w.length > 1 && gone(w))) return false;
+    if (/^(?:So you use it|How to run it)/.test(f)) return true;
+    const mine = [...words(f)]; return mine.length < 8 ? !mine.some(t => O.has(t) && !W.has(t)) : mine.filter(t => W.has(t)).length >= 0.6 * mine.length;
+  };
+  // the name of the thing for the note
+  const LANGS = { sql: 'query', cds: 'model', mermaid: 'diagram', dockerfile: 'file', yaml: 'file', json: 'file', text: 'file', xml: 'file', ini: 'file', bash: 'command' };
+  const kindOf = ({ q, a }, wish, all) => {
+    try { if (F.modelAgain && F.modelAgain(wish, all)) return 'model'; } catch (e) { /* no data model in this chat */ }
+    const { code } = (F.splitCode && F.splitCode(q)) || {}; if (code && code.length > 30 && !TABLES.test(q)) { if (/^\s*REPORT \w+\s*\.|\bEND(?:LOOP|SELECT|METHOD|FORM)\b|^\s*DATA[:(]|\bCALL FUNCTION '/m.test(code)) return 'program'; const k = F.codeKind(code); return k === 'sql' ? 'query' : k === 'cds' ? 'model' : 'program'; }
+    if (/^\s*\|.*\|\s*$/m.test(q) || /(?:^|\n)[^\n,;]+([,;])[^\n]*(?:\n[^\n,;]+\1[^\n]*){2}/.test(q)) return 'table'; if (/\b(?:hi|dear|hello)\b[^.!?]{0,40},|\bmail\b/i.test(q) && pasted(q)) return 'mail'; if (TABLES.test(q)) return 'tables';
+    if (pasted(q)) return 'text'; if (/^\*\*Subject:/.test(a)) return 'mail'; if (/\b(?:regular expression|regex)\b/i.test(q) || /^[^\n]*\b(?:regular expression|pattern)\b/i.test(a)) return 'pattern';
+    const m = /```(\w+)/.exec(a); if (m) return LANGS[m[1].toLowerCase()] || 'program'; return (a.match(/^\s*(?:\d+\.|-|\| *\d+ *\|) /gm) || []).length > 2 && (CHANGES.test(wish) || /^(?:another|more)\b/i.test(wish)) ? 'list' : 'chat';
+  };
+  const note = (kind, n, need, twice) => {
     const [what, paste] = WHAT[kind], some = n === 1 ? 'only your new message goes' : `only the ${n} newest messages go`, up = n < MAX && need < MAX;
-    if (again) return `I still do not see ${what}: **Context History** is set to ${n}. ${paste}${up ? ', or raise the setting under **Configure › Chat Context**' : ''}.`;
+    if (twice) return `I still do not see ${what}: **Context History** is set to ${n}. ${paste}${up ? ', or raise the setting under **Configure › Chat Context**' : ''}.`;
     return `I do not see ${what} any more. ${kind === 'chat' ? 'The message that it belongs to is an older one' : 'It stands in an older message'}, and **Context History** is set to ${n}: ${some} to the model.\n\n${up ? `Two ways to go on:\n\n- ${paste}.\n- ${WAYS}` : `${paste}. The setting cannot be raised far enough, ${MAX} messages are the most.`}`;
   };
   const inner = F.reply;
   F.reply = function (prompt, opt = {}) {
-    const raw = String(prompt || ''), hist = rid(opt.history), older = rid(opt.older).slice(-80); const o = hist.length === (opt.history || []).length ? opt : Object.assign({}, opt, { history: hist });
-    const was = [size, F.windowCut]; size = +opt.size || size; F.windowCut = older.length > 0;
+    const raw = String(prompt || ''), hist = rid(opt.history), older = rid(opt.older).slice(-80);
+    // the rules inside call F.reply, too: these calls get no older messages, and so they come back at once
+    const o = Object.assign({}, opt, { history: hist, older: [] });
+    const was = [size, F.windowCut]; size = +opt.size || size; F.windowCut = older.length > 0 || !!F.windowCut;
     try {
-      const said = last(opt.history || []), again = !!said && NOTE.test(textOf(said));
+      const said = last(opt.history || []), twice = !!said && NOTE.test(textOf(said));
       if (said && ASIDE.test(textOf(said)) && !opt.grounded) { const a = F.chatSelf(raw, opt.history); if (a) return { text: a, promptTokens: Math.max(8, Math.round(raw.length / 4)), responseTokens: Math.round(a.length / 4) }; }
       const r = inner(prompt, o); const sys = String(opt.system || '');
       if (!older.length || !r || !r.text || r.refused || opt.grounded || (opt.files || []).length || !raw.trim() || raw.length > 400 || /```/.test(raw) || /\bjson\b/i.test(sys) || F.scopeOf(sys) || /context history/i.test(r.text)) return r;
       const send = text => Object.assign({}, r, { text, responseTokens: Math.max(1, Math.round(text.length / 4)) }), n = size || hist.length + 1;
       if (/^Your first message in this chat was:/.test(r.text)) return send(`${r.text.replace('Your first message in this chat was:', 'The first message that I see is:')}\n\nThere are older ones, but **Context History** is set to ${n}, so I do not get them.`);
-      // what would the answer be with all messages?
-      F.windowCut = false; const all = [...older, ...hist]; const full = quietly(() => inner(prompt, Object.assign({}, o, { history: all, older: [] }))); const f = String((full && full.text) || ''); F.windowCut = true;
-      const blind = blindly(r.text); if (!f || f === r.text || F.weakAnswer(f) || LOST.test(f) || f.includes(r.text.slice(0, 160))) return r;
+      // what would the answer be with all messages, and what without any?
+      const all = [...older, ...hist], ask = l => String((inner(prompt, Object.assign({}, o, { history: l })) || {}).text || ''); F.windowCut = false; const full = quietly(() => ask(all));
+      const silent = /^The text does not say/.test(full); if (!full || full === r.text || !silent && blindly(full) || full.includes(r.text.slice(0, 160))) return r;
+      const blind = blindly(r.text) || /^## /.test(r.text) && /```/.test(full) && !/^## /.test(full) && !F.isQuestion(raw);
       // a joke or a coin gives another answer each time
-      if (!blind && quietly(() => inner(prompt, o)).text !== r.text) return r;
-      const { kind, at } = kindOf(raw, older, hist, f); if (kind === 'chat' && !blind) return r;
+      F.windowCut = true; if (!blind && quietly(() => ask(hist)) !== r.text) return r; F.windowCut = false;
+      const at = quietly(() => anchorOf(all, hist.length, l => ask(l) === full)), first = { q: textOf(all[at]), a: textOf(all[at + 1]) }, textsOf = l => l.map(textOf).join('\n');
+      // all that it needs stands in the newest messages, too
+      if (!silent && visible(full, raw, `${textsOf(hist)}\n${raw}`, textsOf(older), first)) return send(/```/.test(full) ? ask(all) : full);
+      const kind = quietly(() => kindOf(first, raw, all)), sure = blind || named(kind, raw), alone = sure ? '' : quietly(() => ask([])), points = POINTS.test(raw) || CHANGES.test(raw) || REPLY.test(raw); if (!sure && alone !== r.text) return r;
       // the message itself, all after it, the new question, and this answer with its question
       const need = all.length - at + 3;
       // a good answer to a question that stands for itself: only a hint
-      if (!blind && F.isQuestion(raw) && !POINTS.test(raw) && quietly(() => inner(prompt, Object.assign({}, o, { history: [], older: [] }))).text === r.text) return send(`${r.text}\n\n*If you mean ${WHAT[kind][0]} further above: I do not see it any more (Context History: ${n}).*`);
-      return send(note(kind, n, need, again));
+      if (!sure && !points) return kind === 'chat' || !F.isQuestion(raw) ? r : send(`${r.text}\n\n*If you mean ${WHAT[kind][0]} further above: I do not see ${/^your tables|s$/.test(WHAT[kind][0]) ? 'them' : 'it'} any more (Context History: ${n}).*`);
+      return send(note(kind, n, need, twice));
     } finally { [size, F.windowCut] = was; }
   };
 })();
