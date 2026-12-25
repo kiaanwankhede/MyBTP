@@ -14,9 +14,11 @@
 
   /* ---------- the program that the chat is about ---------- */
   const LANG = { python: 'python', py: 'python', python3: 'python', javascript: 'javascript', js: 'javascript', jsx: 'javascript', mjs: 'javascript', ts: 'javascript', typescript: 'javascript', tsx: 'javascript', java: 'java' };
-  const blocks = t => [...String(t).matchAll(/```([\w-]*)[^\S\n]*\n([\s\S]*?)\n?```/g)].map(m => { const tag = m[1].toLowerCase(); return { tag, code: m[2], lang: LANG[tag] || (tag && tag !== 'text' ? '' : LANG[F.codeKind(m[2])] || '') }; }).filter(b => b.lang);
+  // the lines of a pasted traceback are no program
+  const TRACE = /^\s*(?:Traceback \(most recent|\w[\w.]*(?:Error|Exception)\b[^\n]*(?:\n\s+at |\s*$))/;
+  const blocks = t => [...String(t).matchAll(/```([\w-]*)[^\S\n]*\n([\s\S]*?)\n?```/g)].map(m => { const tag = m[1].toLowerCase(); return { tag, code: m[2], lang: LANG[tag] || (tag && tag !== 'text' ? '' : LANG[F.codeKind(m[2])] || '') }; }).filter(b => b.lang && !TRACE.test(b.code));
   const programIn = (t, person) => {
-    const l = blocks(t).sort((x, y) => y.code.length - x.code.length); if (l.length) return l[0]; if (!person || /```/.test(t) || !/\n/.test(t)) return null; const s = F.splitCode(t); const lang = s && s.code && LANG[F.codeKind(s.code)]; return lang ? { tag: lang === 'python' ? 'python' : 'javascript', code: s.code, lang } : null;
+    const l = blocks(t).sort((x, y) => y.code.length - x.code.length); if (l.length) return l[0]; if (!person || /```/.test(t) || !/\n/.test(t)) return null; if (/Traceback \(most recent|\n\s+at \S+/.test(t)) { const x = F.errorAsk && F.errorAsk.split(t); return x ? { ...x.p } : null; } const s = F.splitCode(t); const lang = s && s.code && LANG[F.codeKind(s.code)]; return lang ? { tag: lang === 'python' ? 'python' : 'javascript', code: s.code, lang } : null;
   };
   // our own answers: those with the whole program begin like this, all others show only a piece of it
   const WHOLE = /^(?:Here is (?:the|your) (?:program|service|server|page|function|code)|Here is an improved version|Here is a shorter version|Here (?:it|all of it|the (?:call|loop|result)) |With `[^`\n]+`:|The program now uses|`\w+` is now)/;
