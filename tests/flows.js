@@ -2578,6 +2578,66 @@ test('practice model: a table and a text are changed step by step in a chat', as
   await chat([['- Budget approved: 40,000 euros\n- Anna writes the test plan until Friday\n- Ben orders two laptops\n- Next meeting: 14 May, 10:00, room 204', /./], ['Who does what?', /\*\*Anna:\*\* write the test plan until Friday/], ['When is the meeting?', /14 May/], ['Write an invitation', /14 May, 10:00/]]);
 });
 
+/* ---------- prompts as programs and courses send them ---------- */
+test('practice model: prompts of programs (word problems, steps, examples, schema, follow-up questions, styles, forms, calculating tools)', async (h, p) => {
+  await askKit(h, p, '#/');
+  const o = await p.evaluate(() => {
+    const ask = (q, sys, hist) => FakeLLM.reply(q, { model: 'gpt-5-mini', system: sys || '', history: hist || [] }).text; const u = content => ({ role: 'user', content }), a = content => ({ role: 'assistant', content });
+    const sums = [
+      ['Priya has 6 folders. She creates 3 more boxes of folders. Each box has 4 folders. How many folders does she have now?', 18], ['The office had 40 pens. If they used 25 in a workshop and ordered 12 more, how many pens do they have?', 27],
+      ['Omar had 20 vouchers. He gave Lena some vouchers. Now Omar has 13 vouchers. How many vouchers did Omar give to Lena?', 7], ['A team has 24 members. Half of the members are developers, and half of the developers work from home. How many developers work from home?', 6],
+      ['Ravi has 50 euros. He buys 3 books for 12 euros each. How much money does he have left?', 14], ['A model needs 0.5 capacity units per request. We send 300 requests. How many capacity units do we need?', 150],
+      ['There are 7 servers in the rack. Two more servers are installed each day, from monday to friday. How many servers are in the rack now?', 17], ['Mia is 9 years old. Her brother is twice as old as Mia. How old is her brother?', 18],
+      ['Eva reads 15 pages a day. How many days does she need for 120 pages?', 8], ['We have 90 seats and buses with 40 seats. How do I plan the trip?', null], ['Anna has 3 apples and Ben has 4 apples. Carl paints 2 chairs. How many apples does Ben paint?', null]];
+    const wrong = sums.filter(([q, v]) => { const r = FakeLLM.wordProblem(q); return v === null ? r !== null : !r || Math.abs(r.value - v) > 1e-9; }).map(x => x[0]);
+    const q = 'Ravi has 50 euros. He buys 3 books for 12 euros each. How much money does he have left?'; const math = FakeLLM.fromSchema({ type: 'object', properties: { steps: { type: 'array', items: { type: 'object', properties: { explanation: { type: 'string' }, output: { type: 'string' } } } }, final_answer: { type: 'string' } } }, q, '');
+    const tools = [['add', 'Adds two numbers.'], ['multiply', 'Multiplies two numbers.']].map(([name, description]) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties: { a: { type: 'integer' }, b: { type: 'integer' } }, required: ['a', 'b'] } } })); const t1 = FakeLLM.mathTurn([u('Add 3 and 4. Multiply the output by 5.')], tools);
+    return { wrong, plain: ask(q), steps: ask(`Q: ${q}\nA: Let's think step by step.`), like: ask(`Q: Lea has 4 pens. She buys 3 more. How many pens does she have now?\nA: 4 + 3 = 7. The answer is 7.\n\nQ: ${q}\nA:`), math,
+      name: ask('What is my name?', '', [u('Hi, my name is Alex.'), a('Hello Alex! How can I help you today?')]), none: ask('What is my name?'), alone: FakeLLM.standalone('And when does it close?', [u('When does the city museum open?'), a('The city museum opens at 9 am.')]),
+      pirate: ask('What is the capital of France?', 'You are a pirate. Always answer in the accent of a pirate.'), word: ask('What is the capital of France?', 'Answer with one word only.'), german: ask('Was ist die Hauptstadt von Frankreich?'), few: ask('Input: hot\nOutput: cold\n\nInput: big\nOutput: small\n\nInput: early\nOutput:'),
+      rows: ask("Question: Which artists have the most albums?\nSQL Query: SELECT artist, COUNT(*) FROM albums GROUP BY artist\nSQL Result: [('Nora Band', 21), ('Blue Two', 14)]\nAnswer:", 'Given a question, a SQL query and its result, answer the question.'), tool: t1 && t1.calls ? t1.calls.map(c => [c.function.name, c.function.arguments]) : t1,
+      task: ask('Customer mail: Hello, my name is MASKED_PERSON. I ordered a desk (order 4711) and it has not arrived yet.', 'You are a customer service agent. Draft a short, polite reply to the customer.'), json: ask('Extract the name and the city as JSON: Lara Brandt lives in Vienna.'), data: ask('Show me all Books') };
+  });
+  await h.expect(!o.wrong.length, 'word problems: ' + o.wrong.join(' | ')); await h.expect(/^\*\*14 euros\.\*\*/.test(o.plain) && /1\. 3 books × 12 euros = 36 euros\.\n2\. 50 - 36 = 14\.\n\nThe answer is \*\*14 euros\*\*/.test(o.steps) && /The answer is 14 euros\.$/.test(o.like), `one sum, three forms: ${o.plain} | ${o.steps} | ${o.like}`);
+  await h.expect(o.math.steps.length === 2 && o.math.steps[1].output === '50 - 36 = 14' && o.math.final_answer === '14 euros', 'steps by a schema: ' + JSON.stringify(o.math)); await h.expect(/Alex/.test(o.name) && !/Alex/.test(o.none) && /not|n't/.test(o.none), `a name from the chat: ${o.name} | ${o.none}`);
+  await h.expect(/when does the city museum close\?/i.test(o.alone), 'a question that stands alone: ' + o.alone); await h.expect(/Paris/.test(o.pirate) && /arr|matey|ahoy|ye\b|aye/i.test(o.pirate) && /^Paris\.?$/.test(o.word) && /Hauptstadt.*Paris/.test(o.german), `styles and languages: ${o.pirate} | ${o.word} | ${o.german}`);
+  await h.expect(/^late\.?$/i.test(o.few.trim()), 'opposites by example: ' + o.few); await h.expect(/Nora Band.*21/.test(o.rows) && /Blue Two.*14/.test(o.rows), 'a query result in words: ' + o.rows); await h.expect(JSON.stringify(o.tool) === JSON.stringify([['add', '{"a":3,"b":4}']]), 'the first step of a sum: ' + JSON.stringify(o.tool));
+  await h.expect(/^Dear MASKED_PERSON/.test(o.task) && /4711/.test(o.task) && /regards/i.test(o.task), 'a task keeps its rules: ' + o.task); await h.expect(/"name": "Lara Brandt"/.test(o.json) && /"city": "Vienna"/.test(o.json), 'a person is no city: ' + o.json); await h.expect(!/Gatsby|Hobbit/.test(o.data), 'data of an app: ' + o.data.slice(0, 200));
+});
+
+test('practice model: words of AI courses (retrieval patterns, prompt patterns, agents, frameworks, measures, inside a model)', async (h, p) => {
+  await askKit(h, p, '#/');
+  const L = { HyDE: /made-up answer/, 'RAG fusion': /1 \/ \(60 \+/, 're-ranking': /sorts them again/i, 'corrective RAG': /grade/i, 'graph RAG': /knowledge graph/i, 'a parent document retriever': /small chunks/, 'tree of thoughts': /several ways/, 'self-consistency': /most often/, 'prompt chaining': /input of the next/, 'task decomposition': /smaller steps/, 'a supervisor agent': /specialist/, 'a checkpointer in LangGraph': /thread ID/, LCEL: /prompt \| model \| parser/,
+    LangSmith: /records every call/, CrewAI: /role, a goal/, vLLM: /GPUs/, Ollama: /own computer/, faithfulness: /support/, 'context recall': /find everything/, MRR: /first right hit/, 'recall@5': /first k/, top_k: /K most likely/, 'a KV cache': /attention/, 'mixture of experts': /router/, QLoRA: /4 bit/, 'data drift': /inputs look different/, 'a canary deployment': /few users first/, 'an embedding model': /embedding|vector/i, 'an agent loop': /tool|step/i, 'temperature in an LLM': /random|likely|0/i };
+  const o = await p.evaluate(ws => ws.map(w => FakeLLM.reply(`What is ${w}?`, { model: 'gpt-5-mini', system: '', history: [] }).text), Object.keys(L)); const bad = Object.keys(L).filter((w, i) => !L[w].test(o[i])); await h.expect(!bad.length, 'words: ' + bad.map(w => `${w}: ${o[Object.keys(L).indexOf(w)].slice(0, 160)}`).join(' || '));
+});
+
+const FakeWeak = /^(?:I have no reliable facts|I am not sure what|This is beyond the practice model|I have no ready answer|I do not have the steps)/;
+test('practice model: names, small tables, SAP words, transaction codes, abbreviations, everyday words, kinds of things', async (h, p) => {
+  await askKit(h, p, '#/');
+  const L = {
+    'What is a good name for a company that makes colorful socks?': /\*\*[A-Z]\w+/, 'What is a good name for a leave request table in ABAP?': /Z\w+/i, 'Create a menu for an Italian restaurant': /Tiramisu|Panna cotta|Bruschetta/i,
+    'Create a table of 5 countries and their capitals': /\| Country \| Capital[\s\S]*(?:\|[^\n]+\n?){7}/, 'Give me 3 fruits and their colors as CSV': /```csv\n\w+,\w+\n/, 'Create a table for leave requests in ABAP': /define table z\w+ \{/, 'Create a table for orders in SAP': /define table z\w+ \{/,
+    'Which SAP modules are there?': /\*\*FI\*\*[\s\S]*\*\*MM\*\*/, 'What is SAP MM?': /purchas|material/i, 'What is Joule Work?': /Joule/, 'What is the SAP Business AI Platform?': /SAP/,
+    'What is SE38?': /^\*\*`SE38`\*\*/, 'Which transaction creates a sales order?': /`VA01`/, 'SE16 vs SE16N': /SE16N/, 'Which transaction do I use to change a table?': /^\*\*`SM30`\*\*/, 'How do I create a transaction code?': /`SE93`/, 'How do I maintain a table in SAP?': /`SM30`/,
+    'What does WBS stand for?': /work breakdown structure/i, 'What do API, SDK and IDE stand for?': /application programming interface[\s\S]*software development kit[\s\S]*integrated development environment/i, 'What is a PR?': /purchase requisition[\s\S]*pull request/i, 'What does BADI stand for?': /Business Add-In/i,
+    'What is climate change?': /## Climate change/, 'What is phishing?': /## Phishing/i, 'What is compound interest?': /interest/i, 'What is the speed of light?': /299,792/, 'What is stock?': /goods|inventory|store/i, 'What are meeting minutes?': /record of a meeting/,
+    'What are the types of machine learning?': /supervised[\s\S]*unsupervised[\s\S]*reinforcement/i, 'What are the types of joins in SQL?': /inner[\s\S]*left/i, 'What types of RFC are there?': /synchronous[\s\S]*transactional|sRFC[\s\S]*tRFC/i, 'Who founded Microsoft?': /Bill Gates[\s\S]*Paul Allen/, 'Give me 5 facts about the moon': /1\. [\s\S]*5\. /,
+    'What is the salary?': /^Which salary do you mean\?/, 'What is the news today?': /cannot see the news/
+  };
+  const o = await p.evaluate(qs => {
+    const ask = (q, hist, sys) => FakeLLM.reply(q, { model: 'gpt-5-mini', system: sys || '', history: hist || [] }).text; const u = content => ({ role: 'user', content }), a = content => ({ role: 'assistant', content });
+    const chat = l => l.reduce((h, q) => { const t = ask(q, h); return h.concat(u(q), a(t)); }, []).filter(m => m.role === 'assistant').map(m => m.content);
+    const text = 'The new travel policy: employees book their flights themselves. The salary of trainees is 1,100 euros. Hotels may cost at most 120 euros per night.';
+    return { all: qs.map(q => ask(q)), after: chat(['What is a volcano?', 'Give me an example', 'Explain it to a child']), given: ask(`What is the salary of trainees?\n\n${text}`), core: chat(['What is a resource group in SAP AI Core?', 'Optimize it']),
+      left: ['Which transaction was the largest?', 'Tell me about master data vs transaction data', 'What is the weather?'].map(q => ask(q)), json: ask('Extract the transaction code and the user as JSON: Priya opened SE38 at 9:12.') };
+  }, Object.keys(L));
+  const bad = Object.keys(L).filter((q, i) => !L[q].test(o.all[i])); await h.expect(!bad.length, 'answers: ' + bad.map(q => `${q}: ${o.all[Object.keys(L).indexOf(q)].slice(0, 200)}`).join(' || '));
+  await h.expect(/## Volcano/i.test(o.after[0]) && o.after[1].length > 40 && !FakeWeak.test(o.after[1]) && !FakeWeak.test(o.after[2]), 'after an everyday word: ' + JSON.stringify(o.after)); await h.expect(/1,100/.test(o.given), 'a question about the given text: ' + o.given);
+  await h.expect(/not sure what the result should be/.test(o.core[1]), '"Optimize it" is no question about the topic: ' + o.core[1].slice(0, 200)); await h.expect(!/^\*\*`[A-Z]/.test(o.left[0]) && !/`PA20`/.test(o.left[1]) && !/^Which weather/.test(o.left[2]), 'no transaction codes here: ' + JSON.stringify(o.left).slice(0, 500));
+  await h.expect(/"SE38"/.test(o.json) && /Priya/.test(o.json), 'a code in a text: ' + o.json);
+});
+
 /* ---------- SAP's Python and JavaScript SDK of today, and the service behind them ---------- */
 test('bas: Python SDK of today (packages that come along, own modules, evaluation client, prompt registry, LangChain chain with a history)', async (h, p) => {
   await coreKit(h, p, '#/bas/manager'); const K = await PRAC_KEY(p);

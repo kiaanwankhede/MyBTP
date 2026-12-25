@@ -88,7 +88,7 @@
   const heightIn = t => { let m = /\b(\d)\s*(?:feet|foot|ft\.?|['’])\s*(?:and\s+)?(?:(\d{1,2})\s*(?:inch(?:es)?|in\.?|["”])?)?/i.exec(t); if (m) return { m: +m[1] * 0.3048 + (+m[2] || 0) * 0.0254, raw: m[0].trim() }; m = /\b([12][.,]\d{1,2})\s*(?:m|met(?:er|re)s?)\b/i.exec(t); if (m) return { m: num(m[1]), raw: m[0] }; m = /\b(\d{2,3})\s*(?:cm|centimet(?:er|re)s?)\b/i.exec(t); return m ? { m: +m[1] / 100, raw: m[0] } : null; };
   // "Anna has the same colour hair as me": the colour that the text gives before
   const sameAs = t => { const c = hairIn(t); return c ? String(t).replace(/\bthe same (?:hair colou?r|colou?r (?:of )?hair|hair)(?: as (?:me|\w+))?/gi, `${c} hair`) : t; };
-  const TEXTS = [
+  const TEXTS = [[/^(?:sap )?(?:transaction(?: code)?|t ?codes?)$/, t => F.tcodeIn && F.tcodeIn(t)], 
     [/^(?:first|given) name$/, t => { const p = F.people(t)[0]; return p && p.split(' ').filter(x => !/^(?:Dr|Prof)\.?$/.test(x))[0]; }],
     [/^(?:last|family) name$|^surname$/, t => { const p = F.people(t)[0]; return p && / /.test(p) ? p.replace(/^(?:Dr|Prof)\.?\s+/, '').split(' ').slice(1).join(' ') : undefined; }],
     [/^(?:employee|full|customer|contact|sender|requester|applicant|patient|user|author|person|guest|candidate|participant|assignee|owner|approver|recipient|receiver|passenger|traveler|traveller|buyer|manager)?(?: ?(?:name|person))?$|^(?:requested|created|reported|submitted|sent) by$/, (t, k) => personFor(k, t) || (/customer|buyer|name|recipient|receiver|sender/.test(k) ? company(t) : undefined)],
