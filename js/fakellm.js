@@ -274,23 +274,32 @@ const FakeLLM = {
   },
 };
 
-/* Minimal Markdown for model answers: headings, bold, italics, lists, quotes, code. Input is escaped first. */
+/* Minimal Markdown for model answers: headings, bold, italics, lists, quotes, code, links. Input is escaped first. */
 function md(text) {
-  const lines = esc(text).split('\n'); let html = ''; let list = null; let code = null;
-  const inline = s => s.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\*([^*]+)\*/g, '<i>$1</i>');
+  const lines = esc(text).split('\n'); let html = ''; let list = null; let code = null; let fence = 0;
+  // code and links are taken out first, so that the stars in `**kwargs` or in an address do not count as bold
+  const inline = s => {
+    const kept = []; const keep = h => `\u0001${kept.push(h) - 1}\u0001`; const link = (url, t) => keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">${t}</a>`);
+    return s.replace(/(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g, (m, ticks, c) => keep(`<code>${ticks.length > 1 ? c.replace(/^ (.+) $/, '$1') : c}</code>`))
+      .replace(/\[([^[\]]+)\]\((https?:\/\/[^\s()]+)\)/g, (m, t, url) => link(url, t))
+      .replace(/https?:\/\/[^\s<>*\u0001]+?(?=(?:[.,;:!?)\]*]|&quot;|&#39;|&gt;|&lt;)*(?:[\s\u0001]|$))/g, url => link(url, url))
+      .replace(/\*\*(?=\S)([^*]+)(?<=\S)\*\*/g, '<b>$1</b>').replace(/\*(?=[^\s*])([^*]+)(?<=\S)\*/g, '<i>$1</i>').replace(/\u0001(\d+)\u0001/g, (m, i) => kept[i]);
+  };
   const close = () => { if (list) { html += `</${list}>`; list = null; } };
-  const cells = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+  const cells = l => l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'));
   let tbl = null; // GitHub-style table: header row, |---| row, body rows
   lines.forEach((l, i) => {
     if (tbl && tbl.skip) { tbl.skip = false; return; }
     if (tbl) { if (/^\s*\|.*\|\s*$/.test(l)) { tbl.push(cells(l)); return; } html += tblHtml(tbl); tbl = null; }
     if (code === null && /^\s*\|.*\|\s*$/.test(l) && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] || '')) { close(); tbl = [cells(l)]; tbl.skip = true; return; }
-    if (code !== null) { if (/^```/.test(l)) { html += `<pre>${code}</pre>`; code = null; } else code += (code ? '\n' : '') + l; return; }
-    if (/^```/.test(l)) { close(); code = ''; return; }
+    // a block ends with as many backticks as it began with: four of them can hold a block with three
+    const ticks = (/^(`{3,})/.exec(l) || ['', ''])[1].length;
+    if (code !== null) { if (ticks >= fence) { html += `<pre>${code}</pre>`; code = null; } else code += (code ? '\n' : '') + l; return; }
+    if (ticks) { close(); code = ''; fence = ticks; return; }
     let mm;
     if ((mm = l.match(/^(#{1,3})\s+(.*)/))) { close(); html += `<h${mm[1].length + 1} class="mdh">${inline(mm[2])}</h${mm[1].length + 1}>`; }
     else if ((mm = l.match(/^\s*[-*]\s+(.*)/))) { if (list !== 'ul') { close(); html += '<ul>'; list = 'ul'; } html += `<li>${inline(mm[1])}</li>`; }
-    else if ((mm = l.match(/^\s*\d+\.\s+(.*)/))) { if (list !== 'ol') { close(); html += '<ol>'; list = 'ol'; } html += `<li>${inline(mm[1])}</li>`; }
+    else if ((mm = l.match(/^\s*(\d+)\.\s+(.*)/))) { if (list !== 'ol') { close(); html += mm[1] === '1' ? '<ol>' : `<ol start="${mm[1]}">`; list = 'ol'; } html += `<li>${inline(mm[2])}</li>`; }
     else if ((mm = l.match(/^&gt;\s?(.*)/))) { close(); html += `<blockquote>${inline(mm[1])}</blockquote>`; }
     else if (!l.trim()) close();
     else { close(); html += `<p>${inline(l)}</p>`; }

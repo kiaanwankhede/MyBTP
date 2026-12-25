@@ -203,6 +203,8 @@
   // the steps of one block of code: { a, b, head, text, note, s }
   const stepsOf = (code, lang) => {
     let all = split(code, lang).map((s, i, l) => Object.assign(s, { i })); const c = { all, code }; const out = [];
+    // the words of the reader for pasted programs, for lines that no row above knows
+    let known = null; const said = s => { if (!known) { const x = /^(?:py|js)$/.test(lang) && F.programRead ? F.programRead(code, lang === 'py' ? 'python' : 'javascript') : null; known = new Map((x ? x.rows : []).filter(r => r.say && !r.imports).map(r => [r.a, r])); } const r = known.get(s.a); return r && r.b === s.b ? `${r.say.replace(/^[a-z]/, l => l.toUpperCase())}.` : ''; };
     // where a block ends: the last statement that stands deeper
     all.forEach((s, i) => { let e = s.b; for (let j = i + 1; j < all.length && all[j].deep > s.deep; j++) e = all[j].b; if (lang !== 'py' && e > s.b) e++; s.end = e; });
     for (let i = 0; i < all.length; i++) {
@@ -210,7 +212,7 @@
       // a function for the model: decorator, head, description and body belong together
       const deco = /^@(?:function_tool|tool)\b/.test(s.t); const f = deco ? all[i + 1] : s; const tool = f && /^(?:export )?(?:async )?(?:def|function) (get_?[A-Za-z]\w*|\w+)\(/.exec(f.t); if (tool && (deco || (/^get_?[A-Z_]/i.test(tool[1]) && /your (?:own )?data/.test(code)))) { while (all[i + 1] && all[i + 1].a <= f.end) i++; const n = deco ? /^@\w+(?:\(\))?/.exec(s.t)[0] : ''; out.push({ a: s.a, b: f.end, head: tool[1], text: `Your own function, here with example data.${deco ? ` ${v(n)} makes a tool out of it: the model reads the name, the types and the text in \`"""…"""\`.` : ''}`, s: f, tool: true }); continue; }
       if (/^"""/.test(s.t)) continue; const r = rowFor(s); let text = r ? (typeof r[1] === 'string' ? r[1] : r[1](r[0].exec(s.t), s, c)) : ''; const b = s.to || s.b; if (s.to) while (all[i + 1] && all[i + 1].a <= s.to) i++;
-      if (!text && F.codeLine) { const g = F.codeLine(s.t.length > 160 ? s.t.slice(0, 160) : s.t); if (g && s.t.length <= 110) text = `${cap(g)}.`; } if (!text) continue; const k = r && r[2] ? (typeof r[2] === 'string' ? r[2] : r[2](s)) : ''; out.push({ a: s.a, b, head: lead(s), text, remark: k, s });
+      if (!text) text = said(s); if (!text && F.codeLine) { const g = F.codeLine(s.t.length > 160 ? s.t.slice(0, 160) : s.t); if (g && s.t.length <= 110) text = `${cap(g)}.`; } if (!text) continue; const k = r && r[2] ? (typeof r[2] === 'string' ? r[2] : r[2](s)) : ''; out.push({ a: s.a, b, head: lead(s), text, remark: k, s });
     }
     return out;
   };
