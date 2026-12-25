@@ -1,12 +1,279 @@
 /* A small Python for the practice chat. It runs a short program that a person has pasted, so that the chat can say
    what it prints, what a function returns and where it ends with an error.
-   It knows the core language and a few modules. Nothing goes out: no files, no network, no real Python.
+   It knows the core language and a few modules. Nothing goes out: no network, no real Python, and files exist only
+   in opt.files ({ 'sales.csv': 'region,amount\n…' }); what the program writes comes back in the result.
    What it does not know throws Unknown, and then the chat answers without a result.
    Values: int = BigInt, float = number, str = string, bool = boolean, None = null, list = Array,
    the rest are the classes below. */
 (() => {
   class Unknown extends Error {}
   // an exception of the program itself; obj is the instance of the Python class
+  // files, and the modules csv, pathlib and io. _read, _write and _has come from the engine (see "disk")
+  const FILES = `class _File:
+    def __init__(self, name, mode="r", keep=False):
+        self.name = str(name)
+        self.mode = mode
+        self.closed = False
+        self._at = 0
+        kind = mode.replace("t", "").replace("+", "")
+        if kind == "r":
+            text = _read(self.name)
+            self._text = text if keep else text.replace("\\r\\n", "\\n")
+        elif kind == "a":
+            self._text = _read(self.name) if _made(self.name) else ""
+        elif kind == "x" and _made(self.name):
+            raise FileExistsError(f"[Errno 17] File exists: {self.name!r}")
+        elif kind in ("w", "x"):
+            self._text = ""
+        else:
+            raise ValueError(f"invalid mode: {mode!r}")
+        if kind != "r":
+            _write(self.name, self._text)
+
+    def _open(self):
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
+
+    def read(self, n=-1):
+        self._open()
+        rest = self._text[self._at:] if n is None or n < 0 else self._text[self._at:self._at + n]
+        self._at += len(rest)
+        return rest
+
+    def readline(self):
+        self._open()
+        i = self._text.find("\\n", self._at)
+        end = len(self._text) if i < 0 else i + 1
+        line = self._text[self._at:end]
+        self._at = end
+        return line
+
+    def readlines(self):
+        return list(self)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        line = self.readline()
+        if not line:
+            raise StopIteration
+        return line
+
+    def write(self, text):
+        self._open()
+        if not isinstance(text, str):
+            raise TypeError(f"write() argument must be str, not {type(text).__name__}")
+        self._text += text
+        self._save()
+        return len(text)
+
+    def _save(self):
+        _write(self.name, self._text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def seek(self, n):
+        self._at = n
+        return n
+
+    def flush(self):
+        return None
+
+    def close(self):
+        self.closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *more):
+        self.closed = True
+        return False
+
+    def __repr__(self):
+        return f"<_io.TextIOWrapper name={self.name!r} mode={self.mode!r} encoding='UTF-8'>"
+
+class StringIO(_File):
+    def __init__(self, text=""):
+        self.name = ""
+        self.mode = "w+"
+        self.closed = False
+        self._at = 0
+        self._text = text
+
+    def _save(self):
+        return None
+
+    def getvalue(self):
+        return self._text
+
+def _cells(line, sep):
+    if '"' not in line:
+        return line.split(sep)
+    out, cell, i, quoted = [], "", 0, False
+    while i < len(line):
+        c = line[i]
+        if quoted and c == '"' and line[i + 1:i + 2] == '"':
+            cell += c
+            i += 1
+        elif c == '"' and (quoted or cell == ""):
+            quoted = not quoted
+        elif c == sep and not quoted:
+            out.append(cell)
+            cell = ""
+        else:
+            cell += c
+        i += 1
+    out.append(cell)
+    return out
+
+def _cell(v, sep):
+    s = "" if v is None else str(v)
+    if sep in s or '"' in s or "\\n" in s or "\\r" in s:
+        return '"' + s.replace('"', '""') + '"'
+    return s
+
+class _Reader:
+    def __init__(self, source, sep):
+        self._source = iter(source)
+        self._sep = sep
+        self.line_num = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        line = next(self._source).rstrip("\\r\\n")
+        self.line_num += 1
+        return _cells(line, self._sep) if line else []
+
+def reader(source, delimiter=",", **more):
+    return _Reader(source, delimiter)
+
+class DictReader:
+    def __init__(self, source, fieldnames=None, delimiter=",", **more):
+        self.reader = _Reader(source, delimiter)
+        self._names = fieldnames
+
+    @property
+    def fieldnames(self):
+        if self._names is None:
+            try:
+                self._names = next(self.reader)
+            except StopIteration:
+                return None
+        return self._names
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        names = self.fieldnames
+        row = next(self.reader)
+        while row == []:
+            row = next(self.reader)
+        d = dict(zip(names, row))
+        for n in names[len(row):]:
+            d[n] = None
+        if len(row) > len(names):
+            d[None] = row[len(names):]
+        return d
+
+class _Writer:
+    def __init__(self, target, sep, end):
+        self._target = target
+        self._sep = sep
+        self._end = end
+
+    def writerow(self, row):
+        return self._target.write(self._sep.join([_cell(v, self._sep) for v in row]) + self._end)
+
+    def writerows(self, rows):
+        for row in rows:
+            self.writerow(row)
+
+def writer(target, delimiter=",", lineterminator="\\r\\n", **more):
+    return _Writer(target, delimiter, lineterminator)
+
+class DictWriter:
+    def __init__(self, target, fieldnames, extrasaction="raise", delimiter=",", lineterminator="\\r\\n", **more):
+        self.writer = _Writer(target, delimiter, lineterminator)
+        self.fieldnames = list(fieldnames)
+        self.extrasaction = extrasaction
+
+    def writeheader(self):
+        return self.writer.writerow(self.fieldnames)
+
+    def writerow(self, row):
+        extra = [k for k in row if k not in self.fieldnames]
+        if extra and self.extrasaction == "raise":
+            raise ValueError("dict contains fields not in fieldnames: " + ", ".join([repr(k) for k in extra]))
+        return self.writer.writerow([row.get(k, "") for k in self.fieldnames])
+
+    def writerows(self, rows):
+        for row in rows:
+            self.writerow(row)
+
+class Path:
+    def __init__(self, *parts):
+        text = "/".join([str(p) for p in parts if str(p)])
+        while text.startswith("./"):
+            text = text[2:]
+        self._p = text or "."
+
+    @property
+    def name(self):
+        return self._p.split("/")[-1]
+
+    @property
+    def suffix(self):
+        n = self.name
+        return n[n.rfind("."):] if n.rfind(".") > 0 else ""
+
+    @property
+    def stem(self):
+        n = self.name
+        return n[:n.rfind(".")] if n.rfind(".") > 0 else n
+
+    @property
+    def parent(self):
+        return Path("/".join(self._p.split("/")[:-1]))
+
+    def with_suffix(self, suffix):
+        return Path(self._p[:len(self._p) - len(self.suffix)] + suffix)
+
+    def __truediv__(self, other):
+        return Path(self._p, other)
+
+    def __str__(self):
+        return self._p
+
+    def __repr__(self):
+        return f"PosixPath({self._p!r})"
+
+    def __eq__(self, other):
+        return isinstance(other, Path) and self._p == other._p
+
+    def exists(self):
+        return _has(self._p)
+
+    def is_file(self):
+        return _has(self._p)
+
+    def read_text(self, encoding=None, errors=None):
+        return _File(self._p).read()
+
+    def write_text(self, text, encoding=None):
+        return _File(self._p, "w").write(text)
+
+    def open(self, mode="r", **more):
+        return _File(self._p, mode)
+
+    def mkdir(self, **more):
+        return None
+`;
   // the module datetime, as far as short programs need it: the small Python runs it like any other program
   const DATES = `_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 _MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
@@ -422,7 +689,7 @@ class datetime(date):
 
   /* ---------- running ---------- */
   const run = (code, opt = {}) => {
-    const out = []; let steps = 0, size = 0, line = 0, depth = 0; const MAX = opt.steps || 250000; const notes = new Set(); const inputs = [...(opt.inputs || [])];
+    const out = []; let steps = 0, size = 0, line = 0, depth = 0; const MAX = opt.steps || 250000; const notes = new Set(); const inputs = [...(opt.inputs || [])]; const disk = new Map(Object.entries(opt.files || {})), written = new Set();
     const tick = l => { if (l) line = l; if (++steps > MAX) { const e = new Unknown('long'); e.long = true; throw e; } };
     const print = t => { size += t.length; if (size > 60000) { const e = new Unknown('long'); e.long = true; throw e; } out.push(t); };
 
@@ -453,7 +720,7 @@ class datetime(date):
         if (v instanceof Cls) return v.err && E[v.name] === v ? `<class '${v.name}'>` : v.members ? `<enum '${v.name}'>` : `<class '__main__.${v.name}'>`; if (v instanceof Builtin && v.type) return `<class '${v.name}'>`; if (v instanceof Builtin) return `<built-in function ${v.name}>`; notes.add('address'); if (v instanceof Fn) return `<function ${v.name} at 0x7f3c2a10>`; if (v instanceof Bound) return `<bound method ${v.fn.name}>`; return `<${TYPE(v)} object at 0x7f3c2a10>`;
       } finally { nest--; }
     };
-    const str = v => { if (typeof v === 'string') return v; if (v instanceof Obj) { const s = find(v.cls, '__str__'); if (s) return str(call(new Bound(v, s), [])); if (isSub(v.cls, E.BaseException)) { const a = (v.a.get('args') || new Tuple([])).items; return !a.length ? '' : a.length === 1 ? (isSub(v.cls, E.KeyError) ? repr(a[0]) : str(a[0])) : repr(new Tuple(a)); } if (v.cls.members) return v.cls.plain ? str(v.a.get('value')) : `${v.cls.name}.${v.a.get('name')}`; } return repr(v); };
+    const str = v => { if (typeof v === 'string') return v; if (v instanceof Obj) { const s = find(v.cls, '__str__'); if (s) return str(call(new Bound(v, s), [])); if (isSub(v.cls, E.BaseException)) { const a = (v.a.get('args') || new Tuple([])).items; return !a.length ? '' : a.length === 2 && isSub(v.cls, E.OSError) ? `[Errno ${str(a[0])}] ${str(a[1])}` : a.length === 1 ? (isSub(v.cls, E.KeyError) ? repr(a[0]) : str(a[0])) : repr(new Tuple(a)); } if (v.cls.members) return v.cls.plain ? str(v.a.get('value')) : `${v.cls.name}.${v.a.get('name')}`; } return repr(v); };
 
     /* numbers */
     // an exact half goes to the even digit, as in Python
@@ -486,7 +753,7 @@ class datetime(date):
     const cutOf = (n, s) => { const st = s.s === null || s.s === undefined ? 1 : index(s.s); if (!st) fail('ValueError', 'slice step cannot be zero'); const fix = (v, d) => { if (v === null || v === undefined) return d; let x = index(v); if (x < 0) x = Math.max(x + n, st < 0 ? -1 : 0); return Math.min(x, st < 0 ? n - 1 : n); }; const a = fix(s.a, st < 0 ? n - 1 : 0), b = fix(s.b, st < 0 ? -1 : n); const l = []; for (let i = a; st > 0 ? i < b : i > b; i += st) l.push(i); return { l, a, b, st }; };
     class Slice { constructor(a, b, s) { this.a = a; this.b = b; this.s = s; } }
     const at = (v, i) => {
-      if (v instanceof Dict) { const x = dget(v, i); if (x !== undefined) return x; if (v.kind === 'Counter') return 0n; if (v.make) { const n = call(v.make, []); dset(v, i, n); return n; } return fail('KeyError', i); } if (v instanceof Obj) { const f = find(v.cls, '__getitem__'); if (f) return call(new Bound(v, f), [i]); } if (v instanceof Cls && v.members) { const m = v.members.find(x => x.a.get('name') === i); return m || fail('KeyError', i); } if (v instanceof Builtin && v.type) return v; if (v instanceof Mod) return v; if (v instanceof PySet) fail('TypeError', `'${TYPE(v)}' object is not subscriptable`);
+      if (v instanceof Dict) { const x = dget(v, i); if (x !== undefined) return x; if (v.kind === 'Counter') return 0n; if (v.kind === 'environ' && !opt.env) return setting(i); if (v.make) { const n = call(v.make, []); dset(v, i, n); return n; } return fail('KeyError', i); } if (v instanceof Obj) { const f = find(v.cls, '__getitem__'); if (f) return call(new Bound(v, f), [i]); } if (v instanceof Cls && v.members) { const m = v.members.find(x => x.a.get('name') === i); return m || fail('KeyError', i); } if (v instanceof Builtin && v.type) return v; if (v instanceof Mod) return v; if (v instanceof PySet) fail('TypeError', `'${TYPE(v)}' object is not subscriptable`);
       const s = typeof v === 'string'; const l = s ? chars(v) : Array.isArray(v) ? v : v instanceof Tuple || v instanceof Deque ? v.items : v instanceof Range ? list(v) : fail('TypeError', `'${TYPE(v)}' object is not subscriptable`); if (i instanceof Slice) { const r = cutOf(l.length, i).l.map(j => l[j]); return s ? r.join('') : v instanceof Tuple ? new Tuple(r) : r; } if (!int(i)) fail('TypeError', s ? `string indices must be integers, not '${TYPE(i)}'` : `${TYPE(v)} indices must be integers or slices, not ${TYPE(i)}`); let j = index(i); if (j < 0) j += l.length; if (j < 0 || j >= l.length) fail('IndexError', `${s ? 'string' : TYPE(v)} index out of range`); return l[j];
     };
     const putAt = (v, i, x) => { if (v instanceof Dict) { dset(v, i, x); return; } if (v instanceof Obj && find(v.cls, '__setitem__')) { call(new Bound(v, find(v.cls, '__setitem__')), [i, x]); return; } if (!Array.isArray(v) && !(v instanceof Deque)) fail('TypeError', `'${TYPE(v)}' object does not support item assignment`); const l = Array.isArray(v) ? v : v.items; if (i instanceof Slice) { const c = cutOf(l.length, i); const n = [...list(x)]; if (c.st === 1) l.splice(c.a, Math.max(0, c.b - c.a), ...n); else c.l.forEach((j, k) => { l[j] = n[k]; }); return; } let j = index(i); if (j < 0) j += l.length; if (j < 0 || j >= l.length) fail('IndexError', 'list assignment index out of range'); l[j] = x; };
@@ -636,7 +903,7 @@ class datetime(date):
     const TUPLE = { count: (t, v) => LIST.count(t.items, v), index: (t, v) => BigInt(pos(t.items, v, 'tuple.index(x): x not in tuple')) };
     const same = (d, l) => { const n = new Dict(); n.kind = d.kind; n.make = d.make; l.forEach(([k, v]) => dset(n, k, v)); return n; };
     const DICT = {
-      get: (d, k, v = null) => { const x = dget(d, k); return x === undefined ? v : x; }, keys: d => view(d, 'dict_keys', x => x[0]), values: d => view(d, 'dict_values', x => x[1]), items: d => view(d, 'dict_items', x => new Tuple([x[0], x[1]])), pop: (d, k, v) => { const q = key(k), x = d.m.get(q); if (!x) return v === undefined ? fail('KeyError', k) : v; d.m.delete(q); return x[1]; }, popitem: d => { const l = [...d.m]; if (!l.length) fail('KeyError', 'popitem(): dictionary is empty'); const [q, x] = l[l.length - 1]; d.m.delete(q); return new Tuple(x); }, setdefault: (d, k, v = null) => { const x = dget(d, k); if (x !== undefined) return x; dset(d, k, v); return v; },
+      get: (d, k, v) => { const x = dget(d, k); return x !== undefined ? x : d.kind === 'environ' ? setting(k, v) : v === undefined ? null : v; }, keys: d => view(d, 'dict_keys', x => x[0]), values: d => view(d, 'dict_values', x => x[1]), items: d => view(d, 'dict_items', x => new Tuple([x[0], x[1]])), pop: (d, k, v) => { const q = key(k), x = d.m.get(q); if (!x) return v === undefined ? fail('KeyError', k) : v; d.m.delete(q); return x[1]; }, popitem: d => { const l = [...d.m]; if (!l.length) fail('KeyError', 'popitem(): dictionary is empty'); const [q, x] = l[l.length - 1]; d.m.delete(q); return new Tuple(x); }, setdefault: (d, k, v = null) => { const x = dget(d, k); if (x !== undefined) return x; dset(d, k, v); return v; },
       update: (d, ...a) => { const kw = kwOf(a); if (a.length) { const plus = d.kind === 'Counter'; if (a[0] instanceof Dict) [...a[0].m.values()].forEach(([k, v]) => dset(d, k, plus ? op2('+', at(d, k), v) : v)); else if (plus) list(a[0]).forEach(k => dset(d, k, op2('+', at(d, k), 1n))); else list(a[0]).forEach(x => { const l = list(x); dset(d, l[0], l[1]); }); } [...kw.m].forEach(([k, v]) => dset(d, k, v)); return null; }, clear: d => { d.m.clear(); return null; }, copy: d => same(d, [...d.m.values()]), move_to_end: (d, k) => { const q = key(k), x = d.m.get(q); if (!x) fail('KeyError', k); d.m.delete(q); d.m.set(q, x); return null; },
       most_common: (d, n) => { const l = [...d.m.values()].map((x, i) => [...x, i]).sort((a, b) => (less(b[1], a[1]) ? -1 : less(a[1], b[1]) ? 1 : a[2] - b[2])).map(x => new Tuple([x[0], x[1]])); return n === undefined || n === null ? l : l.slice(0, Number(n)); }, elements: d => lazy([...d.m.values()].flatMap(([k, n]) => Array(Number(n)).fill(k))), total: d => [...d.m.values()].reduce((s, x) => op2('+', s, x[1]), 0n), subtract: (d, o) => { (o instanceof Dict ? [...o.m.values()] : list(o).map(k => [k, 1n])).forEach(([k, n]) => dset(d, k, op2('-', at(d, k), n))); return null; }, fromkeys: (d, l, v = null) => toDict(list(l).map(k => [k, v])),
     };
@@ -652,14 +919,14 @@ class datetime(date):
     const toFloat = v => { if (typeof v === 'string') { const s = v.trim().replace(/_/g, ''); if (/^[-+]?(?:inf|infinity)$/i.test(s)) return /^-/.test(s) ? -Infinity : Infinity; if (/^[-+]?nan$/i.test(s)) return NaN; if (!/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(s)) fail('ValueError', `could not convert string to float: ${repr(v)}`); return parseFloat(s); } if (typeof v === 'number') return v; if (int(v)) return Number(big(v)); return fail('TypeError', `float() argument must be a string or a real number, not '${TYPE(v)}'`); };
     const best = (name, sign) => (...a) => { const kw = kwOf(a); const l = a.length === 1 ? list(a[0]) : a; if (!l.length) { if (kw.has('default')) return kw.get('default'); fail('ValueError', `${name}() iterable argument is empty`); } const f = kw.get('key', null); const k = v => (f === null ? v : call(f, [v])); let b = l[0], kb = k(b); l.slice(1).forEach(v => { tick(); const kv = k(v); if (sign > 0 ? less(kb, kv, '>') : less(kv, kb)) { b = v; kb = kv; } }); return b; };
     const rounded = (v, n) => { if (v instanceof Obj) throw new Unknown('round'); if (!num(v)) fail('TypeError', `type ${TYPE(v)} doesn't define __round__ method`); if (n === undefined || n === null) return typeof v === 'number' ? (Number.isFinite(v) ? BigInt(fixed(v, 0)) : fail('ValueError', 'cannot convert float NaN to integer')) : big(v); const d = index(n); if (typeof v !== 'number') { if (d >= 0) return big(v); const p = 10n ** BigInt(-d), x = big(v); let q = x / p, r = x % p; if (r < 0n) { q -= 1n; r += p; } if (r * 2n > p || (r * 2n === p && q % 2n)) q += 1n; return q * p; } if (d < 0) { const p = 10 ** -d; return Math.round(v / p) * p; } return Number(fixed(v, d)); };
-    def('print', (...a) => { const kw = kwOf(a); if (kw.has('file')) throw new Unknown('file'); const sep = kw.get('sep', null), end = kw.get('end', null); print(a.map(x => showView(x) || str(x)).join(sep === null ? ' ' : sep) + (end === null ? '\n' : end)); return null; }); def('len', v => BigInt(len(v)));
+    def('print', (...a) => { const kw = kwOf(a); const sep = kw.get('sep', null), end = kw.get('end', null), to = kw.get('file', null), t = a.map(x => showView(x) || str(x)).join(sep === null ? ' ' : sep) + (end === null ? '\n' : end); if (to === null) print(t); else call(attr(to, 'write'), [t]); return null; }); def('len', v => BigInt(len(v)));
     def('range', (...a) => { a.forEach(index); const [x, y, s] = a.length === 1 ? [0n, big(a[0]), 1n] : [big(a[0]), big(a[1]), a.length > 2 ? big(a[2]) : 1n]; if (!s) fail('ValueError', 'range() arg 3 must not be zero'); return new Range(x, y, s); }, true); def('int', (v = 0n, b) => toInt(v, b instanceof Kw ? b.get('base') : b), true); def('float', (v = 0) => toFloat(v), true, {}); def('str', (v = '') => showView(v) || str(v), true, STR && { join: STR.join, upper: STR.upper, lower: STR.lower, strip: STR.strip, title: STR.title, capitalize: STR.capitalize }); def('bool', (v = false) => truthy(v), true); def('list', v => (v === undefined ? [] : [...list(v)]), true); def('tuple', v => new Tuple(v === undefined ? [] : [...list(v)]), true); def('set', v => toSet(v === undefined ? [] : list(v)), true); def('frozenset', v => toSet(v === undefined ? [] : list(v), true), true); def('dict', (...a) => { const kw = kwOf(a); const d = new Dict(); if (a.length) DICT.update(d, a[0]); [...kw.m].forEach(([k, v]) => dset(d, k, v)); return d; }, true, { fromkeys: (l, v = null) => toDict(list(l).map(k => [k, v])) });
     def('sum', (...a) => { const kw = kwOf(a); let s = a.length > 1 ? a[1] : kw.get('start', 0n); if (typeof s === 'string') fail('TypeError', "sum() can't sum strings [use ''.join(seq) instead]"); const l = list(a[0]); if (l.length && l.every(num) && num(s) && l.some(x => typeof x === 'number')) { let t = Number(typeof s === 'number' ? s : big(s)), c = 0; l.forEach(v => { const x = Number(typeof v === 'number' ? v : big(v)); const n = t + x; c += Math.abs(t) >= Math.abs(x) ? t - n + x : x - n + t; t = n; }); return t + c; } l.forEach(v => { tick(); s = op2('+', s, v); }); return s; }); def('min', best('min', -1)); def('max', best('max', 1)); def('sorted', (v, ...a) => order(list(v), a)); def('reversed', v => lazy([...list(v)].reverse(), 'reversed')); def('enumerate', (v, ...a) => { const n = args(a, ['start'])[0] ?? 0n; const it = iter(v); let i = big(n); return new Iter(() => { const x = it.it(); return x.done ? x : { value: new Tuple([i++, x.value]) }; }, 'enumerate'); }, true);
     def('zip', (...a) => { const kw = kwOf(a); if (kw.has('strict')) { const l = a.map(x => list(x).length); if (new Set(l).size > 1) fail('ValueError', `zip() argument 2 is ${l[1] < l[0] ? 'shorter' : 'longer'} than argument 1`); } const it = a.map(x => iter(x)); return new Iter(() => { const l = []; if (!it.length) return { done: true }; for (const x of it) { const n = x.it(); if (n.done) return n; l.push(n.value); } return { value: new Tuple(l) }; }, 'zip'); }, true); def('map', (f, ...a) => { const it = a.map(x => iter(x)); return new Iter(() => { const l = []; for (const x of it) { const n = x.it(); if (n.done) return n; l.push(n.value); } return { value: call(f, l) }; }, 'map'); }, true); def('filter', (f, v) => { const it = iter(v); return new Iter(() => { for (;;) { tick(); const n = it.it(); if (n.done) return n; if (truthy(f === null ? n.value : call(f, [n.value]))) return n; } }, 'filter'); }, true);
     def('any', v => { const it = iter(v); for (;;) { tick(); const n = it.it(); if (n.done) return false; if (truthy(n.value)) return true; } }); def('all', v => { const it = iter(v); for (;;) { tick(); const n = it.it(); if (n.done) return true; if (!truthy(n.value)) return false; } }); def('abs', v => (typeof v === 'number' ? Math.abs(v) : int(v) ? (big(v) < 0n ? -big(v) : big(v)) : v instanceof Obj && find(v.cls, '__abs__') ? call(new Bound(v, find(v.cls, '__abs__')), []) : fail('TypeError', `bad operand type for abs(): '${TYPE(v)}'`))); def('round', (...a) => rounded(...args(a, ['number', 'ndigits']))); def('divmod', (a, b) => new Tuple([op2('//', a, b), op2('%', a, b)])); def('pow', (a, b, c) => (c === undefined ? op2('**', a, b) : op2('%', op2('**', a, b), c)));
     def('ord', c => BigInt(c.codePointAt(0))); def('chr', n => String.fromCodePoint(index(n))); def('hex', n => `0x${big(n).toString(16)}`); def('bin', n => `0b${big(n).toString(2)}`); def('oct', n => `0o${big(n).toString(8)}`); def('repr', v => showView(v) || repr(v)); def('ascii', v => repr(v)); def('format', (v, s = '') => format(v, s)); def('callable', v => v instanceof Fn || v instanceof Builtin || v instanceof Bound || v instanceof Cls); def('id', () => { throw new Unknown('id'); }); def('hash', () => { throw new Unknown('hash'); }); def('iter', v => (v instanceof Obj && find(v.cls, '__iter__') ? iter(call(new Bound(v, find(v.cls, '__iter__')), []) === v ? nexts(v) : call(new Bound(v, find(v.cls, '__iter__')), [])) : iter(v, `${TYPE(v)}_iterator`))); def('next', (o, ...d) => (o instanceof Iter ? step(o, ...d) : o instanceof Obj && find(o.cls, '__next__') ? call(new Bound(o, find(o.cls, '__next__')), []) : fail('TypeError', `'${TYPE(o)}' object is not an iterator`)));
     def('type', v => (v instanceof Obj ? v.cls : v instanceof Cls ? B.get('type') : B.get(TYPE(v)) || new Builtin(TYPE(v), () => null, true)), true); const isA = (v, t) => (t instanceof Tuple ? t.items.some(x => isA(v, x)) : t instanceof Cls ? v instanceof Obj && isSub(v.cls, t) || t === object : t instanceof Builtin ? TYPE(v) === t.name || (t.name === 'int' && typeof v === 'boolean') || (t.name === 'dict' && v instanceof Dict) || (t.name === 'tuple' && v instanceof Tuple) || (/^(?:Iterable|Sequence)$/.test(t.name) && (Array.isArray(v) || typeof v === 'string' || v instanceof Tuple)) : fail('TypeError', 'isinstance() arg 2 must be a type, a tuple of types, or a union')); def('isinstance', isA); def('issubclass', (c, t) => (t instanceof Tuple ? t.items : [t]).some(x => (c instanceof Cls && x instanceof Cls ? isSub(c, x) : c === x)));
-    def('getattr', (o, n, ...d) => { try { return attr(o, n); } catch (e) { if (d.length && e instanceof Raised && isSub(e.obj.cls, E.AttributeError)) return d[0]; throw e; } }); def('hasattr', (o, n) => { try { attr(o, n); return true; } catch (e) { if (e instanceof Raised) return false; throw e; } }); def('setattr', (o, n, v) => { setAttr(o, n, v); return null; }); def('vars', o => attr(o, '__dict__')); def('dir', () => { throw new Unknown('dir'); }); def('input', (t = '') => { if (!inputs.length) { const e = new Unknown('input'); e.ask = str(t); throw e; } const v = inputs.shift(); print(`${str(t)}${opt.echo ? `${v}\n` : ''}`); return v; }); def('open', () => { throw new Unknown('file'); }); def('exit', () => { throw new Unknown('exit'); });
+    def('getattr', (o, n, ...d) => { try { return attr(o, n); } catch (e) { if (d.length && e instanceof Raised && isSub(e.obj.cls, E.AttributeError)) return d[0]; throw e; } }); def('hasattr', (o, n) => { try { attr(o, n); return true; } catch (e) { if (e instanceof Raised) return false; throw e; } }); def('setattr', (o, n, v) => { setAttr(o, n, v); return null; }); def('vars', o => attr(o, '__dict__')); def('dir', () => { throw new Unknown('dir'); }); def('input', (t = '') => { if (!inputs.length) { const e = new Unknown('input'); e.ask = str(t); throw e; } const v = inputs.shift(); print(`${str(t)}${opt.echo ? `${v}\n` : ''}`); return v; }); def('open', (n, ...a) => { const kw = kwOf(a), mode = a.length ? a[0] : kw.get('mode', 'r'); if (/b/.test(mode)) throw new Unknown('bytes'); return call(files().d.get('_File'), [str(n), mode, kw.has('newline') && kw.get('newline') === '']); }); def('exit', () => { throw new Unknown('exit'); });
     def('property', f => { const p = { prop: true, get: f, setter: null }; p.setter = new Builtin('setter', g => ({ ...p, set: g })); return p; }); def('staticmethod', f => ({ stat: true, fn: f })); def('classmethod', f => ({ klass: true, fn: f })); def('slice', (...a) => new Slice(...(a.length === 1 ? [null, a[0], null] : a)));
 
     /* modules */
@@ -678,12 +945,23 @@ class datetime(date):
       return { random: () => dice(), randint: (a, b) => between(big(a), big(b)), randrange: (a, b) => (b === undefined ? between(0n, big(a) - 1n) : between(big(a), big(b) - 1n)), uniform: (a, b) => fl(a) + (fl(b) - fl(a)) * dice(), choice: l => one([...list(l)]), choices: (l, ...a) => { const kw = kwOf(a); if (kw.has('weights') || a.length) throw new Unknown('random.choices'); const x = [...list(l)]; return Array.from({ length: Number(kw.get('k', 1n)) }, () => one(x)); }, shuffle: l => { mix(l); return null; }, sample: (l, ...a) => { const [k] = args(a, ['k']); const x = [...list(l)]; if (Number(k) > x.length) fail('ValueError', 'Sample larger than population or is negative'); return mix(x).slice(0, Number(k)); }, seed: (n = 0n) => { z = int(n) ? Number(big(n) % 1000000007n) : 7; notes.add('random'); return null; } };
     };
     const fromPy = (name, text, more) => { const s = scope(null, null), l0 = line; Object.entries(more).forEach(([k, f]) => s.v.set(k, new Builtin(k, f))); lib = true; exec(parse(text).all(), s); lib = false; line = l0; return new Mod(name, s.v); };
+    // a file that the program wants to read must be in opt.files; without opt.files the chat does not know its text
+    const missing = n => { if (opt.files) fail('FileNotFoundError', 2n, `No such file or directory: ${repr(n)}`); const e = new Unknown('file'); e.file = n; throw e; };
+    const DISK = { _read: n => (disk.has(n) ? disk.get(n) : missing(n)), _write: (n, t) => { disk.set(n, t); written.add(n); return null; }, _made: n => disk.has(n), _has: n => { if (!disk.has(n) && !opt.files) missing(n); return disk.has(n); } };
+    let filesModule = null; const files = () => { if (!filesModule) filesModule = fromPy('_files', FILES, DISK); return filesModule; }; const part = (name, ...names) => new Mod(name, new Map(names.map(n => [n, files().d.get(n)])));
+    // variables of the system are not known here: only a default value of the program can be used
+    const setting = (n, d) => { const e = opt.env || {}; if (n in e) return e[n]; if (d === undefined && !opt.env) { const x = new Unknown('env'); x.env = n; throw x; } notes.add('env'); return d === undefined ? null : d; };
+    const osPath = () => mod('posixpath', { join: (...a) => a.map(str).reduce((x, y) => (y.startsWith('/') || !x ? y : `${x.replace(/\/$/, '')}/${y}`)), basename: p => str(p).split('/').pop(), dirname: p => str(p).split('/').slice(0, -1).join('/'), splitext: p => { const m = /^(.*[^/])(\.[^./]*)$/.exec(str(p)); return new Tuple(m ? [m[1], m[2]] : [str(p), '']); }, exists: n => DISK._has(str(n)), isfile: n => DISK._has(str(n)) });
+    const stream = write => { const o = new Obj(new Cls('TextIOWrapper', [object])); o.a.set('write', new Builtin('write', t => { write(t); return BigInt(t.length); })); o.a.set('flush', new Builtin('flush', () => null)); return o; };
     const MODS = {
+      csv: () => part('csv', 'reader', 'writer', 'DictReader', 'DictWriter'), io: () => part('io', 'StringIO'), pathlib: () => part('pathlib', 'Path'), 'os.path': () => osPath(),
+      os: () => { const m = mod('os', { getenv: (n, ...a) => setting(n, args(a, ['default'])[0]), makedirs: () => null, listdir: () => { throw new Unknown('file'); }, sep: '/', linesep: '\n' }); const e = new Dict(); e.kind = 'environ'; Object.entries(opt.env || {}).forEach(([k, v]) => dset(e, k, v)); m.d.set('environ', e); m.d.set('path', osPath()); return m; },
+      sys: () => mod('sys', { argv: ['main.py', ...(opt.args || [])], stdout: stream(t => print(t)), stderr: stream(() => null), maxsize: 9223372036854775807n, setrecursionlimit: () => null, exit: () => { throw new Unknown('exit'); } }),
       math: () => mod('math', { pi: Math.PI, e: Math.E, inf: Infinity, nan: NaN, tau: 2 * Math.PI, sqrt: v => { const x = fl(v); if (x < 0) fail('ValueError', 'expected a nonnegative input, got ' + flo(x)); return Math.sqrt(x); }, floor: v => (typeof v === 'number' ? back(Math.floor(v)) : big(v)), ceil: v => (typeof v === 'number' ? back(Math.ceil(v)) : big(v)), trunc: v => toInt(v), pow: (a, b) => fl(a) ** fl(b), log: (v, b) => { if (fl(v) <= 0) fail('ValueError', 'expected a positive input'); return b === undefined ? Math.log(fl(v)) : Math.log(fl(v)) / Math.log(fl(b)); }, log10: v => Math.log10(fl(v)), log2: v => Math.log2(fl(v)), exp: v => Math.exp(fl(v)), sin: v => Math.sin(fl(v)), cos: v => Math.cos(fl(v)), tan: v => Math.tan(fl(v)), atan2: (a, b) => Math.atan2(fl(a), fl(b)), radians: v => (fl(v) * Math.PI) / 180, degrees: v => (fl(v) * 180) / Math.PI, fabs: v => Math.abs(fl(v)), hypot: (...a) => Math.hypot(...a.map(fl)), factorial: facto, gcd: (...a) => a.reduce(gcd, 0n), lcm: (a, b) => (big(a) * big(b)) / gcd(a, b), comb: (n, k) => (big(k) > big(n) ? 0n : facto(n) / (facto(k) * facto(big(n) - big(k)))), perm: (n, k) => facto(n) / facto(big(n) - big(k)), prod: l => list(l).reduce((a, b) => op2('*', a, b), 1n), isclose: (a, b, ...r) => { const kw = kwOf(r); const x = fl(a), y = fl(b); return Math.abs(x - y) <= Math.max(fl(kw.get('rel_tol', 1e-9)) * Math.max(Math.abs(x), Math.abs(y)), fl(kw.get('abs_tol', 0))); }, isqrt: n => back(Math.floor(Math.sqrt(Number(big(n))))), isnan: v => Number.isNaN(fl(v)), isinf: v => Math.abs(fl(v)) === Infinity, dist: (a, b) => Math.hypot(...list(a).map((x, i) => fl(x) - fl(list(b)[i]))) }),
       collections: () => { const m = mod('collections', { Counter: (...a) => { const d = new Dict(); d.kind = 'Counter'; const kw = kwOf(a); if (a.length) DICT.update(d, a[0]); [...kw.m].forEach(([k, v]) => dset(d, k, v)); return d; }, defaultdict: (f = null, ...a) => { const d = new Dict(); d.kind = 'defaultdict'; d.make = f; if (a.length) DICT.update(d, a[0]); return d; }, OrderedDict: (...a) => { const d = B.get('dict').run(...a); d.kind = 'OrderedDict'; return d; }, deque: (...a) => { const [l, max] = args(a, ['iterable', 'maxlen']); const q = new Deque([], max ? Number(max) : 0); if (l !== undefined && l !== null) DEQUE.extend(q, l); return q; }, namedtuple: (n, f) => tupleType(n, typeof f === 'string' ? f.split(/[\s,]+/).filter(Boolean) : list(f)) }); m.d.forEach(v => { v.type = true; }); return m; },
       functools: () => mod('functools', { reduce: (f, l, ...a) => { const x = [...list(l)]; if (!a.length && !x.length) fail('TypeError', 'reduce() of empty iterable with no initial value'); let r = a.length ? a[0] : x.shift(); x.forEach(v => { r = call(f, [r, v]); }); return r; }, wraps: f => new Builtin('wraps', g => { if (some(g) && f instanceof Fn) { g.name = f.name; g.doc = f.doc; } return g; }), lru_cache: (...a) => { if (a[0] instanceof Fn) return cached(a[0]); return new Builtin('lru_cache', cached); }, cache: f => cached(f), partial: (f, ...a) => { const kw = kwOf(a); return new Builtin('partial', (...b) => { const k2 = kwOf(b); return call(f, [...a, ...b], new Map([...kw.m, ...k2.m])); }); }, total_ordering: c => c, cached_property: f => ({ prop: true, get: f }) }),
       itertools: () => mod('itertools', { chain: (...a) => lazy(a.flatMap(x => list(x))), combinations: (l, k) => lazy(combos([...list(l)], Number(k)).map(x => new Tuple(x))), permutations: (l, k) => { const x = [...list(l)]; if (x.length > 7) throw new Unknown('long'); return lazy(perms(x, k === undefined ? x.length : Number(k)).map(y => new Tuple(y))); }, product: (...a) => { const kw = kwOf(a); let l = a.map(x => [...list(x)]); const r = Number(kw.get('repeat', 1n)); l = Array(r).fill(l).flat(); return lazy(l.reduce((x, y) => x.flatMap(p => y.map(q => [...p, q])), [[]]).map(x => new Tuple(x))); }, accumulate: (l, f) => { let s; return lazy(list(l).map((v, i) => { s = i ? (f ? call(f, [s, v]) : op2('+', s, v)) : v; return s; })); }, islice: (v, ...a) => { const it = iter(v); const [x, y] = a.length === 1 ? [0, Number(a[0])] : [Number(a[0]), a[1] === null ? Infinity : Number(a[1])]; let i = 0; return new Iter(() => { while (i < x) { it.it(); i++; } if (i >= y) return { done: true }; i++; return it.it(); }, 'islice'); }, count: (...a) => { let n = a[0] ?? 0n; const s = a[1] ?? 1n; return new Iter(() => { const v = n; n = op2('+', n, s); return { value: v }; }, 'count'); }, cycle: v => { const l = [...list(v)]; let i = 0; return new Iter(() => ({ value: l[i++ % l.length] }), 'cycle'); }, repeat: (v, n) => { let i = 0; return new Iter(() => (n !== undefined && i++ >= Number(n) ? { done: true } : { value: v }), 'repeat'); }, zip_longest: (...a) => { const f = kwOf(a).get('fillvalue', null); const l = a.map(x => list(x)); return lazy(Array.from({ length: Math.max(...l.map(x => x.length)) }, (x, i) => new Tuple(l.map(y => (i < y.length ? y[i] : f))))); }, groupby: (l, ...a) => { const f = args(a, ['key'])[0]; const r = []; list(l).forEach(v => { const k = f ? call(f, [v]) : v; const z = r[r.length - 1]; if (z && equal(z.items[0], k)) z.items[1].push(v); else r.push(new Tuple([k, [v]])); }); return lazy(r); } }),
-      json: () => mod('json', { dumps: (v, ...a) => { const kw = kwOf(a); const i = kw.get('indent', null); return toJson(v, i === null ? null : Number(i), truthy(kw.get('ensure_ascii', true)), 0, truthy(kw.get('sort_keys', false))); }, loads: s => fromJson(text(s, 'the JSON object')), JSONDecodeError: JsonError }), re: () => mod('re', { ...RE, compile: (p, f) => { const o = new Obj(new Cls('re.Pattern', [object])); const q = { re: rx(p, reFlags(f)) }; ['findall', 'finditer', 'search', 'match', 'fullmatch', 'split'].forEach(n => o.a.set(n, new Builtin(n, s => RE[n](q, s)))); o.a.set('sub', new Builtin('sub', (by, s, ...a) => RE.sub(q, by, s, ...a))); o.a.set('pattern', p); return o; }, IGNORECASE: 2n, I: 2n, MULTILINE: 8n, M: 8n, DOTALL: 16n, S: 16n }),
+      json: () => mod('json', { dumps: (v, ...a) => { const kw = kwOf(a); const i = kw.get('indent', null); return toJson(v, i === null ? null : Number(i), truthy(kw.get('ensure_ascii', true)), 0, truthy(kw.get('sort_keys', false))); }, loads: s => fromJson(text(s, 'the JSON object')), load: f => fromJson(call(attr(f, 'read'), [])), dump: (v, f, ...a) => { const t = call(module('json').d.get('dumps'), [v, ...a]); call(attr(f, 'write'), [t]); return null; }, JSONDecodeError: JsonError }), re: () => mod('re', { ...RE, compile: (p, f) => { const o = new Obj(new Cls('re.Pattern', [object])); const q = { re: rx(p, reFlags(f)) }; ['findall', 'finditer', 'search', 'match', 'fullmatch', 'split'].forEach(n => o.a.set(n, new Builtin(n, s => RE[n](q, s)))); o.a.set('sub', new Builtin('sub', (by, s, ...a) => RE.sub(q, by, s, ...a))); o.a.set('pattern', p); return o; }, IGNORECASE: 2n, I: 2n, MULTILINE: 8n, M: 8n, DOTALL: 16n, S: 16n }),
       string: () => mod('string', { ascii_lowercase: 'abcdefghijklmnopqrstuvwxyz', ascii_uppercase: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ascii_letters: 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ', digits: '0123456789', punctuation: '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~', whitespace: ' \t\n\r\x0b\x0c' }), operator: () => mod('operator', { itemgetter: (...k) => new Builtin('itemgetter', v => (k.length === 1 ? at(v, k[0]) : new Tuple(k.map(q => at(v, q))))), attrgetter: (...k) => new Builtin('attrgetter', v => (k.length === 1 ? attr(v, k[0]) : new Tuple(k.map(q => attr(v, q))))), add: (a, b) => op2('+', a, b), sub: (a, b) => op2('-', a, b), mul: (a, b) => op2('*', a, b), truediv: (a, b) => op2('/', a, b) }), statistics: () => mod('statistics', { mean, fmean: l => fl(mean(l)), median: middle, mode: l => DICT.most_common((() => { const d = new Dict(); d.kind = 'Counter'; DICT.update(d, l); return d; })(), 1n)[0].items[0], stdev: l => Math.sqrt(spread(l, 1)), pstdev: l => Math.sqrt(spread(l, 0)), variance: l => spread(l, 1), pvariance: l => spread(l, 0) }),
       dataclasses: () => { const m = mod('dataclasses', { field: (...a) => { const kw = kwOf(a); return { isField: true, make: kw.get('default_factory'), def: kw.get('default') }; }, asdict: o => { const go = v => (v instanceof Obj && v.cls.fields ? toDict(v.cls.fields.map(f => [f.n, go(v.a.get(f.n))])) : Array.isArray(v) ? v.map(go) : v); return go(o); }, astuple: o => new Tuple(o.cls.fields.map(f => o.a.get(f.n))) }); const d = new Builtin('dataclass', (...a) => { const kw = kwOf(a); return { data: true, frozen: truthy(kw.get('frozen', false)), order: truthy(kw.get('order', false)) }; }); d.data = true; m.d.set('dataclass', d); return m; },
       enum: () => { const e = new Cls('Enum', [object]); e.enum = true; const i = new Cls('IntEnum', [e]); i.enum = true; const s = new Cls('StrEnum', [e]); s.enum = true; return mod('enum', { Enum: e, IntEnum: i, StrEnum: s, auto: () => ({ auto: true }) }); }, abc: () => { const a = new Cls('ABC', [object]); return mod('abc', { ABC: a, ABCMeta: a, abstractmethod: f => { f.abstract = true; return f; } }); }, typing: () => { const m = mod('typing', {}); m.any = n => (n === 'NamedTuple' ? new Builtin(n, () => null, true) : new Builtin(n, () => null, true)); return m; }, random: () => mod('random', chance()), datetime: () => fromPy('datetime', DATES, { _now: () => { notes.add('now'); const d = new Date(); return new Tuple([d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), 0].map(back)); } }), time: () => mod('time', { sleep: () => null, time: () => { throw new Unknown('time'); }, perf_counter: () => { throw new Unknown('time'); } }), copy: () => mod('copy', { copy: v => (Array.isArray(v) ? [...v] : v instanceof Dict ? DICT.copy(v) : v instanceof PySet ? toSet([...v.m.values()]) : v), deepcopy: v => { const go = x => (Array.isArray(x) ? x.map(go) : x instanceof Dict ? same(x, [...x.m.values()].map(([k, y]) => [k, go(y)])) : x instanceof Obj ? (() => { const o = new Obj(x.cls); x.a.forEach((y, k) => o.a.set(k, go(y))); return o; })() : x); return go(v); } }), 'collections.abc': () => { const m = mod('collections.abc', {}); m.any = n => new Builtin(n, () => null, true); return m; }, heapq: () => { const push = (h, v) => { h.push(v); const r = order(h, []); h.splice(0, h.length, ...r); return null; }; return mod('heapq', { heappush: push, heappop: h => (h.length ? h.shift() : fail('IndexError', 'index out of range')), heapify: h => { const r = order(h, []); h.splice(0, h.length, ...r); return null; }, nlargest: (n, l, ...a) => { const kw = kwOf(a); return order(list(l), [new Kw(new Map([...kw.m, ['reverse', true]]))]).slice(0, Number(n)); }, nsmallest: (n, l, ...a) => order(list(l), a).slice(0, Number(n)) }); },
@@ -692,14 +970,14 @@ class datetime(date):
     const loaded = new Map(); const module = n => { if (!MODS[n]) { const e = new Unknown(n); e.module = n; throw e; } if (!loaded.has(n)) loaded.set(n, MODS[n]()); return loaded.get(n); };
 
     /* from outside: values of JavaScript and back */
-    const text0 = v => showView(v) || repr(v); const valuesOf = s => { const o = {}; for (let x = s; x; x = x.up) x.v.forEach((v, k) => { if (k in o || v instanceof Fn || v instanceof Builtin || v instanceof Mod || v instanceof Cls) return; try { o[k] = text0(v).slice(0, 400); } catch (e) { /* an own __repr__ can fail, too */ } }); return o; }; const done = more => ({ out: out.join(''), notes: [...notes], steps, ...more });
+    const text0 = v => showView(v) || repr(v); const valuesOf = s => { const o = {}; for (let x = s; x; x = x.up) x.v.forEach((v, k) => { if (k in o || v instanceof Fn || v instanceof Builtin || v instanceof Mod || v instanceof Cls) return; try { o[k] = text0(v).slice(0, 400); } catch (e) { /* an own __repr__ can fail, too */ } }); return o; }; const done = more => ({ out: out.join(''), notes: [...notes], steps, ...(written.size ? { files: Object.fromEntries([...written].map(n => [n, disk.get(n)])) } : {}), ...more });
     try {
       const tree = parse(code).all(); exec(tree, G);
       const calls = (opt.calls || []).map(c => { line = 0; const n = out.length; try { const v = ev(parse(c).expr(), G); const e = { value: text0(v), type: TYPE(v), out: out.slice(n).join('') }; out.length = n; return e; } catch (e) { if (!(e instanceof Raised)) throw e; const r = { error: `${e.obj.cls.name}${str(e.obj) ? `: ${str(e.obj)}` : ''}`, kind: e.obj.cls.name, line: e.line, vars: valuesOf(e.at), out: out.slice(n).join('') }; out.length = n; depth = 0; return r; } });
       return done({ calls, last: opt.last && opt.last.v !== undefined ? text0(opt.last.v) : '' });
     } catch (e) {
       if (e instanceof Raised) return done({ error: `${e.obj.cls.name}${str(e.obj) ? `: ${str(e.obj)}` : ''}`, kind: e.obj.cls.name, line: e.line || line, vars: valuesOf(e.at) });
-      if (e instanceof Unknown) return done({ unknown: e.message, long: !!e.long, ask: e.ask, module: e.module, line }); if (e instanceof RangeError) return depth > 150 ? done({ error: 'RecursionError: maximum recursion depth exceeded', kind: 'RecursionError', line }) : done({ unknown: 'stack' }); if (e instanceof TypeError || e instanceof SyntaxError) return done({ unknown: `inside: ${e.message}` }); throw e;
+      if (e instanceof Unknown) return done({ unknown: e.message, long: !!e.long, ask: e.ask, module: e.module, file: e.file, env: e.env, line }); if (e instanceof RangeError) return depth > 150 ? done({ error: 'RecursionError: maximum recursion depth exceeded', kind: 'RecursionError', line }) : done({ unknown: 'stack' }); if (e instanceof TypeError || e instanceof SyntaxError) return done({ unknown: `inside: ${e.message}` }); throw e;
     }
   };
 
