@@ -34,14 +34,16 @@
       if (!seen.has(k)) { if (seen.size > 150) seen.clear(); seen.set(k, false); let a = ''; try { a = F.programNext(textOf(q), l.slice(0, i - 1)); } catch (e) { a = ''; } seen.set(k, !!a && a.slice(0, 60) === t.slice(0, 60)); } return seen.get(k);
     };
   })();
+  const MADE = /^Here is the program that sends a text /;
   const lastOne = hist => {
-    const l = (hist || []).filter(m => m && (m.role === 'user' || m.role === 'assistant')); let changed = null, test = null;
+    const l = (hist || []).filter(m => m && (m.role === 'user' || m.role === 'assistant')); let changed = null, test = null, made = false;
     for (let i = l.length - 1, n = 0; i >= 0 && n < 24; i--, n++) {
       const t = textOf(l[i]); if (l[i].role === 'user') { const p = programIn(t, true); if (!p || p.code.length < 24) continue; const x = changed || Object.assign(p, { at: i }); const asked = l.filter(m => m.role === 'user').pop(); return Object.assign(x, { first: p, from: i, all: l, test, old: p.code, asked: asked && asked !== l[i] ? textOf(asked) : '' }); }
-      if (!/```/.test(t)) continue; const mended = MENDED.exec(t); if (mended) { if (!changed) { const p = programIn(mended[1]); if (p) changed = Object.assign(p, { at: i, mended: i === l.length - 1 }); } continue; } if (/^Here is a test/.test(t)) { test = test || programIn(t); continue; } if (WHOLE.test(t) && !changed) { const p = programIn(t); if (p) changed = Object.assign(p, { at: i }); continue; } if (blocks(t).some(b => b.tag && b.tag !== 'text') && !SMALL.test(t) && !changed && !ours(l, i)) return null;
+      if (!/```/.test(t)) continue; if (MADE.test(t)) made = true; const mended = MENDED.exec(t); if (mended) { if (!changed) { const p = programIn(mended[1]); if (p) changed = Object.assign(p, { at: i, mended: i === l.length - 1 }); } continue; } if (/^Here is a test/.test(t)) { test = test || programIn(t); continue; } if (WHOLE.test(t) && !changed) { const p = programIn(t); if (p) changed = Object.assign(p, { at: i }); continue; } if (blocks(t).some(b => b.tag && b.tag !== 'text') && !SMALL.test(t) && !changed && !ours(l, i)) return null;
     }
     // the chat screen sent only the newest messages: the pasted program is not among them, but our own answer holds the whole changed program
-    if (F.windowCut && changed) { const asked = l.filter(m => m.role === 'user').pop(); return Object.assign(changed, { first: changed, from: changed.at, all: l, test, old: changed.code, asked: asked ? textOf(asked) : '' }); }
+    // or the whole program is ours: the chat has written it for "How do I send a message to Teams with Python?"
+    if ((F.windowCut || made) && changed) { const asked = l.filter(m => m.role === 'user').pop(); return Object.assign(changed, { first: changed, from: changed.at, all: l, test, old: changed.code, asked: asked ? textOf(asked) : '' }); }
     return null;
   };
 
@@ -344,7 +346,7 @@
   F.programNext = (raw, hist) => {
     const s = String(raw || ''); if (s.length > 400 || /```|\n/.test(s.trim())) return ''; const p = lastOne(hist); if (!p) return ''; const l = p.all; let gap = 0, newer = false;
     const asked = p.asked, mine = (t, i) => { p.asked = textOf(l.slice(0, i).filter(m => m.role === 'user').pop()); return F.ownSubject && F.ownSubject(t, p) ? '' : answer(t, p) || (F.codeAsk && F.codeAsk(t, asCode(p))); };
-    const trouble = q => F.errorAsk && (F.errorAsk.isMessage(q) || F.errorAsk.complaint(q)); for (let i = p.at + 1; i < l.length; i++) { if (l[i].role !== 'user' || trouble(textOf(l[i]))) continue; const a = l[i + 1] ? textOf(l[i + 1]) : ''; if (a && !F.weakAnswer(a) && !/^(?:The practice model translates only|I see the code)/.test(a) && !BESIDE.test(a) && !ofProgram(textOf(l[i]), p) && !mine(textOf(l[i]), i)) { gap++; if (LISTED.test(a)) newer = true; } } p.asked = asked; const forIt = STRONG.test(s) || FORCODE.test(s) || (!newer && FORLIST.test(clean(s))); if (gap && !forIt && (gap > 2 || LOOSE.test(clean(s)))) return ''; const t = answer(s, p);
+    const trouble = q => F.errorAsk && (F.errorAsk.isMessage(q) || F.errorAsk.complaint(q)); for (let i = p.at + 1; i < l.length; i++) { if (l[i].role !== 'user' || trouble(textOf(l[i]))) continue; const a = l[i + 1] ? textOf(l[i + 1]) : ''; if (a && !F.weakAnswer(a) && !/^(?:The practice model translates only|I see the code)/.test(a) && !BESIDE.test(a) && !ofProgram(textOf(l[i]), p) && !mine(textOf(l[i]), i)) { gap++; if (LISTED.test(a)) newer = true; } } p.asked = asked; const forIt = STRONG.test(s) || FORCODE.test(s) || (F.sendWish && F.sendWish(s)) || (!newer && FORLIST.test(clean(s))); if (gap && !forIt && (gap > 2 || LOOSE.test(clean(s)))) return ''; const t = answer(s, p);
     // after another topic the words of the question must point to the program: "What happens when the ticket does not exist?"
     if (t && gap && !forIt && !(s.toLowerCase().match(/[a-z]{4,}/g) || []).some(w => !/^(?:what|does|when|with|this|that|have|there|then|from|will|would|make|like|also|only|into|your|code)$/.test(w) && p.code.toLowerCase().includes(w.replace(/s$/, '')))) return ''; return t;
   };

@@ -114,5 +114,5 @@
 
   F.corsFor = kind => (CORS.find(([re]) => re.test(kind)) || [0, () => ''])[1]();
 
-  F.codeTalk = (raw, hist = []) => { const q = String(raw || '').replace(/[’‘]/g, "'").trim(); if (!q || q.length > 600 || /```/.test(q)) return ''; return columns(q, hist) || (/\n/.test(q) ? '' : cors(q, hist) || meaning(q, hist) || reading(q) || missing(q, hist)); };
+  F.codeTalk = (raw, hist = []) => { const q = String(raw || '').replace(/[’‘]/g, "'").trim(); if (!q || q.length > 600 || /```/.test(q)) return ''; return columns(q, hist) || (/\n/.test(q) ? '' : cors(q, hist) || F.sendAsk(q) || meaning(q, hist) || reading(q) || missing(q, hist)); };
 })();
