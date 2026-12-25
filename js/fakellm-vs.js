@@ -182,6 +182,9 @@
   ].map(([a, b, ...r]) => [new RegExp(`^(?:${a})$`, 'i'), new RegExp(`^(?:${b})$`, 'i'), ...r]);
 
   const norm = t => String(t || '').toLowerCase().replace(/["'“”*`?!]|\.$/g, '').replace(/\s*\([^)]*\)/g, '').replace(/^(?:(?:the|an?|using|use|to use|with|my|our|building|build|to build|a plain|sap's)\s+)+/, '').replace(/\s+/g, ' ').trim();
+  // the names as they stand in the table: "COUNT(*)" and "COUNT(column)", "A separate vector database"
+  const name = t => String(t || '').toLowerCase().replace(/[`"'“”?!]|\.$/g, '').replace(/^(?:the|an?)\s+/, '').trim();
+  const byName = (a, b) => { for (const e of VS) { if (name(e[2]) === name(a) && name(e[3]) === name(b)) return { e, turn: false }; if (name(e[2]) === name(b) && name(e[3]) === name(a)) return { e, turn: true }; } return null; };
   const find = (a, b) => { for (const e of VS) { if (e[0].test(a) && e[1].test(b)) return { e, turn: false }; if (e[0].test(b) && e[1].test(a)) return { e, turn: true }; } return null; };
   const NAME = '([^?;:\\n]{1,60}?)'; const END = '(?:\\s+(?:in|for|on|when|within|at)\\s+[^?]{2,60})?\\s*[?.!]*\\s*$';
   // the ways to ask: the two things are the first two groups
@@ -268,7 +271,7 @@
   const say1 = s => (/^(?:[A-Z]{2,}|[A-Z]\w*[A-Z\d]|SAP|Joule|OData|Python|JavaScript|Java|Git|Docker|English)/.test(s) || /^I\b/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1)); const bare = t => t.replace(/^(?:an?|the)\s+(.)/i, (m, c) => c.toUpperCase());
   const base = F.compare;
   F.versus = raw => {
-    const p = String(raw || '').trim(); if (p.length > 240 || p.includes('\n')) return ''; const two = pairOf(p); if (!two) return ''; const x = find(norm(two[0]), norm(two[1])); if (!x) return '';
+    const p = String(raw || '').trim(); if (p.length > 240 || p.includes('\n')) return ''; const two = pairOf(p); if (!two) return ''; const all = /\bbetween\s+(.{1,60}?)\s+and\s+([^?]{1,60}?)\s*[?.!]*$/i.exec(p); const x = (all && byName(all[1], all[2])) || find(norm(two[0]), norm(two[1])) || byName(two[0], two[1]); if (!x) return '';
     const [, , ta, tb, rows, wa, wb, more] = x.e; const T = x.turn ? [tb, ta] : [ta, tb], W = x.turn ? [wb, wa] : [wa, wb]; const R = rows.map(r => { const [k, a, b] = r.split('|'); return x.turn ? [k, b, a] : [k, a, b]; });
     if (/\bin (?:one|a single|1) sentence\b|\bbriefly\b|\bin short\b|\btl;dr\b/i.test(p)) return `**${T[0]}:** ${say1(R[0][1])}. **${T[1]}:** ${say1(R[0][2])}.`;
     const pick = W[0] ? `\n\n**When to take which**\n${T.map((t, i) => `- **${bare(t)}:** ${W[i].charAt(0).toUpperCase() + W[i].slice(1)}.`).join('\n')}` : '';

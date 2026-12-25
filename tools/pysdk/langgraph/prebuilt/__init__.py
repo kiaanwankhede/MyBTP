@@ -38,7 +38,8 @@ def agent_graph(node, model, tools, prompt, schema, checkpointer):
     last answer comes a second time as data (structured_response)."""
     tools = [x if hasattr(x, "invoke") else StructuredTool(x) for x in tools or []]
     bound = model.bind_tools(tools) if tools else model
-    schema = getattr(schema, "schema", schema)  # ToolStrategy(Answer) and ProviderStrategy(Answer) hold the class
+    if schema is not None and not isinstance(schema, (type, dict)):
+        schema = getattr(schema, "schema", schema)  # ToolStrategy(Answer) and ProviderStrategy(Answer) hold the class
 
     def ask(state):
         msgs = list(state["messages"])

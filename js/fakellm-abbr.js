@@ -398,7 +398,7 @@
     new RegExp(`^(?:what (?:does|is) )?(?:the )?(?:abbreviation|acronym) ${W}(?: means?)?${CTX}$`, 'i')];
   const BACK = [/^(?:what(?: is|['’]s) )?(?:the |an? )?(?:(?:common|usual|official) )?(?:abbreviation|acronym|short form|short name|short for|initials) (?:for|of) (?:the )?["'“”]?([A-Za-z][\w ,&'’/-]{4,70}?)["'“”]?$/i, /^how (?:do|can) (?:you|i|we|people) abbreviate (?:the )?["'“”]?([A-Za-z][\w ,&'’/-]{4,70}?)["'“”]?$/i, /^abbreviate (?:the )?["'“”]?([A-Za-z][\w ,&'’/-]{4,70}?)["'“”]?$/i];
   // everyday words: an abbreviation only when they are written with capitals
-  const PLAIN = /^(?:smart|kiss|solid|dry|rouge|react|who|led|swift|hide|sap|fit|tot|cot|cap|rap|rest|soap|dom|spa|rag|bas|pan|esa|own)$/;
+  const PLAIN = /^(?:cats?|cots?|smart|kiss|solid|dry|rouge|react|who|led|swift|hide|sap|fit|tot|cot|cap|rap|rest|soap|dom|spa|rag|bas|pan|esa|own)$/;
   const flat = s => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\b(?:the|a|an|of|and|for|in|sap)\b/g, ' ').replace(/s\b/g, '').replace(/\s+/g, ' ').trim();
   F.abbrOf = (word, ctx) => { const l = by[key(word)]; return l ? say(l, ctx || '') : ''; };
   F.fullForm = raw => {

@@ -228,16 +228,6 @@
     const out = []; for (const x of m[3].split(/(?<=[.!?])\s+/)) { if (out.length && /^(?:answer|use|do|don't|if|when|never|always|keep|write|reply|be|say|return|only|give|start|end|the (?:answer|context))\b/i.test(x)) break; out.push(x); } return out.join(' ').trim();
   };
   F.closed = (text, sys) => { const e = F.closing(sys); return !e || !text || /^\s*[{[]/.test(text) || String(text).includes(e) ? text : `${String(text).trim()} ${e}`; };
-  // "Answer in two sentences": an article with a heading and key points is cut to as many sentences as the prompt allows
-  const COUNT = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5 };
-  F.fit = (text, ask) => {
-    const m = /\b(?:in|with|use|using|at most|no more than|up to|max(?:imum)?(?: of)?|exactly)\s+(one|a single|two|three|four|five|[1-5])\s+(?:(?:short|simple|brief|full|clear)\s+)?sentences?\b/i.exec(String(ask || '')); if (!m || !(/^#{1,3} /.test(text) || F.FACTS.some(x => x[1] === text)) || /```/.test(text)) return text;
-    const n = COUNT[m[1].toLowerCase().split(' ')[0]] || +m[1]; const lines = text.split('\n').filter(x => x.trim() && !/^#/.test(x)).map(x => x.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\*\*/g, '').trim().replace(/([^.!?:])$/, '$1.'));
-    const l = lines.join(' ').match(/(?:[^.!?]|[.!?](?=\S))+[.!?]+(?=\s|$)/g); if (!l) return text;
-    // the heading goes, so the long name moves into the first sentence: "SAP Business Technology Platform (SAP BTP) is …"
-    const h = /^#{1,3}\s+(.+?)\s+\(([^)]+)\)\s*$/m.exec(text); if (h) { const [, a, b] = h; const first = b.split(/[\s-]+/).map(w => w[0]).join('').toUpperCase(); if (/[A-Z]{2}/.test(b) && l[0].startsWith(`${b} `)) l[0] = `${a} (${b})${l[0].slice(b.length)}`; else if (first === a.toUpperCase() && l[0].startsWith(`${a} `)) l[0] = `${b} (${a})${l[0].slice(a.length)}`; }
-    return l.slice(0, n).map(x => x.trim()).join(' ');
-  };
   // "… translates English to pirate": the instruction of SAP's LangChain sample
   const PIRATE = { hello: 'ahoy', hi: 'ahoy', hey: 'ahoy', yes: 'aye', my: 'me', you: 'ye', your: 'yer', friend: 'matey', friends: 'mateys', is: 'be', are: 'be', am: 'be', the: 'th\'', of: 'o\'', and: 'an\'', to: 't\'', money: 'doubloons', stop: 'avast', food: 'grub', drink: 'grog', boss: 'cap\'n', team: 'crew' };
   F.pirate = text => {
@@ -245,5 +235,5 @@
     return `Arr, ${/^I\b/.test(out) ? out : out.charAt(0).toLowerCase() + out.slice(1)}`.replace(/\.$/, '!');
   };
   const reply1 = F.reply.bind(F);
-  F.reply = function (prompt, opt = {}) { const r = reply1(prompt, opt); if (r && /\btranslat\w*\b[^.]*\bpirate\b/i.test(opt.system || '')) return Object.assign(r, { text: F.pirate(prompt) }); return r && r.text ? Object.assign(r, { text: F.closed(F.fit(r.text, `${opt.system || ''}\n${prompt}`), opt.system) }) : r; };
+  F.reply = function (prompt, opt = {}) { const r = reply1(prompt, opt); if (r && /\btranslat\w*\b[^.]*\bpirate\b/i.test(opt.system || '')) return Object.assign(r, { text: F.pirate(prompt) }); return r && r.text ? Object.assign(r, { text: F.closed(/^#{1,3} /.test(r.text) || F.FACTS.some(x => x[1] === r.text) ? F.fit(r.text, `${opt.system || ''}\n${prompt}`) : r.text, opt.system) }) : r; };
 })();

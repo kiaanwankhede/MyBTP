@@ -189,7 +189,7 @@
     return null;
   };
   // the form of an answer as a class of pydantic
-  const classOf = s => ({ head: Object.values(s.props).some(p => p.enum) ? 'from typing import Literal' : '', code: lines(`class ${s.name[0].toUpperCase()}${s.name.slice(1)}(BaseModel):`, ...Object.entries(s.props).map(([k, p]) => `    ${k}: ${p.enum ? `Literal[${p.enum.map(q).join(', ')}]` : { string: 'str', number: 'float' }[p.type]}`)) });
+  const classOf = s => ({ head: Object.values(s.props).some(p => p.enum) ? 'from typing import Literal' : '', code: lines(`class ${s.name[0].toUpperCase()}${s.name.slice(1)}(BaseModel):`, ...Object.entries(s.props).map(([k, p]) => `    ${k}: ${p.enum ? `Literal[${p.enum.map(q).join(', ')}]` : { string: 'str', number: 'float', integer: 'int' }[p.type]}`)) });
 
   /* ---------- embeddings ---------- */
   const TEXTS = ['How do I reset my password?', 'I forgot my login.', 'When does the canteen open?'];
