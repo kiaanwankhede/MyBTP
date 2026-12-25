@@ -84,7 +84,7 @@
     if (has('tools') || has('agent')) { const x = K.toolOf(w); return as({ sys: x.sys, key: 'question', value: x.ask, fn: 'ask' }); }
     if (has('json')) { const x = K.shapeOf(w); return as({ sys: x.sys, key: x.key, value: x.value, fn: 'extract' }); }
     if (has('ground') || has('rag')) return as({ sys: 'Answer only from the context. If it holds no answer, say that you do not know.', key: 'question', value: 'How many days of annual leave do I have?', fn: 'ask' });
-    if (has('mask') && w.task === 'ask') return as({ sys: 'Write a short, friendly reply to the e-mail. Do not promise a date.', key: 'email', value: 'Hello, my order 4711 has not arrived yet. When will it come? Regards, Maria Lopez, maria.lopez@example.com', fn: 'write_reply' });
+    if (has('mask') && /^(?:ask|reply)$/.test(w.task) && !has('history')) return as({ sys: 'Write a short, friendly reply to the e-mail. Do not promise a date.', key: 'email', value: 'Hello, my order 4711 has not arrived yet. When will it come? Regards, Maria Lopez, maria.lopez@example.com', fn: 'write_reply' });
     if (has('translate') && w.task === 'ask') return as({ value: 'Was ist SAP BTP?' });
     if (has('image')) return as({ sys: 'Answer in one or two sentences.', key: '', ask: w.task === 'extract' ? 'Which texts are in the picture?' : 'What is in the picture?', fn: 'describe' });
     if (has('file')) return as({ sys: 'Answer in one or two sentences.', key: '', ask: 'What is this document about?', fn: 'read_document' });
@@ -98,6 +98,10 @@
   const WANT = /^(?:please |can you |could you |would you |i (?:want|need|would like|'d like) (?:to )?(?:you to )?|let'?s |help me (?:to )?|now |ok,? |so )*(?:how (?:do|can|could|would|should|to)\b|(?:show|give|write|create|make|build|generate|provide|develop|implement|call|use|send|get|add|code|program|an?|some|the|simple|short|sample|example|minimal|complete|full|working|basic)\b|python|java ?script|node|type ?script|curl|cap\b|lang ?chain|java\b|c#|what (?:is|does|would) the (?:\w+ ){0,3}(?:code|request|call|command)|what does (?:the |a |an )?(?:[\w-]+ ){0,4}(?:code|request|call|command|body) look like|explain [^.?!]{4,60} (?:with|in) (?:a |an |some )?(?:python|java ?script|node|type ?script|code)|(?:streaming|tool calling|function calling|embeddings?|grounding|chat completion|orchestration)[^.?!]{0,30}(?:python|java ?script|node|type ?script|curl|example|code))/i;
   // other subjects that share these words, and work on a text of the user
   const NOT = /\b(?:joule|document ai|dox|hana[_ ]?ml|automl|n8n|i ?flows?|integration (?:suite|flow)|api (?:management|prox\w+|keys?)|mcp|a2a|scikit|sklearn|tensorflow|pytorch|train(?:ing|s|ed)?|fine[- ]?tun\w*|regression|forecast\w*|rpt|tabular|sap build|fiori|ui5|cline|copilot|cursor|pricing|prices?|data models?|cds models?|domain models?|odata|unit tests?|quiz|interview|exam|certification|lesson|course|learning plan|roadmap|blog|article about|essay|poem|story|presentation|slides|e-?mail (?:to|about)|checklist|user stor\w+|acceptance|architecture|diagram|image generation|generate (?:an? )?(?:image|picture)s?)\b/i;
+  // ideas, lists, steps on a screen and samples of an answer: the older rules and js/fakellm-sdk-ask.js have these
+  const IDEA = /\bexamples? (?:of|for|with)\b/i, PROGRAM = /\b(?:codes?|scripts?|programs?|snippets?|sdk|librar(?:y|ies)|packages?(?!\.json)|notebook|request body|payload|functions? (?:that|which|to|for))\b/i;
+  const STEPS = /\b(?:postman|bruno|insomnia)\b|\b(?:tool|function) (?:definitions?|schemas?|declarations?)\b|\b(?:launchpad|cockpit|user interface|no[- ]code)\b|\bwithout (?:any |writing )?(?:cod(?:e|ing)|programming)\b/i;
+  const OUTCOME = /\b(?:outputs?|responses?|results?|answers?|requests?) (?:of|from|for|to) (?:an? |the )?(?:[\w-]+ ){0,3}(?:api|service|completions?|orchestration|hub|endpoint)\b/i; const EITHER = /^(?:\S+ ){1,3}or (?:\S+ ?){1,3}(?:for\b|in\b|with\b|\?|$)/i;
   const TEXTJOB = /^(?:please )?(?:translate|summari[sz]e|rewrite|rephrase|correct|proofread|shorten|classify|rate|review|debug|explain|fix|improve|complete|convert|continue|repeat|extract)\b[^\n]*(?::|["“])/i;
   const modelOf = raw => {
     const l = F.modelsIn ? F.modelsIn(raw).filter(m => !m.retired) : []; const chat = l.find(m => m.caps.includes('Text Generation')); if (chat) return { model: chat.id };
@@ -118,13 +122,15 @@
     if (l.includes('fallback')) l = l.filter(x => x !== 'retry'); return l;
   };
   K.tidy = tidy;
-  K.wish = raw => {
+  // loose = the caller knows already that a program is a good answer, so no word for code and no language is needed
+  K.wish = (raw, loose) => {
     const t = String(raw || '').trim().replace(/[’‘]/g, "'").replace(/\s+/g, ' '); if (t.length < 8 || t.length > 420 || /```|=>|[{};]|\w\(\)/.test(t) || TEXTJOB.test(t) || NOT.test(t)) return null;
     const lang = K.langOf(t); if (lang === 'abap') return null; const code = CODE.test(t); const isModel = MODEL.test(t.replace(/\b(?:data|cds|domain|programming|pricing|role|licen[sc]e|billing|operating|deployment|cap) models?\b/gi, ' '));
-    const strong = K.partsOf(t, false), near = !!lang || isModel; const parts = tidy(near ? K.partsOf(t, true) : strong, t, lang); if (!WANT.test(t)) return null;
+    if ((!lang || lang === 'curl') && STEPS.test(t) || EITHER.test(t) && lang) return null; if (!lang && !loose && (OUTCOME.test(t) || (IDEA.test(t) && !PROGRAM.test(t)))) return null;
+    const strong = K.partsOf(t, false), near = loose || !!lang || isModel || PROGRAM.test(t); const parts = tidy(near ? K.partsOf(t, true) : strong, t, lang); if (!loose && !WANT.test(t)) return null;
     // "Write a function that translates a text" is work for a model even when nobody names one
     const task = Object.keys(TASKS).find(k => TASKS[k].re && TASKS[k].re.test(t)) || (/\bextract\w*\b/i.test(t) ? 'extract' : 'ask'); const onText = task !== 'ask' && /\b(?:texts?|tickets?|e-?mails?|reviews?|documents?|articles?|comments?|feedback|sentences?|transcripts?|notes?|invoices?|messages?|incidents?|sentiment)\b/i.test(t);
-    if (!(isModel || strong.length || (onText && lang && code))) return null; if (!lang && !(code && (strong.length || /\b(?:code|scripts?|programs?|snippets?|sdk|functions?|samples?|examples?|request body|payload)\b/i.test(t)))) return null;
+    if (loose ? !(isModel || parts.length || lang) : !(isModel || strong.length || (onText && lang && code) || (PROGRAM.test(t) && parts.some(p => /^(?:stream|agent|history|batch|effort|usage)$/.test(p)) && !lang))) return null; if (!loose && !lang && !(code && (strong.length || /\b(?:code|scripts?|programs?|snippets?|sdk|functions?|samples?|examples?|request body|payload)\b/i.test(t)))) return null;
     if (task === 'extract' && !parts.includes('json') && !parts.some(p => SINGLE.includes(p))) parts.push('json');
     const to = new RegExp(`\\b(?:to|into|in) (${LANGUAGES})\\b`, 'i').exec(t); const direct = /\bdirect(?:ly)?\b|\bwithout (?:the )?orchestration\b|\bopenai (?:sdk|client|library|package|api|python)\b|\bnative (?:client|sdk|api)\b|\bconverse\b|\bresponses api\b|\banthropic (?:sdk|client|api)\b|\bboto3\b|\bgoogle[- _]genai\b/i.test(t);
     return Object.assign({ lang: lang || 'py', model: 'gpt-5-mini', parts, task: task === 'extract' ? 'ask' : task, func: /\b(?:functions?|methods?|helpers?|def)\b/i.test(t.replace(/\bfunction[- ]call\w*/gi, ' ')) || onText, direct, topic: t, guess: !lang }, to ? { to: cap(to[1].toLowerCase()) } : {}, /\bresponses api\b/i.test(t) ? { responses: true } : {}, /\bstreamlit\b/i.test(t) ? { ui: 'streamlit' } : {}, /\brequest body\b|\bbody of (?:the|a) request\b|\bpayload\b/i.test(t) ? { body: true } : {}, modelOf(t));
@@ -135,7 +141,7 @@
   const NOTES = {
     base: w => (w.lang === 'curl' ? '`{{?question}}` is a placeholder. The service fills it with the value from `placeholder_values`.' : `\`{{?${K.taskOf(w).key || 'question'}}}\` is a placeholder. The service puts your value in.`),
     model: w => `Another model: change only the name, for example to \`${/gemini/.test(w.model) ? 'gpt-5-mini' : 'gemini-3.5-flash'}\`.`,
-    stream: () => 'Streaming makes nothing faster, but the first words appear at once. With an output filter the pieces are larger, because each one is checked first.',
+    stream: w => `Streaming makes nothing faster, but the first words appear at once.${w.direct ? '' : ' A piece has at least 100 characters, so that filters and masking see enough text; `chunk_size` changes this.'}`,
     tools: () => 'The model never runs the function. It answers with a name and arguments, your program runs the function and sends the result back, then the model writes the answer.',
     agent: () => 'The agent repeats this by itself: ask the model, run the tool that it wants, send the result back, until the answer is complete.',
     json: () => 'With `strict` the answer has exactly these keys. The values can still be wrong, so check them before you save them.',
@@ -167,7 +173,7 @@
   K.write = w => {
     const make = K.lang[w.lang === 'ts' ? 'js' : w.lang]; const a = make && make(w); if (!a) return '';
     const keys = w.parts.filter(p => NOTES[p] && !(a.skip || []).includes(p)); const notes = (a.notes || []).concat(keys.map(k => NOTES[k](w))); if (!keys.length && !SINGLE.some(p => w.parts.includes(p)) && !a.notes) notes.push(NOTES.base(w), NOTES.model(w));
-    return `${a.lead}\n\n${a.blocks.map(fence).join('\n\n')}\n\n**What it needs**\n${a.needs.map(x => `- ${x}`).join('\n')}${notes.length ? `\n\n**Good to know**\n${notes.slice(0, 4).map(x => `- ${x}`).join('\n')}` : ''}\n\n${K.offer(w)}`;
+    return `${w.before ? `${w.before}\n\n` : ''}${a.lead}\n\n${a.blocks.map(fence).join('\n\n')}\n\n**What it needs**\n${a.needs.map(x => `- ${x}`).join('\n')}${notes.length ? `\n\n**Good to know**\n${notes.slice(0, 4).map(x => `- ${x}`).join('\n')}` : ''}\n\n${K.offer(w)}`;
   };
   // the sentence above the code: "A Python function that summarizes a text, with gpt-5-mini:"
   K.lead = (w, what) => {
