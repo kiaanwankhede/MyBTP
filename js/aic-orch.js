@@ -19,22 +19,25 @@
   };
   const BEFORE = ['grounding', 'templating', 'input_translation', 'input_masking', 'input_filtering']; const AFTER = ['output_filtering', 'output_translation', 'output_unmasking'];
   /* the events of a stream. The first one has the results of the modules before the model and an empty answer; then the thoughts, the tool
-     calls and the text in pieces; the last one says why the model stopped and counts the tokens */
+     calls and the text in pieces; the last one says why the model stopped and counts the tokens. After pseudonymization the model's own
+     pieces keep the placeholders, the unmasked ones stand in output_unmasking and in the final result */
   AIC.orchEvents = (js, stream, params) => {
     const v2 = !!js.final_result; const all = js.final_result || js.orchestration_result; const inter = js.intermediate_results || js.module_results || {}; const c = all.choices[0]; const m = c.message;
     const size = +stream.chunk_size || 100; const ends = list(stream.delimiters); const part = l => Object.fromEntries(l.filter(k => inter[k]).map(k => [k, inter[k]]));
     const event = (modules, answer) => (v2 ? { request_id: js.request_id, intermediate_results: modules, final_result: answer } : { request_id: js.request_id, module_results: modules, orchestration_result: answer });
     const out = [event(part(BEFORE), { id: '', object: '', created: 0, model: '', system_fingerprint: '', choices: [{ index: 0, delta: { role: '', content: '' }, finish_reason: '' }] })]; let role = 'assistant';
-    const send = (delta, choice, more, modules) => {
+    const masked = inter.output_unmasking && ((((inter.llm || {}).choices || [])[0] || {}).message || {}).content; const own = masked ? pieces(masked, size, ends) : null;
+    const send = (delta, choice, more, modules, before) => {
       const x = Object.assign({ id: all.id, object: 'chat.completion.chunk', created: all.created, model: all.model, system_fingerprint: all.system_fingerprint, choices: [Object.assign({ index: 0, delta: Object.assign(role ? { role } : {}, delta) }, choice)] }, more);
-      role = ''; out.push(event(Object.assign({ llm: x }, modules), x));
+      const llm = before == null ? x : Object.assign({}, x, { choices: [Object.assign({}, x.choices[0], { delta: Object.assign({}, x.choices[0].delta, { content: before }) })] });
+      role = ''; out.push(event(Object.assign({ llm }, modules, inter.output_unmasking ? { output_unmasking: x.choices } : {}), x));
     };
     list(m.reasoning_content).forEach(b => { pieces(b.content, size, []).forEach(content => send({ content: '', reasoning_content: [{ content }] })); if (b.signature) send({ content: '', reasoning_content: [{ content: '', signature: b.signature }] }); });
     list(m.tool_calls).forEach((t, index) => {
       send({ content: '', tool_calls: [{ index, id: t.id, type: 'function', function: { name: t.function.name, arguments: '' } }] });
       (String(t.function.arguments || '').match(/[\s\S]{1,24}/g) || []).forEach(a => send({ content: '', tool_calls: [{ index, function: { arguments: a } }] }));
     });
-    pieces(m.content, size, ends).forEach(content => send({ content }));
+    pieces(m.content, size, ends).forEach((content, i, all1) => send({ content }, null, null, null, own && (i < all1.length - 1 ? own[i] || '' : own.slice(i).join(''))));
     send({ content: '' }, Object.assign({ finish_reason: c.finish_reason }, c.provider_specific_fields ? { provider_specific_fields: c.provider_specific_fields } : {}), ((params || {}).stream_options || {}).include_usage === false ? {} : { usage: all.usage }, part(AFTER));
     return out.map(e => `data: ${J(e)}\n\n`).join('') + 'data: [DONE]\n\n';
   };

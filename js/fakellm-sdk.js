@@ -49,48 +49,50 @@
   ];
   // one of these stands for a call that is built in its own way, the others can be combined
   const SINGLE = ['embed', 'models', 'batch', 'deploy', 'registry', 'agent', 'rag'];
-  // work on texts: what the model is asked to do. key = placeholder, fn = name of the function
+  // work on texts: what the model is asked to do
   const LANGUAGES = 'German|French|Spanish|Italian|Portuguese|Dutch|Polish|Hindi|Japanese|English';
   const TASKS = {
-    ask: { sys: 'Answer in one or two sentences.', key: 'question', value: 'What is SAP BTP?', fn: 'ask', does: 'asks' },
-    summarize: { re: /\bsummar(?:y|i[sz]e[sd]?|i[sz]ing|i[sz]ation)\b/i, sys: 'Summarize the text in one sentence.', key: 'text', fn: 'summarize', does: 'summarizes a text', value: 'The server room gets a new cooling system on Friday. The work takes four hours, from 18:00 to 22:00. The ticket system is not available during this time.' },
-    translate: { re: /\btranslat(?:e|es|ing|ion|or)\b/i, sys: 'Translate the text into German. Answer only with the translation.', key: 'text', fn: 'translate', does: 'translates a text', value: 'Your order was shipped yesterday.' },
-    sentiment: { re: /\bsentiments?\b|\bmood of\b|\bpositive or negative\b/i, sys: 'Is the sentiment positive, neutral or negative? Answer with one word.', key: 'review', fn: 'sentiment', does: 'finds the sentiment of a review', value: 'Great support, my problem was solved within an hour.' },
-    classify: { re: /\bclassif(?:y|ies|ying|ication)\b|\bcategori[sz]\w*\b/i, sys: 'Classify the ticket as hardware, software, network or access. Answer with one word.', key: 'ticket', fn: 'classify', does: 'classifies a ticket', value: 'The printer on floor 2 prints only blank pages.' },
-    reply: { re: /\b(?:repl(?:y|ies|ying)|answers?|responds?|write|draft|generate)\b[^.?!]{0,30}\b(?:e-?mails?|customers?|mails?)\b/i, sys: 'Write a short, friendly reply to the e-mail. Do not promise a date.', key: 'email', fn: 'write_reply', does: 'writes a reply to an e-mail', value: 'Hello, my order 4711 has not arrived yet. When will it come? Regards, Maria Lopez' },
-    correct: { re: /\b(?:correct|fix|check)\w*\b[^.?!]{0,20}\b(?:grammar|spelling|texts?|typos?)\b/i, sys: 'Correct spelling and grammar. Answer only with the corrected text.', key: 'text', fn: 'correct', does: 'corrects a text', value: 'She go to the office every days.' },
-    sql: { re: /\btext[- ]to[- ]sql\b|\bnatural language\b[^.?!]{0,24}\bsql\b|\b(?:write|generate|create)s?\b[^.?!]{0,16}\bsql\b/i, sys: 'Write one SQL query for SAP HANA. Table ORDERS (ID, CUSTOMER, AMOUNT, ORDER_DATE). Answer only with the query.', key: 'question', fn: 'to_sql', does: 'turns a question into SQL', value: 'What is the total amount per customer?' },
+    // key = placeholder, value = an example, more = further examples, chat = the messages of a short conversation, fn = name of the function
+    ask: { sys: 'Answer in one or two sentences.', key: 'question', value: 'What is SAP BTP?', more: ['What is SAP AI Core?', 'What is Joule?'], chat: ['My name is Asha. What is SAP AI Core?', 'What is my name?'], fn: 'ask', does: 'asks' },
+    summarize: { re: /\bsummar(?:y|i[sz]e[sd]?|i[sz]ing|i[sz]ation)\b/i, sys: 'Summarize the text in one sentence.', key: 'text', fn: 'summarize', does: 'summarizes a text', value: 'The server room gets a new cooling system on Friday. The work takes four hours, from 18:00 to 22:00. The ticket system is not available during this time.', more: ['On Monday the canteen opens at 11:30, half an hour earlier than usual. A group of 80 students visits us and eats at 12:30.'], next: 'Shorter, please.' },
+    translate: { re: /\btranslat(?:e|es|ing|ion|or)\b/i, sys: 'Translate the text into German. Answer only with the translation.', key: 'text', fn: 'translate', does: 'translates a text', value: 'Your order was shipped yesterday.', more: ['The invoice is due on Friday.'], next: 'It arrives on Monday.' },
+    sentiment: { re: /\bsentiments?\b|\bmood of\b|\bpositive or negative\b/i, sys: 'Is the sentiment positive, neutral or negative? Answer with one word.', key: 'review', fn: 'sentiment', does: 'finds the sentiment of a review', value: 'Great support, my problem was solved within an hour.', more: ['The delivery was two weeks late.'] },
+    classify: { re: /\bclassif(?:y|ies|ying|ication)\b|\bcategori[sz]\w*\b/i, sys: 'Classify the ticket as hardware, software, network or access. Answer with one word.', key: 'ticket', fn: 'classify', does: 'classifies a ticket', value: 'The printer on floor 2 prints only blank pages.', more: ['I cannot sign in since this morning.'] },
+    reply: { re: /\b(?:repl(?:y|ies|ying)|answers?|responds?|write|draft|generate)\b[^.?!]{0,30}\b(?:e-?mails?|customers?|mails?)\b/i, sys: 'Write a short, friendly reply. Do not promise a date.', key: 'email', fn: 'write_reply', does: 'writes a reply to an e-mail', value: 'Hello, my order 4711 has not arrived yet. When will it come? Regards, Maria Lopez', more: ['Hi, the lamp from order 4712 is broken. What can I do? Thanks, Ben Carter'], next: 'Shorter, please.' },
+    correct: { re: /\b(?:correct|fix|check)\w*\b[^.?!]{0,20}\b(?:grammar|spelling|texts?|typos?)\b/i, sys: 'Correct spelling and grammar. Answer only with the corrected text.', key: 'text', fn: 'correct', does: 'corrects a text', value: 'She go to the office every days.', more: ['We has a meeting tomorow.'] },
+    sql: { re: /\btext[- ]to[- ]sql\b|\bnatural language\b[^.?!]{0,24}\bsql\b|\b(?:write|generate|create)s?\b[^.?!]{0,16}\bsql\b/i, sys: 'Write one SQL query for SAP HANA. Table ORDERS (ID, CUSTOMER, AMOUNT, ORDER_DATE). Answer only with the query.', key: 'question', fn: 'to_sql', does: 'turns a question into SQL', value: 'What is the total amount per customer?', more: ['Which customer has the most orders?'], next: 'Only for the year 2027, please.' },
   };
   K.tasks = TASKS;
   // functions that the model may ask for
   const TOOLS = [
-    { re: /\bweather\b/i, name: 'get_weather', doc: 'Current weather in a city', arg: 'city', argDoc: 'Name of the city', data: { Pune: '29 degrees, sunny', Berlin: '18 degrees, cloudy' }, none: 'unknown', sys: 'You answer questions about the weather.', ask: 'What is the weather in Pune?' },
-    { re: /\bstock\b|\bmaterials?\b|\binventory\b|\bwarehouse\b/i, name: 'get_stock', doc: 'Pieces of a material that are in stock', arg: 'material', argDoc: 'Number of the material', data: { 'MAT-100': 40, 'MAT-200': 0 }, none: 0, sys: 'You answer questions about stock.', ask: 'How many pieces of MAT-100 are in stock?' },
-    { re: /\borders?\b|\bdeliver\w*\b|\bshipments?\b/i, name: 'get_order_status', doc: 'Status of a sales order', arg: 'order_id', argDoc: 'Number of the order', data: { 4711: 'shipped on 3 March', 4712: 'in production' }, none: 'unknown', sys: 'You answer questions about orders.', ask: 'What is the status of order 4711?' },
-    { name: 'get_leave_balance', doc: 'Leave days that an employee has left', arg: 'employee', argDoc: 'First name of the employee', data: { Asha: 12, Ben: 4 }, none: 0, sys: 'You help employees with questions about leave.', ask: 'How many leave days does Asha have left?' },
+    { re: /\bweather\b/i, name: 'get_weather', doc: 'Current weather in a city', arg: 'city', argDoc: 'Name of the city', data: { Pune: '29 degrees, sunny', Berlin: '18 degrees, cloudy' }, none: 'unknown', sys: 'You answer questions about the weather.', ask: 'What is the weather in Pune?', out: { name: 'weather', props: { city: { type: 'string' }, weather: { type: 'string' } } } },
+    { re: /\bstock\b|\bmaterials?\b|\binventory\b|\bwarehouse\b/i, name: 'get_stock', doc: 'Pieces of a material that are in stock', arg: 'material', argDoc: 'Number of the material', data: { 'MAT-100': 40, 'MAT-200': 0 }, none: 0, sys: 'You answer questions about stock.', ask: 'How many pieces of MAT-100 are in stock?', out: { name: 'stock', props: { material: { type: 'string' }, pieces: { type: 'number' } } } },
+    { re: /\borders?\b|\bdeliver\w*\b|\bshipments?\b/i, name: 'get_order_status', doc: 'Status of a sales order', arg: 'order_id', argDoc: 'Number of the order', data: { 4711: 'shipped on 3 March', 4712: 'in production' }, none: 'unknown', sys: 'You answer questions about orders.', ask: 'What is the status of order 4711?', out: { name: 'order', props: { order_id: { type: 'string' }, status: { type: 'string' } } } },
+    { name: 'get_leave_balance', doc: 'Leave days that an employee has left', arg: 'employee', argDoc: 'First name of the employee', data: { Asha: 12, Ben: 4 }, none: 0, sys: 'You help employees with questions about leave.', ask: 'How many leave days does Asha have left?', out: { name: 'balance', props: { employee: { type: 'string' }, days: { type: 'number' } } } },
   ];
   // answers with fixed keys
   const S = (description, more) => Object.assign({ type: 'string' }, description ? { description } : {}, more); const N = description => Object.assign({ type: 'number' }, description ? { description } : {});
   const SHAPES = [
-    { re: /\binvoices?\b|\breceipts?\b|\bbills?\b/i, name: 'invoice', key: 'text', sys: 'Read the invoice.', value: 'Invoice 4711 from Lumen GmbH, dated 3 March 2027. Total: 1,250.00 EUR, due on 2 April 2027.', props: { number: S(), supplier: S(), date: S('YYYY-MM-DD'), total: N(), currency: S() }, pick: ['supplier', 'total'] },
-    { re: /\breviews?\b|\bfeedback\b|\bcomments?\b/i, name: 'review', key: 'text', sys: 'Read the review.', value: 'The desk lamp looks great, but the switch broke after two days.', props: { sentiment: S('', { enum: ['positive', 'neutral', 'negative'] }), product: S(), problem: S('Empty when there is none') }, pick: ['sentiment', 'product'] },
-    { re: /\bpersons?\b|\bpeople\b|\bcontacts?\b|\bcv\b|\bcandidates?\b/i, name: 'person', key: 'text', sys: 'Read the text.', value: 'Maria Lopez is a purchasing manager in Hamburg. You reach them at maria.lopez@example.com.', props: { name: S(), job: S(), city: S(), email: S() }, pick: ['name', 'city'] },
-    { name: 'ticket', key: 'ticket', sys: 'Read the ticket.', value: 'The printer on floor 2 prints only blank pages. It is urgent, we have visitors at 2 PM.', props: { category: S('', { enum: ['hardware', 'software', 'network', 'access'] }), priority: S('', { enum: ['low', 'medium', 'high'] }), summary: S('One short sentence') }, pick: ['category', 'priority'] },
+    { re: /\binvoices?\b|\breceipts?\b|\bbills?\b/i, name: 'invoice', key: 'text', sys: 'Read the invoice.', value: 'Invoice 4711 from Lumen GmbH, dated 3 March 2027. Total: 1,250.00 EUR, due on 2 April 2027.', more: ['Invoice 815 from Nordwind AG, dated 10 March 2027. Total: 310.50 EUR, due on 9 April 2027.'], props: { number: S(), supplier: S(), date: S('YYYY-MM-DD'), total: N(), currency: S() }, pick: ['supplier', 'total'] },
+    { re: /\breviews?\b|\bfeedback\b|\bcomments?\b/i, name: 'review', key: 'text', sys: 'Read the review.', value: 'The desk lamp looks great, but the switch broke after two days.', more: ['The coffee machine is easy to clean and makes good coffee.'], props: { sentiment: S('', { enum: ['positive', 'neutral', 'negative'] }), product: S(), problem: S('Empty when there is none') }, pick: ['sentiment', 'product'] },
+    { re: /\bpersons?\b|\bpeople\b|\bcontacts?\b|\bcv\b|\bcandidates?\b/i, name: 'person', key: 'text', sys: 'Read the text.', value: 'Maria Lopez is a purchasing manager in Hamburg. You reach them at maria.lopez@example.com.', more: ['Ben Carter works as a developer in Pune, ben.carter@example.com.'], props: { name: S(), job: S(), city: S(), email: S() }, pick: ['name', 'city'] },
+    { name: 'ticket', key: 'ticket', sys: 'Read the ticket.', value: 'The printer on floor 2 prints only blank pages. It is urgent, we have visitors at 2 PM.', more: ['I cannot sign in since this morning. My password is not accepted.'], props: { category: S('', { enum: ['hardware', 'software', 'network', 'access'] }), priority: S('', { enum: ['low', 'medium', 'high'] }), summary: S('One short sentence') }, pick: ['category', 'priority'] },
   ];
-  K.toolOf = w => TOOLS.find(t => t.re && t.re.test(w.topic || '')) || TOOLS[TOOLS.length - 1]; K.shapeOf = w => SHAPES.find(t => t.re && t.re.test(w.topic || '')) || SHAPES[SHAPES.length - 1];
-  // the system text, the placeholder and the example of a wish
+  K.toolOf = w => TOOLS.find(t => t.re && t.re.test(w.topic || '')) || TOOLS[TOOLS.length - 1]; K.shapeOf = w => SHAPES.find(t => t.re && t.re.test(w.topic || '')) || SHAPES[w.parts.some(p => /^(?:image|file)$/.test(p)) ? 0 : SHAPES.length - 1];
+  // the system text, the placeholder and the examples of a wish
+  const ORDER = 'Hello, my order 4711 has not arrived yet. When will it come? Regards, Maria Lopez', GERMAN = 'Guten Tag, meine Bestellung 4711 ist noch nicht angekommen. Wann kommt sie an? Viele Grüße, Maria Lopez';
   K.taskOf = w => {
-    const has = k => w.parts.includes(k); const t = TASKS[w.task] || TASKS.ask; const as = x => Object.assign({}, t, x);
-    if (has('tools') || has('agent')) { const x = K.toolOf(w); return as({ sys: x.sys, key: 'question', value: x.ask, fn: 'ask' }); }
-    if (has('json')) { const x = K.shapeOf(w); return as({ sys: x.sys, key: x.key, value: x.value, fn: 'extract' }); }
-    if (has('ground') || has('rag')) return as({ sys: 'Answer only from the context. If it holds no answer, say that you do not know.', key: 'question', value: 'How many days of annual leave do I have?', fn: 'ask' });
-    if (has('mask') && /^(?:ask|reply)$/.test(w.task) && !has('history')) return as({ sys: 'Write a short, friendly reply to the e-mail. Do not promise a date.', key: 'email', value: 'Hello, my order 4711 has not arrived yet. When will it come? Regards, Maria Lopez, maria.lopez@example.com', fn: 'write_reply' });
-    if (has('translate') && w.task === 'ask') return as({ value: 'Was ist SAP BTP?' });
-    if (has('image')) return as({ sys: 'Answer in one or two sentences.', key: '', ask: w.task === 'extract' ? 'Which texts are in the picture?' : 'What is in the picture?', fn: 'describe' });
-    if (has('file')) return as({ sys: 'Answer in one or two sentences.', key: '', ask: 'What is this document about?', fn: 'read_document' });
-    if (has('effort') && w.task === 'ask') return as({ value: 'A machine makes 12 parts in 5 minutes. How many parts does it make in 2 hours?' });
-    if (w.task === 'translate' && w.to) return as({ sys: `Translate the text into ${w.to}. Answer only with the translation.` });
-    return as({});
+    const has = k => w.parts.includes(k); const t = TASKS[w.task] || TASKS.ask; const as = x => { const y = Object.assign({}, t, x); return Object.assign(y, { more: y.more || [], chat: y.chat || [y.value, y.next || (y.more || [])[0] || 'Thank you.'] }); };
+    if (has('tools') || has('agent')) { const x = K.toolOf(w); return as({ sys: x.sys, key: 'question', value: x.ask, more: [], chat: [x.ask, 'Thank you. What did I ask first?'], fn: 'ask' }); }
+    if (has('image') || has('file')) { const x = K.shapeOf(w); return as(has('json') ? { sys: 'Take the data from the document.', key: '', ask: x.sys, fn: 'extract' } : { sys: 'Answer in one or two sentences.', key: '', ask: has('file') ? (w.task === 'summarize' ? 'Summarize this document.' : 'What is this document about?') : 'What is in the picture?', fn: has('file') ? 'read_document' : 'describe' }); }
+    if (has('json')) { const x = K.shapeOf(w); return as({ sys: x.sys, key: x.key, value: x.value, more: x.more, chat: null, fn: 'extract' }); }
+    if (has('ground') || has('rag')) return as({ sys: 'Answer only from the context. If it holds no answer, say that you do not know.', key: 'question', value: 'How many days of annual leave do I have?', more: ['Who approves my leave?'], chat: ['How many days of annual leave do I have?', 'Who approves my leave?'], fn: 'ask' });
+    if (/^(?:ask|reply)$/.test(w.task || 'ask') && (has('mask') || has('translate'))) {
+      if (has('history') && has('mask')) return as({ chat: ['My name is Maria Lopez, maria.lopez@example.com. What is SAP AI Core?', 'What is my name?'] }); if (has('history')) return as({});
+      return as({ sys: TASKS.reply.sys, key: 'email', value: `${has('translate') ? GERMAN : ORDER}${has('mask') ? ', maria.lopez@example.com' : ''}`, more: TASKS.reply.more, fn: 'write_reply' });
+    }
+    if (has('effort') && (w.task || 'ask') === 'ask') return as({ value: 'A machine makes 12 parts in 5 minutes. How many parts does it make in 2 hours?' });
+    return as(w.task === 'translate' && w.to ? { sys: `Translate the text into ${w.to}. Answer only with the translation.` } : {});
   };
 
   /* ---------- what the prompt asks for ---------- */
@@ -109,7 +111,7 @@
     const f = /\b(?:claude|anthropic|sonnet)\b/i.test(x) ? 'anthropic--claude-4.6-sonnet' : /\bhaiku\b/i.test(x) ? 'anthropic--claude-4.5-haiku' : /\bopus\b/i.test(x) ? 'anthropic--claude-4.8-opus' : /\bgemini\b/i.test(x) ? 'gemini-3.5-flash' : /\bmistral\b/i.test(x) ? 'mistralai--mistral-medium' : /\bnova\b/i.test(x) ? 'amazon--nova-lite' : '';
     return Object.assign(e, f ? { model: f } : {});
   };
-  K.modelOf = modelOf; K.langOf = t => (LANGS.find(([, re]) => re.test(t)) || [''])[0];
+  const CACHES = 'anthropic--claude-4.6-sonnet'; K.modelOf = modelOf; K.langOf = t => (LANGS.find(([, re]) => re.test(t)) || [''])[0];
   // the parts in a text. near = the text names a language or a model, then the weaker words count too
   K.partsOf = (t, near) => PARTS.filter(([, a, b]) => (a && a.test(t)) || (near && b && b.test(t))).map(x => x[0]);
   const tidy = (parts, t, lang) => {
@@ -117,8 +119,8 @@
     if (l.includes('tools') && !l.includes('agent')) { if (/\bfunction\b/i.test(t) && !/\b(?:tool|function)[- ]?(?:call(?:ing|s)?|use)\b|\btools?\b/i.test(t)) l = l.filter(x => x !== 'tools'); }
     no('ground', 'rag'); if (l.includes('rag') && !/\b(?:hana|own|vector|lang ?chain|store|database|without grounding)\b/i.test(t) && lang !== 'lc') { l = l.filter(x => x !== 'rag').concat('ground'); }
     if (l.includes('embed') && l.some(x => ['rag', 'ground'].includes(x))) l = l.filter(x => x !== 'embed'); no('embed', 'stream', 'json', 'history', 'usage', 'file', 'csv', 'async', 'params', 'tools');
-    no('agent', 'tools', 'history', 'rag'); no('image', 'file'); no('batch', 'async', 'json', 'file', 'csv'); no('models', 'deploy', 'json'); no('deploy', 'registry', 'params', 'file', 'usage', 'async');
-    if (l.includes('registry') && !/\b(?:registry|template_ref|saved|stored)\b/i.test(t)) l = l.filter(x => x !== 'registry'); no('csv', 'file', 'async', 'batch'); no('cache', 'usage'); no('retry', 'params');
+    no('agent', 'tools', 'rag', 'async', 'csv', 'usage', 'params', 'retry', 'fallback', 'image', 'file'); no('tools', 'json', 'async', 'csv', 'image', 'file'); no('image', 'file'); if (l.includes('image') || l.includes('file')) l = l.filter(x => !['history', 'async', 'csv', 'retry'].includes(x)); no('batch', 'async', 'json', 'file', 'csv'); no('models', 'deploy', 'json'); no('deploy', 'registry', 'params', 'file', 'usage', 'async');
+    if (l.includes('registry') && !/\b(?:registry|template_ref|saved|stored)\b/i.test(t)) l = l.filter(x => x !== 'registry'); no('csv', 'file', 'async', 'batch', 'history', 'stream'); no('cache', 'usage', 'stream', 'history', 'async'); no('history', 'async'); if (l.includes('json')) l = l.filter(x => l.includes('agent') || x !== 'history'); no('retry', 'params');
     if (l.includes('fallback')) l = l.filter(x => x !== 'retry'); return l;
   };
   K.tidy = tidy;
@@ -133,7 +135,7 @@
     if (loose ? !(isModel || parts.length || lang) : !(isModel || strong.length || (onText && lang && code) || (PROGRAM.test(t) && parts.some(p => /^(?:stream|agent|history|batch|effort|usage)$/.test(p)) && !lang))) return null; if (!loose && !lang && !(code && (strong.length || /\b(?:code|scripts?|programs?|snippets?|sdk|functions?|samples?|examples?|request body|payload)\b/i.test(t)))) return null;
     if (task === 'extract' && !parts.includes('json') && !parts.some(p => SINGLE.includes(p))) parts.push('json');
     const to = new RegExp(`\\b(?:to|into|in) (${LANGUAGES})\\b`, 'i').exec(t); const direct = /\bdirect(?:ly)?\b|\bwithout (?:the )?orchestration\b|\bopenai (?:sdk|client|library|package|api|python)\b|\bnative (?:client|sdk|api)\b|\bconverse\b|\bresponses api\b|\banthropic (?:sdk|client|api)\b|\bboto3\b|\bgoogle[- _]genai\b/i.test(t);
-    return Object.assign({ lang: lang || 'py', model: 'gpt-5-mini', parts, task: task === 'extract' ? 'ask' : task, func: /\b(?:functions?|methods?|helpers?|def)\b/i.test(t.replace(/\bfunction[- ]call\w*/gi, ' ')) || onText, direct, topic: t, guess: !lang }, to ? { to: cap(to[1].toLowerCase()) } : {}, /\bresponses api\b/i.test(t) ? { responses: true } : {}, /\bstreamlit\b/i.test(t) ? { ui: 'streamlit' } : {}, /\brequest body\b|\bbody of (?:the|a) request\b|\bpayload\b/i.test(t) ? { body: true } : {}, modelOf(t));
+    return Object.assign({ lang: lang || 'py', model: 'gpt-5-mini', parts, task: task === 'extract' ? 'ask' : task, func: /\b(?:functions?|methods?|helpers?|def)\b/i.test(t.replace(/\bfunction[- ]call\w*/gi, ' ')) || onText, direct, topic: t, guess: !lang }, to ? { to: cap(to[1].toLowerCase()) } : {}, /\bresponses api\b/i.test(t) ? { responses: true } : {}, /\bstreamlit\b/i.test(t) ? { ui: 'streamlit' } : {}, /\brequest body\b|\bbody of (?:the|a) request\b|\bpayload\b/i.test(t) ? { body: true } : {}, parts.includes('cache') ? { model: CACHES } : {}, modelOf(t));
   };
 
   /* ---------- the answer ---------- */
@@ -177,7 +179,7 @@
   };
   // the sentence above the code: "A Python function that summarizes a text, with gpt-5-mini:"
   K.lead = (w, what) => {
-    const t = TASKS[w.task] || TASKS.ask; const l = w.parts.filter(p => WORD[p]).map(p => WORD[p]); const m = `\`${w.model}\``;
+    const t = TASKS[w.task] || TASKS.ask; const l = w.parts.filter(p => WORD[p] && !(what && /^(?:json|image|file)$/.test(p) && /^Data from/.test(what))).map(p => WORD[p]); const m = `\`${w.model}\``;
     const base = what || (w.task !== 'ask' ? `${w.func ? 'A function' : 'A program'} that ${t.does}` : `A call of ${m}`); return `${base} in ${NAMES[w.lang]}${w.task !== 'ask' && !what ? `, with ${m}` : ''}${l.length ? `, ${and(l)}` : ''}${w.direct ? ', without the orchestration service' : ''}:`;
   };
 
