@@ -68,7 +68,9 @@
   function fromReference(ref, q, seed) {
     const r = rng(seed); const ss = sentences(ref); const keep = ss.filter((s, i) => (!i && ss.length < 3) || r() < q + .08); const list = keep.length ? keep : ss.slice(0, 1);
     let t = list.join(' '); if (r() > q + .1) t = t.replace(/^(\p{Lu}\p{L}+)\b.*$/u, (m, w) => `${w} depends on the individual case. ${sentences(m).slice(1).join(' ')}`).trim();
-    const lead = LEAD[Math.floor(r() * LEAD.length)]; t = lead ? lead + (/:\s$/.test(lead) ? t : t.charAt(0).toLowerCase() + t.slice(1)) : t;
+    // only a small word loses its capital letter behind "In general, "; a name such as Paris keeps it behind a colon
+    const small = /^(?:The|An?|It|Its|This|These|Those|That|There|You|Your|We|They|He|She|If|When|While|After|Before|During|Because|Since|In|On|At|For|To|With|Without|By|From|As|Some|Many|Most|All|Each|Every|No|Several|Usually|Often)\b/.test(t);
+    let lead = LEAD[Math.floor(r() * LEAD.length)]; if (lead === 'In general, ' && !small) lead = 'In short: '; t = lead === 'In general, ' ? lead + t.charAt(0).toLowerCase() + t.slice(1) : lead + t;
     return r() < .5 ? `${t} Ask a specialist if you are not sure.` : t;
   }
   // seconds until the answer: a base time per size of model plus the time to write the tokens, reasoning tokens included

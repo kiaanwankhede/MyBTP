@@ -355,7 +355,7 @@
   };
   const fine = (p, x, rest) => {
     const ok = x.v && x.v.ok, fn = !x.r.out && !ok && p.rd.C.fns[0], a = fn && argsFor(fn, p), call = a && !a.error && !a.made ? result(p, fn, a.args) : '', more = rest ? [] : F.programRisks(p, 2).map(y => y.t);
-    return `It runs without an error${x.r.out ? (x.r.made ? `. ${prints(x.r)}` : ` and prints:\n\n${printed(x.r.out)}`) : '.'}${ok ? `\n\nI also tried ${tick(x.v.fn)} with values whose result is known, and all were right.` : call && !/ object at 0x|<function|`None`/.test(call) ? `\n\nFor example ${call}` : ''}${rest ? `\n\n${rest}` : ''}${more.length ? `\n\n${more.length > 1 ? `Two things can go wrong later:\n\n${listed(more)}` : `One thing can go wrong later. ${more[0]}`}` : ''}${ok ? '' : '\n\nIf you expected something else, tell me the input and the result that you want.'}`;
+    return `It runs without an error${x.r.out ? (x.r.made ? `. ${prints(x.r)}` : ` and prints:\n\n${printed(x.r.out)}`) : '.'}${ok ? `\n\nI also tried ${tick(x.v.fn)} with values whose result is known, and all were right. So I found no mistake.` : call && !/ object at 0x|<function|`None`/.test(call) ? `\n\nFor example ${call}` : ''}${rest ? `\n\n${rest}` : ''}${more.length ? `\n\n${more.length > 1 ? `Two things can go wrong later:\n\n${listed(more)}` : `One thing can go wrong later. ${more[0]}`}` : ''}\n\nIf you expected something else, tell me the input and the result that you want.`;
   };
 
   /* ---------- first question with a program in it ---------- */
