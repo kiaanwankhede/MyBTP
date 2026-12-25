@@ -204,8 +204,13 @@
   const at = m => (m[1] in PLACE ? PLACE[m[1]] : m[1] - 1);
   // "The second one" after such points means the point, never the entries of a list in the program
   F.picksPoint = (raw, hist) => { const m = PICK.exec(norm(raw)), l = hist || []; if (!m || !m[1] || !l.length) return false; const last = textOf(l[l.length - 1]); return pointsOf(last).length > 1 || /^\*\*What is different\*\*$/m.test(last); };
+  // "Yes", "Do it" after an answer that offers something: Say "Add a check for it", and I write it into the program.
+  const AGREE = /^(?:(?:ok|okay|yes|yep|sure|please|and|so|then|now|good|great|perfect|cool|nice|sounds good|good idea|of course|i agree) )*(?:yes|yep|sure|gladly|of course|do (?:it|that|this|so)|please do(?: (?:it|that|so))?|go ahead|go for it|make it so|let us do (?:it|that)|lets do (?:it|that)|(?:add|write|show|apply|include) (?:it|that|this)(?: (?:in|into) (?:it|the program))?|i want that|i would like that)(?: please| now| for me)*$/;
+  const REVIEWED = /\*\*What (?:I would change|is good already|only you can decide)\*\*|^This can go wrong:|What could still come:/m;
+  const offered = (said, text) => { if (!AGREE.test(said) || REVIEWED.test(text) || /\?\s*$/.test(text)) return ''; const l = [...text.matchAll(/(?:^|[.!?:)]\s+|\n)Say "([^"\n]{3,90})"/g)]; return l.length ? l[0][1] : ''; };
+
   F.pickedFrom = (answer, raw) => {
-    const said = norm(raw), m = PICK.exec(said), text = String(answer || ''), points = pointsOf(text);
+    const said = norm(raw), m = PICK.exec(said), text = String(answer || ''), points = pointsOf(text), wish = offered(said, text); if (wish) return wish;
     if (points.length > 1) { const x = m ? m[1] && points.slice(at(m))[0] : points.find(y => norm(y.name) === said); if (x) return x.wish; }
     if (!m) return '';
     // a list of questions, or numbered steps that each end with the question to ask: 1. **Run it**: "How do I run it?"

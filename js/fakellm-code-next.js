@@ -351,7 +351,7 @@
   // questions that are about something else than a run of the program
   const NOTRUN = /\b(?:service|server|deploy|install|packages?|cost|tokens?|password|key|line \d|safe|secure|faster|slow|test|translate|rewrite)\b/;
   const answer = (raw, p) => {
-    if (p.rd === undefined) p.rd = read(p.code, p.lang); if (!p.rd) return ''; const q0 = clean(raw); const q = q0.toLowerCase().replace(/[`"]/g, ''); if (!q || q0.length > 200 || /\n/.test(q0)) return ''; let t = ''; p.said = String(raw || ''); if (F.programValues && (t = F.programValues(q0, p))) return t;
+    if (p.rd === undefined) p.rd = read(p.code, p.lang); if (!p.rd) return ''; const q0 = clean(raw); const q = q0.toLowerCase().replace(/[`"]/g, ''); if (!q || q0.length > 200 || /\n/.test(q0)) return ''; let t = ''; p.said = String(raw || ''); if (F.unknownEntry && (t = F.unknownEntry(q0, p))) return t; if (F.programValues && (t = F.programValues(q0, p))) return t;
     if (p.lang === 'python' && F.programOut && !NOTRUN.test(q) && (t = F.programOut.later(q0, p))) return t; if (F.programChange && (t = F.programChange(q0, p))) return t; for (const [re, fn] of RULES) if ((typeof re === 'function' ? re(q) : re.test(q)) && (t = fn(q, p, q0))) return t;
     return whatIf(q, p) || placeAnswer(q, p) || inOtherWords(q, p) || aboutName(q0, p) || (F.wishMisfit ? F.wishMisfit(q0, p) : '');
   };
