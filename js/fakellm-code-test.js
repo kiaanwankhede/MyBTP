@@ -14,7 +14,13 @@
   const indent = (lines, pad = '    ') => lines.join('\n').split('\n').map(l => (l ? pad + l : l)).join('\n');
   const kindOfValue = v => (/^\[/.test(v) ? 'list' : /^\{/.test(v) ? 'dict' : /^["']/.test(v) ? 'str' : /^-?\d/.test(v) ? 'num' : '');
   // 'Asha' of Python's own output as "Asha"
-  const quoted = v => v.replace(/'((?:[^'"\\])*)'/g, '"$1"');
+  // defaultdict, Counter and OrderedDict are equal to a normal dictionary with the same content, so the test shows the simple form
+  const simple = v => {
+    for (let m; (m = /\b(?:defaultdict\((?:<class ["'][\w.]+["']>|None|<function[^>]*>)(?:, (?=\{))?|(?:Counter|OrderedDict)\()/.exec(v));) {
+      const from = m.index + m[0].length, to = F.codeKit.close(v, m.index + m[0].indexOf('(')); if (to < 0) return v; v = v.slice(0, m.index) + (v.slice(from, to).trim() || '{}') + v.slice(to + 1);
+    } return v;
+  };
+  const quoted = v => simple(v).replace(/'((?:[^'"\\])*)'/g, '"$1"');
   const EMPTY = { '[]': 'an_empty_list', '""': 'an_empty_text', '{}': 'an_empty_dictionary' };
   const NAMES = { ...EMPTY, 0: '0', '-1': 'a_negative_number' };
   const neutral = v => /^(?:\[\]|\{\}|''|""|0|0\.0|None|False|set\(\)|\(\))$/.test(v);
@@ -97,6 +103,7 @@
     if (c.value === 'True') return `assert ${call}`;
     if (c.value === 'False') return `assert not ${call}`;
     if (c.value === 'None') return `assert ${call} is None`;
+    if (/^deque\(\[/.test(c.value)) return `assert list(${call}) == ${quoted(c.value.replace(/^deque\(([\s\S]*?)(?:, maxlen=\d+)?\)$/, '$1'))}`;
     if (LONG.test(c.value)) return /^-?[\d.]+$/.test(c.value) ? `assert ${call} == pytest.approx(${near(c.value)}, abs=0.001)` : '';
     return `assert ${call} == ${quoted(c.value)}`;
   };
@@ -529,9 +536,9 @@ class BaseModel:
     const keys = w.flask ? uniq([...body.matchAll(/(?:request\.(?:json|get_json\([^)]*\))|\b(?:data|body|payload))(?:\[|\.get\()\s*["'](\w+)["']/g)].map(m => m[1])).map(n => ({ n, type: '' })) : fields; const value = x => sample(x.n, x.type, false), json = keys.length ? `{${keys.map(x => `"${x.n}": ${value(x)}`).join(', ')}}` : '';
     const args = params.map(x => (x === byBody ? `${x.type}(${fields.map(y => `${y.n}=${value(y)}`).join(', ')})` : value(x))); const head = [`request = MagicMock()\nrequest.json = ${json || '{}'}\nrequest.get_json.return_value = ${json || '{}'}\ndef jsonify(*a, **k):\n    return a[0] if a else k`, DATA('HTTPException'), 'class StreamingResponse:\n    def __init__(self, content, media_type=""):\n        self.text = "".join(content)', 'def JSONResponse(content=None, status_code=200):\n    return content'].join('\n');
     const code = `${head}\n${trialCode(r.fn, p, S)}`, call = `${r.fn}(${args.join(', ')})`; const v = valueIn(code, S.sets, stream ? `${call}.text` : call); if (!v || v.error || /Magic|object at/.test(v.value)) return ''; const tuple = /^\((\{[\s\S]*\}), (\d{3})\)$/.exec(v.value), out = tuple ? tuple[1] : v.value, status = tuple ? tuple[2] : '200';
-    const at = X.pathOf(r.path), query = w.fast ? params.filter(x => x !== byBody && !new RegExp(`\\{${x.n}\\b`).test(r.path)) : []; const url = `"${at}"${query.length ? `, params={${query.map(x => `"${x.n}": ${value(x)}`).join(', ')}}` : ''}${json && r.me !== 'GET' ? `, json=${json}` : ''}`; const client = w.fast ? 'client' : `${r.app || 'app'}.test_client()`;
+    const at = X.pathOf(r.path), query = w.fast ? params.filter(x => x !== byBody && !new RegExp(`\\{${x.n}\\b`).test(r.path)) : []; const url = `"${at}"${query.length ? `, params={${query.map(x => `"${x.n}": ${value(x)}`).join(', ')}}` : ''}${json && r.me !== 'GET' ? `, json=${json}` : ''}`; const web = S.names.includes('client') ? 'web' : 'client', client = w.fast ? web : `${r.app || 'app'}.test_client()`;
     const lines = [...S.sets, `response = ${client}.${r.me.toLowerCase()}(${url})`, `assert response.status_code == ${status}`, stream ? `assert response.text == ${JSON.stringify(F.pyRun(`print(${v.value}, end="")`).out)}` : `assert response.${w.fast ? 'json()' : 'get_json()'} == ${quoted(out)}`]; const mocks = [/\bMagicMock\(/.test(lines.join()) && 'MagicMock', 'patch'].filter(Boolean).join(', ');
-    const text = `from unittest.mock import ${mocks}\n\n${w.fast ? 'from fastapi.testclient import TestClient\n\n' : ''}from main import ${r.app || 'app'}\n${w.fast ? `\nclient = TestClient(${r.app || 'app'})\n` : ''}\n\n${patchText(S)}\ndef test_${r.fn}(${argsOf(S)}):\n${indent(lines.map(broken))}`;
+    const text = `from unittest.mock import ${mocks}\n\n${w.fast ? 'from fastapi.testclient import TestClient\n\n' : ''}from main import ${r.app || 'app'}\n${w.fast ? `\n${web} = TestClient(${r.app || 'app'})\n` : ''}\n\n${patchText(S)}\ndef test_${r.fn}(${argsOf(S)}):\n${indent(lines.map(broken))}`;
     return answer('python', text, [`${tick(w.fast ? 'TestClient' : 'test_client()')} calls the service directly, no server has to run. ${standNote(S)}`, createNote(S), needsKey(p), w.fast ? PYTEST.replace('(`pip install pytest`)', '(`pip install pytest httpx`)') : PYTEST]);
   };
 
@@ -635,8 +642,9 @@ class BaseModel:
     if (p.rd.C.routes.length) return service(p); if (fns.length || p.rd.C.cls.length) return any(again) || vectors(p) || any(tokens) || plain(p) || fns.filter(f => f !== 'main').map(f => outside(f, p)).find(Boolean) || classTest(p) || page(p);
     return bindings(p) || page(p) || scriptTest(p) || madeInto(p);
   };
+  const repairFirst = p => { const r = O.play(p); return known(r) && r.error && (!/^NameError/.test(r.error) || O.reason(r, p).code) ? `A test would fail at once, because the program itself stops with an error. So repair that first.\n\n${O.broken(p, r)}\n\nThen say "Write a test for it" again.` : ''; };
   F.programTest = p => {
-    if (!p.rd || p.lang !== 'python') return ''; const g = guarded(p), t = g ? testFor(g) : ''; if (!t.startsWith('Here is a test:')) return testFor(p);
+    if (!p.rd || p.lang !== 'python') return ''; const g = guarded(p), t = g ? testFor(g) : ''; if (!t.startsWith('Here is a test:')) return testFor(p) || repairFirst(p);
     return t.replace('Here is a test:', () => `Here is a test. The last lines of the program would run each time the test imports it, so they go below ${tick('if __name__ == "__main__":')} first. Save this as ${tick('main.py')}:\n\n${fence('python', g.code)}\n\nThe test:`);
   };
   F.testKit = { MOCK, answer, indent, quoted, partsOf, alone, results, passes, valueIn, standIns, trialCode, patchText, runsOnImport };

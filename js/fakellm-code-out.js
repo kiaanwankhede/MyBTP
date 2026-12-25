@@ -16,7 +16,13 @@
 
   /* ---------- running with sample files and sample input ---------- */
   // errors that made-up lines can cause: they say nothing about the program itself
-  const BYDATA = /^(?:KeyError|IndexError|ValueError|TypeError|ZeroDivisionError|StopIteration|JSONDecodeError|AssertionError|OverflowError|AttributeError: '(?:dict|list|str|int|float|bool|NoneType)' object)\b(?!.*(?:closed file|write\(\) argument))/;
+  const BYDATA = /^(?:KeyError|IndexError|ValueError|TypeError|ZeroDivisionError|StopIteration|JSONDecodeError|AssertionError|OverflowError|AttributeError: '(?:dict|list|str|int|float|bool|NoneType)' object)\b/;
+  // … and errors that no line of a file can cause: values of a csv or text file are always text, a dictionary never has a field with a point
+  const byData = (e, code) => {
+    if (!BYDATA.test(e) || /closed file|\bmust be str\b|exactly one of create|_io\.TextIOWrapper|_csv\.|DictReader|not in fieldnames/.test(e) || (/^KeyError: -?\d+$/.test(e) && /DictReader\(/.test(code))) return false;
+    const field = /^AttributeError: '(?:dict|list)' object has no attribute '(\w+)'/.exec(e); if (field) return /^(?:append|extend|insert|pop|remove|sort|get|keys|values|items|update|split|strip|lower|upper)$/.test(field[1]);
+    return !/^(?:TypeError|AttributeError)/.test(e) || /\bjson\.loads?\(/.test(code);
+  };
   // like F.pyRun, but a file that the program wants to read is made up. r.made = { name: text }
   const argsOf = code => {
     const at = [...code.matchAll(/\bsys\.argv\[(\d)\]/g)].map(m => Number(m[1])).filter(n => n > 0); if (!at.length) return null;
@@ -31,8 +37,8 @@
       const text = F.sampleFile(r.file, p); if (!text) return first; made[r.file] = text;
       [opt.trace, opt.states].forEach(l => { if (l) l.length = 0; }); r = F.pyRun(code, { ...opt, files: { ...made }, guess: true });
     }
-    const silent = !r.out && !r.files && !(r.calls || []).length && !r.ended && /\bprint\(/.test(code);
-    return r.ask === undefined && (!known(r) || BYDATA.test(r.error || '') || silent) ? first : { ...r, made, args };
+    const silent = !r.error && !r.out && !r.files && !(r.calls || []).length && !r.ended && /\bprint\(/.test(code);
+    return r.ask === undefined && (!known(r) || byData(r.error || '', code) || silent) ? first : { ...r, made, args };
   };
   // "with this `sales.csv`, for example: …". these = the file has just been named
   const madeText = (r, these) => {
@@ -76,7 +82,7 @@
       if (new RegExp(`\\b(?:if|and|or|not)\\s+(?:not\\s+)?${here}\\s*(?::|\\]|\\)|$|and\\b|or\\b)`, 'm').test(body)) return ['True', 'False', 'True'];
       if (new RegExp(`\\bint\\(\\s*${here}`).test(body)) return /salary|price|amount|total|value/i.test(f) ? ['100', '50', '70'] : ['3', '2', '4'];
       if (new RegExp(`\\bfloat\\(\\s*${here}`).test(body)) return /rate|percent|score|grade/i.test(f) ? ['1.5', '2.0', '3.5'] : ['100', '50', '70'];
-      if (/^(?:id|nr|no|number)$|_id$/i.test(f)) return ['1', '2', '3']; const w = /^(?:product_?)?name$/i.test(f) && THINGS.test(body) ? 'product' : Object.keys(WORDS).find(k => f.toLowerCase().includes(k)); if (w) return WORDS[w].map(x => `"${x}"`);
+      if (/^(?:id|nr|no|number)$|_id$/i.test(f)) return ['1', '2', '3']; if (/^age$|_age$/i.test(f)) return ['30', '25', '41']; const w = /^(?:product_?)?name$/i.test(f) && THINGS.test(body) ? 'product' : Object.keys(WORDS).find(k => f.toLowerCase().includes(k)); if (w) return WORDS[w].map(x => `"${x}"`);
       return /price|amount|total|value|salary|cost|revenue|net|gross|sum/i.test(f) ? ['100', '50', '70'] : /qty|quantity|count|stock|days|hours|age|score|points|rating|pieces/i.test(f) ? ['3', '2', '4'] : ['"A"', '"B"', '"C"'];
     };
     const cols = fields.map(column); return `[${[0, 1, 2].map(i => `{${fields.map((f, j) => `"${f}": ${cols[j][i]}`).join(', ')}}`).join(', ')}]`;
@@ -114,7 +120,7 @@
     (p, r) => {
       const [name, text] = Object.entries(r.files || {}).find(([, t]) => t.length > 3 && !t.includes('\n')) || []; if (!name) return ''; const { rows } = p.rd, i = rows.findIndex(x => /^for\b/.test(x.t)), w = i < 0 ? null : rows.slice(i + 1).find(x => x.deep > rows[i].deep && /^\w+\.write\(.+\)$/.test(x.t)); if (!w) return '';
       const was = /^(\w+)\.write\((.+)\)$/.exec(w.t), arg = was[2], next = /^f?(["'])[\s\S]*\1$/.test(arg) ? `${arg.slice(0, -1)}\\n${arg.slice(-1)}` : `${arg} + "\\n"`;
-      return { t: `${tick('write')} adds no line break, so everything stands in one line of ${tick(name)}: ${show(text)}. Write ${tick(`${was[1]}.write(${next})`)}.`, code: change(p, w.a, t => t.replace(w.t, () => `${was[1]}.write(${next})`)) };
+      return { odd: true, t: `${tick('write')} adds no line break, so everything stands in one line of ${tick(name)}: ${show(text)}. Write ${tick(`${was[1]}.write(${next})`)}.`, code: change(p, w.a, t => t.replace(w.t, () => `${was[1]}.write(${next})`)) };
     },
     (p, r, bare) => {
       const m = /^def\s+(\w+)\((?:[^)]*,\s*)?(\w+)((?:\s*:[^=,)]+)?)\s*=\s*(\[\s*\]|\{\s*\}|list\(\)|dict\(\))/m.exec(p.code); if (!m || !CHANGES(m[2]).test(bodyOf(m[1], p)) || (bare.match(new RegExp(`\\b${m[1]}\\(`, 'g')) || []).length < 3) return '';
@@ -141,7 +147,7 @@
     (p, r, bare) => (/\bis\s+(?!None|not None)\w/.test(bare) ? '`is` asks whether both names stand for the same object. `==` compares the values.' : ''),
   ];
   const noTexts = c => c.replace(/#.*$/gm, '').replace(/(["'])(?:\\.|(?!\1)[^\\\n])*\1/g, '""');
-  const found = (p, r) => { const bare = noTexts(p.code); return NOTES.map(f => { try { const x = f(p, r, bare); return typeof x === 'string' ? x && { t: x } : x; } catch (e) { return ''; } }).filter(Boolean).slice(0, 3); };
+  const found = (p, r, q = '') => { const bare = noTexts(p.code); return NOTES.map(f => { try { const x = f(p, r, bare, q); return typeof x === 'string' ? x && { t: x } : x; } catch (e) { return ''; } }).filter(Boolean).slice(0, 3); };
   const surprises = (p, r) => found(p, r).map(x => x.t);
   const listed = l => (l.length > 1 ? l.map(x => `- ${x}`).join('\n') : l[0] || '');
 
@@ -198,7 +204,8 @@
   // the missing end of a function that calls itself with n - 1
   const lastCase = (f, b, p) => { const x = f && paramsOf(f, p)[0]; const h = f && insideOf(f, p); if (!x || !h || !new RegExp(`\\b${f}\\(\\s*${x.n}\\s*-\\s*1\\b`).test(b)) return ''; const L = p.code.split('\n'), pad = /^\s*/.exec(L[h.body[0].a - 1])[0]; const back = /return\s.*\*/.test(b) ? [`${x.n} <= 1`, 'return 1'] : /return\s.*\+/.test(b) ? [`${x.n} <= 0`, 'return 0'] : [`${x.n} < 0`, 'return']; L.splice(h.body[0].a - 1, 0, `${pad}if ${back[0]}:`, `${pad}${pad}${back[1]}`); return L.join('\n'); };
   const reason = (r, p) => {
-    const c = { p, r, line: r.line, text: lineOf(p, r.line) }; const row = WHY.find(([re]) => re.test(r.error)); if (!row) return { why: '' }; let x; try { x = row[1](row[0].exec(r.error), c); } catch (e) { return { why: '' }; }
+    const c = { p, r, line: r.line, text: lineOf(p, r.line) }; let x = null;
+    for (const [re, tell] of WHY) { const m = re.exec(r.error); if (!m) continue; try { x = tell(m, c); } catch (e) { x = null; } if (x && x.why) break; } if (!x) return { why: '' };
     if ((!x.code || x.code === p.code) && /^(?:TypeError|AttributeError)/.test(r.error) && /NoneType/.test(r.error)) x = { ...x, ...noneFix(c) };
     if (x.code && x.code !== p.code) { const again = play(programOf(x.code)); if (known(again) && (!again.error || again.line > r.line)) return { ...x, after: again }; } return { ...x, code: '' };
   };
@@ -251,7 +258,7 @@
 
   const broken = (p, r) => {
     const x = reason(r, p); const lead = `Line ${r.line} stops with an error: ${tick(r.error)}.`; const early = r.out.split('\n'); const before = !r.out || (r.inputs || []).length ? '' : `\n\nBefore that it prints:\n\n${/^RecursionError/.test(r.error) && early.length > 8 ? fence('text', [...early.slice(0, 6), '...'].join('\n')) : printed(r.out)}`; const L = p.code.split('\n').length;
-    return `${lead}\n\n${fence('python', lineOf(p, r.line))}${x.why ? `\n\n${x.why}` : ''}${x.code ? `\n\n${L < 40 ? `**Corrected**\n\n${fence('python', x.code)}\n\n` : `Change it to:\n\n${fence('python', lineOf({ code: x.code }, r.line))}\n\n`}${known(x.after) && x.after.out && !x.after.error ? `Now it prints:\n\n${printed(x.after.out)}` : ''}` : before}${x.tip ? `\n\n${x.tip}` : ''}`.replace(/\n{3,}/g, '\n\n').trim();
+    return `${lead}\n\n${fence('python', lineOf(p, r.line))}${x.why ? `\n\n${x.why}` : ''}${x.code ? `\n\n${L < 40 ? `**Corrected**\n\n${fence('python', x.code)}\n\n` : `Change it to:\n\n${fence('python', lineOf({ code: x.code }, r.line))}\n\n`}${nowIt(x.after, { files: r.files })}` : before}${x.tip ? `\n\n${x.tip}` : ''}`.replace(/\n{3,}/g, '\n\n').trim();
   };
 
   // no output, although the program has a print: the condition above it is false
@@ -269,7 +276,7 @@
 
   // "What does it print?"
   const output = (p, how = '') => {
-    const r = play(p); if (!r) return ''; if (r.long && r.unknown !== undefined) { const t = never(p, r.line); return t; } if (!known(r)) return ''; if (r.error) return broken(p, r); if (!r.out && !r.files) return nothing(p); const w = /\b(?:why|explain|how|trace|step|walk|understand)\b/.test(how); const n = surprises(p, r); const t = /\b(?:trace|step|round|walk|dry run|table)\b/.test(how) ? table(p) : ''; const names = Object.keys(r.made || {}).map(tick); if (!r.out) return `It prints nothing. ${names.length ? `${cap(madeText(r))}\n\n${wrote(r).replace(/^It/, 'it')}` : wrote(r)}`;
+    const r = play(p); if (!r) return ''; if (r.long && r.unknown !== undefined) { const t = never(p, r.line); return t; } if (!known(r)) return ''; if (r.error) return broken(p, r); const o = /\bwhy\b/.test(how) && odd(p, r, how); if (o) return o; if (!r.out && !r.files) return nothing(p); const w = /\b(?:why|explain|how|trace|step|walk|understand)\b/.test(how); const n = surprises(p, r); const t = /\b(?:trace|step|round|walk|dry run|table)\b/.test(how) ? table(p) : ''; const names = Object.keys(r.made || {}).map(tick); if (!r.out) return `It prints nothing. ${names.length ? `${cap(madeText(r))}\n\n${wrote(r).replace(/^It/, 'it')}` : wrote(r)}`;
     const asks = r.args ? `${cap(madeText(r))}${names.length ? '\n\n' : ' '}it prints:` : names.length ? `That depends on the file${names.length > 1 ? 's' : ''} ${and(names)}. ${cap(madeText(r, true))}\n\nit prints:` : r.notes.includes('random') ? 'It prints, for example:' : r.notes.includes('now') ? 'With the date and time of now it prints:' : r.inputs.length ? `It asks for ${r.inputs.length > 1 ? `${r.inputs.length} values` : 'a value'} first. With ${and(r.inputs.map(x => tick(x)))} it prints:` : 'It prints:';
     return `${asks}\n\n${printed(r.out)}${r.files ? `\n\n${wrote(r)}` : ''}${t ? `\n\n**The values after each round**\n\n${t}` : ''}${n.length ? `\n\n${listed(n)}` : ''}${r.notes.includes('set') ? '\n\nA set has no fixed order, so the order can differ from run to run.' : r.notes.includes('address') ? '\n\nThe number behind `0x` is the place in the memory. It differs from run to run.' : r.notes.includes('random') && !/\bseed\(/.test(p.code) ? '\n\nThe program uses random numbers, so each run gives other ones.' : ''}${w && !t && n.every(x => /^`(?:range|end=)/.test(x)) ? `\n\n${why(p)}` : ''}`.trim();
   };
@@ -325,8 +332,18 @@
   const fixFor = (p, clause) => { const x = whatIf(`what happens if ${clause}`, p, true); if (!x || !x.code) return ''; const r = play(programOf(x.code)); return `Here is the program with a way out for this case:\n\n${fence('python', x.code)}\n\n${x.call ? `${tick(x.call)} now returns ${tick(x.value)}.` : known(r) && r.out ? `Now it prints:\n\n${printed(r.out)}` : ''}`.trim(); };
 
   // "What is wrong with this code?"
+  // the result of a repaired program: what it prints now, or what the file holds
+  const nowIt = (a, was = {}) => {
+    if (!a || !known(a) || a.error) return ''; if (a.out && a.out !== was.out) return a.made ? prints(a, 'Now it prints:') : `Now it prints:\n\n${printed(a.out)}`;
+    const [n, t] = Object.entries(a.files || {})[0] || []; return t && JSON.stringify(a.files) !== JSON.stringify(was.files || {}) ? `Now ${tick(n)} holds:\n\n${printed(t.replace(/\r\n/g, '\n'))}` : '';
+  };
+  // programs that run, but do something else than one thinks: the reasons, then the program with all of them repaired
+  const odd = (p, r, q) => {
+    const l = []; let now = p; for (let i = 0; i < 3; i++) { const x = found(now, i ? play(now) || {} : r, q).find(y => y.odd && !l.includes(y.t)); if (!x) break; l.push(x.t); if (!x.code || x.code === now.code) break; now = programOf(x.code); }
+    if (!l.length) return ''; const good = now.code !== p.code; return `${/\bwhy\b/.test(q) || !known(r) ? '' : `It runs without an error, but ${l.length > 1 ? 'some things go' : 'one thing goes'} wrong.\n\n`}${listed(l)}${good ? `\n\n**Corrected**\n\n${fence('python', now.code)}\n\n${nowIt(play(now), r)}` : ''}`.trim();
+  };
   const mistakes = (p, q = '', want = null) => {
-    const r = play(p); if (!r) return ''; if (r.long && r.unknown !== undefined) return never(p, r.line); if (!known(r)) return ''; if (r.error) return broken(p, r); const v = wrongValue(p);
+    const r = play(p); if (!r) return ''; if (r.long && r.unknown !== undefined) return never(p, r.line); const o = !(known(r) && r.error) && !want && odd(p, r, q); if (o) return o; if (!known(r)) return ''; if (r.error) return broken(p, r); const v = wrongValue(p);
     if (v && v.bad) return `It runs, but the result is wrong: ${tick(v.bad.call)} gives ${show(v.bad.got)}, and it should be ${show(v.bad.want)}.${v.fix ? shown(notEmpty(v.fix)) : ''}`;
     if (want && r.out) { if (want.ok(r.out)) return `It already does what you want. It prints:\n\n${printed(r.out)}`; const x = smallChange(p, p.rd.rows, code => { const t = run(code, { steps: 20000, inputs: [...r.inputs] }); return known(t) && !t.error && want.ok(t.out); }, ''); return `It runs, but it prints something else than ${want.text}:\n\n${printed(r.out)}${x ? shown(x) : '\n\nI found no single small change that repairs it. Print the values in the loop, then you see in which round they go wrong.'}`; }
     if (/\bnothing\b|\bno output\b/.test(q) && !r.out) return nothing(p); const n = found(p, r).filter(x => /made only once|makes no copy|looks at|gives back `None`|is `None`|of its own|adds no line break/.test(x.t)); if (!n.length) return { r, v }; const x = n.find(y => y.code && y.code !== p.code); const again = x && play(programOf(x.code)); const text = x => JSON.stringify(x.files || {}), better = again && known(again) && !again.error && (again.out !== r.out || text(again) !== text(r));
@@ -379,5 +396,5 @@
   const withOutput = (t, raw) => { const s = splitFirst(raw); const p = s && programOf(s.code); if (!p || !p.rd) return t; const r = play(p); if (!known(r) || r.error || !r.out || r.inputs.length || r.notes.includes('now')) return t; return `${t}\n\n**What it prints${r.notes.includes('random') ? ', for example' : ''}**\n\n${r.made ? prints(r) : printed(r.out)}`; };
   const first = F.codeFirst; F.codeFirst = raw => { const t = F.codeOutput(raw); if (t) return t; const a = first(raw); return a && /^\*\*In short:\*\*/.test(a) ? withOutput(a, raw) : a; };
 
-  F.programOut = { answer, later, whatIf, play, stepTable, because, output, result, mistakes, fine, argsFor, guess, table, reason, broken, known, programOf, printed, prints, show, bodyOf, rowsFor, close, same, examples, run, ran, wrote, IF };
+  F.programOut = { answer, later, whatIf, play, stepTable, because, output, result, mistakes, fine, argsFor, guess, table, reason, broken, known, programOf, printed, prints, show, bodyOf, rowsFor, close, same, examples, run, ran, wrote, IF, WHY, NOTES, change };
 })();

@@ -93,7 +93,9 @@
     if (key in VALUES) return VALUES[key]; const v = parsed(sample(key, '', false)), fits = /^-?\d/.test(what) ? 'number' : /^["']/.test(what) ? 'string' : ''; if (!fits || typeof v === fits) return v; return fits === 'number' ? 3 : 'example';
   };
   const STEP = '\\[(?:\\d+|["\']\\w+["\'])\\]|\\.get\\(\\s*["\']\\w+["\'][^()]*\\)';
-  const jsonFile = (body, p) => {
+  const jsonFile = (body0, p) => {
+    // person.name is a mistake for person["name"], and it shows which fields the file has
+    const body = body0.replace(/(?<![\w."'])(\w+)\.(\w+)\b(?!\()/g, (all, v, k) => (new RegExp(`\\bfor\\s+${v}\\s+in\\b|^${v}\\s*=\\s*json\\.loads?\\(`, 'm').test(body0) && !/^(?:json|csv|os|sys)$/.test(v) ? `${v}["${k}"]` : all));
     // the variable with the data: data = json.load(f), also through a function of the program: data = load("scores.json")
     const makers = p.rd.C.fns.filter(f => { const b = O.bodyOf(f, p), x = (/^(\w+)\s*=\s*json\.loads?\(/m.exec(b) || [])[1]; return /\breturn\s+json\.loads?\(/.test(b) || (x && new RegExp(`\\breturn\\s+${x}\\b`).test(b)); });
     const vars = uniq([...body.matchAll(new RegExp(`^(\\w+)\\s*=\\s*(?:json\\.loads?${makers.map(f => `|${esc(f)}`).join('')})\\(`, 'gm'))].map(m => m[1])), defaults = {};
@@ -140,9 +142,13 @@
       if (rows) return lines(note) + table(rows, sep, skips && /[,;\t|]/.test(sep)); return lines([['name', 'Asha'], ['city', 'Pune'], ['days', '30']].map(x => x.join(sep)));
     }
     const wanted = uniq([...body.matchAll(/(["'])([^"'\\]{1,30})\1\s+(?:not\s+)?in\s+\w+|\.(?:startswith|endswith|count|find|index)\(\s*(["'])([^"'\\]{1,30})\3|\]\s*==\s*(["'])([^"'\\]{1,30})\5/g)].map(m => m[2] || m[4] || m[6])).slice(0, 2);
-    if (wanted.length) { const more = w => (/^\w+$/.test(w) && w === w.toUpperCase() ? [`${w} Timeout`, `${w} Login failed`] : /^\W+$/.test(w) ? [`${w} a note`] : [`${w} one`, `two ${w}`]); const l = wanted.flatMap(more); l.splice(1, 0, 'INFO started'); return lines(l); }
+    const whole = [...body.matchAll(/^(\w+)\s*=\s*(?:\w+\.readlines\(\)|\w+\.read\(\)\.split(?:lines\(\)|\(["']\\n["']\))|list\(\w+\)|\[\w+\.r?strip\(\)\s+for\s+\w+\s+in\s+\w+\])$/gm)].map(m => m[1]).filter(v => new RegExp(`["']\\s+(?:not\\s+)?in\\s+${v}\\b|\\b${v}\\.(?:index|count|remove)\\(["']`).test(body)), lineIs = /^for\s+(\w+)\s+in\s+[\s\S]*\b\1(?:\.\w+\(\))*\s*[!=]=\s*["']/m.test(body);
+    const exact = [...body.matchAll(/^for\s+(\w+)\s+in\s+[^\n]*:\n([\s\S]*)/gm)].flatMap(m => [...m[2].matchAll(new RegExp(`(?<![\\w.])${m[1]}(?:\\.\\w+\\(\\))*\\s*==\\s*(["'])([^"'\\\\]{1,30})\\1`, 'g'))].map(x => x[2]));
+    if (exact.length) { const l = ['yes', 'no', 'y', 'n', 'true', 'false'].includes(exact[0].toLowerCase()) ? ['no', 'yes', 'no'] : ['Chris', 'Ben'].filter(x => !exact.includes(x)); uniq(exact).filter(x => !l.includes(x)).forEach(x => l.splice(1, 0, x)); return lines(l); }
+    if (wanted.length && whole.length) { const l = ['Chris', 'Ben', 'Dora'].filter(x => !wanted.includes(x)); l.splice(1, 0, ...wanted); return lines(l); }
+    if (wanted.length && !lineIs) { const more = w => (/^\w+$/.test(w) && w === w.toUpperCase() ? [`${w} Timeout`, `${w} Login failed`] : /^\W+$/.test(w) ? [`${w} a note`] : [`${w} one`, `two ${w}`]); const l = wanted.flatMap(more); l.splice(1, 0, 'INFO started'); return lines(l); }
     if (/\b(?:int|float)\(\s*\w+(?:\.\w+\(\))?\s*\)|\bmap\(\s*(?:int|float)\s*,/.test(body)) return /\.split\(\)/.test(body) ? lines(['3 1 2', '10 20']) : lines(['10', '20', '30']);
-    const kind = BYNAME.find(([re]) => new RegExp(`(?:^|[^a-z])(?:${re.source})`).test(name.toLowerCase())); if (kind && !/\.split\(\)/.test(body)) return lines(kind[1]);
+    const kind = BYNAME.find(([re]) => new RegExp(`(?:^|[^a-z])(?:${re.source})`).test(name.toLowerCase())); if (kind && (!/\.split\(\)/.test(body) || /number|score|value|price|amount|temperature/.test(name.toLowerCase()))) return lines(kind[1]);
     return /\bCounter\(|\.split\(\)|\bwords?\b/.test(body) ? lines(['the cat and the dog', 'the bird and the cat']) : lines(['First line', 'Second line', 'Third line']);
   };
 
