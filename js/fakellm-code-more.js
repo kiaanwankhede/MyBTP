@@ -187,7 +187,7 @@
     const L = E0(p), pad0 = L.pad(r), full = L.raw(r).split('\n').map(l => (l.startsWith(pad0) ? l.slice(pad0.length) : l)).join('\n'); const m = CALL.exec(full); if (!m) return null; const obj = m[3], fn = m[4]; const kind = fn === 'create' ? (/completions$/.test(obj) ? 'openai' : /messages$/.test(obj) ? 'claude' : '') : /run$/.test(fn) ? (/service|orchestrat/i.test(obj) ? (/template_values/.test(r.t) ? 'sap1' : 'sap2') : '') : /llm|model|chain|chat/i.test(obj) ? 'lc' : ''; if (!kind || /agent|graph|retriever/i.test(obj)) return null;
     const i = m[0].length - 1, j = close(full, i); if (j < 0) return null; const args = full.slice(i + 1, j), rest = full.slice(j + 1); const wait = Boolean(m[2]); const w = wait ? 'async ' : ''; const add = x => (!args.trim() ? x : /\n\s*$/.test(args) ? `${args.replace(/,?\s*$/, '')},\n    ${x},\n` : `${args.replace(/,\s*$/, '')}, ${x}`);
     const body = give => (kind === 'lc' ? `${w}for piece in ${obj}.${wait ? 'a' : ''}stream(${args}):\n    ${give(/StrOutputParser/.test(p.code) ? 'piece' : 'piece.content')}` : kind === 'openai' ? `${w}for chunk in ${wait ? 'await ' : ''}${obj}.create(${add('stream=True')}):\n    if chunk.choices and chunk.choices[0].delta.content:\n        ${give('chunk.choices[0].delta.content').replace(/\n/g, '\n        ')}` : kind === 'claude' ? `${w}with ${obj}.stream(${args}) as stream:\n    ${w}for piece in stream.text_stream:\n        ${give('piece').replace(/\n/g, '\n        ')}` : `for chunk in ${obj}.stream(${args}):\n    ${give(kind === 'sap1' ? 'chunk.orchestration_result.choices[0].delta.content or ""' : 'chunk.final_result.choices[0].delta.content or ""')}`);
-    return { v: m[1] || '', back: /^return/.test(r.t), rest, body, wait, kind };
+    return { v: m[1] || '', back: /^return/.test(r.t), rest, body, wait, kind, obj };
   };
   const TEXTOF = '(?:\\.choices\\[0\\]\\.message\\.content|\\.content(?:\\[0\\]\\.text)?|\\.(?:final_result|orchestration_result|module_results\\.llm)\\.choices\\[0\\]\\.message\\.content)?';
   const streamFunction = p => {
@@ -228,6 +228,161 @@
   };
   const withStreams = p => streamRag(p) || streamFunction(p) || streamJs(p);
 
+  /* ---------- a chat out of a function that asks a model ---------- */
+  // the call of the model inside of a function: { fn, head, r: the statement, c: its parts, v: the value that the person types }
+  const askOf = p => {
+    const rows = p.rd.rows, l = rows.map((r, i) => ({ r, i, c: r.deep && !r.note && !r.field ? pyCall(r, p) : null })).filter(x => x.c); if (l.length !== 1) return null;
+    const { r, i, c } = l[0]; let h = i; while (h >= 0 && !(rows[h].deep < r.deep && /^def /.test(rows[h].t))) h--;
+    if (h < 0) return null; const fn = /def (\w+)/.exec(rows[h].t)[1], v = paramsOf(fn, p).find(x => !x.value); return v && { fn, head: rows[h], r, c, v: v.n };
+  };
+  // the last part of the program becomes a loop: the text comes from the person, the rest stays
+  const loopAround = (fn, v, p, E, say) => {
+    const uses = callsOf(fn, p); if (uses.length > 1 || (uses[0] && uses[0].r !== uses[0].x)) return '';
+    const js = !py(p), stop = js ? '' : `if not ${v}:\n    break`; let body = say ? (js ? `console.log('${say}', await ${fn}(${v}));` : `print("${say}", ${fn}(${v}))`) : js ? `console.log(await ${fn}(${v}));` : `print(${fn}(${v}))`;
+    if (uses.length) {
+      const { r } = uses[0], raw = E.raw(r), i = raw.search(new RegExp(`(?<![\\w.])${esc(fn)}\\(`)) + fn.length, args = pieces(raw.slice(i + 1, close(raw, i))).map(x => x.trim());
+      if (!/^["'`]/.test(args[0] || '')) return ''; const after = top(p).filter(x => x.a > r.a && !isDef(x)); args[0] = v;
+      const own = `${raw.slice(0, i + 1)}${args.join(', ')}${raw.slice(close(raw, i))}`, rest = after.map(x => p.code.split('\n').slice(x.a - 1, block(x, p).b).join('\n'));
+      if (!say || !/^(?:print|console\.log)\(/.test(own.trim())) body = [own, ...rest].join('\n'); else body = [own.replace(/^(\s*(?:print|console\.log)\()/, js ? `$1'${say}', ` : `$1"${say}", `), ...rest].join('\n');
+      after.forEach(x => E.cut(block(x, p))); E.cut(r);
+    }
+    const label1 = say ? 'You' : label(v);
+    if (js) return `const rl = createInterface({ input: process.stdin, output: process.stdout });\nwhile (true) {\n  const ${v} = await rl.question('${label1}: ');\n  if (!${v}) break;\n${shift(inStyle(p, body), '  ')}\n}\nrl.close();`;
+    return `while True:\n    ${v} = input("${label1}: ")\n${shift(stop, '    ')}\n${shift(body, '    ')}`;
+  };
+  const END = 'An empty line ends the program.';
+  const withMemory = p => {
+    if (serves(p) || p.rd.C.cls.length || /\binput\(|\breadline\b/.test(p.code)) return ''; if (!py(p)) return memoryJs(p);
+    const x = askOf(p); if (!x || x.c.wait) return ''; const { c, r, v, fn } = x, E = edit(p.code), pad = E.pad(r), full = E.raw(r), f = insideOf(fn, p);
+    const free = c.kind === 'openai' || c.kind === 'claude' ? new RegExp(`["']content["']\\s*:\\s*${esc(v)}\\s*\\}`).test(full) && /\bmessages\s*=\s*\[/.test(full) : c.kind === 'lc' ? new RegExp(`invoke\\(\\s*${esc(v)}\\s*\\)`).test(full) : c.kind === 'sap2' && new RegExp(`["'](\\w+)["']\\s*:\\s*${esc(v)}\\s*\\}`).test(full) && /UserMessage\(\s*(?:content\s*=\s*)?["']\{\{\s*\?\w+\s*\}\}["']/.test(p.code);
+    if (!free) {
+      const t = loopAround(fn, v, p, E, ''); if (!t) return '';
+      return reply('Here is the program that does one text after the other', p, atEnd(E.done(), t), [END, `Each ${tick(v)} is a task of its own, so the model does not need the ones before. A conversation needs them: ask for "a chat in Python that calls a model", then you see the difference.`]);
+    }
+    const last = f.body[f.body.length - 1], got = f.body.find(y => c.v && new RegExp(`^\\w+\\s*=\\s*${esc(c.v)}${TEXTOF}$`).test(y.t)), said = got ? target(got) : 'answer'; if (!/^return\b/.test(last.t) || f.body.some(y => /^return\b/.test(y.t) && y !== last)) return '';
+    let start = 'messages = []', keep, code;
+    if (c.kind === 'lc') {
+      // LangChain takes the whole answer object back into the list
+      const name = c.v || 'answer', what = c.v ? '' : c.rest || ''; E.put(r, `${pad}messages.append(("user", ${v}))\n${pad}${name} = ${/\binvoke\(/.test(full) ? full.trim().replace(/^(?:\w+\s*=\s*|return\s+)/, '').replace(new RegExp(`invoke\\(\\s*${esc(v)}\\s*\\)[\\s\\S]*$`), 'invoke(messages)') : ''}\n${pad}messages.append(${name})${c.back ? `\n${pad}return ${name}${what}` : ''}`); keep = 'messages';
+    } else if (c.kind === 'sap2') {
+      start = 'history = []'; keep = 'history'; const called = addArg(full, `${c.obj}.run`, 'history=history', false); if (!called) return ''; E.put(r, called);
+      const line = `history.extend([UserMessage(content=${v}), AssistantMessage(content=${said})])`; if (got) E.above(last, `${E.pad(last)}${line}`); else if (c.v) E.put(last, `${E.pad(last)}answer = ${last.t.replace(/^return\s+/, '')}\n${E.pad(last)}${line}\n${E.pad(last)}return answer`); else return '';
+    } else {
+      const at = full.search(/\bmessages\s*=\s*\[/), i = full.indexOf('[', at), j = close(full, i), rule = pieces(full.slice(i + 1, j)).map(y => y.trim().replace(/\s*\n\s*/g, ' ')).filter(y => y && !new RegExp(`:\\s*${esc(v)}\\s*\\}`).test(y));
+      if (rule.some(y => has(y, v))) return ''; if (rule.length) start = `messages = [${rule.join(', ')}]`; keep = 'messages'; const call = `${full.slice(0, at)}messages=messages${full.slice(j + 1)}`, line = `messages.append({"role": "assistant", "content": ${said}})`;
+      const reads = c.kind === 'claude' ? '.content[0].text' : '.choices[0].message.content'; if (c.back) { const o = call.indexOf('('); E.put(r, `${pad}messages.append({"role": "user", "content": ${v}})\n${pad}response = ${call.trim().replace(/^return\s+/, '').slice(0, close(call.trim().replace(/^return\s+/, ''), call.trim().replace(/^return\s+/, '').indexOf('(')) + 1)}\n${pad}answer = response${reads}\n${pad}${line}\n${pad}return answer`); if (o < 0) return ''; } else {
+        E.put(r, `${pad}messages.append({"role": "user", "content": ${v}})\n${call}`); if (got) E.above(last, `${E.pad(last)}${line}`); else E.put(last, `${E.pad(last)}answer = ${last.t.replace(/^return\s+/, '')}\n${E.pad(last)}${line}\n${E.pad(last)}return answer`); }
+    }
+    E.above(x.head, `${start}\n${E.L[x.head.a - 2] === '' && E.L[x.head.a - 3] === '' ? '\n\n' : '\n'}`.replace(/\n$/, '')); const t = loopAround(fn, v, p, E, 'Bot:'); if (!t) return ''; code = atEnd(E.done(), t); if (c.kind === 'sap2') code = importInto(code, 'gen_ai_hub.orchestration_v2', ['AssistantMessage', 'UserMessage']);
+    return reply('Here is the program as a chat', p, code, [`The list ${tick(keep)} holds the whole conversation, and each call sends all of it. That is how the model remembers what was said: it keeps nothing itself.`, END, 'A long chat costs more with each question. Cut old messages off when the list gets too long.']);
+  };
+  // names for an import that may stand in brackets over several lines
+  const importInto = (c, mod, names) => {
+    const m = new RegExp(`^from ${esc(mod)} import \\(([^)]*)\\)`, 'm').exec(c); if (!m) return addPy(c, `from ${mod} import ${names.join(', ')}`);
+    const all = uniq([...m[1].split(',').map(x => x.trim()).filter(Boolean), ...names]).sort(); const L = ['']; all.forEach(x => { const k = L.length - 1; if (L[k] && `${L[k]} ${x},`.length > 76) L.push(`${x},`); else L[k] = L[k] ? `${L[k]} ${x},` : `${x},`; });
+    return c.replace(m[0], `from ${mod} import (\n${L.map(x => `    ${x}`).join('\n')}\n)`);
+  };
+  const memoryJs = p => {
+    if (/\brequire\(|\bcds\b/.test(p.code)) return ''; const E = edit(p.code), l = p.rd.rows, i = l.findIndex(r => r.deep && /\bawait [\w.]+\.chatCompletion\(/.test(r.t)); if (i < 0 || l.filter(r => /\.chatCompletion\(/.test(r.t)).length > 1) return '';
+    let h = i; while (h >= 0 && l[h].deep >= l[i].deep) h--; const f = h >= 0 && /^(?:export )?async function (\w+)\((\w+)\)/.exec(l[h].t), m = f && /(\w+)\s*=\s*await/.exec(l[i].t); if (!f || !m) return '';
+    const v = f[2], raw = E.raw(l[i]); if (!new RegExp(`placeholderValues\\s*:\\s*\\{[^{}]*\\b${esc(v)}\\b`).test(raw)) return ''; const free = /content\s*:\s*["'`]\{\{\s*\?\w+\s*\}\}["'`]/.test(p.code);
+    if (free) { const t = addArg(raw, `${/await ([\w.]+)\.chatCompletion/.exec(raw)[1]}.chatCompletion`, 'messagesHistory', true); if (!t) return ''; E.put(l[i], `${t}\n${E.pad(l[i])}messagesHistory = ${m[1]}.getAllMessages();`); E.above(l[h], 'let messagesHistory = [];\n'); }
+    const t = loopAround(f[1], v, p, E, free ? 'Bot:' : ''); if (!t) return ''; const code = addJs(inStyle(p, atEnd(E.done(), t).replace(/\n{3,}/g, '\n\n')), 'createInterface', 'node:readline/promises');
+    return free ? reply('Here is the program as a chat', p, code, ['`getAllMessages()` gives the whole conversation, and the next call hands it over as `messagesHistory`. That is how the model remembers what was said: it keeps nothing itself.', 'An empty line ends the program. `rl.close()` is needed, otherwise it never stops.', 'A long chat costs more with each question.'])
+      : reply('Here is the program that does one text after the other', p, code, [`Each ${tick(v)} is a task of its own, so the model does not need the ones before.`, 'An empty line ends the program. `rl.close()` is needed, otherwise it never stops.']);
+  };
+  // a script without a function: the text of the task is asked for again and again
+  const chatAtTop = p => {
+    if (!py(p) || !['llm', 'rag'].includes(kindOf(p)) || ownFns(p).length || /\binput\(/.test(p.code)) return ''; const l = top(p).filter(r => /^\w+\s*=\s*["'][^"']*["']$/.test(r.t) && !/model|system|role|url|key|path|name/i.test(target(r))); if (l.length !== 1) return '';
+    const v = target(l[0]), after = top(p).filter(r => r.a > l[0].a); if (!after.some(r => has(block(r, p).text, v))) return ''; const L = p.code.split('\n'), setup = after.filter(r => /^\w+\s*=\s*(?:ChatOpenAI|init_llm|OpenAI|ChatPromptTemplate|create_\w+)\b/.test(r.t)), loop = after.filter(r => !setup.includes(r)), text = r => L.slice(r.a - 1, block(r, p).b).join('\n'); const E = edit(p.code);
+    loop.forEach(r => E.cut(block(r, p))); E.cut(l[0]); return reply('Here is the program that does one text after the other', p, atEnd(E.done(), `while True:\n    ${v} = input("${label(v)}: ")\n    if not ${v}:\n        break\n${shift(loop.map(text).join('\n'), '    ')}`), [END, `Each ${tick(v)} is a task of its own, so the model does not need the ones before.`]);
+  };
+  const withChat = p => withMemory(p) || chatAtTop(p);
+
+  /* ---------- lists and loops: only the first entries, another order, an average, a chart ---------- */
+  const NUMBER = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+  const text = (r, p) => p.code.split('\n').slice(r.a - 1, block(r, p).b).join('\n');
+  // the loop at the top that shows something: { r, x: the name of one entry, l: the list }
+  const shownLoop = p => {
+    const say = py(p) ? /\bprint\(/ : /\bconsole\.log\(/, l = top(p).filter(r => !isDef(r) && say.test(text(r, p))).reverse();
+    for (const r of l) { const m = py(p) ? /^for (.+?) in ([\s\S]+):$/.exec(r.t) : /^for \(\s*(?:const|let) (.+?) of ([\s\S]+)\)\s*\{?$/.exec(r.t); if (m) return { r, x: m[1], l: m[2].trim() }; }
+    return null;
+  };
+  // the statement with a query: { r, i, j: where the text of the query stands in the program }
+  const queryOf = p => { const m = /(["'`]{3}|["'`])(\s*SELECT\b[\s\S]*?)\1/i.exec(p.code); return m && { sql: m[2], put: t => p.code.replace(m[0], () => `${m[1]}${t}${m[1]}`), hana: /hdbcli|hana/i.test(p.code) }; };
+  // the names that hold a list of values, and those that hold a dictionary with numbers
+  const isList = (n, p) => top(p).some(r => new RegExp(`^(?:const |let )?${esc(n)}\\s*(?::[^=]+)?=\\s*(?:await )?(?:\\[|sorted\\(|list\\(|\\w+\\.(?:filter|map|sort|toSorted|slice)\\()`).test(r.t) || new RegExp(`^${esc(n)}\\s*=\\s*[^\\n]*(?:fetchall\\(\\)|json\\.loads?\\(|\\.json\\(\\)|re\\.findall\\()`).test(r.t));
+  const countsOf = p => {
+    if (!py(p)) return null; const d = top(p).map(r => /^(\w+)\s*(?::[^=]+)?=\s*(?:\{\}|defaultdict\((?:int|float)\)|Counter\([^)]*\))$/.exec(r.t)).find(m => m && new RegExp(`\\b${esc(m[1])}\\[[^\\n]+\\]\\s*(?:\\+?=)|^${esc(m[1])}\\s*=\\s*Counter\\([^)]`, 'm').test(p.code)); if (!d) return null;
+    const add = p.rd.rows.find(r => new RegExp(`^${esc(d[1])}\\[`).test(r.t)), key = add && add.t.slice(d[1].length + 1, close(add.t, d[1].length)); return { n: d[1], add, key, floats: /defaultdict/.test(d[0]), made: top(p).find(r => target(r) === d[1]), one: add && /(?:\+=\s*1|\+\s*1)$/.test(add.t) };
+  };
+  const lastWord = k => (/["'](\w+)["']\]?$/.exec(k || '') || /(\w+)$/.exec(k || '') || [])[1] || '';
+  const withFirst = (q, p) => {
+    const m = /\b(first|top|last|only|to|best|largest|biggest|smallest|newest|oldest)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/.exec(q); if (!m) return ''; const n = Number(NUMBER[m[2]] || m[2]), end = m[1] === 'last', E = edit(p.code); if (!n) return '';
+    const cut = l => (end ? `${l}[-${n}:]` : `${l}[:${n}]`), done = (code, ...notes) => reply(`Here is the program with only the ${end ? 'last' : 'first'} ${n}`, p, code, notes);
+    const common = p.rd.rows.find(r => /\.most_common\(\s*\d*\s*\)/.test(r.t)); if (common && !end) { E.put(common, E.raw(common).replace(/\.most_common\(\s*\d*\s*\)/, `.most_common(${n})`)); return done(E.done(), '`most_common` gives the entries that appear most often, the most frequent one first.'); }
+    const found = !end && p.rd.rows.find(r => /\.as_retriever\(|\.similarity_search\w*\(/.test(r.t)); if (found) {
+      const raw = E.raw(found), call = /\.as_retriever\(/.test(raw) ? 'as_retriever' : /\.(similarity_search\w*)\(/.exec(raw)[1], had = /(["']k["']\s*:\s*|\bk\s*=\s*)\d+/.exec(raw);
+      const t = had ? raw.replace(had[0], `${had[1]}${n}`) : raw.replace(new RegExp(`\\.${call}\\(`), () => `.${call}(`).replace(new RegExp(`(\\.${call}\\()([\\s\\S]*)$`), (x, a, b) => { const j = close(`(${b}`, 0), inside = b.slice(0, j - 1), arg = call === 'as_retriever' ? `search_kwargs={"k": ${n}}` : `k=${n}`; return `${a}${inside.trim() ? `${inside}, ${arg}` : arg}${b.slice(j - 1)}`; });
+      E.put(found, t); return done(E.done(), `${tick('k')} says how many texts the search brings. So the ${n} best ones come, and nothing has to be cut off afterwards.`);
+    }
+    const s = queryOf(p); if (s && !end) {
+      const had = /\b(TOP|LIMIT)\s+\d+/i.exec(s.sql); const t = had ? s.sql.replace(had[0], `${had[1]} ${n}`) : s.hana ? s.sql.replace(/^(\s*SELECT)\b/i, `$1 TOP ${n}`) : s.sql.replace(/;?(\s*)$/, ` LIMIT ${n}$1`);
+      return done(s.put(t), `The database sends only ${n} rows, so the program does not have to throw anything away.`, !/ORDER\s+BY/i.test(s.sql) && 'Without `ORDER BY` the database may choose any rows. Add an order when it matters which ones come.');
+    }
+    const w = shownLoop(p); if (w) {
+      const js = !py(p), raw = E.raw(w.r); let l = w.l, notes = []; const range = !js && /^range\((?:\s*(\d+)\s*,)?\s*(\w+)(?:\s*\+\s*1)?\s*\)$/.exec(l);
+      if (js) l = end ? `${l}.slice(-${n})` : `${l}.slice(0, ${n})`; else if (range) { if (end) return ''; l = range[1] ? `range(${range[1]}, ${Number(range[1]) + n})` : `range(${n})`; }
+      else if (/^enumerate\((\w+)\)$/.test(l)) l = l.replace(/\((\w+)\)$/, (x, a) => `(${cut(a)})`); else if (/(?:DictReader|csv\.reader)\(|^(?:reader|f|file)$/.test(l) || new RegExp(`\\b${esc(l)}\\s*=\\s*csv\\.`).test(p.code)) { if (end) return ''; l = `itertools.islice(${l}, ${n})`; notes = ['`islice` takes the first entries of something that comes piece by piece, such as the rows of a file. A file cannot be cut with `[:3]`.']; }
+      else l = /\.(?:items|keys|values)\(\)$|^zip\(|^Counter\(/.test(l) || new RegExp(`^${esc(l)}\\s*=\\s*\\{`, 'm').test(p.code) ? cut(`list(${l})`) : cut(l);
+      E.put(w.r, raw.replace(w.l, () => l)); const code = E.done(); return done(/islice/.test(l) ? addPy(code, 'import itertools') : code, ...(notes.length ? notes : [range ? `${tick(l)} gives ${n < 5 ? and(Array.from({ length: n }, (x, i) => String(Number(range[1] || 0) + i))) : `the numbers from ${range[1] || 0} to ${Number(range[1] || 0) + n - 1}`}: it stops before its end.` : `${tick(js ? (end ? `slice(-${n})` : `slice(0, ${n})`) : end ? `[-${n}:]` : `[:${n}]`)} cuts out these entries. When the list is shorter, it simply gives all of them.`]));
+    }
+    const each = !py(p) && top(p).find(r => /^(\w+)\.forEach\(/.test(r.t)); if (each) { E.put(each, E.raw(each).replace(/^(\s*\w+)\.forEach\(/, `$1.slice(${end ? `-${n}` : `0, ${n}`}).forEach(`)); return done(E.done(), `${tick(end ? `slice(-${n})` : `slice(0, ${n})`)} gives a shorter copy, the list itself stays as it is.`); }
+    const pr = [...top(p)].reverse().find(r => { const x = /^print\((\w+)\)$/.exec(r.t); return x && isList(x[1], p); }); if (pr) { E.put(pr, E.raw(pr).replace(/\((\w+)\)\s*$/, (x, a) => `(${cut(a)})`)); return done(E.done(), `${tick(end ? `[-${n}:]` : `[:${n}]`)} cuts out these entries. When the list is shorter, it simply gives all of them.`); }
+    return '';
+  };
+  // the field with numbers that the program uses for each row: order["amount"], order.amount
+  const numberField = (x, p) => { const l = uniq([...p.code.matchAll(new RegExp(py(p) ? `\\b${esc(x)}\\[["'](\\w+)["']\\]` : `\\b${esc(x)}\\.(\\w+)\\b(?!\\()`, 'g'))].map(m => m[1])); return l.find(n => /amount|price|total|sum|value|quantity|count|stock|score|points|days|age|size|number/i.test(n)) || ''; };
+  const withOrder = (q, p) => {
+    const up = !/\b(?:desc\w*|largest|biggest|highest|most|newest|latest|best|down|reverse|backwards)\b/.test(q), E = edit(p.code), by = (/\bby (?:the )?(\w+)/.exec(q) || [])[1], s = queryOf(p);
+    const done = (code, ...notes) => reply(`Here is the program with the ${up ? 'smallest' : 'largest'} value first`, p, code, notes);
+    if (s) { const cols = (/SELECT\s+(?:TOP\s+\d+\s+)?([\s\S]*?)\s+FROM\b/i.exec(s.sql) || [])[1] || '', l = cols.split(',').map(x => x.trim().split(/\s+/).pop()).filter(x => /^\w+$/.test(x)); const c = by ? l.find(x => x.toLowerCase() === by) : l.find(x => /amount|price|total|sum|value|quantity|count|stock|score|date/i.test(x)); if (!c) return ''; const t = s.sql.replace(/\s+ORDER\s+BY\s+[^;]*?(?=\s+LIMIT\b|;|\s*$)/i, ''), o = ` ORDER BY ${c}${up ? '' : ' DESC'}`; return done(s.put(/\bLIMIT\b/i.test(t) ? t.replace(/\s+LIMIT\b/i, `${o} LIMIT`) : t.replace(/;?(\s*)$/, `${o}$1`)), 'The database sorts, that is faster than sorting in the program.'); }
+    const w = shownLoop(p); if (w && /^\w+$/.test(w.x) && !/^sorted\(|range\(/.test(w.l)) {
+      const c = !by ? numberField(w.x, p) : new RegExp(`\\b${esc(w.x)}(?:\\[["']|\\.)${esc(by)}\\b`).test(p.code) ? by : ''; if (!c) return ''; const raw = E.raw(w.r);
+      if (py(p)) { E.put(w.r, raw.replace(w.l, () => `sorted(${w.l}, key=lambda x: x["${c}"]${up ? '' : ', reverse=True'})`)); return done(E.done(), `\`key\` says what is compared: the value ${tick(c)} of each entry.`); }
+      E.put(w.r, raw.replace(w.l, () => `[...${w.l}].sort((a, b) => ${up ? `a.${c} - b.${c}` : `b.${c} - a.${c}`})`)); return done(E.done(), '`[...list]` makes a copy, because `sort` changes the list itself.');
+    }
+    const t = columnsOf(p); if (t && !tableOf(p)) { const pr = top(p).find(r => /^print\((\w+)(?:\[|\))/.test(r.t)), v = pr && /^print\((\w+)/.exec(pr.t)[1], c = by ? (new RegExp(`["']${esc(by)}["']`).test(p.code) ? by : '') : t.number || (/\[["'](\w+)["']\]\.(?:sum|mean|max)\(/.exec(p.code) || [])[1]; if (!v || !c) return ''; E.above(pr, `${v} = ${v}.sort_values("${c}"${up ? '' : ', ascending=False'})`); return done(E.done(), `${tick('sort_values')} gives a new table, so the result must go back into ${tick(v)}.`); }
+    return '';
+  };
+  // the loop goes through a dictionary with numbers: "descending" means the number, not the name
+  const orderOfTotals = (q, p) => {
+    const w = py(p) && shownLoop(p), d = w && countsOf(p), m = w && /^(\w+)\s*,\s*(\w+)$/.exec(w.x); if (!d || !m || !new RegExp(`\\b${esc(d.n)}\\.items\\(\\)`).test(w.l)) return '';
+    const by = (/\bby (?:the )?(\w+)/.exec(q) || [])[1], name = by === m[1] || /^(?:names?|keys?|alphabet\w*)$/.test(by || '') || /\balphabet/.test(q); if (by && !name && by !== m[2] && !/^(?:values?|numbers?|amounts?|totals?|sums?|counts?)$/.test(by)) return '';
+    const down = /\b(?:desc\w*|largest|biggest|highest|most|down|reverse|z to a)\b/.test(q), want = `sorted(${d.n}.items()${name ? '' : ', key=lambda x: x[1]'}${down ? ', reverse=True' : ''})`; if (w.l.replace(/\s+/g, '') === want.replace(/\s+/g, '')) return `It sorts like that already, in line ${w.r.a}: ${name ? 'by the name' : `the ${down ? 'largest' : 'smallest'} number comes first`}.`;
+    const E = edit(p.code); E.put(w.r, E.raw(w.r).replace(w.l, () => want)); return reply(`Here is the program with ${name ? 'the names in order' : `the ${down ? 'largest' : 'smallest'} number first`}`, p, E.done(), [name ? 'Without a `key`, `sorted` compares the names, because they stand first in each pair.' : `Each entry is a pair: the name of the group and its number. \`x[1]\` is the number, so \`sorted\` compares that.`]);
+  };
+  const withAverage = (q, p) => {
+    if (!/\b(?:average|mean)\b/.test(q)) return ''; const E = edit(p.code), d = countsOf(p), w = shownLoop(p);
+    // totals for each region: the number of rows is needed, too
+    if (d && d.add && !d.one && w && new RegExp(`\\b${esc(d.n)}\\.items\\(\\)`).test(w.l) && !has(p.code, 'counts')) {
+      const m = /^(\w+)\s*,\s*(\w+)$/.exec(w.x), pr = m && block(w.r, p).rows.find(r => /^print\(/.test(r.t)); if (!pr) return ''; const [, k, v] = m, avg = `${v} / counts[${k}]`, raw = E.raw(pr);
+      E.below(d.made, d.floats ? 'counts = defaultdict(int)' : 'counts = {}'); E.below(d.add, `${E.pad(d.add)}counts[${d.key}] ${d.floats ? '+= 1' : `= counts.get(${d.key}, 0) + 1`}`); E.put(pr, /["']\)\s*$/.test(raw) && /print\(f["']/.test(raw) ? raw.replace(/(["'])\)\s*$/, `, average {${avg}:.2f}$1)`) : raw.replace(/\)\s*$/, `, "average", round(${avg}, 2))`));
+      return reply('Here is the program with the average, too', p, E.done(), [`An average needs the number of rows, so ${tick('counts')} counts them beside ${tick(d.n)}.`]);
+    }
+    const pr = top(p).find(r => /^print\([\s\S]*\]\.sum\(\)\)$/.test(r.t)); if (pr) { const raw = E.raw(pr), e = pieces(/^\s*print\(([\s\S]*)\)\s*$/.exec(raw)[1]).pop().trim(); if (/groupby/.test(e)) return ''; E.below(pr, `print("Average:", ${e.replace(/\.sum\(\)$/, '.mean()')}.round(2))`); return reply('Here is the program with the average, too', p, E.done(), ['`mean()` leaves empty values out. When the table has no row, the result is `nan`.']); }
+    if (py(p)) return ''; const r = top(p).find(x => /^(?:const|let) (\w+) = (\w+)\.reduce\(/.test(x.t)); if (!r || has(p.code, 'average')) return ''; const [, v, l] = /^(?:const|let) (\w+) = (\w+)\.reduce\(/.exec(r.t), out = top(p).find(x => x.a > r.a && /^console\.log\(/.test(x.t) && has(x.t, v)) || r;
+    E.below(out, inStyle(p, `const average = ${l}.length ? ${v} / ${l}.length : 0;\nconsole.log(\`Average: \${average.toFixed(2)}\`);`)); return reply('Here is the program with the average, too', p, E.done(), ['For an empty list the division would give `NaN`, so the program asks for the length first.']);
+  };
+  const withChart = (q, p) => {
+    if (!py(p) || serves(p) || /\bplt\b|matplotlib/.test(p.code)) return ''; const kind = /\bpie\b/.test(q) ? 'pie' : /\bline\b/.test(q) ? 'plot' : 'bar', E = edit(p.code), d = countsOf(p), w = shownLoop(p); let draw = '', title = '', before = '';
+    const common = w && /^(Counter\(\w+\)|\w+)\.most_common\(\d*\)$/.test(w.l); const bars = (x, y) => (kind === 'pie' ? `plt.pie(${y}, labels=${x})` : `plt.${kind}(${x}, ${y})`);
+    if (common) { E.put(w.r, `top = ${w.l}\n${E.raw(w.r).replace(w.l, 'top')}`); draw = bars('[name for name, _ in top]', '[number for _, number in top]'); title = 'The most frequent entries'; }
+    else if (d) { draw = bars(`list(${d.n})`, `list(${d.n}.values())`); const by = d.add ? lastWord(d.key) : '', of = d.add && !d.one ? lastWord((/\+=?\s*(?:float|int)?\(?([\s\S]*?)\)?$/.exec(d.add.t.slice(d.n.length + 2 + (d.key || '').length)) || [])[1]) : 'Number'; title = by ? `${cap(of || 'number')} per ${by}` : 'Numbers'; }
+    else { const t = columnsOf(p), pr = t && !tableOf(p) && top(p).find(r => /^print\((\w+)\[\[/.test(r.t)); const l = top(p).find(r => /^\w+\s*=\s*\[\s*-?\d[\d., -]*\]$/.test(r.t)); if (pr) { const v = /^print\((\w+)/.exec(pr.t)[1], cols = [...pr.t.matchAll(/["'](\w+)["']/g)].map(m => m[1]), y = t.number || cols.find(c => /amount|price|total|value|quantity|count/i.test(c)) || (/\[["'](\w+)["']\]\.(?:sum|mean)\(/.exec(p.code) || [])[1], x = cols.find(c => c !== y && !/^id$/i.test(c)) || cols.find(c => c !== y); if (!x || !y) return ''; draw = `${v}.plot(kind="${kind === 'plot' ? 'line' : kind}", x="${x}", y="${y}")`; title = `${cap(y)} per ${x}`; } else if (l) { const v = target(l); draw = kind === 'bar' ? `plt.bar(range(1, len(${v}) + 1), ${v})` : `plt.plot(${v})`; title = cap(v); } else return ''; }
+    return reply('Here is the program with a chart', p, addPy(atEnd(`${E.done()}${before}`, `${draw}\nplt.title("${title}")\nplt.tight_layout()\nplt.savefig("chart.png")`), 'import matplotlib.pyplot as plt'), ['The picture stands in the file `chart.png`. In a notebook `plt.show()` shows it below the cell.', 'Install the package: `pip install matplotlib`']);
+  };
+
   /* ---------- settings of SAP's orchestration client in JavaScript: model: { name: 'gpt-5.4', params: { … } } ---------- */
   // the same in Python: LLMModelDetails(name="gpt-5.4", params={"temperature": 0.2}), older programs use LLM(…, parameters={…})
   const pyParams = (m, p) => {
@@ -255,16 +410,21 @@
   const DB = /\b(?:hana|database|db)\b/; const SERVICE = re('(?:make|turn|convert|build|create|write|change|put|expose|offer|publish|provide|wrap|transform|use|run)\\b.*\\b(?:rest(?:ful)?(?: api| service)?|web ?(?:service|api|server)|http (?:service|api|server|endpoint)|api|micro ?service|endpoint|fastapi|flask|express)\\b.{0,30}', 'as (?:an? )?(?:rest(?:ful)? )?(?:web ?service|api|micro ?service|endpoint)', '(?:add|write|create) (?:an? |the )?(?:rest(?:ful)? )?(?:api|endpoint|web ?service)(?: .{0,30})?');
   const STREAM = re('(?:add |use |enable |with |support )?(?:the )?streaming(?: .{0,40})?', 'stream(?: (?:the|its|it|this|that|answers?|outputs?|responses?|results?|tokens?|text).{0,40})?', '(?:show|print|give|send|return|display|output|write) (?:me )?the (?:answer|output|response|result|text) (?:piece by piece|word by word|in pieces|step by step|while .{3,40}|as it (?:comes|arrives|is written).*|token by token|live)', 'make IT stream(?: .{0,30})?');
   const small = q0 => q0.toLowerCase().replace(/[`"]/g, '').replace(/[?!.]+$/, '').trim();
+  const CHAT = re('(?:make|turn|convert|change|build|rewrite|extend|write|put)\\b.*\\b(?:chat|chat ?bot|conversation)\\b.{0,40}', 'as (?:an? )?(?:chat|chat ?bot)', '(?:add|give IT|with|use) (?:an? |the |some )?(?:chat )?(?:memory|history|loop)(?: .{0,30})?', '(?:let|make) (?:it|the model|the bot) remember.{0,50}');
+  const FIRST = re('(?:(?:show|print|give|return|take|use|keep|only|just|with|display|list|get) )*(?:me )?(?:(?:only|just) )?the (?:first|top|last|best|largest|biggest|smallest|newest|oldest) (?:\\d+|[a-z]+)(?: (?!and )[a-z]+){0,3}', '(?:limit|cut|reduce) .{0,20}\\bto (?:the (?:first|top) )?\\d+(?: .{0,20})?', '(?:only|just|top) \\d+(?: [a-z]+){0,2}', '(?:show|print|give|return|take) (?:me )?(?:only|just) \\d+(?: [a-z]+){0,2}');
+  const ORDER = re('(?:sort|order)\\b.{0,60}', '(?:the )?(?:largest|biggest|smallest|highest|lowest|newest|oldest)(?: \\w+)? first', '(?:in )?(?:descending|ascending|reverse) order');
+  const AVERAGE = re('(?:add|show|print|calculate|compute|give|include|with|and)\\b.*\\b(?:average|mean)\\b.{0,30}', '(?:the )?average(?: too| as well)?'); const CHART = re('(?:as|show|draw|make|plot|add|create|with|print|display|put|turn|visuali[sz]e|paint)\\b.*\\b(?:chart|plot|graph|diagram|bars?|pie)\\b.{0,30}', 'visuali[sz]e IT', 'plot IT');
   // answers that are better than the general ones, so they are asked before all other rules
   const early = (q0, p) => {
     if (!p.rd || java(p)) return ''; const q = small(q0);
-    return CHECK.test(q) ? withTextCheck(p) || withFieldCheck(p) : ASK.test(q) && py(p) && !/\binput\(/.test(p.code) ? askParams(p) : '';
+    return CHECK.test(q) ? withTextCheck(p) || withFieldCheck(p) : ASK.test(q) && py(p) && !/\binput\(/.test(p.code) ? askParams(p) : ORDER.test(q) ? orderOfTotals(q, p) : '';
   };
   const more = (q0, p) => {
     if (!p.rd || java(p)) return ''; const q = small(q0); let t = '';
     if (STREAM.test(q) && (t = withStreams(p))) return t; if (CHECK.test(q) && (t = withInputCheck(p))) return t; if (DB.test(q) && /^(?:please |can you |how (?:do|can) i |also |now )*(?:save|write|store|export|put|load|upload|insert|keep|send)\b/.test(q) && (t = withHanaTable(p))) return t;
-    if (SAVE.test(q) && (t = withCallerSave(q0, p))) return t; if (ASK.test(q) && (t = withAsk(p))) return t; if (SERVICE.test(q) && (t = withService(q0, p))) return t; return withParams(q0, p);
+    if (SAVE.test(q) && (t = withCallerSave(q0, p))) return t; if (ASK.test(q) && (t = withAsk(p))) return t; if (CHAT.test(q) && (t = withChat(p))) return t;
+    if (FIRST.test(q) && (t = withFirst(q, p))) return t; if (ORDER.test(q) && (t = withOrder(q, p))) return t; if (AVERAGE.test(q) && (t = withAverage(q, p))) return t; if (CHART.test(q) && (t = withChart(q, p))) return t; if (SERVICE.test(q) && (t = withService(q0, p))) return t; return withParams(q0, p);
   };
   const change = F.programChange; F.programChange = (q0, p) => early(q0, p) || change(q0, p) || more(q0, p);
-  F.moreKit = { SERVICE, STREAM, CHECK, ASK, SAVE };
+  F.moreKit = { SERVICE, STREAM, CHECK, ASK, SAVE, CHAT, FIRST, ORDER, AVERAGE, CHART, re, small, withService, ownFns };
 })();
