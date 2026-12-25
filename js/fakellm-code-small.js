@@ -5,7 +5,7 @@
   const F = FakeLLM, X = F.programKit, O = F.programOut;
   const { fence, esc, target, insideOf, paramsOf } = X;
   const { tick, pieces, cut, close } = F.codeKit;
-  const { known, programOf, play, printed, argsFor } = O;
+  const { known, programOf, play, printed, prints, argsFor } = O;
 
   const pad = t => /^\s*/.exec(t)[0];
   const bodyRows = (rows, i) => { let j = i + 1; while (rows[j] && rows[j].deep > rows[i].deep) j++; return rows.slice(i + 1, j); };
@@ -16,10 +16,10 @@
     const n = programOf(code); if (!n.rd) return false; const a = play(p), b = play(n); if (!known(a) || !known(b) || a.error || b.error || a.out !== b.out) return false;
     return p.rd.C.fns.filter(f => n.rd.C.fns.includes(f)).every(f => {
       const s = argsFor(f, p); if (!s) return true; const lists = [s.args, s.args.map(x => (/^\d+$/.test(x) ? '1' : x)), s.args.map(x => (/^\d+$/.test(x) ? '7' : x))]; const calls = lists.map(l => `${f}(${l.join(', ')})`);
-      const [x, y] = [p.code, code].map(c => F.pyRun(c, { calls, steps: 80000 })); return known(x) && known(y) && !x.error && !y.error && x.calls.every((c, i) => c.value === y.calls[i].value && c.out === y.calls[i].out);
+      const [x, y] = [p.code, code].map(c => O.run(c, { calls, steps: 80000 })); return known(x) && known(y) && !x.error && !y.error && x.calls.every((c, i) => c.value === y.calls[i].value && c.out === y.calls[i].out);
     });
   };
-  const answer = (lead, code, notes = []) => { const r = play(programOf(code)); const n = notes.filter(Boolean); return `${lead}:\n\n${fence('python', code)}${known(r) && r.out && !r.error ? `\n\nIt prints:\n\n${printed(r.out)}` : ''}${n.length ? `\n\n${n.length > 1 ? n.map(x => `- ${x}`).join('\n') : n[0]}` : ''}`; };
+  const answer = (lead, code, notes = []) => { const r = play(programOf(code)); const n = notes.filter(Boolean); return `${lead}:\n\n${fence('python', code)}${known(r) && r.out && !r.error ? `\n\n${prints(r)}` : ''}${n.length ? `\n\n${n.length > 1 ? n.map(x => `- ${x}`).join('\n') : n[0]}` : ''}`; };
 
   /* ---------- a loop in one line ---------- */
   const fold = p => {
@@ -76,7 +76,7 @@
   const counting = (p, n, times) => {
     const { rows } = p.rd, L = p.code.split('\n'); const i = rows.findIndex(r => /^(?:for\s+\w+\s+in\s+range\(|while\s+\w+\s*[<>])/.test(r.t)); if (i < 0) return ''; const t = L[rows[i].a - 1]; const tries = []; const rg = /range\(([^()]*)\)/.exec(t);
     if (rg) { const a = pieces(rg[1]); const from = a.length > 1 ? a[0] : '0'; const put = to => t.replace(rg[0], `range(${a.length > 1 ? `${from}, ` : ''}${to}${a[2] ? `, ${a[2]}` : ''})`); if (times) tries.push(put(a.length > 1 && /^\d+$/.test(from) ? Number(from) + n : n)); else tries.push(put(n + 1), put(n)); } else { const w = /([<>]=?\s*)(-?\w+)(\s*:)/.exec(t); [n, n + 1].forEach(x => tries.push(t.replace(w[0], `${w[1]}${x}${w[3]}`))); if (times) tries.reverse(); }
-    for (const x of tries) { const code = [...L.slice(0, rows[i].a - 1), x, ...L.slice(rows[i].a)].join('\n'); const trace = [], r = F.pyRun(code, { trace }); if (!known(r) || r.error) continue; const rounds = trace.filter(y => y.line === rows[i].a).length, last = (r.out.trim().match(/-?\d+/g) || []).map(Number); if (times ? rounds === n : last.includes(n) && !last.includes(n + 1)) return answer(times ? `Here the loop runs ${n} times` : `Here it goes up to ${n}`, code, [rg && !times ? `${tick('range')} stops before its end, so the end is ${n + 1}.` : '']); }
+    for (const x of tries) { const code = [...L.slice(0, rows[i].a - 1), x, ...L.slice(rows[i].a)].join('\n'); const trace = [], r = O.run(code, { trace }); if (!known(r) || r.error) continue; const rounds = trace.filter(y => y.line === rows[i].a).length, last = (r.out.trim().match(/-?\d+/g) || []).map(Number); if (times ? rounds === n : last.includes(n) && !last.includes(n + 1)) return answer(times ? `Here the loop runs ${n} times` : `Here it goes up to ${n}`, code, [rg && !times ? `${tick('range')} stops before its end, so the end is ${n + 1}.` : '']); }
     return '';
   };
   // for x in sorted(rows, key=…) counts as for x in rows: an older order is replaced

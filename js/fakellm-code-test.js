@@ -28,6 +28,14 @@
     const [it, they] = l.length === 1 ? ['it', 'it runs'] : ['such lines', 'they run'];
     return `The import runs the whole file, also line ${l[0].a} (${tick(shown)})${l.length === 1 ? '' : ' and what follows'}. Put ${it} below ${tick('if __name__ == "__main__":')}, then ${they} only when you start the program yourself.`;
   };
+  // the same program with the work at its end below if __name__, null when it does no harm or stands elsewhere
+  const guarded = p => {
+    const L = p.code.replace(/\s+$/, '').split('\n'), top = p.rd.rows.filter(r => !r.deep); if (L.length > 45 || !p.rd.C.fns.length || top.some(r => /^if __name__/.test(r.t)) || /\bimport streamlit\b/.test(p.code)) return null;
+    let i = top.length; const still = r => /^(?:import|from|def|async def|class)\b|^@/.test(r.t); while (i > 0 && !still(top[i - 1])) i--;
+    const tail = top.slice(i), at = tail.findIndex(r => /^(?:print\(|for\b|while\b|with\b|if\b|try\b)/.test(r.t) || new RegExp(`(?<![\\w.])(?:${p.rd.C.fns.map(esc).join('|')})\\(|\\b(?:open|input)\\(|\\.(?:run|invoke|create|execute)\\(`).test(r.t)); if (at < 0) return null;
+    const alone1 = F.pyRun(p.code, { asModule: true, calls: [] }); if (known(alone1) && !alone1.error) return null; const from = tail[at].a - 1; if (L.slice(from).some(x => /^(?:def|class|async def|@)/.test(x))) return null;
+    const code = `${L.slice(0, from).join('\n').replace(/\s+$/, '')}\n\n\nif __name__ == "__main__":\n${indent(L.slice(from))}`; const q = { ...programOf(code), tag: 'python' }; return q.rd ? q : null;
+  };
   // a client that asks for a key as soon as it is made
   const needsKey = p => {
     const m = !/gen_ai_hub/.test(p.code) && p.rd.rows.find(r => !r.deep && /=\s*(?:openai\.)?(?:Async)?(?:OpenAI|ChatOpenAI|OpenAIEmbeddings)\(/.test(r.t) && !/api_key/.test(r.t));
@@ -36,6 +44,7 @@
 
   /* ---------- a function alone ---------- */
   const LIBS = /^(?:math|collections|functools|itertools|json|re|string|operator|statistics|dataclasses|enum|abc|typing|copy|heapq|time|datetime|random)$/;
+  const LITERAL = /^\w+(?:\s*:[^=]+)?\s*=\s*(?:["'[{]|\(\s*["'\d]|-?\d|True|False|None|re\.compile)/;
   // the text of a function with the helpers and constants that it uses, without decorators and foreign packages
   const partsOf = (fn, p) => {
     const L = p.code.split('\n'), seen = new Set(), parts = [];
@@ -44,7 +53,7 @@
       if (seen.has(name)) return; seen.add(name);
       const f = (p.rd.C.fns.includes(name) || p.rd.C.cls.includes(name)) && insideOf(name, p);
       if (f && f.head && !f.head.deep) { const text = L.slice(f.head.a - 1, f.end).join('\n'); look(text); parts.push(text); return; }
-      const row = p.rd.rows.find(r => !r.deep && target(r) === name && /^\w+(?:\s*:[^=]+)?\s*=\s*(?:["'[{(]|-?\d|True|False|None|re\.compile)/.test(r.t));
+      const row = p.rd.rows.find(r => !r.deep && target(r) === name && LITERAL.test(r.t));
       if (row) { const text = L.slice(row.a - 1, row.b).join('\n'); look(text); parts.push(text); }
     }
     add(fn);
@@ -57,7 +66,7 @@
   // the program itself when it can run, otherwise only the function
   const alone = (fn, p) => {
     const whole = F.pyRun(p.code, { asModule: true, calls: [], inputs: ['5', '5'] }); if (known(whole) && !whole.error) return p;
-    const code = partsOf(fn, p), q = { ...programOf(code), tag: 'python' }; const r = q.rd && F.pyRun(code, { asModule: true });
+    const code = partsOf(fn, p), q = { ...programOf(code), tag: 'python', whole: p }; const r = q.rd && F.pyRun(code, { asModule: true });
     return known(r) && !r.error ? q : null;
   };
 
@@ -131,9 +140,43 @@
     const [yes, no] = results(fn, q, [[key[1], ...args.slice(1)], [/^-?\d/.test(key[1]) ? '99999' : '"unknown"', ...args.slice(1)]]); return yes && !yes.error ? { yes, no: no || {}, n: ps[0].n } : null;
   };
 
+  /* ---------- a function that reads or writes a file ---------- */
+  const TMP = `${tick('tmp_path')} is an empty folder that pytest makes for each test. So the test brings its own file and does not touch yours.`;
+  // JSON text as a Python value
+  const asPython = text => { const r = F.pyRun(`import json\njson.loads(${JSON.stringify(text)})`, { last: {} }); return known(r) && r.last ? quoted(r.last) : ''; };
+  const constant = n => n.replace(/\.\w+$/, '').replace(/^.*\//, '').replace(/\W+/g, '_').toUpperCase();
+  // how the sample file gets into the test: { above: constant in front of the tests, lines, needs }
+  const brought = (name, text, where) => {
+    const json = /\.json$/.test(name) && asPython(text), short = JSON.stringify(text); if (json) return json.length > 70 ? { above: `${constant(name)} = ${json.startsWith('[') ? rowsText(json) : `{\n${pieces(json.slice(1, -1)).map(x => `    ${x},`).join('\n')}\n}`}`, lines: [`${where}.write_text(json.dumps(${constant(name)}))`], needs: 'import json', value: json, as: constant(name) } : { lines: [`${where}.write_text(json.dumps(${json}))`], needs: 'import json', value: json };
+    return short.length + where.length > 66 && !/"""|\\/.test(text) ? { above: `${constant(name)} = """${text}"""`, lines: [`${where}.write_text(${constant(name)})`] } : { lines: [`${where}.write_text(${short})`] };
+  };
+  const ofFile = (fn, p, q, base) => {
+    const params = paramsOf(fn, q).filter(x => !x.value), made = Object.entries(base.made || {}), out = Object.entries(base.files || {}).map(([n, t]) => [n, t.replace(/\r\n/g, '\n')]); const names = uniq([...made, ...out].map(x => x[0])); if (!names.length || names.length > 2) return null;
+    const given = n => base.args.findIndex(a => a === `"${n}"`), fixed = names.filter(n => given(n) < 0), needs = [], above = [], start = []; if (names.some(n => (base.value || '').includes(n) || (base.out || '').includes(n))) return null;
+    const place = n => (given(n) < 0 ? `(tmp_path / "${n}")` : names.length - fixed.length === 1 ? 'file' : params[given(n)].n); names.filter(n => given(n) >= 0).forEach(n => start.push(`${place(n)} = tmp_path / "${n}"`)); if (fixed.length) start.push('monkeypatch.chdir(tmp_path)');
+    let same = null; const fill = l => l.flatMap(([n, t]) => { const b = brought(n, t, place(n)); if (b.above && !above.includes(b.above)) above.push(b.above); if (b.needs) needs.push(b.needs); if (b.as && b.value === quoted(base.value || '')) same = b.as; return b.lines; });
+    if (/^(?:<|dict_|range\()/.test(base.value || '')) return null; const call = `${fn}(${base.args.map(a => { const n = names.find(x => a === `"${x}"`); return n ? place(n) : quoted(a); }).join(', ')})`, ask = (value, printed) => (value === 'None' ? (printed ? [call, `assert capsys.readouterr().out == ${JSON.stringify(printed)}`] : [call]) : [assertion(call, { value })]);
+    const func = (name, lines) => `def ${name}(${['tmp_path', ...(fixed.length ? ['monkeypatch'] : []), ...(lines.some(x => /\bcapsys\b/.test(x)) ? ['capsys'] : [])].join(', ')}):\n${indent(lines.map(broken))}`;
+    const first = [...start, ...fill(made)], result = same && base.value !== 'None' ? [`assert ${call} == ${same}`] : ask(base.value, base.out); if (result.some(x => !x)) return null;
+    const wrote = out.map(([n, t]) => { const json = /^\s*[[{]/.test(t) && asPython(t); if (json && (t.length > 60 || /\n/.test(t))) { needs.push('import json'); return `assert json.loads(${place(n)}.read_text()) == ${json}`; } return `assert ${place(n)}.read_text() == ${JSON.stringify(t)}`; });
+    const tests = [func(`test_${fn}`, [...first, ...result, ...wrote])], notes = [TMP];
+    // the same with an empty file, and without a file when the function has an answer for that
+    const run = files => { const r = F.pyRun(q.code, { asModule: true, files, calls: [`${fn}(${base.args.join(', ')})`] }); return known(r) && r.calls && r.calls[0]; };
+    if (made.length === 1 && base.value !== 'None') {
+      const [n, t] = made[0], head = /\.csv$/.test(n) && /DictReader|next\(/.test(p.code) ? `${t.split('\n')[0]}\n` : '', c = !/\.json$/.test(n) && run({ [n]: head });
+      if (c && !c.error && c.value !== base.value) tests.push(func(`test_${fn}_of_an_empty_file`, [...start, `${place(n)}.write_text(${JSON.stringify(head)})`, ...ask(c.value, c.out)])); else if (c && c.error) notes.push(`With an empty file the function stops with ${tick(c.error)}. Decide what should come out there, then write a test for that, too.`);
+      const none = /FileNotFoundError|\bexcept\b|exists\(\)|isfile\(/.test(bodyOf(fn, q)) && run({}); if (none && !none.error && given(n) >= 0) tests.push(func(`test_${fn}_without_a_file`, ask(none.value, none.out).map(x => x.replace(new RegExp(`\\b${place(n)}\\b`), `tmp_path / "missing${(/\.\w+$/.exec(n) || [''])[0]}"`))));
+    }
+    return { out: [...above.map(x => ({ above: x })), ...tests], notes, needs };
+  };
+
   // the tests of one function: { out: [functions of the test file], notes }
   const testsOf = (fn, p, q) => {
-    const base = argsFor(fn, q); if (!base || /object at 0x|<function|<bound/.test(base.value || '')) return null;
+    const base = argsFor(fn, q);
+    if (base && (base.made || base.files)) {
+      const r = O.run(q.code, { asModule: true, calls: [`${fn}(${base.args.join(', ')})`] }), own = known(r) && r.calls && r.calls[0]; if (!own || own.error) return null;
+      if (r.made || r.files) return ofFile(fn, p, q, { ...base, ...own, made: r.made, files: r.files });
+    } if (!base || /object at 0x|<function|<bound/.test(base.value || '')) return null;
     const params = paramsOf(fn, q).filter(x => !x.value), names = params.map(x => x.n), body = bodyOf(fn, q), how = wrapped(fn, p); const out = [], notes = [];
     const call = c => callOf(fn, c.args.map(quoted), names, how); const asks = /\binput\(/.test(body);
     const func = (name, lines, more = '') => out.push(`def ${name}(${[more, asks ? 'monkeypatch' : ''].filter(Boolean).join(', ')}):\n${indent([...(asks ? ['monkeypatch.setattr("builtins.input", lambda text="": "5")'] : []), ...lines].map(broken))}`);
@@ -184,9 +227,9 @@
     return `${[uniq([...std, ...mock]).join('\n'), uniq([...(/\bpytest\./.test(all) ? ['import pytest'] : []), ...rest]).join('\n'), `from main import ${uniq(names).join(', ')}`].filter(Boolean).join('\n\n')}\n\n\n${all}`;
   };
   const plain = (p, first) => {
-    const fns = p.rd.C.fns.filter(f => !/^(?:_|main$|test_)/.test(f) && insideOf(f, p) && !insideOf(f, p).head.deep).slice(0, 4), parts = [], notes = [], used = [];
-    for (const f of fns) { const q = alone(f, p), t = q && testsOf(f, p, q); if (t) { parts.push(...t.out); notes.push(...t.notes); used.push(f, ...p.rd.C.cls.filter(c => new RegExp(`\\b${c}\\(`).test(t.out.join('\n')))); } }
-    return parts.length ? answer('python', file(used, parts), [...uniq(notes).slice(0, 3), runsOnImport(p), PYTEST], first) : '';
+    const fns = p.rd.C.fns.filter(f => !/^(?:_|main$|test_)/.test(f) && insideOf(f, p) && !insideOf(f, p).head.deep).slice(0, 4), above = [], parts = [], notes = [], used = [], needs = [];
+    for (const f of fns) { const q = alone(f, p), t = q && testsOf(f, p, q); if (t) { above.push(...t.out.filter(x => x.above).map(x => x.above)); needs.push(...(t.needs || [])); t.out = t.out.filter(x => !x.above); parts.push(...t.out); notes.push(...t.notes); used.push(f, ...p.rd.C.cls.filter(c => new RegExp(`\\b${c}\\(`).test(t.out.join('\n')))); } }
+    return parts.length ? answer('python', file(used, above.length ? [`${uniq(above).join('\n')}\n\n\n${parts[0]}`, ...parts.slice(1)] : parts, needs), [...uniq(notes).slice(0, 3), runsOnImport(p), PYTEST], first) : '';
   };
 
   /* ---------- the trial with stand-ins: a small unittest.mock and pytest ---------- */
@@ -296,7 +339,6 @@ class BaseModel:
   const BUILTIN = /^(?:print|len|str|int|float|bool|list|dict|set|tuple|sorted|sum|max|min|range|enumerate|zip|map|filter|any|all|abs|round|isinstance|type|next|iter|repr|open|input|super|reversed|format|getattr|hasattr|os|logging|logger|log|Exception|ValueError|KeyError|TypeError|RuntimeError|IndexError|TimeoutError|asyncio)$/;
   const WORD = /^(?:if|else|elif|for|in|not|and|or|is|return|try|except|finally|with|as|while|raise|yield|lambda|None|True|False|async|await|pass|break|continue|from|import|assert|del|global|def|class|self|cls)$/;
   const PATH = '((?:\\.\\w+|\\[(?:-?\\d+|["\']\\w+["\'])\\])*)';
-  const LITERAL = /^\w+(?:\s*:[^=]+)?\s*=\s*(?:["'[{]|\(\s*["'\d]|-?\d|True|False|None|re\.compile)/;
   const word = v => `(?<![\\w."'])${esc(v)}`;
   // what the last name of a path gives in the test: .content, .output_text, .status_code
   const valueAt = (path, text) => {
@@ -374,7 +416,7 @@ class BaseModel:
       }
       S.sets.push('piece = MagicMock()', ...paths.map(x => `piece${x} = ${valueAt(x, text)}`)); return 'piece';
     };
-    const names = uniq([...p.code.matchAll(new RegExp(`^(\\w+)\\s*=\\s*${esc(fn)}\\(`, 'gm'))].map(m => m[1])), SUB = '((?:\\[(?:\\d+|["\']\\w+["\'])\\])+)';
+    const names = uniq([...p.code.matchAll(new RegExp(`^[ \\t]*(\\w+)\\s*=\\s*${esc(fn)}\\(`, 'gm'))].map(m => m[1])), SUB = '((?:\\[(?:\\d+|["\']\\w+["\'])\\])+)';
     const keys = [`${esc(fn)}\\([^()]*\\)${SUB}`, ...names.map(n => `${word(n)}${SUB}`)].flatMap(x => [...p.rd.rows.filter(r => r.a > (insideOf(fn, p) || { end: 0 }).end).map(r => r.t).join('\n').matchAll(new RegExp(x, 'g'))].map(m => steps(m[1])));
     const plainResult = (v, last) => (keys.length && !/embed/i.test(`${v} ${last}`) ? nested(keys, k => (/context|documents|sources/.test(k) ? `["${PAGE}"]` : JSON.stringify(text))) : TEXTS.test(`${v} ${last}`) ? `["${PAGE}"]` : /embed/i.test(`${v} ${last}`) ? '[0.1, 0.2]' : JSON.stringify(text));
     const later = (i, re) => new RegExp(re).test(rows.slice(i + 1).join('\n'));
@@ -457,7 +499,7 @@ class BaseModel:
       const key = /^\{'(\w+)': (\[?)<MagicMock>\]?\}$/.exec(v.value); if (!key || !what) return ''; lines.push(`result = ${call}`, `assert result["${key[1]}"] == ${key[2] ? `[${what}]` : what}`);
     } else lines.push(assertion(call, v));
     // 2. what went out
-    const texts = args.filter(a => /^".+"$/.test(a));
+    const texts = args.filter(a => /^".+"$/.test(a)).sort((a, b) => b.length - a.length);
     if (S.http) {
       const m = S.http.split('.')[1], sent = (valueIn(code, [...sets, call0], `${m}.call_args`) || {}).value || ''; const url = /^call\('(https?:\/\/[^']+)'/.exec(sent), path = url && url[1].replace(/^https?:\/\/[^/]+/, '');
       if (path && args.some(a => path.includes(a.replace(/^"|"$/g, '')))) lines.push(`assert ${m}.call_args.args[0].endswith("${path}")`); else if (texts.some(a => sent.includes(a.slice(1, -1)))) lines.push(`assert ${texts.find(a => sent.includes(a.slice(1, -1)))} in str(${m}.call_args)`);
@@ -553,8 +595,15 @@ class BaseModel:
 
   /* ---------- a program without functions ---------- */
   const OUTPUT = 'The program has no function that a test could call. So the test runs the whole file and compares what it prints.';
+  // the same for a program with files: it runs in an empty folder that gets the sample files first
+  const folderTest = (p, r) => {
+    const out = Object.entries(r.files || {}).map(([n, t]) => [n, t.replace(/\r\n/g, '\n')]), needs = [], above = []; if (r.inputs.length || Object.keys(r.made || {}).length + out.length > 3) return ''; const main = /^if __name__\s*==/m.test(p.code) ? ', run_name="__main__"' : '';
+    const fill = Object.entries(r.made || {}).flatMap(([n, t]) => { const b = brought(n, t, `(tmp_path / "${n}")`); if (b.above) above.push(b.above); if (b.needs) needs.push(b.needs); return b.lines; });
+    const lines = [...fill, 'monkeypatch.chdir(tmp_path)', ...(r.args ? [`monkeypatch.setattr("sys.argv", ["main.py", ${r.args.map(a => `"${a}"`).join(', ')}])`] : []), `runpy.run_path(MAIN${main})`, ...(r.out ? [`assert capsys.readouterr().out == ${JSON.stringify(r.out)}`] : []), ...out.map(([n, t]) => { const json = /^\s*[[{]/.test(t) && asPython(t); if (json) needs.push('import json'); return json ? `assert json.loads((tmp_path / "${n}").read_text()) == ${json}` : `assert (tmp_path / "${n}").read_text() == ${JSON.stringify(t)}`; })];
+    return answer('python', `${uniq([...needs, 'import runpy']).sort().join('\n')}\nfrom pathlib import Path\n\nMAIN = str(Path(__file__).with_name("main.py"))\n${above.length ? `${above.join('\n')}\n` : ''}\n\ndef test_output(tmp_path, monkeypatch${r.out ? ', capsys' : ''}):\n${indent(lines.map(broken))}`, [OUTPUT, TMP, PYTEST]);
+  };
   const scriptTest = p => {
-    const r = O.play(p); if (!known(r) || r.error || !r.out || r.notes.length || r.out.length > 400) return ''; const main = /^if __name__\s*==/m.test(p.code) ? ', run_name="__main__"' : '', ask = r.inputs.length, text = ask ? F.pyRun(p.code, { inputs: r.inputs }).out : r.out;
+    const r = O.play(p); if (known(r) && !r.error && (r.made || r.files || r.args)) return r.notes.length || (r.out || '').length > 400 ? '' : madeInto(p) || folderTest(p, r); if (!known(r) || r.error || !r.out || r.notes.length || r.out.length > 400) return ''; const main = /^if __name__\s*==/m.test(p.code) ? ', run_name="__main__"' : '', ask = r.inputs.length, text = ask ? F.pyRun(p.code, { inputs: r.inputs }).out : r.out;
     const l = text.split('\n').slice(0, -1), want = l.length > 3 ? `(\n${l.map(x => `        ${JSON.stringify(`${x}\n`)}`).join('\n')}\n    )` : JSON.stringify(text);
     const inputs = ask ? `    answers = iter([${r.inputs.map(x => `"${x}"`).join(', ')}])\n    monkeypatch.setattr("builtins.input", lambda text="": print(text, end="") or next(answers))\n` : '';
     return answer('python', `import runpy\n\n\ndef test_output(capsys${ask ? ', monkeypatch' : ''}):\n${inputs}    runpy.run_path("main.py"${main})\n    assert capsys.readouterr().out == ${want}`, [OUTPUT, `Better for the long run: put the work into a function that gives back its result. Say "Put it into a function", and I do that.${ask ? ' `monkeypatch` answers the questions of `input()`.' : ''}`, PYTEST]);
@@ -581,10 +630,14 @@ class BaseModel:
     return answer('python', `from streamlit.testing.v1 import AppTest\n\n\n${tests.join('\n\n\n')}`, [`${tick('AppTest')} belongs to Streamlit. It runs the page without a browser and gives you its parts as lists: ${tick('at.title')}, ${tick('at.chat_input')}, ${tick('at.chat_message')}.`, lacks ? `The page needs ${tick(other)}, which is not in the program that you pasted. For a test let it give back fixed pieces, for example ${tick('yield "30 days"')}, so that no model is asked.` : /invoke\(|completions|\.run\(|\.stream\(/.test(p.code) ? 'This test asks the real model. Put the call into a file of its own, then a test can replace it.' : '', 'Save the page as `app.py`, the test as `test_app.py`, and run `pytest` (`pip install pytest`).']);
   };
 
-  F.programTest = p => {
-    if (!p.rd || p.lang !== 'python') return ''; const fns = p.rd.C.fns.filter(f => insideOf(f, p) && !insideOf(f, p).head.deep), any = write => fns.map(f => write(f, p)).find(Boolean) || '';
+  const testFor = p => {
+    const fns = p.rd.C.fns.filter(f => insideOf(f, p) && !insideOf(f, p).head.deep), any = write => fns.map(f => write(f, p)).find(Boolean) || '';
     if (p.rd.C.routes.length) return service(p); if (fns.length || p.rd.C.cls.length) return any(again) || vectors(p) || any(tokens) || plain(p) || fns.filter(f => f !== 'main').map(f => outside(f, p)).find(Boolean) || classTest(p) || page(p);
     return bindings(p) || page(p) || scriptTest(p) || madeInto(p);
+  };
+  F.programTest = p => {
+    if (!p.rd || p.lang !== 'python') return ''; const g = guarded(p), t = g ? testFor(g) : ''; if (!t.startsWith('Here is a test:')) return testFor(p);
+    return t.replace('Here is a test:', () => `Here is a test. The last lines of the program would run each time the test imports it, so they go below ${tick('if __name__ == "__main__":')} first. Save this as ${tick('main.py')}:\n\n${fence('python', g.code)}\n\nThe test:`);
   };
   F.testKit = { MOCK, answer, indent, quoted, partsOf, alone, results, passes, valueIn, standIns, trialCode, patchText, runsOnImport };
 })();
