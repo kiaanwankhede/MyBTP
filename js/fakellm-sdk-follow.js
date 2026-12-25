@@ -234,7 +234,7 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
   K.last = (hist, about) => {
     const l = (hist || []).filter(m => m.role === 'user' || m.role === 'assistant'); let n = 0, test = null; const odd = [];
     // "Which packages do I need?", "Is it safe?": questions about the code, whoever answers them
-    const ofCode = j => !!(F.codeAsk && F.codeAsk(textOf(l[j]), l.slice(0, j)));
+    const ofCode = j => !!(F.codeAsk && F.codeAsk(textOf(l[j]), l.slice(0, j))) || !!K.ways(textOf(l[j]), l.slice(0, j));
     for (let i = l.length - 1; i >= 0 && n < 10; i--) {
       if (!said(l[i])) continue; n++; const a = textOf(l[i]); let own = null;
       // an answer with a unit test: the test is its last block, the function for it may stand above
@@ -355,6 +355,6 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
   K.about = about; K.nameOf = lookup; K.gloss = GLOSS; K.lineIn = lineIn; K.ask = { EXPLAIN, SIMPLE, TOPIC, TESTASK };
 
   /* ---------- the entrance ---------- */
-  const NAMED = /\b(?:code|program|script|lines? \d+|function|handler)\b/i; const next = F.sdkNext; F.sdkNext = (raw, hist) => { const p = K.last(hist, about); if (!p) return next(raw, hist); if (!p.gap || NAMED.test(String(raw))) { const t = about(raw, p); if (t) return t; } return next(raw, hist, p); };
+  const NAMED = /\b(?:code|program|script|lines? \d+|function|handler)\b/i; const next = F.sdkNext; F.sdkNext = (raw, hist) => { const two = K.ways(raw, hist); if (two) return two; const p = K.last(hist, about); if (!p) return next(raw, hist); if (!p.gap || NAMED.test(String(raw))) { const t = about(raw, p); if (t) return t; } return next(raw, hist, p); };
   const askFirst = F.sdkAsk; F.sdkAsk = raw => F.sdkName(raw) || askFirst(raw);
 })();
