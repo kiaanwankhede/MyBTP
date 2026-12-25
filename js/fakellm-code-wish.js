@@ -35,6 +35,6 @@
   const OTHER = /^(?:explain|describe|summari[sz]e|debug|walk|go through|tell me what|what (?:does|do) (?:it|this|that)(?: \w+)?$|what(?: is|'s) (?:it|this|that|wrong)|what (?:is|are) (?:the )?(?:mistakes?|bugs?|errors?|problems?)|find|spot|look for|(?:is|are) (?:it|there|this)\b.*\b(?:correct|right|bugs?|mistakes?|errors?|wrong|valid|working)|why (?:does|do|is|doesn't)|(?:can|could) (?:you|it) (?:explain|describe))\b/i;
   F.codeWish = raw => {
     const s = String(raw || ''); if ((s.match(/```/g) || []).length > 2) return ''; const c = F.splitCode(s); if (!c || !c.code || !c.ins || c.code.length < 24) return ''; const ins = c.ins.trim(); if (ins.length > 260 || /\n\s*\n/.test(ins)) return '';
-    const q = F.plainWish(ins); if (!q || q.length > 200 || (OTHER.test(q) && !/\bwith (?:inline )?comments\b/i.test(q))) return ''; return F.programNext(q, [{ role: 'user', content: s }, { role: 'assistant', content: '' }]);
+    const q = F.plainWish(ins); if (!q || q.length > 200 || (OTHER.test(q) && !F.wrongAsk.is(q) && !/\bwith (?:inline )?comments\b/i.test(q))) return ''; return F.programNext(q, [{ role: 'user', content: s }, { role: 'assistant', content: '' }]);
   };
 })();
