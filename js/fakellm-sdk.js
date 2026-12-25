@@ -32,7 +32,7 @@
     ['filter', /\bcontent[- ]?(?:filter|safety|moderation)\w*|\bprompt shield\b|\bfilter(?:ing|s)?\b[^.?!]{0,30}\b(?:harmful|hate|violen\w+|toxic|offensive)\b|\b(?:harmful|hate|violen\w+)\b[^.?!]{0,20}\bfilter/i, /\b(?:input|output) filter\w*|\bfilter(?:ing|s)?\b[^.?!]{0,20}\b(?:content|input|output|answers?|prompts?)\b|\bfiltering module\b/i],
     ['translate', /\btranslation (?:module|config\w*)\b|\b(?:input|output) translation\b/i, /\btranslation\b/i],
     ['fallback', /\bfall ?back (?:models?|config\w*)\b|\bmodel fall ?backs?\b/i, /\bfall ?backs?\b|\b(?:second|other|another|backup|spare) model\b[^.?!]{0,40}\b(?:fail|down|busy|available|error|work)\w*|\bif (?:the|a|one|my) (?:first )?model\b[^.?!]{0,30}\b(?:fail|down|busy|not available|not work)\w*/i],
-    ['history', /\bchat ?bots?\b|\b(?:chat|conversation|messages?)[- ]?history\b|\bmulti[- ]?turn\b/i, /\bremember\w*\b|\bconversation(?:al)?\b|\bmemory\b|\bfollow[- ]up questions?\b|\bchat (?:loop|program|app|function)\b/i],
+    ['history', /\bchat ?bots?\b|\bchat (?:with (?:an? |its )?(?:memory|history)|in (?:python|java ?script|node(?:\.?js)?|type ?script|java)|(?:that|which) (?:calls|uses|asks|remembers))\b|\b(?:chat|conversation|messages?)[- ]?history\b|\bmulti[- ]?turn\b/i, /\bremember\w*\b|\bconversation(?:al)?\b|\bmemory\b|\bfollow[- ]up questions?\b|\bchat (?:loop|program|app|function)\b/i],
     ['image', null, /\b(?:images?|pictures?|photos?|screenshots?|vision|multimodal)\b/i],
     ['file', null, /\bpdfs?\b|\b(?:send|attach|upload|pass|read|give|with|summari[sz]e)\b[^.?!]{0,24}\b(?:a |the |my )?(?:documents?|files?)\b/i],
     ['effort', /\breasoning[_ ]effort\b/i, /\breasoning\b|\bthink(?:ing)?\b[^.?!]{0,20}\b(?:harder|longer|budget|effort|more|mode|level)\b/i],
