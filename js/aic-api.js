@@ -100,10 +100,16 @@
   };
   // a parameter that the model refuses, in the form of OpenAI's error object
   AIC.badParam = no => ({ message: no.message, type: 'invalid_request_error', param: no.param, code: /^Unsupported value/.test(no.message) ? 'unsupported_value' : /^Unsupported parameter/.test(no.message) ? 'unsupported_parameter' : null });
+  const ctext = m => typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map(x => x.text || '').join(' ') : '';
+  // a program may send its question once more behind the results of the tools (the template of an orchestration call does that): this is
+  // no new question. The messages up to the last result of a tool, or all
+  const upToTools = (msgs, text) => {
+    const at = msgs.map(m => m.role).lastIndexOf('tool'); const li = msgs.map(m => m.role).lastIndexOf('user'); if (at < 0 || li < at || msgs.slice(at + 1).some(m => m.role === 'assistant')) return msgs;
+    const asked = msgs.slice(0, at).filter(m => m.role === 'user').pop(); return asked && text(asked).trim() === text(msgs[li]).trim() ? msgs.slice(0, at + 1) : msgs;
+  };
   AIC.chat = (mname, body, rg, route) => {
-    const msgs = body.messages || []; if (!msgs.length) return err(400, "'messages' is a required property");
+    const msgs = upToTools(body.messages || [], ctext); if (!msgs.length) return err(400, "'messages' is a required property");
     const mdl = model(mname); const no = ModelParams.error(mdl, body, true); if (no) return [400, { error: AIC.badParam(no) }];
-    const ctext = m => typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map(x => x.text || '').join(' ') : '';
     const sys = msgs.filter(m => m.role === 'system').map(ctext).join('\n'); const last = msgs[msgs.length - 1]; const userQ = msgs.filter(m => m.role === 'user').map(ctext).pop() || '';
     let message; let finish = 'stop';
     const choice = body.tool_choice; const all = body.tools || []; const named = choice && (choice.function || {}).name; const one = named && all.find(t => (t.function || {}).name === named); // tool_choice: auto, none, required or one function
@@ -896,12 +902,12 @@
     // the model
     // a prompt without a user message: the model answers its last message
     let li = -1; msgs.forEach((m, i) => { if (m.role === 'user') li = i; }); if (li < 0 && msgs.length && msgs[msgs.length - 1].role === 'system') li = msgs.length - 1;
-    const sys = msgs.filter((m, i) => m.role === 'system' && i !== li).map(m => m.content).join('\n');
-    const prompt = li >= 0 ? msgs[li].content : ''; const history = msgs.filter((m, i) => i !== li && m.role !== 'system');
+    const sys = [...new Set(msgs.filter((m, i) => m.role === 'system' && i !== li).map(m => m.content))].join('\n');
+    const prompt = li >= 0 ? msgs[li].content : ''; const talk = upToTools(msgs, m => m.content); const history = msgs.filter((m, i) => i !== li && m.role !== 'system');
     const bad = FakeLLM.strictErrs(n.tools, n.rf && n.rf.json_schema, n.model); if (bad) return fail(400, 'LLM Module', bad);
     const mdl = mod; const refusedP = ModelParams.error(mdl, n.params); if (refusedP && !n.drop) return fail(400, 'LLM Module', refusedP.message); const gave = Object.keys(n.params); if (refusedP) n.params = ModelParams.drop(mdl, n.params); const dropped = gave.filter(k => !(k in n.params));
-    let text; let calls = null; const lastRaw = rawAll[rawAll.length - 1] || {};
-    const plan = n.tools.length && prompt ? FakeLLM.agent.turn(msgs.map((m, i) => Object.assign({}, rawAll[i], { content: m.content })), n.tools) : null; // tools of a data service: planned over several turns
+    let text; let calls = null; const lastRaw = rawAll[talk.length - 1] || {};
+    const plan = n.tools.length && prompt ? FakeLLM.agent.turn(talk.map((m, i) => Object.assign({}, rawAll[i], { content: m.content })), n.tools) : null; // tools of a data service: planned over several turns
     if (plan) { calls = plan.calls || null; if (!calls) text = n.rf && n.rf.type === 'json_schema' && FakeLLM.fromSchema ? J(FakeLLM.fromSchema(n.rf.json_schema.schema, plan.text, sys)) : plan.text; }
     else if (lastRaw.role === 'tool') { // an agent loop: the tool results are in; call a tool that is still missing, or answer from the results
       const names = {}; rawAll.forEach(m => (m.tool_calls || []).forEach(c => { names[c.id] = (c.function || {}).name; }));

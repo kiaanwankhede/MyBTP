@@ -1,6 +1,8 @@
 import copy
+import inspect
 import typing
 
+from ..config import writers
 from ..errors import GraphRecursionError, InvalidUpdateError
 
 START = "__start__"
@@ -120,7 +122,6 @@ class CompiledStateGraph:
         return out
 
     def _call(self, fn, state, config):
-        import inspect
         try:
             n = len(inspect.signature(fn).parameters)
         except (TypeError, ValueError):
@@ -130,12 +131,16 @@ class CompiledStateGraph:
         return fn(state, config) if n >= 2 else fn(state)
 
     def _run(self, input, config=None):
+        """Runs the nodes and tells what happens: ("values", state) at the start and after each step, and for each node ("custom", data),
+        ("messages", (piece of a message, about)) and ("updates", {node: update}). ("await", coroutine) is an asynchronous node."""
+        from langchain_core.language_models import listeners, pieces_of
         config = config or {}
         tid = ((config.get("configurable") or {}).get("thread_id"))
         state = {}
         if self.checkpointer is not None and tid is not None:
             state = copy.copy(self.checkpointer.storage.get(tid, {}))
         state = self._merge(state, input)
+        yield "values", dict(state)
         frontier = self._next(START, state)
         steps = 0
         limit = config.get("recursion_limit", 25)
@@ -152,11 +157,29 @@ class CompiledStateGraph:
             for n in dict.fromkeys(frontier):
                 if n not in self.g.nodes:
                     raise ValueError(f"Node '{n}' not found")
-                up = self._call(self.g.nodes[n], dict(state), config)
+                heard, written = [], []
+                listeners.append(heard)
+                writers.append(written)
+                try:
+                    up = self._call(self.g.nodes[n], dict(state), config)
+                    if inspect.isawaitable(up):
+                        up = yield "await", (n, up)
+                finally:
+                    listeners[:] = [x for x in listeners if x is not heard]
+                    writers[:] = [x for x in writers if x is not written]
                 updates.append((n, up))
+                about = {"langgraph_step": steps, "langgraph_node": n, "langgraph_triggers": (f"branch:to:{n}",), "langgraph_path": ("__pregel_pull", n)}
+                new = up.get("messages") if isinstance(up, dict) else None
+                own = [m for m in (new if isinstance(new, list) else [new] if new else []) if hasattr(m, "type") and not any(m is h for h in heard)]
+                for data in written:
+                    yield "custom", data
+                for message in heard + own:
+                    for piece in pieces_of(message):
+                        yield "messages", (piece, about)
             for n, up in updates:
                 state = self._merge(state, up)
-                yield n, up, dict(state)
+                yield "updates", {n: up}
+            yield "values", dict(state)
             for n, _ in updates:
                 nxt += self._next(n, state)
             frontier = nxt
@@ -164,16 +187,58 @@ class CompiledStateGraph:
             self.checkpointer.storage[tid] = dict(state)
         self._last = state
 
-    def invoke(self, input, config=None, **kw):
-        state = dict(input) if isinstance(input, dict) else {}
-        for _ in self._run(input, config):
-            pass
-        return getattr(self, "_last", state)
+    def _events(self, input, config):
+        for kind, data in self._run(input, config):
+            if kind == "await":
+                node, waiting = data
+                waiting.close()
+                raise TypeError(f'No synchronous function provided to "{node}".\nEither initialize with a synchronous function or invoke via the async API '
+                                "(ainvoke, astream, etc.)")
+            yield kind, data
 
-    def stream(self, input, config=None, stream_mode="updates", **kw):
-        for n, up, st in self._run(input, config):
-            yield st if stream_mode == "values" else {n: up}
+    async def _aevents(self, input, config):
+        run, back = self._run(input, config), None
+        while True:
+            try:
+                kind, data = run.send(back)
+            except StopIteration:
+                return
+            back = await data[1] if kind == "await" else None
+            if kind != "await":
+                yield kind, data
+
+    @staticmethod
+    def _wanted(modes):
+        """What to give for an event: the data alone for one mode, with a list of modes a pair (mode, data)."""
+        known = ("values", "updates", "messages", "custom")
+        for m in [modes] if isinstance(modes, str) else modes:
+            if m not in known:
+                raise ValueError(f"Invalid stream mode: {m}. Use one of {', '.join(known)}.")
+        return lambda kind, data: ([data] if kind == modes else []) if isinstance(modes, str) else [(kind, data)] if kind in modes else []
+
+    def invoke(self, input, config=None, **kw):
+        for _ in self._events(input, config):
+            pass
+        return self._last
+
+    async def ainvoke(self, input, config=None, **kw):
+        async for _ in self._aevents(input, config):
+            pass
+        return self._last
+
+    def stream(self, input, config=None, *, stream_mode="updates", **kw):
+        """updates: what each node has changed. values: the whole state at the start and after each step. messages: the words of the
+        answers, each with the node that it comes from. custom: what a node writes with get_stream_writer()."""
+        wanted = self._wanted(stream_mode)
+        for event in self._events(input, config):
+            yield from wanted(*event)
+
+    async def astream(self, input, config=None, *, stream_mode="updates", **kw):
+        wanted = self._wanted(stream_mode)
+        async for event in self._aevents(input, config):
+            for x in wanted(*event):
+                yield x
 
     def get_state(self, config):
         tid = ((config or {}).get("configurable") or {}).get("thread_id")
-        return type("StateSnapshot", (), {"values": dict((self.checkpointer.storage if self.checkpointer else {}).get(tid, {}))})()
+        return type("StateSnapshot", (), {"values": dict((self.checkpointer.storage if self.checkpointer else {}).get(tid, {})), "next": ()})()

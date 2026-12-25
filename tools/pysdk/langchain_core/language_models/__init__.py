@@ -6,6 +6,26 @@ from ..messages import AIMessage, AIMessageChunk, BaseMessage, convert
 from ..runnables import Runnable, RunnableBinding
 
 
+listeners = []  # LangGraph puts a list in here while a node runs, to hear the answers of all models in it
+
+
+def _tell(message):
+    for heard in listeners:
+        heard.append(message)
+    return message
+
+
+def pieces_of(message):
+    """A whole answer as AIMessageChunks: its words, then the tool calls and the tokens. Other messages stay as they are."""
+    if message.type != "ai" or isinstance(message, AIMessageChunk):
+        yield message
+        return
+    words = message.content.split(" ") if isinstance(message.content, str) else [message.content]
+    for i, w in enumerate(words):
+        yield AIMessageChunk(w + " " if isinstance(w, str) and i < len(words) - 1 else w, id=message.id)
+    yield AIMessageChunk("", id=message.id, tool_calls=message.tool_calls, usage_metadata=message.usage_metadata, response_metadata=message.response_metadata)
+
+
 def to_messages(input):
     if hasattr(input, "to_messages"):
         return input.to_messages()
@@ -43,11 +63,7 @@ class BaseChatModel(Runnable):
 
     def _pieces(self, messages):
         """The answer as AIMessageChunks. Without streaming in the service: the words of the whole answer."""
-        m = self._chat(messages)
-        words = m.content.split(" ") if isinstance(m.content, str) else [m.content]
-        for i, w in enumerate(words):
-            yield AIMessageChunk(w + " " if isinstance(w, str) and i < len(words) - 1 else w)
-        yield AIMessageChunk("", tool_calls=m.tool_calls, usage_metadata=m.usage_metadata, response_metadata=m.response_metadata)
+        yield from pieces_of(self._chat(messages))
 
     def _tuned(self, settings):
         settings = {k: v for k, v in settings.items() if v is not None}
@@ -65,13 +81,13 @@ class BaseChatModel(Runnable):
     def invoke(self, input, config=None, *, stop=None, **kw):
         message = self._tuned({"stop": stop, **kw})._chat(to_messages(input))
         message.id = message.id or f"lc_run--{uuid.uuid4()}-0"
-        return message
+        return _tell(message)
 
     def stream(self, input, config=None, *, stop=None, **kw):
         run = f"lc_run--{uuid.uuid4()}"
         for piece in self._tuned({"stop": stop, **kw})._pieces(to_messages(input)):
             piece.id = piece.id or run
-            yield piece
+            yield _tell(piece)
 
     def transform(self, pieces, config=None, **kw):
         from ..utils.steps import last_of
