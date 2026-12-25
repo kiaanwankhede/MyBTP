@@ -426,5 +426,5 @@
     if (FIRST.test(q) && (t = withFirst(q, p))) return t; if (ORDER.test(q) && (t = withOrder(q, p))) return t; if (AVERAGE.test(q) && (t = withAverage(q, p))) return t; if (CHART.test(q) && (t = withChart(q, p))) return t; if (SERVICE.test(q) && (t = withService(q0, p))) return t; return withParams(q0, p);
   };
   const change = F.programChange; F.programChange = (q0, p) => early(q0, p) || change(q0, p) || more(q0, p);
-  F.moreKit = { SERVICE, STREAM, CHECK, ASK, SAVE, CHAT, FIRST, ORDER, AVERAGE, CHART, re, small, withService, ownFns };
+  F.moreKit = { SERVICE, STREAM, CHECK, ASK, SAVE, CHAT, FIRST, ORDER, AVERAGE, CHART, re, small, withService, ownFns, importInto };
 })();

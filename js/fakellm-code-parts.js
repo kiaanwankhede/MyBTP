@@ -122,10 +122,15 @@
     for (const re of all) { const l = []; for (const r of p.rd.rows) { if (r.imports || l.some(x => x.r.a <= r.a && x.r.b >= r.b)) continue; const t = E.raw(r), m = re.exec(t); if (m && !/\{\{?\??\w+\}?\}|\$\{/.test(m[1])) l.push({ r, t, at: m.index + m[0].length - m[1].length, old: m[1] }); } if (l.length) return { ...l[0], E, n: l.length }; }
     return null;
   };
-  const newText = (q0, p) => {
-    const m = CHANGE.exec(q0), o = !m && OTHER.exec(q0); if (!m && !o) return ''; const kind = m ? m[1] : 'question'; let to = (m ? m[2] : o[2]).trim(); const quoted = /^(["'`])(.+)\1$/.exec(to);
+  // "Change the question to …", 'Ask "…" instead': which text shall change, and what shall stand there
+  const wantedText = (q0, p) => {
+    const m = CHANGE.exec(q0), o = !m && OTHER.exec(q0); if (!m && !o) return null; const kind = m ? m[1] : 'question'; let to = (m ? m[2] : o[2]).trim(); const quoted = /^(["'`])(.+)\1$/.exec(to);
     if (quoted) to = quoted[2]; else if (/\?\s*$/.test(p.said || '') && /^(?:what|how|why|who|when|where|which|can|is|are|do|does)\b/i.test(to)) to = `${to}?`;
-    if (!quoted && !o && (/^(?:-?\d[\d.,]*%?|true|false|none|null)$/i.test(to) || /^(?:gpt|claude|gemini|mistral|anthropic)/i.test(to) || /\.\w{2,5}$/.test(to) || !(ASKED.test(kind) || SYSTEM.test(kind) || to.split(' ').length < 6))) return '';
+    if (!quoted && !o && (/^(?:-?\d[\d.,]*%?|true|false|none|null)$/i.test(to) || /^(?:gpt|claude|gemini|mistral|anthropic)/i.test(to) || /\.\w{2,5}$/.test(to) || !(ASKED.test(kind) || SYSTEM.test(kind) || to.split(' ').length < 6))) return null;
+    return { kind, to };
+  };
+  const newText = (q0, p) => {
+    const w = wantedText(q0, p); if (!w) return ''; const { kind } = w; let { to } = w;
     const x = textAt(kind, p); if (!x) return ''; const was = x.old.slice(1, -1); if (was === to) return `That stands there already, in line ${x.r.a}: ${tick(x.old)}`;
     let c = x.old[0]; if (to.includes(c)) { const d = c === '"' ? "'" : '"'; if (to.includes(d)) to = to.split(c).join(`\\${c}`); else c = d; }
     x.E.put(x.r, x.t.slice(0, x.at) + c + to + c + x.t.slice(x.at + x.old.length));
@@ -138,5 +143,5 @@
     return (FUNCTION.test(q) && intoFunction(p)) || fromFile(q0, p) || (M.FIRST.test(q) && firstOnes(q, p)) || (M.ORDER.test(q) && eachInOrder(q, p)) || (M.ASK.test(q) && py(p) && !serves(p) && (askTexts(p) || askRange(p))) || '';
   };
   F.programChange = (q0, p) => (p.rd && p.rd.lang !== 'java' && newText(q0, p)) || change(q0, p) || own(q0, p);
-  F.partsKit = { fileIn, single };
+  F.partsKit = { fileIn, single, textAt, wantedText };
 })();

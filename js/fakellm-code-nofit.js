@@ -483,6 +483,7 @@
     [q => ROUTE.test(q), noRoute], [q => LOGIN.test(q), noLogin], [q => CORS.test(q), noCors], [q => DB.test(q), noDb], [q => FIELD.test(q), noField], [q => DOCS.test(q), noDocs], [q => TYPES.test(q), noTypes], [q => RETRY.test(q), noRetry], [q => TIMEOUT.test(q), noTimeout], [q => LOG.test(q), noLog], [q => ERRORS.test(q), noErrors], [q => SDK.test(q) && USE.test(q.replace(/^rewrite|^convert|^port/, 'use')), noSdk],
     [q => M.CHECK.test(q), noCheck], [q => M.SAVE.test(q), noSave], [q => TEST.test(q), noTest], [q => FUNCTION.test(q), noFunction], [q => M.FIRST.test(q), (q, p) => ofList(q, p, 'first')], [q => M.ORDER.test(q), (q, p) => ofList(q, p, 'order')], [q => M.AVERAGE.test(q), (q, p) => ofList(q, p, 'average')], [q => M.CHART.test(q), (q, p) => ofList(q, p, 'chart')], [q => M.ASK.test(q), noInput], [q => SET.test(q), noValue],
   ];
+  F.nofitKit = { brain, lost, none, offer, what, language, says };
   F.wishMisfit = (q0, p) => {
     if (!p.rd) return ''; const q = small(q0); if (q.length > 160) return '';
     for (const [is, say] of TABLE) { const t = is(q) ? say(q, p, q0) : ''; if (t) return t; }
