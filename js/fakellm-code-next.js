@@ -324,7 +324,7 @@
   F.programNext = (raw, hist) => {
     const s = String(raw || ''); if (s.length > 400 || /```|\n/.test(s.trim())) return ''; const p = lastOne(hist); if (!p) return ''; const l = p.all; let gap = 0;
     const mine = t => answer(t, p) || (F.codeAsk && F.codeAsk(t, asCode(p)));
-    for (let i = p.at + 1; i < l.length; i++) { if (l[i].role !== 'user') continue; const a = l[i + 1] ? textOf(l[i + 1]) : ''; if (a && !F.weakAnswer(a) && !/^(?:The practice model translates only|I see the code)/.test(a) && !mine(textOf(l[i]))) gap++; } if (gap && !STRONG.test(s) && (gap > 2 || LOOSE.test(clean(s)))) return ''; const t = answer(s, p);
+    const trouble = q => F.errorAsk && (F.errorAsk.isMessage(q) || F.errorAsk.complaint(q)); for (let i = p.at + 1; i < l.length; i++) { if (l[i].role !== 'user' || trouble(textOf(l[i]))) continue; const a = l[i + 1] ? textOf(l[i + 1]) : ''; if (a && !F.weakAnswer(a) && !/^(?:The practice model translates only|I see the code)/.test(a) && !mine(textOf(l[i]))) gap++; } if (gap && !STRONG.test(s) && (gap > 2 || LOOSE.test(clean(s)))) return ''; const t = answer(s, p);
     // after another topic the words of the question must point to the program: "What happens when the ticket does not exist?"
     if (t && gap && !STRONG.test(s) && !(s.toLowerCase().match(/[a-z]{4,}/g) || []).some(w => !/^(?:what|does|when|with|this|that|have|there|then|from|will|would|make|like|also|only|into|your|code)$/.test(w) && p.code.toLowerCase().includes(w.replace(/s$/, '')))) return ''; return t;
   };

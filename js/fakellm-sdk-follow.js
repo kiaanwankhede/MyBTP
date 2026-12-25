@@ -229,6 +229,7 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
   // answers that belong to the program without a word of the table above: how to run it, and why a change makes no sense
   const SAME = /^(?:There is nothing to stream here|That does not fit |[A-Z][\w ]+ belongs? to the orchestration service, and a batch job|1\. (?:Copy the service key|SAP Business Application Studio: `cds init))/;
   // the last program that calls a model. gap = questions since then that were not about it; from the second one on "it" means something else
+  const trouble = m => { const E = F.errorAsk; return !!(m && E && (E.isMessage(textOf(m)) || E.complaint(textOf(m)))); };
   K.last = (hist, about) => {
     const l = (hist || []).filter(m => m.role === 'user' || m.role === 'assistant'); let n = 0, test = null; const odd = [];
     for (let i = l.length - 1; i >= 0 && n < 10; i--) {
@@ -237,10 +238,10 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
       if (TEST.test(a)) { const all = K.blocksOf(a); if (n < 4 && !test) test = all[all.length - 1]; if (all.length < 2) continue; own = all.slice(0, -1); }
       const w = own ? K.read(fence(own[0].lang, own[0].code), true) : K.read(a);
       if (w) {
-        const p = { w, blocks: own || K.blocksOf(a), text: a, gap: 0, test: null }; if (odd.some(j => !about || !about(textOf(l[j - 1]), p))) return null; if (about) for (let j = i + 1; j < l.length; j++) { if (said(l[j]) || about(textOf(l[j]), p)) continue; const r = textOf(l[j + 1]); if (!WEAK.test(r) && !SAME.test(r) && !(F.weakAnswer && F.weakAnswer(r))) p.gap++; }
+        const p = { w, blocks: own || K.blocksOf(a), text: a, gap: 0, test: null }; if (odd.some(j => !about || !about(textOf(l[j - 1]), p))) return null; if (about) for (let j = i + 1; j < l.length; j++) { if (said(l[j]) || about(textOf(l[j]), p) || trouble(l[j])) continue; const r = textOf(l[j + 1]); if (!WEAK.test(r) && !SAME.test(r) && !(F.weakAnswer && F.weakAnswer(r))) p.gap++; }
         if (p.gap > 1) return null; p.test = test; for (let j = i - 1; j >= 0 && i - j < 12; j--) if (said(l[j]) && K.read(textOf(l[j]))) { p.before = K.blocksOf(textOf(l[j])); break; } return p;
       }
-      if (/```/.test(a) && !OURS.test(a)) odd.push(i);
+      if (/```/.test(a) && !OURS.test(a) && !trouble(l[i - 1])) odd.push(i);
     }
     return null;
   };
