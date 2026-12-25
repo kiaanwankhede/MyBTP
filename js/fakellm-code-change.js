@@ -19,7 +19,7 @@
   };
   // moves lines to the right. The lines inside of a text in three quotes (or backticks) stay, they belong to the text
   const shift = (t, pad) => { let open = ''; return t.split('\n').map(l => { const was = open; for (const m of l.matchAll(/"""|'''|(?<!\\)`/g)) open = open ? (open === m[0] ? '' : open) : m[0]; return was || !l.trim() ? l : pad + l; }).join('\n'); };
-  const STDLIB = /^(?:abc|argparse|array|asyncio|ast|base64|bisect|calendar|codecs|collections|concurrent|configparser|contextlib|copy|csv|dataclasses|datetime|decimal|difflib|email|enum|fractions|functools|getpass|glob|gzip|hashlib|heapq|hmac|html|http|importlib|inspect|io|itertools|json|logging|math|mimetypes|multiprocessing|operator|os|pathlib|pickle|platform|pprint|queue|random|re|secrets|shutil|signal|smtplib|socket|sqlite3|ssl|statistics|string|struct|subprocess|sys|tempfile|textwrap|threading|time|timeit|traceback|types|typing|unicodedata|unittest|urllib|uuid|warnings|webbrowser|xml|zipfile|zoneinfo)$/;
+  const STDLIB = F.pyStandard;
   const modOf = l => (/^(?:import|from)\s+(\w+)/.exec(l) || [])[1] || '';
   // one more import of Python at the right place
   const addPy = (c, line) => {

@@ -173,6 +173,6 @@
     const x = t ? improve(p, false, TIDY) : i ? improve(p) : ''; if (x) return x; const v = review(p, q); if ((!i && !t) || /I found nothing that has to be changed/.test(v)) return v; return `${t ? 'There is little to tidy up in it.' : 'I found nothing that I could change without asking you.'} ${v}`;
   };
   F.programChange = (q0, p) => answer(q0, p) || change(q0, p);
-  F.reviewKit = { rows, at, owners, caught, inLoop, isDef, python, first, web, wish, prompts, make, POINTS, GOOD, STEPS, ALL, TIDY };
+  F.reviewKit = { rows, at, owners, caught, inLoop, isDef, python, first, web, grab, wish, prompts, make, POINTS, GOOD, STEPS, ALL, TIDY };
   F.programReview = { review, improve, points, good };
 })();

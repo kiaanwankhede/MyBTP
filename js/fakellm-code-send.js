@@ -18,7 +18,9 @@
   const ITSELF = /^(?:please |can you )*(?:send|mail|e-?mail|forward|share)\b (?:me |us )?(?:this|the|my|your) (?:program|code|script|function|file)\b(?!.*\bresult)/;
   // the text of a letter is wanted, not a change of the program
   const LETTER = /\b(?:that|about|saying|asking|because|regarding)\b|^(?:please )?write (?:me )?an? (?:e-?)?mail\b(?!.*\b(?:when|if)\b)|\breply\b|\baddress(?:es)?\b|^(?:please )?send an? (?:e-?)?mail to (?!(?:me|us|my|our|the|all|everybody)\b)[\w@.-]+$/;
-  const placeOf = q => (!SEND.test(q) || LETTER.test(q) || ITSELF.test(q) ? '' : /\bteams\b/.test(q) ? 'teams' : /\bslack\b/.test(q) ? 'slack' : 'mail');
+  // "Tell me when it fails" names no place
+  const TELL = re(`(?:(?:e-?)?mail|notify|inform|alert|tell|warn|ping|message|let) (?:me|us|my (?:team|colleagues|manager)|the team|somebody|someone)(?: know)? (?:when|if|as soon as|once|in case|whenever|every time) IT (?:ever |should )?(?:fails?|crash(?:es)?|stops?(?: working| with an error)?|breaks?|goes wrong|ends with an error|throws an error|does not (?:run|work)|has an error)\\b.{0,30}`);
+  const placeOf = q => (TELL.test(q) && !new RegExp(WAYS.replace('|e-?mails?|mails?', '')).test(q) ? 'mail' : !SEND.test(q) || LETTER.test(q) || ITSELF.test(q) ? '' : /\bteams\b/.test(q) ? 'teams' : /\bslack\b/.test(q) ? 'slack' : 'mail');
   F.sendWish = q0 => placeOf(M.small(String(q0))) !== '';
   const FAILS = /\b(?:when|if|as soon as|in case|once)\b.*\b(?:fail\w*|errors?|crash\w*|exceptions?|breaks?|wrong|problems?|stops?)\b|\bon (?:an )?(?:errors?|failures?|exceptions?)\b/;
 
@@ -149,6 +151,14 @@
   const senderOf = (p, to) => (py(p) ? { name: SENDER[to].py[0], fn: SENDER[to].py[2] } : { name: SENDER[to].js[0], fn: SENDER[to].js[1] });
   const first = p => p.rd.rows.find(r => !r.imports && !r.note);
   const MODULE = p => js(p) && !has(p, /\bawait\b|^import\b|^export\b/m) && 'An `await` outside of a function needs an ES module: save the file as `main.mjs`, or write `"type": "module"` into package.json.';
+  // "Send it to Slack and by e-mail": one place after the other
+  const twoPlaces = (q, p) => {
+    const l = Object.keys(WAY).filter(k => WAY[k].test(q)); if (l.length < 2 || !placeOf(q) || FAILS.test(q) || /\b(?:or|instead|not)\b/.test(q) || l.some(k => definedAt(p, k))) return '';
+    const { grab, make } = F.reviewKit; let a = grab(sendsOutput(p, l[0]) || sendsCall(p, l[0]) || sendsEnd(p, l[0])), notes = a ? a.notes : [], now = p; if (!a) return '';
+    for (const k of l.slice(1)) { now = make(now, a.code); a = grab(toBoth(now, l[0], k)); if (!a) return ''; notes = notes.concat(a.notes); }
+    return reply(`Here is the program that sends its result ${l.slice(0, -1).map(k => PLACE[k]).join(', ')} and ${PLACE[l[l.length - 1]]}`, p, a.code, [...new Set(notes)]);
+  };
+
   const lead = (to, call) => `Here is the program ${call ? 'with a call that sends' : 'that sends'} its result ${PLACE[to]}`;
   const definedAt = (p, to) => p.rd.rows.find(r => new RegExp(`\\b(?:def|function) ${senderOf(p, to).name}\\(`).test(r.t));
   const put = (E, p, to, fn = senderOf(p, to).fn) => { if (!definedAt(p, to)) E.above(first(p), `${fn}\n${py(p) ? '\n' : ''}`); };
@@ -166,7 +176,7 @@
       const x = l[l.length - 1]; if (!x.loop) return ''; E.below(x.r, `${E.pad(x.r)}${wait}${name}(${joined(x.args.filter((a, i) => i || x.args.length === 1 || !/^["']/.test(a)), p)})${end}`); put(E, p, to);
       return reply(`Here is the program that also sends each answer ${PLACE[to]}`, p, withFunction(p, to, E.done()), [...notes, 'Each answer is a message of its own, because the loop has no fixed end.']);
     }
-    if (file) notes.unshift(to === 'mail' ? 'The text goes into the attachment `result.txt`. For a table `to_csv()` and the name `result.csv` are better: then Excel opens it.' : 'A webhook takes only text, no files. "Send it by e-mail as an attachment" gives a program that sends a file.');
+    if (file) notes.unshift(to === 'mail' ? `The text goes into the attachment \`result.txt\`. For a table ${js(p) ? 'lines with commas' : '`to_csv()`'} and the name \`result.csv\` are better: then Excel opens it.` : 'A webhook takes only text, no files. "Send it by e-mail as an attachment" gives a program that sends a file.');
     if (l.some(x => /\b(?:password|passwd|secret|token|credentials?|clientid|client_id|api_?key)\b/i.test(x.args.join(' ')))) notes.push('The output holds parts of the access data. Many people read a channel or a mailbox, so send only what they really need.');
     if (l.length === 1 && !l[0].loop) {
       const x = l[0], then = /\.then\(/.test(x.r.t) && INLINE.test(x.r.t); E.put(x.r, then ? E.raw(x.r).replace(/console\.log\([\s\S]*\)(?=\);?$)/, () => `${name}(${joined(x.args, p)})`) : `${E.pad(x.r)}${wait}${name}(${joined(x.args, p)})${end}`);
@@ -225,13 +235,21 @@
     E.above(rows[0], `${E.pad(rows[0])}${wait}${name}(${asText(m[2], p)})${end}`); put(E, p, to);
     return reply(`Here is the service that also sends each ${m[1]} ${PLACE[to]}`, p, withFunction(p, to, E.done()), [SENDER[to].note, NEEDS(to, js(p)), 'The caller waits until the message is out. When that takes too long, or when a mistake there must not stop the answer, send it after the answer' + (has(p, /FastAPI/) ? ': FastAPI has `BackgroundTasks` for it.' : '.')]);
   };
+  // the program sends its result by e-mail already: "Result of the program" is no subject for an error, so the function gets it as a value
+  const withSubject = (t, isJs) => {
+    const old = (isJs ? /\n  const subject = '([^'\n]*)';/ : /mail\["Subject"\] = "([^"\n]*)"/).exec(t), head = isJs ? /sendMail\(text(, path)?\)/ : /send_mail\(text(, path)?\)/; if (!old || !head.test(t)) return '';
+    if (isJs) return t.replace(old[0], '').replace(head, (x, path) => `sendMail(text, ${path ? 'path, ' : ''}subject = '${old[1]}')`).replace('[{ path }]', 'path ? [{ path }] : []');
+    return t.replace(old[0], 'mail["Subject"] = subject').replace(head, (x, path) => `send_mail(text, ${path ? 'path=None, ' : ''}subject="${old[1]}")`).replace(/    kind = mimetypes[\s\S]*?filename=name\)/, x => `    if path:\n${x.split('\n').map(l => `    ${l}`).join('\n')}`);
+  };
   const tellsCrash = (p, to) => {
     if (has(p, /\bdocument\.|\bsap\.ui\b|\bcds\b/) || kindOf(p) === 'test' || java(p)) return ''; const E = edit(p.code), { name } = senderOf(p, to), service = ['web', 'mcp', 'page'].includes(kindOf(p));
-    if (service || onlyFunctions(p) || js(p) && has(p, /\baddEventListener\(/)) return ''; const there = definedAt(p, to); put(E, p, to);
+    if (service || onlyFunctions(p) || js(p) && has(p, /\baddEventListener\(/)) return ''; const there = definedAt(p, to), own = there && to === 'mail' ? withSubject(E.raw({ a: there.a, b: block(there, p).b }), js(p)) : ''; put(E, p, to);
+    const title = own ? (py(p) ? ', subject="The program stopped"' : `${/, path/.test(own) ? ', null' : ''}, 'The program stopped'`) : '';
     if (/__excepthook__|uncaughtException/.test(p.code)) return `The program does that already, in line ${p.rd.rows.find(r => /excepthook = |uncaughtException/.test(r.t)).a}.`;
     const hook = (t => (there ? E.below({ a: there.a, b: block(there, p).b }, `\n${py(p) ? '\n' : ''}${t.trim()}`) : E.above(first(p), t)));
-    hook(py(p) ? `def tell(kind, error, trace):\n    ${name}(f"The program stopped: {error}")\n    sys.__excepthook__(kind, error, trace)\n\n\nsys.excepthook = tell\n` : `process.on('uncaughtException', async (error) => {\n  console.error(error);\n  await ${name}(\`The program stopped: \${error.message}\`);\n  process.exit(1);\n});\n`);
-    let c = withFunction(p, to, E.done()).replace(/"Result of the program"/, '"The program stopped"').replace(/'Result of the program'/, "'The program stopped'"); if (py(p)) c = addPy(c, 'import sys');
+    if (own) E.put({ a: there.a, b: block(there, p).b }, own);
+    hook(py(p) ? `def tell(kind, error, trace):\n    ${name}(f"${own ? '' : 'The program stopped with '}{kind.__name__}: {error}"${title})\n    sys.__excepthook__(kind, error, trace)\n\n\nsys.excepthook = tell\n` : `process.on('uncaughtException', async (error) => {\n  console.error(error);\n  await ${name}(${own ? 'String(error)' : '`The program stopped with ${error}`'}${title});\n  process.exit(1);\n});\n`);
+    let c = withFunction(p, to, E.done()); if (!own) c = c.replace(/"Result of the program"/, '"The program stopped"').replace(/'Result of the program'/, "'The program stopped'"); if (py(p)) c = addPy(c, 'import sys');
     return reply(`Here is the program that tells you ${WHERE[to]} when it stops with an error`, p, c, [py(p) ? '`sys.excepthook` is called for every error that nobody catches. The error still stands in the console, because `tell` hands it on.' : '`uncaughtException` comes for every error that nobody catches, also in functions with `await`.', 'An error that the program catches itself (`except`, `catch`) sends no message.', SENDER[to].note, NEEDS(to, js(p))].map(x => (js(p) && x ? x.replace('(`except`, `catch`)', '(`catch`)') : x && x.replace('(`except`, `catch`)', '(`except`)'))));
   };
 
@@ -257,28 +275,39 @@
   };
 
   // the calls that send the result, not the one that tells a crash
-  const callsOf = (p, to) => p.rd.rows.filter(r => new RegExp(`(?<!def |function )\\b${senderOf(p, to).name}\\(`).test(r.t) && !/The program stopped/.test(r.t));
-  const swapped = (p, from, to) => {
+  const callsOf = (p, to) => p.rd.rows.filter(r => new RegExp(`(?<!def |function |\\.)\\b${senderOf(p, to).name}\\(`).test(r.t) && !/The program stopped/.test(r.t));
+  const swapped = (p, from, to, told) => {
     const old = definedAt(p, from), E = edit(p.code), a = senderOf(p, from), b = senderOf(p, to); E.put({ a: old.a, b: block(old, p).b }, b.fn); let c = E.done().replace(new RegExp(`\\b${a.name}\\(`, 'g'), `${b.name}(`);
     for (const [r, use] of [[/^import requests\n/m, /\brequests\./], [/^import smtplib\n/m, /\bsmtplib\./], [/^from email\.message import EmailMessage\n/m, /\bEmailMessage\(/], [/^import nodemailer from 'nodemailer';\n/m, /\bnodemailer\./]]) if (r.test(c) && !use.test(c)) c = c.replace(r, '');
-    return reply(`Here is the program that sends its result ${PLACE[to]}`, p, withFunction(p, to, c), [SENDER[to].note, NEEDS(to, js(p))]);
+    if (told) c = c.replace(/"Result of the program"/, '"The program stopped"').replace(/'Result of the program'/, "'The program stopped'");
+    return reply(told ? `Here is the program that tells you ${WHERE[to]} when it stops with an error` : `Here is the program that sends its result ${PLACE[to]}`, p, withFunction(p, to, c), [SENDER[to].note, NEEDS(to, js(p))]);
   };
   const toBoth = (p, from, to) => {
     const E = edit(p.code), a = senderOf(p, from), b = senderOf(p, to), old = definedAt(p, from); E.below({ a: old.a, b: block(old, p).b }, `\n${py(p) ? '\n' : ''}${b.fn}`);
-    for (const r of callsOf(p, from)) E.below({ a: r.a, b: block(r, p).b }, E.raw(r).replace(new RegExp(`\\b${a.name}\\(`), `${b.name}(`)); return reply(`Here is the program that also sends its result ${PLACE[to]}`, p, withFunction(p, to, E.done()), [SENDER[to].note, NEEDS(to, js(p))]);
+    const name = ['result', 'output', 'text_to_send'].find(n => !new RegExp(`\\b${n}\\b`).test(p.code)), call = new RegExp(`^(\\s*)((?:await )?)${a.name}\\(([\\s\\S]+)\\)(;?)\\s*$`); let once = false;
+    for (const r of callsOf(p, from)) {
+      const raw = E.raw(r), m = call.exec(raw);
+      // a value that comes from a call (often of a model) is made once and sent twice
+      if (m && name && !once && /\w\(/.test(m[3].replace(/\.join\([\s\S]*$/, ''))) { once = true; E.put(r, `${m[1]}${js(p) ? 'const ' : ''}${name} = ${m[3]}${m[4]}\n${m[1]}${m[2]}${a.name}(${name})${m[4]}\n${m[1]}${m[2]}${b.name}(${name})${m[4]}`); continue; }
+      E.below({ a: r.a, b: block(r, p).b }, raw.replace(new RegExp(`\\b${a.name}\\(`), `${b.name}(`));
+    } return reply(`Here is the program that also sends its result ${PLACE[to]}`, p, withFunction(p, to, E.done()), [SENDER[to].note, NEEDS(to, js(p))]);
   };
   const SHORT = /^(?:and |now |or |but |also |please )*(?:to|in|on|by|via|use|with|for) (?:a |an |my |our |microsoft )*(teams|slack|e-?mails?|mail)\b.{0,20}$/;
   // the function alone with one call, as the chat writes it for "How do I send a message to Teams with Python?"
   const isBare = p => ['teams', 'slack', 'mail'].some(k => { const r = definedAt(p, k); if (!r) return false; const b = block(r, p).b; return !p.rd.rows.some(x => !x.imports && !x.note && (x.a < r.a || x.a > b) && !callsOf(p, k).includes(x)); });
   const WAY = { teams: /\bteams\b/, slack: /\bslack\b/, mail: /mail/ };
 
+  // "And when it fails, too": to the same place as the result
+  const TOO = /^(?:and |but |also |now |please )*(?:when|if|in case|as soon as)\b.*\b(?:fail\w*|crash\w*|stops?|errors?|breaks?)\b/;
   const sends = (q, p) => {
-    const old = java(p) ? '' : ['teams', 'slack', 'mail'].find(k => definedAt(p, k) && callsOf(p, k).length), brief = old && SHORT.exec(q), to = placeOf(q) || (brief ? ['teams', 'slack', 'mail'].find(k => WAY[k].test(brief[1])) : ''); if (!to || !(py(p) || js(p) || java(p))) return '';
-    if (old && !FAILS.test(q)) {
+    const old = java(p) ? '' : ['teams', 'slack', 'mail'].find(k => definedAt(p, k) && callsOf(p, k).length), brief = old && SHORT.exec(q), quiet = !old && !java(p) && ['teams', 'slack', 'mail'].some(k => definedAt(p, k)) && SHORT.exec(q), to = placeOf(q) || (brief || quiet ? ['teams', 'slack', 'mail'].find(k => WAY[k].test((brief || quiet)[1])) : old && TOO.test(q) && /\b(?:too|also|as well)\b/.test(q) ? old : ''); if (!to || !(py(p) || js(p) || java(p))) return '';
+    if (old && !FAILS.test(q) && !TELL.test(q)) {
       if (definedAt(p, to) && callsOf(p, to).length) return ASFILE.test(q) && to === 'mail' ? '' : `The program sends its result ${PLACE[to]} already, in line ${callsOf(p, to)[0].a}.`;
       return isBare(p) || /\b(?:instead|rather|not)\b/.test(q) ? swapped(p, old, to) : toBoth(p, old, to);
     }
-    if (FAILS.test(q)) return tellsCrash(p, to) || (['web', 'page', 'mcp'].includes(kindOf(p)) ? `A service has one place for all errors${has(p, /FastAPI/) ? ': `@app.exception_handler(Exception)`' : has(p, /Flask/) ? ': `@app.errorhandler(Exception)`' : has(p, /express/) ? ': the handler with four parameters, `app.use((error, req, res, next) => { … })`, below all routes' : ''}. Call this function there:\n\n${alone(to, js(p))}` : placeFor(to, p));
+    // the program tells its errors somewhere else already: "In Slack instead"
+    const told = java(p) ? '' : ['teams', 'slack', 'mail'].find(k => k !== to && definedAt(p, k) && /The program stopped/.test(p.code)); if (told && (/\binstead\b/.test(q) || SHORT.test(q))) return swapped(p, told, to, true);
+    if (FAILS.test(q) || TELL.test(q)) return tellsCrash(p, to) || (['web', 'page', 'mcp'].includes(kindOf(p)) ? `A service has one place for all errors${has(p, /FastAPI/) ? ': `@app.exception_handler(Exception)`' : has(p, /Flask/) ? ': `@app.errorhandler(Exception)`' : has(p, /express/) ? ': the handler with four parameters, `app.use((error, req, res, next) => { … })`, below all routes' : ''}. Call this function there:\n\n${alone(to, js(p))}` : placeFor(to, p));
     const serves = ['web', 'mcp', 'page', 'test'].includes(kindOf(p)) || has(p, /\bdocument\.|\bwindow\.|\bsap\.ui\b|\bcds\b|createServer\(/) || java(p);
     return (serves ? !java(p) && kindOf(p) === 'web' && sendsRoute(p, to) : sendsOutput(p, to, ASFILE.test(q)) || sendsFile(p, to) || sendsCall(p, to) || sendsEnd(p, to)) || placeFor(to, p);
   };
@@ -286,7 +315,7 @@
   /* ---------- more about the function: another language, the address, a file, the subject ---------- */
   const TWIN = /^(?:and |now |please |the same |can you (?:show|write|do) (?:it|this|that) |how about |what about |show (?:it|me) |write it |translate (?:it|this) |rewrite (?:it|this) |convert (?:it|this) )*(?:in|to|into|with|for)? ?(python|javascript|node(?:\.?js)?|typescript|js)\b.{0,20}$/;
   const ENV = (names, isJs) => `So the program finds ${names.length > 1 ? 'them' : 'it'}:\n\n- on your computer: ${tick(`export ${names[0]}="…"`)}, in PowerShell ${tick(`$env:${names[0]} = "…"`)}${names.length > 1 ? ', and the same for the others' : ''}\n- in Cloud Foundry: ${tick(`cf set-env <app> ${names[0]} "…"`)}, then \`cf restage <app>\``;
-  const WHERE_FROM = /^(?:and )?(?:where|how|which|what|from where)\b.*\b(?:address|webhook|url|link|channel|mail server|smtp\w*|access data|credentials|user|password)\b/, FILE = /^(?:and |now |also |please |can you |can i |can it |how (?:do|can) i )*(?:add|attach|send|include|with|put)\b.*\b(?:attach\w*|file|picture|pdf|csv|excel)\b/, SUBJECT = /^(?:change|set|make|replace) (?:the |its )?subject (?:line )?(?:to|into|with|:)\s*:?\s*(.+)$/i, MORE = /\b(?:several|many|more than one|two|three|multiple|all) (?:\w+ )?(?:people|persons|recipients|addresses|colleagues|receivers)\b|\bmore recipients\b/;
+  const WHERE_FROM = /^(?!(?:and )?what (?:is|are|does) (?:an? |the )?(?:smtp|webhooks?|channels?|mail servers?)(?: (?:mean|stand for|do))?$)(?:and )?(?:where|how|which|what|from where)\b.*\b(?:address|webhook|url|link|channel|mail server|smtp\w*|access data|credentials|user|password)\b/, FILE = /^(?:and |now |also |please |can you |can i |can it |how (?:do|can) i )*(?:add|attach|send|include|with|put)\b.*\b(?:attach\w*|file|picture|pdf|csv|excel)\b/, SUBJECT = /^(?:change|set|make|replace) (?:the |its )?subject (?:line )?(?:to|into|with|:)\s*:?\s*(.+)$/i, MORE = /\b(?:several|many|more than one|two|three|multiple|all) (?:\w+ )?(?:people|persons|recipients|addresses|colleagues|receivers)\b|\bmore recipients\b/;
   const aboutSender = (q, q0, p) => {
     const k = ['teams', 'slack', 'mail'].find(x => definedAt(p, x)); if (!k) return ''; const isJs = js(p), m = TWIN.exec(q);
     if (m && isBare(p) && (/^python/.test(m[1]) ? isJs : !isJs)) return made(k, !isJs);
@@ -316,7 +345,7 @@
     const q = M.small(String(raw)); if (q.length > 160 || /```|\n/.test(raw)) return '';
     // nothing but "Send a message to Teams"
     if (/^(?:please |can you |could you |now )*(?:send|post|write) (?:a |an |this |the |it |me )?(?:message|post|notification|text|note)?s?(?: to| in| on)? (?:a |an |my |our |the |microsoft )*(?:teams|slack)(?: channel| chat)?$/.test(q)) { const w = /slack/.test(q) ? 'Slack' : 'Teams'; return `I cannot send anything from this chat. Two things work:\n\n- **The text:** tell me what the message should say, for example "Write a message to my team that the import is ready".\n- **A program that sends it:** ask "How do I send a message to ${w} with Python?" (or with JavaScript).`; }
-    if (!HOW.test(q)) return ''; const place = placeOf(q.replace(/^(?:write|create|make|show me|give me|i need|i want)\s+(?:me\s+)?(?:a |an |the |some )?(?:(?:small|simple|short|python|javascript|node\.?js)\s+)*(?:function|script|program|code|example|sample)\s+(?:in \w+ )?(?:that|which|to|for|sending|who|how)\s*(?:can |to )?/, 'send ').replace(/^send sends?\b/, 'send').replace(/^send (?:posts?|post|writes?|notif\w+)\b/, 'send').replace(/^(?:how (?:do|can|could) i|can i)\s+/, '').replace(/\b(?:with|from|in|using|by) (?:a )?(?:python|javascript|node(?:\.?js)?|typescript|code|script|program)(?: \w+)?\b/, '').replace(/\s+/g, ' ').trim());
+    if (!HOW.test(q)) return ''; const place = /^(?:please |can you |could you |how (?:do|can) i )*(?:write|create|send|make|generate) (?:me )?(?:an? )?(?:e-?)?mails? (?:with|in|from|using|by) (?:an? )?(?:python|javascript|node(?:\.?js)?|typescript|script|program)\b/.test(q) ? 'mail' : placeOf(q.replace(/^(?:write|create|make|show me|give me|i need|i want)\s+(?:me\s+)?(?:a |an |the |some )?(?:(?:small|simple|short|python|javascript|node\.?js)\s+)*(?:function|script|program|code|example|sample)\s+(?:in \w+ )?(?:that|which|to|for|sending|who|how)\s*(?:can |to )?/, 'send ').replace(/^send sends?\b/, 'send').replace(/^send (?:posts?|post|writes?|notif\w+)\b/, 'send').replace(/^(?:how (?:do|can|could) i|can i)\s+/, '').replace(/\b(?:with|from|in|using|by) (?:a )?(?:python|javascript|node(?:\.?js)?|typescript|code|script|program)(?: \w+)?\b/, '').replace(/\s+/g, ' ').trim());
     if (!place || NOTJS.test(q)) return ''; const isJs = /javascript|node|typescript/.test(q);
     return `${made(place, isJs)}\n\nPaste your program, then I put it in at the right place.`;
   };
@@ -325,7 +354,7 @@
   // "Send this program to Ben by e-mail": the chat has no way out
   const itself = (q, p) => {
     if (!ITSELF.test(q) || !/\b(?:teams|slack|e-?mails?|mail|outlook)\b|\bto \w+/.test(q)) return ''; const file = py(p) ? 'main.py' : java(p) ? 'Main.java' : p.tag === 'typescript' ? 'main.ts' : 'main.js', to = (/\bto (?!me\b|my\b|the\b|our\b|teams\b|slack\b)([a-z]+)\b/.exec(q) || [])[1], x = F.programRead(p.code, p.lang);
-    return `I cannot send anything from this chat. Save the program as ${tick(file)} and attach it, or better: put it into Git or a shared folder and send the link, because many mail systems block files with programs.\n\nA text that fits:\n\n**Subject:** ${cap(file)}: a small program\n\nHi ${to ? cap(to) : 'everybody'},\n\nhere is the program we talked about.${x && x.short ? ` ${x.short}` : ''} Tell me if something does not work for you.\n\nBest regards,\n[Your name]`;
+    return `I cannot send anything from this chat. Save the program as ${tick(file)} and attach it, or better: put it into Git or a shared folder and send the link, because many mail systems block files with programs.\n\nA text that fits:\n\n**Subject:** A small program: ${file}\n\nHi ${to ? cap(to) : 'everybody'},\n\nhere is the program we talked about.${x && x.short ? ` ${x.short}` : ''} Tell me if something does not work for you.\n\nBest regards,\n[Your name]`;
   };
-  F.programChange = (q0, p) => (p.rd && (aboutSender(M.small(q0), q0, p) || sends(M.small(q0), p) || itself(M.small(q0), p))) || change(q0, p);
+  F.programChange = (q0, p) => (p.rd && (aboutSender(M.small(q0), q0, p) || twoPlaces(M.small(q0), p) || sends(M.small(q0), p) || itself(M.small(q0), p))) || change(q0, p);
 })();
