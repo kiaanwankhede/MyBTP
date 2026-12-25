@@ -33,6 +33,8 @@
       const t = textOf(l[i]); if (l[i].role === 'user') { const p = programIn(t, true); if (!p || p.code.length < 24) continue; const x = changed || Object.assign(p, { at: i }); const asked = l.filter(m => m.role === 'user').pop(); return Object.assign(x, { first: p, from: i, all: l, test, old: p.code, asked: asked && asked !== l[i] ? textOf(asked) : '' }); }
       if (!/```/.test(t)) continue; const mended = MENDED.exec(t); if (mended) { if (!changed) { const p = programIn(mended[1]); if (p) changed = Object.assign(p, { at: i, mended: i === l.length - 1 }); } continue; } if (/^Here is a test/.test(t)) { test = test || programIn(t); continue; } if (WHOLE.test(t) && !changed) { const p = programIn(t); if (p) changed = Object.assign(p, { at: i }); continue; } if (blocks(t).some(b => b.tag && b.tag !== 'text') && !SMALL.test(t) && !changed) return null;
     }
+    // the chat screen sent only the newest messages: the pasted program is not among them, but our own answer holds the whole changed program
+    if (F.windowCut && changed) { const asked = l.filter(m => m.role === 'user').pop(); return Object.assign(changed, { first: changed, from: changed.at, all: l, test, old: changed.code, asked: asked ? textOf(asked) : '' }); }
     return null;
   };
 

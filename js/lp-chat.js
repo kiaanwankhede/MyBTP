@@ -178,7 +178,7 @@
     const refused = LP.modelRefused(LP.orchDeployment(), m.id, m.version);
     if (refused) { c.log.push({ t: 'error', text: `400 - Request Body: ${refused} The orchestration deployment of this resource group restricts the models (modelFilterList).`, at: now() }); save(); drawLog(); return; }
     const sys = ctxMsgs(c).filter(x => x.role === 'system').map(x => x.content).join('\n');
-    const r = FakeLLM.reply(text, { model: m.key, system: sys, history: hist, files: fl.map(withUrl), seen: filesOf(past), lost: filesOf(older), size: c.history, context: ctxMsgs(c) });
+    const r = FakeLLM.reply(text, { model: m.key, system: sys, history: hist, files: fl.map(withUrl), seen: filesOf(past), lost: filesOf(older), older: older.map(x => ({ role: x.t, content: x.text })), size: c.history, context: ctxMsgs(c) });
     const l = ModelParams.limit(m, paramVals(c.params, m), r.text, [sys, ...hist.map(x => x.content), text].join('\n'));
     const a = { t: 'assistant', text: l.text, at: now(), model: m.key, usage: ModelParams.usage(r.promptTokens, l.cut ? Math.round(l.text.length / 4) : r.responseTokens, l.think) }; if (l.cut) a.cut = true;
     busy = true; c.log.push(a); save();

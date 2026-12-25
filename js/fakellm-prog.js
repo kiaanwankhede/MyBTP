@@ -365,11 +365,13 @@
     if (F.scopeOf(sys) || CLOSED.test(`${sys}\n${raw}`) || AICparts(raw, sys)) return ''; const said = hist.filter(m => role(m) === 'assistant').map(textOf); const pointsBack = /\b(?:it|this|that|these|those|them)\b/i.test(raw.replace(/\b(?:this is|that is)\b/gi, ' ')) && hist.length; if (!fresh) return W.ask(raw, { said }) || (pointsBack ? '' : F.verse(raw)); if (pointsBack) return '';
     const v = F.verse(raw); if (v) return v; const joke = /\bjokes?\b/i.test(raw) && !/^(?:tell me|give me|say|do you know|got)?\s*(?:me\s+)?(?:a|another|one more|any)?\s*(?:good\s+|funny\s+|short\s+)?jokes?(?: please)?[.!?\s]*$/i.test(raw.trim()); if (joke || (/\brecipes?\b|\bhow (?:do i|to|can i) (?:cook|make|bake)\b/i.test(raw) && !F.world.ownRecipe(raw)) || (/\bcapital\b/i.test(raw) && /\bpopulation|people live|inhabitants\b/i.test(raw))) return W.ask(raw, { said }); return '';
   };
+  // a question with files, or one about a picture or a recording of an earlier message. The chat screen always hands over the lists seen and lost, often empty ones
+  const aboutFiles = (raw, o) => (o.files || []).length > 0 || ((o.seen || []).length > 0 || (o.lost || []).length > 0) && !!F.mediaAgain(raw, o.model, o);
   const answer = function (prompt, opt = {}) {
     const raw = String(prompt || ''), sys = String(opt.system || ''), hist = opt.history || [];
     // a chain may put everything into the system message
     if (!raw.trim() && sys.trim().length > 20 && depth < 3 && !(opt.files || []).length && !hist.length) { depth++; try { return F.reply(sys, Object.assign({}, opt, { system: '' })); } finally { depth--; } }
-    if (!raw.trim() || depth > 4 || opt.follow === false && depth > 1 || (opt.files || []).length || opt.seen || opt.lost || F.injection(raw)) return reply0(prompt, opt); depth++;
+    if (!raw.trim() || depth > 4 || opt.follow === false && depth > 1 || aboutFiles(raw, opt) || F.injection(raw)) return reply0(prompt, opt); depth++;
     const done = (text, extra) => Object.assign({ text, promptTokens: Math.max(8, Math.round((raw.length + sys.length) / 4)), responseTokens: Math.max(1, Math.round(String(text).length / 4)) }, extra || {}); const close = t => (F.closed ? F.closed(t, sys) : t);
     try {
       const o = own(raw, sys, hist, opt); if (o) return done(close(o)); const st = F.styleOf(sys); const scoped = F.scopeOf(sys);
@@ -399,7 +401,7 @@
   const BACK = /^\W*(?:please\s+)?(?:(?:can|could|would) you\s+(?:please\s+)?)?(?:explain|describe|define|say|repeat|sum up|summari[sz]e|tell me|answer|put)\s+(?:it|this|that|them|these|those|the (?:answer|text)|everything)(?:\s+(?:again|to me|all|once more|up))*\s*[?.!]*$/i;
   // "Answer in one or two sentences": the last step, for every way to an answer. The closing sentence of the system message stays
   F.reply = function (prompt, opt = {}) {
-    const raw = String(prompt || ''), sys = String(opt.system || ''); const free = !opt.grounded && !(opt.files || []).length && !opt.seen && !opt.lost && !F.scopeOf(sys); const end = F.closing ? F.closing(sys) : '';
+    const raw = String(prompt || ''), sys = String(opt.system || ''); const free = !opt.grounded && !aboutFiles(raw, opt) && !F.scopeOf(sys); const end = F.closing ? F.closing(sys) : '';
     const back = free && (opt.history || []).length ? F.backAsk(raw, opt.history) : ''; if (back) { const r = answer(prompt, opt); return Object.assign({}, r, { text: end ? `${back} ${end}` : back, responseTokens: Math.max(1, Math.round(back.length / 4)) }); }
     // the question alone finds the better answer: "What is the difference between A and B, in a nutshell?"
     let b = free && !/\bjson\b/i.test(`${sys}\n${raw}`) ? F.bareAsk(raw) : null; if (b && (opt.history || []).length && BACK.test(b.q)) b = null; for (const q of b ? [b.q, b.again].filter(Boolean) : []) { const x = answer(q, opt); if (x && x.text && !x.refused && !F.weakAnswer(x.text) && !/^I have no ready answer/.test(x.text)) { const t = end && x.text.endsWith(end) ? x.text.slice(0, -end.length).trim() : x.text; const y = F.cut(t, b.r, q); return Object.assign({}, x, { text: end ? `${y} ${end}` : y, responseTokens: Math.max(1, Math.round(y.length / 4)) }); } }
