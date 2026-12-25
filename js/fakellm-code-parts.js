@@ -2,7 +2,7 @@
    instead" for values that stand in the code, the first rows and the order where js/fakellm-code-more.js has no way. */
 (() => {
   const F = FakeLLM, X = F.programKit, V = F.changeKit, M = F.moreKit;
-  const { tick, and, cap } = F.codeKit, { kindOf, filesOf, insideOf, isVerb, uniq, esc } = X;
+  const { tick, and, cap, pieces } = F.codeKit, { kindOf, filesOf, insideOf, isVerb, uniq, esc } = X;
   const { edit, addPy, addJs, block, inStyle, isDef, reply, shift, top } = V, { ownFns, small } = M;
 
   const py = p => p.lang === 'python', js = p => p.lang === 'javascript' && p.rd.lang !== 'java';
@@ -109,11 +109,60 @@
     return reply('Here is the program that asks the person', p, E.done(), [`\`split(",")\` makes a list of the text: "A,B" becomes \`["A", "B"]\`.`]);
   };
 
+  /* ---------- another text: Change the question to "What is CAP?" ---------- */
+  const STR = `("(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*')`;
+  const CHANGE = /^(?:change|set|replace|put|update|turn|let)\s+(?:the |my |its |this |your )?([a-z][\w ]{1,28}?)\s+(?:to|into|by|with|be)\s*:?\s+(.+)$/i, OTHER = /^(?:use|take|try|ask)\s+(?:it |the model |(?:the|this|another) (?:question|prompt|text) )?:?\s*(["'`])(.+)\1(?:\s+(?:as (?:the )?(?:question|prompt|text|input)|instead))?$/i;
+  const ASKED = /^(?:(?:user |first )?(?:question|prompt|message|text|input|request))$/i, SYSTEM = /^(?:system (?:message|prompt|text|role|instruction)|role|instructions?)$/i;
+  const NAMED = n => new RegExp(`(?<![\\w.])["']?${esc(n)}["']?\\s*(?:=(?!=)|:)\\s*${STR}`), ROLE = r => new RegExp(`["']?role["']?\\s*:\\s*["'](?:${r})["']\\s*,\\s*["']?content["']?\\s*:\\s*${STR}`);
+  const SYSTEMS = [ROLE('system|developer'), new RegExp(`\\bSystemMessage\\(\\s*(?:content\\s*=\\s*)?${STR}`), new RegExp(`\\(\\s*["'](?:system|developer)["']\\s*,\\s*${STR}`), NAMED('system'), NAMED('system_prompt'), NAMED('systemPrompt'), NAMED('instructions')];
+  // the statement in which the text stands, and the text itself with its quotation marks
+  const textAt = (kind, p) => {
+    const E = edit(p.code), fns = ownFns(p), n = kind.trim().toLowerCase(), names = [n.replace(/\s+/g, '_'), n.replace(/\s+(.)/g, (x, a) => a.toUpperCase())];
+    const all = SYSTEM.test(n) ? SYSTEMS : [...names.map(NAMED), ...(ASKED.test(n) ? [NAMED('question'), NAMED('prompt'), NAMED('query'), NAMED('text'), NAMED('topic'), fns.length && new RegExp(`(?<!def |function )\\b(?:${fns.map(esc).join('|')})\\(\\s*${STR}`), ROLE('user'), new RegExp(`\\b(?:User|Human)Message\\(\\s*(?:content\\s*=\\s*)?${STR}`), new RegExp(`\\(\\s*["'](?:user|human)["']\\s*,\\s*${STR}`), new RegExp(`\\.(?:invoke|stream|predict|complete|generate)\\(\\s*${STR}`), NAMED('contents'), NAMED('input')] : [])].filter(Boolean);
+    for (const re of all) { const l = []; for (const r of p.rd.rows) { if (r.imports || l.some(x => x.r.a <= r.a && x.r.b >= r.b)) continue; const t = E.raw(r), m = re.exec(t); if (m && !/\{\{?\??\w+\}?\}|\$\{/.test(m[1])) l.push({ r, t, at: m.index + m[0].length - m[1].length, old: m[1] }); } if (l.length) return { ...l[0], E, n: l.length }; }
+    return null;
+  };
+  const newText = (q0, p) => {
+    const m = CHANGE.exec(q0), o = !m && OTHER.exec(q0); if (!m && !o) return ''; const kind = m ? m[1] : 'question'; let to = (m ? m[2] : o[2]).trim(); const quoted = /^(["'`])(.+)\1$/.exec(to);
+    if (quoted) to = quoted[2]; else if (/\?\s*$/.test(p.said || '') && /^(?:what|how|why|who|when|where|which|can|is|are|do|does)\b/i.test(to)) to = `${to}?`;
+    if (!quoted && !o && (/^(?:-?\d[\d.,]*%?|true|false|none|null)$/i.test(to) || /^(?:gpt|claude|gemini|mistral|anthropic)/i.test(to) || /\.\w{2,5}$/.test(to) || !(ASKED.test(kind) || SYSTEM.test(kind) || to.split(' ').length < 6))) return '';
+    const x = textAt(kind, p); if (!x) return ''; const was = x.old.slice(1, -1); if (was === to) return `That stands there already, in line ${x.r.a}: ${tick(x.old)}`;
+    let c = x.old[0]; if (to.includes(c)) { const d = c === '"' ? "'" : '"'; if (to.includes(d)) to = to.split(c).join(`\\${c}`); else c = d; }
+    x.E.put(x.r, x.t.slice(0, x.at) + c + to + c + x.t.slice(x.at + x.old.length));
+    return reply(`Here is the program with the new ${SYSTEM.test(kind) ? 'system message' : kind.trim().toLowerCase()}`, p, x.E.done(), [x.n > 1 && `The program has ${x.n} of them. This is the first one; the others stay as they are.`]);
+  };
+
+  /* ---------- send the result to Teams, to Slack or by e-mail ---------- */
+  const SEND = /^(?:send|post|mail|e-?mail|forward|push|write)\b.*\b(teams|slack|e-?mails?|mail|outlook)\b/;
+  const PLACE = { teams: 'to Teams', slack: 'to Slack', mail: 'by e-mail' };
+  const SENDER = {
+    teams: { py: ['send_to_teams', ['import os', 'import requests'], 'def send_to_teams(text):\n    card = {\n        "type": "AdaptiveCard",\n        "version": "1.4",\n        "body": [{"type": "TextBlock", "text": text, "wrap": True}],\n    }\n    body = {\n        "type": "message",\n        "attachments": [\n            {"contentType": "application/vnd.microsoft.card.adaptive", "content": card}\n        ],\n    }\n    response = requests.post(os.environ["TEAMS_WEBHOOK"], json=body, timeout=30)\n    response.raise_for_status()'],
+      js: ['sendToTeams', [], "async function sendToTeams(text) {\n  const body = [{ type: 'TextBlock', text, wrap: true }];\n  const content = { type: 'AdaptiveCard', version: '1.4', body };\n  const contentType = 'application/vnd.microsoft.card.adaptive';\n  const response = await fetch(process.env.TEAMS_WEBHOOK, {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json' },\n    body: JSON.stringify({ type: 'message', attachments: [{ contentType, content }] }),\n  });\n  if (!response.ok) throw new Error(`Teams answered with ${response.status}`);\n}"],
+      note: 'The address comes from Teams: open **Workflows** there, take the template "Send webhook alerts to a channel", choose the channel and copy the address at the end. Put it into the environment variable `TEAMS_WEBHOOK`. Whoever knows it can write into the channel, so it belongs into no file in Git.' },
+    slack: { py: ['send_to_slack', ['import os', 'import requests'], 'def send_to_slack(text):\n    body = {"text": text}\n    response = requests.post(os.environ["SLACK_WEBHOOK"], json=body, timeout=30)\n    response.raise_for_status()'],
+      js: ['sendToSlack', [], "async function sendToSlack(text) {\n  const response = await fetch(process.env.SLACK_WEBHOOK, {\n    method: 'POST',\n    headers: { 'Content-Type': 'application/json' },\n    body: JSON.stringify({ text }),\n  });\n  if (!response.ok) throw new Error(`Slack answered with ${response.status}`);\n}"],
+      note: 'The address comes from Slack: make an app there, switch on **Incoming Webhooks** and add it to a channel. Put the address into the environment variable `SLACK_WEBHOOK`. Whoever knows it can write into the channel, so it belongs into no file in Git.' },
+    mail: { py: ['send_mail', ['import os', 'import smtplib', 'from email.message import EmailMessage'], 'def send_mail(text):\n    mail = EmailMessage()\n    mail["Subject"] = "Result of the program"\n    mail["From"] = os.environ["SMTP_USER"]\n    mail["To"] = os.environ["MAIL_TO"]\n    mail.set_content(text)\n    with smtplib.SMTP(os.environ["SMTP_HOST"], 587) as server:\n        server.starttls()\n        server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])\n        server.send_message(mail)'],
+      js: ['sendMail', ["import nodemailer from 'nodemailer';"], "async function sendMail(text) {\n  const transport = nodemailer.createTransport({\n    host: process.env.SMTP_HOST,\n    port: 587,\n    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },\n  });\n  const mail = { from: process.env.SMTP_USER, to: process.env.MAIL_TO, text };\n  await transport.sendMail({ ...mail, subject: 'Result of the program' });\n}"],
+      note: 'Ask your IT for the mail server and for the way to sign in: many companies allow no plain password for this. On SAP BTP a destination of the type `MAIL` keeps both outside of the program.' },
+  };
+  const placeOf = q => { const m = SEND.exec(q); return m ? (/teams|slack/.test(m[1]) ? m[1] : 'mail') : ''; };
+  const asText = (x, p) => (/^f?["'`]/.test(x) || new RegExp(`^(?:await )?(?:${ownFns(p).map(esc).join('|') || '\\b\\B'})\\(`).test(x) && kindOf(p) === 'llm' || /\.(?:content|text|output_text)$|getContent\(\)$|\["(?:text|answer|result|output)"\]$/.test(x) ? x : js(p) ? `String(${x})` : /\bpandas\b/.test(p.code) && !/\.(?:sum|mean|count|max|min)\(\)$/.test(x) ? `${x}.to_string()` : `str(${x})`);
+  const sends = (q, p) => {
+    const to = placeOf(q); if (!to || serves(p) || !(py(p) || js(p))) return ''; const s = SENDER[to], [name, libs, fn] = py(p) ? s.py : s.js, rows = p.rd.rows, shown = rows.filter(r => (py(p) ? /^print\([\s\S]+\)$/ : /^console\.log\([\s\S]+\);?$/).test(r.t)); if (!shown.length) return '';
+    const last = shown[shown.length - 1], E = edit(p.code), x = last.t.replace(/^(?:print|console\.log)\(/, '').replace(/\);?$/, ''); if (last.deep && !insideOf('main', p) || pieces(x).length !== 1 || /\bflush=|\bend=/.test(x)) return ''; const first = rows.find(r => !r.imports && !r.note); if (!first) return '';
+    const call = `${py(p) || !/\bawait\b/.test(p.code) && !/^import\b/m.test(p.code) ? '' : 'await '}${name}(${asText(x, p)})${js(p) ? ';' : ''}`; if (js(p) && !/^await/.test(call)) return '';
+    E.above(first, `${fn}\n\n`); E.put(last, `${E.pad(last)}${call}`); let code = E.done(); for (const l of libs) code = py(p) ? addPy(code, l) : addJs(code, 'nodemailer', 'nodemailer', true);
+    return reply(`Here is the program that sends its result ${PLACE[to]}`, p, code, [s.note, to !== 'mail' && py(p) && !/\brequests\b/.test(p.code) && 'It needs `requests`: `pip install requests`.', to === 'mail' && js(p) && 'It needs one more package: `npm install nodemailer`.', shown.length > 1 && `Only the last output goes out. The other ${shown.length > 2 ? 'ones stay' : 'one stays'} in the console.`]);
+  };
+  // the function alone, for programs that have no result at the end and for questions without a program
+  F.sendLines = (q, isJs) => { const to = placeOf(q); if (!to) return ''; const s = SENDER[to], [name, libs, fn] = isJs ? s.js : s.py; return `\`\`\`${isJs ? 'js' : 'python'}\n${libs.length ? `${libs.join('\n')}\n\n${isJs ? '' : '\n'}` : ''}${fn}\n\`\`\`\n\n${s.note}\n\nThen ${tick(`${isJs ? 'await ' : ''}${name}("The import is ready.")`)} sends a text ${PLACE[to]}.`; };
+
   const FUNCTION = M.re('(?:put|turn|make|wrap|move|convert|pack|change|rewrite)\\b.*\\bfunctions?\\b.{0,30}', 'as a function');
   const change = F.programChange, own = (q0, p) => {
     if (!p.rd || p.rd.lang === 'java') return ''; const q = small(q0);
     return (FUNCTION.test(q) && intoFunction(p)) || fromFile(q0, p) || (M.FIRST.test(q) && firstOnes(q, p)) || (M.ORDER.test(q) && eachInOrder(q, p)) || (M.ASK.test(q) && py(p) && !serves(p) && (askTexts(p) || askRange(p))) || '';
   };
-  F.programChange = (q0, p) => change(q0, p) || own(q0, p);
+  F.programChange = (q0, p) => (p.rd && p.rd.lang !== 'java' && (newText(q0, p) || sends(small(q0), p))) || change(q0, p) || own(q0, p);
   F.partsKit = { fileIn, single, isVerb };
 })();

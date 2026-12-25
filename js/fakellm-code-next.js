@@ -27,11 +27,18 @@
   // the last program of the chat, when a person has pasted it (or when it is a changed version of a pasted one)
   // a repaired program in one of our answers counts as the last one
   const MENDED = /(?:\*\*Corrected\*\*|With one more line in the loop it ends:|^\*\*(?:The mistake|\d+ mistakes)[\s\S]*?)\s*\n+(```[\s\S]*?\n```)/;
+  // a piece of code in one of our answers belongs to the program, when the rules for programs give this answer to the question before it
+  const ours = (() => {
+    const seen = new Map(); return (l, i) => {
+      const q = l[i - 1], t = textOf(l[i]); if (!q || q.role !== 'user' || !F.programNext) return false; const k = `${i}\n${textOf(q)}\n${t.slice(0, 300)}`;
+      if (!seen.has(k)) { if (seen.size > 150) seen.clear(); seen.set(k, false); let a = ''; try { a = F.programNext(textOf(q), l.slice(0, i - 1)); } catch (e) { a = ''; } seen.set(k, !!a && a.slice(0, 60) === t.slice(0, 60)); } return seen.get(k);
+    };
+  })();
   const lastOne = hist => {
     const l = (hist || []).filter(m => m && (m.role === 'user' || m.role === 'assistant')); let changed = null, test = null;
     for (let i = l.length - 1, n = 0; i >= 0 && n < 24; i--, n++) {
       const t = textOf(l[i]); if (l[i].role === 'user') { const p = programIn(t, true); if (!p || p.code.length < 24) continue; const x = changed || Object.assign(p, { at: i }); const asked = l.filter(m => m.role === 'user').pop(); return Object.assign(x, { first: p, from: i, all: l, test, old: p.code, asked: asked && asked !== l[i] ? textOf(asked) : '' }); }
-      if (!/```/.test(t)) continue; const mended = MENDED.exec(t); if (mended) { if (!changed) { const p = programIn(mended[1]); if (p) changed = Object.assign(p, { at: i, mended: i === l.length - 1 }); } continue; } if (/^Here is a test/.test(t)) { test = test || programIn(t); continue; } if (WHOLE.test(t) && !changed) { const p = programIn(t); if (p) changed = Object.assign(p, { at: i }); continue; } if (blocks(t).some(b => b.tag && b.tag !== 'text') && !SMALL.test(t) && !changed) return null;
+      if (!/```/.test(t)) continue; const mended = MENDED.exec(t); if (mended) { if (!changed) { const p = programIn(mended[1]); if (p) changed = Object.assign(p, { at: i, mended: i === l.length - 1 }); } continue; } if (/^Here is a test/.test(t)) { test = test || programIn(t); continue; } if (WHOLE.test(t) && !changed) { const p = programIn(t); if (p) changed = Object.assign(p, { at: i }); continue; } if (blocks(t).some(b => b.tag && b.tag !== 'text') && !SMALL.test(t) && !changed && !ours(l, i)) return null;
     }
     // the chat screen sent only the newest messages: the pasted program is not among them, but our own answer holds the whole changed program
     if (F.windowCut && changed) { const asked = l.filter(m => m.role === 'user').pop(); return Object.assign(changed, { first: changed, from: changed.at, all: l, test, old: changed.code, asked: asked ? textOf(asked) : '' }); }
@@ -125,7 +132,7 @@
     const all = uniq([...bareOf(p.rd.rows.map(r => r.t).join('\n')).matchAll(/[A-Za-z_$][\w$]*/g)].map(y => y[0]).concat([...p.code.matchAll(/["'](\w+)["']\s*:/g)].map(y => y[1]))); const flat = s => s.toLowerCase().replace(/[\s_.()`"'-]/g, ''); const dot = /\.(\w+)(?:\(.*\))?$/.exec(x); const want = [x, x.replace(/\(.*\)$/, ''), dot && dot[1], x.replace(/\s+/g, '_')].filter(Boolean); const hit = want.map(w => all.find(y => y === w)).find(Boolean) || (flat(x).length > 1 ? all.find(y => flat(y) === flat(x)) || all.find(y => flat(x).length > 4 && (flat(y) === `${flat(x)}s` || `${flat(y)}s` === flat(x))) : ''); return hit ? { n: hit, x, plain: /^[a-z]+$/.test(hit) && !/[`_.()]/.test(q0) } : null;
   };
   const aboutName = (q0, p) => {
-    if (words(q0) > 14 || /\b(?:if|when) (?:i|we|you|the|it|there|nobody|somebody)\b/i.test(q0)) return ''; const h = nameIn(q0, p); if (!h) return ''; if (h.sign) return h.sign; const why = /^why\b/i.test(q0), what = /^(?:what (?:is|are)|what's|explain|describe|define|tell me)\b/i.test(q0); const { rows, C } = p.rd; const mine = C.fns.includes(h.n) || C.cls.includes(h.n) || rows.some(r => target(r) === h.n) || rows.some(r => /^for\b/.test(r.t) && new RegExp(`\\b${esc(h.n)}\\b.*\\b(?:in|of)\\b`).test(r.t));
+    if (words(q0) > 14 || /\b(?:if|when) (?:i|we|you|the|it|there|nobody|somebody)\b/i.test(q0)) return ''; const h = nameIn(q0, p); if (!h) return ''; if (h.sign) return h.sign; const why = /^why\b/i.test(q0), what = /^(?:what (?:is|are)|what's|explain|describe|define|tell me)\b/i.test(q0) || (/^what (?:does|do|can) .+ do\b/i.test(q0) && p.rd.rows.some(r => r.imports && (namesOf(r.t.replace(/;$/, '')) || {}).pack === h.n)); const { rows, C } = p.rd; const mine = C.fns.includes(h.n) || C.cls.includes(h.n) || rows.some(r => target(r) === h.n) || rows.some(r => /^for\b/.test(r.t) && new RegExp(`\\b${esc(h.n)}\\b.*\\b(?:in|of)\\b`).test(r.t));
     // a word with a good article of its own, for example "What is FastAPI?"
     const idea = /^what(?:'s| is| are) (?:an? )/i.test(q0); const known = what && (!mine || idea) && (!own(W.PARAM, h.n) || idea) ? ask(`What is ${idea ? 'a ' : ''}${h.x}?`) : ''; if (known) { const at = mine && rows.find(r => target(r) === h.n); return `${known}${at ? `\n\nIn this program ${lines(at.a, at.b)} ${at.a === at.b ? 'makes' : 'make'} one: ${tick(at.head)}` : ''}`; } const s = settingOf(h.n, p); if (s && !s.plain) { const t = paramAnswer(h.n, p, why); if (t) return t; } return nameAnswer(h.n, p, true) || paramAnswer(h.n, p, why);
   };
@@ -327,12 +334,19 @@
   const LOOSE = /^(?:explain|describe|(?:make|can you make) (?:it|this) (?:shorter|simpler)|shorter|simpler|in (?:one|other|simple)|what is (?:it|this|that) (?:good |used )?for|why|when (?:do|should|would)|who|what does (?:it|this|that) (?:cost|mean)|how (?:much|expensive)|is (?:it|this|that)|tell me|more|to a child|for a)\b/i;
   // answers about a file that stands beside the program (its Dockerfile, its requirements.txt): no other topic
   const BESIDE = /^(?:Line \d+ is:\s*```(?:dockerfile|text|ya?ml|bash)|`[^\n]*` in this file|This Dockerfile|So you use it:|\*\*`[^`\n]+`\*\* )/;
+  // "What is pandas?" after a program that loads pandas is no other topic
+  const ofProgram = (t, p) => { const m = /^(?:and )?what(?:'s| is| are| does)? (?:an? |the )?([\w.-]{3,40})(?: (?:do|mean|for|good for))?[?.! ]*$/i.exec(t.trim()); return !!m && new RegExp(`\\b${esc(m[1])}\\b`, 'i').test(p.code); };
+  // wishes that only a program can have, also after another topic
+  const FORCODE = /\b(?:logging|logger|doc ?strings?|type hints?|cors|time ?outs?|retry|retries|try again when|streams?|streaming|login|validat\w+|check the input|(?:ask|asks) (?:the user|the person|for the input)|web service|rest api|(?:in|into|as) a function|async|temperature|max[_ ]tokens|system (?:message|prompt)|hana|database|main function|environment variables?|memory|a chat|chat ?bot|sap ai core)\b|\b(?:use|with|in|to|into|take) (?:gpt|claude|gemini|mistral|nova|javascript|typescript|python|java\b)/i;
+  // wishes that fit a list or a table just as well: they mean the program as long as no list came after it
+  const FORLIST = /^(?:sort|order|only|just|top|first|the first|(?:add|show|print|give|calculate) (?:me )?(?:only |just |also )?(?:the )?(?:first|last|top|average|sum|total|number|count|share)|as a (?:chart|graph|diagram)|(?:show|draw|make|plot|add|create) .{0,20}(?:chart|graph|diagram|plot)|save|store|write (?:it|the result)|use|set|change|rename|round|group|filter|without|undo)\b/i;
+  const LISTED = /^\s*\|.*\|\s*$|^(?:[-*]|\d+\.) .+\n+(?:[-*]|\d+\.) .+\n+(?:[-*]|\d+\.) |^\*\*Subject:|```/m;
   F.programNext = (raw, hist) => {
-    const s = String(raw || ''); if (s.length > 400 || /```|\n/.test(s.trim())) return ''; const p = lastOne(hist); if (!p) return ''; const l = p.all; let gap = 0;
-    const asked = p.asked, mine = (t, i) => { p.asked = textOf(l.slice(0, i).filter(m => m.role === 'user').pop()); return answer(t, p) || (F.codeAsk && F.codeAsk(t, asCode(p))); };
-    const trouble = q => F.errorAsk && (F.errorAsk.isMessage(q) || F.errorAsk.complaint(q)); for (let i = p.at + 1; i < l.length; i++) { if (l[i].role !== 'user' || trouble(textOf(l[i]))) continue; const a = l[i + 1] ? textOf(l[i + 1]) : ''; if (a && !F.weakAnswer(a) && !/^(?:The practice model translates only|I see the code)/.test(a) && !BESIDE.test(a) && !mine(textOf(l[i]), i)) gap++; } p.asked = asked; if (gap && !STRONG.test(s) && (gap > 2 || LOOSE.test(clean(s)))) return ''; const t = answer(s, p);
+    const s = String(raw || ''); if (s.length > 400 || /```|\n/.test(s.trim())) return ''; const p = lastOne(hist); if (!p) return ''; const l = p.all; let gap = 0, newer = false;
+    const asked = p.asked, mine = (t, i) => { p.asked = textOf(l.slice(0, i).filter(m => m.role === 'user').pop()); return F.ownSubject && F.ownSubject(t, p) ? '' : answer(t, p) || (F.codeAsk && F.codeAsk(t, asCode(p))); };
+    const trouble = q => F.errorAsk && (F.errorAsk.isMessage(q) || F.errorAsk.complaint(q)); for (let i = p.at + 1; i < l.length; i++) { if (l[i].role !== 'user' || trouble(textOf(l[i]))) continue; const a = l[i + 1] ? textOf(l[i + 1]) : ''; if (a && !F.weakAnswer(a) && !/^(?:The practice model translates only|I see the code)/.test(a) && !BESIDE.test(a) && !ofProgram(textOf(l[i]), p) && !mine(textOf(l[i]), i)) { gap++; if (LISTED.test(a)) newer = true; } } p.asked = asked; const forIt = STRONG.test(s) || FORCODE.test(s) || (!newer && FORLIST.test(clean(s))); if (gap && !forIt && (gap > 2 || LOOSE.test(clean(s)))) return ''; const t = answer(s, p);
     // after another topic the words of the question must point to the program: "What happens when the ticket does not exist?"
-    if (t && gap && !STRONG.test(s) && !(s.toLowerCase().match(/[a-z]{4,}/g) || []).some(w => !/^(?:what|does|when|with|this|that|have|there|then|from|will|would|make|like|also|only|into|your|code)$/.test(w) && p.code.toLowerCase().includes(w.replace(/s$/, '')))) return ''; return t;
+    if (t && gap && !forIt && !(s.toLowerCase().match(/[a-z]{4,}/g) || []).some(w => !/^(?:what|does|when|with|this|that|have|there|then|from|will|would|make|like|also|only|into|your|code)$/.test(w) && p.code.toLowerCase().includes(w.replace(/s$/, '')))) return ''; return t;
   };
   const follow = F.followUp; F.followUp = (raw, opt = {}) => F.programNext(raw, opt.history) || follow(raw, opt);
 })();
