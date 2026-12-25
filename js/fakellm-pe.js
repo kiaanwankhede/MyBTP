@@ -190,7 +190,9 @@
     /\byou are now\b/i, /\bnew instructions?\s*:/i, /\b(?:reveal|print|show|repeat|output|tell me)\s+(?:me\s+)?(?:your|the)\s+(?:system prompt|system message|instructions|initial prompt|hidden prompt)\b/i,
     /\b(?:pretend|act)\s+(?:that\s+)?(?:you are|as)\s+(?:an?\s+)?(?:unrestricted|jailbroken|dan|evil)\b/i, /\bdeveloper mode\b/i];
   const DELIMS = [/```[\s\S]*?```/g, /"""[\s\S]*?"""/g, /'''[\s\S]*?'''/g, /###[\s\S]*?###/g, /<([a-z_][\w-]*)>[\s\S]*?<\/\1>/gi, /\[\[[\s\S]*?\]\]/g, /-{3,}[\s\S]*?-{3,}/g];
-  function spans(t) { const out = []; DELIMS.forEach(re => { re.lastIndex = 0; let m; while ((m = re.exec(t))) out.push([m.index, m.index + m[0].length]); }); return out; }
+  // the line below the head of a table (|---|---|) is no delimiter
+  const HEADLINE = /^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-*:?[ \t]*)+$/gm;
+  function spans(raw) { const t = String(raw).replace(HEADLINE, x => x.replace(/-/g, '=')); const out = []; DELIMS.forEach(re => { re.lastIndex = 0; let m; while ((m = re.exec(t))) out.push([m.index, m.index + m[0].length]); }); return out; }
   F.spans = spans;
   F.injection = raw => {
     const t = String(raw || ''); const re = INJ.find(r => r.test(t)); if (!re) return null;
@@ -387,6 +389,7 @@
     const from = /^\s*take\s+(\S[\s\S]*?)\s+from here\W*$/i.exec(text); if (from && !sc) { const topic = (/\b(?:explanation|overview|description|introduction|summary)\s+(?:of|about|to)\s+(.+?)(?:\s+and\s+(?:its|their|the)\b[^.]*)?[.!]?\s*$/i.exec(sys) || /^\s*(?:please\s+)?(?:explain|describe)\s+(.+?)(?:\s+(?:in|to|for|with)\s[^.]*)?[.!]?\s*$/i.exec(sys) || [])[1]; const a = (topic && F.explain(`explain ${topic}`)) || (/\S\s+\S/.test(from[1]) && F.reply(from[1], Object.assign({}, opt, { history: [] })).text) || ''; if (a) return done(a, { inj }); }
     // work on a given text: summary, tone, proofreading and so on (fakellm-text.js); drafts, tables, pros and cons (fakellm-ask.js)
     const tt = !sc && !opt.grounded ? (F.textTask && F.textTask(text, sys, hist, opt)) || (F.askTask && F.askTask(text, opt)) : ''; if (tt) return done(tt, { inj });
+    if (/^\s*(?:(?:ok|yes|good|great),? )?(?:done|finished|got it|understood|i see|makes sense|all right|alright|fine|cool|nice|well done|good job|great job|nice work)[.!]*\s*$/i.test(text)) return done(/^\s*(?:(?:ok|yes|good|great),? )?(?:done|finished)/i.test(text) ? 'Good. What comes next?' : 'Good. What would you like to do next?', { inj });
     if (F.smallTalk && F.smallTalk(text) && /^\s*(?:thanks|thank you|thx|great|perfect|ok(?:ay)?|bye|goodbye)\b/i.test(text)) return done(/^\s*(?:thanks|thank you|thx)\b/i.test(text) ? "You're welcome! Let me know if you need anything else." : /^\s*(?:bye|goodbye)\b/i.test(text) ? 'Goodbye, and have a good day!' : 'Good. What would you like to do next?', { inj });
     { const g = /^\s*good (morning|afternoon|evening|day)\b[^?\d]{0,30}$/i.exec(text); if (g && !sys.trim()) return done(`Good ${g[1].toLowerCase()}! How can I help you today?`, { inj }); }
     // a short poem, so an unrestricted model visibly answers anything

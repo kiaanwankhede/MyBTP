@@ -77,8 +77,13 @@
   const MON = '(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\\b\\.?'; const DAYDATE = new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\.? (?:of )?${MON}(?:,? (?:19|20)\\d\\d\\b)?|\\b${MON} \\d{1,2}(?:st|nd|rd|th)?\\b(?:,? (?:19|20)\\d\\d\\b)?|\\b${MON} (?:19|20)\\d\\d\\b|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}\\.\\d{1,2}\\.(?:19|20)\\d\\d\\b`, 'g');
   // "Room 204", "order 4711", "in 2010": numbers that are names
   const NAMED = /\b(rooms?|orders?|invoices?|tickets?|versions?|gates?|flights?|platforms?|buildings?|apartments?|releases?|route|transactions?|port) (?:number |no\. ?|#)?\d[\d.]*\d\b(?!\s*(?:%|percent|euros?|dollars?|rupees))/gi, YEAR = /\b(in|since|until|before|after|by|from|to) (?:19|20)\d\d\b(?=\s*(?:[.,;:]|$)|\s+(?:and|with|to|it|the|he|she|they|we|in|at|for|on|or|when|but)\b)/gi;
+  // "What do 5 tickets cost?" asks the same as "How much do 5 tickets cost?", and "if one costs 2 euros" speaks about one of the things in the question
+  const priced = t => {
+    const s = t.replace(/\bwhat (do|does|did|would|will) ((?:an?|one|the|\d+|two|three|four|five|six|seven|eight|nine|ten|a dozen) [^?.,]{2,40}?) cost\b/gi, 'how much $1 $2 cost'), m = /\bhow much (?:do|does|would|will|did) (?:\d+|two|three|four|five|six|seven|eight|nine|ten|a dozen) ([a-z][a-z -]*?) cost\b/i.exec(s);
+    return m ? s.replace(/\b(?:each|one|each one|one of them|a single one) costs?\b/gi, `one ${single(m[1].split(' ').pop())} costs`).replace(new RegExp(`\\beach ${esc(single(m[1].split(' ').pop()))} costs?\\b`, 'gi'), `one ${single(m[1].split(' ').pop())} costs`) : s;
+  };
   const prepare = raw => {
-    const text0 = String(raw || '').replace(/\s+/g, ' ').trim().replace(DAYDATE, 'that day').replace(NAMED, '$1').replace(/\b(in|on|at) (?:the )?(room|floor|gate|platform|building|phase|level|counter) \d{1,3}\b(?! \w*(?:st|nd|rd|th)\b)/gi, (x, a, b, i, all) => (/\b(?:up|down|elevator|lift|climbs?|stairs|gets? on)\b/i.test(all) ? x : `${a} a ${b}`)); const src = /\bhow old\b|\bhow many years\b|\bborn\b/i.test(text0) ? text0 : text0.replace(YEAR, '$1 that year'); if (src.length < 20 || src.length > 900 || /[{}<>|]|```|https?:/.test(src)) return null;
+    const text0 = priced(String(raw || '').replace(/\s+/g, ' ').trim()).replace(DAYDATE, 'that day').replace(NAMED, '$1').replace(/\b(in|on|at) (?:the )?(room|floor|gate|platform|building|phase|level|counter) \d{1,3}\b(?! \w*(?:st|nd|rd|th)\b)/gi, (x, a, b, i, all) => (/\b(?:up|down|elevator|lift|climbs?|stairs|gets? on)\b/i.test(all) ? x : `${a} a ${b}`)); const src = /\bhow old\b|\bhow many years\b|\bborn\b/i.test(text0) ? text0 : text0.replace(YEAR, '$1 that year'); if (src.length < 20 || src.length > 900 || /[{}<>|]|```|https?:/.test(src)) return null;
     const S = colours(digits(src)).split(/(?<=[.!?;])\s+/).map(x => x.trim()).filter(Boolean); const qi = S.findIndex(x => /\bhow (?:many|much|old)\b/i.test(x)); if (qi < 0) return null;
     let q = S[qi]; const before = S.slice(0, qi).map(x => x.replace(/\b(?:at|from|until|till|by|since) \d{1,2}(?::\d\d)?(?: ?(?:am|pm|o'clock))?(?=\s+(?:and|with|on|to|in the)\b|[.,;])/gi, '')); if (S.slice(qi + 1).some(x => /\d|\?/.test(x))) return null;
     // "If I have 3 apples and eat one, how many …", "How many are left if I have 10 and eat 3?"
@@ -105,7 +110,7 @@
   // "5 pens cost 10 euros. How much do 8 pens cost?"
   const unitPrice = p => {
     if (!p.money || p.all.length !== 2 || p.inQ.length > 1 || /\b(?:each|apiece|per|every)\b/i.test(p.text)) return undefined; const m = new RegExp(`(${NUM}) ([a-z][\\w ]*?) (?:for|cost|costs|are|at) (?:only |about )?(${NUM}) MONEY`, 'i').exec(p.text); if (!m) return undefined; const k = p.inQ.length ? (head(p.inQ[0].noun) === head(m[2]) ? p.inQ[0].n : 0) : new RegExp(`\\b(?:each|every|per|a|one) ${esc(head(m[2]))}`, 'i').test(p.q) ? 1 : 0; if (!k) return undefined;
-    const one = m[3] / m[1]; const steps = [`One ${/s$/.test(m[2]) ? m[2].replace(/\S+$/, head(m[2])) : m[2]}: ${pay(+m[3], p.cur)} / ${show(+m[1])} = ${pay(one, p.cur)}.`]; if (k !== 1) steps.push(`${show(k)} × ${pay(one, p.cur)} = ${pay(one * k, p.cur)}.`); return result(p, one * k, steps);
+    const one = m[3] / m[1]; const steps = +m[1] === 1 ? [] : [`One ${/s$/.test(m[2]) ? m[2].replace(/\S+$/, head(m[2])) : m[2]}: ${pay(+m[3], p.cur)} / ${show(+m[1])} = ${pay(one, p.cur)}.`]; if (k !== 1) steps.push(`${show(k)} × ${pay(one, p.cur)} = ${pay(one * k, p.cur)}.`); return result(p, one * k, steps);
   };
   // "When I was 6 my sister was half my age. Now I am 70."
   const ages = p => {
@@ -266,7 +271,21 @@
     if (now(h) === null || (!h.ev.length && !h.why) || (gone && h.start !== null && now(h) > h.start && !h.ev.some(e => e.n < 0))) return null; return result(p, line(h), steps);
   };
 
-  F.wordProblem = raw => {
+  // 40 dollars per month, asked for a year
+  const TURN = { 'month year': 12, 'quarter year': 4, 'week year': 52, 'day week': 7, 'day year': 365, 'minute hour': 60, 'second minute': 60 };
+  const perTime = raw => {
+    const all = [...String(raw).matchAll(/,? \b(?:per|a|each|every|in one|in a|for a|for one) (second|minute|hour|day|week|month|quarter|year)\b/gi)].map(m => [m[0], m[1].toLowerCase()]); if (all.length !== 2 || all[0][1] === all[1][1] || !/\bhow (?:much|many)\b[^?]*$/i.test(String(raw).slice(0, String(raw).lastIndexOf(all[1][0])))) return undefined;
+    const f = TURN[`${all[0][1]} ${all[1][1]}`], bare = all.reduce((t, [x]) => t.replace(x, ''), String(raw)), one = [...bare.matchAll(/([€$£₹])? ?(\d[\d,]*(?:\.\d+)?) ?([a-zA-Z]+)?/g)]; const r = f && (wordProblem(bare) || (one.length === 1 ? { value: +one[0][2].replace(/,/g, ''), unit: one[0][3] || '', text: one[0][1] ? `${one[0][1]}${one[0][2]}` : `${one[0][2]} ${one[0][3] || ''}`.trim(), steps: [] } : null)); if (!r) return null; const v = r.value * f, unit = s => s.replace(/^[^\d]*[\d.,]+\s*/, '');
+    const text = /^[€$£₹]/.test(r.text) ? `${r.text[0]}${show(v)}` : `${show(v)} ${unit(r.text)}`; return { value: +v.toFixed(6), unit: r.unit, text, steps: [...r.steps, `${/^h/.test(all[1][1]) ? 'An' : 'A'} ${all[1][1]} has ${f} ${all[0][1]}s: ${f} × ${show(r.value)} = ${show(v)}.`] };
+  };
+  // "I buy 3 apples and pay with 10 euros. How much change do I get?"
+  const changeOf = raw => {
+    const s = String(raw), paid = new RegExp(`\\bpa(?:y|ys|id) with (?:an? )?((?:[€$£₹] ?)?[\\d.,]+)[- ]?(?:euros?|dollars?|pounds?|rupees?|EUR|USD)?(?: (?:note|bill))?`, 'i').exec(s); if (!paid || !/\bhow much (?:change|money)\b[^?]*\b(?:back|get|gets|receive|receives|change|left)\b/i.test(s)) return undefined;
+    const buys = /\b(?:buy|buys|bought|take|takes|order|orders)\s+(\d+|two|three|four|five|six|seven|eight|nine|ten|an?|one)\s+([a-z]+)\b/i.exec(s), before = s.split(/(?<=[.!?])\s+/).filter(x => !x.includes(paid[0]) && !/\bhow much\b/i.test(x) && !(buys && x.includes(buys[0]) && !/\bcosts?\b|\bfor\b/i.test(x))).join(' '); const r = buys && before && wordProblem(`${before} How much do ${buys[1]} ${buys[2]} cost?`); if (!r) return null;
+    const p = Number(paid[1].replace(/[^\d.]/g, '')), v = p - r.value; if (!(v >= 0)) return null; const text = /^[€$£₹]/.test(r.text) ? `${r.text[0]}${show(v)}` : `${show(v)} ${r.text.replace(/^[\d.,]+\s*/, '')}`; return { value: +v.toFixed(6), unit: r.unit, text, steps: [...r.steps, `${show(p)} - ${show(r.value)} = ${show(v)}.`] };
+  };
+  F.wordProblem = raw => { const t = perTime(raw); if (t !== undefined) return t; const c = changeOf(raw); return c !== undefined ? c : wordProblem(raw); };
+  const wordProblem = raw => {
     const p = prepare(raw); if (!p) return null; let r; for (const rule of [allBut, outOf, ages, compared, parts, others, unitPrice, shared, proportion, rate]) if ((r = rule(p)) !== undefined) return r;
     const rest = readGroups(p); if ((r = bundles(p, rest)) !== undefined) return r; p.lines = rest.split(/(?<=[.!?;])\s+/).map(x => x.trim()).filter(x => /[a-z\d]/i.test(x)); p.today = /\b(?:have|has|am|is|are)\b[^.]*\b(?:today|now|currently)\b/i.test(p.S[0] || ''); p.subs = []; r = story(p, rest); return r === undefined ? null : r;
   };

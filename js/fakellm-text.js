@@ -420,11 +420,18 @@
     ['friendly', /\b(?:friendl\w+|casual\w*|informal\w*|warm(?:er|ly)?|relaxed)\b/i], ['polite', /\b(?:polite\w*|respectful\w*|kinder|nicer|diplomatic\w*)\b/i], ['formal', /\b(?:formal\w*|professional\w*|corporate|business(?:[- ]like)? (?:tone|style|language|english)|businesslike)\b/i],
     ['mail', /\b(?:turn|convert|make|write|draft|create|compose|put)\b[^.]{0,60}\b(?:e-?mail|mail|letter|invitation)\b/i], ['polish', /^(?!.*\bprompts?\b).*(?:\b(?:improve|polish|enhance|refine)\b[^.:]{0,30}\b(?:text|sentence|paragraph|message|e-?mail|mail|wording|writing|letter|reply|note|it|this|that)\b|\b(?:make|write|say|phrase|put)\b[^.:]{0,25}\bbetter\b|\bbetter (?:wording|version|way to say)\b)/i], ['rephrase', /\b(?:rewrite|rephrase|reword|paraphrase|other words)\b/i], ['blog', /\bexpand\b|\belaborate\b|\blonger\b|\bwrite (?:it|this|them) out\b/i]];
   const AGAIN = /^\s*(?:ok(?:ay)?[,.]?\s+|great[,.]?\s+|thanks[,.]?\s+|now\s+|and\s+|please\s+|can you\s+|could you\s+)*(?:please\s+)?(?:make|turn|rewrite|rephrase|reword|shorten|summari[sz]e|translate|proofread|simplify|expand|condense|convert|put|give|say|write|suggest)\b[^.\n]{0,40}?\b(?:(?:it|this|that)(?!\s+(?:the|we|our|i|you|your|they|their|he|she|it|its|an?|my|all|there|this|that|no|some|every\w*|week|month|year|morning|afternoon|evening|night|time|\w+day|(?:\w+\s+){1,3}(?:is|are|was|were|will|has|have|had|can|cannot|must|should|does|did|needs?))\b)|your (?:answer|text|reply)|the (?:text|answer|e-?mail|above|poem|summary))\b/i;
+  // a table as lines of text, so that a post or a summary can be written about it
+  const cellsOf = line => line.split('|').slice(1, -1).map(x => x.trim());
+  const untabled = t => t.replace(/(?:^\|.*\|[ \t]*(?:\n|$))+/gm, block => {
+    const rows = block.trim().split('\n').map(cellsOf); if (rows.length < 3 || !rows[1].every(x => /^:?-+:?$/.test(x))) return block;
+    const from = /^(?:no\.?|nr\.?|#)$/i.test(rows[0][0]) ? 1 : 0;
+    return `${rows.slice(2).map(r => r.slice(from).filter(Boolean)).filter(r => r.length).map(r => `- ${r.length > 1 ? `${r[0]}: ${r.slice(1).join(', ')}` : r[0]}`).join('\n')}\n`;
+  });
   F.textTask = (raw, sys = '', hist = [], opt = {}) => {
     if (/\b(?:sentiment|leave request)\b|\bsummary of the leave\b|\bemployee:/i.test(raw)) return ''; let { ins, text } = F.taskParts(raw);
     const only = /\bonly\b|\bnothing else\b|\bno (?:explanations?|comments?)\b|\bwithout (?:any )?(?:explanations?|comments?)\b/i.test(`${ins}\n${sys}`);
     // "Make it shorter": the text is the answer before it. A system message can hold the task too, then the whole message is the text
-    if (!text && AGAIN.test(ins)) { const last = [...(hist || [])].reverse().find(h => h.role === 'assistant' && String(h.content || '').trim()); if (last) text = String(last.content).replace(/^#{1,6}\s.*\n+/gm, '').replace(/^\*[^*\n]+\*\s*$/gm, '').replace(/^Hi everybody, a short update:\s*\n+/, '').replace(/\n+Questions\? Just write here\.\s*$/, '').replace(/^\s*(?:#\p{L}\S*\s*)+$/gmu, '').trim(); }
+    if (!text && AGAIN.test(ins)) { const last = [...(hist || [])].reverse().find(h => h.role === 'assistant' && String(h.content || '').trim()); if (last) text = (/\b(?:translate|upper|lower|count|how many|sort)/i.test(ins) ? String(last.content) : untabled(String(last.content))).replace(/^#{1,6}\s.*\n+/gm, '').replace(/^\*[^*\n]+\*\s*$/gm, '').replace(/^Hi everybody, a short update:\s*\n+/, '').replace(/\n+Questions\? Just write here\.\s*$/, '').replace(/^\s*(?:#\p{L}\S*\s*)+$/gmu, '').replace(/(?:[ \t]+#\p{L}\S*)+\s*$/u, '').trim(); }
     if (!text && !KINDS.some(([, re]) => re.test(ins)) && /\b(?:translate|proofread|summari[sz]e|rewrite|rephrase|shorten|simplify|correct)\b[^.\n]{0,60}\b(?:text|message|input|user|sentences?|everything|e-?mails?|notes?|it)\b|\b(?:turn|convert|expand)\b[^.\n]{0,40}\bnotes?\b[^.\n]{0,40}\bparagraph\b/i.test(sys) && count(raw) > 1 && !/\?\s*$/.test(raw.trim())) { text = ins; ins = sys; }
     const k = (KINDS.find(([, re]) => re.test(ins)) || [''])[0]; const lim = F.limits(ins);
     // "Summarize SAP BTP in two sentences": a topic instead of a text
@@ -445,9 +452,9 @@
       case 'reverse': return /\bwords?\b/i.test(ins) && /\s/.test(text) && /\border\b/i.test(ins) ? text.split(/\s+/).reverse().join(' ') : [...text].reverse().join('');
       case 'translate': return F.translateText ? F.translateText(ins, text) : '';
       case 'proof': { const r = F.proof(plain(text)); if (only) return r.text; for (let i = 0; i < r.changes.length; i++) { const k = r.changes.findIndex((c, j) => j !== i && c[0] === r.changes[i][1]); if (k >= 0 && r.changes[k][1] !== r.changes[i][0]) { r.changes[i] = [r.changes[i][0], r.changes[k][1]]; r.changes.splice(k, 1); i = -1; } } if (!r.changes.length) return `I found no mistakes. The text can stay as it is:\n\n${r.text}`; return `${r.text}\n\n**What I changed**\n${r.changes.slice(0, 12).map(([a, b]) => `- ${a} → ${b}`).join('\n')}`; }
-      case 'blog': return F.blog(text, ins);
-      case 'prose': return F.prose(text, ins);
-      case 'post': return F.post(text, ins);
+      case 'blog': return F.blog(untabled(text), ins);
+      case 'prose': return F.prose(untabled(text), ins);
+      case 'post': return F.post(untabled(text), ins);
       case 'extract': return F.extract(ins.replace(/^[\s\S]*?\b(?:extract|list|find|get|pull out|name|give me)\b/i, ''), text);
       case 'keywords': return F.keywordsOf(text, lim.words || toN((new RegExp(`\\b${NW}\\s+(?:\\w+\\s+)?(?:key ?words?|hash ?tags?|tags)`, 'i').exec(ins) || [])[1]), /\bhash ?tags?\b/i.test(ins));
       case 'todo': return F.todos(text);
@@ -460,7 +467,7 @@
       case 'friendly': return F.friendly(text, /\bpolite/i.test(ins));
       case 'polite': return F.formal(text, true);
       case 'formal': return F.formal(text, false);
-      case 'mail': return F.mailFrom(text, ins);
+      case 'mail': return F.mailFrom(untabled(text), ins);
       case 'polish': return F.polish(plain(text));
       case 'rephrase': return F.rephrase(text);
       default: return '';

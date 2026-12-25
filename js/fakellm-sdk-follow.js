@@ -232,13 +232,15 @@ OrchestrationModuleConfig|OrchestrationAiModel :: belongs to the Java SDK: ~Orch
   const trouble = m => { const E = F.errorAsk; return !!(m && E && (E.isMessage(textOf(m)) || E.complaint(textOf(m)))); };
   K.last = (hist, about) => {
     const l = (hist || []).filter(m => m.role === 'user' || m.role === 'assistant'); let n = 0, test = null; const odd = [];
+    // "Which packages do I need?", "Is it safe?": questions about the code, whoever answers them
+    const ofCode = j => !!(F.codeAsk && F.codeAsk(textOf(l[j]), l.slice(0, j)));
     for (let i = l.length - 1; i >= 0 && n < 10; i--) {
       if (!said(l[i])) continue; n++; const a = textOf(l[i]); let own = null;
       // an answer with a unit test: the test is its last block, the function for it may stand above
       if (TEST.test(a)) { const all = K.blocksOf(a); if (n < 4 && !test) test = all[all.length - 1]; if (all.length < 2) continue; own = all.slice(0, -1); }
       const w = own ? K.read(fence(own[0].lang, own[0].code), true) : K.read(a);
       if (w) {
-        const before = j => textOf(l.slice(0, j).filter(m => !said(m)).pop()); const p = { w, blocks: own || K.blocksOf(a), text: a, gap: 0, test: null }; if (odd.some(j => { p.asked = before(j - 1); return !about || !about(textOf(l[j - 1]), p); })) return null; if (about) for (let j = i + 1; j < l.length; j++) { p.asked = before(j); if (said(l[j]) || about(textOf(l[j]), p) || trouble(l[j])) continue; const r = textOf(l[j + 1]); if (!WEAK.test(r) && !SAME.test(r) && !(F.weakAnswer && F.weakAnswer(r))) p.gap++; }
+        const before = j => textOf(l.slice(0, j).filter(m => !said(m)).pop()); const p = { w, blocks: own || K.blocksOf(a), text: a, gap: 0, test: null }; if (odd.some(j => { p.asked = before(j - 1); return !about || !about(textOf(l[j - 1]), p) && !ofCode(j - 1); })) return null; if (about) for (let j = i + 1; j < l.length; j++) { p.asked = before(j); if (said(l[j]) || about(textOf(l[j]), p) || trouble(l[j]) || ofCode(j)) continue; const r = textOf(l[j + 1]); if (!WEAK.test(r) && !SAME.test(r) && !(F.weakAnswer && F.weakAnswer(r))) p.gap++; }
         if (p.gap > 1) return null; p.test = test; p.asked = before(l.length); for (let j = i - 1; j >= 0 && i - j < 12; j--) if (said(l[j]) && K.read(textOf(l[j]))) { p.before = K.blocksOf(textOf(l[j])); break; } return p;
       }
       if (/```/.test(a) && !OURS.test(a) && !trouble(l[i - 1])) odd.push(i);

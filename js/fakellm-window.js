@@ -96,7 +96,7 @@
   /* ---------- a question about a message that the model no longer gets ---------- */
   // answers that show: the model does not know what the question is about
   const LOST = new RegExp(`^(?:Hi! )?(?:${[
-    "I do not see|I don't see|I see (?:only|no )|I see the (?:code|model|query|text|program|file)\\b[^.]*?, but|I do not know your tables|I cannot run code, I only read it",
+    "I do not see|I don't see|I see (?:only|no )|I see the (?:code|model|query|text|program|file)\\b[^.]*?, but|I do not know your tables|I know what \\*\\*|I cannot run code, I only read it",
     'Sure\\. (?:Paste|Send|Who|What)|With pleasure\\. About what|Show me the (?:program|query)|Here is a starting point|I can only answer half',
     '(?:Feedback on|From|Missing in|An example of|A checklist for) what\\?|For which of the two\\?|What is it about\\? Paste|What should I add|My last answer was complete\\. What|Which one\\? Copy the exact',
     'Only one entry is left|(?:My|The) list has only|The practice model translates|\\*\\*[^*]+\\*\\* is more than my rules can do|I checked the code for typical mistakes|The text does not say',
@@ -112,12 +112,13 @@
   };
   const named = (kind, q) => !!NAMES[kind] && new RegExp(`\\b(?:the|this|that|my|your) (?:\\w+ )?(?:${NAMES[kind]})\\b`, 'i').test(q);
   // words that point to something in the chat, and wishes that need the words of an older message
-  const POINTS = /^(?:and|now|but)\b|\b(?:it|its|this|that|these|those|they|them|here|the (?:program|code|script|function|line|loop|variable|mail|text|model|tables?|service|query|answer|result|first|second|third|last|other|same|whole)(?: one)?)\b|\blines? \d/i;
+  const POINTS = /^(?:and|now|but|also|(?:what|how) about)\b|\b(?:instead|as well|too|again)[.!?]?$|\b(?:it|its|this|that|these|those|they|them|here|the (?:program|code|script|function|line|loop|variable|mail|text|model|tables?|service|query|answer|result|first|second|third|last|other|same|whole)(?: one)?)\b|\blines? \d/i;
   const CHANGES = new RegExp(`^(?:(?:please|now|and|then|ok),? )*(?:${[
     'put|sort|order|rank|shorten|shorter|longer|summari[sz]e|translate|rewrite|rephrase|turn|convert|remove|delete|swap|rename|replace|group|list|keep|drop|merge|split|expand|extend|draw|make (?:it|them|that|this)',
     'explain (?:number|point|step|line)|more about (?:number|point|step)|what about number|i like (?:number|the)|(?:step|number) \\d|the (?:top|best|first|last|other|worst)|only|without|with sample',
     'more formal|more friendly|friendlier|as (?:an?|json|xml|csv|yaml|html|markdown|bullet|flash)|into|in (?:simple|one|two|three|\\d|plain|short|other)',
   ].join('|')})\\b`, 'i');
+  const WISH = /^(?:(?:please|now|and|then|ok),? )*(?:use|add|set|change|take|wrap|handle|increase|reduce|limit|log|catch|check|validate|run|fix|improve|refactor|comment|document|stream|cache|mask|store|save|return|print)\b/i, CODELIKE = /^(?:program|query|file|model|pattern|diagram)$/;
   const quietly = f => { const K = F.sdk || {}, was = K.quiet; K.quiet = true; try { return f(); } finally { K.quiet = was; } };
   // such an answer and its question are no part of the conversation: after it the chat goes on where it was
   const rid = l => { const out = []; (l || []).forEach(m => { if (m && m.role === 'assistant' && ASIDE.test(textOf(m)) && out.length && out[out.length - 1].role === 'user') out.pop(); else out.push(m); }); return out; };
@@ -178,6 +179,8 @@
     if (twice) return `I still do not see ${what}: **Context History** is set to ${n}. ${paste}${up ? ', or raise the setting under **Configure › Chat Context**' : ''}.`;
     return `I do not see ${what} any more. ${kind === 'chat' ? 'The message that it belongs to is an older one' : 'It stands in an older message'}, and **Context History** is set to ${n}: ${some} to the model.\n\n${up ? `Two ways to go on:\n\n- ${paste}.\n- ${WAYS}` : `${paste}. The setting cannot be raised far enough, ${MAX} messages are the most.`}`;
   };
+  // which thing did this note name?
+  const whichOf = m => Object.keys(WHAT).find(k => textOf(m).includes(` see ${WHAT[k][0]}`)) || 'chat';
   const inner = F.reply;
   F.reply = function (prompt, opt = {}) {
     const raw = String(prompt || ''), hist = rid(opt.history), older = rid(opt.older).slice(-80);
@@ -191,20 +194,22 @@
       if (!older.length || !r || !r.text || r.refused || opt.grounded || (opt.files || []).length || !raw.trim() || raw.length > 400 || /```/.test(raw) || /\bjson\b/i.test(sys) || F.scopeOf(sys) || /context history/i.test(r.text)) return r;
       const send = text => Object.assign({}, r, { text, responseTokens: Math.max(1, Math.round(text.length / 4)) }), n = size || hist.length + 1;
       if (/^Your first message in this chat was:/.test(r.text)) return send(`${r.text.replace('Your first message in this chat was:', 'The first message that I see is:')}\n\nThere are older ones, but **Context History** is set to ${n}, so I do not get them.`);
+      // a wish or a question that needs something from before
+      const points = POINTS.test(raw) || CHANGES.test(raw) || REPLY.test(raw);
       // what would the answer be with all messages, and what without any?
       const all = [...older, ...hist], ask = l => String((inner(prompt, Object.assign({}, o, { history: l })) || {}).text || ''); F.windowCut = false; const full = quietly(() => ask(all));
-      const silent = /^The text does not say/.test(full); if (!full || full === r.text || !silent && blindly(full) || full.includes(r.text.slice(0, 160))) return r;
+      const silent = /^The text does not say/.test(full); if (twice && CHANGES.test(raw) && full === r.text) return send(note(whichOf(said), n, 0, true)); if (!full || full === r.text || !silent && blindly(full) || full.includes(r.text.slice(0, 160))) return twice && blindly(r.text) && (points || raw.trim().split(/\s+/).length < 6) ? send(note(whichOf(said), n, 0, true)) : r;
       const blind = blindly(r.text) || /^## /.test(r.text) && /```/.test(full) && !/^## /.test(full) && !F.isQuestion(raw);
       // a joke or a coin gives another answer each time
       F.windowCut = true; if (!blind && quietly(() => ask(hist)) !== r.text) return r; F.windowCut = false;
       const at = quietly(() => anchorOf(all, hist.length, l => ask(l) === full)), first = { q: textOf(all[at]), a: textOf(all[at + 1]) }, textsOf = l => l.map(textOf).join('\n');
       // all that it needs stands in the newest messages, too
       if (!silent && visible(full, raw, `${textsOf(hist)}\n${raw}`, textsOf(older), first)) return send(/```/.test(full) ? ask(all) : full);
-      const kind = quietly(() => kindOf(first, raw, all)), sure = blind || named(kind, raw), alone = sure ? '' : quietly(() => ask([])), points = POINTS.test(raw) || CHANGES.test(raw) || REPLY.test(raw); if (!sure && alone !== r.text) return r;
+      const kind = quietly(() => kindOf(first, raw, all)), sure = blind || named(kind, raw) || twice && CHANGES.test(raw), alone = sure ? '' : quietly(() => ask([])); if (!sure && alone !== r.text) return r;
       // the message itself, all after it, the new question, and this answer with its question
       const need = all.length - at + 3;
       // a good answer to a question that stands for itself: only a hint
-      if (!sure && !points) return kind === 'chat' || !F.isQuestion(raw) ? r : send(`${r.text}\n\n*If you mean ${WHAT[kind][0]} further above: I do not see ${/^your tables|s$/.test(WHAT[kind][0]) ? 'them' : 'it'} any more (Context History: ${n}).*`);
+      if (!sure && !points && !(CODELIKE.test(kind) && WISH.test(raw))) return kind === 'chat' || !F.isQuestion(raw) && !/^(?:tables|model)$/.test(kind) ? r : send(`${r.text}\n\n*If you mean ${WHAT[kind][0]} further above: I do not see ${/^your tables|s$/.test(WHAT[kind][0]) ? 'them' : 'it'} any more (Context History: ${n}).*`);
       return send(note(kind, n, need, twice));
     } finally { [size, F.windowCut] = was; }
   };
