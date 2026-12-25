@@ -19,15 +19,17 @@
     const l = blocks(t).sort((x, y) => y.code.length - x.code.length); if (l.length) return l[0]; if (!person || /```/.test(t) || !/\n/.test(t)) return null; const s = F.splitCode(t); const lang = s && s.code && LANG[F.codeKind(s.code)]; return lang ? { tag: lang === 'python' ? 'python' : 'javascript', code: s.code, lang } : null;
   };
   // our own answers: those with the whole program begin like this, all others show only a piece of it
-  const WHOLE = /^(?:Here is (?:the|your) (?:program|service|function|code)|Here is a shorter version|Here it is|Here the call is protected|`\w+` is now)/;
+  const WHOLE = /^(?:Here is (?:the|your) (?:program|service|server|page|function|code)|Here is a shorter version|Here (?:it|all of it|the (?:call|loop|result)) |With `[^`\n]+`:|The program now uses|`\w+` is now)/;
   const SMALL = /^(?:Lines? \d|`|\*\*|\d+\. |It |No[.,: ]|Yes[.,: ]|There |Nothing |A test |Here is a test|These |The |That |Start |Only |You |Save |Put |With |This |For |Each |Your |In )/;
   const read = (() => { const seen = new Map(); return (c, lang) => { const k = `${lang}\n${c}`; if (!seen.has(k)) { if (seen.size > 12) seen.clear(); let r = null; try { r = F.programRead(c, lang); } catch (e) { r = null; } seen.set(k, r); } return seen.get(k); }; })();
   // the last program of the chat, when a person has pasted it (or when it is a changed version of a pasted one)
+  // a repaired program in one of our answers counts as the last one
+  const MENDED = /(?:\*\*Corrected\*\*|With one more line in the loop it ends:|^\*\*(?:The mistake|\d+ mistakes)[\s\S]*?)\s*\n+(```[\s\S]*?\n```)/;
   const lastOne = hist => {
     const l = (hist || []).filter(m => m && (m.role === 'user' || m.role === 'assistant')); let changed = null, test = null;
     for (let i = l.length - 1, n = 0; i >= 0 && n < 24; i--, n++) {
-      const t = textOf(l[i]); if (l[i].role === 'user') { const p = programIn(t, true); if (!p || p.code.length < 24) continue; const x = changed || Object.assign(p, { at: i }); return Object.assign(x, { first: p, from: i, all: l, test }); }
-      if (!/```/.test(t)) continue; if (/^Here is a test/.test(t)) { test = test || programIn(t); continue; } if (WHOLE.test(t) && !changed) { const p = programIn(t); if (p) changed = Object.assign(p, { at: i }); continue; } if (blocks(t).length && !SMALL.test(t) && !changed) return null;
+      const t = textOf(l[i]); if (l[i].role === 'user') { const p = programIn(t, true); if (!p || p.code.length < 24) continue; const x = changed || Object.assign(p, { at: i }); const asked = l.filter(m => m.role === 'user').pop(); return Object.assign(x, { first: p, from: i, all: l, test, old: p.code, asked: asked && asked !== l[i] ? textOf(asked) : '' }); }
+      if (!/```/.test(t)) continue; const mended = MENDED.exec(t); if (mended) { if (!changed) { const p = programIn(mended[1]); if (p) changed = Object.assign(p, { at: i, mended: i === l.length - 1 }); } continue; } if (/^Here is a test/.test(t)) { test = test || programIn(t); continue; } if (WHOLE.test(t) && !changed) { const p = programIn(t); if (p) changed = Object.assign(p, { at: i }); continue; } if (blocks(t).length && !SMALL.test(t) && !changed) return null;
     }
     return null;
   };
@@ -305,12 +307,14 @@
     [is('how (?:do|can|would|could|should) (?:i|we|you) (?:fix|solve|repair|close|avoid|correct|change|improve|prevent) (?:IT|these|them|the (?:holes?|problems?|issues?|gaps?|security (?:problems?|holes?|issues?)|sql injection)|both)|(?:fix|repair|correct|solve|close|make) (?:IT|these|them|both|the (?:holes?|problems?|issues?))(?: (?:safe|secure|for me))?|make IT (?:safe|safer|secure|more secure)|(?:show|give) me the (?:safe|secure|fixed|corrected|better) (?:version|code|program)|(?:the )?(?:safe|secure|fixed|corrected) version|use (?:a )?parameters?(?: instead)?'), (q, p) => fixAnswer(p)],
   ];
   // the entrance: the answer to a question about the program p, or ''
+  // questions that are about something else than a run of the program
+  const NOTRUN = /\b(?:service|server|deploy|install|packages?|cost|tokens?|password|key|line \d|safe|secure|faster|slow|test|translate|rewrite)\b/;
   const answer = (raw, p) => {
     if (p.rd === undefined) p.rd = read(p.code, p.lang); if (!p.rd) return ''; const q0 = clean(raw); const q = q0.toLowerCase().replace(/[`"]/g, ''); if (!q || q0.length > 200 || /\n/.test(q0)) return ''; let t = '';
-    if (F.programChange && (t = F.programChange(q0, p))) return t; for (const [re, fn] of RULES) if ((typeof re === 'function' ? re(q) : re.test(q)) && (t = fn(q, p, q0))) return t;
+    if (p.lang === 'python' && F.programOut && !NOTRUN.test(q) && (t = F.programOut.later(q0, p))) return t; if (F.programChange && (t = F.programChange(q0, p))) return t; for (const [re, fn] of RULES) if ((typeof re === 'function' ? re(q) : re.test(q)) && (t = fn(q, p, q0))) return t;
     return whatIf(q, p) || placeAnswer(q, p) || inOtherWords(q, p) || aboutName(q0, p);
   };
-  const KIT = { fence, esc, uniq, lines, low, words, target, settingOf, valueOf, kindOf, steps, sentence, startOf, routesOf, fieldsOf, paramsOf, sample, jsonOf, pathOf, baseOf, callOf, mainFn, onlyFunctions, insideOf, keysOf, filesOf, shortly, tableOf, nameIn, uses, work, showOf, EXAMPLE, is, read, namesOf, pip, isVerb, mend };
+  const KIT = { fence, esc, uniq, lines, low, words, target, settingOf, valueOf, kindOf, steps, sentence, startOf, routesOf, fieldsOf, paramsOf, sample, jsonOf, pathOf, baseOf, callOf, mainFn, onlyFunctions, insideOf, keysOf, filesOf, shortly, tableOf, nameIn, uses, work, given, showOf, EXAMPLE, is, read, namesOf, pip, isVerb, mend };
   F.programKit = KIT;
 
   // questions since the program that were about something else. From the second one on, "it" is no longer the program
