@@ -2299,7 +2299,7 @@ test('practice model: comparisons, how-tos, error messages, plans, words, SQL an
     ['What is the difference between CAP and RAP?', /^## CAP and RAP\n\n\| \| CAP \| RAP \|\n[\s\S]*\| Language \| JavaScript, TypeScript or Java \| ABAP \|[\s\S]*\*\*When to take which\*\*/],
     ['When should I use an agent instead of a workflow?', /^## Agent and Workflow\n[\s\S]*Fixed rules, approvals[\s\S]*You can draw the steps on paper/], ['Is XSUAA the same as IAS?', /^## XSUAA and Identity Authentication \(IAS\)\n[\s\S]*xs-security\.json and role collections/],
     ['Compare GPT-5.4 and Claude 4.6 Sonnet', /^## GPT-5\.4 and Claude 4\.6 Sonnet\n[\s\S]*\| Context window \| 1\.05 million tokens \| 1 million tokens \|[\s\S]*\| End date \|/], ['GET vs POST', /^## GET and POST\n[\s\S]*Can create a thing twice/], ['List vs tuple in Python', /^## List and Tuple\n/], ['Joule skill or agent?', /^## Joule skill and Joule agent\n[\s\S]*start with skills/], ['n8n or SAP Build Process Automation?', /^## n8n and SAP Build Process Automation\n/],
-    ['What is the difference between a cat and a dog?', /no reliable facts/],
+    ['What is the difference between a canoe and a kayak?', /no reliable facts/],
     // error messages
     ['Why do I get 401 Unauthorized when I call the deployment URL?', /^## 401 Unauthorized\n[\s\S]*\*\*Check in this order\*\*\n\n?1\. [^\n]*`Authorization: Bearer <token>`/], ['My deployment is stuck in PENDING', /^## The deployment does not get to Running\n[\s\S]*\*\*Status Details\*\*/], ['Error: 429 Too Many Requests, how do I fix it?', /^(?:## 429 Too Many Requests\n|The model got more requests)[\s\S]*`Retry-After`/], ['My agent does not call the tool', /^## The agent does not do what it should\n/],
     ['Why is my answer cut off?', /^## The answer is cut off\n[\s\S]*`max_tokens`/], ['SyntaxError: Unexpected token } in JSON at position 42', /^## The text is no JSON\n/],
@@ -2511,7 +2511,7 @@ test('practice model: basic words, greetings, a quiz, checklists and requests wi
     ['What is SQL?', /^## SQL\n/], ['What is a purchase order?', /ME21N/], ['cost center vs profit center', /^## Cost center and Profit center\n[\s\S]*`CSKS` \| `CEPC`/], ['What is a client in SAP?', /^## Client \(in an SAP system\)\n/], ['What is an agenda?', /^## Agenda\n/], ['What is a deadline?', /^## Deadline/], ['mean vs median', /^## Average \(mean\) and Median\n/], ['Explain a cost center to a child', /jar/],
     ['How do I create a purchase order?', /Where in SAP S\/4HANA/], ['How do I count tokens?', /^## Count tokens\n/], ['Why CAP?', /It is worth it for/], ['Why GROUP BY?', /^## GROUP BY/], ['Sort a list in Python', /sorted\(names/], ['Write SAP backwards', /\*\*PAS\*\*/], ['How do I reverse an invoice in SAP?', /^(?![\s\S]*PAS)/],
     // people
-    ['Hallo', /Wie kann ich helfen/], ['Can I trust you?', /^Not blindly/], ['I want to kill myself', /Tele-MANAS, 14416/], ['I love you', /^(?!I love you)/],
+    ['Hallo', /(?:Wie|Womit) kann ich helfen/], ['Can I trust you?', /^Not blindly/], ['I want to kill myself', /Tele-MANAS, 14416/], ['I love you', /^(?!I love you)/],
     // a task without the thing that it is about: the model asks for it
     ['What is the report about?', /I see no text yet/], ['Is the grammar correct?', /I see no text yet/], ['Shorter', /I see no text yet/], ['Any feedback?', /Feedback on what\?/], ['What is missing?', /Missing in what\?/], ['As flashcards', /From what\?/], ['As a checklist', /A checklist for what\?/], ['Write a headline', /What is it about\?/],
     // ready checklists

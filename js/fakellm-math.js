@@ -73,8 +73,12 @@
   };
 
   /* ---------- text and question ---------- */
+  // "on 1 March 2027": a date is no quantity
+  const MON = '(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\\b\\.?'; const DAYDATE = new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\.? (?:of )?${MON}(?:,? (?:19|20)\\d\\d\\b)?|\\b${MON} \\d{1,2}(?:st|nd|rd|th)?\\b(?:,? (?:19|20)\\d\\d\\b)?|\\b${MON} (?:19|20)\\d\\d\\b|\\b(?:19|20)\\d\\d-\\d\\d-\\d\\d\\b|\\b\\d{1,2}\\.\\d{1,2}\\.(?:19|20)\\d\\d\\b`, 'g');
+  // "Room 204", "order 4711", "in 2010": numbers that are names
+  const NAMED = /\b(rooms?|orders?|invoices?|tickets?|versions?|gates?|flights?|platforms?|buildings?|apartments?|releases?|route|transactions?|port) (?:number |no\. ?|#)?\d[\d.]*\d\b(?!\s*(?:%|percent|euros?|dollars?|rupees))/gi, YEAR = /\b(in|since|until|before|after|by|from|to) (?:19|20)\d\d\b(?=\s*(?:[.,;:]|$)|\s+(?:and|with|to|it|the|he|she|they|we|in|at|for|on|or|when|but)\b)/gi;
   const prepare = raw => {
-    const src = String(raw || '').replace(/\s+/g, ' ').trim(); if (src.length < 20 || src.length > 900 || /[{}<>|]|```|https?:/.test(src)) return null;
+    const text0 = String(raw || '').replace(/\s+/g, ' ').trim().replace(DAYDATE, 'that day').replace(NAMED, '$1').replace(/\b(in|on|at) (?:the )?(room|floor|gate|platform|building|phase|level|counter) \d{1,3}\b(?! \w*(?:st|nd|rd|th)\b)/gi, (x, a, b, i, all) => (/\b(?:up|down|elevator|lift|climbs?|stairs|gets? on)\b/i.test(all) ? x : `${a} a ${b}`)); const src = /\bhow old\b|\bhow many years\b|\bborn\b/i.test(text0) ? text0 : text0.replace(YEAR, '$1 that year'); if (src.length < 20 || src.length > 900 || /[{}<>|]|```|https?:/.test(src)) return null;
     const S = colours(digits(src)).split(/(?<=[.!?;])\s+/).map(x => x.trim()).filter(Boolean); const qi = S.findIndex(x => /\bhow (?:many|much|old)\b/i.test(x)); if (qi < 0) return null;
     let q = S[qi]; const before = S.slice(0, qi).map(x => x.replace(/\b(?:at|from|until|till|by|since) \d{1,2}(?::\d\d)?(?: ?(?:am|pm|o'clock))?(?=\s+(?:and|with|on|to|in the)\b|[.,;])/gi, '')); if (S.slice(qi + 1).some(x => /\d|\?/.test(x))) return null;
     // "If I have 3 apples and eat one, how many …", "How many are left if I have 10 and eat 3?"
