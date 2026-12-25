@@ -29,7 +29,9 @@
   const runsOnImport = p => {
     const WORKS = /\binput\(|\bopen\(|\.(?:invoke|run|create|load|execute|connect|fit)\(|\bread_\w+\(|create_(?:react_)?agent\(|\basyncio\.run\(/;
     const works = r => !r.deep && !/^(?:import|from|def|async def|class|if __name__)\b|^@/.test(r.t) && (/^(?:print\(|for\b|while\b|with\b)/.test(r.t) || (/^\w+(?:\.\w+)+\(/.test(r.t) && !/^\w+(?:\.\w+)*\.(?:add_\w+|append|update|insert|register\w*|include_\w+|\w*[cC]onfig\w*|set\w*|mount)\(/.test(r.t)) || WORKS.test(r.t));
-    const l = p.rd.rows.filter(works); if (!l.length) return '';
+    // a try at the top: its first line counts, unless it only looks whether a package is there
+    const tried = r => !r.deep && /^try:$/.test(r.t) && p.rd.rows.find(x => x.a > r.b && !x.note && !/^(?:import|from)\b/.test(x.t) && x.deep);
+    const l = p.rd.rows.map(r => (works(r) ? r : tried(r))).filter(Boolean); if (!l.length) return '';
     const text = l[0].t.replace(/:$/, ''), shown = text.length > 60 ? `${text.slice(0, 57)}…` : text;
     const [it, they] = l.length === 1 ? ['it', 'it runs'] : ['such lines', 'they run'];
     return `The import runs the whole file, also line ${l[0].a} (${tick(shown)})${l.length === 1 ? '' : ' and what follows'}. Put ${it} below ${tick('if __name__ == "__main__":')}, then ${they} only when you start the program yourself.`;

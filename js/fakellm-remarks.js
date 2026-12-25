@@ -199,12 +199,19 @@
   /* ---------- "The first one", "2" or "Yes" after a list of questions ---------- */
   const PICK = /^(?:(?:ok|okay|yes|and|so|then|please|take|show me) )*(?:(?:the |number |no |question |option )*(first|second|third|fourth|last|1st|2nd|3rd|4th|[1-6])(?: (?:one|question|option|point))?|yes|sure|gladly|of course)(?: please)?$/;
   const PLACE = { first: 0, second: 1, third: 2, fourth: 3, last: -1, '1st': 0, '2nd': 1, '3rd': 2, '4th': 3 };
+  // points with a name, "- **The call fails:** wrong key (401) … "Add error handling" catches it."; the quoted words are what the person can ask next
+  const pointsOf = text => [...text.matchAll(/^(?:[-*]|\d+\.) \*\*(?!")([^*\n]{2,90})\*\*[:,]? (\S.*)$/gm)].map(x => ({ name: x[1].replace(/[:.,]$/, ''), wish: (/"((?:Add|Make|Use|Write|Show|Improve|Try|Say|How|What|Which|Why|Can|Where) [^"\n]{3,90})"/.exec(x[2]) || [])[1] || '' }));
+  const at = m => (m[1] in PLACE ? PLACE[m[1]] : m[1] - 1);
+  // "The second one" after such points means the point, never the entries of a list in the program
+  F.picksPoint = (raw, hist) => { const m = PICK.exec(norm(raw)), l = hist || []; if (!m || !m[1] || !l.length) return false; const last = textOf(l[l.length - 1]); return pointsOf(last).length > 1 || /^\*\*What is different\*\*$/m.test(last); };
   F.pickedFrom = (answer, raw) => {
-    const m = PICK.exec(norm(raw)), text = String(answer || ''); if (!m) return '';
+    const said = norm(raw), m = PICK.exec(said), text = String(answer || ''), points = pointsOf(text);
+    if (points.length > 1) { const x = m ? m[1] && points.slice(at(m))[0] : points.find(y => norm(y.name) === said); if (x) return x.wish; }
+    if (!m) return '';
     // a list of questions, or numbered steps that each end with the question to ask: 1. **Run it**: "How do I run it?"
     const steps = [...text.matchAll(/^\d+\. .*"([^"\n]{2,120})"[.\s]*$/gm)].map(x => x[1]), numbered = (text.match(/^\s*\d+\.\s/gm) || []).length;
     const l = numbered ? (steps.length === numbered ? steps : []) : [...text.matchAll(/^- "([^"\n]{2,120})"[.\s]*$/gm)].map(x => x[1]);
-    return (m[1] ? l.slice(m[1] in PLACE ? PLACE[m[1]] : m[1] - 1)[0] : l[0]) || '';
+    return (m[1] ? l.slice(at(m))[0] : l[0]) || '';
   };
 
   // the list of questions that go on with a chat, or '' (for "Go on" in js/fakellm-follow.js)
