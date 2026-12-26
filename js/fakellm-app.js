@@ -95,7 +95,8 @@
   F.serviceReply = (text, sys) => {
     const s = String(sys || ''); const raw = String(text || ''); const instr = `${s}\n${raw.split('\n')[0].slice(0, 200)}`;
     if (WHO.not.test(instr) || !(WHO.ask.test(instr) || WHO.sys.test(s))) return '';
-    if (!s.trim() && !/\b(?:customer|client|service|support|desk|german|french|spanish|hindi)\b/i.test(raw.split('\n')[0])) { const mate = F.mateReply(raw); if (mate) return mate; }
+    const hello = raw.search(/(?:^|\n|:\s*|["“])\s*(?:hi|hello|hey|dear|good (?:morning|afternoon))\s+\p{Lu}[\p{Ll}'’-]+\s*,/iu);
+    if (!s.trim() && !/\b(?:customer|client|service|support|desk|german|french|spanish|hindi)\b/i.test(hello < 0 ? raw.split('\n')[0] : raw.slice(0, hello))) { const mate = F.mateReply(raw); if (mate) return mate; }
     const O = window.LP && LP.orch; const src = O && O.detect ? O.detect(raw) : 'en-US'; const en = O && O.toEnglish && !/^en/.test(src) ? O.toEnglish(raw, src) : raw;
     const c = F.caseOf(en); const it = DESK.test(instr) && (!c.k || (c.k === 'damage' && !/\b(?:order|parcel|deliver\w*|arrived)\b/i.test(en))) ? ITK.find(([, re]) => re.test(en)) : null; if (!c.k && !it && !WHO.ask.test(instr)) return '';
     // "Write a short reply to Anna Schmidt about …" names the customer, too

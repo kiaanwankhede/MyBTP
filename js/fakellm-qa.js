@@ -465,8 +465,10 @@
 
   /* ---------- only a text, without a task ---------- */
   const TASKS = /^(?:please\s+)?(?:check|suggest|explain|describe|give|tell|show|find|list|create|recommend|propose|advise|help|review|verify|confirm|compare|calculate|write|draft|answer|solve|translate|summari[sz]e)\b/i;
+  // "Shorten this text: …" has a task
+  const hasTask = t => { const p = F.taskParts(t); return !!(p.text && p.ins.length < 200 && F.textKind(p.ins)); };
   F.textOnly = raw => {
-    const t = String(raw || '').trim(); if (!/^(?:dear|hi|hello|good (?:morning|afternoon))\b/i.test(t) && !/\n/.test(t) && TASKS.test((sentences(t).slice(1).pop() || ''))) return ''; if (/```|\?\s*$/.test(t) || COMMAND.test(t) || /^(?:i|we)\s+(?:want|need|would|am|have to|must)\b/i.test(t)) return ''; const rows = rowsIn(t); if (!rows && count(t) < 12) return '';
+    const t = String(raw || '').trim(); if (hasTask(t)) return ''; if (!/^(?:dear|hi|hello|good (?:morning|afternoon))\b/i.test(t) && !/\n/.test(t) && TASKS.test((sentences(t).slice(1).pop() || ''))) return ''; if (/```|\?\s*$/.test(t) || COMMAND.test(t) || /^(?:i|we)\s+(?:want|need|would|am|have to|must)\b/i.test(t)) return ''; const rows = rowsIn(t); if (!rows && count(t) < 12) return '';
     if (rows) { const c = Object.keys(rows[0]); return `I have read the table: ${rows.length} rows with the columns ${c.map(x => `**${tidy(x)}**`).join(', ')}. What shall I do with it?\n\n- a question, for example "Which ${tidy(c.find(x => typeof rows[0][x] !== 'number') || c[0])} has the ${/[^s]s$/.test(c.find(x => typeof rows[0][x] === 'number') || c[c.length - 1]) ? 'most' : 'highest'} ${tidy(c.find(x => typeof rows[0][x] === 'number') || c[c.length - 1])}?"\n- another form: "As JSON", "As a list"`; }
     // instructions instead of a text: "You are a helpful assistant. Answer in one sentence."
     if (/^(?:you are|act as|you're)\s+(?:an?|the|our|my)\b/i.test(t)) return `This reads like a **system message**: it tells me who I am and how to answer. In the chat of SAP AI Launchpad, open the settings, tab **Chat Context**, add a message with the role **system** and put the text there. Then it holds for every answer.\n\nWhat is your first question?`;
@@ -477,7 +479,7 @@
 
   // several statements in a row and nothing else: no question, no request, no problem to solve
   const plainText = raw => {
-    const t = String(raw || '').trim(); if (F.isTextJob && F.isTextJob(t)) return false; if (/```|\?|^\s*(?:[-*•]|\d+[.)])\s/m.test(t) || t.length > 6000) return false; const s = sentences(t); if (s.length < 3 || count(t) < 18 || s.filter(x => /[.!]["”')]?$/.test(x)).length < s.length - 1) return false;
+    const t = String(raw || '').trim(); if ((F.isTextJob && F.isTextJob(t)) || hasTask(t)) return false; if (/```|\?|^\s*(?:[-*•]|\d+[.)])\s/m.test(t) || t.length > 6000) return false; const s = sentences(t); if (s.length < 3 || count(t) < 18 || s.filter(x => /[.!]["”')]?$/.test(x)).length < s.length - 1) return false;
     if (/\b(?:please|help me|tell me|you|your)\b/i.test(t) && !/^(?:dear|hi|hello)\b/i.test(t)) return false; if (/\b(?:i|we)\s+(?:want|need|would|am (?:trying|looking|stuck|new)|are (?:trying|looking)|try|tried|get|got|have to|must|plan|wonder|do not|don't|cannot|can't)\b/i.test(t)) return false;
     if (/\b(?:error|exception|fails?|failed|stuck|denied|refused|timed? ?out|does(?:n't| not) (?:work|start|respond|run)|not working|[45]\d\d)\b/i.test(t) && !/^(?:dear|hi|hello)\b/i.test(t)) return false; return !s.some(x => /^(?:write|create|give|show|make|generate|list|find|build|draft|compose|explain|describe|compare|translate|summari[sz]e|classify|extract|answer|reply|return|use|do not|don't|never|always|act|pretend|imagine|assume|think|let|keep|avoid|include|add|remove|sort|convert|check|review|rate|choose|pick|decide|suggest|recommend|plan|calculate|rewrite|be)\b/i.test(x));
   };

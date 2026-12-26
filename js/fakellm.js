@@ -47,7 +47,7 @@ const FakeLLM = {
     else if (FakeLLM.wordQuestion(raw)) out = FakeLLM.wordQuestion(raw);
     else if (/(financ\w* clos|period[- ]end clos|month[- ]end clos|special period)/.test(p)) out = FakeLLM.FIN_CLOSE;
     else if (/translate/.test(p)) out = FakeLLM.translateAsk(raw) || FakeLLM.wordByWord(raw);
-    else if (/(leave request|summary of the leave|employee:)/.test(p)) out = FakeLLM.leaveSummary(raw);
+    else if (FakeLLM.isLeaveForm(raw)) out = FakeLLM.leaveSummary(raw);
     else if ((/(summari[sz]e (the|this|following|it|my|these)|^\s*(please\s+)?summar|tl;dr)/.test(p) || /summari[sz]e (the|this|following|it|my|these)/i.test(sys)) && raw.length > 160) out = FakeLLM.summarize(raw);
     else if (/(sick leave|sick days|leave (balance|days|policy)|vacation days|how many leaves)/.test(p) && !opt.grounded) out = "I don't have access to any information about your organization, employment contract, or company policies.\n\nTo find out how many sick days you get, check:\n- Your **employment contract**\n- The **HR portal** or employee handbook\n- Your **HR department** or manager\n\nIs there something general about sick leave policies I can help explain instead?";
     else if (/(sick leave|leave (balance|days|policy)|vacation)/.test(p)) out = 'According to the **leave policy** (leave-policy.pdf, section 3):\n- Full-time employees get **12 days** of sick leave per calendar year.\n- A medical certificate is needed after **2 consecutive days**.\n- Unused sick leave does not carry over.\n\n*Source: retrieved grounding chunks.*';
@@ -178,6 +178,11 @@ const FakeLLM = {
     return Object.keys(props).length ? { type: 'object', properties: props } : null;
   },
   FIN_CLOSE: '# Finance Closing Process in SAP S/4HANA\n\n## Overview\n\nThe finance closing process in S/4HANA is a structured set of activities performed at the end of an accounting period to ensure accurate financial reporting. S/4HANA streamlines this through:\n\n- The Universal Journal (table ACDOCA), so finance and controlling post to one ledger\n- Real-time postings, so many period-end steps run during the month\n- SAP S/4HANA Cloud for advanced financial closing, which schedules and monitors the closing tasks\n\n## Key Steps\n\n1. **Pre-closing checks:** post open documents, clear GR/IR accounts\n2. **Accruals and deferrals:** post accruals for services received but not yet invoiced\n3. **Depreciation run:** run depreciation for fixed assets\n4. **Foreign currency valuation:** revalue open items in foreign currency\n5. **Reconciliation:** reconcile intercompany balances and subledgers\n6. **Period lock:** close the posting period and open the next one\n\n## Special Periods\n\nSpecial periods 13 to 16 hold year-end adjustments, such as audit corrections, after the last regular period is closed.',
+  // is it the request of one employee, and not only a text that speaks about leave requests? ins = the instruction, if it is known
+  isLeaveForm(raw, ins) {
+    const t = String(raw || ''), head = ins || t.split(/[:\n]/)[0]; if (!/leave request|summary of the leave|employee:/i.test(t)) return false;
+    return /leave request|summary of the leave/i.test(head) || /\bemployee(?: name| id)?\s*:|\bleave type\s*:|\bMASKED_PERSON/i.test(t);
+  },
   // a leave request summary built from the request text (masked values stay masked)
   leaveSummary(raw) {
     const t = String(raw || ''); const f = re => ((t.match(re) || [])[1] || '').trim().replace(/[.,;]+$/, '');
