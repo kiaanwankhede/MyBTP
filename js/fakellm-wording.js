@@ -22,7 +22,7 @@
   const list = l => l.map(x => `- ${x}`).join('\n');
   const same = (a, b) => String(a).replace(/[\s.,;!?*]+/g, ' ').trim().toLowerCase() === String(b).replace(/[\s.,;!?*]+/g, ' ').trim().toLowerCase();
   // the first letter becomes small, but not the one of a name, of "I" or of SAP
-  const low = s => { const w = s.split(/\s+/)[0]; return /^(?:I|I['’]\w+|\p{Lu}[\p{Lu}\d].*)$/u.test(w) || F.people(s).some(n => s.startsWith(n)) || (V.proper(w) && !/^(?:We|You|They|He|She|It|There|Here|Please|Can|Could|Why|What|When|How|Lunch|Coffee|People|Nobody|Everybody|Somebody|Everyone|Someone)$/.test(w) && !V.byForm[w.toLowerCase()] && F.people(s).length) ? s : s.charAt(0).toLowerCase() + s.slice(1); };
+  const low = s => { const w = s.split(/\s+/)[0]; return /^(?:I|I['’]\w+|\p{Lu}[\p{Lu}\d].*)$/u.test(w) || F.people(s).some(n => s.startsWith(n)) || (V.proper(w) && !/^(?:We|You|They|He|She|It|There|Here|Please|Can|Could|Why|What|When|How|Lunch|Coffee|People|Nobody|Everybody|Somebody|Everyone|Someone|Since|Yesterday|Today|Tomorrow|Now|Then|Still|Only|Unfortunately|Because|Although|Also|After|Before|During|Until|From|With|Without|For|Last|Next)$/.test(w) && !V.byForm[w.toLowerCase()] && F.people(s).length) ? s : s.charAt(0).toLowerCase() + s.slice(1); };
 
   /* ---------- the verb of a clause ---------- */
   const AUX = /^(?:am|is|are|was|were|has|have|had|will|would|can|could|cannot|may|might|must|shall|should|do|does|did)$/;

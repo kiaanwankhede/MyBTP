@@ -222,7 +222,7 @@
     let n = 0, t = F.active(s); if (t !== s) n++; t = WORDY.slice(0, 13).reduce((a, [re, to]) => a.replace(re, x => { n++; return typeof to === 'string' ? x.replace(re, to) : x; }), t); SAME.forEach(([re, b]) => { t = t.replace(re, (x, ...g) => { n++; const w = b.replace('$1', typeof g[0] === 'string' ? g[0] : ''); return `\u0001${/^\p{Lu}/u.test(x) ? cap(w) : w}\u0002`; }); }); t = t.replace(/[\u0001\u0002]/g, '').replace(/^\p{Ll}/u, x => (/^\p{Lu}/u.test(s) ? x.toUpperCase() : x));
     // "X because Y." reads differently as "Since Y, X."
     const m = /^(.{8,}?)\s+since\s+(.{6,}?)([.!?])$/.exec(t); if (m && !/,/.test(m[2])) { t = `Since ${m[2]}, ${/^(?:The|A|An|We|It|They|This|Our|My|He|She|You|In|On|At|All|Some|Many|Numerous)\b/.test(m[1]) ? m[1].charAt(0).toLowerCase() + m[1].slice(1) : m[1]}${m[3]}`; n++; }
-    return n ? t : t.replace(/^(In|On|At|After|Before|During|Since) ([^,]{2,40}), (.+?)([.!?])$/, (a, p, w, r, e) => `${cap(r)} ${p.toLowerCase()} ${w}${e}`); }).join(' '))).join('');
+    return n ? t : t.replace(/^(In|On|At|After|Before|During|Since) ([^\s,]+(?: [^\s,]+){0,4}), (?!and\b|but\b|so\b)(.+?)([.!?])$/, (a, p, w, r, e) => `${cap(r)} ${p.toLowerCase()} ${w}${e}`); }).join(' '))).join('');
 
   /* ---------- proofreading: common mistakes in English texts, with the list of changes ---------- */
   const SPELL = Object.fromEntries(('recieve:receive recieved:received seperate:separate seperately:separately definately:definitely occured:occurred occuring:occurring untill:until wich:which teh:the hte:the adress:address adresses:addresses acommodate:accommodate accomodate:accommodate acheive:achieve agressive:aggressive apparant:apparent ' +

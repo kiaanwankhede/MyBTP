@@ -31,7 +31,8 @@
   };
   // "Because many people work from home, the company …": the fact and its reason
   const reason = s => {
-    let m = /^(?:because|since|as)\s+([^,]{4,170}),\s+(.+)$/i.exec(s); if (m && finite(words(m[1]))) return [m[2], bare(m[1])];
+    // "Since last week I cannot log in" is a time
+    let m = /^(?:because|since(?! (?:last|yesterday|then|this|today|early|late|the (?:beginning|start|last|end|middle)|\d|\p{Lu}\p{Ll}+(?:day|uary|ber|ch|il|ne|ly|st)|May)\b)|as)\s+([^,]{4,170}),\s+(.+)$/iu.exec(s); if (m && finite(words(m[1]))) return [m[2], bare(m[1])];
     m = /^(.{8,}?),?\s+because\s+([^,;]+)$/i.exec(s); return m && finite(words(m[2])) ? [m[1], bare(m[2])] : [s, ''];
   };
   const flat = x => {
@@ -116,7 +117,7 @@
     if (!running(x)) return ''; const name = one(x) || (to && /^\p{Lu}\p{Ll}/u.test(to) ? to : ''), from = (x.m && x.m.from) || '[Your name]', given = !name && x.m ? frame(x).hi : '';
     // a letter to the own team needs no address
     const team = /\b(?:team|all|everybody|everyone|colleagues)\b/i.test(given); const place = '[Street and number]\n[Postal code and city]';
-    return `${from}\n${place}\n\n${team ? 'To the whole team' : `${name || '[Name of the reader]'}\n${place}`}\n\n[City], [date]\n\n**${subjectLine(x)}**\n\n${given ? given.replace(/^(?:hi|hello|hey|good \w+)\b/i, 'Dear') : `Dear ${name || 'Sir or Madam'},`}\n\n${x.m ? cap(x.m.body) : paragraphs(x)}\n\n${name ? 'Yours sincerely,' : given ? 'Kind regards,' : 'Yours faithfully,'}\n${from}`;
+    return `${from}\n${place}\n\n${team ? 'To the whole team' : `${name || '[Name of the reader]'}\n${place}`}\n\n[City], [date]\n\n**${subjectLine(x)}**\n\n${given ? given.replace(/^(?:hi|hello|hey|good \w+)\s*,?$/i, 'Dear Sir or Madam,').replace(/^(?:hi|hello|hey|good \w+)\b/i, 'Dear') : `Dear ${name || 'Sir or Madam'},`}\n\n${x.m ? cap(x.m.body) : paragraphs(x)}\n\n${name ? 'Yours sincerely,' : given ? 'Kind regards,' : 'Yours faithfully,'}\n${from}`;
   };
   // the sentences of a message, without the polite frame of a mail
   const said = x => x.facts.map(s => cap(bare(plainly(F.tight(s, 1)))) + (/\?$/.test(s) ? '?' : '.')).filter(s => !/^\[/.test(s));
@@ -127,7 +128,7 @@
   };
   // at most 160 characters: the main point and what the reader shall do
   const sms = x => {
-    const l = said(x), who = one(x) ? `Hi ${short(one(x))}, ` : ''; const first = (l.find(s => !/\?$/.test(s)) || l[0] || ''), ask = l.find(s => s !== first && (/\?$/.test(s) || /\bplease\b/i.test(s))) || ''; if (!first) return '';
+    const l = said(x), who = one(x) ? `Hi ${/^(?:Mr|Mrs|Ms|Dr|Prof)\b/.test(one(x)) ? one(x) : short(one(x))}, ` : ''; const first = (l.find(s => !/\?$/.test(s)) || l[0] || ''), ask = l.find(s => s !== first && (/\?$/.test(s) || /\bplease\b/i.test(s))) || ''; if (!first) return '';
     const fits = t => `${who}${who ? low(t.trim()) : t.trim()}`.length < 161; let some = [first, ask].filter(Boolean); if (fits(some.join(' '))) for (const s of l.slice(l.indexOf(first) + 1)) { if (some.includes(s)) continue; const more = l.filter(y => some.includes(y) || y === s); if (!fits(more.join(' '))) break; some = more; }
     for (const t of [l.join(' '), some.join(' '), `${first} ${ask}`, `${dot(fewWords(first, 14))} ${ask}`, dot(fewWords(first, 18)), dot(fewWords(first, 12))]) { const m = `${who}${who ? low(t.trim()) : t.trim()}`; if (m.length < 161) return m; } return `${who}${fewWords(first, 10)}.`;
   };
@@ -272,10 +273,11 @@
     const m = /\b(?:is|are|was|were|be|been|being)\s+(?:(?:not|also|already|only|just|always|often|never|\p{L}+ly)\s+)*(\p{L}+)\b/iu.exec(s), v = m && W.verbs.byPart[m[1].toLowerCase()], known = !v || !!F.verbTable.stem(m[1].toLowerCase()); if (!known) s = s.replace(m[0], m[0].replace(/\p{L}+$/u, 'checked'));
     const many = who === 'we' || W.personOf(who) === 'pl', put = many ? 'the colleagues' : 'the colleague', given = `${bare(s)} by ${put}.`; let a = F.active(given); if (a === given) return '';
     if (!known) a = a.replace(/\bcheck(s|ed|ing)?\b/, (y, e) => (e === 's' ? W.verbs.third(v[0]) : e === 'ing' ? W.ing(v[0]) : e === 'ed' ? v[/\b(?:has|have|had) check/.test(a) ? 2 : 1] : v[0])); const obj = W.personOf((W.split(s) || {}).who || '') === 'pl' ? 'them' : 'it';
+    const start = bare(s).split(' ')[0]; if (low(start) !== start) a = a.replace(new RegExp(`( )${start}(?= )`), `$1${low(start)}`);
     return a.replace(/^The colleagues?\b/, cap(who)).replace(/\band (\p{Ll}+)(?= (?:to|by|on|in|at|for|from|with|into|yesterday|today|tomorrow|back)\b|[.!]?$)/u, (y, v) => { const f = W.verbs.byPart[v]; return f ? `and ${/\b(?:is|are) /.test(s) ? (many ? f[0] : W.verbs.third(f[0])) : v} ${obj}` : y; });
   };
-  const activeText = t => {
-    const x = F.textRead(t, ''), l = flat(x), open = l.filter(f => !f.ask && (passive(f.s) || passive(f.why))); if (!open.length) return `Every sentence is in the active voice already, so nothing changes:\n\n> ${t.trim().replace(/\n/g, '\n> ')}`; const who = doer(x); let out = t, some = false;
+  const activeText = (t, by) => {
+    const x = F.textRead(t, ''), l = flat(x), open = l.filter(f => !f.ask && (passive(f.s) || passive(f.why))); if (!open.length) return `Every sentence is in the active voice already, so nothing changes:\n\n> ${t.trim().replace(/\n/g, '\n> ')}`; const who = by || doer(x); let out = t, some = false;
     const turn = s => { const a = passive(s) && !BY.test(s) ? turned(dot(cap(s)), who) : ''; if (a) some = true; return a || s; };
     uniq(open.map(f => f.of)).forEach(of => {
       const parts = l.filter(f => f.of === of).map(f => full({ s: turn(f.s), why: f.why ? bare(turn(f.why)) : '' }));
@@ -358,7 +360,7 @@
   const make = (ins, t, known0 = {}) => { const r = which(ins); if (!r || !t || W.CODEY.test(t) || F.isLeaveForm(t, ins) || count(t) < 4) return ''; let x = F.textRead(t, ins); if (!x.m && /^\s*(?:[-*•]|\d+[.)])\s+\S/m.test(t) && x.kind !== 'how' && /^(?:letter|article|press|speech|dialog|questions|faq|story|reply|reader)$/.test(r.name)) { const p = F.prose(t); if (p) { x = F.textRead(p, ins); x.notes = true; } } if (!x.facts.length) x.facts = F.sentencesOf(t); Object.assign(x, { title: known0.title || '', about: known0.topic || '', explains: !!known0.explains }); return r.fn(x, r.name === 'mail' || r.name === 'letter' || r.name === 'chat' ? r.to : '', ins, r.m) || ''; };
   F.formWish = ins => !!which(ins);
   F.textForm = raw => { for (const [ins, t] of W.halves(raw)) { const a = make(ins, t); if (a) return a; } return ''; };
-  F.formKit = { which, make, flat, facts, topicOf, subjectLine, headline, titles, mail, tags, frame, running, story, dialog };
+  F.formKit = { which, make, active: activeText, flat, facts, topicOf, subjectLine, headline, titles, mail, tags, frame, running, story, dialog };
 
   const job = F.textJob, isJob = F.isTextJob;
   F.textJob = (raw, sys = '') => (/\bjson\b/i.test(String(sys || '')) ? '' : F.textForm(raw)) || job(raw, sys);
