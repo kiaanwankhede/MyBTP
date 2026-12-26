@@ -414,5 +414,5 @@
 
   const DO = { explain, main, kind, formal, who, aim, time, check, faq, ask, cards, mc, table, json, slides, heads, number, mark, dead, info, words, missing, back, rate, simple, proof, better, keys, sum, todo, tasks, urgent, titles, remind, reply };
   F.textJob = (raw, sys = '') => { const p = split(raw); if (!p) return ''; const weighted = p.job === 'rate' && F.rateTask ? F.rateTask(raw, sys) : ''; if (weighted) return weighted; const x = read(p.text, p.ins); x.tail = p.tail; x.only = /\b(?:only|nothing else|no (?:explanations?|comments?|other text)|without (?:any )?(?:explanation|comment)s?)\b/i.test(p.ins); if (!x.facts.length) return ''; return DO[p.job](x) || ''; };
-  F.isTextJob = raw => !!split(raw); F.textRead = read; F.textHard = hard; F.textGaps = gaps;
+  F.isTextJob = raw => !!split(raw); F.textRead = read; F.textHard = hard; F.textGaps = gaps; F.textDo = DO;
 })();

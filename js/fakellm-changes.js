@@ -252,7 +252,8 @@
     // "it" is the program only while the chat still speaks about it
     if (v.gap > (own ? 3 : 0)) return '';
     // js/fakellm-datamodel-chat.js takes a step back itself, and "Undo it" after a DELETE speaks about the rows
-    if (BACKWARD.test(kind) && v.kind && (v.blocks[0].lang === 'cds' || (/^\s*(?:DELETE|UPDATE|INSERT|MERGE|UPSERT)\b/i.test(v.blocks[0].code) && !/\b(?:change|version|query|statement|old|original)\b/.test(norm(raw))))) return '';
+    const writes = x => !!x.kind && /^\s*(?:DELETE|UPDATE|INSERT|MERGE|UPSERT)\b/i.test(x.blocks[0].code);
+    if (BACKWARD.test(kind) && v.kind && (v.blocks[0].lang === 'cds' || ((writes(v) || (l[1] && writes(l[1]) && /^\s*SELECT\s+(?:COUNT|\*)/i.test(v.blocks[0].code))) && !/\b(?:change|version|query|statement|old|original)\b/.test(norm(raw))))) return '';
     if (kind === 'redo') return redo(l); if (kind === 'line') return oldLine(l, opt); if (kind === 'undo') return undo(l); if (kind === 'start') return start(l);
     // "Why did you do that?" speaks about the last answer
     if ((kind === 'why' || kind === 'better') && !v.last && !/\b(?:changes?|lines?|version)\b/.test(norm(raw))) return '';
