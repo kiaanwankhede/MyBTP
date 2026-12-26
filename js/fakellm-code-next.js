@@ -355,7 +355,7 @@
     if (p.lang === 'python' && F.programOut && !NOTRUN.test(q) && (t = F.programOut.later(q0, p))) return t; if (F.programChange && (t = F.programChange(q0, p))) return t; for (const [re, fn] of RULES) if ((typeof re === 'function' ? re(q) : re.test(q)) && (t = fn(q, p, q0))) return t;
     return whatIf(q, p) || placeAnswer(q, p) || inOtherWords(q, p) || aboutName(q0, p) || (F.wishMisfit ? F.wishMisfit(q0, p) : '');
   };
-  const KIT = { fence, esc, uniq, lines, low, words, target, settingOf, valueOf, kindOf, steps, sentence, startOf, routesOf, fieldsOf, paramsOf, sample, jsonOf, pathOf, baseOf, callOf, mainFn, onlyFunctions, insideOf, keysOf, filesOf, shortly, tableOf, nameIn, uses, work, given, showOf, EXAMPLE, is, read, namesOf, pip, isVerb, mend, run: runAnswer, deploy: deployAnswer, call: callAnswer, last: lastOne, ask: answer, size: sizeAnswer };
+  const KIT = { fence, esc, uniq, lines, low, words, target, settingOf, valueOf, kindOf, steps, sentence, startOf, routesOf, fieldsOf, paramsOf, sample, jsonOf, pathOf, baseOf, callOf, mainFn, onlyFunctions, insideOf, keysOf, filesOf, shortly, tableOf, nameIn, uses, work, given, showOf, EXAMPLE, is, read, namesOf, pip, isVerb, mend, run: runAnswer, deploy: deployAnswer, call: callAnswer, last: lastOne, ask: answer, size: sizeAnswer, line: (n, p) => { p.rd = p.rd || read(p.code, p.lang); return p.rd ? lineAnswer(`line ${n}`, p) : ''; } };
   F.programKit = KIT;
 
   // questions since the program that were about something else. From the second one on, "it" is no longer the program
@@ -372,11 +372,15 @@
   const FORLIST = /^(?:sort|order|only|just|top|first|the first|(?:add|show|print|give|calculate) (?:me )?(?:only |just |also )?(?:the )?(?:first|last|top|average|sum|total|number|count|share)|as a (?:chart|graph|diagram)|(?:show|draw|make|plot|add|create) .{0,20}(?:chart|graph|diagram|plot)|save|store|write (?:it|the result)|use|set|change|rename|round|group|filter|without|undo)\b/i;
   const LISTED = /^\s*\|.*\|\s*$|^(?:[-*]|\d+\.) .+\n+(?:[-*]|\d+\.) .+\n+(?:[-*]|\d+\.) |^\*\*Subject:|```/m;
   F.programNext = (raw, hist) => {
-    const s = String(raw || ''); if (s.length > 400 || /```|\n/.test(s.trim()) || (F.picksPoint && F.picksPoint(s, hist))) return ''; const p = lastOne(hist); if (!p) return ''; const l = p.all; let gap = 0, newer = false;
-    const asked = p.asked, mine = (t, i) => { p.asked = textOf(l.slice(0, i).filter(m => m.role === 'user').pop()); return F.ownSubject && F.ownSubject(t, p) ? '' : answer(t, p) || (F.codeAsk && F.codeAsk(t, asCode(p))); };
-    const trouble = q => F.errorAsk && (F.errorAsk.isMessage(q) || F.errorAsk.complaint(q)); for (let i = p.at + 1; i < l.length; i++) { if (l[i].role !== 'user' || trouble(textOf(l[i])) || (F.isRemark && F.isRemark(textOf(l[i]))) || (F.aboutPoint && F.aboutPoint(textOf(l[i]), l.slice(0, i)))) continue; const a = l[i + 1] ? textOf(l[i + 1]) : ''; if (a && !F.weakAnswer(a) && !/^(?:The practice model translates only|I see the (?:code|program, but))/.test(a) && !BESIDE.test(a) && !ofProgram(textOf(l[i]), p) && !mine(textOf(l[i]), i)) { gap++; if (LISTED.test(a)) newer = true; } } p.asked = asked; const forIt = STRONG.test(s) || FORCODE.test(s) || (F.sendWish && F.sendWish(s)) || (!newer && FORLIST.test(clean(s))); if (gap && !forIt && (gap > 2 || LOOSE.test(clean(s)))) return ''; const t = answer(s, p);
+    const s = String(raw || ''); if (s.length > 400 || /```|\n/.test(s.trim()) || (F.picksPoint && F.picksPoint(s, hist))) return ''; const p = lastOne(hist); if (!p) return ''; const { gap, newer } = since(p), forIt = STRONG.test(s) || FORCODE.test(s) || (F.sendWish && F.sendWish(s)) || (!newer && FORLIST.test(clean(s))); if (gap && !forIt && (gap > 2 || LOOSE.test(clean(s)))) return ''; const t = answer(s, p);
     // after another topic the words of the question must point to the program: "What happens when the ticket does not exist?"
     if (t && gap && !forIt && !(s.toLowerCase().match(/[a-z]{4,}/g) || []).some(w => !/^(?:what|does|when|with|this|that|have|there|then|from|will|would|make|like|also|only|into|your|code)$/.test(w) && p.code.toLowerCase().includes(w.replace(/s$/, '')))) return ''; return t;
   };
+  // what came after the program: gap = questions about something else, newer = the answer to one of them was a list of its own
+  const since = p => {
+    const l = p.all; let gap = 0, newer = false; const asked = p.asked, mine = (t, i) => { p.asked = textOf(l.slice(0, i).filter(m => m.role === 'user').pop()); return F.ownSubject && F.ownSubject(t, p) ? '' : answer(t, p) || (F.codeAsk && F.codeAsk(t, asCode(p))); };
+    const trouble = q => F.errorAsk && (F.errorAsk.isMessage(q) || F.errorAsk.complaint(q)); for (let i = p.at + 1; i < l.length; i++) { if (l[i].role !== 'user' || trouble(textOf(l[i])) || (F.isRemark && F.isRemark(textOf(l[i]))) || (F.aboutPoint && F.aboutPoint(textOf(l[i]), l.slice(0, i))) || (F.aboutChange && F.aboutChange(textOf(l[i])))) continue; const a = l[i + 1] ? textOf(l[i + 1]) : ''; if (a && !F.weakAnswer(a) && !/^(?:The practice model translates only|I see the (?:code|program, but))/.test(a) && !BESIDE.test(a) && !ofProgram(textOf(l[i]), p) && !mine(textOf(l[i]), i)) { gap++; if (LISTED.test(a)) newer = true; } } p.asked = asked; return { gap, newer };
+  };
+  KIT.gap = p => since(p).gap;
   const follow = F.followUp; F.followUp = (raw, opt = {}) => F.programNext(raw, opt.history) || follow(raw, opt);
 })();

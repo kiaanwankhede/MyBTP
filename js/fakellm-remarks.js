@@ -192,7 +192,7 @@
   ].join('|')})`);
   // the next wish looks at the last answer that says something: "Interesting" and its answer do not stand between
   F.withoutRemarks = hist => {
-    const out = []; (hist || []).forEach(m => { const before = out[out.length - 1]; if (m && m.role === 'assistant' && before && before.role === 'user' && SAID.test(textOf(m).trim())) out.pop(); else out.push(m); });
+    const out = []; (hist || []).forEach(m => { const before = out[out.length - 1]; if (m && m.role === 'assistant' && before && before.role === 'user' && (SAID.test(textOf(m).trim()) || (F.changeTalk && F.changeTalk(textOf(before), textOf(m).trim())))) out.pop(); else out.push(m); });
     return out.length ? out : hist;
   };
 
