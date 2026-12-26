@@ -262,6 +262,86 @@
     asklast: d => say(d, named(d).join(' '), later(d))
   });
 
+  /* ---------- a guide with steps ---------- */
+  // the answer to "How do I create a subaccount?", or a pasted list of steps. The steps stay as they are: other words for a menu would be wrong
+  const STEP = /^[ \t]*(\d+)[.)][ \t]+(.+)$/gm, HOWDO = /\bhow (?:do|can|should|could|would) (?:I|we|you|people|somebody|someone) (.+)$|\bhow to (.+)$|\b(?:steps|guide|instructions) (?:to|for|of) (?:how to )?(.+)$/i;
+  const readGuide = (t, st) => {
+    const told = !!st && st.kind === 'told', ask = told ? HOWDO.exec(bare(st.ask || '')) : null; if (told ? !ask : F.textRead(t, '').kind !== 'how') return null;
+    const src = told ? st.last : t, l = [...src.matchAll(STEP)]; if (l.length < 2 || l.some((m, i) => +m[1] !== i + 1)) return null;
+    const end = l[l.length - 1], line = bare(((/([^\n]+)\s*$/.exec(src.slice(0, l[0].index)) || [])[1] || '').replace(/[*#]/g, '')).replace(/:$/, '').trim(), named = told ? null : HOWDO.exec(line);
+    const goal = low(bare(((ask || named || []).slice(1).find(Boolean) || (told ? '' : line)).replace(/\b(?:please|step by step|in detail|exactly)\b/gi, '').replace(/\bmy\b/g, 'your').trim())), verb = W.verbs.byForm[goal.split(' ')[0]], is = verb && verb[1] === 'pres';
+    const d = { steps: l.map(m => m[2].trim()), more: src.slice(end.index + end[0].length).trim(), goal: is && count(goal) < 14 ? goal : '' }; d.n = d.steps.length; d.how = d.goal ? `How to ${d.goal}` : line || 'The steps'; d.in = `${F.numberWord(d.n)} steps`;
+    // "create a subaccount" becomes "I have created a subaccount"
+    d.done = d.goal ? `${verb[0][2]}${goal.slice(goal.split(' ')[0].length)}` : ''; d.thing = d.goal ? ((/^\p{Ll}+ ((?:an?|the|your|our) (?:[\p{L}\d-]+ ){0,2}?[\p{L}\d-]+)(?= (?:in|on|with|to|for|from|at|into|of|by)\b|$)/u.exec(d.goal) || [])[1] || '') : ''; return d;
+  };
+  const naked1 = s => s.replace(/\*\*/g, ''), LATER = /^(?:next|then|first|finally|at last|at the end|after that|now|optional)[:,]?\s+/i, begun = s => s.replace(LATER, '').replace(/^./, y => y.toUpperCase()), shortStep = s => bare(s.replace(/\s*\([^()]*\)/g, '').split(/(?<=[.!?])\s+(?=\p{Lu}|\*\*)/u)[0]);
+  const lowStep = s => (/^[^:.]{0,40}›/.test(s) ? s : low(s));
+  // the core of a step in a few words
+  const tinyStep = (s, n = 12) => {
+    let t = begun(naked1(shortStep(s))); if (count(t) <= n) return t; const m = /^([^:]{3,60}): (.+)$/.exec(t), cut = x => { let y = x.split(/[,;] | (?:so that|because|where|which) /)[0]; if (count(y) > n) y = y.split(/ (?:and|then) /)[0]; return count(y) > n ? W.fewWords(y, n, true) || y.split(/ (?:into|with|to|for|from|on|in|at|by) /)[0] : y; };
+    if (m && /›/.test(m[1])) return m[1];
+    // "Wait: black tea 3 to 5 minutes, green tea …": the first case is an example
+    if (m && count(m[1]) === 1) { const x = `${m[1]} (${m[2].split(/[,;] /)[0]})`; return count(x) <= n ? x : m[1]; }
+    // "SAP AI Launchpad: choose the connection …" names the place first
+    if (m && W.verbs.byForm[(m[2].split(' ')[0] || '').toLowerCase()]) t = `${bare(cut(m[2]))}${/^\p{Lu}/u.test(m[1]) && count(m[1]) < 5 ? ` in ${m[1]}` : ''}`; else t = cut(m && count(m[1]) < 9 ? m[1] : t);
+    return bare(t).replace(/^./, y => y.toUpperCase());
+  };
+  const chain = (d, n) => d.steps.map((s, i) => (i ? lowStep(tinyStep(s, n)) : tinyStep(s, n))).join(' → '), all1 = d => numbered(d.steps), toDo1 = d => (d.goal ? `to ${d.goal}` : 'to do it');
+  const flow = d => d.steps.map((s, i) => `**${i === 0 ? 'First' : i === d.n - 1 ? 'At the end' : i % 2 ? 'Then' : 'After that'}:** ${dot(begun(shortStep(s)))}`).join(' ');
+  const letterly = (hi, lead, d, end, bye) => join(hi, lead, all1(d), end, bye), lead1 = d => (d.goal ? `this is how you ${d.goal}:` : 'these are the steps:');
+  const ends1 = '**What you have at the end:** [what the reader sees when it worked]', before1 = '**What you need before you start:** [the right, the program or the material]';
+  const tips1 = d => ['**Say in front what is needed:** the right, the program or the material.', '**Say at the end what the reader sees** when it worked.', '**Name the usual mistake** and how to get out of it.', d.n > 6 && `**Make groups:** ${d.n} steps in a row are many. Two parts with a headline are easier.`].filter(Boolean);
+  const guide = table({
+    one: d => `${d.goal ? `To ${d.goal}` : 'In short'}: ${chain(d)}.`,
+    sentences: (d, c) => { if (c.n < 2 || c.n > 3 || d.n < c.n) return ''; const l = d.steps.map(x => tinyStep(x)), k = Math.ceil(d.n / c.n), parts = Array.from({ length: c.n }, (y, i) => l.slice(i * k, (i + 1) * k)).filter(p => p.length); return parts.map((p, i) => `${i === 0 ? (d.goal ? `To ${d.goal}, begin like this` : 'Begin like this') : i === parts.length - 1 ? 'After that' : 'Then'}: ${p.map(lowStep).join(', then ')}.`).join(' '); },
+    words: (d, c) => (c.n < count(c.st.full) ? fitting([numbered(d.steps.map(shortStep)), numbered(d.steps.map(x => tinyStep(x))), numbered(d.steps.map(x => tinyStep(x, 8))), ...[12, 8, 5].flatMap(k => [`${d.goal ? `To ${d.goal}` : 'In short'}: ${chain(d, k)}.`, `${chain(d, k)}.`]), ...[3, 2, 1].map(k => `${d.steps.slice(0, k).map(x => tinyStep(x, 5)).join(' → ')} …`)], c.n) : ''),
+    'shorter half sum lean': (d, c) => { const l = [numbered(d.steps.map(shortStep)), numbered(d.steps.map(x => tinyStep(x))), numbered(d.steps.map(x => tinyStep(x, 7))), `${chain(d, 7)}.`]; return below(c.st, /\b(?:even|much|far|half|lot)\b/i.test(c.ins) ? l.slice(2) : l); },
+    'other another': (d, c) => (W.same(c.st.body, flow(d)) ? '' : `The same steps as a running text:\n\n${flow(d)}`),
+    versions: (d, c) => versions([['short', numbered(d.steps.map(x => tinyStep(x, 8)))], ['as a running text', flow(d)], ['as a checklist', d.steps.map(s => `- [ ] ${shortStep(s)}`).join('\n')], ['as one line', `${chain(d, 8)}.`]], c.n),
+    'tense:past': d => `A guide tells somebody what to do now, so it has no past tense.${d.done ? ` When it is done, a short report fits:\n\n> I have ${d.done.replace(/\byour\b/g, 'my')}. [One sentence: what came out, or what was different from the guide.]` : ''}`,
+    'tense:future': d => `A guide tells somebody what to do now, so it has no future tense.${d.goal ? ` As a plan it sounds like this:\n\n> Tomorrow I will ${d.goal.replace(/\byour\b/g, 'my')}. It takes ${d.in}.` : ''}`,
+    'active direct calm shortsent': () => 'The steps are short and direct already: every one of them says what to do, and none of them is a passive sentence.',
+    'formal polite': d => letterly('Dear [name],', d.goal ? `please find below the steps ${toDo1(d)}.` : 'please find the steps below.', d, 'Please do not hesitate to contact me if you have any questions.', 'Kind regards,\n[Your name]'),
+    friendly: d => letterly('Hi!', `${d.goal ? `Here is how you ${d.goal}.` : 'Here is how it works.'} It takes only ${d.in}:`, d, 'If you get stuck, just ask me. Good luck!', ''),
+    bright: d => join(`Good news: it takes only ${d.in}${d.goal ? ` ${toDo1(d)}` : ''}.`, all1(d), 'That is all, and the first time is the slowest one.'),
+    personal: d => letterly('Hi [first name],', d.goal ? `you asked me how to ${d.goal}. This is how I do it:` : 'you asked me how it works. This is how I do it:', d, 'If it does not work, call me: [phone number].', 'Best wishes,\n[Your first name]'),
+    convince: d => join('Steps convince nobody, a good reason does. Put it in front:', `> [What the reader gets out of it, for example "Then you can try things without disturbing anybody."] It takes only ${d.in}:`, all1(d)),
+    'for:boss': d => `${d.goal ? `It takes ${d.in} ${toDo1(d)}.` : `It takes ${d.in}.`}\n\n- **What has to be done:** ${chain(d)}\n- **Who does it:** [name]\n- **How long it takes:** [for example ten minutes]\n- **What it costs:** [nothing, or the price]`,
+    'for:customer': d => letterly('Dear [name of the customer],', lead1(d), d, 'If you have any questions, please write to us.', 'Kind regards,\n[Your company]'),
+    'for:easy for:new': (d, c) => { const l = F.textHard(F.textRead(naked1(`${d.how}. ${d.steps.map(dot).join(' ')}`), '')).slice(0, 4); return join(`**${d.how}**`, all1(d), l.length && `**Words that are not easy**\n\n${list(l)}`, /new|colleague/i.test(c.ins) && 'If you get stuck: ask [name].'); },
+    'for:team chat': d => join(`Hi everybody, ${lead1(d)}`, all1(d), 'Questions? Just ask me.'),
+    sms: d => `Hi, ${d.goal ? `to ${d.goal}` : 'the steps'}: ${chain(d)}. Call me if you get stuck.`,
+    points: d => list(d.steps),
+    table: d => ['| Step | What to do |', '|---|---|', ...d.steps.map((s, i) => `| ${i + 1} | ${s.replace(/\|/g, '/')} |`)].join('\n'),
+    steps: d => `These are steps already:\n\n${all1(d)}`,
+    mail: d => `**Subject:** ${d.how}\n\n${letterly('Hello [name],', d.goal ? `here are the steps ${toDo1(d)}:` : 'here are the steps:', d, 'If something does not work, please write to me.', 'Best regards,\n[Your name]')}`,
+    letter: (d, c) => { const mark = 'This place is for the list of the steps.', a = F.formKit.make(c.ins, `These are the steps ${toDo1(d)}. ${mark} If you have any questions, please write to me.`, { title: d.how }); return a.includes(mark) ? a.replace(` ${mark} `, () => `\n\n${all1(d)}\n\n`) : ''; },
+    dialog: d => { const says = s => dot(begun(shortStep(naked1(s)))), nexts = ['And then?', 'All right. What comes next?', 'Done. And now?', 'What do I do after that?', 'I see. And then?']; return [`**A:** ${d.goal ? `How do I ${d.goal.replace(/\byour\b/g, 'my')}?` : 'How does it work?'}`, ...d.steps.flatMap((s, i) => [`**B:** ${i ? '' : 'It is easy. '}${says(s)}`, i < d.n - 1 ? `**A:** ${nexts[i % nexts.length]}` : '**A:** That was easy. Thank you!'])].join('\n\n'); },
+    tweet: d => `${d.how} in ${d.in}: ${chain(d)}. #HowTo${/\b(?:SAP|BTP)\b/.test(d.steps.join(' ') + d.goal) ? ' #SAP' : ''}`,
+    question: d => (d.goal ? `How do I ${d.goal.replace(/\byour\b/g, 'my')}?` : ''),
+    title: (d, c) => (d.goal ? several([d.how, `${cap(d.goal)} in ${d.in}`, `${cap(d.goal)}: a short guide`, `${cap(d.goal)}, step by step`, `The first time: ${d.how.toLowerCase().startsWith('how') ? low(d.how) : d.how}`])(c) : ''),
+    addtitle: d => `**${d.how}**\n\n${all1(d)}`,
+    conclusion: d => join(all1(d), `That is all.${d.done ? ` Now you have ${d.done}.` : ''} If something does not work, go back to the last step that worked, and start again from there.`),
+    greeting: d => join('Hello [name],', lead1(d), all1(d)),
+    example: d => join(all1(d), '**For example:** [the names and values that you use yourself, so that the reader can compare]'),
+    'q:back': d => `**What works**\n\n- **The right order:** ${d.in}, one after the other.\n${d.steps.some(s => /\*\*|›/.test(s)) ? '- **Exact names:** the reader finds the same words on the screen.\n' : '- **Short sentences:** every step says what to do.\n'}\n**What I would change**\n\n${numbered(tips1(d))}`,
+    spell: (d, c) => spelled(c.st, tips1(d)),
+    'q:who': d => `One person does all ${d.in}: the one who wants ${toDo1(d)}. Nobody else is named.`,
+    'key q:key': d => { const v = d.goal.split(' ')[0], i = d.steps.findIndex(s => v && new RegExp(`(?:^|[*›\\s])${v}\\b`, 'i').test(s)); return i < 0 ? `No single step: each one builds on the one before. The thing to remember is the order: ${chain(d, 8)}.` : `The most important one is step ${i + 1}: ${dot(d.steps[i])}\n\n${d.n > 2 ? 'The others prepare it or check it.' : ''}`.trim(); },
+    'q:todo': d => `These ${d.in}:\n\n${all1(d)}`,
+    improve: d => join(`**${d.how}**`, before1, all1(d), ends1, '**What I changed**\n- **A line in front:** the reader sees at once whether something is missing\n- **A line at the end:** the reader knows when it is done\n\nThe places in brackets are empty on purpose: only you know these facts.'),
+    story: d => join('**The yellow note**', `Maria wanted ${toDo1(d)}, and nobody was there to ask. So Maria tried it alone, made every mistake once, and wrote the way that worked on a yellow note: "${chain(d)}."`, `Two weeks later a new colleague stood at the desk. "Can you show me how ${toDo1(d).replace(/^to /, 'to ')}?"`, `Maria took the note off the screen and smiled. "Here. It takes ${d.in}. And when you know it by heart, give the note to the next one."`, 'The people are made up, the steps come from my last answer.'),
+    sign: (d, c) => join(all1(d), `Best regards,\n${((/\b(?:as|with|from|by|name)\s+(?:the name )?["“]?(\p{Lu}[\p{L}'’-]+(?: \p{Lu}[\p{L}'’-]+)?)/u.exec(c.ins) || [])[1]) || '[Your name]'}`),
+    html: d => `The same steps as HTML:\n\n\`\`\`html\n<h2>${d.how}</h2>\n<ol>\n${d.steps.map(s => `  <li>${s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')}</li>`).join('\n')}\n</ol>\n\`\`\``,
+    markdown: d => `The same steps as Markdown, ready to copy:\n\n\`\`\`markdown\n## ${d.how}\n\n${all1(d)}\n\`\`\``,
+    emoji: d => join(all1(d), 'Done! 🎉'),
+    less1: (d, c) => { const m = /\b(first|second|third|fourth|fifth|last|1st|2nd|3rd|4th)\b/i.exec(c.ins), i = m ? (/last/i.test(m[1]) ? d.n - 1 : ['first', 'second', 'third', 'fourth', 'fifth'].findIndex((x, k) => m[1].toLowerCase() === x || parseInt(m[1], 10) === k + 1)) : -1; return i < 0 || i >= d.n ? '' : `${numbered(d.steps.filter((x, k) => k !== i))}\n\nCareful: without step ${i + 1} the reader may get stuck. It says: "${bare(naked1(shortStep(d.steps[i])))}".`; },
+    long: d => (d.n > 9 ? `**A bit.** It has ${d.in}. Two groups with a headline each are easier to follow, or "Shorter" gives only the core of every step.` : `**No.** ${cap(d.in)} are easy to follow. From about ten steps on, two groups with a headline are better.`),
+    askfirst: d => (d.goal ? join(`Do you want ${toDo1(d)}? It takes only ${d.in}:`, all1(d)) : ''),
+    asklast: d => join(all1(d), 'Did it work, or where did you get stuck?'),
+    funny: d => join(all1(d), `P.S. There is a secret step ${d.n + 1}: look very tired and tell everybody how difficult it was.`)
+  });
+
   /* ---------- a complaint ---------- */
   const BUY = /\b(?:I|[Ww]e) (?:have |had |recently |just |also )*(ordered|bought|purchased|booked|rented|subscribed to|stayed (?:at|in))\s+([^.!?]+)/;
   const SHOP = /\b(?:technician|repair(?:ed)?|installed|ordered|bought|purchased|booked|rented|delivery|delivered|parcel|package|shipment|refund|money back|warranty|subscription|(?:your|the|my|our) (?:order|invoice|shop|store|hotel|website|customer service|hotline|company|restaurant|airline|service|product|booking))\b/i;
@@ -431,14 +511,15 @@
   const KINDS = [
     ['invitation', readInvitation, invitation],
     ['complaint', readComplaint, complaint],
-    ['request', readRequest, request]
+    ['request', readRequest, request],
+    ['guide', readGuide, guide]
   ];
   // the whole answer to a wish, or '' when the general rules know it better.
   // A new wording is written from all facts, so it does not fit to a version that was shortened on purpose or to another form of the text
   F.textOwn = (w, st) => {
     const key = keyOf(w); if (st.form && !/^(?:form|facts)$/.test(w.gives)) return ''; if (st.less && w.gives === 'text') return '';
-    for (const [, read, rows] of KINDS) {
-      if (!rows.has(key)) continue; const d = read(st.head + st.full) || read(st.head + st.src), a = d && rows.get(key)(d, { st, w, ins: w.ins || '', n: number(w.ins) }); if (a) return a;
+    for (const [kind, read, rows] of KINDS) {
+      if (!rows.has(key) || (st.kind === 'told' && kind !== 'guide')) continue; const d = read(st.head + st.full, st) || read(st.head + st.src, st), a = d && rows.get(key)(d, { st, w, ins: w.ins || '', n: number(w.ins) }); if (a) return a;
     }
     return '';
   };
