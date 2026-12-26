@@ -10,7 +10,9 @@
   /* ---------- the text inside of an answer ---------- */
   // our own words around a text: in front of it, with a colon at the end, and below it
   const BEFORE = /^(?:It is (?:short|direct)|The text (?:is|asks|has|stands)|I (?:find|found|left) |It sounds natural|Every sentence is|This is nearly|Here (?:is|are|comes)|The (?:mail|text) asks for|What has to be done|In (?:very )?simple words|\d+ words are |Your text|With all its details|There (?:is|are) no|Nothing changes)[^\n]{0,240}:\s*\n+/;
-  const BELOW = /\n\n(?:\*\*(?:What I changed|What is different|\d+ words? less)\*\*|I (?:added only|added the|ordered them|can make it|do not know|left out|marked|chose|took)|\*\*What makes it stronger\*\*|What (?:makes it even|should be better|brings the most|bothers you)|More versions would|The facts (?:are|stand) the same|In a program you|A computer program is|Numbers convince|The text (?:names|does not|says)|"[^"\n]{2,40}" does not fit|How did it end\?|Maria and Ben are made up|A complaint works better|The example is|This is a message for|If you cannot come|Give me the|\*The facts|A rule of thumb|If it has to be shorter|Experts can|Do you want|For more I need)[\s\S]*$/;
+  // sentences about the text: "A poem has no deadline", "It is an e-mail already". They are never a new version of it
+  const ABOUTIT = /^(?:The (?:text|mail) has (?:an?|only|no|one|its)\b|A short mail like|It is an? (?:e-mail|mail|letter|question|poem|story)\b[^\n]{0,60}\balready\b|Notes are short on purpose|An? (?:invitation|complaint|request|poem|story|reply|guide|explanation|product text) (?:that|speaks|needs|comes|tells|asks|has|is|lives|may|can|cannot|does|stands|works)\b)/;
+  const BELOW = /\n\n(?:\*\*(?:What I changed|What is different|\d+ words? less)\*\*|I (?:added only|added the|ordered them|can make it|do not know|left out|marked|chose|took)|\*\*What makes it stronger\*\*|What (?:makes it even|should be better|brings the most|bothers you)|More versions would|The facts (?:are|stand) the same|In a program you|A computer program is|Numbers convince|The text (?:names|does not|says)|"[^"\n]{2,40}" does not fit|How did it end\?|Maria and Ben are made up|A complaint works better|The example is|This is a message for|If you cannot come|Give me the|\*The facts|A rule of thumb|If it has to be shorter|Experts can|Do you want|For more I need|The places in brackets|The (?:people|names) and the ending|The first letters|That is only one way)[\s\S]*$/;
   const HEAD = /^(?:\*\*Subject:\*\*[^\n]*|\*\*[^*\n]{3,90}(?<!:)\*\*|# [^\n]+)\n+/;
   const bareText = answer => {
     let a = String(answer || '').trim(), head = ''; if (!a || a.length > 9000 || /```|^\s*\|/m.test(a)) return null;
@@ -56,7 +58,7 @@
   // what the answer to a wish changes: a new version, a shorter one, another form, or nothing
   const absorb = (st, w, a) => {
     if (!w || !a || F.weakAnswer(a)) return st; const c = choicesIn(a); if (c.length > 1) { st.choices = c; return st; } const b = bareText(a); if (w.name === 'reply' && b && DRAFT.test(`${b.body}\n`)) { const r = start('made', b.body, st.at, b.head); return Object.assign(r, { mail: true, name: 'reply', origin: st.origin || st }); }
-    if (w.gives === 'facts') return st; if (!b || count(b.body) < 3 || /^(?:Yes|No|Nothing|\*\*(?:Yes|No)|I see no|There (?:is|are) no|A longer text needs)\b/.test(b.body)) return st;
+    if (w.gives === 'facts') return st; if (!b || count(b.body) < 3 || /^(?:Yes|No|Nothing|\*\*(?:Yes|No)|I see no|There (?:is|are) no|A longer text needs)\b/.test(b.body) || ABOUTIT.test(b.body)) return st;
     if (/^(?:text|less|more|pick)$/.test(w.gives) && !(shared(b.body, `${st.full} ${st.src}`) > 0.25)) return st; const small = count(b.body) < 0.75 * count(st.full);
     if (w.gives === 'form') { st.form = w.name; st.body = b.body; st.head = b.head; } else {
       if (b.head) st.head = b.head; st.body = b.body; if (w.gives === 'less' || (w.gives === 'pick' && small)) st.less = st.less || small; else if (!st.less || !small) { st.full = b.body; st.less = false; } else if (w.words) { const f = bareText(w.words(st.full)); if (f && count(f.body) > 0.7 * count(st.full)) st.full = f.body; }
@@ -76,7 +78,7 @@
   const ask = (ins, t) => { const a = F.reply(`${ins}:\n\n${t}`, { history: [], follow: true }).text || ''; return F.weakAnswer(a) || /^I (?:see no text|have read the text)/.test(a) ? '' : a; };
   const read = (t, ins = '') => { const x = F.textRead(t, ins); if (!x.facts.length) x.facts = F.sentencesOf(t); return x; };
   // The title stays above the text, and a remark of ours above the title. A remark that stands alone needs no title
-  const REMARK = /^(?:It|I|There|The (?:text|sentences|mail|words)|Nothing|What|Say|If|For|A longer)\b/, OWNTALK = /^(?:The (?:text|mail) has (?:an?|only|no|one|its)\b|A short mail like|It is an? (?:e-mail|mail|letter|question|poem|story)\b[^\n]{0,60}\balready\b|Notes are short on purpose|This is )/, pure = (a, t) => OWNTALK.test(a) || (REMARK.test(a) && shared(a, t) < 0.34);
+  const REMARK = /^(?:It|I|There|The (?:text|sentences|mail|words)|Nothing|What|Say|If|For|A longer)\b/, OWNTALK = new RegExp(`${ABOUTIT.source}|^This is `), pure = (a, t) => OWNTALK.test(a) || (REMARK.test(a) && shared(a, t) < 0.34);
   const framed = (st, a) => { if (!a || !st.head || HEAD.test(a) || pure(a, st.body)) return a; const r = BEFORE.exec(a); return r ? `${r[0].trim()}\n\n${st.head}${a.slice(r[0].length)}` : st.head + a; };
   // a text with headings or a list keeps them: an addition stands in front of it or behind it, everything else is changed line by line
   const LINED = /^(?:#{1,4} |[-*•] |\d+[.)] )/m;
