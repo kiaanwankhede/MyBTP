@@ -250,6 +250,7 @@
     ['count', wish(`(?:how many|count the|number of) (?:words|sentences|characters|letters)(?: (?:does|are|has|do|in|of|now|there|it|this|that|have|the|text|mail))*|how long is ${IT}(?: now)?|word count`), (m, ins) => ({ gives: 'facts', run: st => howMany(st, ins) })],
     ['missing', wish(`(?:what(?:['’]s| is) (?:still )?missing|is (?:anything|something) missing|what (?:is|are) (?:still )?(?:open|unclear))(?: (?:in|from) ${IT})?`), { gives: 'facts', run: st => missing(st) }],
     ['person', wish(`(?:write ${IT} (?:as|with|using) |use )["“']?(i|we)["”']?(?: instead(?: of ["“']?(?:i|we|you)["”']?)?)?|(?:write ${IT} )?(?:in |use )?(?:the )?first person( plural)?(?: singular)?`), m => { const to = m[1] ? m[1].toLowerCase() : m[2] ? 'we' : 'i'; return { gives: 'text', run: st => person(st, to) }; }],
+    ['funny', wish(`${SOUND}${BIT}(?:funnier|wittier|more (?:humorous|funny|witty|amusing|entertaining)|funny|humorous|witty)|(?:add|put in|with|use)(?: some| a bit of| a little| more)? (?:humou?r|an? joke|jokes)(?: (?:to|in|into) ${IT})?|as a joke`), { gives: 'text', run: st => funnier(st) }],
     ['caps', wish(`(?:write ${IT} )?(?:in |all |use |everything in )*(?:capital letters|caps|capitals|upper ?case)(?: letters)?`), { gives: 'text', run: st => caps(st, true) }], ['small', wish(`(?:write ${IT} )?(?:in |all |use |everything in )*(?:small letters|lower ?case)(?: letters)?`), { gives: 'text', run: st => caps(st, false) }],
     ['sign', wish(`(?:sign (?:${IT} )?(?:as|with(?: the name)?)|(?:put|write|add) (?:the name )?(?:below ${IT} )?|my name is) ([A-Z][\\p{L}.'’-]+(?: [A-Z][\\p{L}.'’-]+){0,2})`.replace(/\\p\{L\}/g, 'A-Za-zÀ-ÿ')), (m, ins) => (/^(?:put|write|add)\b/i.test(ins) && !/\bname\b/i.test(ins) || /^[a-z]/.test(m[1]) ? null : { gives: 'text', run: st => signed(st, m[1]) })],
     ['askfirst', wish(`(?:start|begin|open) (?:${IT} )?with a question|add a question at the (?:beginning|start|top)`), { gives: 'text', run: st => { const p = LINED.test(st.body) ? plain(st.body) : st.body, x = read(p), s = x.facts.find(y => !/\?\s*$/.test(y)); return s && !x.m ? `${st.head}Did you know that ${low(bare(W.plainly(F.tight(s, 1))))}?\n\n${st.body}` : ''; } }],
@@ -269,6 +270,12 @@
     ['explain', wish(`explain ${IT}(?: to me)?|what does ${IT} (?:actually |really )?(?:mean|say|tell (?:me|us))|i (?:do not|don['’]t) understand ${IT}`), job('explain')]
   ];
   const CHANGE = wish(`(?:replace|change|swap|exchange) ["“']?([^"”'\\n]{1,40}?)["”']? (?:with|by|to|for|into) ["“']?([^"”'\\n]{1,40}?)["”']?|(?:use|write|say|take) ["“']?([^"”'\\n]{1,40}?)["”']? instead of ["“']?([^"”'\\n]{1,40}?)["”']?`);
+  // a light last line changes no fact, but a complaint and bad news want to be taken seriously
+  const LIGHT = [[/\bserver|system|computer|laptop|printer|network|internet|software|app\b/i, 'P.S. Have you tried turning it off and on again? We have.'], [/\bmeeting|workshop|training|presentation\b/i, 'P.S. The biscuits will not wait for latecomers.'], [/\breport|policy|document|form|invoice\b/i, 'P.S. No paper was harmed while this text was written.']];
+  const funnier = st => {
+    const t = st.head + st.body; if (/\b(?:complain\w*|money back|refund|sick|ill|accident|death|died|funeral|dismiss\w*|sorry|apologi[sz]e)\b/i.test(t)) return 'I would leave the jokes out of this text: it has a serious reason, and a joke can sound as if you did not mean it. "Friendlier" makes it warmer without a joke.';
+    const l = (LIGHT.find(([re]) => re.test(t)) || [])[1]; return l ? `${t}\n\n${l}` : 'Humour is hard for my rules, and a joke that does not work is worse than none. What often helps is one line that surprises, for example at the end: "P.S. [something that only your readers understand]". "Friendlier" is what I can do myself.';
+  };
   const ME = /^(?:I|we|you)$/i;
   // an explanation such as "How do I create a subaccount?" has its steps already
   const numbered = st => { const l = st.kind === 'told' ? String(st.last).match(/^\d+[.)] .+$/gm) : null; return l && l.length > 1 ? l.join('\n') : ''; };
@@ -316,7 +323,7 @@
   // questions about the mail that was answered go to the mail, wishes go to the reply
   const OWNREPLY = /^(?:correct|manners|tone|ready|long|count|spell|title|html|markdown|better|missing|dislike|explain)$/;
   const answer = (st, w, opt, late) => {
-    if (st.origin && (w.name === 'reply' || (w.gives === 'facts' && !OWNREPLY.test(w.name)))) st = st.origin; if (!late && older1(st, w)) return ''; if (st.name === 'product' && /\bconvincing|persuasive\b/i.test(w.ins || '')) return advert(st);
+    if (st.origin && (w.name === 'reply' || (w.gives === 'facts' && !OWNREPLY.test(w.name)))) st = st.origin; { const a = F.textOwn && F.textOwn(w, st); if (a) return a; } if (!late && older1(st, w)) return ''; if (st.name === 'product' && /\bconvincing|persuasive\b/i.test(w.ins || '')) return advert(st);
     // emojis are only decoration: the text changes without them, and then they come back
     if (SIGNS.test(st.head + st.body) && (/^(?:text|less|more)$/.test(w.gives) || w.name === 'versions') && !/^(?:emoji|noemoji|again|swap)$/.test(w.name)) {
       const clean = s => s.replace(EMO, ''), a = w.run(Object.assign({}, st, { head: clean(st.head), body: clean(st.body), full: clean(st.full) }), opt) || '', b = bareText(a); if (!b || F.weakAnswer(a) || pure(b.body, st.body)) return F.weakAnswer(a) ? '' : a;
