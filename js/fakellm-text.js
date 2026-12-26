@@ -87,15 +87,23 @@
   const first = (list, n, ss) => named(list.slice(0, n).sort((a, b) => a.i - b.i), ss); const byRank = ss => rank(ss).sort((a, b) => b.v - a.v || a.i - b.i);
   const best = (ss, n) => first(byRank(ss), n, ss);
   const GREETING = /^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\b[^,.!?\n]{0,30}[,!]\s+(?=\S+\s+\S+\s+\S)/i;
-  const body = t => { const all = sentences(plain(t)).map(s => { const r = s.replace(GREETING, ''); return r === s || /:$/.test(r) ? s : cap(r); }); const ss = all.filter(s => !POLITE.test(s) && !/^subject:/i.test(s)); return ss.length ? ss : all; };
+  const body = t => { const all = sentences(plain(t)).map(s => { const r = s.replace(GREETING, ''); return r === s || /:$/.test(r) ? s : cap(r); }); const ss = all.filter(s => !POLITE.test(s) && !/^subject:/i.test(s) && !/^\[[^\]\n]{2,40}\]\W*$/.test(s)); return ss.length ? ss : all; };
   F.bodyOf = body; F.tight = tight;
+  const BECAUSE = /^(?:due to|owing to|because(?: of)?|since|although|even though|in order to|thanks to|despite|in spite of)\b[^,]{3,160},\s+(?=\S+\s+\S)/i;
   const LOOSE = /\s+(?:and|or|but|of|to|in|into|on|for|with|by|at|the|a|an|from|as|that|which|is|are|was|were|will|be|been|has|have|had|its|their|our|this|these|since|because|after|before|when|while|until|about|per|than|not|very|so|if|we|they|it|he|she|i)$/i;
   F.sumUp = (text, lim = {}) => {
     const ss = body(text); if (!ss.length) return tidy(String(text));
     if (lim.words) {
-      const list = byRank(ss); // a sentence has at least two words, so more than half of the limit never fits
-      for (let n = Math.min(ss.length, Math.max(1, Math.floor(lim.words / 2))); n > 0; n--) for (const lv of [1, 2]) { const out = first(list, n, ss).map(s => end(tight(s, lv))).join(' '); if (count(out) <= lim.words) return out; }
-      const all = tight(best(ss, 1)[0], 2).split(/\s+/); let w = all.slice(0, lim.words).join(' ');
+      // a sentence has at least two words, so more than half of the limit never fits
+      const list = byRank(ss), kit = F.wordingKit, lead = s => cap(s.replace(BECAUSE, ''));
+      for (let n = Math.min(ss.length, Math.max(1, Math.floor(lim.words / 2))); n > 0; n--) {
+        const l = first(list, n, ss); for (const f of [s => tight(s, 1), s => tight(s, 2), s => lead(tight(s, 2))]) { const out = l.map(s => end(f(s))).join(' '); if (count(out) <= lim.words) return out; }
+        // a little too long: the longest sentence gives something away
+        const parts = l.map(s => lead(tight(s, 2))), much = count(parts.join(' ')) - lim.words, k = parts.reduce((b, s, i) => (count(s) > count(parts[b]) ? i : b), 0), room = count(parts[k]) - much;
+        const small = n > 1 && kit && room > 5 ? kit.fewWords(parts[k], room, true) : ''; if (small) return parts.map((s, i) => end(i === k ? small : s)).join(' ');
+      }
+      const top = tight(best(ss, 1)[0], 2), main = cap(top.replace(BECAUSE, '')); if (count(main) <= lim.words) return end(main); if (kit && kit.fewWords) return end(kit.fewWords(main, lim.words)); const all = main.split(/\s+/); let w = all.slice(0, lim.words).join(' ');
+      const last = /^(.{12,}),\s+(?:(?:and|but|so|or)\s+)?(\S+(?:\s+\S+){0,3})$/.exec(w); if (last && all.length > lim.words && !/^(?:[\p{L}-]+,\s*)*[\p{L}-]+$/u.test(last[1].split(/\s+/).slice(-1)[0])) w = last[1];
       // cut in front of a half clause ("… blank pages since"), then drop small words at the end
       const half = all.length > lim.words && /^((?:\S+\s+){3,}\S+?),?\s+(?:since|after|before|when|while|until|although|unless|because)(?:\s.*)?$/i.exec(w); if (half) w = half[1];
       while (LOOSE.test(w)) w = w.replace(LOOSE, ''); return end(w);
@@ -443,6 +451,8 @@
     const from = /^(?:no\.?|nr\.?|#)$/i.test(rows[0][0]) ? 1 : 0;
     return `${rows.slice(2).map(r => r.slice(from).filter(Boolean)).filter(r => r.length).map(r => `- ${r.length > 1 ? `${r[0]}: ${r.slice(1).join(', ')}` : r[0]}`).join('\n')}\n`;
   });
+  // some sentences lose their point with so few words. Then the shortest whole one comes with a remark
+  const upTo = (t, lim, quiet) => (quiet || !lim.words || count(t) <= lim.words ? t : `${lim.words} words are too few for a whole sentence here. This is the shortest one, with ${count(t)} words:\n\n${t}`);
   F.textTask = (raw, sys = '', hist = [], opt = {}) => {
     let { ins, text } = F.taskParts(raw);
     // "Summarize the leave request" has an own form, see FakeLLM.leaveSummary. A text that only speaks about leave requests is a text like any other
@@ -482,8 +492,8 @@
       case 'title': { const ss = body(text).map(s => cap(s.replace(OPENER, ''))), top = best(ss, 1)[0] || text; return F.headline((/^(?:we|i|it|they|he|she|you|this|that|these|please|can|could|would|will)\b/i.test(top) && ss.find(s => !/\?$/.test(s) && !/^(?:we|i|it|they|he|she|you|this|that|these|please|can|could|would|will)\b/i.test(s))) || top); }
       case 'points': return F.pointsOf(text, lim.points || (lim.sents ? 0 : lim.words)).map(x => `- ${x}`).join('\n');
       // people, organizations and contacts of a text (also masked ones) keep their own lines
-      case 'sum': if (!lim.words && !lim.sents && (/MASKED_|@[\w-]+\./.test(text) || /\b(?:Dr\.|Mr\.|Ms\.|Mrs\.)\s[A-Z]/.test(text))) return F.summarize(text); return F.sumUp(text, lim);
-      case 'short': { if (lim.words || lim.sents) return F.sumUp(text, lim); const t = F.shorten(text), one = !sys.trim() && !only && F.wordingKit && count(t) > count(text) * 0.9 ? F.wordingKit.inOne(F.textRead(text, ins)) : ''; return one && count(one) < count(t) * 0.8 ? `It is short already. In one sentence:\n\n${one}` : t; }
+      case 'sum': if (!lim.words && !lim.sents && (/MASKED_|@[\w-]+\./.test(text) || /\b(?:Dr\.|Mr\.|Ms\.|Mrs\.)\s[A-Z]/.test(text))) return F.summarize(text); return upTo(F.sumUp(text, lim), lim, sys.trim() || only);
+      case 'short': { if (lim.words || lim.sents) return upTo(F.sumUp(text, lim), lim, sys.trim() || only); const t = F.shorten(text), one = !sys.trim() && !only && F.wordingKit && count(t) > count(text) * 0.9 ? F.wordingKit.inOne(F.textRead(text, ins)) : ''; return one && count(one) < count(t) * 0.8 ? `It is short already. In one sentence:\n\n${one}` : t; }
       case 'simple': return F.simplify(text);
       case 'friendly': return F.friendly(text, /\bpolite/i.test(ins));
       case 'polite': { const t = F.formal(text, true); return sys.trim() || only || tidy(plain(t)) !== tidy(plain(text)) ? t : `The text asks nobody for anything and has no hard words, so it is polite as it stands:\n\n${t}`; }

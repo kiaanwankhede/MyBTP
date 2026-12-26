@@ -41,11 +41,11 @@
     for (let i = from; i < Math.min(l.length, from + 14); i++) {
       const x = l[i].l, p = i > from ? l[i - 1].l : '', n = l[i + 1] ? l[i + 1].l : ''; if (i === from && !open) continue;
       if (i > from && /^(?:who|which|that)$/.test(x) && !DET.test(p) && !/[,;]$/.test(l[i - 1].z)) { rel = 1; continue; }
-      let kind = AUX.test(x) && !(/^(?:will|can|might|must|do|may)$/.test(x) && /^(?:the|an?|my|our|your|his|her|their|its|no|every|new|old|free|last)$/.test(p)) ? 'aux' : '';
+      let kind = AUX.test(x) && !(i > from && /^\p{Lu}\p{Ll}/u.test(l[i].w)) && !(/^(?:will|can|might|must|do|may)$/.test(x) && /^(?:the|an?|my|our|your|his|her|their|its|no|every|new|old|free|last)$/.test(p)) ? 'aux' : '';
       if (!kind && !DET.test(p) && !(PREP.test(p) && i > from) && !/['’]s$/.test(p) && !/['’]s$/.test(x) && !(i > from && (NOVERB.has(x) && !V.byForm[x] || /^\p{Lu}[\p{Ll}\d]/u.test(l[i].w)))) {
         const f = V.byForm[x]; const nextVerb = n && !both && (AUX.test(n) || (V.byForm[n] && !DET.test(x) && !/^(?:help|let|make|work|plan)$/.test(n) && V.byForm[n][1] !== (f || [])[1] && !PREP.test((l[i + 2] || {}).l || '')));
-        if (f && !nextVerb && !(f[1] === 'past' && n === 'by')) kind = f[1];
-        else if (!f && /ed$/.test(x) && x.length > 4 && !NOVERB.has(x) && n !== 'by' && !AUX.test(n)) kind = 'past';
+        const byWhom = n === 'by' && !/^\d/.test((l[i + 2] || {}).l || ''); if (f && !nextVerb && !(f[1] === 'past' && byWhom)) kind = f[1];
+        else if (!f && /ed$/.test(x) && x.length > 4 && !NOVERB.has(x) && !byWhom && !AUX.test(n)) kind = 'past';
         else if (!f && /[^s]s$/.test(x) && x.length > 3 && !NOVERB.has(x) && i > from && !AUX.test(n) && (!n || DET.test(n) || PREP.test(n) || ADVERB.test(n) || /^(?:it|them|us|me|you|him|people)$/.test(n)) && !/(?:tion|ment|ness|er|ist|ship|age|ture)s$/.test(x)) kind = 'pres';
       }
       if (kind === 'pres' && !open && !rel && i > from && V.VERB[x] && x !== 'have' && personOf(text(l.slice(from, i).filter(w => !ADVERB.test(w.l)))) === 3) continue;
@@ -114,7 +114,10 @@
   };
   // "Please send it", "Can you call me?", "Check the list.": a request has no other tense
   const REQUEST = s => /\bplease\b|^(?:let us|let['’]s|do not|don['’]t)\b|\b(?:can|could|would|will) you\b/i.test(s) || (w => w[1] && !w[0].z && (w[0].l === 'be' || V.VERB[w[0].l]) && /^(?:the|an?|it|them|him|her|us|me|this|that|these|those|your|our|my|all|every|to|for|in|on|at|with|\d+)$/.test(w[1].l))(words(s));
+  // "I would like to let you know that the server is down": the opening stays as it is
+  const SAYING = /^((?:(?:I|we) (?:would like|want|wanted|just want|just wanted|am writing|are writing)|this is|let me) to (?:let you know|inform you|tell you|remind you|confirm|announce)(?: the fact)? that\s+|(?:please note|just so you know|as you (?:may )?know|for your information|FYI)(?:,| that)?\s+)(\S.+)$/i;
   const tenseOf = (s, to) => {
+    const say = SAYING.exec(s); if (say) { const r = tenseOf(say[2], to); return typeof r === 'string' ? say[1] + r : r; }
     if (REQUEST(s)) return s;
     let p = 3, ok = 0, bad = 0; const end = (/[.!?]+["”')]*$/.exec(s.trim()) || [''])[0]; const ps = pieces(longForm(s.trim()));
     // "Tom and Sara work": one subject, although a clause could begin at "and Sara"
@@ -133,10 +136,12 @@
   };
   const TENSE = { past: 'the past tense', present: 'the present tense', future: 'the future', perfect: 'the present perfect', pluperfect: 'the past perfect', continuous: 'the present continuous', pastcontinuous: 'the past continuous' };
   const TIMEWORD = { past: /\b(?:tomorrow|tonight|next (?:week|month|year|\p{Lu}\p{Ll}+day))\b/u, present: /\b(?:yesterday|last (?:week|month|year|night)|\w+ \w+ ago|tomorrow)\b/, future: /\b(?:yesterday|last (?:week|month|year|night)|\w+ \w+ ago)\b/ };
-  const tense = (t, to) => {
-    const lost = []; const out = t.split('\n').map(line => (line.trim() ? F.sentencesOf(line).map(s => { const r = tenseOf(s, to); if (typeof r === 'string') return r; if (count(s) > 2) lost.push(s); return s; }).join(' ') : line)).join('\n'); const all = F.sentencesOf(t).filter(s => count(s) > 2).length; if (lost.length >= Math.max(1, all)) return `I could not find the verb in ${all > 1 ? 'these sentences' : 'this sentence'}, so I leave ${TENSE[to]} to you. I can do it for sentences such as "The manager looks at the request."`;
-    if (same(out, t)) return `The text stands in ${TENSE[to]} already.`; const w = TIMEWORD[to] && TIMEWORD[to].exec(out); const note = [w ? `"${w[0]}" does not fit to ${TENSE[to]}. Change this word, too.` : '', lost.length ? `I left ${lost.length === 1 ? 'this sentence' : 'these sentences'} as ${lost.length === 1 ? 'it is' : 'they are'}, because I was not sure about the verb: ${lost.map(s => `"${s}"`).join(' ')}` : ''].filter(Boolean); return out + (note.length ? `\n\n${note.join('\n\n')}` : '');
+  const tenses = (t, to) => {
+    const lost = []; const out = t.split('\n').map(line => (line.trim() ? F.sentencesOf(line).map(s => { const r = tenseOf(s, to); if (typeof r === 'string') return r; if (count(s) > 2) lost.push(s); return s; }).join(' ') : line)).join('\n'); const all = F.sentencesOf(t).filter(s => count(s) > 2).length; if (lost.length >= Math.max(1, all)) return { fail: `I could not find the verb in ${all > 1 ? 'these sentences' : 'this sentence'}, so I leave ${TENSE[to]} to you. I can do it for sentences such as "The manager looks at the request."` };
+    if (same(out, t)) return { fail: `The text stands in ${TENSE[to]} already.` }; const w = TIMEWORD[to] && TIMEWORD[to].exec(out); const note = [w ? `"${w[0]}" does not fit to ${TENSE[to]}. Change this word, too.` : '', lost.length ? `I left ${lost.length === 1 ? 'this sentence' : 'these sentences'} as ${lost.length === 1 ? 'it is' : 'they are'}, because I was not sure about the verb: ${lost.map(s => `"${s}"`).join(' ')}` : ''].filter(Boolean); return { out, note: note.length ? `\n\n${note.join('\n\n')}` : '' };
   };
+  // only the message of a mail changes, not its greeting and its end
+  const tense = (t, to, m) => { const r = tenses(m ? m.body : t, to); return r.fail || `${m ? t.replace(m.body, () => r.out) : r.out}${r.note}`; };
 
   /* ---------- question, negative, opposite ---------- */
   const one = t => { const s = F.sentencesOf(t); return s.map(x => longForm(x)); };
@@ -185,8 +190,77 @@
   const inOne = x => plainly(inOne0(x));
   const inOne0 = x => { const mail = mailLine(x) || (x.m && x.wants.length && F.textDo.sum(Object.assign({}, x, { ins: 'in one sentence' }))); if (mail) return mail; const ss = x.facts.length ? x.facts : F.sentencesOf(x.text); const s = bare(F.tight(ss[0], 1)); if (count(s) > 11 || ss.length < 2) return dot(s); if (/\b(?:has|have|did|does|do|is|are) not\b/i.test(s) && /\b(?:ago|yesterday|last (?:week|month|year|\p{Ll}+day))\b/iu.test(ss[1])) return dot(`${bare(F.tight(ss[1], 1))}, but ${low(s)}`); return joined(ss.slice(0, 2).map(y => dot(F.tight(y, 1))).join(' ')) || dot(s); };
 
+  /* ---------- a sentence in few words ---------- */
+  // The sentence is cut into pieces that begin with a small word: "in Germany", "without writing code", "on 12 May".
+  // What says least goes first, and the verb keeps what it needs, so every step leaves a whole sentence.
+  const JOINT = /^(?:after|before|because|although|unless|until|while|if|when|since|so|who|which|that|where|and|or|but|as|such|with|without|by|for|from|in|into|on|at|to|during|about|via|through|under|over|between|behind|near|across|within|inside|outside)$/;
+  const CLAUSEWORD = /^(?:after|before|because|although|unless|until|while|if|when|since|so|who|which|that|where|and|or|but)$/;
+  // "is based on", "is responsible for": these words need the next piece
+  const NEEDS = /^(?:based|related|linked|connected|known|divided|split|located|stored|replaced|compared|converted|turned|used|asked|allowed|expected|required|supposed|invited|planned|able|going|responsible|interested|aware|afraid|proud|similar|equal|due|subject|likely|ready|access|kind|part|lack|number|lot|not|only|even|up|out|away|according|instead|because|such|as|more|less|better|rather)$/;
+  const WITHPREP = /^(?:look|talk|speak|depend|wait|ask|agree|apply|belong|listen|refer|lead|result|rely|deal|care|think|pay|apologize|respond|reply|happen|switch|focus|concentrate|log|sign|consist|go|come|live|participate|take|point|connect|subscribe|react|contribute)$/;
+  // "falls by 20 percent", "is moved to Friday": the number or the day is the news
+  const SHIFTS = /^(?:move|postpone|shift|reschedule|extend|delay|change|reduce|increase|raise|lower|cut|rise|fall|grow|drop|go|climb|sink|shrink|jump|limit|set)$/;
+  // "helps teams to digitize workflows": the second verb belongs to the first one
+  const WITHTO = /^(?:be|have|help|ask|allow|enable|want|need|force|invite|remind|tell|teach|encourage|expect|require|get|advise|warn|plan|try|start|begin|continue|decide|hope|like|love|prefer|promise|forget|agree|learn|seem|manage|offer|refuse|persuade|order|instruct|train|motivate|recommend)$/;
+  const partsOf = t => {
+    const ws = words(t), at = [...t.matchAll(/\S+/g)].map(m => m.index), last = ws.length;
+    const times = [['long', 1], ['often', 2], ['when', 2]].flatMap(([kind, rank]) => K.spans[kind](t).map(x => ({ from: x.at, to: x.at + x.v.length, rank })));
+    const inside = k => times.some(x => at[k] > x.from && at[k] < x.to), starts = k => times.some(x => x.from === at[k]), comma = k => k > 0 && /,$/.test(ws[k - 1].z);
+    // "If the server does not answer, the program …", "On Monday, the team …": the main clause begins behind the comma
+    const commas = ws.map((w, k) => k).filter(comma); let begin = 0;
+    if (/^(?:if|when|because|although|after|before|since|while|unless|until)$/.test(ws[0].l) && commas.length && !/^(?:and|but|so|or|which|who)$/.test(ws[commas[0]].l) && finite(ws.slice(0, commas[0]))) begin = commas[0];
+    else if (JOINT.test(ws[0].l) || starts(0) || /ly$/.test(ws[0].l) || /^(?:however|therefore|moreover)$/.test(ws[0].l)) { const f0 = finite(ws); begin = commas.filter(k => f0 && k < f0.at).pop() || 0; }
+    const f = finite(ws, begin), main = f ? f.at : begin; const base = k => { const v = ws[k] && baseOf(ws[k].l); return v ? v[0] : ''; };
+    let act = main + 1; while (ws[act] && (ADVERB.test(ws[act].l) || /^be(?:en)?$/.test(ws[act].l))) act++; if (!f || f.kind !== 'aux' || !base(act)) act = main;
+    const verb = f && f.kind === 'aux' && act === main ? 'be' : base(act), passive = act > main && ws[act].l !== base(act) && !/ing$/.test(ws[act].l);
+    const toVerb = k => ws[k].l === 'to' && ws[k + 1] && !DET.test(ws[k + 1].l) && !/^[\p{Lu}\d]/u.test(ws[k + 1].w);
+    // the word before needs this piece: "talk to", "based on", "the number of", "who work from home"
+    const tied = k => {
+      const p = ws[k - 1].l; if (JOINT.test(p) || AUX.test(p) || p === 'of' || NEEDS.test(p) || (DET.test(p) && !/^\d/.test(p))) return true;
+      if (k - 1 === act && !passive) return act > main || !f || f.kind !== 'past' || WITHPREP.test(verb); if (k > 1 && /ing$/.test(p) && AUX.test(ws[k - 2].l)) return true; if (k > 1 && /^(?:me|us|you|him|her|them|it)$/.test(p) && /^(?:tell|ask|show|inform|know|let)$/.test(base(k - 2)) && CLAUSEWORD.test(ws[k].l)) return true; return !!V.byForm[p] && k > 1 && /^(?:to|not|and|or|who|which|that|i|you|we|they|he|she|it)$/.test(ws[k - 2].l);
+    };
+    const cut = k => {
+      const x = ws[k].l, n = ws[k + 1], p = ws[k - 1].l, timely = starts(k) && (comma(k) || !(JOINT.test(p) || PREP.test(p) || DET.test(p))); if (!n) return timely; if (inside(k)) return x === 'at' && /^\d/.test(n.w); if (k === begin) return true; if (starts(k)) return timely;
+      if (x === 'up' && n.l === 'to') return true; if (!JOINT.test(x) && x !== 'than') return false; if (x === 'than' && /er$/.test(p)) return false; if (/^(?:and|or|but|so)$/.test(x) && (k < main || !finite(ws.slice(k + 1), 0, true))) return false; if (comma(k)) return true; if (tied(k)) return false;
+      if (toVerb(k)) return k > main && !WITHTO.test(verb) && !passive; return !(x === 'as' && /^(?:soon|long|well|far|much)$/.test(n.l));
+    };
+    let from = ws.map((w, k) => k).filter(k => !k || cut(k)); if (from.some(k => k > begin && k < main) && !from.includes(main)) from = [...from, main].sort((x, y) => x - y);
+    // a clause of its own ends where the next one or the main verb begins, and nothing is cut in front of its verb
+    // "before the end of February" is no clause, "before you release them" is one
+    const opens = j => CLAUSEWORD.test(ws[j].l) && (!/^(?:before|after|since|until)$/.test(ws[j].l) || !!finite(ws.slice(j + 1, j + 9)));
+    const verbs = {}; from.filter(k => opens(k) || toVerb(k)).forEach(k => { const stop = from.find(j => j > k + 1 && (opens(j) || (j === main && k < main) || (j === begin && k < begin))) || last; const g = toVerb(k) ? { at: 0 } : finite(ws.slice(k + 1, stop), 0, /^(?:who|which|that|and|or|but)$/.test(ws[k].l)); if (g) verbs[k] = [k + 1 + g.at, stop]; });
+    from = from.filter(j => !Object.keys(verbs).some(k => j > +k && j <= verbs[k][0]));
+    const sure = begin < main && /^(?:the|this|that|my|our|your|his|her|their)$/.test(ws[begin].l) && personOf(text(ws.slice(begin, from.find(k => k > begin) || main))) === 3;
+    return from.map((a, i) => {
+      const b = from[i + 1] || last, end = at[b - 1] + ws[b - 1].a.length + ws[b - 1].w.length + ws[b - 1].z.length, s = t.slice(at[a], end), x = ws[a].l; const core = a === begin || (main >= a && main < b);
+      const own = !core && !!verbs[a], home = from.findIndex(k => verbs[k] && a > k && a < verbs[k][1]); const time = times.filter(y => y.from >= at[a] && y.from < end).reduce((r, y) => Math.max(r, y.rank), 0);
+      const news = !core && a > main && /^(?:to|by|from|until)$/.test(x) && SHIFTS.test(verb) && /\d|\p{Lu}\p{Ll}+day|\b(?:half|third|week|month|year)\b/u.test(s);
+      const rank = core ? -1 : home >= 0 ? 0 : news ? 3 : a < begin ? (own ? (/^(?:if|when|unless)$/.test(x) ? 2 : 0) : time) : a < main ? (own ? (sure ? 1 : 2.5) : Math.max(time, 1)) : own ? 0 : time;
+      return { s, core, rank, own, in: core ? -1 : home, lead: a < begin };
+    });
+  };
+  const FILLER = /\s(?:now|also|currently|already|really|very|quite|just|simply|officially|successfully|finally|basically|actually)(?=\s)/gi;
+  // gentle: only places, remarks and second clauses go. When that is not enough, there is no answer
+  const fewWords = (s, n, gentle) => {
+    let t = bare(s); const size = x => x.split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length; if (size(t) <= n) return t;
+    t = plainly(t).replace(/\b(?:has|have) decided to\b/i, 'will'); if (size(t) <= n) return t; t = tidy(t.replace(FILLER, '')); if (size(t) <= n) return t;
+    let parts = partsOf(t); const join = l => cap(bare(tidy(l.map((p, i) => (p.lead && l[i + 1] && !l[i + 1].lead && !/,$/.test(p.s) ? `${p.s},` : p.s)).join(' '))));
+    // a clause goes together with the pieces inside of it, a time inside of a clause never alone
+    const less = rank => { for (let i = parts.length - 1; i >= 0 && size(join(parts.filter(Boolean))) > n; i--) { const p = parts[i]; if (!p || p.core || p.rank !== rank) continue; parts = parts.map((x, k) => (k === i || (p.own && x && x.in === i) ? null : x)); } return join(parts.filter(Boolean)); };
+    t = less(0); if (size(t) <= n) return t; t = less(1); if (size(t) <= n) return t; if (gentle) return ''; const m = /^(.+?)\b(?:will|shall) be (\p{L}+(?:ed|en|n|t))\b/u.exec(t);
+    if (m) { const is = beOf(personOf(m[1])); parts = parts.map(p => p && (p.core ? { ...p, s: p.s.replace(/\b(?:will|shall) be\b/, is) } : p)); t = join(parts.filter(Boolean)); if (size(t) <= n) return t; }
+    t = less(2); if (size(t) <= n) return t; t = less(2.5); if (size(t) <= n) return t; const lose = less(3); if (size(lose) <= n) return lose;
+    // "All managers are asked …": the plural stands without "all"; "Please send me …": the request without "me"
+    const w = words(t), f = finite(w); if (f && /^(?:all|our|the|these|my|your)$/i.test(w[0].l) && personOf(text(w.slice(0, f.at))) === 'pl') t = cap(tidy(t.replace(/^\S+\s+(?:the |our |of the |of our )?/, ''))); if (size(t) <= n) return t;
+    if (/^please\b/i.test(t)) t = cap(t.replace(/^please,?\s+/i, '')); if (size(t) <= n) return t; t = t.replace(/^(send|give|tell|show|bring|get|write|forward) (?:me|us) (?=(?:the|an?|my|our|your)\b)/i, '$1 '); if (size(t) <= n) return t;
+    t = t.replace(/\b(helps?|helped) ((?:\S+\s+){1,3})to (?=\p{Ll})/u, '$1 $2'); if (size(t) <= n) return t;
+    // like a headline, but only when that is short enough
+    const steps = [x => x.replace(/^(?:the|an?|our|my)\s+/i, ''), x => x.replace(/\s(?:is|are|was|were|has been|have been)\s+(?=\p{L}+(?:ed|en|ght|pt|ut)\b)/u, ' '), x => x.replace(/\bwill (\p{Ll}+)\b/u, (y, v, i) => (V.VERB[v] ? presOf(V.VERB[v], personOf(x.slice(0, i))) : y)), x => x.replace(/\s(?:the|an?|our|my|your|their|its)(?=\s)/gi, '')];
+    let h = t; for (const step of steps) { h = cap(tidy(step(h))); if (size(h) <= n) return h; } return t;
+  };
+
   /* ---------- shorter sentences, fewer words ---------- */
-  const mailed = (x, fn) => (x.m ? x.text.replace(x.m.body, fn(x.m.body)) : fn(x.text));
+  const mailed = (x, fn) => (x.m ? x.text.replace(x.m.body, () => fn(x.m.body)) : fn(x.text));
   const shorts = x => { const src = x.m ? x.m.body : x.text; if (/(?:^|\n)\s*(?:[-•*]|\d+[.)])\s/.test(src)) return ''; const one0 = s => F.sentencesOf(F.simplify(s, 9)).flatMap(y => { const m = /^(.{12,}?\S),?\s+(because|while|so that|although)\s+(.{8,})$/i.exec(bare(y)); if (!m || count(y) < 13) return [y]; return /because/i.test(m[2]) ? [dot(m[1]), `The reason: ${dot(m[3])}`] : [y]; }).join(' '); const t = one0(src); const n = F.sentencesOf(src), avg = Math.round(n.reduce((a, s) => a + count(s), 0) / Math.max(1, n.length)); if (same(t, src)) return `The sentences are short already: ${avg} words on average. I would not split them any further.`; return x.m ? x.text.replace(x.m.body, t) : t; };
   const LEAN = [[/\b(?:due|owing) to the fact that\b/gi, 'because'], [/\bdespite the fact that\b|\bin spite of the fact that\b/gi, 'although'], [/\bin order to\b/gi, 'to'], [/\ba (?:large|great|high|big) number of\b/gi, 'many'], [/\ba (?:small|low) number of\b/gi, 'few'], [/\bthe majority of\b/gi, 'most'], [/\bat this point in time\b|\bat the present time\b/gi, 'now'], [/\bin the event that\b/gi, 'if'], [/\bin the near future\b/gi, 'soon'], [/\bprior to\b/gi, 'before'], [/\bsubsequent to\b/gi, 'after'], [/\bfor the purpose of\b/gi, 'for'], [/\bwith (?:regard|respect) to\b|\bin relation to\b|\bin terms of\b/gi, 'about'], [/\b(?:is|are) (?:in a position|able) to\b/gi, 'can'], [/\buntil such time as\b/gi, 'until'], [/\beach and every\b/gi, 'every'], [/\bfirst and foremost\b/gi, 'first'], [/\bmake a decision\b/gi, 'decide'], [/\btake into consideration\b/gi, 'consider'], [/\bat all times\b/gi, 'always'], [/\bin a timely manner\b/gi, 'on time'], [/\bon a (daily|weekly|monthly) basis\b/gi, '$1'], [/\bcompletely (finished|full|empty|new|different)\b/gi, '$1'], [/\b(?:has|have) decided to introduce\b/gi, m => (/^has/i.test(m) ? 'introduces' : 'introduce')], [/\bin a more (flexible|efficient|effective|careful|simple) way\b/gi, (a, w) => `more ${w === 'simple' ? 'simply' : `${w}${/ible$|le$/.test(w) ? '' : 'l'}y`.replace(/flexibley/, 'flexibly').replace(/(efficient|effective)ly$/, '$1ly').replace(/carefully$/, 'carefully').replace(/efficientl?y/, 'efficiently').replace(/effectivel?y/, 'effectively')}`],
     [/\b(?:it is important to (?:note|mention) that|please note that|as you (?:may |might )?(?:already )?know,?|needless to say,?|as a matter of fact,?|in my opinion,?|to be honest,?|i just wanted to (?:say|let you know|tell you) that|i would like to (?:inform you|let you know) that|we would like to (?:inform you|let you know) that)\s*/gi, ''], [/\b(?:very|really|quite|basically|actually|simply|just|somewhat|totally|absolutely|literally|obviously|essentially|certainly|definitely)\s+/gi, '']];
@@ -305,7 +379,7 @@
     ['sentences', wish(`(?:say|put|write|combine|join|express|bring|make|turn)(?: ${IT}| (?:these|the|my|those) (?:facts|points|sentences|ideas))?(?: (?:in|into|to|as|with))? (?:just |only |exactly )?(?:two|three|four|[234])(?: (?:short|simple|clear|good|complete|full))? sentences`), (x, ins) => inSentences(x, F.toN(/\b(two|three|four|[234])\b/i.exec(ins)[1]))],
     ['lean', wish(`(?:remove|delete|drop|cut|cut out|leave out|take out|find) (?:all |the |any )*(?:unnecessary|needless|extra|filler|superfluous|redundant|useless|unneeded|empty) (?:words|phrases|parts|text)(?: (?:from|in|of) ${IT})?|tighten(?: ${IT})?|make ${IT} (?:tighter|crisper|leaner)`), lean],
     ['split', wish(`(?:split|break|cut|divide|separate)(?: ${IT})?(?: up)? (?:in|into|to) (?:(?:short|shorter|simple|small|smaller|several|more|single|separate|two|three|four)(?:,? (?:short|simple|separate))? )?sentences|turn(?: ${IT})? (?:in|into|to) (?:short|shorter|simple|simpler|small|smaller|several|more)(?:,? (?:short|simple|separate))? sentences|(?:use|write|make)(?: ${IT})?(?: (?:with|in))? (?:short|shorter|simple|simpler) sentences|(?:with )?shorter sentences`), shorts],
-    ['tense', wish(`${PUT}(?: ${IT})?(?: from (?:the )?(?:present|past|future)(?: tense)?)?(?: ${TO})?(?: the)? (?:simple )?(?:past|present|future)(?: (?:perfect|simple|continuous|progressive))?(?: tense| form)?|(?:use|${TO}) (?:the )?(?:simple )?(?:past|present|future)(?: (?:perfect|simple|continuous|progressive))?(?: tense| form)?|change the tense (?:of ${IT} )?to (?:the )?(?:past|present|future)(?: (?:perfect|simple|continuous|progressive))?`), (x, ins) => { const m = /\b(past|present|future)(?: (perfect|continuous|progressive))?(?=(?: tense| form)?\W*(?:please|now|too)?\W*$)/i.exec(ins); const t = m[1].toLowerCase(), k = (m[2] || '').toLowerCase(); return tense(x.text, k === 'perfect' ? (t === 'past' ? 'pluperfect' : t === 'present' ? 'perfect' : 'future') : k ? (t === 'past' ? 'pastcontinuous' : t === 'present' ? 'continuous' : 'future') : t); }],
+    ['tense', wish(`${PUT}(?: ${IT})?(?: from (?:the )?(?:present|past|future)(?: tense)?)?(?: ${TO})?(?: the)? (?:simple )?(?:past|present|future)(?: (?:perfect|simple|continuous|progressive))?(?: tense| form)?|(?:use|${TO}) (?:the )?(?:simple )?(?:past|present|future)(?: (?:perfect|simple|continuous|progressive))?(?: tense| form)?|change the tense (?:of ${IT} )?to (?:the )?(?:past|present|future)(?: (?:perfect|simple|continuous|progressive))?`), (x, ins) => { const m = /\b(past|present|future)(?: (perfect|continuous|progressive))?(?=(?: tense| form)?\W*(?:please|now|too)?\W*$)/i.exec(ins); const t = m[1].toLowerCase(), k = (m[2] || '').toLowerCase(); return tense(x.text, k === 'perfect' ? (t === 'past' ? 'pluperfect' : t === 'present' ? 'perfect' : 'future') : k ? (t === 'past' ? 'pastcontinuous' : t === 'present' ? 'continuous' : 'future') : t, x.m); }],
     ['question', wish(`${PUT}(?: ${IT})?(?: ${TO})? an? (?:yes[- /](?:or )?no |simple |polite |real )?question(?: (?:out )?(?:of|from) ${IT})?|(?:as|form) a question`), x => eachOf(x.text, asQuestion, F.sentencesOf(x.text).length > 1 ? '' : 'I am not sure about the verb in this sentence, so I cannot turn it around. It works for sentences such as "The meeting starts at 9 am."')],
     ['negative', wish(`${PUT}(?: ${IT})?(?: ${TO})?(?: the| a)? negat(?:ive|ion)(?: form| sentence)?|negate(?: ${IT})?|(?:in|into) the negative(?: form)?`), x => (F.sentencesOf(x.text).every(s => /\b(?:not|never|nobody|nothing|cannot)\b|n['’]t\b/i.test(s)) ? `It is negative already: ${dot(x.text)}` : eachOf(x.text, s => asNegative(s) || (/\b(?:not|never|cannot)\b/i.test(s) ? s : ''), ''))],
     ['positive', wish(`${PUT}(?: ${IT})?(?: ${TO})?(?: the| a)? (?:affirmative|positive (?:form|sentence))(?: form| sentence)?`), x => eachOf(x.text, asPositive, `It has no "not" in it, so it is positive already: ${dot(x.text)}`)],
@@ -353,5 +427,5 @@
   };
   F.wordingWish = ins => { const u = String(ins || '').trim().replace(/[\s:]+$/, ''); return u.length < 141 && (VERSIONS.test(u) || FOR.test(u) || WISHES.some(([, re]) => re.test(u))); };
   F.wording = raw => { for (const [ins, t] of halves(raw)) { if (!F.wordingWish(ins)) continue; const a = work(ins, t); if (a) return a; } return ''; };
-  F.wordingKit = { verbs: V, tense, asQuestion, asNegative, asPositive, opposite, inOne, finite, words, split, personOf, baseOf, low, forThem, short, work, halves, wish, IT, wordKinds, same };
+  F.wordingKit = { verbs: V, tense, asQuestion, asNegative, asPositive, opposite, inOne, fewWords, partsOf, finite, words, split, personOf, baseOf, low, forThem, short, work, halves, wish, IT, wordKinds, same };
 })();
