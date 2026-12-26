@@ -37,7 +37,7 @@
   /* ---------- days, hours and places ---------- */
   const MONTH = '(?:January|February|March|April|May|June|July|August|September|October|November|December)', WEEKDAY = '(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)';
   const DATE = `(?:(?:[Nn]ext |[Tt]his )?${WEEKDAY}(?:,? (?:the )?\\d{1,2}(?:st|nd|rd|th)? (?:of )?${MONTH}|,? ${MONTH} \\d{1,2})?(?:,? \\d{4})?|\\d{1,2}(?:st|nd|rd|th)? (?:of )?${MONTH}(?: \\d{4})?|${MONTH} \\d{1,2}(?:, \\d{4})?|[Tt]omorrow|[Tt]onight|[Tt]oday)`, DAY = new RegExp(`\\b(${DATE})\\b`);
-  const CLOCK = "\\d{1,2}(?::\\d\\d)?(?: ?(?:am|pm|o'clock))?", HOUR = new RegExp(`\\b(?:at|from) (${CLOCK}(?: (?:to|until|till) ${CLOCK})?)(?![\\d.])`, 'i');
+  const CLOCK = "\\d{1,2}(?::\\d\\d)?(?: ?(?:am|pm|o'clock))?", HOUR = new RegExp(`\\b(?:at|from) (${CLOCK}(?: (?:to|until|till) ${CLOCK})?)(?![\\d]|\\.\\d)`, 'i');
   const label = (t, name) => (new RegExp(`^[ \\t]*(?:[-*•][ \\t]+)?\\**${name}:\\**[ \\t]*(.+)$`, 'im').exec(t) || [])[1] || '';
   const onDay = day => (!day ? '' : /^(?:next|this|tomorrow|tonight|today)\b/i.test(day) ? low(day) : `on ${day}`);
   const inPlace = p => (!p ? '' : /^online$/i.test(p) ? 'online' : `${/^\[|^(?:the|our|my|room|building|hall)\b/i.test(p) || !/\d$/.test(p) ? 'in' : 'at'} ${/^(?:The|Our|My)\b/.test(p) ? low(p) : p}`);
@@ -47,20 +47,34 @@
   const EVENT = /^((?:(?:an?|the|our|my|this) )?[^,.!?;:]+?)(?= (?:on|at|in|this|next|tomorrow|today|tonight|from|where|which|that|and|by|before|after|because|when)\b|[,.!?;:]|$)/i;
   const ANSWER = /\b(?:let (\p{L}+) know|(?:tell|write to|call) (\p{L}+)|answer|reply|respond|register|sign up)\b/iu;
   const SORT = [['food', /\b(?:lunch|dinner|breakfast|barbecue|picnic|brunch|pizza|coffee)\b/i], ['party', /\b(?:party|celebration|birthday|wedding|anniversary|festival)\b/i], ['work', /\b(?:workshop|training|meeting|webinar|seminar|course|talk|demo|conference|session|call|kick-?off)\b/i]];
+  // "We are having a barbecue on Saturday. Can you come?": an invitation without this word
+  const COMES = /\b(?:if|whether) you(?:['’]re| are| can(?:not|['’]t)?| could| will| would like to| want to)? (?:com(?:e|ing)|join(?:ing)?|attend(?:ing)?|(?:be )?there|make it)\b|\b(?:can|could|will|would|do) you (?:all )?(?:like to |want to |be able to )?(?:come|join|attend|make it|be there)\b(?! (?:and|to) \w+ (?:it|at|the|this|with)\b)|\b(?:everybody|everyone|you|all)(?:['’]re| is| are)(?: all)? welcome\b|\bhope (?:to see you|you can (?:come|join|make it))\b/i;
+  const HOST = "(?:we|I)(?:['’](?:re|m|ll)| are| am| will| would like to| want to)?(?: going to| planning to)?", HOSTS = new RegExp(`^(?:[^,.:;]{0,40},? )?${HOST} (?:have|having|organi[sz]e|organi[sz]ing|host|hosting|hold|holding|plan|planning|give|giving|throw|throwing|meet for|meeting for)\\s+(.+)$`, 'i');
+  const PARTY = new RegExp(`^(?:[^,.:;]{0,40},? )?${HOST} celebrat(?:e|ing)\\s+(.+)$`, 'i'), THERE = /^(?:[^,.:;]{0,40},? )?there (?:is|will be)\s+(.+)$/i, TAKES = /^((?:our|the|my) [^,.:;]{3,50}?) (?:is|will be|takes place|will take place|starts|begins) (?=(?:on|at|in|next|this|tomorrow)\b)/i;
+  const party = x => (/ with /i.test(x) ? x.replace(/^(.+?)( with .+)$/i, (y, a, b) => party(a) + b) : /\bwedding$/i.test(x) ? x : /\b(?:birthday|anniversary|retirement|graduation)$/i.test(x) ? `${x} party` : /^(?:Christmas|Diwali|New Year|Easter|Eid|Halloween|carnival)\b/i.test(x) ? `a ${x} party` : `the celebration of ${x}`);
+  // the event in the words of the text and as a name: "my birthday" and "my birthday party"
+  const eventIn = (l, body) => {
+    const cut = t => (EVENT.exec(t) || [])[1] || '', direct = l.find(s => INVITES.test(s)); if (direct) { const at = cut(INVITES.exec(direct)[1]).trim(); return at && { first: direct, at, what: at }; } if (!COMES.test(body)) return null;
+    for (const s of l) {
+      const p = PARTY.exec(s), h = p || HOSTS.exec(s) || THERE.exec(s) || TAKES.exec(s), at = h && cut(h[1]).trim(); if (at && (p || SORT.some(([, re]) => re.test(at)))) return { first: s, at, what: p ? party(at) : low(at) };
+    }
+    return null;
+  };
   const NAMED = /^(?!(?:All|Everybody|Everyone|Team|Colleagues|Friends|Sir|Madam)\b)(?:(?:Mr|Mrs|Ms|Dr|Prof)\.? )?\p{Lu}\p{Ll}+/u;
   const readInvitation = t => {
     const x = F.textRead(t, ''), body = x.m ? x.m.body : t, l = body.split(/\n+/).filter(y => !/^[ \t]*(?:[-*•][ \t]+)?\**(?:When|Where)\b[^:\n]*:/i.test(y)).flatMap(y => F.sentencesOf(y));
-    const first = l.find(s => INVITES.test(s)), m = first && EVENT.exec(INVITES.exec(first)[1]); if (!m || count(m[1]) > 9) return null;
-    const what = m[1].trim(), name = what.replace(/^(?:an?|the|our|my|this)\s+/i, ''), rest = first.slice(first.indexOf(what) + what.length);
+    const event = eventIn(l, body); if (!event || count(event.at) > 9) return null;
+    const { first, what } = event, name = what.replace(/^(?:an?|the|our|my|this)\s+/i, ''), rest = first.slice(first.indexOf(event.at) + event.at.length);
     const line = label(t, 'When'), day = (DAY.exec(line || rest) || DAY.exec(body.replace(/\bby [^.\n]+/g, '')) || [])[1] || '', at = line ? bare(line.replace(day, '').replace(/^[\s,]+/, '')) : (HOUR.exec(body) || [])[1] || ''; if (!day) return null;
-    const place = bare(label(t, 'Where')) || (/\bonline\b/i.exec(rest) || [])[0] || ((/\b(?:in|at) ((?:the |our |my )?[\p{L}\d][^,.;!?\n]*)/u.exec(rest.replace(DAY, ' ').replace(HOUR, ' ')) || [])[1] || '').trim();
+    const place = bare(label(t, 'Where')) || (/\bonline\b/i.exec(rest) || [])[0] || ((/\b(?:in|at) ((?:the |our |my )?[\p{L}\d][^,.;!?\n]*)/u.exec(rest.replace(DAY, ' ').replace(HOUR, ' ')) || [])[1] || '').trim().replace(/\s+(?:on|at|from|by)$/i, '');
     const ask = l.find(s => s !== first && ANSWER.test(s)) || '', who = ANSWER.exec(ask) || [], until = (new RegExp(`\\b(?:by|until|before) (\\[[^\\]]+\\]|${DATE}\\b)`).exec(ask) || [])[1] || '';
     const also = ((/\b(?:if|whether) you (?:are coming|can come|will come|will attend|can attend|come)( and .+)$/i.exec(bare(ask)) || [])[1] || '').replace(/^ and if\b/, ' and whether'), f = x.m ? F.formKit.frame(x) : { hi: 'Hi everybody,', bye: 'Best regards,\n[Your name]' };
-    const d = { a: what, the: `the ${name}`, name: cap(name), day, hour: at, place, until, me: who[1] || who[2] || 'me', also, hi: f.hi || 'Hi everybody,', bye: f.bye, from: f.bye.split('\n').pop(), subject: x.m && x.m.subject, body: x.m && x.m.body, framed: !!x.m, listed: !!line, one: x.m && NAMED.test(x.m.to) };
+    const d = { a: what, the: `the ${name}`, name: cap(name), day, hour: at, place, until, me: who[1] || who[2] || 'me', also, hi: f.hi || 'Hi everybody,', bye: f.bye, from: f.bye.split('\n').pop(), subject: x.m && x.m.subject, body: x.m && x.m.body, framed: !!x.m, listed: !!line, one: x.m && NAMED.test(x.m.to) }, to = bare(d.hi.replace(/^(?:dear|hi|hello|hey|good \w+)\s*/i, ''));
+    d.guests = /^team$/i.test(to) ? 'the whole team' : /^(?:dear )?colleagues$/i.test(to) ? 'all colleagues' : /^(?:|all|everyone|folks|guys|there)$/i.test(to) ? 'everybody' : to;
     d.on = onDay(day); d.at = at ? `${/^(?:from|\[)/.test(at) || !/ (?:to|until|till) /.test(at) ? 'at' : 'from'} ${at}` : ''; d.in = inPlace(place); d.all = words(d.on, d.at, d.in); d.we = /\b(?:we|our|us)\b/i.test(`${first} ${ask}`);
     d.too = also.replace(/^ and /, ', also '); d.sign = (/\b(register|sign up)\b/i.exec(ask) || [''])[0].toLowerCase(); d.spot = /^(?:the|our|my)\b/i.test(place) ? d.in : place;
     // "our summer party is on Friday", but "there is a team lunch on Friday"
-    d.own = !/^an?\b/i.test(what); d.is = d.own ? `${cap(what)} is ${d.on}` : `There is ${what} ${d.on}`; d.to = d.own ? d.the : what; d.sort = (SORT.find(([, re]) => re.test(name)) || ['other'])[0]; d.more = l.filter(s => s !== first && s !== ask && !/^(?:many )?thanks?\b|\blook forward\b|\bif you have (?:any )?questions\b/i.test(s)); return d;
+    d.own = !/^an?\b/i.test(what); d.is = d.own ? `${cap(what)} is ${d.on}` : `There is ${what} ${d.on}`; d.to = d.own ? d.the : what; d.sort = (SORT.find(([, re]) => re.test(name)) || ['other'])[0]; d.more = l.filter(s => s !== first && s !== ask && !(COMES.test(s) && count(s) < 9) && !/^(?:many )?thanks?\b|\blook forward\b|\bif you have (?:any )?questions\b/i.test(s)); return d;
   };
   const lines = d => (d.listed ? `- **When:** ${cap(d.day)}${d.hour ? `, ${d.hour}` : ''}${d.place ? `\n- **Where:** ${cap(d.place)}` : ''}` : ''), ifNot = d => (d.listed ? '' : ` ${d.all}`), by = d => (d.until ? ` by ${d.until}` : '');
   const tell = (d, how = '') => (d.sign ? `${d.sign}${by(d)}` : `tell ${d.me}${by(d)}${how ? ` ${how}` : ''}`);
@@ -118,7 +132,7 @@
     'for:new': d => join('Hi [name],', `${cap(d.on)} we have ${d.a}${d.at || d.in ? `: it ${/^from/.test(d.at) || !d.at ? 'is' : 'starts'} ${words(d.at, d.in)}` : ''}. It is a good chance to get to know the team.`, `Do you want to come? Please ${tell(d)}.${d.place && !/online/i.test(d.place) ? ' If you do not know the way, we can go together.' : ''}`, d.bye),
     'for:team chat': d => `${d.one ? d.hi.replace(/^dear\b/i, 'Hi') : 'Hi team,'} ${low(has(d))} ${d.all}. Can you come? Please ${tell(d)}${d.too}. Thanks!`,
     points: d => [['What', low(d.name)], ['When', `${d.day}${d.hour ? `, ${d.hour}` : ''}`], ['Where', d.spot], ['Answer', d.until && `by ${d.until}`]].filter(r => r[1]).map(([a, b]) => `- **${a}:** ${b}`).concat(d.more.map(s => `- ${bare(s)}`)).join('\n'),
-    table: d => ['| What | Details |', '|---|---|', ...[['Event', d.name], ['When', `${d.day}${d.hour ? `, ${d.hour}` : ''}`], ['Where', cap(d.place)], ['Who is invited', bare(d.hi.replace(/^(?:dear|hi|hello|hey|good \w+)\s*/i, '')) || 'everybody'], ['Answer', d.until && `by ${d.until}${d.sign ? '' : `, to ${writer(d)}`}`]].filter(r => r[1]).map(r => `| ${r[0]} | ${r[1]} |`)].join('\n'),
+    table: d => ['| What | Details |', '|---|---|', ...[['Event', d.name], ['When', `${d.day}${d.hour ? `, ${d.hour}` : ''}`], ['Where', cap(d.place)], ['Who is invited', d.guests], ['Answer', d.until && `by ${d.until}${d.sign ? '' : `, to ${writer(d)}`}`]].filter(r => r[1]).map(r => `| ${r[0]} | ${r[1]} |`)].join('\n'),
     steps: d => numbered([`Look into your calendar: are you free ${words(d.on, d.at)}?`, `${telling(d)}.`, `${/online/i.test(d.place) ? 'Join' : 'Come to'} ${d.the} ${d.in || d.on}.`]),
     letter: d => F.formKit.make('Turn this text into a letter', bodyOf(INVITED.formal(Object.assign(asMail(d), { listed: false })), `Invitation to ${d.a}`)),
     mail: (d, c) => (d.subject && !c.st.form ? `It is an e-mail already, with a subject line, a greeting and your name. You can copy it as it is${/\[/.test(c.st.body) ? ' when the places in brackets are filled' : ''}.` : `**Subject:** Invitation: ${title(d)}\n\n${d.body && !d.listed ? join(d.hi, cap(d.body), d.bye) : INVITED.other(Object.assign(asMail(d), { subject: '' }))}`),
@@ -152,11 +166,107 @@
   // one sentence of the text in other words, everything else stays
   const swapped = (st, re, s) => { const old = st.body.split(/\n+/).flatMap(l => F.sentencesOf(l)).map(y => y.replace(/^(?:dear|hi|hello|hey)\b[^,\n]{0,40},\s*/i, '')).find(y => re.test(y) && st.body.includes(y)); return old ? st.head + st.body.replace(old, () => s) : ''; };
 
+  /* ---------- a request ---------- */
+  // "Could you please tell me when the report will be finished? We had agreed on it for last week.": first the question or the wish, then the reason
+  const ASKING = /^(?:(?:hi|hello|hey|sorry|excuse me)\b[^,.]{0,25}, )?(?:(?:could|can|would|will) you (?:please |kindly |perhaps |maybe )?|please (?:could|can) you |(?:please|kindly) |I (?:would|['’]d) like (?=to (?:know|ask)\b)|I want(?:ed)? (?=to (?:know|ask)\b))/i;
+  const ASKWORD = '(?:when|whether|if|where|why|how|who|what|which|until when|by when)', KNOWS = new RegExp(`^(?:(?:please )?(?:tell|let) (?:me|us)(?: know)?|to (?:know|ask)|explain(?: to (?:me|us))?|check|find out)(?: again| quickly| briefly)?,? (${ASKWORD}\\b.+)$`, 'i');
+  const OPENQUESTION = /^(?:when|where|why|who|how|what|which|until when|by when|is|are|was|were|has|have|did|does|do)\b.*\?$/i, THANKS = /^(?:many )?thanks?\b|\bthank you\b|\blook(?:ing)? forward\b|\bin advance\b/i;
+  const OBJECT = /^\p{Ll}+ (?:(?:me|us|him|her|them|\p{Lu}\p{Ll}+) )?((?:the|your|our|an?|my|this|that|these|those|all|some|more|two|three) (?:[\p{L}\d'’-]+ ){0,4}?[\p{L}\d'’-]+(?: (?:of|from|about) (?:the |your |our |my )?[\p{L}\d'’-]+(?: (?!(?:to|by|before|until|on|at|for|with|today|tomorrow|this|next|again|as|because|so|and|that|which|in|via|when|if)\b)[\p{L}\d'’-]+)?)?)(?= (?:to|by|before|until|on|at|for|from|with|about|today|tomorrow|this|next|again|as|because|so|and|that|which|in|via|when|if)\b|[,.?!]|$)/u;
+  const LATE = [[/^(.+?) (?:will be|is|are) (finished|ready|done|delivered|available|published|sent|repaired|complete[d]?|fixed|online|open|approved)\b/i, (m, many) => `${m[1]} ${many ? 'are' : 'is'} not ${m[2].toLowerCase()} yet`], [/^(.+?) will (arrive|come|start|begin|open)\b/i, (m, many) => `${m[1]} ${many ? 'have' : 'has'} not ${{ arrive: 'arrived', come: 'come', start: 'started', begin: 'begun', open: 'opened' }[m[2].toLowerCase()]} yet`]];
+  const readRequest = t => {
+    const x = F.textRead(t, ''), body = (x.m ? x.m.body : t).replace(/\s*\n+\s*/g, ' ').trim(), S = F.sentencesOf(body), first = cap(S[0] || ''); if (S.length < 2 || S.length > 8 || /```|\n[ \t]*(?:[-*•]|\d+[.)])[ \t]/.test(t)) return null;
+    const open = OPENQUESTION.test(first), asks = !open && ASKING.exec(first); if (!open && (!asks || count(first) < 4)) return null;
+    const what = bare(asks ? first.slice(asks[0].length) : '').replace(/\s*\bplease\b/i, ''), known = asks && KNOWS.exec(what), clause = known ? known[1] : '', direct = open ? first : known ? F.direct(`Please tell me ${clause}`) || '' : `Can you ${what}?`; if (!direct || (known && direct === first)) return null;
+    const p = clause && W.subjectOf(clause.replace(new RegExp(`^${ASKWORD} `, 'i'), '')), who = p && !/^(?:I|you|we|he|she|it|they|there|this|that|somebody|anybody|nobody)$/i.test(p.who) ? p.who : '', object = (!clause && !open && (OBJECT.exec(what) || [])[1]) || '', topic = who || object ? null : F.formKit.topicOf(x);
+    const thing = low(who || object || (topic ? topic.the : '')).replace(/^(?:your|my|our) /, 'the '), f = x.m ? F.formKit.frame(x) : { hi: '', bye: '' }, why = S.slice(1).filter(s => !THANKS.test(s) && !/\?$/.test(s)); if (!why.length) return null;
+    const d = { framed: !!x.m, hi: f.hi, bye: f.bye, from: x.m && x.m.from, subject: x.m && x.m.subject, ask: first, know: !!(open || known), clause, direct, what: open ? '' : known ? `tell me ${clause}` : what, thing, name: thing.replace(/^(?:the|an?|this|that|these|those|all|some) /, ''), why, more: S.slice(1).filter(s => /\?$/.test(s)) };
+    d.raw = who || object; d.many = !!thing && W.personOf(thing) === 'pl'; d.day = new RegExp(`\\b(?:by|until|before) (?:the end of )?(?:${DATE}|noon|this|next)\\b|\\b(?:asap|as soon as possible|today|tomorrow)\\b`, 'i').test(body);
+    d.when = /^(?:when|by when|until when|how long)\b/i.test(clause || first); d.helps = d.when ? 'a rough date' : /^(?:send|share|give|show|write|prepare|create|finish|draft)\b/.test(what) ? 'a first version' : ''; d.about = !thing ? headlineOf(d) : d.know ? `Question about ${thing}` : `Request: ${d.name}`; d.who = d.from ? W.short(d.from) : 'the writer';
+    const late = LATE.map(([re, say]) => { const m = re.exec(clause.replace(/^(?:when|whether|if|by when|until when) /i, '')); return m && say(m, d.many); }).find(Boolean); d.news = late ? dot(cap(late.replace(/^(?:your|my) /i, 'the '))) : '';
+    d.asked = d.clause || (open ? W.asClause && W.asClause(first) : '') || ''; return d;
+  };
+  const headlineOf = d => cap(bare(F.headline(d.direct, 8)));
+  const reasons = d => (d.why.length < 3 && count(d.why.join(' ')) < 32 ? `${cap(d.why.map(s => clauseOf(s)).join(', and '))}.` : d.why.map(s => dot(bare(s))).join(' ')), clauseOf = s => low(bare(s));
+  // "We had agreed on it": before the thing has its name nobody knows what "it" is
+  const named = d => d.why.map((s, i) => (i || !d.thing || s.toLowerCase().includes(d.name) ? s : s.replace(d.many ? /\bthem\b/ : /\bit\b/, d.thing)));
+  const say = (d, ...text) => mail(d, d.subject || d.about, words(...text)), outside = (d, s) => bare(F.mailTold(s, d.from || 'the writer')), mine1 = (d, s) => s.replace(/\bme\b/g, d.who).replace(/\bus\b/g, 'them').replace(/\bmy\b/g, `${d.who}'s`).replace(/\bour\b/g, 'their').replace(/\byour\b/g, 'the').replace(/\bI\b(?= can\b)/g, d.who);
+  // the request behind its reason: the thing has its name already, so "it" is enough
+  const later = d => {
+    const q = /\?$/.test(d.ask) ? d.ask : d.what ? `Could you please ${d.what}?` : d.ask; if (!d.raw || !named(d).some((s, i) => s !== d.why[i])) return q; const it = d.many ? 'them' : 'it', at = q.indexOf(d.raw); if (at < 0) return q;
+    if (d.know) return `${q.slice(0, at)}${d.many ? 'they' : 'it'}${q.slice(at + d.raw.length)}`; const m = /^(.*\b\p{Ll}+ )(me|us) $/u.exec(q.slice(0, at)); return `${m ? `${m[1]}${it} to ${m[2]}` : `${q.slice(0, at)}${it}`}${q.slice(at + d.raw.length)}`;
+  };
+  const thanked = d => (/^(?:many )?thank/i.test(d.bye) ? '' : 'Thank you for your help.');
+  const REQUESTED = {
+    short: d => say(d, d.ask, d.why[0]),
+    brief: d => say(d, d.direct, d.why[0]),
+    tiny: d => say(d, d.direct),
+    formal: d => say(d, d.what ? `I would be grateful if you could ${d.what}.` : d.ask, reasons(d), 'Thank you for your support.'),
+    polite: d => say(d, d.what ? `Would it be possible for you to ${d.what}?` : d.ask, reasons(d), 'I would really appreciate your help.'),
+    friendly: d => say(Object.assign({}, d, { hi: d.hi.replace(/^dear\b/i, 'Hi') }), d.framed ? '' : 'Hi!', d.what ? `Can you ${d.what}?` : d.ask, reasons(d), 'Thanks a lot for your help!'),
+    direct: d => say(d, d.know ? d.direct : `Please ${d.what}.`, reasons(d), d.day ? '' : 'Please answer by [date].'),
+    other: d => say(d, d.know && d.clause ? `I would like to know ${d.clause}.` : d.what ? `I have a request: please ${d.what}.` : d.ask, F.rephrase(d.why.join(' ')), 'I would be happy about a short answer.')
+  };
+  const deadlined = d => (d.know ? (d.what ? `Could you please tell me by [date] ${d.clause}?` : `${bare(d.direct)}? Please answer by [date].`) : `Could you please ${d.what.replace(/\s+(?:soon|as soon as possible|asap)$/i, '')} by [date]?`);
+  const wishes = d => [!d.day && '**Name a day for the answer.** Without a day a request is easily forgotten.', d.why.length < 2 && '**Say what depends on it,** for example a meeting, a customer or the next step in a project.', d.helps && `**Say what helps already,** for example ${d.helps}.`, d.name && `**Say exactly which ${d.name.split(/ (?:of|from|about) /)[0]} you mean,** for example with a number, a date or a link.`, '**Say whom to call** when something is unclear.'].filter(Boolean).slice(0, 3);
+  const open1 = d => [!d.day && '**Until when** is the answer needed? The text names no day.', d.why.length < 2 && '**What depends on it?** One example would help: a meeting, a customer, the next step.', d.helps && `**What helps already?** For example ${d.helps}.`, d.name && `**Which ${d.name.split(/ (?:of|from|about) /)[0]}** exactly? A number, a date or a link saves a question back.`, '**Whom can the reader call** when something is unclear?'].filter(Boolean).slice(0, 3);
+  const request = table({
+    one: d => (d.why.length === 1 || count(d.why[0]) < 16 ? `${bare(d.ask)}, as ${clauseOf(d.why[0])}${/\?$/.test(d.ask) ? '?' : '.'}` : ''),
+    words: (d, c) => (c.n < count(c.st.full) ? fitting([say(d, d.ask, d.why.join(' ')), REQUESTED.short(d), REQUESTED.brief(d), `${d.direct} ${d.why[0]}`, d.ask, d.direct, `${d.about}.`, `${cap(d.name)}?`], c.n) : ''),
+    'shorter half': (d, c) => below(c.st, [/\b(?:even|much|far|half|lot)\b/i.test(c.ins) ? REQUESTED.brief(d) : REQUESTED.short(d), REQUESTED.brief(d), REQUESTED.tiny(d)]),
+    sum: d => `${d.from || 'The writer'} ${d.know ? `wants to know ${d.asked || `the answer to this question: "${d.direct}"`}` : `asks the reader to ${mine1(d, d.what)}`}. The reason: ${d.why.map(s => low(outside(d, s))).join(', and ')}.`,
+    longer: d => join(mail(d, d.subject || d.about, `${d.ask} ${d.why.join(' ')}`, '[One or two sentences with the details: who waits for it, and what cannot go on without it]', `${d.day ? '' : d.know ? `It would help me to get an answer by [date]${d.helps ? `, even if it is only ${d.helps}` : ''}. ` : `It would help me a lot if this worked by [date]${d.helps ? `, even if it is only ${d.helps}` : ''}. `}If something is unclear, please call me at [phone number].`, thanked(d)), 'The places in brackets are empty on purpose: only you know these facts. Take out what you do not need.'),
+    'other another': (d, c) => fresh(c.st, [REQUESTED.other(d), REQUESTED.brief(d), REQUESTED.formal(d), REQUESTED.friendly(d)]),
+    versions: (d, c) => versions([['short', REQUESTED.brief(d)], ['more formal', REQUESTED.formal(d)], ['friendlier', REQUESTED.friendly(d)], ['more direct', REQUESTED.direct(d)], ['in other words', REQUESTED.other(d)]], c.n),
+    'tense:past': d => `A request asks for something now, so it has no past tense. What works is a report about it:\n\n> ${d.from || 'Somebody'} asked ${d.asked ? bare(inPast(dot(d.asked.replace(/\b(I|we)\b/g, 'they')))).replace(/\bwas (?=finished|ready|done|delivered|sent|repaired|completed?|fixed)/, 'would be ').replace(/^\p{Lu}/u, y => y.toLowerCase()) : d.what ? `for help: "${dot(d.direct).replace(/\?\.$/, '?')}"` : `"${d.direct}"`}${d.asked ? '.' : ''}`,
+    'tense:future': () => 'A request looks into the future already: it asks for something that shall happen, so there is nothing to change.',
+    'formal calm': d => REQUESTED.formal(d),
+    polite: d => REQUESTED.polite(d),
+    friendly: d => REQUESTED.friendly(d),
+    direct: d => REQUESTED.direct(d),
+    convince: d => join(say(d, d.ask, reasons(d), `Without ${d.know ? 'an answer' : 'it'} [what cannot go on, for example "the customer gets no offer"].`), 'A request convinces when the reader sees what depends on it. The place in brackets is empty on purpose: only you know it.'),
+    'for:boss': d => join(`Hello ${d.framed && /^(?:hi|hello|dear) /i.test(d.hi) && !/\b(?:all|team|everybody|colleagues)\b/i.test(d.hi) ? '[name of your boss]' : '[name]'},`, d.news ? words(d.news, d.why) : `I have asked [name] ${d.know ? d.asked || `this: "${d.direct}"` : `to ${d.what}`}. ${d.why.join(' ')}`, d.news ? `I have asked [name] ${d.asked}, and I will tell you as soon as I have an answer.` : 'I will tell you as soon as I have an answer.', `Best regards,\n${d.from || '[Your name]'}`),
+    'for:customer': d => join('Dear [name of the customer],', `${d.ask} ${reasons(d)}`, 'Thank you for your help.', `Kind regards,\n${d.from || '[Your name]'}\n[Your company]`),
+    'for:child': d => `Somebody ${d.know ? `has a question: "${d.direct}"` : `needs help and asks: "${d.direct}"`} The answer is important for them, because they cannot go on with their work without it.\n\nIt is like asking ${d.know ? 'at home: "When will dinner be ready?" You ask because you are hungry' : 'a friend: "Can you lend me your pencil?" You ask because you want to finish your picture'}, not because you are angry. And a friendly question with "please" gets a friendly answer more often.`,
+    'for:easy': d => `${request.get('sum')(d)}`,
+    'for:new': d => `${request.get('sum')(d)}\n\nWhat a new colleague needs to know, too:\n\n- **Who can answer it:** [name and team]\n- **Who waits for it:** ${d.from || '[name]'}\n- **What it is needed for:** [one sentence]`,
+    'for:team': d => `Hi everybody, ${d.know ? (d.asked ? `does anybody know ${d.asked}?` : low(d.direct)) : `can one of you ${d.what}?`} ${reasons(d)} Thanks!`,
+    chat: d => `Hi ${d.framed && /^(?:hi|hello|dear) (.+?),?$/i.test(d.hi) ? d.hi.replace(/^(?:hi|hello|dear) (.+?),?$/i, '$1') : '[name]'}, ${low(d.direct)} ${reasons(d)} Thanks!`,
+    sms: d => `Hi, ${low(d.direct)} ${d.why[0]} Thanks${d.from ? `, ${W.short(d.from)}` : ''}`,
+    table: d => ['| What | Details |', '|---|---|', `| ${d.know ? 'Question' : 'Request'} | ${d.direct} |`, `| Why | ${d.why.join(' ')} |`, `| Answer | [from whom, and by when] |`].join('\n'),
+    steps: d => `The text asks for one thing. What has to happen now:\n\n${numbered(d.know ? [d.asked ? `Find out ${d.asked.replace(/\b(?:I|we)\b/g, 'the writer')}` : `Find the answer to this question: "${d.direct}"`, `Tell ${d.who}, best today`, 'If there is no answer yet, say when there will be one'] : [cap(mine1(d, d.what)), `Tell ${d.who} that it is done`, 'If it is not possible, say so today, and say what is possible instead'])}`,
+    mail: (d, c) => (d.subject ? '' : d.framed ? F.formKit.make('As an e-mail', c.st.full, { title: d.about }) : `**Subject:** ${d.about}\n\nHello [name],\n\n${d.ask} ${d.why.join(' ')}\n\nThank you for your help.\n\nBest regards,\n[Your name]`),
+    'letter poem': (d, c) => F.formKit.make(c.ins, c.st.full, c.w.name === 'letter' ? { title: d.subject || d.about } : { topic: d.thing }),
+    dialog: d => `**A:** ${d.direct}\n\n**B:** Is it urgent?\n\n**A:** Yes. ${named(d)[0]}\n\n${d.why[1] ? `**B:** I see. Is that a problem for you?\n\n**A:** ${d.why[1]}\n\n` : ''}**B:** ${d.know ? 'I will find out today and tell you.' : 'All right, I will take care of it today.'}`,
+    tweet: d => `A request to one person does not belong on a public page. What works there is something general, for example:\n\n> Asking once is friendly, asking twice is patience, asking three times is project management. #Work\n\nFor ${d.who === 'the writer' ? 'the person' : 'the reader'} who can answer it, "As a Teams message" fits better.`,
+    question: d => (d.know ? `${d.direct}${d.news ? ` And why ${d.many ? 'are they' : 'is it'} ${bare(d.news).replace(/^.*? (?:is|are|has|have) (not .+)$/, '$1').replace(/ yet$/, '')} yet?`.replace(/ is it not arrived| are they not arrived/, ' has it not arrived') : ''}` : d.direct),
+    title: (d, c) => several(uniq([d.about, bare(d.direct) + '?', d.thing ? `${cap(d.thing)}: please answer by [date]` : 'Please answer by [date]', 'A short question', 'Your help is needed']))(c),
+    conclusion: d => say(d, d.ask, d.why.join(' '), 'I look forward to your answer.'),
+    'missing q:gaps': d => `The text leaves these questions open:\n\n${list(open1(d))}`,
+    'q:back': d => `**What works**\n\n- **The ${d.know ? 'question' : 'request'} comes first,** so the reader sees at once what to do.\n- **It gives a reason:** ${low(outside(d, d.why[0]))}.\n${/\bplease\b|\bcould you\b/i.test(d.ask) ? '- **It is polite.**\n' : ''}\n**What I would change**\n\n${numbered(wishes(d))}`,
+    spell: (d, c) => spelled(c.st, wishes(d)),
+    'q:who': d => `- **The reader** has to ${d.know ? `answer: "${d.direct}"` : mine1(d, d.what)}\n- **${cap(d.who)}** waits for ${d.know ? 'the answer' : 'it'}`,
+    'key q:key': d => `The most important point is the ${d.know ? 'question' : 'request'}: **${d.direct}** The rest says why it is asked: ${d.why.map(s => low(outside(d, s))).join(', and ')}.`,
+    'q:todo': d => `If you got this text: ${d.know ? `find out ${d.asked ? d.asked.replace(/\b(?:I|we)\b/g, 'the writer') : `the answer to "${d.direct}"`}, and tell ${d.who}, best today` : `${mine1(d, d.what)}, and tell ${d.who} when it is done`}.\n\nIf it is your own text: wait for the answer, and ask again after [number] days.`,
+    'explain q:wants': d => `It is a request. ${request.get('sum')(d)}`,
+    improve: d => {
+      const did = [!d.day && '**A day for the answer:** without one a request is easily forgotten', d.why.length === 2 && reasons(d) !== d.why.join(' ') && '**One sentence for the reason** instead of two', d.framed && !d.subject && '**Subject line:** the reader sees at once what it is about'].filter(Boolean);
+      return did.length ? join(mail(Object.assign({}, d, { subject: d.subject || true }), d.subject || d.about, `${d.day ? d.ask : deadlined(d)} ${reasons(d)}`, thanked(d)), `**What I changed**\n${list(did)}`) : '';
+    },
+    reply: d => join(`Hello ${d.from ? W.short(d.from) : '[name]'},`, d.know ? (d.news ? `Thank you for your message. I am sorry that ${low(bare(d.news))}. ${d.many ? 'They' : 'It'} will be ${/arrive|come/.test(d.news) ? 'there' : /started|begun/.test(d.news) ? 'under way' : /opened/.test(d.news) ? 'open' : 'ready'} by [date].` : `Thank you for your question. [Your answer: ${d.asked || bare(d.direct)}]`) : `Thank you for your message. I will ${answered(d.what)} by [date].`, 'Best regards,\n[Your name]'),
+    story: d => {
+      const why = `${cap(outside(Object.assign({}, d, { from: 'Kim' }), named(d)[0]))}.`, end = 'The name and the ending are made up, the question comes from your text.';
+      if (d.when && d.thing) return join(`**Waiting for ${d.thing}**`, `It was the third time this week that Kim looked for ${d.thing}. Nothing. ${why}`, `Kim could have waited a little longer, or complained. Instead the message was short and friendly: "${d.direct}"`, 'The answer came after ten minutes: "Tomorrow at noon. Sorry, I should have told you earlier."', 'Sometimes one question is faster than a week of waiting.', end);
+      return join('**One short question**', `Kim had been thinking about it since the morning. ${why}`, `Kim could have guessed, or waited until somebody said something. Instead Kim wrote a short message: "${d.direct}"`, d.know ? 'The answer came after ten minutes, and it was better than every guess.' : 'The answer came after ten minutes: "Of course, I will do it right away."', '"That was easy," said Kim, and went to get a coffee. Sometimes one question is faster than a whole day of thinking.', end);
+    },
+    askfirst: (d, c) => (/\?$/.test(d.ask) ? `The text begins with a question already: "${d.ask}"` : say(d, d.direct, d.why.join(' '))),
+    asklast: d => say(d, named(d).join(' '), later(d))
+  });
+
   /* ---------- a complaint ---------- */
   const BUY = /\b(?:I|[Ww]e) (?:have |had |recently |just |also )*(ordered|bought|purchased|booked|rented|subscribed to|stayed (?:at|in))\s+([^.!?]+)/;
   const SHOP = /\b(?:technician|repair(?:ed)?|installed|ordered|bought|purchased|booked|rented|delivery|delivered|parcel|package|shipment|refund|money back|warranty|subscription|(?:your|the|my|our) (?:order|invoice|shop|store|hotel|website|customer service|hotline|company|restaurant|airline|service|product|booking))\b/i;
   const TROUBLE = /\b(?:broken|damaged|defective|faulty|wrong|incorrect|missing|dirty|rude|unfriendly|scratched|too (?:late|small|big|large|expensive|loud|cold|hot)|leak(?:s|ed|ing)|crash(?:es|ed)|disappoint(?:ed|ing|ment)|unacceptable|complain(?:t|ing)?|nobody|no one|never|not (?:yet )?(?:arrived|work(?:ing)?|delivered|come|received)|(?:do|does|did|has|have|had|is|was|were)(?:n['’]t| (?:still )?not)|charged (?:me|us)|instead of|cancel(?:led|ed)|still waiting|waiting for|should have|cannot|can['’]t|could not|couldn['’]t|always busy|too long|very (?:loud|slow|late|bad))\b/i;
-  const NOSHOP = /\b(?:apologi[sz]e|(?:we|I) (?:are|am) (?:very |really |so )?sorry|thank you for your (?:message|order|mail|e-mail|patience))\b/i, OTHERS = /\b(?:our|the|a) (?:supplier|customer|client|vendor)s?\b|\b(?:have|has) (?:never|not) (?:yet )?paid\b|\b(?:overdue|outstanding)\b/i, GROUP = /^(?:all|everybody|everyone|team|colleagues|folks|guys|both)$/i;
+  const NOSHOP = /\b(?:apologi[sz]e|(?:we|I) (?:are|am) (?:very |really |so )?sorry|thank you for your (?:message|order|mail|e-mail|patience))\b/i, OTHERS = /\b(?:our|the|a) (?:supplier|customer|client|vendor)s?\b(?! (?:service|support|care|hotline|centre|center)\b)|\b(?:have|has) (?:never|not) (?:yet )?paid\b|\b(?:overdue|outstanding)\b/i, GROUP = /^(?:all|everybody|everyone|team|colleagues|folks|guys|both)$/i;
   const WANTS = /\b(?:please|(?:could|can|would|will) you|(?:I|we) (?:want|need|expect|demand|would like|ask|request|insist)|(?:I|we)['’]d like|you (?:have to|must|should))\b/i;
   const FEELING = /\b(?:disappointed|angry|annoyed|unhappy|upset|dissatisfied|frustrated|unacceptable|not acceptable|not satisfied|bad service|never again)\b/i;
   const NOUNCUT = /(?:,.*| (?:on|in|at|from|for|with|last|this|yesterday|online(?=\s*$)|and|but|which|that|because|(?:an?|two|three|four|\d+) (?:days?|weeks?|months?|years?) ago)\b.*)$/i;
@@ -231,7 +341,7 @@
   // a subject line of the person stays
   const letter = (d, subject, ...text) => mail(d, typeof d.subject === 'string' && d.subject && !/^Urgent:/.test(subject) ? d.subject : subject, ...text), mine = d => (d.we ? d.about.replace(/^my\b/, 'our') : d.about), about = d => `Complaint about ${mine(d)}`;
   const clause = s => low(bare(s)), clauses = l => (l.length < 3 ? l.join(', and ') : `${l.slice(0, -1).join(', ')}, and ${l[l.length - 1]}`), one1 = d => { const [a, ...rest] = d.troubles, end = clause(/\?$/.test(wanted(d)) ? please(d, '').split(/(?<=\.) /)[0] : wanted(d)); return d.start ? `${bare(d.start)}, but ${clause(a)}, so ${end}.` : `${bare(a)}${rest[0] ? (/^You (?:had )?promised\b/.test(rest[0]) ? `, although ${clause(rest[0])}` : /,? but\b/.test(rest[0]) ? `: ${clause(rest[0])}` : `, and ${clause(rest[0])}`) : ''}, so ${end}.`; };
-  const first1 = d => d.simple.filter(y => !BUY.test(y) && !d.start.startsWith(y))[0] || d.simple[0], small = d => dot(d.named(first1(d)));
+  const first1 = d => d.simple.filter(y => !BUY.test(y) && !d.start.startsWith(y))[0] || d.simple[0], small = d => { const t = d.named(first1(d)), day = d.booked && d.day && !d.span && !t.includes(d.day); return dot(day ? t.replace(d.the, `${d.we ? 'our' : 'my'} ${d.the.replace(/^the /, '')} for ${d.day}`) : t); };
   // W.tense answers with a remark when nothing changes
   const inPast = s => { if (/\b(?:was|were|had|did|has|have)\b/.test(s)) return s.replace(/(?<!\b(?:should|would|could|must|might) )\b(?:has|have)\b/g, 'had'); const t = W.tense(dot(s), 'past'); return !t || /\btense\b|\n/.test(t) ? s : t; };
   const COMPLAINED = {
@@ -250,7 +360,7 @@
   // what the shop has to do now
   const duties = d => [`Look up ${d.their !== d.the || d.span ? d.their : d.thing ? `the order (${d.thing})` : `the case: ${d.their}`}`, `${cap(d.want.ask.replace(/\b(send|tell|give|call|pay|for) (?:me|us)\b/i, `$1 ${d.short}`).replace(/\bhow you will\b/, `how ${d.seller} will`).replace(/\b(?:my|our)\b/g, 'their'))}${d.want.kind === 'know' ? '' : ', or say why it is not possible'}`, ...d.extra.map(s => cap(bare(s).replace(/^(?:please|(?:could|can|would|will) you(?: please)?)\s+/i, '').replace(/\b(?:me|us)\b/, d.short))), `Answer ${d.from || 'the customer'}, best today`];
   const summary = d => `${d.from || 'A customer'} complains about ${d.their}: ${seen(d)}. ${cap(d.short)} ${d.want.they}.`;
-  const numberless = d => !d.no && !d.bill, openPlaces = d => [numberless(d) && d.number, 'phone number or e-mail address', !d.want.day && 'a day for the answer'].filter(Boolean);
+  const numberless = d => !d.no && !d.bill, openPlaces = d => [numberless(d) && d.facts.includes(d.order) && d.number, 'phone number or e-mail address', !d.want.day && 'a day for the answer'].filter(Boolean);
   // the order sentence with an empty place for its number
   const withNumber = d => s => (s !== d.order || d.no ? dot(bare(s)) : `${bare(s)} (${d.number}: [${d.number}]).`);
   const proof = d => (/\b(?:broken|damaged|defective|faulty|scratch|dirty|leak|does not work|crash)/i.test(d.troubles.join(' ')) ? 'a photo of the damage' : /\b(?:invoice|charged|bill)\b/i.test(d.body) ? 'a copy of the invoice' : `the confirmation of the ${d.booked ? 'booking' : 'order'}`);
@@ -319,18 +429,23 @@
 
   /* ---------- which text it is ---------- */
   const KINDS = [
-    [st => readInvitation(st.head + st.full) || readInvitation(st.head + st.src), invitation],
-    [st => readComplaint(st.head + st.full) || readComplaint(st.head + st.src), complaint]
+    ['invitation', readInvitation, invitation],
+    ['complaint', readComplaint, complaint],
+    ['request', readRequest, request]
   ];
   // the whole answer to a wish, or '' when the general rules know it better.
   // A new wording is written from all facts, so it does not fit to a version that was shortened on purpose or to another form of the text
   F.textOwn = (w, st) => {
     const key = keyOf(w); if (st.form && !/^(?:form|facts)$/.test(w.gives)) return ''; if (st.less && w.gives === 'text') return '';
-    for (const [read, rows] of KINDS) {
-      if (!rows.has(key)) continue; const d = read(st), a = d && rows.get(key)(d, { st, ins: w.ins || '', n: number(w.ins) }); if (a) return a;
+    for (const [, read, rows] of KINDS) {
+      if (!rows.has(key)) continue; const d = read(st.head + st.full) || read(st.head + st.src), a = d && rows.get(key)(d, { st, w, ins: w.ins || '', n: number(w.ins) }); if (a) return a;
     }
     return '';
   };
   F.textOwnKey = keyOf;
-  F.textOwnKind = t => (readInvitation(t) ? 'invitation' : readComplaint(t) ? 'complaint' : '');
+  // a request without a greeting can be a question to the chat itself, so it is no text for these two
+  const knownAs = t => { for (const [kind, read, rows] of KINDS) { const d = read(t); if (d) return kind === 'request' && !d.framed ? null : { kind, d, rows }; } return null; };
+  F.textOwnKind = t => (knownAs(t) || { kind: '' }).kind;
+  // a pasted text without a task: what it is, and in one sentence what it says
+  F.textOwnFirst = t => { const k = knownAs(t), short = k && k.rows.get('one')(k.d, {}); return short ? { kind: k.kind, short } : null; };
 })();
