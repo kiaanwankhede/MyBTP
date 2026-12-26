@@ -171,6 +171,8 @@
   let asking = false;
   F.remark = (raw, opt = {}, late = false) => {
     const q = norm(raw); if (asking || !q || q.length > 70 || /\n|```/.test(raw) || !(opt.history || []).length) return '';
+    // "Is it correct?", "More details" and "Another version" can be for the text of the chat (js/fakellm-textchat.js)
+    if (F.aboutText && F.aboutText(raw, opt)) return '';
     if (!late && ANOTHER.test(q.replace(PLEASE, ''))) { const x = chatOf(opt), more = x && another(Object.assign(x, { q })); if (more) return more; }
     let row, form; for (form of forms(q)) { row = ROWS.find(r => !!r[2] === late && r[0].test(form)); if (row) break; } if (!row) return '';
     // a chat with examples ("Great product!" gives "positive") wants a label and no small talk

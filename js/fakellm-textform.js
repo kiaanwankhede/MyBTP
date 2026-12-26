@@ -52,9 +52,10 @@
   const NOUNEND = '(?=\\s+(?:for|of|in|on|at|to|with|by|from|that|which|because|and|or|so|before|after|until|since)\\b|$)';
   const headOf = np => bare(np).replace(/\s+(?:of|in|on|at|for|with|from|to|about|that|which)\s.*$/i, '').split(/\s+/).pop().toLowerCase();
   const topicOf = x => {
-    if (x.topic !== undefined) return x.topic; const cand = [], all = x.text.toLowerCase();
+    if (x.topic !== undefined) return x.topic; if (x.about) return (x.topic = { the: x.about, name: x.about.replace(/^(?:the|an?)\s+/i, ''), head: headOf(x.about) });
+    const cand = [], all = x.text.toLowerCase();
     facts(x).forEach((f, i) => {
-      const p = K.subjectOf(bare(f.s)); if (!p) return; if (!PRONOUN.test(p.who) && !GENERAL.test(p.who) && !K.isPerson(p.who) && count(p.who) < 8 && !/^\d/.test(p.who)) cand.push(p.who);
+      const p = W.subjectOf(bare(f.s)); if (!p) return; if (!PRONOUN.test(p.who) && !GENERAL.test(p.who) && !K.isPerson(p.who) && count(p.who) < 8 && !/^\d/.test(p.who)) cand.push(p.who);
       const o = i < 2 && new RegExp(`(?:^|\\s)((?:an?|the|our|my|your|two|three|\\d+)\\s+(?:[\\p{L}\\d-]+\\s+){0,3}?[\\p{L}\\d-]+)${NOUNEND}`, 'iu').exec(p.rest); if (o && !GENERAL.test(o[1])) cand.push(definite(o[1].replace(/^(?:two|three|\d+)\s+/i, 'the ')));
     });
     const times = np => all.split(new RegExp(`\\b${headOf(np).replace(/[^\p{L}\d-]/gu, '')}`)).length; const best = cand.reduce((a, b) => (a && times(a) >= times(b) ? a : b), '');
@@ -77,7 +78,8 @@
     const m = /\b(?:I|[Ww]e) (?:have |had )?(?:ordered|bought|purchased)\s+((?:(?!\b(?:on|from|in|at|and|but|for|with|last|yesterday|because|which|that)\b)[^,.;!?\n])+)/u.exec(x.text); if (!m) return ''; const no = F.orderNo(x.text), day = /\bon (\d{1,2}(?:st|nd|rd|th)? \p{Lu}\p{Ll}+|\p{Lu}\p{Ll}+ \d{1,2})\b/u.exec(x.text);
     return `Order${no ? ` ${no}` : ''}${day ? ` of ${day[1]}` : ''}: ${m[1].trim().replace(/^(?:an?|the|my|our|your)\s+/i, '')}`;
   };
-  const subjectLine = x => { if (x.m && x.m.subject) return x.m.subject; const c = caseLine(x); if (c) return c; const l = own(x).filter(f => !f.side), f = l.find(y => K.spans.when(y.s).length) || l[0] || news(x)[0]; return f ? headline(f.s) : cap(bare(F.headline(x.text, 8))); };
+  // (a text from the chat brings its title or the topic that it explains)
+  const subjectLine = x => { if (x.m && x.m.subject) return x.m.subject; if (x.title) return x.title; if (x.about) return `${cap(x.about)} in short`; const c = caseLine(x); if (c) return c; const l = own(x).filter(f => !f.side), f = l.find(y => K.spans.when(y.s).length) || l[0] || news(x)[0]; return f ? headline(f.s) : cap(bare(F.headline(x.text, 8))); };
   // a text in whole sentences: no list and no notes
   const whole = s => /\?\s*$/.test(s) || /^(?:(?:i|we|you|he|she|it|they|this|that|there)\s+\S+|please\b)/i.test(s) || !!finite(words(bare(plainly(F.tight(s, 0))))) || /^\p{Lu}\p{Ll}+ (?:the|your|a|me|us)\b/u.test(s);
   const running = x => !/^\s*(?:[-*•]|\d+[.)])\s+\S/m.test(x.text) && x.facts.filter(whole).length >= x.facts.length * 0.7;
@@ -194,9 +196,10 @@
     if (x.notes) return F.textDo[kind](x); if (/^(?:invite|how|notes|rules|law)$/.test(x.kind)) return ''; if (x.m && running(x) && (x.wants.length || TROUBLE.test(x.text))) { const l = mailAsks(x); if (l.length > 1) return shown(kind, x, l); }
     if (!messy(x)) return ''; const y = F.textRead(cleaned(x), x.ins); return y.facts.length ? F.textDo[kind](y) : '';
   };
-  const EXPLAINS = x => x.kind === 'tech' || /^(?:SAP|\p{Lu}[\p{L}\d]*(?: \p{Lu}[\p{L}\d]*)*) (?:is|are|helps?|makes?|lets?|connects?|offers?|provides?)\b/u.test(x.facts[0] || '');
+  const EXPLAINS = x => x.explains || /^(?:tech|about)$/.test(x.kind) || /^(?:SAP|\p{Lu}[\p{L}\d]*(?: \p{Lu}[\p{L}\d]*)*) (?:is|are|helps?|makes?|lets?|connects?|offers?|provides?)\b/u.test(x.facts[0] || '');
   const titles = (x, n) => {
     const t = topicOf(x), l = uniq([...own(x), ...news(x)].filter(f => !f.want && !f.side && !PRONOUN.test(f.s.split(' ')[0])).map(f => headline(f.s)).filter(h => count(h) > 1 && count(h) < 11)); const name = t && cap(t.name.split(/\s+(?:of|in|on|at|for|with)\s/)[0]);
+    if (name && x.explains) return uniq([`${name} in two minutes`, ...(x.title ? [`${name}: what you should know`, `What ${t.the} means for your team`] : [`${name}: what it is and when you need it`, `What ${t.the} does for you`]), `${name}: the most important facts`, `${name} in simple words`, ...l]).filter(s => !x.title || s.toLowerCase() !== x.title.toLowerCase()).slice(0, n).map((s, i) => (n === 1 ? s : `${i + 1}. ${s}`)).join('\n');
     const more = name ? (EXPLAINS(x) ? [`${name}: what it is and when you need it`, `${name} in two minutes`, `What ${name} does for you`] : TROUBLE.test(x.text) ? [`${name}: what you should know now`, `What happens with ${t.the.split(/\s+(?:of|in|on|at|for|with)\s/)[0]}`] : [`${name}: what you should know`, `News about ${t.the.split(/\s+(?:of|in|on|at|for|with)\s/)[0]}`, `${name}: the most important facts`]) : [];
     const out = uniq(l.slice(0, Math.max(1, n - 1)).concat(more, l)).slice(0, n); return out.length ? out.map((s, i) => (n === 1 ? s : `${i + 1}. ${s}`)).join('\n') : '';
   };
@@ -228,6 +231,7 @@
   const story = x => {
     const l = facts(x).filter(f => !f.want || !x.m); if (!l.length) return ''; const end0 = '\n\nHow did it end? That is up to you: the facts come from your text, and it does not say what happened next.';
     // a text that explains a thing: two made-up people talk about it
+    if (!x.m && x.explains && topicOf(x) && !/^\p{Lu}/u.test(topicOf(x).the)) { const n = topicOf(x), r = linked(l.map(full), x); return `**Maria and ${n.the}**\n\nIt was a rainy Monday, and the queue at the coffee machine was long. "Everybody talks about ${n.the}," Ben said. "What is behind it?"\n\nMaria took a cup. "${r[0]}"\n\nBen thought about it. "Is that all?"\n\n"${r.slice(1).join(' ') || 'More or less.'}"\n\nThe coffee was cold when they had finished, but Ben had a plan. "Let us talk about it in the team," Ben said.\n\nMaria and Ben are made up. The facts come from your text.`; }
     if (!x.m && EXPLAINS(x)) { const n = topicOf(x), r = linked(l.map(full), x); return `**${n ? `Maria and ${n.the}` : 'A question at the coffee machine'}**\n\nMaria did the same work by hand every morning. One day Ben from the next office came by. "Do you know ${n ? n.the : 'this'}?" Ben asked. "${r[0]}"\n\nMaria was curious. "Is there more?"\n\n"${r.slice(1).join(' ') || 'Try it, and you will see.'}"\n\nMaria looked at the pile of paper on the desk and smiled. "Show me," Maria said.\n\nMaria and Ben are made up. The facts come from your text.`; }
     // somebody tells what happened to them
     if (!x.m && /\bI\b/.test(x.text)) { const n = caseLine(x).split(': ')[1]; return `**${n ? cap(n) : 'An ordinary day'}**\n\nIt began like any other day: ${l.map(f => past(full(f))).join(' ')}${end0}`; } const from = x.m && x.m.from ? short(x.m.from) : '', to = one(x) ? short(one(x)) : ''; const t = topicOf(x);
@@ -235,7 +239,7 @@
     const asks = x.m ? x.wants.map(s => THATDAY.reduce((y, [re, w]) => y.replace(re, w), W.forThem(s, from, to))) : []; const [first, ...rest] = linked(l.map(f => (f.why ? `${bare(tell(f.s))} because ${low(bare(tell(f.why)))}.` : tell(f.s))), x);
     return `**${t ? cap(t.name) : 'An ordinary day'}**\n\nIt was an ordinary working day, and nobody expected anything special. Then ${from && one(x) && TROUBLE.test(first) ? `${from} noticed it` : from ? `a mail from ${from} arrived` : 'the news came'}: ${low(first)}${rest.length ? ` ${rest.join(' ')}` : ''}${asks.length ? ` So ${from || 'somebody'} asked ${to || 'the others'} to ${and(asks)}.` : ''}${end0}`;
   };
-  const poem = (x, to, ins) => { const t = topicOf(x); return `${F.poem(t ? t.the : 'the day', x.text.length + String(ins).length)}`; };
+  const poem = (x, to, ins) => { const t = topicOf(x), v = t && F.verse ? F.verse(`Write a poem about ${t.the}`) : ''; if (v) return v; return `${F.poem(t ? t.the : 'the day', x.text.length + String(ins).length)}`; };
   const MONTHS = 'january february march april may june july august september october november december'.split(' ');
   // when a sentence happens: a number for the order in time, or null
   const order = s => {
@@ -243,7 +247,8 @@
     const e = /\b(?:end of|in|until|by|before) (January|February|March|April|May|June|July|August|September|October|November|December)\b/i.exec(s); if (e) return 100 + MONTHS.indexOf(e[1].toLowerCase()) * 40 + (/end of/i.test(e[0]) ? 30 : 15); return /\b(?:was|were|has been|have been|had)\b/.test(s) || /\b(?:yesterday|last (?:week|month|year))\b/i.test(s) ? 1 : /\btoday|now\b/i.test(s) ? 50 : null;
   };
   const stepsOf = x => {
-    const numbered = l => l.map((s, i) => `${i + 1}. ${s}`).join('\n'); if (x.kind === 'how') return numbered(x.facts.map(s => dot(cap(bare(s).replace(/^(?:first|then|next|finally|after that|now)[,\s]+/i, ''))))); const old = W.steps(x); if (old) return old;
+    const numbered = l => l.map((s, i) => `${i + 1}. ${s}`).join('\n'); if (x.explains && x.kind !== 'how') return `The text explains something, and nothing in it happens one after the other, so steps do not fit. As a list it looks like this:\n\n${list(facts(x).slice(0, 6).map(full))}`;
+    if (x.kind === 'how') return numbered(x.facts.map(s => dot(cap(bare(s).replace(/^(?:first|then|next|finally|after that|now)[,\s]+/i, ''))))); const old = W.steps(x); if (old) return old;
     const asks = x.wants.map(s => order1(s, x)); if (asks.length > 1) return `What has to be done, step by step:\n\n${numbered(asks)}`; const l = facts(x);
     if (x.m && asks.length) { const why = l.filter(f => !f.want).map(f => bare(W.forThem(f.s, x.m.from, one(x)))).slice(0, 2); return `The mail asks for one step only:\n\n1. ${asks[0]}${why.length ? `\n\nThe reason: ${low(and(why))}.` : ''}`; }
     if (!l.length || (x.m && l.length < 2)) return l.length ? `The mail only informs and asks for nothing, so there are no steps in it. It says: ${low(l[0].s)}` : ''; if (l.length < 2) return asks.length ? `The text asks for one step only:\n\n1. ${asks[0]}` : '';
@@ -281,7 +286,7 @@
   F.activeText = activeText;
 
   /* ---------- something more ---------- */
-  const SAMPLES = [[/\bworking hours\b|\bwork(?:s|ing)? from home\b/i, 'somebody who takes a child to school in the morning starts at 10 am and works until 6 pm'], [/\bcanteen\b|\blunch\b/i, 'somebody who usually eats there on Tuesday brings a sandwich on that day'], [/\binvoices?\b/i, 'an invoice of 500 euros that arrives on Monday is checked, approved and paid by Friday'], [/\bprinter\b/i, 'somebody who has to print a contract uses the printer on floor 3'], [/\bleave\b|\bvacation\b|\bholiday\b/i, 'somebody who wants to be away for a week in May sends the request in April'], [/\bpasswords?\b/i, '"Blue-River-7-Lamp" is long and easy to remember'], [/\btraining\b|\bworkshop\b|\bcourse\b/i, 'somebody from sales learns how to write a good prompt for a customer mail'], [/\bworkflows?\b|\bapproval\b|\bautomat\w+/i, 'an invoice above 1,000 euros goes to the manager, and a smaller one is paid at once'], [/\bcustomers?\b/i, 'a customer who calls on Monday gets an answer on Tuesday'], [/\btravel\b|\btrip\b/i, 'somebody who visits a customer in Pune sends the receipts on the next day']];
+  const SAMPLES = [[/\bremote work\b|\bhome office\b/i, 'somebody who needs an hour to the office works at home on Tuesday and Thursday and saves four hours on the road each week'], [/\bworking hours\b|\bwork(?:s|ing)? from home\b/i, 'somebody who takes a child to school in the morning starts at 10 am and works until 6 pm'], [/\bcanteen\b|\blunch\b/i, 'somebody who usually eats there on Tuesday brings a sandwich on that day'], [/\binvoices?\b/i, 'an invoice of 500 euros that arrives on Monday is checked, approved and paid by Friday'], [/\bprinter\b/i, 'somebody who has to print a contract uses the printer on floor 3'], [/\bleave\b|\bvacation\b|\bholiday\b/i, 'somebody who wants to be away for a week in May sends the request in April'], [/\bpasswords?\b/i, '"Blue-River-7-Lamp" is long and easy to remember'], [/\btraining\b|\bworkshop\b|\bcourse\b/i, 'somebody from sales learns how to write a good prompt for a customer mail'], [/\bworkflows?\b|\bapproval\b|\bautomat\w+/i, 'an invoice above 1,000 euros goes to the manager, and a smaller one is paid at once'], [/\bcustomers?\b/i, 'a customer who calls on Monday gets an answer on Tuesday'], [/\btravel\b|\btrip\b/i, 'somebody who visits a customer in Pune sends the receipts on the next day']];
   const example = x => {
     if (x.kind === 'notes' || !running(x)) return 'Notes are short on purpose, so an example does not fit to them. Make a text out of them first, for example with "Turn these notes into an e-mail".';
     if (x.m && (x.wants.length || TROUBLE.test(x.text)) && x.facts.length < 5) { const g = F.textGaps(x).slice(0, 2); return `A short mail like this one needs no example: it says what happened${x.wants.length ? ' and what has to be done' : ''}. An example helps in a text that explains something.${g.length ? ` These facts would help the reader more:\n\n${list(g)}` : ''}`; }
@@ -291,10 +296,13 @@
   const titled = x => `**${subjectLine(x)}**\n\n${x.text.trim()}`;
   const urgent = x => {
     if (x.m) { const f = frame(x); return `**Subject:** Urgent: ${low(subjectLine(x))}\n\n${f.hi || 'Hello [name],'}\n\n${cap(x.m.body)}\n\nThis is urgent. Please answer by [time], or call me: [phone number].\n\n${f.bye}`; }
+    if (x.explains) return 'The text explains something, so nothing in it is urgent. "Urgent" fits to a request, for example "Please approve the invoice by Friday".';
     return `**Urgent:** ${x.text.trim()}\n\nPlease answer by [day and time].`;
   };
   const personal = x => {
     if (complaint(x)) return `Dear [name of the person who takes care of it],\n\n${x.text.trim()}\n\nThank you for looking after it.\n\nKind regards,\n[Your name]\n\nA complaint works better when it stays factual, so only the beginning and the end are more personal now.`;
+    // an explanation gets personal by the own experience, and only the person has it
+    if (x.explains) { const t = topicOf(x), it = t ? t.the : 'it', l = facts(x).map(full); return `When I first heard of ${it}, I thought: [your first thought].\n\n${linked(l, x).join(' ')}\n\n[What you think of it today, or what happened to you with it.]\n\nOnly you can fill in the brackets: your own experience makes a text personal.`; }
     const f = x.m ? frame(x) : null, name = one(x) ? short(one(x)) : '[first name]', body = F.friendly(x.m ? x.m.body : x.text).replace(/^(?:hi|hello|hey)\b[^\n,!]{0,30}[,!]\s*/i, '').trim();
     return `Hi ${name},\n\n[One line that only you can write, for example: "How was your holiday?"]\n\n${cap(body)}\n\n${f && !/\[Your name\]/.test(f.bye) ? `Best wishes,\n${f.bye.split('\n').slice(1).join('\n')}` : 'Best wishes,\n[Your first name]'}`;
   };
@@ -345,8 +353,8 @@
     ['reader', wish(`(?:(?:write|rewrite|say|make|put|phrase|adapt|change|prepare|adjust|explain|summarize) ${IT}(?: (?:suitable|ready|fit|understandable|easy))? |so that |now )?(?:for|to) (?:my |our |the |a |an |your |new |his |her )*${PEOPLE}`), (x, to, ins, m) => { const r = m && READER.find(([re]) => re.test(m[m.length - 1].toLowerCase())); return r ? r[1](x) : ''; }]
   ];
   const which = ins => { const u = String(ins || '').trim().replace(/[\s:?]+$/, ''); if (!u || u.length > 140) return null; for (const [name, re, fn] of FORMS) { const m = re.exec(u); if (m) return { name, fn, m, to: name === 'reader' ? '' : bare([...m].slice(1).filter(Boolean).pop() || '').replace(/^(?:it|this|them)$/i, '') }; } return null; };
-  // a text in another form: '' when the text does not fit to it
-  const make = (ins, t) => { const r = which(ins); if (!r || !t || W.CODEY.test(t) || F.isLeaveForm(t, ins) || count(t) < 4) return ''; let x = F.textRead(t, ins); if (!x.m && /^\s*(?:[-*•]|\d+[.)])\s+\S/m.test(t) && x.kind !== 'how' && /^(?:letter|article|press|speech|dialog|questions|faq|story|reply|reader)$/.test(r.name)) { const p = F.prose(t); if (p) { x = F.textRead(p, ins); x.notes = true; } } if (!x.facts.length) x.facts = F.sentencesOf(t); return r.fn(x, r.name === 'mail' || r.name === 'letter' || r.name === 'chat' ? r.to : '', ins, r.m) || ''; };
+  // a text in another form: '' when the text does not fit to it. A chat also knows { title, topic, explains }: the title of its text, or the thing that it explains
+  const make = (ins, t, known0 = {}) => { const r = which(ins); if (!r || !t || W.CODEY.test(t) || F.isLeaveForm(t, ins) || count(t) < 4) return ''; let x = F.textRead(t, ins); if (!x.m && /^\s*(?:[-*•]|\d+[.)])\s+\S/m.test(t) && x.kind !== 'how' && /^(?:letter|article|press|speech|dialog|questions|faq|story|reply|reader)$/.test(r.name)) { const p = F.prose(t); if (p) { x = F.textRead(p, ins); x.notes = true; } } if (!x.facts.length) x.facts = F.sentencesOf(t); Object.assign(x, { title: known0.title || '', about: known0.topic || '', explains: !!known0.explains }); return r.fn(x, r.name === 'mail' || r.name === 'letter' || r.name === 'chat' ? r.to : '', ins, r.m) || ''; };
   F.formWish = ins => !!which(ins);
   F.textForm = raw => { for (const [ins, t] of W.halves(raw)) { const a = make(ins, t); if (a) return a; } return ''; };
   F.formKit = { which, make, flat, facts, topicOf, subjectLine, headline, titles, mail, tags, frame, running, story, dialog };

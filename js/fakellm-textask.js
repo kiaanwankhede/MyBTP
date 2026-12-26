@@ -1,7 +1,6 @@
 /* The practice model and questions about a text: "Who does what?", "Which people are mentioned?", "Find all dates", "Which sentence is the
-   most important?", "Is it easy to understand?", "Is there anything I have to do until Friday?", "Compare these two texts". The questions and
-   the wishes of fakellm-wording.js also work as the next message of a chat: a wish changes the newest version of the text, a question goes to
-   the text itself. Loads after fakellm-wording.js. */
+   most important?", "Is it easy to understand?", "Is there anything I have to do until Friday?", "Compare these two texts". Loads after
+   fakellm-wording.js. The same questions as the next message of a chat: fakellm-textchat.js. */
 'use strict';
 (function () {
   if (typeof FakeLLM === 'undefined' || !FakeLLM.wordingKit) return;
@@ -14,18 +13,41 @@
   const and = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
   const list = l => l.map(x => `- ${x}`).join('\n');
   // the text in simple sentences: one statement each, in the active voice where the text names who does it
-  const simple = x => F.sentencesOf(F.simplify(x.m ? x.m.body : x.text, 9));
+  const simple = x => F.sentencesOf(F.simplify(x.m ? x.m.body : x.text, 9, true));
 
   /* ---------- who does what ---------- */
   const PEOPLE = /^(?:teams?|departments?|compan(?:y|ies)|firms?|management|managers?|employees?|staff|colleagues?|customers?|clients?|users?|guests?|visitors?|suppliers?|vendors?|partners?|desks?|offices?|council|board|committee|hr|finance|accounting|sales|purchasing|reception|security|administrators?|admins?|developers?|engineers?|consultants?|trainers?|teachers?|students?|doctors?|nurses?|drivers?|workers?|leads?|leaders?|directors?|boss(?:es)?|owners?|authors?|applicants?|candidates?|participants?|members?|people|persons?|everyone|everybody|nobody|somebody|someone|approvers?|requesters?|buyers?|auditors?|agents?|assistants?|secretary|secretaries|experts?|officers?|new hires?|interns?|apprentices?|technicians?|cooks?|cleaners?|speakers?|hosts?|landlord|tenants?|neighbou?rs?|children|parents|family|friends?|police|bank|government|supervisors?|operators?|planners?|analysts?|testers?|designers?|architects?|programmers?|sellers?|dealers?|carriers?|couriers?|inspectors?|treasurer|president|chair(?:person|man|woman)?|spokesperson)$/i;
   const names = x => uniq([...(x.m ? [x.m.from, x.m.to].filter(n => n && /^\p{Lu}/u.test(n) && !/^(?:team|all|everybody|everyone|sir|madam|customer|colleagues|there|together)\b/i.test(n)) : []), ...F.people(x.text)]).filter((n, i, l) => !l.some((o, j) => j !== i && o.length > n.length && o.split(' ').includes(n)));
-  const isPerson = (who, x) => { const h = who.replace(/^(?:the|an?|our|my|your|his|her|their|all|every|each|some|many|most|no)\s+/i, '').split(/\s+(?:of|for|in|from|at|with|who|that|which|on)\s+/i)[0].trim(); return PEOPLE.test(h.split(/\s+/).pop() || '') || names(x).some(n => h === n || h.split(' ')[0] === n.split(' ')[0]); };
+  const isPerson = (who, x) => { const h = who.replace(/^(?:the|an?|our|my|your|his|her|their|all|every|each|some|many|most|no)\s+/i, '').split(/\s+(?:of|for|in|from|at|with|who|that|which|on)\s+/i)[0].trim(); const w = h.split(/\s+/); return PEOPLE.test(w[w.length - 1]) || w.some((y, i) => i < w.length - 1 && PEOPLE.test(y) && /^\p{Lu}/u.test(w[i + 1])) || names(x).some(n => h === n || h.split(' ')[0] === n.split(' ')[0]); };
   const from = x => (x.m && x.m.from ? W.short(x.m.from) : ''), to = x => (x.m && x.m.to && !/^(?:all|team|everybody|everyone|colleagues|there|sir|madam)\b/i.test(x.m.to) ? W.short(x.m.to) : '');
   const asked = x => (x.m ? x.wants.filter(s => !/^(?:i|we) need\b/i.test(s) && !/\b(?:let me know|tell me) (?:if|whether)\b/i.test(s)) : []);
+  // what "I" do, told about the writer: "I need it" → "needs it", "will keep you informed" → "will keep the team informed"
+  const reader = x => to(x) || (!x.m ? 'the reader' : /^(?:team|colleagues)\b/i.test(x.m.to || '') ? `the ${x.m.to.toLowerCase()}` : /^(?:all|everybody|everyone)\b/i.test(x.m.to || '') ? 'everybody' : 'the reader');
+  const VERBIS = { am: 'is', are: 'is', have: 'has', do: 'does' };
+  const aboutWriter = (what, x) => {
+    const said = /^(?:would like|want|wanted|am writing|just want(?:ed)?) to (?:let you know|inform you|tell you|announce|remind you)(?: the fact)? that\s+(\S.+)$/i.exec(what), you = reader(x); if (said) return `informs ${you} that ${low(said[1])}`;
+    const first = /^\p{L}+/u.exec(what), v = first && V.byForm[first[0].toLowerCase()]; const verb = !first ? '' : VERBIS[first[0].toLowerCase()] || (v && v[1] !== 'past' ? V.third(v[0][0]) : first[0]);
+    return (first ? verb + what.slice(first[0].length) : what).replace(/\b(?:my|our)\b/g, 'their').replace(/\b(?:me|us)\b/g, 'them').replace(/\byou are\b/gi, `${you} is`).replace(/\byour\b/gi, `${you}'s`).replace(/\byou\b/gi, you);
+  };
+  const LEADING = /^(?:and|but|so|then|also|because|when|if|while|after|before|until|that|once|since|although|as|unless|whereas|as soon as|in addition,?|finally,?|first,?|next,?)\s+/i;
   // [[who, what, asked for?], …] in the order of the text
   const doers = x => {
-    const out = []; if (x.m) asked(x).forEach(s => out.push([to(x) || (x.m.to && cap(x.m.to)) || 'The reader', W.forThem(s, from(x), to(x)), true]));
-    simple(x).forEach(s => { if (/\?\s*$/.test(s) || asked(x).some(a => W.same(a, s))) return; K.clauses(s).forEach(c => { const p = W.split(dot(c)); if (!p) return; let who = p.who.replace(/^(?:and|but|so|then|also|because|when|if|while|after|before|until|that|once|as soon as|in addition,?|finally,?|first,?|next,?)\s+/i, '').replace(/,$/, '').trim(); const I = /^(?:i|we)$/i.test(who); if (I) who = from(x) || (/^i$/i.test(who) ? 'The writer' : 'We'); else if (/^you$/i.test(who)) who = to(x) || 'You'; else if (/^(?:he|she|they)$/i.test(who)) who = out.length ? out[out.length - 1][0] : ''; if (!who || (who !== 'We' && who !== 'You' && !isPerson(who, x) && !I)) return; let what = bare(c.trim().slice(c.trim().toLowerCase().indexOf(p.l[p.f.at].w.toLowerCase(), Math.max(0, p.who.length - 1)))); if (I && from(x)) what = what.replace(/^(need|want|have|am|are)\b/i, w => ({ need: 'needs', want: 'wants', have: 'has', am: 'is', are: 'is' }[w.toLowerCase()])).replace(/\b(?:my|our)\b/g, 'their').replace(/\b(?:me|us)\b/g, 'them'); out.push([cap(who), what, false]); }); }); return out.filter(([, w]) => count(w) > 0);
+    const out = []; let prev = ''; if (x.m) asked(x).forEach(s => out.push([to(x) || (x.m.to && cap(x.m.to)) || 'The reader', W.forThem(s, from(x), to(x)), true]));
+    simple(x).forEach(s => {
+      if (/\?\s*$/.test(s) || asked(x).some(a => W.same(a, s))) return; let writes = false, taken = false;
+      K.clauses(s).forEach(c0 => {
+        const c = c0.replace(/^(?:and|but|so|then|also)\s+/i, ''), p = W.split(dot(c)), last = out[out.length - 1];
+        // "… and will keep you informed" goes on with the same person, "… and the two rooms" belongs to the words before
+        const helps = /^(?:will|can|cannot|could|must|may|might|should|would|is|are|was|were|has|have|had)\b/i.test(c);
+        if (helps || !p || !p.who.trim()) { if (taken && (helps || V.byForm[(W.words(c)[0] || {}).l])) out.push([last[0], writes ? aboutWriter(bare(c), x) : bare(c), false]); else if (taken && /^(?:and|or)\s/i.test(c0)) last[1] += ` ${bare(c0)}`; return; }
+        let who = p.who.replace(LEADING, '').replace(/,$/, '').trim(), day = K.spans.when(who).find(y => !y.at); if (day && count(who) > count(day.v)) who = who.slice(day.v.length).replace(/^[,\s]+/, ''); else day = null;
+        const I = /^(?:i|we)$/i.test(who); if (I) who = from(x) || (/^i$/i.test(who) ? 'The writer' : 'We'); else if (/^you$/i.test(who)) who = to(x) || 'You'; else if (/^(?:he|she|they|it)$/i.test(who)) who = prev; prev = who || prev;
+        writes = false; taken = !!who && (who === 'We' || who === 'You' || I || !!isPerson(who, x)) && !(/\b(?:offices?|desks?|reception|bank)$/i.test(who) && /^(?:is|are|was|were)$/i.test(p.l[p.f.at].w)); if (!taken) return;
+        let what = bare(c.trim().slice(c.trim().toLowerCase().indexOf(p.l[p.f.at].w.toLowerCase(), Math.max(0, p.who.length - 1)))); if (day) what += ` ${/^(?:on|in|at|by|until|from|since|next|last|today|tomorrow|yesterday)\b/i.test(day.v) ? low(bare(day.v)) : bare(day.v)}`;
+        if (I && who !== 'We') { what = aboutWriter(what, x); writes = true; } out.push([cap(who), what, false]);
+      });
+    });
+    return out.filter(([, w]) => count(w) > 0);
   };
   const nobody = x => simple(x).filter(s => /\b(?:is|are|was|were|be|been)\s+(?:not\s+|\w+ly\s+)?\w+(?:ed|en|made|sent|paid|done|built|sold|kept|held|told|read)\b/i.test(s) && !/\bby (?:the |our |an? |\p{Lu})/u.test(s)).slice(0, 3);
   const whoDoes = x => {
@@ -53,10 +75,17 @@
   const key = x => { const w = asked(x)[0]; if (w) return `This one, because it says what ${to(x) || 'the reader'} shall do:\n\n> ${dot(w)}`; const s = F.sumUp(x.m ? x.m.body : x.text, { sents: 1 }); const own = x.facts.find(f => W.same(f, s)) || x.facts.find(f => f.startsWith(s.slice(0, 20))) || s; return `This one:\n\n> ${dot(own)}\n\nThe other sentences explain it or add a detail. In short: ${low(bare(W.inOne({ m: null, text: own, facts: [own], wants: [] })))}.`; };
   const nth = (x, ins) => { const w = /\b(first|second|third|fourth|fifth|sixth|seventh|last|final|1st|2nd|3rd|4th|5th)\b/i.exec(ins)[1].toLowerCase(); const par = /\bparagraph\b/i.test(ins); const l = par ? x.text.split(/\n\s*\n/).filter(s => s.trim()) : F.sentencesOf(x.text).filter(s => count(s) > 1); const i = RANKS[w] < 0 ? l.length - 1 : RANKS[w]; if (!l[i]) return `The text has only ${l.length === 1 ? 'one' : l.length} ${par ? 'paragraph' : 'sentence'}${l.length === 1 ? '' : 's'}.`; const s = l[i].trim(); const easy = F.simplify(s, 9); const hard = F.textHard ? F.textHard(F.textRead(s, '')) : []; return `> ${s}\n\n${W.same(easy, s) ? `It is simple already: ${low(bare(W.inOne({ m: null, text: s, facts: [s], wants: [] })))}.` : `In simple words: ${easy}`}${hard.length ? `\n\n**The words in it**\n${list(hard)}` : ''}`; };
 
+  // what readers ask when these things stand in a text
+  const OPENASKS = [
+    [/\b(?:invoice|bill)\b/i, () => 'How much is the invoice, and what is it for?'], [/\bpayments?\b/i, () => 'When will the money arrive?'], [/\b(?:reports?|stud(?:y|ies)|results?)\b/i, () => 'What does the report say, and where can I read it?'],
+    [/\b(?:service desk|help ?desk|hotline|support team|reception)\b/i, m => `How do I reach the ${m[0].toLowerCase()}?`], [/\b(?:is|are|was|were)(?: \w+)? (?:down|broken|out of order|unavailable|not available|offline|closed)\b/i, () => 'How long will it take, and what can I do in the meantime?'],
+    [/(?:^|[.!?]\s+)(?:the|our|a) (?:\p{Ll}+ )?(meeting|workshop|training|session|webinar)\b/iu, m => `Do I have to come to the ${m[1].toLowerCase()}?`], [/\b(?:moved|postponed|cancell?ed|delayed|rejected)\b/i, m => `Why was it ${m[0].toLowerCase()}?`], [/\bbudget\b/i, () => 'How large is the budget, and what is it for?'],
+    [/\b(?:order(?:ed)?|deliver(?:y|ed)|shipped|parcel)\b/i, () => 'When will the order arrive?'], [/\b(?:contract|agreement)\b/i, () => 'How long does the contract run?']
+  ];
   // what a reader still wants to know: the open points of the text, and the usual questions when something changes
   const wonders = x => {
-    const open = F.textGaps(x).map(g => g.replace(/\*\*/g, '').replace(/^(\w+)\? The text .*$/, (a, w) => ({ When: 'When does it happen, and until when?', Why: 'Why is it done?', Where: 'Where does it take place?' }[w] || ''))).map(g => (/\?/.test(g) ? `${g.split('?')[0]}?` : g)).filter(Boolean); const what = /\b(?:a |the |our )?new ((?:\p{Ll}+ )?(?:policy|rules?|process|tool|system|office|version|feature|app|contract|price|schedule|canteen|website|form))\b/iu.exec(x.text); const it = what ? `the new ${what[1].toLowerCase()}` : ''; const more = it ? [`What does ${it} change for me?`, 'Does it hold for everybody, or are there exceptions?', `Where do I find the details of ${it}?`, 'Whom can I ask?'] : ['What does it mean for me?', 'What happens next?', 'Whom can I ask?'];
-    const l = uniq([...open, ...more.filter(q => !(/^Whom/.test(q) && open.some(o => /^Whom/.test(o))))]).slice(0, 6); return `The text leaves these questions open:\n\n${l.map((q, i) => `${i + 1}. ${q}`).join('\n')}\n\nAnswer the first two or three of them in the text, then fewer people will write back.`;
+    const open = F.textGaps(x).map(g => g.replace(/\*\*/g, '').replace(/^(\w+)\? The text .*$/, (a, w) => ({ When: 'When does it happen, and until when?', Why: 'Why is it done?', Where: /\b(?:meet\w*|event|party|workshop|training|visit|appointment|lunch|celebrat\w+)\b/i.test(x.text) ? 'Where does it take place?' : '' }[w] || ''))).map(g => (/\?/.test(g) ? `${g.split('?')[0]}?` : g)).filter(g => g && !/^For example\?/i.test(g)); const about = /^(?:tech|about|how)$/.test(x.kind) ? [] : OPENASKS.map(([re, q]) => { const m = re.exec(x.text); return m ? q(m) : ''; }).filter(Boolean).slice(0, 4); const what = /\b(?:a |the |our )?new ((?:\p{Ll}+ )?(?:policy|rules?|process|tool|system|office|version|feature|app|contract|price|schedule|canteen|website|form))\b/iu.exec(x.text); const it = what ? `the new ${what[1].toLowerCase()}` : ''; const more = it ? [`What does ${it} change for me?`, 'Does it hold for everybody, or are there exceptions?', `Where do I find the details of ${it}?`, 'Whom can I ask?'] : /^(?:tech|about|how)$/.test(x.kind) ? [] : ['What does it mean for me?', 'What happens next?', 'Whom can I ask?'];
+    const l = uniq([...(what ? [] : about), ...open.map(q => q.replace(/\bcan the reader\b/, 'can I').replace(/^(What does it look like) in practice\?.*/, '$1 in practice?')), ...more.filter(q => !(/^Whom/.test(q) && open.some(o => /^Whom/.test(o))))]).slice(0, 6); return `The text leaves these questions open:\n\n${l.map((q, i) => `${i + 1}. ${q}`).join('\n')}\n\nAnswer the first two or three of them in the text, then fewer people will write back.`;
   };
 
   /* ---------- how well it reads ---------- */
@@ -128,26 +157,10 @@
   // "My deployment is DEAD. What should I change?" speaks about the deployment and not about the wording of these sentences
   const PROBLEM = (raw, ins, t) => String(raw).trim().endsWith(ins) && !/\b(?:text|mail|e-mail|message|sentences?|paragraph|article|letter|draft)\b/i.test(ins) && /\b(?:i|my|me|we|our)\b/i.test(t) && !F.textRead(t, ins).m;
   F.textQuestion = raw => { for (const [ins, t] of W.halves(raw)) { const row = which(ins); if (!row || (/^(?:back|gaps|todo|easy|long|key|ref)$/.test(row[0]) && PROBLEM(raw, ins, t))) continue; const a = reply(row, ins, t); if (a) return a; } return ''; };
-  F.textAskKit = { whoDoes, people, times, groups, readable, howLong, toDo, compare, two, wordDiff, which };
+  F.textAskKit = { whoDoes, people, times, groups, readable, howLong, toDo, compare, two, wordDiff, which, answer: (ins, t) => { const row = which(ins); return row ? reply(row, ins, t) : ''; } };
 
   /* ---------- in one message, and as the next message of a chat ---------- */
   const job0 = F.textJob, isJob = F.isTextJob; const plainSys = sys => !/\bjson\b/i.test(String(sys || ''));
   F.textJob = (raw, sys = '') => (plainSys(sys) ? F.wording(raw) || (F.toneTask ? F.toneTask(raw, sys) : '') || F.textQuestion(raw) : '') || job0(raw, sys);
   F.isTextJob = raw => isJob(raw) || W.halves(raw).some(([ins]) => F.wordingWish(ins) || !!which(ins) || !!(F.toneWish && F.toneWish(ins)));
-  // the newest version of a text: an answer that is a text itself, without the remarks below it. Lists of facts, programs, tables and questions back are none
-  const NOVERSION = /```|^\s*\||^#{1,4} |^(?:\*\*(?:Yes|No|Not|Mostly|What|Different|Named|Groups|Only|Answers|Checklist|Quiz)|I (?:find|found|see|know|am not|have|do not|could|cannot)|The text (?:is|has|names|stands|does|asks)|This one|Nothing|Yes|No\b|It (?:is|has|sounds)|There is|These|Verbs|Nouns|Adjectives|From what|Paste|Feedback on|Say |Tell me)/m;
-  const version = (answer, text) => {
-    let a = String(answer || '').trim(); if (!a || a.length > 6000) return ''; a = a.split(/\n\n(?:\*\*(?:What I changed|\d+ words? less|What is different)\*\*|I (?:added|ordered|left|kept|do not know|can make)|What makes it|The facts are the same|In a program you|A computer program|Numbers convince|The text names somebody|More versions|"[^"\n]{2,40}" does not fit)/)[0].replace(/^(?:It is short already\. In one sentence:|The text [^\n]*:|I found nothing[^\n]*:|It sounds natural already[^\n]*:|Here is [^\n]{0,80}:)\n+/, '').trim(); if (NOVERSION.test(a) || /^\*\*Version 1/.test(a)) return ''; return !text || wordsShared(a, text) > 0.3 ? a : '';
-  };
-  const wordsShared = (a, b) => { const S = s => new Set((String(s).toLowerCase().match(/[\p{L}\d]{4,}/gu) || []).map(w => w.slice(0, 5))); const x = S(a), y = S(b); let n = 0; x.forEach(w => { if (y.has(w)) n++; }); return n / Math.max(1, x.size); };
-  const MADE = /^\s*(?:(?:please|now|ok|can you|could you)[\s,]+)*(?:write|draft|create|compose|generate|make|give me|tell me|invent|suggest)\b/i;
-  const chatJob = F.chatJob;
-  F.chatJob = (raw, msgs) => {
-    const t = String(raw || '').trim(); if (t.length > 140 || /\n/.test(t)) return chatJob(raw, msgs); const lead = t.replace(/^(?:(?:and|now|ok|okay|then|so|great|thanks|thank you|good|perfect|nice)[\s,.!]+)+/i, ''); const w = F.wordingWish(lead), tone = !w && F.toneWish && F.toneWish(lead), row = !w && !tone ? which(lead) : null; if (!w && !tone && !row) return chatJob(raw, msgs);
-    const last = String((msgs.filter(m => m.role === 'assistant').pop() || {}).content || ''), src = F.onText(msgs); const users = msgs.filter(m => m.role === 'user'); const text = src && src.on ? src.text : ''; let now = version(last, text);
-    // a mail, a poem or an article that the chat wrote itself is a text, too
-    if (!text && now && !MADE.test((users.filter(m => !F.wordingWish(m.content) && !(F.toneWish && F.toneWish(m.content))).pop() || {}).content || '')) now = ''; if (!text && !now) return chatJob(raw, msgs); const subject = /^(\*\*Subject:\*\*[^\n]*\n+)/i.exec(now);
-    if (row) { if (/^(?:back|gaps|todo|long)$/.test(row[0]) && !text) return chatJob(raw, msgs) || ''; return reply(row, lead, text || now) || chatJob(raw, msgs); }
-    const body = subject ? now.slice(subject[0].length) : now || text; const a = w ? W.work(lead, body) : F.toneWork(lead, body); return a ? (subject && !/^\*\*(?:Version|Subject)/.test(a) && /\n/.test(a) ? subject[0] + a : a) : chatJob(raw, msgs);
-  };
 })();
