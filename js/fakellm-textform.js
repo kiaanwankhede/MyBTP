@@ -37,6 +37,7 @@
   const flat = x => {
     if (x.flat) return x.flat; const out = [];
     x.facts.filter(s => !/^\[[^\]]*\]\W*$/.test(s)).forEach(s0 => {
+      const eg = /^for (?:example|instance),?\s+(.{6,})$/i.exec(bare(s0)); if (eg && out.length && !out[out.length - 1].ask) { out[out.length - 1].eg = bare(eg[1]); return; }
       const want = x.wants.includes(s0); if (/\?$/.test(s0.trim())) { out.push({ s: s0.trim(), of: s0, ask: true, want: true }); return; }
       const [main, why] = reason(bare(plainly(F.tight(s0, 0)))); let first = true;
       clauses(main).forEach(c => apart(c).forEach((y, i) => { out.push({ s: dot(cap(y)), of: s0, side: i > 0, want, polite: POLITE.test(y), why: first ? why : '' }); first = false; }));
@@ -45,7 +46,7 @@
   };
   const facts = x => flat(x).filter(f => !f.ask && !f.polite);
   const news = x => { const l = facts(x), n = l.filter(f => !f.want); return n.length ? n : l; };
-  const full = f => (f.why ? dot(`${bare(f.s)} because ${low(f.why)}`) : f.s);
+  const full = f => { const s = f.why ? dot(`${bare(f.s)} because ${low(f.why)}`) : f.s; return f.eg ? (finite(words(f.eg)) ? `${s} For example, ${low(f.eg)}.` : `${bare(s)}, for example ${low(f.eg)}.`) : s; };
 
   /* ---------- what the text is about ---------- */
   const GENERAL = /^(?:(?:the|our|my|your|this|all|every|each|most|many|some|new|a|an)\s+)*(?:company|teams?|employees?|managers?|customers?|people|colleagues?|staff|departments?|users?|texts?|mails?|e-mails?|number|rest|result|reason|idea|goal|day|time|week|month|year|one|two|hours?|help|thing|\w+thing|\w+body)$/i;
@@ -67,7 +68,7 @@
     return l.map((s, i) => { if (!i || row > 1 || !start.test(s) || !l[i - 1].toLowerCase().includes(t.name.toLowerCase())) { row = 0; return s; } row++; return s.replace(start, it); });
   };
   // "The new policy will start on 1 March" becomes "New policy starts on 1 March"
-  const present = s => s.replace(/^(.+?)\s(will|shall) (\p{Ll}+)\b/u, (a, who, w, v) => (v === 'be' ? `${who} is` : W.verbs.VERB[v] ? `${who} ${W.personOf(who) === 'pl' ? v : W.verbs.third(v)}` : a));
+  const present = s => s.replace(/^(.+?)\s(will|shall) (\p{Ll}+)\b/u, (a, who, w, v) => (v === 'be' ? `${who} is` : W.verbs.VERB[v] ? `${who} ${W.personOf(who) === 3 ? W.verbs.third(v) : v}` : a));
   const headline = (s, n = 8) => {
     const t = fewWords(present(bare(F.tight(s, 1))), n).replace(/^(?:the|an?|our|my)\s+/i, '');
     return cap(t.replace(/^((?!(?:you|we|i|they|he|she|it|who|what|that|this|there)\s)(?:\S+\s+){1,6}?)(?:is|are|was|were|has been|have been)\s+(?=\p{L}+(?:ed|en|pt|ut|ght|ld)\b)/u, '$1'));
@@ -290,7 +291,7 @@
   const example = x => {
     if (x.kind === 'notes' || !running(x)) return 'Notes are short on purpose, so an example does not fit to them. Make a text out of them first, for example with "Turn these notes into an e-mail".';
     if (x.m && (x.wants.length || TROUBLE.test(x.text)) && x.facts.length < 5) { const g = F.textGaps(x).slice(0, 2); return `A short mail like this one needs no example: it says what happened${x.wants.length ? ' and what has to be done' : ''}. An example helps in a text that explains something.${g.length ? ` These facts would help the reader more:\n\n${list(g)}` : ''}`; }
-    const r = SAMPLES.find(([re]) => re.test(x.text)), body = x.m ? x.m.body : x.text.trim(); const s = `For example, ${r ? r[1] : '[one case that your readers know: a name, a place or a number]'}.`; const t = x.m ? x.text.replace(x.m.body, () => `${body} ${s}`) : `${body}${/\n\s*\n/.test(body) ? '\n\n' : ' '}${s}`; return `${t}\n\n${r ? 'The example is mine and not from your text. Change it if it is different for you.' : 'I know no example for this, so please fill in one of your own.'}`;
+    const again = /\bfor (?:example|instance)\b/i.test(x.text), r = SAMPLES.find(([re, s0]) => re.test(x.text) && !x.text.includes(s0)), body = x.m ? x.m.body : x.text.trim(); const s = `${again ? 'Another example:' : 'For example,'} ${r ? r[1] : '[one case that your readers know: a name, a place or a number]'}.`; const t = x.m ? x.text.replace(x.m.body, () => `${body} ${s}`) : `${body}${/\n\s*\n/.test(body) ? '\n\n' : ' '}${s}`; return `${t}\n\n${r ? 'The example is mine and not from your text. Change it if it is different for you.' : 'I know no example for this, so please fill in one of your own.'}`;
   };
   const greeted = x => (x.m && frame(x).hi ? `The text has a greeting already: "${frame(x).hi}"` : `Hello [name],\n\n${x.text.trim()}`);
   const titled = x => `**${subjectLine(x)}**\n\n${x.text.trim()}`;

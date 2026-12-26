@@ -76,18 +76,24 @@
   const ask = (ins, t) => { const a = F.reply(`${ins}:\n\n${t}`, { history: [], follow: true }).text || ''; return F.weakAnswer(a) || /^I (?:see no text|have read the text)/.test(a) ? '' : a; };
   const read = (t, ins = '') => { const x = F.textRead(t, ins); if (!x.facts.length) x.facts = F.sentencesOf(t); return x; };
   // The title stays above the text, and a remark of ours above the title. A remark that stands alone needs no title
-  const REMARK = /^(?:It|I|There|The (?:text|sentences|mail|words)|Nothing|What|Say|If|For|A longer)\b/, pure = (a, t) => REMARK.test(a) && shared(a, t) < 0.34;
+  const REMARK = /^(?:It|I|There|The (?:text|sentences|mail|words)|Nothing|What|Say|If|For|A longer)\b/, OWNTALK = /^(?:The (?:text|mail) has (?:an?|only|no|one|its)\b|A short mail like|It is an? (?:e-mail|mail|letter|question|poem|story)\b[^\n]{0,60}\balready\b|Notes are short on purpose|This is )/, pure = (a, t) => OWNTALK.test(a) || (REMARK.test(a) && shared(a, t) < 0.34);
   const framed = (st, a) => { if (!a || !st.head || HEAD.test(a) || pure(a, st.body)) return a; const r = BEFORE.exec(a); return r ? `${r[0].trim()}\n\n${st.head}${a.slice(r[0].length)}` : st.head + a; };
   // a text with headings or a list keeps them: an addition stands in front of it or behind it, everything else is changed line by line
   const LINED = /^(?:#{1,4} |[-*•] |\d+[.)] )/m;
   const strong = (t, r) => { const l = /\*\*/.test(r) ? [] : [...t.matchAll(/\*\*([^*\n]+)\*\*/g)].map(m => m[1]); return l.reduce((s, b, i) => { if (s.includes(b)) return s.replace(b, () => `**${b}**`); const at = i ? -1 : s.indexOf(':'); return /:$/.test(b) && at > 0 ? `**${s.slice(0, at + 1)}**${s.slice(at + 1)}` : s; }, r); };
+  const LABELED = /^(\*\*[^*\n]+:\*\*|\*\*[^*\n]+\*\*:)\s+(.+)$/;
   const change = (st, fn) => {
-    const b = st.body; if (!LINED.test(b)) return framed(st, fn(b)); const p = plain(b), all = fn(p) || '', i = all.indexOf(p); if (i >= 0 && all !== p) return framed(st, all.slice(0, i).replace(/> $/, '') + b + all.slice(i + p.length)); let any = false;
-    const out = b.split('\n').map(line => {
-      if (!line.trim() || /^\s*(?:#|\||\*\*[^*]+\*\*:?\s*$)/.test(line)) return line; const m = /^(\s*(?:[-*•]|\d+[.)])\s+(?:\[[ x]\]\s+)?)(.+)$/.exec(line), t = m ? m[2] : line;
-      const a = fn(t), r = a && !pure(a, t) && bareText(a); if (!r || same(r.body, t) || /\n/.test(r.body)) return line; any = true; return (m ? m[1] : '') + strong(t, m && !/[.!?]$/.test(t) ? bare(r.body) : r.body);
+    const b = st.body; if (!LINED.test(b)) return framed(st, fn(b));
+    // in a mail with a list only the part between the greeting and the closing changes
+    const m0 = F.textRead(b, '').m, src = m0 && b.includes(m0.body) ? m0.body : b, from = b.indexOf(src), around = t => b.slice(0, from) + t + b.slice(from + src.length);
+    const p = plain(src), all = fn(p) || '', i = all.indexOf(p);
+    if (i >= 0 && all !== p) { const front = all.slice(0, i).replace(/> $/, ''), end = all.slice(i + p.length), cut = end.search(BELOW), more = cut < 0 ? end : end.slice(0, cut), ours = !front || BEFORE.test(front); return framed(st, (ours ? front : '') + around((ours ? '' : front) + src + more) + (cut < 0 ? '' : end.slice(cut))); }
+    let any = false; const out = src.split('\n').map(line => {
+      if (!line.trim() || /^\s*(?:#|\||\*\*[^*]+\*\*:?\s*$)/.test(line)) return line; const m = /^(\s*(?:[-*•]|\d+[.)])\s+(?:\[[ x]\]\s+)?)(.+)$/.exec(line), t0 = m ? m[2] : line, lab = LABELED.exec(t0), t = lab ? lab[2] : t0;
+      // "When: Friday, [time]" is no sentence, so there is nothing to change
+      if (lab && !W.finite(W.words(t))) return line; const a = fn(t), r = a && !pure(a, t) && bareText(a); if (!r || same(r.body, t) || /\n/.test(r.body)) return line; any = true; return (m ? m[1] : '') + (lab ? `${lab[1]} ` : '') + strong(t, m && !/[.!?]$/.test(t) ? bare(r.body) : r.body);
     });
-    return any ? st.head + out.join('\n') : pure(all, p) ? all : `Nothing changes:\n\n${st.head}${b}`;
+    return any ? st.head + around(out.join('\n')) : pure(all, p) ? all : `Nothing changes:\n\n${st.head}${b}`;
   };
   // what the forms cannot read out of the text itself: its title, or the thing that it explains
   const info = st => { const m = /^(?:# |\*\*(?!Subject:))([^*\n]+)/.exec(st.head); return { title: m && st.kind !== 'told' ? m[1].trim() : '', topic: st.kind === 'told' ? about(st) : '', explains: st.kind === 'told' || st.name === 'article' }; };
@@ -159,14 +165,16 @@
   const LABEL = { short: 'short', shorter: 'short', brief: 'short', long: '', longer: '', formal: 'more formal', friendly: 'friendlier', friendlier: 'friendlier', simple: 'in simple words', simpler: 'in simple words' };
   const pick = (st, w) => { const k = String(w).toLowerCase(); const l = st.choices.length ? st.choices : uniq(st.all).map(text => ({ text })); const c = k in LABEL && LABEL[k] ? l.find(x => x.name === LABEL[k]) : k === 'shorter' || k === 'short' ? [...l].sort((a, b) => count(a.text) - count(b.text))[0] : k === 'longer' || k === 'long' ? [...l].sort((a, b) => count(b.text) - count(a.text))[0] : l[nth(l, k)]; return c ? st.head + c.text : l.length > 1 ? `There are ${l.length} versions. Which one do you mean, 1 to ${l.length}?` : ''; };
   const USE = { short: 'when the reader has little time, for example in a chat', 'in other words': 'when you want the same length with a fresh wording', 'more formal': 'for customers, for your boss and for people you do not know', 'in simple words': 'for readers who are new to the topic or whose English is not strong', friendlier: 'for colleagues you know', 'one sentence': 'as an announcement or a subject', 'as points': 'when somebody has to check facts one by one' };
-  const better = st => { if (st.choices.length < 2) return ''; const l = st.choices, x = F.textRead(st.src, ''); const best = l.findIndex(c => (x.m ? /^(?:more formal|friendlier)$/ : /^(?:short|in simple words)$/).test(c.name)); const b = best < 0 ? 0 : best; return `That depends on the reader:\n\n${list(l.map((c, i) => `**Version ${i + 1}, ${c.name}:** ${USE[c.name] || 'when this tone fits'} (${count(c.text)} words)`))}\n\nWithout knowing the reader I would take version ${b + 1}. Say "Use version ${b + 1}", and I go on with it.`; };
+  const better = st => {
+    if (st.choices.length < 2) return st.all.length > 1 && !same(st.src, st.body) && st.kind === 'given' ? `That depends on the reader. The last version has ${count(st.body)} words, yours had ${count(st.src)}: a short one gets read, a long one answers more questions. Say "Give me two versions", and you can compare them side by side.` : `There is only one version so far${st.kind === 'given' ? ', your own text' : ''}. Say "Give me two versions", and you can choose.`;
+    const l = st.choices, x = F.textRead(st.src, ''); const best = l.findIndex(c => (x.m ? /^(?:more formal|friendlier)$/ : /^(?:short|in simple words)$/).test(c.name)); const b = best < 0 ? 0 : best; return `That depends on the reader:\n\n${list(l.map((c, i) => `**Version ${i + 1}, ${c.name}:** ${USE[c.name] || 'when this tone fits'} (${count(c.text)} words)`))}\n\nWithout knowing the reader I would take version ${b + 1}. Say "Use version ${b + 1}", and I go on with it.`; };
   const combine = st => { if (st.choices.length < 2) return ''; const s = st.choices.find(c => c.name === 'one sentence') || st.choices.find(c => c.name === 'short'), l = st.choices.filter(c => c !== s).sort((a, b) => count(b.text) - count(a.text))[0]; return s && l && count(s.text) < count(l.text) ? `**In short:** ${s.text.replace(/\n+/g, ' ')}\n\n${l.text}` : 'They say the same, so both together would say everything twice. Take one, for example "Use version 1", and tell me what you miss in it.'; };
   const dislike = st => { const a = another(st); return `What bothers you: the length, the tone or single words? Say for example "Shorter", "Friendlier" or "Use X instead of Y".${a ? `\n\n${a}` : ''}`; };
   // "Use "we" instead of "I"", "In the first person plural"
   const improve = st => {
     const x = read(st.body), r = W.improved(x), named = !st.head && x.m && x.m.from && !x.m.subject && x.kind === 'mail' ? F.formKit.subjectLine(x) : '', did = r.did.concat(named ? ['**Subject line:** the reader sees at once what it is about'] : []);
     const open = F.textAdvice(x).bad.filter(s => /^\*\*(?:Be exact|Name who|Answer one more)/.test(s)).map(s => s.replace(/^\*\*Answer one more question:\*\* /, '')).slice(0, 3);
-    if (!did.length) return st.kind === 'given' ? `There is nothing that I could correct: I found no mistakes, no long sentences and no words that say nothing.${open.length ? ` What only you can add:\n\n${list(open)}` : ''}` : '';
+    if (!did.length) return `${st.kind === 'given' ? 'There is nothing that I could correct: I found no mistakes, no long sentences and no words that say nothing.' : 'I found nothing that I would change in the wording: no mistakes, no long sentences and no words that say nothing.'}${open.length ? ` What only you can add:\n\n${list(open)}` : ' Say "Shorter", "In simple words" or "More examples" when something is missing for you.'}`;
     const lines = LINED.test(st.body) ? bareText(change(st, t => W.improved(read(t)).text)) : null; return `${named ? `**Subject:** ${named}\n\n` : st.head}${lines ? lines.body : r.text}\n\n**What I changed**\n${list(did)}${open.length ? `\n\n**What only you can add**\n${list(open)}` : ''}`;
   };
   // an advertising text convinces with other things than a request to the boss
@@ -199,7 +207,7 @@
   // name, pattern, and what to do: { gives, run(state) } or a function (match) => { … }
   const SHORT = [
     ['one', wish(`${DO}(?:one|a single|1) (?:short |single |simple )*(?:sentence|line)(?: only)?`), { gives: 'less', run: st => (st.name === 'story' && retold(st, '$1 in a nutshell')) || W.inOne(read(st.full)) }],
-    ['sentences', wish(`${DO}${N} (?:short |full |complete |simple )*sentences(?: only)?`), m => ({ gives: 'less', run: st => { const x = read(st.full), n = num(m[1]); return n < 2 ? W.inOne(x) : F.sentencesOf(x.m ? x.m.body : st.full).length <= n ? `The text has only ${F.sentencesOf(x.m ? x.m.body : st.full).length} sentences, so it fits already:\n\n${st.full}` : (n < 5 && W.work(`Say this text in ${m[1]} sentences`, st.full)) || ask(`Summarize this text in ${m[1]} sentences`, st.full); } })],
+    ['sentences', wish(`${DO}${N} (?:short |full |complete |simple )*sentences(?: only)?`), m => ({ gives: 'less', run: st => { const x = read(st.full), n = num(m[1]); return n < 2 ? W.inOne(x) : F.sentencesOf(x.m ? x.m.body : st.full).length <= n ? `The text has only ${F.sentencesOf(x.m ? x.m.body : st.full).length < 2 ? 'one sentence' : `${F.sentencesOf(x.m ? x.m.body : st.full).length} sentences`}, so it fits already:\n\n${st.full}` : (n < 5 && W.work(`Say this text in ${m[1]} sentences`, st.full)) || ask(`Summarize this text in ${m[1]} sentences`, st.full); } })],
     ['words', wish(`${DO}${N} words?(?: (?:or (?:less|fewer)|max(?:imum)?|at most|only|long|please))?`), m => ({ gives: 'less', run: st => words(st, num(m[1])) })],
     ['half', wish(`${DO}(?:half(?: (?:as long|of ${IT}|the (?:length|size|words|text)|${IT}))?|by half|50 ?%(?: shorter| of (?:the|its) length| less)?|by 50 ?%)(?: please)?|(?:halve|cut) ${IT}(?: in half)?`), { gives: 'less', run: st => shorter(st, 0.5) }],
     ['double', wish(`${DO}(?:twice as long|double (?:the |its )?length|double ${IT}|double)`), { gives: 'more', run: longer }],
@@ -219,7 +227,7 @@
     ['nohead', wish(`(?:without|no|remove|drop|delete|leave out|skip|cut)(?: the| a| any)? (?:subject(?: line)?|title|headline|heading)s?`), { gives: 'text', run: st => (st.head ? st.body : 'There is no title in it, so nothing changes.') }],
     ['nonames', wish(`(?:without|no|leave out|skip|drop)(?: the| any)? (?:names?|personal (?:data|names)|people)`), text('Remove the names')],
     ['noemoji', wish(`(?:without|no|remove|delete|drop|fewer|less|too many)(?: the| any| all)* (?:emojis?|smileys?|emoticons?)`), { gives: 'text', run: noEmoji }],
-    ['emoji', wish(`(?:more|with|some|a few|use|put in)(?: some| more| a few)? (?:emojis?|smileys?)`), text('Add emojis')],
+    ['emoji', wish(`(?:more|with|some|a few|use|put in)(?: some| more| a few)? (?:emojis?|smileys?)`), Object.assign(text('Add emojis'), { run: st => framed(st, W.work('Add emojis', st.body)) })],
     ['calm', wish(`${SOUND}(?:too |${BIT}(?:less |not so |not as |not that ))(?:emotional|angry|aggressive|rude|harsh|pushy|negative|direct|hard|strong|dramatic|bossy|strict)|${SOUND}${BIT}(?:more )?(?:neutral|objective|factual|matter[- ]of[- ]fact|diplomatic|calm|calmer|softer|gentler)`), text('Make this text less angry')],
     ['strong', wish(`${SOUND}${BIT}(?:stronger|more (?:powerful|impressive|forceful|decisive|confident|certain)|less (?:unsure|vague|weak|shy))|(?:too|sounds) (?:weak|unsure|shy|vague)`), text('Make this text more confident')],
     ['bright', wish(`${SOUND}${BIT}(?:more (?:enthusiastic|energetic|exciting|motivating|inspiring|lively|interesting|optimistic|positive)|livelier|less (?:boring|dry|negative|dull))|${SOUND}too (?:boring|dry|negative|dull)`), text('Make this text more positive')],
@@ -261,6 +269,7 @@
     ['explain', wish(`explain ${IT}(?: to me)?|what does ${IT} (?:actually |really )?(?:mean|say|tell (?:me|us))|i (?:do not|don['’]t) understand ${IT}`), job('explain')]
   ];
   const CHANGE = wish(`(?:replace|change|swap|exchange) ["“']?([^"”'\\n]{1,40}?)["”']? (?:with|by|to|for|into) ["“']?([^"”'\\n]{1,40}?)["”']?|(?:use|write|say|take) ["“']?([^"”'\\n]{1,40}?)["”']? instead of ["“']?([^"”'\\n]{1,40}?)["”']?`);
+  const ME = /^(?:I|we|you)$/i;
   // an explanation such as "How do I create a subaccount?" has its steps already
   const numbered = st => { const l = st.kind === 'told' ? String(st.last).match(/^\d+[.)] .+$/gm) : null; return l && l.length > 1 ? l.join('\n') : ''; };
   const titles = (st, n) => {
@@ -286,9 +295,9 @@
   const wishOf = (raw, plain = false) => {
     const s = String(raw || '').trim().replace(/[\s:]+$/, '').replace(/(?<!\b(?:the|a|any|no|without|with|say|my|and|add))[\s,.!;:-]+(?:thanks|thank you|thx)(?: (?:a lot|so much|in advance|very much))?[\s.!:)]*$/i, '').replace(/,\s*(?=(?:please|now|too|again|instead|as well)\b[\s.!?]*$)/i, ' '); if (!s || s.length > 140 || /\n|```/.test(s)) return null; const names = /\b(?:the|this|my) (?:text|mail|e-?mail|message|article|letter|story|summary|version|poem)\b/i.test(s);
     for (const u of uniq([s, s.replace(POLITE, '')])) {
-      const e = !plain && CHANGE.exec(u); if (e) return { name: 'swap', gives: 'text', names, run: st => swap(st, e[1] || e[4], e[2] || e[3]) };
+      const e = !plain && CHANGE.exec(u); if (e && !(ME.test(e[1] || e[4]) && ME.test(e[2] || e[3]))) return { name: 'swap', gives: 'text', names, run: st => swap(st, e[1] || e[4], e[2] || e[3]) };
       for (const [name, re, what] of SHORT) { const m = re.exec(u), r = m && (typeof what === 'function' ? what(m, u) : what); if (r) return Object.assign({ name, ins: u, names }, r); }
-      const f = F.formKit.which(u); if (f && !(f.name === 'questions' && /\ban? question\b/i.test(u))) return Object.assign({ name: f.name, ins: u, names }, /^(?:greeting|title|urgent|personal|deadline|action|example)$/.test(f.name) ? { gives: 'text', run: st => { const make = t => F.formKit.make(u, t, info(st)); return f.name === 'title' && st.head ? `The text has a title already: "${st.head.replace(/^# |\*\*(?:Subject:\*\* )?|\n/g, '').trim()}". I can give you other ones: "Give me three titles".` : LINED.test(st.body) ? parts(st, f.name, make) : framed(st, make(st.body)); } } : /^(?:titles|reply)$/.test(f.name) ? { gives: 'facts', run: st => F.formKit.make(u, st.full, info(st)) } : f.name === 'steps' ? { gives: 'form', run: st => numbered(st) || F.formKit.make(u, st.full, info(st)) } : form(u));
+      const f = F.formKit.which(u); if (f && !(f.name === 'questions' && /\ban? question\b/i.test(u))) return Object.assign({ name: f.name, ins: u, names }, /^(?:greeting|title|urgent|personal|deadline|action|example)$/.test(f.name) ? { gives: 'text', run: st => { const make = t => F.formKit.make(u, t, info(st)); return f.name === 'title' && st.head ? `The text has a title already: "${st.head.replace(/^# |\*\*(?:Subject:\*\* )?|\n/g, '').trim()}". I can give you other ones: "Give me three titles".` : LINED.test(st.body) && !mailLike(st.body) ? parts(st, f.name, make) : framed(st, make(st.body)); } } : /^(?:titles|reply)$/.test(f.name) ? { gives: 'facts', run: st => F.formKit.make(u, st.full, info(st)) } : f.name === 'steps' ? { gives: 'form', run: st => numbered(st) || F.formKit.make(u, st.full, info(st)) } : form(u));
       if (F.wordingWish(u)) return Object.assign({ name: 'wording', ins: u, names }, /\b(?:two|three|four|five|some|several|\d) (?:\w+ )?(?:versions?|variants?|alternatives?|options?|variations?)\b/i.test(u) ? { name: 'versions', gives: 'facts', run: st => W.work(u, st.body) } : text(u));
       if (F.toneWish && F.toneWish(u)) return { name: 'tone', ins: u, names, gives: 'text', run: st => change(st, t => F.toneWork(u, t)), words: t => F.toneWork(u, t) };
       if (Q.which(u)) return { name: 'ask', ins: u, names, gives: 'facts', run: st => Q.answer(u, (/^\*\*Subject:/.test(st.head) ? st.head : '') + st.full) };
@@ -314,6 +323,7 @@
       if (/^\*\*Version \d/m.test(a)) return a.replace(/(^|\n\n)(\*\*Version \d+, [^\n]+:\*\*\n)([\s\S]*?)(?=\n\n\*\*Version|\n\nMore versions|$)/g, (m, x, name, t) => `${x}${name}${W.work('Add emojis', t) || t}`);
       const t = (SIGNS.test(st.head) ? b.head : '') + b.body, i = a.indexOf(t); return i < 0 || SIGNS.test(a) ? a : a.slice(0, i) + W.work('Add emojis', t) + a.slice(i + t.length);
     }
+    if (SIGNS.test(st.head + st.body) && /^(?:form|facts)$/.test(w.gives) && !/^(?:html|markdown|count)$/.test(w.name)) { const clean = s => s.replace(EMO, ''); st = Object.assign({}, st, { head: clean(st.head), body: clean(st.body), full: clean(st.full) }); }
     if (st.kind === 'told' && about(st)) { const k = w.name === 'reader' ? (/\b(?:child|children|kids?|year)/i.test(w.ins) ? 'reader:child' : /\b(?:boss|manager|management|supervisor)\b/i.test(w.ins) ? 'reader:boss' : '') : /\bconvincing|persuasive\b/i.test(w.ins || '') ? 'convince' : w.name; if (TOPIC[k]) { const a = F.reply(TOPIC[k](about(st)), { history: [] }).text || ''; if (a && !F.weakAnswer(a)) return a; } }
     const a = w.run(st, opt) || ''; return F.weakAnswer(a) ? '' : a;
   };
