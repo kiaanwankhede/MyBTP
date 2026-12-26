@@ -427,5 +427,6 @@
   };
   F.wordingWish = ins => { const u = String(ins || '').trim().replace(/[\s:]+$/, ''); return u.length < 141 && (VERSIONS.test(u) || FOR.test(u) || WISHES.some(([, re]) => re.test(u))); };
   F.wording = raw => { for (const [ins, t] of halves(raw)) { if (!F.wordingWish(ins)) continue; const a = work(ins, t); if (a) return a; } return ''; };
-  F.wordingKit = { verbs: V, tense, asQuestion, asNegative, asPositive, opposite, inOne, fewWords, partsOf, finite, words, split, personOf, baseOf, low, forThem, short, work, halves, wish, IT, wordKinds, same };
+  F.wordingKit = { verbs: V, ing, tense, asQuestion, asNegative, asPositive, opposite, inOne, fewWords, partsOf, finite, words, split, personOf, baseOf, low, forThem, short, work, halves, wish, IT, wordKinds, same,
+    cap, count, bare, dot, tidy, uniq, and, list, plainly, mailed, audience, third, dialog, steps, ending, longForm, CODEY };
 })();

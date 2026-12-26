@@ -97,7 +97,8 @@
   // the words before the verb: "The service desk | repairs broken devices"
   const subjectOf = clause => {
     const t = clause.replace(/^["“']/, '').replace(/^(?:and|but|so|while|because|then|also)\s+/i, '').replace(new RegExp(`^${WHEN.source},?\\s+`, 'u'), ''); const re = new RegExp(`\\b${VERB}\\b`, 'gi'); let m;
-    while ((m = re.exec(t))) { const s = t.slice(0, m.index).trim().replace(/[,\s]+$/, ''); const w = s.split(/\s+/).filter(Boolean); if (!w.length || w.every(x => DET.test(x)) || w.length > 7) { if (w.length > 7) return null; continue; } return { who: s, verb: m[0], rest: t.slice(m.index + m[0].length).trim().replace(/[.!?,;]+$/, '') }; }
+    // "SAP Build Process Automation helps": a word with a capital letter in the middle is a part of the name
+    while ((m = re.exec(t))) { if (m.index && /^\p{Lu}\p{Ll}/u.test(m[0])) continue; const s = t.slice(0, m.index).trim().replace(/[,\s]+$/, ''); const w = s.split(/\s+/).filter(Boolean); if (!w.length || w.every(x => DET.test(x)) || w.length > 7) { if (w.length > 7) return null; continue; } return { who: s, verb: m[0], rest: t.slice(m.index + m[0].length).trim().replace(/[.!?,;]+$/, '') }; }
     return null;
   };
   const verbOf = t => { const s = subjectOf(t); if (s) return s; const m = new RegExp(`^(?:and|but|or)\\s+(?:also\\s+|then\\s+)?(${VERB}|\\p{L}+s)\\s+(.+)$`, 'iu').exec(t.trim()); return m ? { who: '', verb: m[1], rest: m[2].replace(/[.!?,;]+$/, '') } : null; };
